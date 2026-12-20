@@ -495,6 +495,7 @@ impl App for Sidebar {
             + editing.as_ref().map_or(0, |(_, height)| *height);
         let draft_height = draft_height
             + bruhs_ui::controls::composer_growth(
+                &input,
                 &current.draft,
                 prompt_style,
                 self.conversation_width(pane_width, gutter),

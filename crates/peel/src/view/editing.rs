@@ -1,5 +1,27 @@
 use super::{Control, EditorChange, EditorSelection, Key, Kind, View};
 impl<A> View<A> {
+    /// Count the displayed lines of a styled editor, including revealed markup.
+    /// Width excludes insets. Returns None if the host paints literal source,
+    /// the field has no special runs, or the draft exceeds the measurement limit.
+    pub fn presented_lines(&self, width: f64, limit: usize) -> Option<usize> {
+        #[cfg(all(feature = "native", target_os = "macos"))]
+        if let Kind::Leaf(
+            key,
+            Control::Editor {
+                style: Some(style),
+                value,
+                document_id,
+                presentation: Some(presentation),
+                ..
+            },
+        ) = &self.kind
+        {
+            return presentation.appkit_rows(key, *document_id, value, style, width, limit);
+        }
+        let _ = (width, limit);
+        None
+    }
+
     /// Present source-based styles and symbols in a multiline editor.
     /// AppKit draws the spans. Other hosts retain editable source text.
     pub fn editor_presentation(mut self, value: crate::edit::Presentation) -> Self {

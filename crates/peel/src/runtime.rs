@@ -305,6 +305,9 @@ pub enum Input {
     DocumentKey(DocumentKey),
     Widget(u64, String),
     Edit(String),
+    #[cfg(all(feature = "native", target_os = "macos"))]
+    #[doc(hidden)]
+    EditorReflow,
     /// An edit to a secure input. Hosts send it instead of [`Input::Edit`].
     Secret(crate::SecretText),
     EditRow,
@@ -579,6 +582,8 @@ pub struct Session<M: App> {
     viewports: Vec<crate::view::WheelTarget<M::Action>>,
     nodes: Vec<Node<M::Action>>,
     spare_nodes: Vec<Node<M::Action>>,
+    #[cfg(all(feature = "native", target_os = "macos"))]
+    pub(crate) editor_anchor: Option<crate::edit::measure::Anchor>,
     input_styles: InputStyles,
     positions: HashMap<Key, usize>,
     backgrounds: Vec<crate::Background>,
@@ -749,6 +754,8 @@ impl<M: App> Session<M> {
             scroll_offsets: HashMap::new(),
             nodes: Vec::new(),
             spare_nodes: Vec::new(),
+            #[cfg(all(feature = "native", target_os = "macos"))]
+            editor_anchor: None,
             input_styles: InputStyles::default(),
             positions: HashMap::new(),
             backgrounds: Vec::new(),

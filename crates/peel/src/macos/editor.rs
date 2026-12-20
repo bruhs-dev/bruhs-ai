@@ -107,7 +107,7 @@ define_class!(
 
 struct State {
     offset: Cell<f64>,
-    paint: presentation::Paint,
+    paint: Retained<presentation::LayoutDelegate>,
     key: Key,
     command: Cell<Option<CommandHandler>>,
     undo: Retained<NSUndoManager>,
@@ -124,53 +124,6 @@ define_class!(
 
     // SAFETY: NSObject implements NSObjectProtocol.
     unsafe impl NSObjectProtocol for Delegate {}
-    // SAFETY: TextKit calls the delegate on the main thread with its own glyph buffers.
-    unsafe impl NSLayoutManagerDelegate for Delegate {
-        #[unsafe(method(layoutManager:shouldSetLineFragmentRect:lineFragmentUsedRect:baselineOffset:inTextContainer:forGlyphRange:))]
-        unsafe fn line_fragment(
-            &self,
-            _: &objc2_app_kit::NSLayoutManager,
-            _: std::ptr::NonNull<NSRect>,
-            _: std::ptr::NonNull<NSRect>,
-            mut baseline: std::ptr::NonNull<f64>,
-            _: &objc2_app_kit::NSTextContainer,
-            _: NSRange,
-        ) -> bool {
-            self.ivars().paint.baseline.get().is_some_and(|offset| {
-                // SAFETY: TextKit supplies a writable baseline for the duration of this callback.
-                unsafe { *baseline.as_mut() = offset };
-                true
-            })
-        }
-
-        #[unsafe(method(layoutManager:shouldUseAction:forControlCharacterAtIndex:))]
-        fn action(
-            &self,
-            _: &objc2_app_kit::NSLayoutManager,
-            action: objc2_app_kit::NSControlCharacterAction,
-            index: usize,
-        ) -> objc2_app_kit::NSControlCharacterAction {
-            if self.ivars().paint.hidden(index) {
-                objc2_app_kit::NSControlCharacterAction::ZeroAdvancement
-            } else {
-                action
-            }
-        }
-
-        #[unsafe(method(layoutManager:shouldGenerateGlyphs:properties:characterIndexes:font:forGlyphRange:))]
-        unsafe fn generate(
-            &self,
-            layout: &objc2_app_kit::NSLayoutManager,
-            glyphs: std::ptr::NonNull<u16>,
-            props: std::ptr::NonNull<objc2_app_kit::NSGlyphProperty>,
-            indexes: std::ptr::NonNull<usize>,
-            font: &objc2_app_kit::NSFont,
-            range: NSRange,
-        ) -> usize {
-            // SAFETY: Forward the complete callback inputs without keeping any pointers.
-            unsafe { self.ivars().paint.generate(layout, glyphs, props, indexes, font, range) }
-        }
-    }
     impl Delegate {
         #[unsafe(method(peelHistoryChanged:))]
         fn history_changed(&self, _: &NSNotification) {
@@ -191,7 +144,10 @@ define_class!(
     unsafe impl NSTextViewDelegate for Delegate {
         #[unsafe(method(textViewDidChangeSelection:))]
         fn selected(&self, _: &NSNotification) {
-            self.ivars().paint.selection(&self.ivars().view);
+            let state = self.ivars();
+            if state.paint.ivars().selection(&state.view) {
+                send(Event::Input(state.key, Input::EditorReflow));
+            }
         }
         #[unsafe(method_id(undoManagerForTextView:))]
         fn undo_manager(&self, _: &NSTextView) -> Option<Retained<NSUndoManager>> {
@@ -227,7 +183,7 @@ define_class!(
 impl Delegate {
     fn commit_text(&self) {
         let state = self.ivars();
-        state.paint.dirty.set(true);
+        state.paint.ivars().dirty.set(true);
         if !state.view.hasMarkedText() {
             send(Event::Input(
                 state.key,
@@ -415,7 +371,7 @@ impl Editor {
             .expect("AppKit scrollable text view");
         let this = Delegate::alloc(mtm).set_ivars(State {
             offset: Cell::new(0.),
-            paint: Default::default(),
+            paint: presentation::LayoutDelegate::new(),
             key,
             command: Cell::new(None),
             undo: NSUndoManager::new(mtm),
@@ -585,16 +541,19 @@ impl Editor {
             || previous != self.surface.get();
         self.delegate.ivars().command.set(command);
         if self.view.string().to_string() != value && !self.view.hasMarkedText() {
-            self.delegate.ivars().paint.dirty.set(true);
+            self.delegate.ivars().paint.ivars().dirty.set(true);
             self.view.setString(&NSString::from_str(value));
             self.delegate.ivars().undo.removeAllActions();
             self.view
                 .setSelectedRange(NSRange::new(value.encode_utf16().count(), 0));
         }
-        self.delegate
-            .ivars()
-            .paint
-            .sync(&self.delegate, value, presentation, style, changed);
+        self.delegate.ivars().paint.ivars().sync(
+            &self.delegate,
+            value,
+            presentation,
+            style,
+            changed,
+        );
         self.hint.setStringValue(name);
         self.hint
             .setHidden(self.view.string().length() != 0 || self.view.hasMarkedText());
@@ -641,7 +600,7 @@ impl Drop for Editor {
             center.removeObserver(&self.hint);
             center.removeObserver(&self.delegate);
         }
-        if self.delegate.ivars().paint.presented() {
+        if self.delegate.ivars().paint.ivars().presented() {
             // SAFETY: The retained view still owns its layout manager until the editor is dropped.
             if let Some(layout) = unsafe { self.view.layoutManager() } {
                 layout.setDelegate(None);

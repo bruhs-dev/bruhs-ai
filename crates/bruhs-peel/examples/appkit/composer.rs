@@ -159,7 +159,7 @@ fn rest(directory: PathBuf) {
     });
 }
 
-fn check_growth(window: &NSWindow) {
+fn check_growth(window: &NSWindow, directory: &std::path::Path) {
     use objc2_foundation::{NSRange, NSSize, NSString};
     let editor = draft(window);
     assert!(window.makeFirstResponder(Some(&editor)));
@@ -208,6 +208,39 @@ fn check_growth(window: &NSWindow) {
             height()
         );
     };
+    fits();
+    replace(&format!("**{}**\nlast", "x".repeat(79)));
+    save_view(&viewport, &directory.join("hidden.png"));
+    assert_eq!(height(), initial, "hidden delimiters added a blank row");
+    fits();
+    editor.setSelectedRange(NSRange::new(3, 0));
+    save_view(&viewport, &directory.join("revealed.png"));
+    assert_eq!(height(), initial + 20., "revealed markers need another row");
+    fits();
+    let inside = NSRange::new(2, 5);
+    editor.setSelectedRange(inside);
+    window.setContentSize(NSSize::new(740., 900.));
+    window.setContentSize(NSSize::new(1280., 900.));
+    assert_eq!(editor.selectedRange(), inside);
+    assert_eq!(
+        height(),
+        initial + 20.,
+        "resize lost the revealed selection"
+    );
+    editor.setSelectedRange(NSRange::new(editor.string().length(), 0));
+    assert_eq!(height(), initial, "hidden markers should release their row");
+    fits();
+    replace(&format!("- [ ] {}\nlast", "x".repeat(76)));
+    save_view(&viewport, &directory.join("task.png"));
+    assert_eq!(height(), initial, "task source added a blank row");
+    fits();
+    replace(&format!("9. {}\n10. next", "x".repeat(78)));
+    save_view(&viewport, &directory.join("ordered.png"));
+    assert_eq!(
+        height(),
+        initial + 20.,
+        "ordered list gutter clipped the last row"
+    );
     fits();
     replace("first\nsecond\nthird");
     assert_eq!(height(), initial + 20.);
@@ -258,7 +291,7 @@ fn focused(directory: PathBuf, area: Area, before: Vec<[u8; 3]>) {
                 0,
                 "the draft gives file drops back after AppKit registers them again"
             );
-            check_growth(&test_window());
+            check_growth(&test_window(), &directory);
             println!("AppKit composer focus and drops passed: {ring} ring pixels");
             std::process::exit(0);
         });

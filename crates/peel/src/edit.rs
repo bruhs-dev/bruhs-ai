@@ -56,6 +56,8 @@ pub struct Span {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Indent {
     pub start: usize,
+    /// UTF-8 start of the paragraph body. Keep the marker with its first word.
+    pub body: usize,
     pub first_line: f64,
     pub continuation: f64,
 }
@@ -443,3 +445,6 @@ mod tests {
         assert_eq!(from_utf16("a😀b", 3), 5);
     }
 }
+
+#[cfg(all(feature = "native", target_os = "macos"))]
+pub(crate) mod measure;

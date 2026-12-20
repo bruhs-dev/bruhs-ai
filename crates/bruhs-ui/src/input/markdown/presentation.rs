@@ -20,6 +20,7 @@ pub fn editor_spans(source: &str, body: TextStyle, accent: TextStyle, fonts: Pro
             let columns = u16::try_from(shown.chars().count()).unwrap_or(u16::MAX);
             Indent {
                 start: line.start,
+                body: line.body,
                 first_line: f64::from((width - digit * f32::from(columns)).max(0.)),
                 continuation: f64::from(width),
             }

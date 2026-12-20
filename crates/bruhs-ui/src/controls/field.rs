@@ -144,8 +144,14 @@ pub(super) fn readable(ink: Rgb, fill: Rgb, minimum: f64) -> Rgb {
 }
 
 /// Additional composer height in whole lines. Ask the native editor for
-/// shaped lines on Unicode drafts when available. Bound work on large pastes.
-pub fn composer_growth(draft: &str, style: TextStyle, width: f64, available: f64) -> u16 {
+/// shaped lines on styled and Unicode drafts. Bound work on large pastes.
+pub fn composer_growth<A>(
+    input: &peel::View<A>,
+    draft: &str,
+    style: TextStyle,
+    width: f64,
+    available: f64,
+) -> u16 {
     use crate::tokens::{
         CHAT_COMPOSER_INPUT_INSET, CHAT_COMPOSER_MAX_ROWS, CHAT_COMPOSER_MIN_ROWS,
     };
@@ -165,6 +171,9 @@ pub fn composer_growth(draft: &str, style: TextStyle, width: f64, available: f64
             .unwrap_or_default()
             .saturating_mul(LINE)
     };
+    if let Some(lines) = input.presented_lines(room, limit) {
+        return growth(lines);
+    }
     if draft.len() <= 8192 && !draft.is_ascii() {
         if let Some(lines) = style.wrapped_lines(draft, room, limit) {
             return growth(lines);

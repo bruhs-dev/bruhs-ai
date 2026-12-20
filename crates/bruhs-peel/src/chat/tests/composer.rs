@@ -1077,3 +1077,50 @@ fn composer_shortcut_keeps_search_focus_if_the_catalog_removes_effort() {
         "late catalog redirected effort to permissions"
     );
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn composer_auto_grow_measures_visible_markdown() {
+    let (mut ui, _) = window();
+    let initial = ui.node("draft").unwrap().bounds.height;
+    for (text, growth, reason) in [
+        (
+            format!("**{}**\nlast", "x".repeat(79)),
+            0.,
+            "hidden delimiters added a blank row",
+        ),
+        (
+            format!("- [ ] {}\nlast", "x".repeat(76)),
+            0.,
+            "task source added a blank row",
+        ),
+        (
+            format!("9. {}\n10. next", "x".repeat(78)),
+            20.,
+            "ordered list gutter clipped the last row",
+        ),
+    ] {
+        assert!(ui.input("draft", Input::Edit(text.clone())));
+        assert_eq!(
+            ui.node("draft").unwrap().bounds.height,
+            initial + growth,
+            "{reason}"
+        );
+        assert_eq!(draft(&ui), text);
+    }
+}
+
+#[test]
+fn composer_auto_grow_plain_mode_counts_literal_markers() {
+    let dir = bruhs_os::temp::tempdir().unwrap();
+    let path = dir.path().join("desktop-state.json");
+    std::fs::write(&path, r#"{"threads":[],"composer_rich_text":false}"#).unwrap();
+    let (app, _) = test_model(None);
+    let app = recovery::open_store(app, dir.path(), &path).unwrap();
+    let mut ui = Session::new(app, 1280., 740.);
+    let initial = ui.node("draft").unwrap().bounds.height;
+    let source = format!("**{}**\nlast", "x".repeat(79));
+    assert!(ui.input("draft", Input::Edit(source.clone())));
+    assert_eq!(ui.node("draft").unwrap().bounds.height, initial + 20.);
+    assert_eq!(draft(&ui), source);
+}

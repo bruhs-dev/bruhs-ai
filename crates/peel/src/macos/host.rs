@@ -402,6 +402,12 @@ impl<M: App> Host<M> {
             }
             Event::Drawing(key, event) => self.ui.draw_input(key, event),
             Event::Input(key, input) => {
+                if let Some(handled) = self.editor_reflow(key, &input) {
+                    if handled {
+                        self.sync(false);
+                    }
+                    return handled;
+                }
                 let revision = self.ui.revision();
                 if !self.ui.input_with_selection(key, input, |editor| {
                     let Widget::Editor(e) = &self.mounted.get(editor)?.widget else {

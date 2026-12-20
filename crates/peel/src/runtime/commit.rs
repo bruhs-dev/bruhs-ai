@@ -1,7 +1,9 @@
 use super::{App, Control, Node, Session};
 
 impl<M: App> Session<M> {
-    pub(super) fn commit(&mut self) {
+    pub(crate) fn commit(&mut self) {
+        #[cfg(all(feature = "native", target_os = "macos"))]
+        let _anchor = crate::edit::measure::Anchor::enter(self.editor_anchor);
         self.model.prepare_view(self.bounds);
         let mut selections = std::mem::take(&mut self.context.selections);
         for key in std::mem::take(&mut self.context.kept) {

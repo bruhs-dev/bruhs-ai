@@ -7,6 +7,86 @@ use objc2_app_kit::{
 use objc2_core_text::CTFont;
 use std::{cell::RefCell, ops::Range, ptr::NonNull};
 
+use objc2::AnyThread;
+
+define_class!(
+    // SAFETY: The delegate holds only Rust layout state and is local to one text system.
+    #[unsafe(super=NSObject)]
+    #[name = "PeelEditorLayoutDelegate"]
+    #[ivars = Paint]
+    pub(super) struct LayoutDelegate;
+    // SAFETY: NSObject implements NSObjectProtocol.
+    unsafe impl NSObjectProtocol for LayoutDelegate {}
+    // SAFETY: TextKit calls the delegate synchronously with its own glyph buffers on the storage owner’s thread.
+    unsafe impl NSLayoutManagerDelegate for LayoutDelegate {
+        #[unsafe(method(layoutManager:shouldSetLineFragmentRect:lineFragmentUsedRect:baselineOffset:inTextContainer:forGlyphRange:))]
+        unsafe fn line_fragment(
+            &self,
+            _: &objc2_app_kit::NSLayoutManager,
+            _: std::ptr::NonNull<NSRect>,
+            _: std::ptr::NonNull<NSRect>,
+            mut baseline: std::ptr::NonNull<f64>,
+            _: &objc2_app_kit::NSTextContainer,
+            _: NSRange,
+        ) -> bool {
+            self.ivars().baseline.get().is_some_and(|offset| {
+                // SAFETY: TextKit supplies a writable baseline for the duration of this callback.
+                unsafe { *baseline.as_mut() = offset };
+                true
+            })
+        }
+
+        #[unsafe(method(layoutManager:shouldBreakLineByWordBeforeCharacterAtIndex:))]
+        fn break_before(&self, _: &NSLayoutManager, index: usize) -> bool {
+            self.ivars().indents.try_borrow().map_or(true, |rows| {
+                let i = rows
+                    .entries
+                    .partition_point(|(range, _, _)| range.location < index);
+                i == 0 || index > rows.entries[i - 1].2
+            })
+        }
+
+        #[unsafe(method(layoutManager:shouldUseAction:forControlCharacterAtIndex:))]
+        fn action(
+            &self,
+            _: &objc2_app_kit::NSLayoutManager,
+            action: objc2_app_kit::NSControlCharacterAction,
+            index: usize,
+        ) -> objc2_app_kit::NSControlCharacterAction {
+            if self.ivars().hidden(index) {
+                objc2_app_kit::NSControlCharacterAction::ZeroAdvancement
+            } else {
+                action
+            }
+        }
+
+        #[unsafe(method(layoutManager:shouldGenerateGlyphs:properties:characterIndexes:font:forGlyphRange:))]
+        unsafe fn generate(
+            &self,
+            layout: &objc2_app_kit::NSLayoutManager,
+            glyphs: std::ptr::NonNull<u16>,
+            props: std::ptr::NonNull<objc2_app_kit::NSGlyphProperty>,
+            indexes: std::ptr::NonNull<usize>,
+            font: &objc2_app_kit::NSFont,
+            range: NSRange,
+        ) -> usize {
+            // SAFETY: Forward the complete callback inputs without keeping any pointers.
+            unsafe {
+                self.ivars()
+                    .generate(layout, glyphs, props, indexes, font, range)
+            }
+        }
+    }
+);
+
+impl LayoutDelegate {
+    pub(super) fn new() -> Retained<Self> {
+        let object = Self::alloc().set_ivars(Paint::default());
+        // SAFETY: The allocated NSObject subclass has initialized Rust ivars.
+        unsafe { msg_send![super(object), init] }
+    }
+}
+
 struct Rule {
     units: Range<usize>,
     reveal: Option<Range<usize>>,
@@ -83,25 +163,28 @@ impl Paint {
         self.current.get().is_some() || self.baseline.get().is_some()
     }
 
-    pub(super) fn selection(&self, view: &NSTextView) {
+    pub(super) fn selection(&self, view: &NSTextView) -> bool {
         if self.current.get().is_none() || self.updating.get() || view.hasMarkedText() {
-            return;
+            return false;
         }
         let next = view.selectedRange();
         let prev = self.selected.replace(next);
         if next == prev || self.rules.borrow().is_empty() {
-            return;
+            return false;
         }
         // SAFETY: The editor owns this layout manager while the delegate is installed.
         let Some(layout) = (unsafe { view.layoutManager() }) else {
-            return;
+            return false;
         };
         let len = view.string().length();
+        let mut changed = false;
         for rule in self.rules.borrow().iter() {
             if rule.units.end <= len && rule.active(prev) != rule.active(next) {
+                changed = true;
                 invalidate(&layout, NSRange::new(rule.units.start, rule.units.len()));
             }
         }
+        changed && !self.dirty.get()
     }
 
     pub(super) fn sync(
@@ -151,13 +234,12 @@ impl Paint {
         };
         let default = ControlStyle::default();
         let control = control.unwrap_or(&default);
-        let edit::Layout { spans, indents } = presentation
-            .map_or_else(edit::Layout::default, |p| {
-                (p.render)(value, control, p.accent)
-            });
+        let runs = presentation.map_or_else(std::rc::Rc::default, |p| {
+            super::measure::for_paint(value, control, p)
+        });
         self.updating.set(true);
         self.selected.set(view.selectedRange());
-        let mut rules = Vec::new();
+
         let body = super::super::apple_text::attributes(control.text);
         let full = NSRange::new(0, storage.length());
         storage.beginEditing();
@@ -165,6 +247,48 @@ impl Paint {
             // SAFETY: The attributes cover this editor's complete UTF-16 storage.
             unsafe { storage.setAttributes_range(Some(&body), full) };
         }
+        self.apply_runs(&storage, value, &runs.spans, control.text);
+        layout.setUsesFontLeading(height.is_none());
+        let base = height.map(|_| paragraph(height, 0., 0.));
+        view.setDefaultParagraphStyle(base.as_deref().map(AsRef::as_ref));
+        if let Some(style) = base {
+            // SAFETY: The attribute covers the complete current UTF-16 storage.
+            unsafe {
+                storage.addAttribute_value_range(NSParagraphStyleAttributeName, &style, full)
+            };
+        } else if !styled {
+            // SAFETY: Only clear the old fixed line height of this plain editor.
+            unsafe { storage.removeAttribute_range(NSParagraphStyleAttributeName, full) };
+        }
+        let mut rows = self.indents.borrow_mut();
+        rows.resolve(value, &runs.indents);
+        if !rows.entries.is_empty() {
+            let limit = rows.limit(view);
+            rows.apply(&storage, height, limit);
+        }
+        drop(rows);
+
+        self.baseline.set(height.map(|line| {
+            let font = style::font(control.text);
+            ((line + font.ascender() + font.descender()) * 0.5).round()
+        }));
+        layout.setDelegate(
+            self.presented()
+                .then(|| ProtocolObject::from_ref(&*delegate.ivars().paint)),
+        );
+        storage.endEditing();
+        if full.length > 0 {
+            invalidate(&layout, full);
+        }
+        if styled {
+            // SAFETY: The attributes contain AppKit keys and values from the editor's plain body style.
+            unsafe { view.setTypingAttributes(&body) };
+        }
+        self.updating.set(false);
+    }
+
+    fn apply_runs(&self, storage: &NSTextStorage, value: &str, spans: &[Span], body: TextStyle) {
+        let mut rules = Vec::new();
         let mut last = 0;
         let mut units = 0;
         let mut attrs = Vec::new();
@@ -172,7 +296,7 @@ impl Paint {
             range,
             style,
             display,
-        } in spans
+        } in spans.iter().cloned()
         {
             let Some(gap) = value.get(last..range.start) else {
                 continue;
@@ -184,7 +308,7 @@ impl Paint {
             units = start + raw.encode_utf16().count();
             last = range.end;
             let r = NSRange::new(start, units - start);
-            if style != control.text {
+            if style != body {
                 let paint = if let Some((_, a)) = attrs.iter().find(|(s, _)| *s == style) {
                     a
                 } else {
@@ -231,40 +355,26 @@ impl Paint {
             }
             rules.push(rule);
         }
-        layout.setUsesFontLeading(height.is_none());
-        let base = height.map(|_| paragraph(height, 0., 0.));
-        view.setDefaultParagraphStyle(base.as_deref().map(AsRef::as_ref));
-        if let Some(style) = base {
-            // SAFETY: The attribute covers the complete current UTF-16 storage.
-            unsafe {
-                storage.addAttribute_value_range(NSParagraphStyleAttributeName, &style, full)
-            };
-        } else if !styled {
-            // SAFETY: Only clear the old fixed line height of this plain editor.
-            unsafe { storage.removeAttribute_range(NSParagraphStyleAttributeName, full) };
-        }
-        let mut rows = self.indents.borrow_mut();
-        rows.resolve(value, indents);
-        if !rows.entries.is_empty() {
-            let limit = rows.limit(view);
-            rows.apply(&storage, height, limit);
-        }
-        drop(rows);
+
         self.rules.replace(rules);
-        self.baseline.set(height.map(|line| {
-            let font = style::font(control.text);
-            ((line + font.ascender() + font.descender()) * 0.5).round()
-        }));
-        layout.setDelegate(self.presented().then(|| ProtocolObject::from_ref(delegate)));
+    }
+
+    pub(super) fn prepare_measurement(
+        &self,
+        storage: &NSTextStorage,
+        value: &str,
+        runs: &edit::Layout,
+        body: TextStyle,
+        width: f64,
+        selection: NSRange,
+    ) {
+        self.selected.set(selection);
+        storage.beginEditing();
+        self.apply_runs(storage, value, &runs.spans, body);
+        let mut rows = self.indents.borrow_mut();
+        rows.resolve(value, &runs.indents);
+        rows.apply(storage, None, width * 0.85);
         storage.endEditing();
-        if full.length > 0 {
-            invalidate(&layout, full);
-        }
-        if styled {
-            // SAFETY: The attributes contain AppKit keys and values from the editor's plain body style.
-            unsafe { view.setTypingAttributes(&body) };
-        }
-        self.updating.set(false);
     }
 
     pub(super) unsafe fn generate(
@@ -341,7 +451,7 @@ fn paragraph(height: Option<f64>, first: f64, wrapped: f64) -> Retained<NSMutabl
 
 #[derive(Default)]
 struct Indents {
-    entries: Vec<(NSRange, edit::Indent)>,
+    entries: Vec<(NSRange, edit::Indent, usize)>,
     widest: f64,
     applied: f64,
 }
@@ -355,12 +465,12 @@ impl Indents {
         self.widest.min(width.max(0.) * 0.85)
     }
 
-    fn resolve(&mut self, value: &str, indents: Vec<edit::Indent>) {
+    fn resolve(&mut self, value: &str, indents: &[edit::Indent]) {
         self.entries.clear();
         self.widest = 0.;
         let mut pos = 0;
         let mut start = 0;
-        for indent in indents {
+        for indent in indents.iter().cloned() {
             let Some(gap) = value.get(pos..indent.start) else {
                 continue;
             };
@@ -377,7 +487,12 @@ impl Indents {
             let len = line.encode_utf16().count();
             self.widest = self.widest.max(indent.continuation);
             pos = indent.start + line.len();
-            self.entries.push((NSRange::new(start, len), indent));
+            let prefix = value
+                .get(indent.start..indent.body)
+                .filter(|s| s.len() <= line.len())
+                .unwrap_or_default();
+            let body = start + prefix.encode_utf16().count();
+            self.entries.push((NSRange::new(start, len), indent, body));
             start += len;
         }
     }
@@ -385,7 +500,7 @@ impl Indents {
     fn apply(&mut self, storage: &NSTextStorage, height: Option<f64>, limit: f64) {
         self.applied = limit;
         let mut previous = None;
-        for (range, indent) in &self.entries {
+        for (range, indent, _) in &self.entries {
             let end = indent.continuation.clamp(0., limit);
             let first = (indent.first_line - (indent.continuation - end)).max(0.);
             let style = match &previous {
