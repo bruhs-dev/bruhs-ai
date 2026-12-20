@@ -146,3 +146,44 @@ fn a_new_fork_can_regenerate_its_title_from_the_frozen_source() {
         "a new fork must be nameable from the frozen conversation"
     );
 }
+
+#[test]
+fn a_fork_title_uses_only_the_source_through_the_selected_reply() {
+    struct Host;
+    impl TitleHost for Host {
+        fn regenerate(&self, _: &TitleRequest) -> Result<String, String> {
+            panic!("automatic title must use the first turn")
+        }
+
+        fn first_title(&self, request: &TitleRequest) -> Result<String, FirstTitleFailure> {
+            let Some(parent) = &request.source else {
+                return Ok("Release plan".into());
+            };
+            assert_eq!(parent.title, "Release plan");
+            assert_eq!(parent.turns.len(), 2);
+            assert_eq!(parent.turns[0].text, "Plan the release");
+            assert_eq!(parent.turns[1].text, "Ship on Friday");
+            assert!(parent.turns.iter().all(|turn| turn.files.is_empty()));
+            assert_eq!(request.turns.len(), 1);
+            assert_eq!(request.turns[0].text, "What about Monday?");
+            Ok("Move release to Monday".into())
+        }
+    }
+
+    let (mut model, log) = test_model(None);
+    model.titles.host = Some(std::sync::Arc::new(Host));
+    let mut ui = Session::new(model, 1280., 740.);
+    answered(&mut ui, &log);
+    send(&mut ui, "Later parent message");
+    finish(&mut ui, &log, 1, "Not part of the fork", usage(1, 2, None));
+    assert!(open(&mut ui, "Fork from this response"));
+    send(&mut ui, "What about Monday?");
+    for _ in 0..2 {
+        for job in ui.take_requests() {
+            if job.key() == Some("regenerate-title") {
+                assert!(ui.complete(job.run().unwrap()));
+            }
+        }
+    }
+    assert_eq!(current(&ui).title, "Move release to Monday");
+}

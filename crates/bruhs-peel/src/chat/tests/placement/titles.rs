@@ -7,10 +7,10 @@ impl TitleHost for Suggestions {
         panic!("automatic naming must not regenerate from the whole conversation")
     }
 
-    fn first_title(&self, request: &TitleRequest) -> Result<String, String> {
+    fn first_title(&self, request: &TitleRequest) -> Result<String, FirstTitleFailure> {
         self.0.lock().unwrap().push(request.clone());
         if request.title == "Use local fallback" {
-            return Err("Synthetic suggestion unavailable".into());
+            return Err(FirstTitleFailure::Permanent);
         }
         Ok("Orchard repairs".into())
     }

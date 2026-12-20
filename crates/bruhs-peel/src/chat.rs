@@ -17,7 +17,7 @@ pub use crate::dock::settings::{About, Component};
 pub use crate::dock::tasks::handoff::WorkbenchHost;
 pub use crate::model_picker::RuntimeModelHost;
 pub use crate::task_threads::TaskThreadHost;
-pub use crate::titles::{TitleHost, TitleRequest, TitleSource, TitleTurn};
+pub use crate::titles::{FirstTitleFailure, TitleHost, TitleRequest, TitleSource, TitleTurn};
 pub use crate::trust::WorkspaceTrustHost;
 pub(crate) use composer::{limit_hint, Command as ComposerCommand, LIMIT_HINT_HEIGHT};
 pub(crate) use dictation::Command as DictationCommand;

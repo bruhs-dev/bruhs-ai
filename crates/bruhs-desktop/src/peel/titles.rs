@@ -3,7 +3,7 @@ use bruhs_models::{
     agent::{AgentProvider, Role},
     logic::prompt_suggestion::default_suggestion_model,
 };
-use bruhs_peel::chat::{TitleHost, TitleRequest, TitleTurn};
+use bruhs_peel::chat::{FirstTitleFailure, TitleHost, TitleRequest, TitleTurn};
 use serde::Deserialize;
 use std::{
     collections::{BTreeMap, HashMap},
@@ -82,7 +82,7 @@ fn reason(error: SuggestionError) -> String {
     }
 }
 
-fn conversation(turns: &[TitleTurn]) -> thread_title::Conversation {
+fn title_conversation(turns: &[TitleTurn]) -> thread_title::Conversation {
     thread_title::conversation(turns.iter().map(|turn| thread_title::TitleTurn {
         role: if turn.from_user {
             Role::User
@@ -94,20 +94,42 @@ fn conversation(turns: &[TitleTurn]) -> thread_title::Conversation {
     }))
 }
 
+enum Failure {
+    Invalid(&'static str),
+    Model(SuggestionError),
+}
+
+impl Failure {
+    fn kind(&self) -> FirstTitleFailure {
+        match self {
+            Self::Invalid(_)
+            | Self::Model(
+                SuggestionError::UsageReserved
+                | SuggestionError::InvalidRequest
+                | SuggestionError::UnsupportedProvider,
+            ) => FirstTitleFailure::Permanent,
+            Self::Model(_) => FirstTitleFailure::Temporary,
+        }
+    }
+}
+
 impl TitleHost for Host {
     fn regenerate(&self, request: &TitleRequest) -> Result<String, String> {
-        self.generate(request, false)
+        self.generate(request, false).map_err(|error| match error {
+            Failure::Invalid(reason) => reason.to_owned(),
+            Failure::Model(error) => reason(error),
+        })
     }
 
-    fn first_title(&self, request: &TitleRequest) -> Result<String, String> {
-        self.generate(request, true)
+    fn first_title(&self, request: &TitleRequest) -> Result<String, FirstTitleFailure> {
+        self.generate(request, true).map_err(|error| error.kind())
     }
 }
 
 impl Host {
-    fn generate(&self, request: &TitleRequest, initial: bool) -> Result<String, String> {
+    fn generate(&self, request: &TitleRequest, initial: bool) -> Result<String, Failure> {
         let Some(preferences) = Preferences::read(self.workspace.as_deref()) else {
-            return Err("Couldn’t read title settings.".into());
+            return Err(Failure::Invalid("Couldn’t read title settings."));
         };
         let mut model = preferences.model(&request.settings_path, &request.thread_model);
         if bruhs_core::text_generators::split_selection(&model).is_some()
@@ -126,7 +148,7 @@ impl Host {
         }
         let conversation = if initial {
             let [turn] = request.turns.as_slice() else {
-                return Err("Expected a single first message.".into());
+                return Err(Failure::Invalid("Expected a single first message."));
             };
             if !turn.from_user || (turn.text.trim().is_empty() && turn.files.is_empty()) {
                 return Ok(request.title.clone());
@@ -136,14 +158,14 @@ impl Host {
                 files: turn.files.clone(),
             }
         } else {
-            conversation(&request.turns)
+            title_conversation(&request.turns)
         };
         let source = request
             .source
             .as_ref()
             .map(|parent| thread_title::ForkSource {
                 title: parent.title.clone(),
-                history: conversation(&parent.turns).text,
+                history: title_conversation(&parent.turns).text,
             });
         let root = PathBuf::from(&request.project_path);
         let cwd = if root.is_dir() {
@@ -164,13 +186,35 @@ impl Host {
                 (!initial).then_some(request.title.as_str()),
                 source.as_ref(),
             ))
-            .map_err(reason)
+            .map_err(Failure::Model)
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::Preferences;
+    use super::{Failure, FirstTitleFailure, Preferences, SuggestionError};
+
+    #[test]
+    fn first_title_failures_respect_usage_and_invalid_requests() {
+        for error in [
+            SuggestionError::UsageReserved,
+            SuggestionError::InvalidRequest,
+            SuggestionError::UnsupportedProvider,
+        ] {
+            assert_eq!(Failure::Model(error).kind(), FirstTitleFailure::Permanent);
+        }
+        assert_eq!(
+            Failure::Invalid("settings").kind(),
+            FirstTitleFailure::Permanent
+        );
+        for error in [
+            SuggestionError::TimedOut,
+            SuggestionError::Busy,
+            SuggestionError::InvalidReply,
+        ] {
+            assert_eq!(Failure::Model(error).kind(), FirstTitleFailure::Temporary);
+        }
+    }
     use bruhs_peel::chat::{TitleRequest, TitleTurn};
 
     #[test]

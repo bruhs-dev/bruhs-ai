@@ -39,6 +39,13 @@ pub struct TitleRequest {
     pub turns: Vec<TitleTurn>,
 }
 
+/// Whether the title provider may be tried again for this first message.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FirstTitleFailure {
+    Temporary,
+    Permanent,
+}
+
 /// Suggests thread titles with the user's title model.
 pub trait TitleHost: Send + Sync {
     /// Runs on a worker and may block. The error is a sentence the user reads.
@@ -46,7 +53,7 @@ pub trait TitleHost: Send + Sync {
 
     /// Optionally refine the local title from the first user message only.
     /// Manual-only hosts keep the local title without invoking a model.
-    fn first_title(&self, request: &TitleRequest) -> Result<String, String> {
+    fn first_title(&self, request: &TitleRequest) -> Result<String, FirstTitleFailure> {
         Ok(request.title.clone())
     }
 }
@@ -201,6 +208,7 @@ impl Sidebar {
                     previous,
                     result: if initial {
                         host.first_title(&request)
+                            .or_else(|_| Ok(request.title.clone()))
                     } else {
                         host.regenerate(&request)
                     },
