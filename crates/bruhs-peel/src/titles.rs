@@ -3,6 +3,8 @@ use bruhs_models::logic::attachments::UploadedFile;
 use std::{collections::VecDeque, sync::Arc, time::Duration};
 
 mod first;
+mod pending;
+pub(crate) use pending::Pending;
 
 const WORK: peel::Key = "regenerate-title";
 pub(crate) const STATUS: peel::Key = "thread-status";
@@ -68,13 +70,20 @@ impl crate::chat::DesktopServices {
 }
 
 #[derive(Clone)]
+pub(crate) enum Failure {
+    First(FirstTitleFailure),
+    Manual(String),
+}
+
+#[derive(Clone)]
 pub(crate) enum Event {
+    Resume(std::time::Instant),
     First(u64),
     Regenerate(u64),
     Done {
         id: String,
         previous: String,
-        result: Result<String, String>,
+        result: Result<String, Failure>,
     },
     Expire,
 }
@@ -85,6 +94,7 @@ pub(crate) struct Titles {
     pub(crate) scoped: std::collections::BTreeMap<String, String>,
     pub(crate) host: Option<Arc<dyn TitleHost>>,
     waiting: VecDeque<first::Job>,
+    delayed: VecDeque<(std::time::Instant, first::Job)>,
     running: Option<first::Job>,
     pub(crate) status: Option<String>,
 }
@@ -95,16 +105,18 @@ impl Titles {
     }
 
     pub(crate) fn pending(&self, id: &str) -> bool {
-        self.running
-            .iter()
-            .chain(&self.waiting)
-            .any(|job| job.id == id)
+        self.jobs().any(|job| job.id == id)
     }
 }
 
 impl Sidebar {
     pub(crate) fn title_event(&mut self, event: Event, cx: &mut Context<Action>) {
         match event {
+            Event::Resume(deadline) => {
+                self.titles.resume(deadline, cx);
+                self.start_title(cx);
+                self.refresh();
+            }
             Event::First(key) => self.name_first_turn(key, cx),
             Event::Regenerate(key) => {
                 let Some(id) = self.ids.get(usize::try_from(key).unwrap_or(usize::MAX)) else {
@@ -148,7 +160,14 @@ impl Sidebar {
                         .get(&id)
                         .is_some_and(|thread| job.current(thread))
                 {
-                    self.finish_title(&id, &previous, result, manual, cx);
+                    if matches!(result, Err(Failure::First(FirstTitleFailure::Temporary))) {
+                        self.titles.defer(job, cx);
+                    } else {
+                        self.finish_title(&id, &previous, result, manual, cx);
+                    }
+                }
+                if !manual {
+                    self.schedule_checkpoint(cx, false);
                 }
                 self.start_title(cx);
                 self.refresh();
@@ -207,10 +226,9 @@ impl Sidebar {
                     id: thread_id,
                     previous,
                     result: if initial {
-                        host.first_title(&request)
-                            .or_else(|_| Ok(request.title.clone()))
+                        host.first_title(&request).map_err(Failure::First)
                     } else {
-                        host.regenerate(&request)
+                        host.regenerate(&request).map_err(Failure::Manual)
                     },
                 })
             }) {
@@ -226,7 +244,7 @@ impl Sidebar {
         &mut self,
         id: &str,
         previous: &str,
-        result: Result<String, String>,
+        result: Result<String, Failure>,
         manual: bool,
         cx: &mut Context<Action>,
     ) {
@@ -257,10 +275,8 @@ impl Sidebar {
                 }
                 self.schedule_checkpoint(cx, false);
             }
-            Err(reason) => {
-                if !manual {
-                    return;
-                }
+            Err(Failure::First(_)) => {}
+            Err(Failure::Manual(reason)) => {
                 self.show_thread_status(
                     &format!("Couldn’t regenerate the thread title. {reason}"),
                     cx,

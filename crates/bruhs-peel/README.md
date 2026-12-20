@@ -271,9 +271,20 @@ list. Moving focus away saves without moving it back. Escape cancels.
 Blank or unchanged titles keep their old value. The title editor appears
 on the card in AppKit and below the list on GTK and Win32.
 
-The native menu covers shelf actions and renaming. The shipping client's other menu
-actions, drag operations, quota recovery and project hooks remain outside
-this trial. Opening a saved copy never launches a hook.
+A new thread takes its title from the first prompt. The desktop can refine
+it with the project's title model. Choose **Regenerate title** to use the
+settled conversation. A fork also includes the source conversation up to
+the selected reply, even before you type in the fork. A manual rename wins
+over a suggestion still in progress.
+
+Temporary failures during automatic naming get two more attempts, after
+two and four seconds. Only the window that owns the desktop workspace
+can resume an interrupted automatic request. It checks the current title,
+first prompt and attachments before trying again. Resuming the title
+request never resends the chat. Manual regeneration runs once.
+
+Some row actions, drag operations, quota recovery and project hooks remain
+outside this trial. Opening a saved copy never launches a hook.
 
 Press Command-K or Control-K to search commands and threads. Thread search
 includes collapsed conversations, message text and `bruhs://thread/…` links

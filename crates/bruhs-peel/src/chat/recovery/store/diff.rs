@@ -32,6 +32,16 @@ pub(super) fn apply(doc: &str, base: &View, next: &View) -> Result<String, Store
     let mut edit = ObjectEdit::new();
     let root = Object::parse(&doc)?;
     merge(Some(&base.root), &next.root, Some(&root), &mut edit)?;
+    for (id, pending) in &next.titles {
+        if base.titles.get(id) != Some(pending) {
+            edit.merge("title_requests").set_value(id, pending)?;
+        }
+    }
+    for id in base.titles.keys() {
+        if !next.titles.contains_key(id) && present(root.get("title_requests")).is_some() {
+            edit.merge("title_requests").remove(id);
+        }
+    }
     if let Some(rules) = next
         .shortcuts
         .as_deref()

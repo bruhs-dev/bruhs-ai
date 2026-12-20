@@ -71,7 +71,10 @@ impl Sidebar {
         if self.titles.available() && !self.titles.pending(id) {
             self.titles.waiting.push_back(Job {
                 id: id.clone(),
-                initial: Some((Arc::downgrade(first), title.clone())),
+                initial: Some((
+                    Arc::downgrade(first),
+                    super::Pending::new(first, title.clone()),
+                )),
             });
         }
         if title != thread.title {
@@ -85,13 +88,13 @@ impl Sidebar {
 
 pub(super) struct Job {
     pub(super) id: String,
-    pub(super) initial: Option<(Weak<StoredMessage>, String)>,
+    pub(super) initial: Option<(Weak<StoredMessage>, super::Pending)>,
 }
 
 impl Job {
     pub(super) fn current(&self, thread: &Thread) -> bool {
-        self.initial.as_ref().is_none_or(|(message, title)| {
-            thread.title == *title
+        self.initial.as_ref().is_none_or(|(message, record)| {
+            thread.title == record.expected
                 && thread
                     .reply
                     .first_user_message()
@@ -131,5 +134,45 @@ impl crate::snapshot::ForkContext {
             })?;
             (!text.trim().is_empty()).then_some((from_user, text))
         })
+    }
+}
+
+impl super::Titles {
+    pub(super) fn defer(&mut self, mut job: Job, cx: &mut Context<Action>) {
+        let Some((_, record)) = &mut job.initial else {
+            return;
+        };
+        let Some(&seconds) = [2, 4].get(usize::from(record.failures)) else {
+            return;
+        };
+        record.failures += 1;
+        record.retry_at_ms = crate::EpochMs::now()
+            .as_millis()
+            .saturating_add(i64::try_from(seconds * 1000).unwrap_or(4000));
+        let now = std::time::Instant::now();
+        let deadline = now + std::time::Duration::from_secs(seconds);
+        let index = self.delayed.partition_point(|(at, _)| *at <= deadline);
+        self.delayed.insert(index, (deadline, job));
+        if index == 0 {
+            self.schedule_next(now, cx);
+        }
+    }
+
+    fn schedule_next(&self, now: std::time::Instant, cx: &mut Context<Action>) {
+        if let Some((deadline, _)) = self.delayed.front() {
+            cx.after(
+                "retry-first-title",
+                deadline.saturating_duration_since(now),
+                Action::Title(Event::Resume(*deadline)),
+            );
+        }
+    }
+
+    pub(super) fn resume(&mut self, deadline: std::time::Instant, cx: &mut Context<Action>) {
+        let now = std::time::Instant::now().max(deadline);
+        let ready = self.delayed.partition_point(|(at, _)| *at <= now);
+        self.waiting
+            .extend(self.delayed.drain(..ready).map(|(_, job)| job));
+        self.schedule_next(now, cx);
     }
 }

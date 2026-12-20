@@ -9,6 +9,9 @@ impl TitleHost for Suggestions {
 
     fn first_title(&self, request: &TitleRequest) -> Result<String, FirstTitleFailure> {
         self.0.lock().unwrap().push(request.clone());
+        if request.title == "Try again" {
+            return Err(FirstTitleFailure::Temporary);
+        }
         if request.title == "Use local fallback" {
             return Err(FirstTitleFailure::Permanent);
         }
@@ -75,6 +78,10 @@ fn a_failed_suggestion_keeps_the_local_title_without_an_error_banner() {
     send(&mut ui, "Use local fallback");
     run(&mut ui, "regenerate-title");
     assert_eq!(title(&ui), "Use local fallback");
+    assert!(!ui
+        .take_requests()
+        .into_iter()
+        .any(|r| r.key() == Some("retry-first-title")));
     assert!(ui.model().titles.status.is_none());
 }
 
@@ -121,4 +128,68 @@ fn initial_title_queue_never_sends_a_followup_into_the_naming_job() {
     assert_eq!(requests[1].turns.len(), 1);
     assert_eq!(requests[1].turns[0].text, "Second thread");
     assert_eq!(title(&ui), "Orchard repairs");
+}
+
+#[test]
+fn a_temporary_first_title_failure_retries_twice_without_blocking_other_threads() {
+    let (mut ui, _, requests) = with_titles();
+    send(&mut ui, "Try again");
+    run(&mut ui, "regenerate-title");
+    for seconds in [2, 4] {
+        let wake = ui
+            .take_requests()
+            .into_iter()
+            .find(|request| request.key() == Some("retry-first-title"))
+            .expect("a temporary title failure must schedule another attempt");
+        assert_eq!(wake.delay(), Some(std::time::Duration::from_secs(seconds)));
+        if seconds == 2 {
+            assert_eq!(title(&ui), "Try again");
+            ui.dispatch(Action::NewThread {
+                inherit_project: true,
+            });
+            send(&mut ui, "Other chat");
+            run(&mut ui, "regenerate-title");
+            assert_eq!(title(&ui), "Orchard repairs");
+        }
+        assert!(ui.complete(wake.run().unwrap()));
+        run(&mut ui, "regenerate-title");
+    }
+    assert!(!ui
+        .take_requests()
+        .into_iter()
+        .any(|r| r.key() == Some("retry-first-title")));
+    let prompts: Vec<_> = requests
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|request| request.turns[0].text.clone())
+        .collect();
+    assert_eq!(
+        prompts,
+        ["Try again", "Other chat", "Try again", "Try again"]
+    );
+    assert_eq!(title(&ui), "Orchard repairs");
+    assert!(ui.model().titles.status.is_none());
+}
+
+#[test]
+fn a_rename_while_waiting_for_a_title_retry_prevents_resubmission() {
+    let (mut ui, _, requests) = with_titles();
+    send(&mut ui, "Try again");
+    run(&mut ui, "regenerate-title");
+    let wake = ui
+        .take_requests()
+        .into_iter()
+        .find(|r| r.key() == Some("retry-first-title"))
+        .unwrap();
+    assert!(ui.input("rename-title", Input::Activate));
+    assert!(ui.input("title-rename", Input::Edit("Mine".into())));
+    assert!(ui.input("title-rename", Input::Activate));
+    assert!(ui.complete(wake.run().unwrap()));
+    assert!(!ui
+        .take_requests()
+        .into_iter()
+        .any(|r| r.key() == Some("regenerate-title")));
+    assert_eq!(requests.lock().unwrap().len(), 1);
+    assert_eq!(title(&ui), "Mine");
 }

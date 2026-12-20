@@ -1191,3 +1191,84 @@ fn the_first_prompt_names_the_real_project_thread_and_survives_reopen() {
     assert_eq!(sent.borrow().len(), 2);
     assert_eq!(read(&path)["threads"][0]["title"], expected);
 }
+
+#[test]
+fn an_interrupted_title_reopens_with_its_retry_budget_without_resending_chat() {
+    use crate::chat::{FirstTitleFailure, TitleHost, TitleRequest};
+
+    struct Host;
+    impl TitleHost for Host {
+        fn regenerate(&self, _: &TitleRequest) -> Result<String, String> {
+            panic!("unexpected manual request")
+        }
+
+        fn first_title(&self, request: &TitleRequest) -> Result<String, FirstTitleFailure> {
+            assert_eq!(request.turns.len(), 1);
+            assert_eq!(request.turns[0].text, "Repair the orchard");
+            Err(FirstTitleFailure::Temporary)
+        }
+    }
+    let dir = bruhs_os::temp::tempdir().unwrap();
+    let path = dir.path().join("desktop-state.json");
+    let sent = Sent::default();
+    let open = || {
+        launch_with(dir.path(), &path, None, &sent, |sidebar| {
+            sidebar.titles.host = Some(Arc::new(Host))
+        })
+        .unwrap()
+    };
+    let run = |ui: &mut Session<Sidebar>, key: &str| {
+        let job = ui
+            .take_requests()
+            .into_iter()
+            .find(|r| r.key() == Some(key))
+            .unwrap_or_else(|| panic!("missing {key}"));
+        assert!(ui.complete(job.run().unwrap()));
+    };
+    let mut ui = open();
+    let id = ui.model().current.clone();
+    send(&mut ui, "Repair the orchard");
+    run(&mut ui, "regenerate-title");
+    drop(ui);
+    let mut saved = read(&path);
+    assert_eq!(
+        saved["title_requests"][&id]["failures"], 1,
+        "the first title retry budget must survive a restart"
+    );
+    let pending = saved["title_requests"][&id].clone();
+    saved["title_requests"][&id]["retry_at_ms"] = i64::MAX.into();
+    saved["title_requests"]["other"] = json!({"unknown":true});
+    fs::write(&path, saved.to_string()).unwrap();
+    let mut ui = open();
+    let mut observer = open();
+    assert!(!observer
+        .take_requests()
+        .iter()
+        .any(|r| matches!(r.key(), Some("retry-first-title" | "regenerate-title"))));
+    drop(observer);
+    let timer = ui
+        .take_requests()
+        .into_iter()
+        .find(|r| r.key() == Some("retry-first-title"))
+        .unwrap();
+    assert!(timer.delay().unwrap() <= std::time::Duration::from_secs(4));
+    assert!(ui.complete(timer.run().unwrap()));
+    run(&mut ui, "regenerate-title");
+    run(&mut ui, "retry-first-title");
+    run(&mut ui, "regenerate-title");
+    assert!(!ui.model().titles.pending(&id));
+    drop(ui);
+    let mut saved = read(&path);
+    assert!(saved["title_requests"].get(&id).is_none());
+    assert_eq!(saved["title_requests"]["other"]["unknown"], true);
+    saved["title_requests"][&id] = pending;
+    saved["threads"][0]["messages"][0]["content"] = "Edited before reopening".into();
+    fs::write(&path, saved.to_string()).unwrap();
+    let mut ui = open();
+    assert!(!ui.model().titles.pending(&id));
+    assert!(!ui
+        .take_requests()
+        .iter()
+        .any(|r| matches!(r.key(), Some("retry-first-title" | "regenerate-title"))));
+    assert_eq!(sent.borrow().len(), 1);
+}

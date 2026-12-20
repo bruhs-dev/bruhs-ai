@@ -31,6 +31,7 @@ impl App for Sidebar {
         self.arm_quota(cx);
         self.arm_warm_summary(cx);
         self.resume_cleanup(cx);
+        self.resume_titles(cx);
         self.reconcile_pictures(cx);
         if self.live.is_some() {
             cx.focus("draft");

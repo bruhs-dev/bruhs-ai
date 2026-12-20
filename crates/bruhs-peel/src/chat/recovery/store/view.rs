@@ -7,6 +7,7 @@ use std::{collections::BTreeSet, sync::Arc};
 pub(super) struct View {
     pub(super) root: Map<String, Value>,
     pub(super) shortcuts: Option<Arc<Vec<bruhs_models::logic::keybindings::Keybinding>>>,
+    pub(super) titles: std::collections::BTreeMap<String, crate::titles::Pending>,
     pub(super) origins: BTreeSet<String>,
     pub(super) threads: Vec<Thread>,
 }
@@ -35,6 +36,11 @@ impl View {
         Ok(Self {
             root: root(state)?,
             shortcuts: state.peel_shortcuts.clone(),
+            titles: state
+                .store
+                .as_ref()
+                .map(|extras| extras.titles.clone())
+                .unwrap_or_default(),
             origins: state.thread_origins.keys().cloned().collect(),
             threads,
         })

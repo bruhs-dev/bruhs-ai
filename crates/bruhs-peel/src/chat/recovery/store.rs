@@ -16,6 +16,7 @@ mod view;
 
 #[derive(Clone, Default)]
 pub(super) struct Extras {
+    titles: BTreeMap<String, crate::titles::Pending>,
     ranks: BTreeMap<String, (Option<i64>, Option<i64>)>,
     placement: crate::chat::placement::Saved,
     roles: Option<serde_json::Value>,
@@ -30,6 +31,7 @@ impl Extras {
             .map(|(id, t)| (id.clone(), (t.shelf.pin_rank, t.shelf.active_rank)))
             .collect();
         Self {
+            titles: sidebar.pending_titles(),
             ranks,
             placement: crate::chat::placement::Saved::capture(sidebar),
             roles: sidebar.live.as_ref().map(|live| live.roles.saved()),
@@ -129,12 +131,12 @@ pub(in crate::chat) fn open(
     let adopted = std::str::from_utf8(doc)
         .ok()
         .and_then(|text| shared::store_version(text).ok().flatten());
-    let (mut sidebar, injected) = match load::restore(&mut initial, doc) {
+    let (mut sidebar, injected) = match load::restore(&mut initial, doc, read_only.is_none()) {
         Ok(opened) => opened,
         Err(error) => {
             let backup = fs::read(state_file::backup_path(path)).map_err(|_| error)?;
             read_only = Some(RECOVERED);
-            load::restore(&mut initial, &backup)?
+            load::restore(&mut initial, &backup, false)?
         }
     };
     let initial_model = sidebar.models.initial.id.clone();

@@ -32,7 +32,11 @@ fn field<T: DeserializeOwned>(object: &Object<'_>, name: &str) -> Option<T> {
         .and_then(|value| serde_json::from_str(value.get()).ok())
 }
 
-pub(super) fn restore(initial: &mut Sidebar, doc: &[u8]) -> io::Result<(Sidebar, Option<String>)> {
+pub(super) fn restore(
+    initial: &mut Sidebar,
+    doc: &[u8],
+    owner: bool,
+) -> io::Result<(Sidebar, Option<String>)> {
     let doc = std::str::from_utf8(doc).map_err(invalid)?;
     let root = Object::parse(doc).map_err(invalid)?;
     let records = shared::threads(doc).map_err(invalid)?;
@@ -174,6 +178,14 @@ pub(super) fn restore(initial: &mut Sidebar, doc: &[u8]) -> io::Result<(Sidebar,
         let access = sidebar.project_default_access(sidebar.threads[id].project);
         let thread = sidebar.threads.get_mut(id).expect("injected thread");
         thread.access_override = access;
+    }
+    if owner {
+        if let Some(saved) = root
+            .get("title_requests")
+            .and_then(|raw| serde_json::from_str(raw.get()).ok())
+        {
+            sidebar.restore_titles(saved);
+        }
     }
     sidebar.refresh_shelves();
     Ok((sidebar, injected))
