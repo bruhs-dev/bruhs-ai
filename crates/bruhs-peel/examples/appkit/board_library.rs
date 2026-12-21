@@ -61,6 +61,43 @@ fn click_blank(window: &NSWindow) {
     assert!(find_control(window, "board-edit").is_none());
 }
 
+fn edit_with_pointer(w: &NSWindow) {
+    use objc2_app_kit::{NSEvent, NSEventType};
+    use objc2_foundation::NSPoint;
+    click_blank(w);
+    let canvas = control(w, "board-surface");
+    let height = canvas.bounds().size.height;
+    let point = canvas.convertPoint_toView(NSPoint::new(107., height * 0.5 - 22.), None);
+    let event = |kind, point, count| {
+        NSEvent::mouseEventWithType_location_modifierFlags_timestamp_windowNumber_context_eventNumber_clickCount_pressure(
+            kind,point,Mod::empty(),0.,w.windowNumber(),None,1,count,1.
+        ).expect("shape click")
+    };
+    canvas.mouseDown(&event(NSEventType::LeftMouseDown, point, 1));
+    assert_eq!(canvas.bounds().size.height, height);
+    canvas.mouseDragged(&event(
+        NSEventType::LeftMouseDragged,
+        NSPoint::new(point.x + 32., point.y + 12.),
+        1,
+    ));
+    assert_eq!(canvas.bounds().size.height, height);
+    assert!(canvas
+        .accessibilityLabel()
+        .expect("shape accessibility label")
+        .to_string()
+        .contains("1 selected: Collect"));
+    canvas.mouseUp(&event(NSEventType::LeftMouseUp, point, 1));
+    assert_eq!(canvas.bounds().size.height, height - 36.);
+    click_blank(w);
+    assert_eq!(canvas.bounds().size.height, height);
+    canvas.mouseDown(&event(NSEventType::LeftMouseDown, point, 1));
+    canvas.mouseUp(&event(NSEventType::LeftMouseUp, point, 1));
+    assert_eq!(canvas.bounds().size.height, height - 36.);
+    canvas.mouseDown(&event(NSEventType::LeftMouseDown, point, 2));
+    focused(w, "board-dialog-editor");
+    println!("Pointer drag held at {height} pt. Double-click opened Collect after a 36 pt selection row appeared.");
+}
+
 fn populate(board: &mut BoardDocument) {
     use bruhs_models::whiteboard::{Color, Endpoint, Point, Rect, Shape, ShapeKind};
     for (z, key, x, title, kind, fill) in [
@@ -255,6 +292,13 @@ impl Scene {
     fn review(&self, w: &NSWindow, size: &str) {
         let snap = |name: &str| capture(w, &self.directory, &format!("{name}-{size}"));
         sharing(w, "Share with agents", true);
+        check_label(w, "board-status", "Saved");
+        check_label(w, "board-title", TITLES[1]);
+        check_label(w, "board-hint-next", "Tab: next shape");
+        check_label(w, "board-hint-edit", "Enter: edit");
+        check_label(w, "board-hint-create", "R then Enter: create");
+        let height = control(w, "board-surface").bounds().size.height;
+        assert!(find_control(w, "board-redo").is_none());
         snap("canvas");
         send_key(w, "\t", 48, Mod::empty());
         let surface = control(w, "board-surface");
@@ -263,6 +307,7 @@ impl Scene {
             .expect("canvas label")
             .to_string();
         assert!(label.contains("1 selected: Collect"), "{label}");
+        assert_eq!(surface.bounds().size.height, height - 36.);
         check_label(w, "board-selection-title", "Selection");
         snap("selected");
         for (key, dialog) in [
@@ -467,6 +512,23 @@ impl Scene {
                     return Some(step);
                 }
                 assert_eq!(title(&w), TITLES[1]);
+                w.setContentSize(NSSize::new(834., 570.));
+                press(&w, "board-fit");
+                sharing(&w, "Share with agents", true);
+                check_label(&w, "board-hint-create", "R then Enter: create");
+                capture(&w, &self.directory, "rail-canvas");
+                w.setContentSize(NSSize::new(640., 570.));
+                press(&w, "board-tools");
+                let commands = control(&w, "board-commands")
+                    .downcast::<NSTableView>()
+                    .expect("commands");
+                assert_eq!(
+                    usize::try_from(commands.numberOfRows()).expect("number of commands"),
+                    bruhs_models::whiteboard::BoardCommand::all().count()
+                );
+                capture(&w, &self.directory, "rail-commands");
+                send_key(&w, "\u{1b}", 53, Mod::empty());
+                focused(&w, "board-surface");
                 for (size, width, height) in [("wide", 1280., 900.), ("narrow", 610., 570.)] {
                     w.setContentSize(NSSize::new(width, height));
                     press(&w, "board-fit");
@@ -480,7 +542,7 @@ impl Scene {
                 }
                 send_key(&w, "\u{1b}", 53, Mod::empty());
                 focused(&w, "board-surface");
-                press(&w, "board-edit");
+                edit_with_pointer(&w);
                 let editor = control(&w, "board-dialog-editor")
                     .downcast::<NSTextView>()
                     .expect("shape editor");
@@ -530,6 +592,12 @@ impl Scene {
                 if !self.saved(3) {
                     return Some(step);
                 }
+                let redo = control(&w, "board-redo")
+                    .downcast::<objc2_app_kit::NSButton>()
+                    .expect("redo");
+                assert!(redo.isEnabled());
+                assert_eq!(redo.title().to_string(), "Redo");
+                capture(&w, &self.directory, "redo");
                 click_blank(&w);
                 send_key(&w, "\t", 48, Mod::Shift);
                 let label = control(&w, "board-surface")

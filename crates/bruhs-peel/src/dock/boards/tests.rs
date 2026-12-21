@@ -1053,9 +1053,11 @@ fn apple_canvas_mermaid_preview_never_creates_before_explicit_confirmation() {
 fn apple_canvas_selection_edits_connects_and_links_without_moving_the_surface() {
     let (mut ui, store) = open();
     store.0.lock().unwrap().refuse_save = false;
-    let bounds = ui.node(SURFACE).unwrap().bounds;
+    let mut bounds = ui.node(SURFACE).unwrap().bounds;
     draw(&mut ui, 32.);
     finish(&mut ui);
+    bounds.y += 36.;
+    bounds.height -= 36.;
     assert_eq!(ui.node(SURFACE).unwrap().bounds, bounds);
     assert!(
         ui.input("board-edit", Input::Activate),
@@ -1178,4 +1180,164 @@ fn apple_canvas_sharing_requires_the_displayed_board_and_permission() {
     ui.dispatch(stale);
     assert!(!document(&ui).agent_read);
     assert_eq!(store.0.lock().unwrap().attempts, [1, 2, 3, 4]);
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn apple_canvas_selection_and_status_rows_keep_hints_and_redo_reachable() {
+    let (mut ui, store) = open();
+    store.0.lock().unwrap().refuse_save = false;
+    ui.resize(610., 570.);
+    let area = |ui: &Session<Sidebar>, key| ui.node(key).unwrap().bounds;
+    let initial = area(&ui, SURFACE);
+    let status = area(&ui, "board-status");
+    assert!(
+        status.y > area(&ui, "board-share").y,
+        "Save status belongs below the drawing tools"
+    );
+    assert!(status.y + status.height <= initial.y);
+    assert!(ui.node("board-redo").is_none());
+    draw(&mut ui, 32.);
+    finish(&mut ui);
+    let selected = area(&ui, SURFACE);
+    assert_eq!(selected.y, initial.y + 36.);
+    assert_eq!(selected.height, initial.height - 36.);
+    assert_eq!(area(&ui, "board-status").y, status.y + 36.);
+    assert!(area(&ui, "board-edit").y < area(&ui, "board-status").y);
+    press(&mut ui, "board-undo");
+    finish(&mut ui);
+    assert_eq!(area(&ui, SURFACE), initial);
+    assert!(area(&ui, "board-redo").y < initial.y);
+    press(&mut ui, "board-redo");
+    finish(&mut ui);
+    assert_eq!(document(&ui).shapes.len(), 1);
+    assert!(ui.node("board-redo").is_none());
+    for width in [610., 600., 834., 1200.] {
+        ui.resize(width, 570.);
+        let surface = area(&ui, SURFACE);
+        for (key, label) in [
+            ("board-hint-next", "Tab: next shape"),
+            ("board-hint-move", "Arrows: move"),
+            ("board-hint-connect", "C: connect next"),
+            ("board-hint-edit", "Enter: edit"),
+            ("board-hint-create", "R then Enter: create"),
+        ] {
+            let hint = ui.node(key).expect("visible keyboard hint");
+            assert_eq!(hint.control.name(), label);
+            assert!(hint.bounds.y >= surface.y + surface.height);
+            assert!(hint.bounds.x + hint.bounds.width <= width);
+            assert!(hint.bounds.y + hint.bounds.height <= 570.);
+        }
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn apple_canvas_retains_the_pressed_shape_during_drag_and_double_click() {
+    let (mut ui, store) = open();
+    store.0.lock().unwrap().refuse_save = false;
+    ui.resize(610., 570.);
+    let initial = ui.node(SURFACE).unwrap().bounds;
+    draw(&mut ui, 32.);
+    finish(&mut ui);
+    press(&mut ui, "board-select");
+    let pointer = |ui: &mut Session<Sidebar>, event| ui.dispatch(edit(Command::Draw(event)));
+    let down = |x, y, clicks| DrawEvent::Press {
+        x,
+        y,
+        shift: false,
+        pan: false,
+        clicks,
+    };
+    let up = |x, y| DrawEvent::Release { x, y };
+    let clear = |ui: &mut Session<Sidebar>| {
+        pointer(ui, down(220., 80., 1));
+        pointer(ui, up(220., 80.));
+        assert_eq!(ui.node(SURFACE).unwrap().bounds, initial);
+    };
+    clear(&mut ui);
+    pointer(&mut ui, down(40., 42., 1));
+    assert_eq!(ui.node(SURFACE).unwrap().bounds, initial);
+    pointer(&mut ui, DrawEvent::Drag { x: 72., y: 58. });
+    assert_eq!(ui.node(SURFACE).unwrap().bounds, initial);
+    pointer(&mut ui, up(72., 58.));
+    finish(&mut ui);
+    let shape = document(&ui).shapes.values().next().unwrap();
+    assert_eq!((shape.rect.x, shape.rect.y), (64., 48.));
+    assert_eq!(
+        ui.node(SURFACE).unwrap().bounds.y,
+        initial.y + 36.,
+        "Selection controls appear after the drag"
+    );
+    clear(&mut ui);
+    pointer(&mut ui, down(72., 58., 1));
+    pointer(&mut ui, up(72., 58.));
+    pointer(&mut ui, down(72., 22., 2));
+    assert_eq!(ui.take_focus(), Some("board-dialog-editor"));
+    assert!(ui.input("board-dialog-editor", Input::Edit("Moved".into())));
+    press(&mut ui, "board-dialog-apply");
+    finish(&mut ui);
+    assert_eq!(document(&ui).shapes.values().next().unwrap().text, "Moved");
+    clear(&mut ui);
+    pointer(&mut ui, down(150., 120., 1));
+    pointer(&mut ui, DrawEvent::Drag { x: 40., y: 24. });
+    assert_eq!(ui.node(SURFACE).unwrap().bounds, initial);
+    pointer(&mut ui, up(40., 24.));
+    assert_eq!(ui.node(SURFACE).unwrap().bounds.y, initial.y + 36.);
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn apple_canvas_toolbar_and_commands_cross_the_sidebar_breakpoints() {
+    let (mut ui, _) = open();
+    for width in [
+        320., 480., 540., 581., 582., 595., 596., 639., 640., 700., 829., 830., 834., 843., 844.,
+        1081., 1082., 1239., 1240., 1407., 1408.,
+    ] {
+        ui.resize(width, 570.);
+        let surface = ui.node(SURFACE).unwrap().bounds;
+        let command = ui.node("board-tools").unwrap().bounds;
+        assert!(
+            command.width >= 28. && command.x + command.width <= width,
+            "Commands at {width}"
+        );
+        if surface.width >= 582. {
+            for key in [
+                "board-select",
+                "board-hand",
+                "board-rectangle",
+                "board-ellipse",
+                "board-arrow",
+                "board-text",
+                "board-note",
+                "board-frame",
+                "board-draw",
+                "board-image",
+                "board-fit",
+                "board-undo",
+                "board-zoom",
+                "board-share",
+            ] {
+                let item = ui
+                    .node(key)
+                    .unwrap_or_else(|| panic!("{key} missing at {width}"));
+                let r = item.bounds;
+                assert!(
+                    r.x >= surface.x && r.x + r.width <= width && r.height >= 28.,
+                    "{key} at {width}: {r:?}"
+                );
+            }
+        }
+        press(&mut ui, "board-tools");
+        let peel::Control::List { rows, .. } = &ui.node("board-commands").unwrap().control else {
+            panic!()
+        };
+        assert!(rows
+            .items()
+            .iter()
+            .map(|i| i.label.as_ref())
+            .eq(Tool::all().map(Tool::label)));
+        assert!(ui.dismiss_dialog());
+        assert_eq!(ui.take_focus(), Some(SURFACE));
+    }
 }

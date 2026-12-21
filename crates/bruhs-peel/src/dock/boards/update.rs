@@ -3,6 +3,62 @@ use commands::Effect;
 use jobs::Pick;
 use prompt::{Prompt, ResultKind};
 
+impl Seat {
+    fn pointer_layout(&mut self, event: &mut DrawEvent) {
+        let editor = &self.input.editor;
+        match event {
+            DrawEvent::Press {
+                x,
+                y,
+                shift: false,
+                pan: false,
+                clicks: 2,
+            } if self.input.tool == BoardTool::Select => {
+                if let Some(first) = self.pointer.take() {
+                    let movement = first.height - self.size.1;
+                    if movement == f64::from(controls::SELECTION_HEIGHT)
+                        && editor.selection.len() == 1
+                    {
+                        if let Some(anchor) = first.anchor {
+                            let near =
+                                (*x - anchor.x).abs() < 5. && (*y + movement - anchor.y).abs() < 5.;
+                            if near
+                                && editor
+                                    .hit(editor.camera.world(anchor), 6. / editor.camera.zoom)
+                                    .is_some_and(|id| editor.selection.contains(&id))
+                            {
+                                *x = anchor.x;
+                                *y = anchor.y;
+                            }
+                        }
+                    }
+                }
+            }
+            DrawEvent::Press {
+                x,
+                y,
+                pan: false,
+                shift,
+                ..
+            } if self.input.tool == BoardTool::Select => {
+                let selected = !editor.selection.is_empty();
+                self.pointer = Some(PointerLayout {
+                    selected,
+                    anchor: (!selected && !*shift).then_some(board::Point::new(*x, *y)),
+                    height: self.size.1,
+                });
+            }
+            DrawEvent::Drag { .. } => {
+                if let Some(pointer) = &mut self.pointer {
+                    pointer.anchor = None;
+                }
+            }
+            DrawEvent::Release { .. } => {}
+            _ => self.pointer = None,
+        }
+    }
+}
+
 impl Boards {
     pub(super) fn update(&mut self, cmd: Command, cx: &mut Context<Action>) {
         let result = match cmd {
@@ -73,7 +129,7 @@ impl Boards {
             self.show(Prompt::catalog(), cx);
         }
     }
-    fn draw(&mut self, event: DrawEvent, cx: &mut Context<Action>) -> Result<(), String> {
+    fn draw(&mut self, mut event: DrawEvent, cx: &mut Context<Action>) -> Result<(), String> {
         let Some(s) = &mut self.seat else {
             return Ok(());
         };
@@ -82,6 +138,9 @@ impl Boards {
             && matches!(&event,DrawEvent::Key{key,primary:false,..} if !matches!(key.as_str(),"h"|"v"|"tab"|"escape"))
         {
             return Ok(());
+        }
+        if cfg!(target_os = "macos") && !frozen {
+            s.pointer_layout(&mut event);
         }
         let selecting = matches!(event, DrawEvent::Press { pan: false, .. })
             && s.input.tool == BoardTool::Select;

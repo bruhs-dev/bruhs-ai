@@ -105,7 +105,14 @@ pub(crate) struct Boards {
     pending_import: Option<PortableBoard>,
     fault: Option<String>,
 }
+struct PointerLayout {
+    selected: bool,
+    anchor: Option<board::Point>,
+    height: f64,
+}
+
 struct Seat {
+    pointer: Option<PointerLayout>,
     input: board::BoardInput,
     writer: Option<Arc<dyn BoardSave>>,
     saved: u64,

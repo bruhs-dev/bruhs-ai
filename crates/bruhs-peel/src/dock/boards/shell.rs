@@ -168,10 +168,11 @@ pub(super) fn canvas_bar(
     bounds: Rect,
     title: View<Action>,
     state: View<Action>,
+    desktop: bool,
 ) -> View<Action> {
     let inset = boards.title_inset;
     let usable = bounds.width - f64::from(inset);
-    let compact = usable < 910.;
+    let compact = usable < if desktop { 996. } else { 910. };
     let ready = !boards.busy && boards.can_replace();
     let back = if compact {
         icon(
@@ -194,7 +195,7 @@ pub(super) fn canvas_bar(
             .width(112)
     }
     .enabled(ready);
-    let [tools, import, new] = actions(compact, true);
+    let [tools, import, new] = actions(compact, !desktop);
     let projects = folder(boards, compact);
     let file = files(compact).enabled(!boards.busy);
     let tools = tools.enabled(!boards.busy);
@@ -211,12 +212,48 @@ pub(super) fn canvas_bar(
     let state = state.height(18);
     let title = title.height(20).control_style(ControlStyle {
         text: peel::TextStyle {
-            size: if compact { 14 } else { 16 },
+            size: if compact && !desktop { 14 } else { 16 },
             ..appearance::theme().heading
         },
         truncate_tail: true,
         ..Default::default()
     });
+    if desktop {
+        let mut bar = vec![];
+        if inset > 0 {
+            bar.push(offset);
+        }
+        if boards.show_toggle && usable >= 720. {
+            bar.push(
+                icon(
+                    "board-toggle",
+                    "Toggle sidebar",
+                    icons::PANEL_LEFT,
+                    Action::ToggleSidebar,
+                )
+                .width(26),
+            );
+        }
+        bar.push(chat);
+        if !compact {
+            let width = appearance::small_action_width(
+                boards
+                    .seat
+                    .as_ref()
+                    .map_or("", |seat| seat.input.editor.document().title.as_str()),
+                16,
+            )
+            .clamp(96, 260);
+            bar.push(title.width(width));
+            bar.push(projects.width(120));
+            bar.push(spacer());
+        } else {
+            bar.push(title);
+            bar.push(projects);
+        }
+        bar.extend([back, file, tools, import, new]);
+        return row(bar).gap(6).center_items().padding_xy(8, 8);
+    }
     if bounds.width < 540. {
         let tools = tools.width(88);
         if usable < 270. {

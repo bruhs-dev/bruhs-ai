@@ -54,6 +54,7 @@ fn board(writable: bool) -> Demo {
     let input = board::BoardInput::new(editor);
     let mut app = Demo::default();
     app.boards.seat = Some(Seat {
+        pointer: None,
         saved: input.editor.document().revision,
         projection: Default::default(),
         drawing: Some(render::Projection::default().drawing(&input, &BTreeMap::new(), 320., 180.)),
@@ -131,7 +132,14 @@ fn surface_size_matches_layout_while_resizing_and_changing_save_state() {
                 )
             );
             assert!(surface.height >= 100.);
-            assert!(ui.node("board-tools").unwrap().bounds.width >= 75.);
+            let commands = ui.node("board-tools").unwrap();
+            assert_eq!(commands.control.name(), "Commands");
+            if cfg!(target_os = "macos") && (600.0..996.0).contains(&width) {
+                assert_eq!(commands.bounds.width, 28.);
+                assert!(ui.node("board-new").unwrap().bounds.width >= 106.);
+            } else {
+                assert!(commands.bounds.width >= 75.);
+            }
             assert!(ui.node("board-status").is_some());
             assert!(ui.node("board-title").is_some());
         }

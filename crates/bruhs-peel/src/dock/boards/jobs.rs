@@ -250,6 +250,7 @@ impl Boards {
                 let saved = board.revision;
                 let editor = board::BoardEditor::new(board).map_err(|e| e.to_string())?;
                 self.seat = Some(Seat {
+                    pointer: None,
                     input: board::BoardInput::new(editor),
                     writer: item.writer,
                     saved,

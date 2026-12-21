@@ -6,8 +6,11 @@ use peel::{
     button, column, drawing, heading, label, list_box, row, spacer, ControlStyle, Rect, View,
 };
 
+mod desktop;
 #[cfg(test)]
 mod tests;
+
+pub(super) const SELECTION_HEIGHT: u16 = 36;
 
 const GROUP: Key = "board-tool-group";
 
@@ -163,20 +166,31 @@ struct Layout {
     columns: usize,
     toolbar: u16,
     context: u16,
+    status: u16,
     desktop: bool,
 }
 
 impl Layout {
-    fn new(bounds: Rect) -> Self {
+    fn new(bounds: Rect, seat: Option<&Seat>) -> Self {
         let header = if bounds.width < 540. { 70 } else { 44 };
         let footer = if bounds.height < 340. { 32 } else { 44 };
-        if cfg!(target_os = "macos") && bounds.width >= 600. && bounds.height >= 416. {
+        if cfg!(target_os = "macos") && bounds.width >= 582. && bounds.height >= 416. {
+            let selected = seat.is_some_and(|s| {
+                let editor = &s.input.editor;
+                if editor.movement.is_some() || editor.selection_box.is_some() {
+                    if let Some(pointer) = &s.pointer {
+                        return pointer.selected;
+                    }
+                }
+                !editor.selection.is_empty()
+            });
             return Self {
                 header,
-                footer: if bounds.width < 930. { 64 } else { 42 },
+                footer: if bounds.width < 930. { 64 } else { 37 },
                 columns: if bounds.width >= 834. { 10 } else { 7 },
-                toolbar: 76,
-                context: 36,
+                toolbar: if bounds.width >= 1160. { 44 } else { 76 },
+                context: if selected { SELECTION_HEIGHT } else { 0 },
+                status: 37,
                 desktop: true,
             };
         }
@@ -198,6 +212,7 @@ impl Layout {
             footer,
             columns,
             desktop: false,
+            status: 0,
             toolbar: if fits { toolbar } else { 0 },
             context: if cfg!(target_os = "macos")
                 && bounds.width >= 280.
@@ -211,18 +226,20 @@ impl Layout {
     }
 }
 
-pub(super) fn size(_boards: &Boards, bounds: Rect) -> (f64, f64) {
-    let layout = Layout::new(bounds);
+pub(super) fn size(boards: &Boards, bounds: Rect) -> (f64, f64) {
+    let layout = Layout::new(bounds, boards.seat.as_ref());
     (
         bounds.width.max(0.),
         (bounds.height
-            - f64::from(layout.header + layout.footer + layout.toolbar + layout.context))
+            - f64::from(
+                layout.header + layout.footer + layout.toolbar + layout.context + layout.status,
+            ))
         .max(0.),
     )
 }
 
 fn canvas(boards: &Boards, seat: &Seat, bounds: Rect) -> View<Action> {
-    let layout = Layout::new(bounds);
+    let layout = Layout::new(bounds, boards.seat.as_ref());
     let theme = appearance::theme();
     let editor = &seat.input.editor;
     let doc = editor.document();
@@ -244,7 +261,7 @@ fn canvas(boards: &Boards, seat: &Seat, bounds: Rect) -> View<Action> {
     let title = heading("board-title", &doc.title);
     let state = caption("board-status", status).width(84);
     let header = if cfg!(target_os = "macos") {
-        shell::canvas_bar(boards, bounds, title, state)
+        shell::canvas_bar(boards, bounds, title, state, layout.desktop)
     } else if bounds.width < 540. {
         column([
             row([chat(boards), back, tools]).gap(4).height(32),
@@ -287,7 +304,7 @@ fn canvas(boards: &Boards, seat: &Seat, bounds: Rect) -> View<Action> {
                 .background(theme.surface),
         );
     }
-    if layout.context > 0 {
+    if layout.desktop || layout.context > 0 {
         let selected = Arc::new(Selection {
             board: doc.id.clone(),
             project: doc.project_path.clone(),
@@ -296,13 +313,27 @@ fn canvas(boards: &Boards, seat: &Seat, bounds: Rect) -> View<Action> {
             shapes: editor.selection.clone(),
         });
         if layout.desktop {
-            content.push(desktop_tools(seat, &layout, selected.clone()));
+            content.push(desktop::tools(
+                seat,
+                &layout,
+                selected.clone(),
+                bounds.width,
+            ));
         }
-        content.push(
-            context(seat, bounds, layout.desktop, &selected)
-                .height(layout.context)
-                .background(chrome),
-        );
+        if layout.context > 0 {
+            content.push(
+                context(seat, bounds, layout.desktop, &selected)
+                    .height(layout.context)
+                    .background(chrome),
+            );
+        }
+        if layout.desktop {
+            content.push(
+                desktop::status(seat, status)
+                    .height(layout.status)
+                    .background(chrome),
+            );
+        }
     }
     let selection = board::selection_caption(editor);
     let privacy = if doc.agent_read {
@@ -337,93 +368,67 @@ fn canvas(boards: &Boards, seat: &Seat, bounds: Rect) -> View<Action> {
         )
         .drawing_font(theme.body.font),
     );
-    let mut footer = vec![if boards.notice.is_empty() {
-        let text = if layout.desktop {
-            let hint = if seat.writer.is_none() {
-                "Tab for next shape · Shift-Tab for previous shape"
-            } else if bounds.width < 930. {
-                "Tab for next shape · Arrows to move · C to connect next\nEnter to edit · R then Enter to create"
-            } else {
-                "Tab for next shape · Arrows to move · C to connect next · Enter to edit · R then Enter to create"
-            };
-            format!("{hint}     {selection}")
-        } else if bounds.width >= 580. {
-            format!("{tool}     {privacy}     {selection}")
-        } else {
-            format!("{tool}, {selection}")
-        };
-        caption("board-selection", &text).fill_height()
-    } else {
-        label("board-notice", &boards.notice)
-            .fill_height()
-            .control_style(ControlStyle {
-                text: theme.body,
-                wrap_label: true,
-                ..Default::default()
-            })
-    }];
     let linked = editor
         .selection
         .iter()
-        .any(|id| doc.shapes.get(id).is_some_and(|s| !s.links.is_empty()));
-    if linked {
-        footer.push(
+        .any(|id| doc.shapes.get(id).is_some_and(|s| !s.links.is_empty()))
+        .then(|| {
             button("board-links", "Links", edit(Command::Links))
                 .width(62)
-                .enabled(!boards.busy),
-        );
-    }
-    if layout.desktop && layout.columns == 7 {
-        footer.push(
-            appearance::controls()
-                .small_button(
-                    "board-redo",
-                    "Redo",
-                    None,
-                    run(Op::Redo),
-                    bruhs_ui::controls::ButtonStyle::Outline,
-                    chrome,
-                )
-                .enabled(seat.writer.is_some() && editor.can_redo()),
-        );
-    }
-    if !layout.desktop {
-        if bounds.width >= 680. {
-            for (key, cmd, available) in [
-                ("board-undo", BoardAction::Undo, editor.can_undo()),
-                ("board-redo", BoardAction::Redo, editor.can_redo()),
-            ] {
-                footer.push(
-                    button(key, cmd.label(), run(cmd))
-                        .width(64)
-                        .enabled(seat.writer.is_some() && available),
-                );
-            }
-        }
-        if bounds.width >= 380. {
-            footer.push(button("board-fit", "Fit", run(BoardAction::Fit)).width(56));
-        }
-        footer.push(
-            button("board-zoom", zoom, run(BoardAction::ResetZoom))
-                .width(68)
+                .enabled(!boards.busy)
+        });
+    let footer = if layout.desktop && boards.notice.is_empty() {
+        desktop::hints(seat, &selection, layout.footer == 64, linked)
+    } else {
+        let mut footer = vec![if boards.notice.is_empty() {
+            let text = if bounds.width >= 580. {
+                format!("{tool}     {privacy}     {selection}")
+            } else {
+                format!("{tool}, {selection}")
+            };
+            caption("board-selection", &text).fill_height()
+        } else {
+            label("board-notice", &boards.notice)
+                .fill_height()
                 .control_style(ControlStyle {
                     text: theme.body,
-                    accessibility_label: Some(format!(
-                        "Reset zoom from {:.0}%",
-                        editor.camera.zoom * 100.
-                    )),
+                    wrap_label: true,
                     ..Default::default()
-                }),
-        );
-    }
-    content.push(
-        row(footer)
-            .gap(6)
-            .center_items()
-            .padding_xy(10, 0)
-            .height(layout.footer)
-            .background(chrome),
-    );
+                })
+        }];
+        footer.extend(linked);
+        if !layout.desktop {
+            if bounds.width >= 680. {
+                for (key, cmd, available) in [
+                    ("board-undo", BoardAction::Undo, editor.can_undo()),
+                    ("board-redo", BoardAction::Redo, editor.can_redo()),
+                ] {
+                    footer.push(
+                        button(key, cmd.label(), run(cmd))
+                            .width(64)
+                            .enabled(seat.writer.is_some() && available),
+                    );
+                }
+            }
+            if bounds.width >= 380. {
+                footer.push(button("board-fit", "Fit", run(BoardAction::Fit)).width(56));
+            }
+            footer.push(
+                button("board-zoom", zoom, run(BoardAction::ResetZoom))
+                    .width(68)
+                    .control_style(ControlStyle {
+                        text: theme.body,
+                        accessibility_label: Some(format!(
+                            "Reset zoom from {:.0}%",
+                            editor.camera.zoom * 100.
+                        )),
+                        ..Default::default()
+                    }),
+            );
+        }
+        row(footer).gap(6).center_items().padding_xy(10, 0)
+    };
+    content.push(footer.height(layout.footer).background(chrome));
     column(content).gap(0).background(theme.window)
 }
 
@@ -474,7 +479,7 @@ fn tool_button(tool: BoardTool, seat: &Seat, show_key: bool) -> View<Action> {
                 "{name}, {shortcut}{}",
                 if active { ", selected" } else { "" }
             ));
-        return if active {
+        return if active && !show_key {
             control.background(theme.selection).corner_radius(8)
         } else {
             control
@@ -549,22 +554,7 @@ fn context(seat: &Seat, bounds: Rect, desktop: bool, selected: &Arc<Selection>) 
     let editor = &seat.input.editor;
     let theme = appearance::theme();
     let surface = if desktop { theme.window } else { theme.surface };
-    let doc = editor.document();
-    let revision = || {
-        let access = if doc.agent_read {
-            "Shared with agents"
-        } else {
-            "Private"
-        };
-        caption(
-            "board-revision",
-            &format!("Revision {} · {access}", doc.revision),
-        )
-    };
-    if desktop && editor.selection.is_empty() {
-        return row([revision()]).center_items().padding_xy(10, 0);
-    }
-    if editor.selection.is_empty() {
+    if !desktop && editor.selection.is_empty() {
         let hint = if seat.writer.is_none() {
             "Tab selects the next shape · Shift-Tab selects the previous shape"
         } else if bounds.width >= 724. {
@@ -580,10 +570,17 @@ fn context(seat: &Seat, bounds: Rect, desktop: bool, selected: &Arc<Selection>) 
     }
     let mut parts = Vec::new();
     if bounds.width >= 400. {
-        parts.push(caption("board-selection-title", "Selection").width(86));
+        parts.push(
+            caption("board-selection-title", "Selection").width(if desktop { 78 } else { 86 }),
+        );
     }
     for (key, name, command, width) in [
-        ("board-edit", "Edit text", Op::EditText, 78),
+        (
+            "board-edit",
+            "Edit text",
+            Op::EditText,
+            if desktop { 87 } else { 78 },
+        ),
         ("board-connect", "Connect next", Op::ConnectNext, 110),
         ("board-link", "Link", Op::Link, 54),
     ] {
@@ -602,85 +599,9 @@ fn context(seat: &Seat, bounds: Rect, desktop: bool, selected: &Arc<Selection>) 
                 .enabled(allowed(seat, command)),
         );
     }
-    if desktop {
-        parts.push(revision());
-    } else {
-        parts.push(spacer());
-    }
-    row(parts).gap(6).center_items().padding_xy(10, 0)
-}
-
-fn desktop_tools(seat: &Seat, layout: &Layout, selected: Arc<Selection>) -> View<Action> {
-    let theme = appearance::theme();
-    let editor = &seat.input.editor;
-    let tools = BoardTool::ALL;
-    let tool = |tool: BoardTool| {
-        let len = u16::try_from(tool.label().len()).expect("tool name");
-        let width = 32 + 8 * len + if seat.input.tool == tool { 16 } else { 0 };
-        tool_button(tool, seat, true).width(width)
-    };
-    let (top, bottom) = tools.split_at(layout.columns);
-    let mut second = bottom.iter().copied().map(tool).collect::<Vec<_>>();
-    let controls = appearance::controls();
-    let button = |key, title, action| {
-        controls
-            .small_button(
-                key,
-                title,
-                None,
-                run(action),
-                bruhs_ui::controls::ButtonStyle::Outline,
-                theme.window,
-            )
-            .height(30)
-    };
-    second.push(button("board-fit", "Fit", Op::Fit).width(48));
-    for (key, action, available) in [
-        ("board-undo", Op::Undo, editor.can_undo()),
-        ("board-redo", Op::Redo, editor.can_redo()),
-    ] {
-        if action == Op::Redo && layout.columns == 7 {
-            continue;
-        }
-        second.push(
-            button(key, action.label(), action)
-                .width(58)
-                .enabled(seat.writer.is_some() && available),
-        );
-    }
-    let zoom = format!("{:.0}%", editor.camera.zoom * 100.);
-    second.push(
-        button("board-zoom", &zoom, Op::ResetZoom)
-            .width(58)
-            .accessibility(format!("Reset zoom from {zoom}")),
-    );
-    let name = if selected.shared {
-        "Stop agent sharing"
-    } else {
-        "Share with agents"
-    };
-    second.push(
-        controls
-            .small_button(
-                "board-share",
-                name,
-                None,
-                edit(Command::Selection(selected, Op::Share)),
-                bruhs_ui::controls::ButtonStyle::Outline,
-                theme.window,
-            )
-            .enabled(allowed(seat, Op::Share))
-            .height(30),
-    );
-    second.push(spacer());
-    column([
-        row(top.iter().copied().map(tool).chain([spacer()]))
-            .gap(4)
-            .height(30),
-        row(second).gap(4).height(30),
-    ])
-    .gap(4)
-    .height(layout.toolbar)
-    .padding_xy(8, 6)
-    .background(theme.window)
+    parts.push(spacer());
+    row(parts)
+        .gap(if desktop { 8 } else { 6 })
+        .center_items()
+        .padding_xy(if desktop { 8 } else { 10 }, 0)
 }
