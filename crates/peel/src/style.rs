@@ -137,7 +137,7 @@ pub struct Raster {
     pub scale: std::num::NonZeroU8,
 }
 
-/// An opt-in UIKit document shortcut shown beyond a distance from the end.
+/// An opt-in Apple document shortcut shown beyond a distance from the end.
 #[derive(PartialEq)]
 pub struct ScrollToEnd {
     pub name: &'static str,

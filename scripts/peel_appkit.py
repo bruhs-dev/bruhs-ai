@@ -26,6 +26,7 @@ SCENES = {
     "people": "AppKit People passed",
     "plugins": "AppKit Plugins passed",
     "devices": "AppKit Devices passed",
+    "transcript": "AppKit live transcript passed",
     "composer-files": "AppKit draft attachments passed",
     "workspace": "AppKit Workspace passed",
     "database": "AppKit Databases passed",
@@ -133,6 +134,8 @@ def main():
         probes = [("--dock", SCENES["dock"]), ("--drawn-dock", SCENES["dock"])]
     if options.scene:
         probes = [("--" + options.scene, SCENES[options.scene])]
+        if options.scene == "transcript":
+            probes = [("--transcript", f"AppKit live transcript passed {case}") for case in ("wide", "narrow", "wide-tail", "narrow-tail")]
         if options.scene == "composer-files":
             probes = [("--composer-files", f"AppKit draft attachments passed {case}") for case in ("single", "multi", "many", "error")]
         if options.scene == "workspace":
@@ -187,10 +190,10 @@ def main():
                     renderer.extend(["--env", "BRUHS_REPLY_SAMPLES=0", "--env", f"PEEL_REPLY_CAPTURE={folder}"])
                 else:
                     args = [str(folder)]
-            if options.scene in ("workspace", "composer-files"):
+            if options.scene in ("workspace", "composer-files", "transcript"):
                 args.append(marker.split()[-1])
                 renderer.extend(["--env", f"HOME={root}", "--env", f"CFFIXED_USER_HOME={root}"])
-            if background_library or options.scene in ("workspace", "composer-files", "task-details", "workbench", "notes", "people", "plugins", "devices", "api", "database", "crew", "project-settings", "provider-setup", "automations", "creation", "inbox", "inbox-split", "knowledge", "capture", "local-inbox", "thread-import", "move-in", "prediction", "maintenance", "notifications", "terminal-workspace", "shortcuts", "diagnostics", "usage-limits", "appearance", "vault", "environments", "backup", "meetings", "meeting-dock", "meeting-speakers"):
+            if background_library or options.scene in ("workspace", "composer-files", "transcript", "task-details", "workbench", "notes", "people", "plugins", "devices", "api", "database", "crew", "project-settings", "provider-setup", "automations", "creation", "inbox", "inbox-split", "knowledge", "capture", "local-inbox", "thread-import", "move-in", "prediction", "maintenance", "notifications", "terminal-workspace", "shortcuts", "diagnostics", "usage-limits", "appearance", "vault", "environments", "backup", "meetings", "meeting-dock", "meeting-speakers"):
                 renderer.extend(["-g", "--env", "PEEL_CAPTURE_BACKGROUND=1"])
             subprocess.run(["open", "-nW", *renderer, "--stdout", stdout, "--stderr", stderr,
                             app, "--args", action, *args], check=True, timeout=60 if options.dock or options.scene == "dock" else 30)

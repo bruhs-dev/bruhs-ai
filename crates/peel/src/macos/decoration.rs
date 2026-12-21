@@ -493,6 +493,19 @@ fn style_at(storage: &NSTextStorage, at: usize) -> Option<Retained<NSParagraphSt
     .and_then(|value| value.downcast::<NSParagraphStyle>().ok())
 }
 
+pub(super) fn icon_line_end(view: &NSTextView, at: usize) -> Option<f64> {
+    // SAFETY: The document owns this storage while placing its actions on the AppKit thread.
+    let storage = unsafe { view.textStorage() }?;
+    if at >= storage.length() {
+        return None;
+    }
+    let (_, shape) = runs(&storage, NSRange::new(at, 1)).pop()?;
+    if !matches!(shape, Shape::Icon { .. }) {
+        return None;
+    }
+    Some(style_at(&storage, at)?.tailIndent())
+}
+
 fn head_indent(storage: &NSTextStorage, at: usize) -> f64 {
     style_at(storage, at).map_or(0., |style| style.firstLineHeadIndent())
 }

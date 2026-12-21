@@ -240,6 +240,17 @@ impl History {
                     call.output = Some(text);
                     call.is_error = error;
                     edits_changed |= changes_file(call);
+                } else {
+                    message
+                        .tool_calls
+                        .push(bruhs_models::logic::transcript::ToolCall {
+                            id,
+                            text_offset: Some(message.content.len()),
+                            tool: "Tool result".into(),
+                            input: serde_json::Value::Null,
+                            output: Some(text),
+                            is_error: error,
+                        });
                 }
             }
             Event::Usage(usage) => {

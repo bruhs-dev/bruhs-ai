@@ -659,6 +659,8 @@ impl App for Sidebar {
                     fill: Some(appearance::theme().window),
                     text_padding: Some((TRANSCRIPT_SIDE_PADDING, TRANSCRIPT_TOP_PADDING)),
                     search_match: self.find_match(found.as_ref()),
+                    #[cfg(target_os = "macos")]
+                    scroll_to_end: Some(&snapshot::History::SCROLL_TO_END),
                     ..ControlStyle::default()
                 });
                 let transcript = match progress {

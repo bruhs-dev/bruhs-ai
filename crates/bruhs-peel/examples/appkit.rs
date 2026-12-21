@@ -180,6 +180,9 @@ mod terminal_workspace;
 #[path = "appkit/thread_import.rs"]
 mod thread_import;
 #[cfg(target_os = "macos")]
+#[path = "appkit/transcript.rs"]
+mod transcript;
+#[cfg(target_os = "macos")]
 #[path = "appkit/trust.rs"]
 mod trust;
 #[cfg(target_os = "macos")]
@@ -307,6 +310,12 @@ fn main() -> std::io::Result<()> {
             Some("--people") => return people::run(args.next().expect("capture directory").into()),
             Some("--plugins") => {
                 return plugins::run(args.next().expect("capture directory").into())
+            }
+            Some("--transcript") => {
+                return transcript::run(
+                    args.next().expect("capture directory").into(),
+                    args.next().expect("case").to_string_lossy().into_owned(),
+                )
             }
             Some("--composer-files") => {
                 return composer_files::run(
