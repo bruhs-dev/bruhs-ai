@@ -380,11 +380,21 @@ directory even when another process is running Cargo outside the coordinator.
 Other requests queue. The extra cache lives in `target/check-coordinator/build`.
 The runner removes it before and after a run if it exceeds `BRUHS_CHECK_CACHE_GIB`
 (default 16 GiB), and the target sweep removes it while it is idle, so a
-killed run cannot leave it unbounded. Allow room for a larger peak during the build. Check runs also
-sweep old `target/checks-*` and `target/coverage-*` folders and cap Cargo
-`incremental/` (`BRUHS_TARGET_INCREMENTAL_GIB`, default 8 GiB) and `deps/`
+killed run cannot leave it unbounded. Allow room for a larger peak during the build.
+Coordinated check runs and `scripts/engineering.py` default to
+`CARGO_INCREMENTAL=0` to prevent stale incremental sessions from accumulating
+across short-lived or agent runs (set `CARGO_INCREMENTAL=1` to opt in for local
+iteration). Check runs also sweep old `target/checks-*`, `target/coverage-*`,
+and `target/regressions-*` folders, prune stale abandoned ad-hoc scratch/stage
+directories (`verify-*`, `*-stage`, `*-isolated`, staged repo copies, and
+ad-hoc sub-targets past `BRUHS_TARGET_SCRATCH_HOURS`, default 6 h), and cap
+Cargo `incremental/` (`BRUHS_TARGET_INCREMENTAL_GIB`, default 8 GiB) and `deps/`
 (`BRUHS_TARGET_DEPS_GIB`, default 25 GiB) via `scripts/target_budget.py`
-(`--dry-run` reports reclaimable space; `BRUHS_TARGET_SWEEP=0` disables it).
+(`--dry-run` reports reclaimable space; `--scan-parent` is repeatable and
+`--worktrees` discovers `git worktree list` checkouts). Do not set
+`BRUHS_TARGET_SWEEP=0` in automated or agent runs (reserve it for debugging
+retention), and do not spawn unbounded custom `CARGO_TARGET_DIR` directories or
+staged repository copies under `target/` without removing them when done.
 
 Use `--snapshot` during concurrent editing. It copies Git-visible files,
 including staged and untracked work, into a temporary local repository and

@@ -68,7 +68,9 @@ def transplant(args, before, after):
     command = ["cargo", "run", "--quiet", "--offline", "--locked", "--manifest-path",
                str(ROOT / "tools/rust-comments/Cargo.toml"), "--target-dir", str(ROOT / "target/rust-comments"),
                "--bin", "test_item", "--", str(old), str(new), args.test]
-    parser = subprocess.run(command, cwd=ROOT, capture_output=True, text=True, timeout=180)
+    parser_env = dict(os.environ)
+    parser_env.setdefault("CARGO_INCREMENTAL", "0")
+    parser = subprocess.run(command, cwd=ROOT, env=parser_env, capture_output=True, text=True, timeout=180)
     if parser.returncode:
         raise ValueError(parser.stderr.strip() or "Unable to locate test function")
     start, end, left, right = json.loads(parser.stdout)
@@ -102,6 +104,7 @@ def run_test(root, folder, label, args, command):
     env = dict(os.environ, CARGO_NET_OFFLINE="true", CARGO_TERM_COLOR="never", RUST_BACKTRACE="0",
                CARGO_PROFILE_TEST_DEBUG="0", BRUHS_SERVER_URL="http://127.0.0.1:0",
                BRUHS_CAPTURE_URL="http://127.0.0.1:0")
+    env.setdefault("CARGO_INCREMENTAL", "0")
     timed_out = False
     start = time.monotonic()
     with tempfile.TemporaryDirectory() as target, log.open("wb") as output:

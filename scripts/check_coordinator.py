@@ -130,6 +130,7 @@ def build_slot(report, env):
             # A run killed before its cleanup leaves the cache over budget, so check on entry too.
             report["coordination"]["cache_evicted_before"] = enforce_budget(SPARE, report["cache_gib"] * GIB)
             env["CARGO_TARGET_DIR"] = str(SPARE.absolute())
+        env.setdefault("CARGO_INCREMENTAL", "0")
         try:
             yield
         finally:

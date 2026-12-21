@@ -97,6 +97,7 @@ def outcome(case, code, log):
 def test(root, case, log, *, exact):
     env = dict(os.environ, CARGO_TARGET_DIR=str(Path("target/regression-build").resolve()),
                CARGO_TERM_COLOR="never", CARGO_PROFILE_TEST_DEBUG="0", CARGO_NET_OFFLINE="true")
+    env.setdefault("CARGO_INCREMENTAL", "0")
     command = ["cargo", "test", "--locked", "--offline", "-p", "bruhs-models", "--lib", "--",
                "--format", "pretty", "--test-threads=1"]
     command.extend(["--exact", case.oracle] if exact else [case.module + "::"])
