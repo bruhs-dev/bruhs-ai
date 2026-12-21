@@ -24,11 +24,11 @@ impl<A> View<A> {
     }
 
     /// Deliver a command from an item's menu without selecting or opening it.
-    pub fn on_context_menu(mut self, action: fn(u64, Key) -> A) -> Self {
+    pub fn on_context_menu(mut self, action: impl Fn(u64, Key) -> A + 'static) -> Self {
         let Kind::Leaf(_, Control::List { context, .. }) = &mut self.kind else {
             panic!("on_context_menu requires a list")
         };
-        *context = Some(action);
+        *context = Some(Box::new(action));
         self
     }
 

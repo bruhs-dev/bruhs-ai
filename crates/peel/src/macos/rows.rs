@@ -676,10 +676,42 @@ fn menu_button(view: &NSView) -> Option<Retained<NSView>> {
     })
 }
 
-struct Command {
-    list: crate::Key,
+pub(super) struct Command {
+    owner: objc2::rc::Weak<Target>,
     row: u64,
     key: crate::Key,
+    binding: Option<std::sync::Arc<[crate::RowCommand]>>,
+}
+
+impl Command {
+    pub(super) fn new(owner: &Target, row: &crate::Item, key: crate::Key) -> Self {
+        Self {
+            owner: objc2::rc::Weak::new(owner),
+            row: row.id,
+            key,
+            binding: row.cell_commands.clone(),
+        }
+    }
+
+    pub(super) fn invoke(&self) -> bool {
+        let Some(owner) = self.owner.load() else {
+            return false;
+        };
+        if let Some(binding) = &self.binding {
+            let rows = owner.ivars().rows.borrow();
+            let same = rows
+                .position(self.row)
+                .and_then(|i| rows.items()[i].cell_commands.as_ref())
+                .is_some_and(|now| std::sync::Arc::ptr_eq(now, binding));
+            if !same {
+                return false;
+            }
+        }
+        super::send(super::Event::Input(
+            owner.ivars().key,
+            crate::Input::ContextMenu(self.row, self.key),
+        ))
+    }
 }
 
 objc2::define_class!(
@@ -693,8 +725,7 @@ objc2::define_class!(
     impl CommandTarget {
         #[unsafe(method(peelRowCommand:))]
         fn invoke(&self, _: &NSMenuItem) {
-            let command = self.ivars();
-            super::send(super::Event::Input(command.list, crate::Input::ContextMenu(command.row, command.key)));
+            self.ivars().invoke();
         }
     }
 );
@@ -718,11 +749,8 @@ impl Target {
                 menu.addItem(&item);
                 continue;
             }
-            let target = CommandTarget::alloc(self.mtm()).set_ivars(Command {
-                list: self.ivars().key,
-                row: row.id,
-                key: command.key,
-            });
+            let target =
+                CommandTarget::alloc(self.mtm()).set_ivars(Command::new(self, row, command.key));
             // SAFETY: NSObject init takes no arguments. The represented object
             // retains this target for the lifetime of the single-sender action.
             unsafe {

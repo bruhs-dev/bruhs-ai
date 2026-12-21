@@ -9,8 +9,12 @@ use super::{
 use bruhs_models::logic::keybindings::{default_keybindings, Keybinding};
 use bruhs_peel::chat::{desktop_with_files, DesktopServices, FileStore, KeymapDisk, KeymapFile};
 use dispatch2::{DispatchQueue, DispatchTime};
-use objc2_app_kit::{NSEventModifierFlags as Mod, NSTableView, NSTextField, NSTextInputClient};
-use objc2_foundation::{NSRange, NSString};
+use objc2::rc::Retained;
+use objc2_app_kit::{
+    NSAccessibility, NSButton, NSEventModifierFlags as Mod, NSMenu, NSTableView, NSTextField,
+    NSTextInputClient,
+};
+use objc2_foundation::{NSPoint, NSRange, NSSize, NSString};
 use std::{
     path::PathBuf,
     sync::{Arc, Mutex},
@@ -64,6 +68,10 @@ impl KeymapFile for Bridge {
     }
 }
 
+thread_local! {
+    static OLD_MENU: std::cell::RefCell<Option<Retained<NSMenu>>> = const {std::cell::RefCell::new(None)};
+}
+
 struct Scene {
     root: bruhs_os::temp::TempDir,
     dir: PathBuf,
@@ -103,6 +111,15 @@ impl Scene {
             "knowledge-search",
             "local-empty",
             "draft",
+            "keyboard-capture-2",
+            "keyboard-record",
+            "keyboard-search",
+            "keyboard-capture-2",
+            "keyboard-capture-2",
+            "keyboard-capture-1",
+            "keyboard-capture-1",
+            "keyboard-capture-1",
+            "keyboard-capture-1",
         ];
         if find_control(w, ready[step]).is_none() {
             return Some(step);
@@ -119,6 +136,55 @@ impl Scene {
             assert!(shortcut(w, ",", 43, false));
             press(w, "settings-keyboard");
         };
+        let menu = || {
+            let list = control(w, "keyboard-list")
+                .downcast::<NSTableView>()
+                .expect("shortcut list");
+            assert_eq!(list.numberOfRows(), 1);
+            list.menuForEvent(&super::mac::secondary_click(w, &list, 0))
+                .expect("options")
+        };
+        let select = |menu: &NSMenu, name: &str| {
+            let index = menu.indexOfItemWithTitle(&NSString::from_str(name));
+            assert!(index >= 0, "missing {name}");
+            menu.performActionForItemAtIndex(index);
+        };
+        let keycap = |id: &str, expected: &str| {
+            let cap = control(w, id)
+                .downcast::<NSButton>()
+                .expect("shortcut button");
+            let label = cap
+                .accessibilityLabel()
+                .expect("accessible shortcut")
+                .to_string();
+            assert_eq!(label, expected);
+            assert!(cap.isAccessibilityElement());
+            // SAFETY: The button belongs to the mounted test window on the main thread.
+            let group = unsafe { cap.superview() }.expect("command cell");
+            assert!(
+                group
+                    .accessibilityChildren()
+                    .is_some_and(|children| children.iter().any(|child| child
+                        .downcast_ref::<NSButton>()
+                        .is_some_and(|button| std::ptr::eq(button, &*cap)))),
+                "shortcut is missing from the accessibility group"
+            );
+            let frame = cap.convertRect_toView(cap.bounds(), None);
+            let center = NSPoint::new(
+                frame.origin.x + frame.size.width * 0.5,
+                frame.origin.y + frame.size.height * 0.5,
+            );
+            let hit = w
+                .contentView()
+                .expect("content")
+                .hitTest(center)
+                .expect("button hit");
+            assert!(
+                hit.isDescendantOf(&cap),
+                "the row intercepted a shortcut click"
+            );
+            cap
+        };
         match step {
             0 => {
                 let chat = draft(w);
@@ -126,7 +192,116 @@ impl Scene {
                 replace(&chat, DRAFT);
                 settings();
             }
-            1 | 13 => edit(),
+            1 => edit(),
+            13 => {
+                capture("list");
+                type_field(w, "keyboard-search", "Toggle sidebar");
+                return Some(27);
+            }
+            27 => {
+                capture("filtered");
+                w.setContentSize(NSSize::new(680., 720.));
+                capture("narrow-filtered");
+                let _ = keycap(
+                    "keyboard-capture-1",
+                    "Change Toggle sidebar shortcut, Command + B",
+                );
+                let second = keycap(
+                    "keyboard-capture-2",
+                    &format!("Change Toggle sidebar shortcut, Command + R, {CONDITION}"),
+                );
+                assert!(second.accessibilityPerformPress());
+            }
+            28 => {
+                assert_eq!(text("keyboard-when"), CONDITION);
+                assert!(w.firstResponder().as_deref() == Some(&*control(w, "keyboard-record")));
+                capture("narrow-record");
+                w.setContentSize(NSSize::new(1152., 814.));
+                capture("record");
+                assert!(shortcut(w, "y", 16, true));
+                capture("recorded");
+                press(w, "keyboard-builder");
+                assert_eq!(text("keyboard-when"), CONDITION);
+                press(w, "keyboard-condition-done");
+                press(w, "keyboard-customize");
+                assert_eq!(text("keyboard-key"), "mod+shift+y");
+                press(w, "keyboard-cancel");
+            }
+            29 => {
+                let list = control(w, "keyboard-list")
+                    .downcast::<NSTableView>()
+                    .expect("list");
+                assert!(w.makeFirstResponder(Some(&list)));
+                enter(w);
+                return Some(14);
+            }
+            30 => {
+                OLD_MENU.with_borrow_mut(|saved| *saved = Some(menu()));
+                let mut file = self.disk.0.lock().expect("file");
+                file.rules.last_mut().expect("alternative").key = "mod+y".into();
+                file.changed = true;
+                drop(file);
+                press(w, "keyboard-refresh");
+            }
+            31 => {
+                let second = control(w, "keyboard-capture-2");
+                if !second
+                    .accessibilityLabel()
+                    .expect("second")
+                    .to_string()
+                    .contains("Command + Y")
+                {
+                    return Some(step);
+                }
+                OLD_MENU.with_borrow_mut(|saved| {
+                    select(
+                        &saved.take().expect("old menu"),
+                        &format!("Remove ⌘R ({CONDITION})"),
+                    )
+                });
+                assert!(
+                    find_control(w, "keyboard-capture-2").is_some(),
+                    "stale action removed a newer alternative"
+                );
+                select(&menu(), &format!("Remove ⌘Y ({CONDITION})"));
+            }
+            32 => {
+                let file = self.disk.0.lock().expect("file");
+                if file.writes < 2 {
+                    return Some(step);
+                }
+                assert_eq!(file.rules, default_keybindings());
+                drop(file);
+                select(&menu(), "Remove");
+                return Some(33);
+            }
+            33 => {
+                let file = self.disk.0.lock().expect("file");
+                if file.writes < 3 {
+                    return Some(step);
+                }
+                drop(file);
+                let unset = keycap("keyboard-capture-1", "Set Toggle sidebar shortcut");
+                assert!(unset.accessibilityPerformPress());
+                press(w, "keyboard-customize");
+                assert_eq!(text("keyboard-key"), "");
+                press(w, "keyboard-cancel");
+            }
+            34 => select(&menu(), "Reset"),
+            35 => {
+                let file = self.disk.0.lock().expect("file");
+                if file.writes < 4 {
+                    return Some(step);
+                }
+                assert_eq!(file.rules, default_keybindings());
+                drop(file);
+                let _ = keycap(
+                    "keyboard-capture-1",
+                    "Change Toggle sidebar shortcut, Command + B",
+                );
+                capture("reset");
+                return None;
+            }
             2 => {
                 press(w, "keyboard-add");
                 press(w, "keyboard-record");
@@ -274,7 +449,18 @@ impl Scene {
                 assert!(w.firstResponder().as_deref() == Some(&*chat));
                 assert_eq!(chat.string().to_string(), DRAFT);
                 capture("history-return");
-                return None;
+                settings();
+                type_field(w, "keyboard-search", "Toggle sidebar");
+                let mut file = self.disk.0.lock().expect("file");
+                file.rules.push(Keybinding {
+                    command: "sidebar.toggle".into(),
+                    key: "mod+r".into(),
+                    when: Some(CONDITION.into()),
+                });
+                file.changed = true;
+                drop(file);
+                press(w, "keyboard-refresh");
+                return Some(30);
             }
             _ => unreachable!(),
         }
@@ -327,7 +513,7 @@ pub(super) fn run(dir: PathBuf) -> std::io::Result<()> {
             root,
             disk,
             dir,
-            deadline: Instant::now() + Duration::from_secs(15),
+            deadline: Instant::now() + Duration::from_secs(23),
         }
         .drive(0)
     });

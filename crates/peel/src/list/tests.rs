@@ -350,3 +350,33 @@ fn list_row_tab_stops_are_opt_in_and_leave_the_list_at_both_ends() {
     .unwrap();
     assert_eq!(headings.next_tab_stop(Some(0), false), Some(3));
 }
+
+#[test]
+fn template_label_commands_remain_separate_from_menus_and_follow_row_constraints() {
+    let cmd = |key| RowCommand {
+        key,
+        label: "Record".into(),
+    };
+    let item = Item::new(42, "More")
+        .context_menu([cmd("remove")])
+        .cell_commands([cmd("primary"), cmd("second"), RowCommand::separator()])
+        .disable_commands(["second"]);
+    let rows = Rows::new([
+        item,
+        Item::new(17, "Header")
+            .cell_commands([cmd("primary")])
+            .heading(),
+    ])
+    .unwrap();
+    let row = &rows.items()[0];
+    assert!(row.allows_command("primary"));
+    assert!(row.allows_command("remove"));
+    assert!(!row.allows_command("second"));
+    assert!(!row.allows_command(""));
+    assert!(!row.allows_command("missing"));
+    assert_eq!(row.commands.as_deref().unwrap(), [cmd("remove")]);
+    assert!(!rows.items()[1].allows_command("primary"));
+    let mut list = rows.searchable(str::to_lowercase, |r| r.label.to_string());
+    assert!(list.set_query("more"));
+    assert!(list.rows().items()[0].allows_command("primary"));
+}

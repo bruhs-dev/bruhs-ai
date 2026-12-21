@@ -103,7 +103,7 @@ impl Dock {
                 && form.person().is_some())
             .then(|| edit(Edit::Submit));
         }
-        self.record_key(key)
+        self.record_key(key, focus)
     }
 }
 

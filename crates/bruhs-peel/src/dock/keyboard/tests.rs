@@ -855,3 +855,86 @@ fn keyboard_reload_button_reads_current_file_without_writes_and_preserves_filter
         matches!(&ui.node("keyboard-key").unwrap().control,peel::Control::Field{value,..} if value=="mod+shift+o")
     );
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn keyboard_keycap_records_only_the_pressed_alternative_and_retains_its_condition() {
+    let disk = Arc::new(Disk::default());
+    let mut ui = with_disk(disk.clone());
+    let mut rules = default_keybindings();
+    let index = rules
+        .iter()
+        .position(|r| r.command == "sidebar.toggle")
+        .unwrap();
+    let mut extra = rules[index].clone();
+    extra.key = "mod+r".into();
+    extra.when = Some("composerFocus && !turnRunning".into());
+    rules.push(extra.clone());
+    disk.edit(rules.clone());
+    ui.dispatch(change(Edit::Poll));
+    settle(&mut ui);
+    assert!(ui.input(FILTER, Input::Edit("Toggle sidebar".into())));
+    assert!(
+        ui.input(LIST, Input::ContextMenu(index as u64, "keyboard-capture-2")),
+        "second keycap must record the second shortcut"
+    );
+    assert_eq!(ui.take_focus(), Some(RECORD));
+    assert!(ui.shortcut(Shortcut::character('y', true, false), Some(RECORD)));
+    assert!(ui.input("keyboard-save", Input::Activate));
+    settle(&mut ui);
+    extra.key = "mod+shift+y".into();
+    *rules.last_mut().unwrap() = extra;
+    assert_eq!(disk.contents().as_ref(), Some(&rules));
+    assert!(ui.input(
+        LIST,
+        Input::ContextMenu(index as u64, "keyboard-menu-remove-2")
+    ));
+    settle(&mut ui);
+    assert_eq!(disk.contents(), Some(default_keybindings()));
+}
+
+#[test]
+fn keyboard_recording_is_suspended_while_the_condition_field_has_focus() {
+    let mut ui = page();
+    find(&mut ui, "Toggle sidebar");
+    assert!(ui.input(RECORD, Input::Activate));
+    assert!(
+        !ui.shortcut(
+            Shortcut::character('a', false, false),
+            Some("keyboard-when")
+        ),
+        "editing the condition must not record Select All"
+    );
+    assert!(!ui.input("keyboard-save", Input::Activate));
+    assert!(ui.shortcut(Shortcut::character('r', false, false), Some(RECORD)));
+}
+
+#[test]
+fn keyboard_outside_edits_invalidate_pending_removal_from_the_old_menu() {
+    let disk = Arc::new(Disk::default());
+    let mut ui = with_disk(disk.clone());
+    let mut rules = default_keybindings();
+    let index = rules
+        .iter()
+        .position(|r| r.command == "sidebar.toggle")
+        .unwrap();
+    let peel::Control::List {
+        context: Some(choose),
+        ..
+    } = &ui.node(LIST).unwrap().control
+    else {
+        panic!("menu")
+    };
+    let pending = choose(index as u64, "keyboard-menu-remove-1");
+    rules[index].key = "mod+shift+y".into();
+    disk.edit(rules.clone());
+    ui.dispatch(change(Edit::Poll));
+    settle(&mut ui);
+    ui.dispatch(pending);
+    settle(&mut ui);
+    assert!(
+        disk.saved.lock().unwrap().is_empty(),
+        "a stale menu must not remove the replacement shortcut"
+    );
+    assert_eq!(ui.model().keybindings.rules.as_ref(), &rules);
+}

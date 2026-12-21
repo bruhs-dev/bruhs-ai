@@ -1,4 +1,6 @@
 use super::*;
+mod quick;
+const ALWAYS_HELP: &str = "Leave the condition blank to use the shortcut everywhere.";
 
 pub(super) struct Draft {
     pub(super) index: usize,
@@ -6,6 +8,7 @@ pub(super) struct Draft {
     pub(super) original: Option<Keybinding>,
     pub(super) alternates: Vec<usize>,
     pub(super) recording: bool,
+    pub(super) quick: bool,
     pub(super) key: String,
     pub(super) when: String,
     pub(super) picking: bool,
@@ -41,6 +44,7 @@ impl Draft {
                     .collect()
             },
             recording: false,
+            quick: false,
             builder: None,
             picking: false,
             key: if new { String::new() } else { rule.key.clone() },
@@ -169,7 +173,7 @@ impl Draft {
                 command_label(command)
             );
         }
-        "Leave the condition blank to use the shortcut everywhere.".into()
+        ALWAYS_HELP.into()
     }
 }
 
@@ -264,6 +268,7 @@ pub(super) fn view(
     top: u16,
     inset: u16,
     stale: bool,
+    width: f64,
 ) -> View<Action> {
     if let Some(builder) = &draft.builder {
         return builder.view(&draft.when, top, inset);
@@ -277,6 +282,14 @@ pub(super) fn view(
     let proposed = draft.proposal(rules);
     let message = draft.message(map, &proposed);
     let valid = proposed.is_ok_and(|(next, _)| next != *rule) && !draft.recording && !stale;
+    if draft.quick && !stale {
+        let content = quick::view(draft, rule, valid, &message, width);
+        return column([content.width(PAGE_WIDTH)])
+            .center_items()
+            .padding_xy(inset, top)
+            .scroll_y_fit("keyboard-editor-scroll")
+            .scroll_label("Edit shortcut");
+    }
     let switch = !stale && draft.unchanged(rule);
     let cancel = change(Edit::Cancel);
     let theme = appearance::theme();

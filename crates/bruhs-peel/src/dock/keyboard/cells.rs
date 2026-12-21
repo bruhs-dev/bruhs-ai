@@ -98,6 +98,11 @@ pub(super) fn command_shortcuts_cell(
             );
             widths.push(width);
         }
+        let capture = item
+            .cell_commands
+            .as_deref()
+            .and_then(|all| all.get(n))
+            .map(|cmd| cmd.key);
         let (group, group_width) = match caps(&rule.key) {
             Some((caps, _)) => {
                 let w = caps
@@ -105,7 +110,9 @@ pub(super) fn command_shortcuts_cell(
                     .map(|cap| bruhs_ui::controls::Controls::keycap_width(cap) + 4)
                     .sum::<u16>()
                     - 4;
-                let caps = caps.iter().map(|cap| controls.keycap("keyboard-cap", cap));
+                let caps = caps
+                    .iter()
+                    .map(|cap| controls.keycap(capture.unwrap_or("keyboard-cap"), cap));
                 (row(caps).gap(4), w)
             }
             None => {
@@ -118,7 +125,7 @@ pub(super) fn command_shortcuts_cell(
                 (
                     row([column([
                         spacer().height((24 - LABEL_LINE) / 2),
-                        label("keyboard-unset", text)
+                        label(capture.unwrap_or("keyboard-unset"), text)
                             .control_style(ControlStyle {
                                 text: theme.secondary,
                                 trailing: true,

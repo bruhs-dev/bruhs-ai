@@ -577,12 +577,7 @@ impl<M: App> Session<M> {
                     return false;
                 };
                 let item = &rows.items()[index];
-                if !item.command_enabled(key)
-                    || !item
-                        .commands
-                        .as_ref()
-                        .is_some_and(|items| items.iter().any(|command| command.key == key))
-                {
+                if !item.allows_command(key) {
                     return false;
                 }
                 handler(id, key)

@@ -300,7 +300,7 @@ pub enum Control<A> {
         extend: Option<fn(u64) -> A>,
         check: Option<fn(u64, bool) -> A>,
         transfer: Option<Box<RowTransfer<A>>>,
-        context: Option<fn(u64, Key) -> A>,
+        context: Option<Box<dyn Fn(u64, Key) -> A>>,
         edit_command: Option<Key>,
         wrap: bool,
     },

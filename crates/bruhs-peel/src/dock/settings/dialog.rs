@@ -262,7 +262,7 @@ impl Sidebar {
             let mut lifted = None;
             let page = if keyboard.is_some() {
                 let area = height - 2. - f64::from(HEADER_HEIGHT) - 1.;
-                self.keyboard_page(area, horizontal, padding)
+                self.keyboard_page(area, page_width, horizontal, padding)
             } else if archived {
                 self.archive_view()
             } else if inbox {

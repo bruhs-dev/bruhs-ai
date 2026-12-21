@@ -1,7 +1,13 @@
 use super::*;
 
 impl Sidebar {
-    pub(in crate::dock) fn keyboard_page(&self, height: f64, inset: u16, top: u16) -> View<Action> {
+    pub(in crate::dock) fn keyboard_page(
+        &self,
+        height: f64,
+        width: f64,
+        inset: u16,
+        top: u16,
+    ) -> View<Action> {
         let page = self.dock.keyboard.as_ref().expect("open keyboard settings");
         let rules = &self.keybindings.rules;
         if let Some(draft) = &page.draft {
@@ -12,6 +18,7 @@ impl Sidebar {
                 top,
                 inset,
                 page.stale,
+                width,
             );
         }
         let mut field = input(
@@ -37,9 +44,10 @@ impl Sidebar {
             if !empty {
                 field = field.navigates(LIST);
             }
+            let shown = page.rules.clone();
             let list = list_box(LIST, TITLE, rows.clone(), |key| change(Edit::Select(key)))
                 .wrap_navigation()
-                .on_context_menu(|id, command| change(Edit::Menu(id, command)));
+                .on_context_menu(move |id, command| change(Edit::Menu(id, command, shown.clone())));
             if page.query.is_empty() && !page.choosing {
                 list.without_default_selection()
             } else {

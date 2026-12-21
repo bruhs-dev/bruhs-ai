@@ -1,4 +1,4 @@
-use super::{Item, Rows};
+use super::{Item, RowCommand, Rows};
 use std::sync::Arc;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -27,6 +27,48 @@ pub struct FooterTag {
 }
 
 impl Item {
+    /// Share a command list across rows with the same available operations.
+    pub fn context_menu(mut self, commands: impl Into<Arc<[RowCommand]>>) -> Self {
+        let commands = commands.into();
+        self.commands = (!commands.is_empty()).then_some(commands);
+        self
+    }
+
+    /// Show these menu commands dimmed. Hosts draw them as unavailable
+    /// native menu items, and input that names one is ignored.
+    pub fn disable_commands(mut self, keys: impl Into<Arc<[crate::Key]>>) -> Self {
+        let keys = keys.into();
+        self.disabled_commands = (!keys.is_empty()).then_some(keys);
+        self
+    }
+
+    /// Whether a menu command of this row can be chosen. Separators cannot.
+    pub fn command_enabled(&self, key: crate::Key) -> bool {
+        !key.is_empty()
+            && !self
+                .disabled_commands
+                .as_ref()
+                .is_some_and(|keys| keys.contains(&key))
+    }
+
+    /// Make the labels with each command's key one accessible AppKit button
+    /// inside a template cell. Activation uses the list's context handler
+    /// without adding entries to the row menu. Other hosts keep row activation.
+    pub fn cell_commands(mut self, commands: impl Into<Arc<[RowCommand]>>) -> Self {
+        let commands = commands.into();
+        self.cell_commands = (!commands.is_empty()).then_some(commands);
+        self
+    }
+
+    pub(crate) fn allows_command(&self, key: crate::Key) -> bool {
+        self.command_enabled(key)
+            && [self.commands.as_deref(), self.cell_commands.as_deref()]
+                .into_iter()
+                .flatten()
+                .flatten()
+                .any(|cmd| cmd.key == key)
+    }
+
     /// Make a passive section heading. List navigation skips it, and
     /// activation cannot open it. UIKit exposes it as a heading.
     pub fn heading(mut self) -> Self {
