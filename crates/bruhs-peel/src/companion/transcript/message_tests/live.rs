@@ -807,3 +807,106 @@ fn phone_thread_link_interrupted_confirmation_preserves_the_draft_and_requires_a
     };
     assert_eq!(value, "Keep");
 }
+
+#[test]
+fn phone_thread_link_slow_storage_keeps_review_responsive_until_confirmation_settles() {
+    use crate::companion::paired::{Catalog, Computer, Event, Launch};
+    use std::{
+        sync::{mpsc, Mutex},
+        time::{Duration, Instant},
+    };
+    for (succeed, interrupt) in [(false, false), (true, false), (true, true)] {
+        let (began, started) = mpsc::channel();
+        let (release, wait) = mpsc::channel();
+        let wait = Arc::new(Mutex::new(wait));
+        let host = Computer::new("Laptop".into(), move || {
+            let mut model = inbox(true, "Keep");
+            let Some(History::Ready(page)) = &model.history else {
+                unreachable!()
+            };
+            let page = page.source().clone();
+            let mut connection = model.pages.connection.take().unwrap();
+            connection.submit = Some(Arc::new(|_| panic!("no sends")));
+            connection.drafts.as_mut().unwrap().save = Arc::new(|_, _| panic!("unchecked write"));
+            let mut catalog = Catalog::new(
+                vec![page.thread.clone()],
+                Default::default(),
+                move |_, _| Ok(page.clone()),
+            )
+            .with_connection(connection);
+            let began = began.clone();
+            let wait = wait.clone();
+            catalog.set_link_writer(Arc::new(move |id, old, text| {
+                assert_eq!((id, old, text), ("test", "Keep", "Keep\nNew"));
+                began.send(()).unwrap();
+                if wait
+                    .lock()
+                    .unwrap()
+                    .recv_timeout(Duration::from_millis(500))
+                    .is_ok()
+                    && succeed
+                {
+                    Ok(())
+                } else {
+                    Err(Failure::Storage)
+                }
+            }));
+            Ok(catalog)
+        });
+        let mut ui = Session::with_scroll_areas(
+            Paired::new(|| panic!("unexpected list"))
+                .with_restore(move || Ok(Launch::Resume(host))),
+            390.,
+            844.,
+        );
+        for _ in 0..2 {
+            let ready = ui.take_requests().pop().unwrap().run().unwrap();
+            assert!(ui.complete(ready));
+        }
+        assert!(ui.open_url("bruhs://thread/test?prompt=New"));
+        assert!(ui.input("open-linked-draft", Input::Activate));
+        let read = ui.take_requests().pop().unwrap().run().unwrap();
+        let start = Instant::now();
+        assert!(ui.complete(read));
+        eprintln!("Linked draft dispatch took {:?}", start.elapsed());
+        assert!(
+            started.try_recv().is_err(),
+            "linked draft storage blocked the UI update"
+        );
+        let mut requests = ui.take_requests();
+        assert_eq!(requests.len(), 1);
+        let request = requests.pop().unwrap();
+        let worker = std::thread::spawn(move || request.run().unwrap());
+        started.recv_timeout(Duration::from_secs(2)).unwrap();
+        ui.resize(320., 390.);
+        assert!(!ui.input("open-linked-draft", Input::Activate));
+        assert!(!ui.input("dismiss-link", Input::Activate));
+        assert!(ui.take_requests().is_empty());
+        ui.dispatch(Action::Connection(Event::Disconnect));
+        ui.dispatch(Action::Connection(Event::List));
+        assert!(ui.node("linked-text").is_some());
+        if interrupt {
+            ui.set_active(false);
+        }
+        release.send(()).unwrap();
+        assert!(ui.complete(worker.join().unwrap()));
+        if interrupt {
+            assert!(ui.take_requests().is_empty());
+            assert!(ui.node("message").is_none());
+            ui.set_active(true);
+            let read = ui.take_requests().pop().unwrap().run().unwrap();
+            assert!(ui.complete(read));
+        }
+        if succeed {
+            let Control::Editor { value, .. } = &ui.node("message").unwrap().control else {
+                unreachable!()
+            };
+            assert_eq!(value, "Keep\nNew");
+        } else {
+            assert!(ui.node("link-error").is_some());
+            assert!(ui.node("linked-text").is_some());
+            assert!(ui.input("dismiss-link", Input::Activate));
+            assert!(ui.node("results").is_some());
+        }
+    }
+}

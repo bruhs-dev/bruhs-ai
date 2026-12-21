@@ -26,6 +26,8 @@ const OPEN: &str = "Plan the weekend in Tokyo.";
 const COLD: &str = "bruhs://thread/phone-1?prompt=Plan+the+weekend+in+Tokyo.";
 const WARM: &str =
     "https://bruhs.ai/prompt#thread/phone-1?prompt=Review+the+caf%C3%A9%20%E2%80%8B%F0%9F%8D%8A";
+static SAVING: AtomicBool = AtomicBool::new(false);
+static RELEASE: AtomicBool = AtomicBool::new(false);
 static RESTORE: AtomicBool = AtomicBool::new(false);
 static READS: AtomicUsize = AtomicUsize::new(0);
 static WRITES: AtomicUsize = AtomicUsize::new(0);
@@ -83,6 +85,13 @@ pub(super) fn app(mode: &'static str) -> Paired {
                 assert_eq!(id, THREAD);
                 assert_eq!(old, current);
                 assert_eq!(new, expected(mode));
+                assert!(objc2_foundation::MainThreadMarker::new().is_none());
+                assert!(!SAVING.swap(true, Ordering::SeqCst));
+                let start = Instant::now();
+                while !RELEASE.load(Ordering::SeqCst) {
+                    assert!(start.elapsed() < Duration::from_secs(15));
+                    std::thread::sleep(Duration::from_millis(10));
+                }
                 if mode == "replaced-link" {
                     return Err(Failure::Storage);
                 }
@@ -170,8 +179,51 @@ pub(super) fn check(root: &UIView, mode: &'static str) -> Option<&'static str> {
             activate(root, "open-linked-draft");
         }
         2 => {
+            thread_local! {
+                static START: Cell<Option<Instant>> = const { Cell::new(None) };
+                static POLLS: Cell<u32> = const { Cell::new(0) };
+            }
+            if !SAVING.load(Ordering::SeqCst) {
+                return None;
+            }
+            assert_eq!(READS.load(Ordering::SeqCst), 1);
+            assert_eq!(WRITES.load(Ordering::SeqCst), 0);
+            assert!(!button(root, "dismiss-link").isEnabled());
+            assert!(!button(root, "open-linked-draft").isEnabled());
+            assert_eq!(spoken(root, "open-linked-draft"), "Saving draft…");
+            assert!(!peel::open_test_url(WARM));
+            assert_eq!(
+                spoken(root, "linked-text"),
+                if cold { OPEN } else { PROMPT }
+            );
+            let start = START.get().unwrap_or_else(Instant::now);
+            START.set(Some(start));
+            POLLS.set(POLLS.get() + 1);
+            if hold(
+                "LINK_READY",
+                "--capture-link",
+                if cold {
+                    "thread-link-saving"
+                } else {
+                    "append-link-saving"
+                },
+            ) || start.elapsed() < Duration::from_millis(300)
+                || POLLS.get() < 2
+            {
+                return None;
+            }
+            println!(
+                "LINK_SAVE {mode} polls={} elapsed_ms={}",
+                POLLS.get(),
+                start.elapsed().as_millis()
+            );
+            RELEASE.store(true, Ordering::SeqCst);
+        }
+        3 => {
             if mode == "replaced-link" {
                 control(root, "link-error")?;
+                assert!(button(root, "dismiss-link").isEnabled());
+                assert_eq!(spoken(root, "linked-text"), PROMPT);
                 assert_eq!(WRITES.load(Ordering::SeqCst), 0);
                 activate(root, "dismiss-link");
                 assert!(control(root, "results").is_some());

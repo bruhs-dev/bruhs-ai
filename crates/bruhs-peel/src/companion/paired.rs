@@ -608,14 +608,12 @@ impl App for Paired {
     }
 
     fn update(&mut self, action: Action, cx: &mut Context<Action>) {
-        if self.link.is_some()
-            && matches!(self.screen, Screen::Open(_))
-            && !matches!(
-                action,
-                Action::Connection(
-                    Event::Linked(_) | Event::Failed(_) | Event::Disconnect | Event::List
-                )
-            )
+        if matches!(self.screen, Screen::Open(_))
+            && self.link.as_ref().is_some_and(|review| match action {
+                Action::Connection(Event::Linked(_) | Event::Failed(_)) => false,
+                Action::Connection(Event::Disconnect | Event::List) => review.saving(),
+                _ => true,
+            })
         {
             return;
         }

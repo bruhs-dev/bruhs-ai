@@ -23,17 +23,32 @@ pub enum Link {
     Open(Uuid),
     Dismiss(Uuid),
     Loaded(Uuid, Result<Arc<MobileThreadSnapshot>, Failure>),
+    Saved(Uuid, Result<(Arc<MobileThreadSnapshot>, String), Failure>),
 }
 
 fn action(event: Link) -> Action {
     Action::Connection(Event::Linked(event))
 }
 
+#[derive(PartialEq)]
+enum Phase {
+    Ready,
+    Reading,
+    Saving,
+    RefreshAfterSave,
+}
+
 pub(super) struct Review {
     offer: Arc<Offer>,
     expected: String,
-    loading: bool,
+    phase: Phase,
     error: Option<&'static str>,
+}
+
+impl Review {
+    pub(super) fn saving(&self) -> bool {
+        matches!(self.phase, Phase::Saving | Phase::RefreshAfterSave)
+    }
 }
 
 impl Offer {
@@ -130,9 +145,11 @@ impl Paired {
 
     pub(super) fn pause_link(&mut self, cx: &mut Context<Action>) {
         if let Some(review) = &mut self.link {
-            if review.loading {
+            if review.saving() {
+                review.phase = Phase::RefreshAfterSave;
+            } else if review.phase == Phase::Reading {
                 cx.cancel("linked-history");
-                review.loading = false;
+                review.phase = Phase::Ready;
                 review.error = Some("Opening interrupted. Review and try again.");
             }
         }
@@ -149,7 +166,7 @@ impl Paired {
                 let mut review = Review {
                     offer,
                     expected: String::new(),
-                    loading: false,
+                    phase: Phase::Ready,
                     error: None,
                 };
                 if let Screen::Open(inbox) = &mut self.screen {
@@ -169,12 +186,12 @@ impl Paired {
         let offer = &review.offer;
         let key = offer.key;
         match event {
-            Link::Dismiss(id) if id == key => {
+            Link::Dismiss(id) if id == key && !review.saving() => {
                 cx.cancel("linked-history");
                 self.link = None;
                 inbox.set_foreground(self.foreground, cx);
             }
-            Link::Open(id) if id == key && self.foreground && !review.loading => {
+            Link::Open(id) if id == key && self.foreground && review.phase == Phase::Ready => {
                 let Some((_, previous)) = offer.destination(inbox) else {
                     cx.emit(Action::Connection(Event::Failed(Failure::Access)));
                     return;
@@ -187,14 +204,16 @@ impl Paired {
                     return;
                 };
                 let thread = offer.thread.clone();
-                review.loading = true;
+                review.phase = Phase::Reading;
                 review.error = None;
                 cx.latest("linked-history", move || {
                     action(Link::Loaded(key, read(&thread, None).map(Arc::new)))
                 });
             }
-            Link::Loaded(id, result) if id == key && self.foreground && review.loading => {
-                review.loading = false;
+            Link::Loaded(id, result)
+                if id == key && self.foreground && review.phase == Phase::Reading =>
+            {
+                review.phase = Phase::Ready;
                 let page = match result {
                     Ok(page) if page.thread.id == offer.thread => page,
                     Err(Failure::Unavailable) => {
@@ -211,7 +230,7 @@ impl Paired {
                         return;
                     }
                 };
-                let Some((index, previous)) = offer.destination(inbox) else {
+                let Some((_, previous)) = offer.destination(inbox) else {
                     cx.emit(Action::Connection(Event::Failed(Failure::Access)));
                     return;
                 };
@@ -229,23 +248,35 @@ impl Paired {
                         Some("The combined draft is too long. Shorten it and try again.");
                     return;
                 }
-                let Some(drafts) = inbox
-                    .pages
-                    .connection
-                    .as_mut()
-                    .and_then(|c| c.drafts.as_mut())
-                else {
-                    return;
-                };
-                let saved = if let Some(write) = &self.save_link {
-                    write(&offer.thread, &review.expected, &text)
-                } else {
-                    (drafts.save)(&offer.thread, &text)
-                };
-                match saved {
-                    Ok(()) => {
-                        drafts.values.insert(offer.thread.clone(), text);
+                let thread = offer.thread.clone();
+                let expected = review.expected.clone();
+                if let Some(write) = self.save_link.clone() {
+                    if !cx.submit("linked-save", move || {
+                        let saved = write(&thread, &expected, &text).map(|()| (page, text));
+                        action(Link::Saved(key, saved))
+                    }) {
+                        review.error = Some("Another draft is being saved. Try again.");
+                        return;
                     }
+                } else {
+                    let Some(drafts) = inbox
+                        .pages
+                        .connection
+                        .as_ref()
+                        .and_then(|c| c.drafts.as_ref())
+                    else {
+                        return;
+                    };
+                    let saved = (drafts.save)(&thread, &text).map(|()| (page, text));
+                    cx.emit(action(Link::Saved(key, saved)));
+                }
+                review.phase = Phase::Saving;
+            }
+            Link::Saved(id, result) if id == key && review.saving() => {
+                let refresh = review.phase == Phase::RefreshAfterSave;
+                review.phase = Phase::Ready;
+                let (page, text) = match result {
+                    Ok(saved) => saved,
                     Err(Failure::Access) => {
                         cx.emit(Action::Connection(Event::Failed(Failure::Access)));
                         return;
@@ -255,13 +286,34 @@ impl Paired {
                             Some("Couldn’t update the saved draft. Check it before trying again.");
                         return;
                     }
+                };
+                let Some((index, previous)) = offer.destination(inbox) else {
+                    cx.emit(Action::Connection(Event::Failed(Failure::Access)));
+                    return;
+                };
+                if previous != review.expected {
+                    review.error = Some("The saved draft changed. Reopen the link to review it.");
+                    return;
                 }
+                let Some(drafts) = inbox
+                    .pages
+                    .connection
+                    .as_mut()
+                    .and_then(|c| c.drafts.as_mut())
+                else {
+                    return;
+                };
+                drafts.values.insert(offer.thread.clone(), text);
                 self.link = None;
                 inbox.close(cx);
                 inbox.opened = Some(index);
-                inbox.apply_snapshot(index, page, cx);
-                inbox.set_foreground(true, cx);
-                cx.focus("message");
+                if refresh {
+                    inbox.reading = true;
+                } else {
+                    inbox.apply_snapshot(index, page, cx);
+                    cx.focus("message");
+                }
+                inbox.set_foreground(self.foreground, cx);
             }
             _ => {}
         }

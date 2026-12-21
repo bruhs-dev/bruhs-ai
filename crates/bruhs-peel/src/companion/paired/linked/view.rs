@@ -29,7 +29,7 @@ impl Review {
                     asset!("chevron-left"),
                     action(Link::Dismiss(self.offer.key)),
                 )
-                .enabled(true),
+                .enabled(!self.saving()),
             heading("link-heading", title)
                 .height(height)
                 .control_style(ControlStyle {
@@ -100,7 +100,9 @@ impl Review {
         if let Some(error) = self.error {
             parts.push(description("link-error", error));
         }
-        let title = if self.loading {
+        let title = if self.saving() {
+            "Saving draft…"
+        } else if self.phase == Phase::Reading {
             "Opening…"
         } else if self.expected.is_empty() {
             "Open draft"
@@ -108,7 +110,7 @@ impl Review {
             "Append to saved draft"
         };
         let ready = active
-            && !self.loading
+            && self.phase == Phase::Ready
             && self
                 .offer
                 .destination(inbox)
