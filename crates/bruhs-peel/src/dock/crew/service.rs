@@ -192,6 +192,15 @@ pub(super) fn commit(
         }
         Chat { agent_id, .. } | ResumeBruh { agent_id } => check(agent_id, true)?,
         StopBruh { agent_id } => check(agent_id, false)?,
+        ResumeAll
+            if old.bruhs == now.bruhs
+                && old.agents == now.agents
+                && now.bruhs.iter().any(|b| b.status == BruhStatus::Paused) =>
+        {
+            for b in &now.bruhs {
+                check(&b.agent_id, true)?;
+            }
+        }
         StopAll if old.bruhs == now.bruhs && old.agents == now.agents => {}
         DecideProposal { id, approve } => {
             let proposal = old.proposals.iter().find(|p| p.id == *id).ok_or(STALE)?;

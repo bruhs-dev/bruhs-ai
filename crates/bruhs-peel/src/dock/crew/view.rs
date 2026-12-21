@@ -37,6 +37,87 @@ impl Crew {
         .initial_selection(active)
         .active_row(active)
     }
+    fn toolbar(&self, enabled: bool) -> View<Action> {
+        let theme = appearance::theme();
+        let icon = |key, title: &'static str, path: &'static str, ink, event, allowed| {
+            button(key, title, edit(event))
+                .icon(appearance::icon(path, "").bytes)
+                .control_style(ControlStyle {
+                    text: peel::TextStyle {
+                        foreground: ink,
+                        ..theme.secondary
+                    },
+                    accessibility_label: Some(title.into()),
+                    ..Default::default()
+                })
+                .enabled(allowed)
+                .width(28)
+                .height(28)
+                .corner_radius(8)
+                .hover_background(theme.surface)
+        };
+        let mut parts = vec![
+            label("crew-title", "Crew")
+                .control_style(ControlStyle {
+                    text: appearance::small_label(),
+                    ..Default::default()
+                })
+                .width(40)
+                .height(18),
+            peel::spacer()
+                .height(1)
+                .background(appearance::card_ring(theme.window)),
+        ];
+        if self
+            .snapshot
+            .bruhs
+            .iter()
+            .any(|b| !matches!(b.status, BruhStatus::Paused | BruhStatus::Off))
+        {
+            parts.push(icon(
+                "crew-stop-all",
+                "Stop all",
+                icons::SQUARE,
+                Some(appearance::danger_text()),
+                Edit::Review(Intent::StopAll),
+                enabled,
+            ));
+        }
+        if self
+            .snapshot
+            .bruhs
+            .iter()
+            .any(|b| b.status == BruhStatus::Paused)
+        {
+            parts.push(icon(
+                "crew-resume-all",
+                "Resume all",
+                icons::IconName::Play.path(),
+                Some(appearance::fruit(0x68c358, 0x21762a)),
+                Edit::Review(Intent::ResumeAll),
+                enabled,
+            ));
+        }
+        parts.push(icon(
+            "crew-new-bruh",
+            "New bruh",
+            icons::USER_PLUS,
+            theme.secondary.foreground,
+            Edit::New(false),
+            enabled,
+        ));
+        parts.push(icon(
+            "crew-new-room",
+            NEW_ROOM,
+            icons::PLUS,
+            theme.secondary.foreground,
+            Edit::New(true),
+            enabled
+                && new_room_block(Some(self.snapshot.protocol), self.snapshot.bruhs.len())
+                    .is_none(),
+        ));
+        row(parts).center_items().height(32).gap(6).padding_xy(6, 0)
+    }
     fn controls(&self, enabled: bool) -> View<Action> {
         let room = enabled
             && new_room_block(Some(self.snapshot.protocol), self.snapshot.bruhs.len()).is_none();
@@ -381,6 +462,9 @@ impl Sidebar {
     pub(crate) fn crew_sidebar(&self) -> View<Action> {
         let page = &self.dock.crew;
         let enabled = self.can_change_automations() && page.writable();
+        if cfg!(target_os = "macos") {
+            return column([page.toolbar(enabled), page.list()]).gap(4);
+        }
         column([page.controls(enabled), page.list(), page.stop_all(enabled)])
             .padding_xy(0, 8)
             .gap(6)
@@ -400,11 +484,13 @@ impl Sidebar {
         .height(if compact { 42 } else { 32 })
         .center_items()];
         if !side {
-            parts.push(
+            parts.push(if cfg!(target_os = "macos") {
+                page.toolbar(enabled)
+            } else {
                 row([page.controls(enabled), page.stop_all(enabled).width(74)])
                     .gap(6)
-                    .height(32),
-            );
+                    .height(32)
+            });
             if !page.targets.is_empty() {
                 parts.push(page.list().height(114));
             }

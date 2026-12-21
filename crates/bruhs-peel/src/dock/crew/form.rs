@@ -219,6 +219,26 @@ impl Crew {
         if matches!(intent, Intent::Save) {
             return self.save_review();
         }
+        if matches!(intent, Intent::ResumeAll) {
+            let paused: Vec<_> = self
+                .snapshot
+                .bruhs
+                .iter()
+                .filter(|b| b.status == BruhStatus::Paused)
+                .map(|b| b.name.as_str())
+                .collect();
+            if paused.is_empty() {
+                return Err(unavailable);
+            }
+            return Ok(Review::new(
+                "Resume all",
+                format!(
+                    "Allow these paused bruhs to work again.\n\n{}",
+                    paused.join(", ")
+                ),
+                ResumeAll,
+            ));
+        }
         if matches!(intent, Intent::StopAll) && !self.snapshot.bruhs.is_empty() {
             let names = self
                 .snapshot

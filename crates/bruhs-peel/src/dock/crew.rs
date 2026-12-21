@@ -47,6 +47,7 @@ pub(crate) enum Intent {
     Decide(bool),
     Stop,
     StopAll,
+    ResumeAll,
     Save,
     Permission(access::Choice),
     DeleteRoom,

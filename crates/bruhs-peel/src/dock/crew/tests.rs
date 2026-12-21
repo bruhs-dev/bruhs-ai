@@ -107,6 +107,13 @@ impl AutomationHost for Host {
         }
         let mut s = self.state.lock().unwrap();
         match command {
+            ReactiveCommand::ResumeAll => {
+                for b in &mut s.bruhs {
+                    if b.status == BruhStatus::Paused {
+                        b.status = BruhStatus::Asleep;
+                    }
+                }
+            }
             ReactiveCommand::CreateBruh { agent, access, .. } => {
                 assert_eq!(access, BruhAccess::default());
                 s.bruhs.push(bruh(&agent.id, &agent.name));
@@ -874,4 +881,56 @@ fn crew_sidebar_shortcut_focuses_the_first_priority_row_then_leaves_an_open_room
         false,
     );
     assert_eq!(empty.take_focus(), Some("crew-new-bruh"));
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn crew_resume_all_reviews_only_paused_members_and_rechecks_each_project_before_dispatch() {
+    let mut state = data();
+    state.bruhs[1].status = BruhStatus::Paused;
+    let (mut ui, host) = open(state.clone(), false);
+    assert!(
+        ui.input("crew-resume-all", Input::Activate),
+        "Crew is missing Resume all"
+    );
+    let detail = doc(&ui, "crew-review-text");
+    assert!(detail.contains("Sol") && !detail.contains("Ada"));
+    assert!(ui.dismiss_dialog());
+    assert!(host.writes.lock().unwrap().is_empty());
+    press(&mut ui, "crew-resume-all");
+    host.untrusted.store(true, Ordering::SeqCst);
+    press(&mut ui, "crew-confirm");
+    finish(&mut ui);
+    assert!(host.writes.lock().unwrap().is_empty());
+
+    let (mut ui, host) = open(state.clone(), false);
+    press(&mut ui, "crew-resume-all");
+    host.state.lock().unwrap().bruhs[0].status = BruhStatus::Paused;
+    press(&mut ui, "crew-confirm");
+    finish(&mut ui);
+    assert!(host.writes.lock().unwrap().is_empty());
+    let (mut ui, host) = open(state, true);
+    assert!(!ui.input("crew-resume-all", Input::Activate));
+    assert!(host.writes.lock().unwrap().is_empty());
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn crew_resume_all_issues_one_command_and_keeps_the_unsent_conversation() {
+    let mut state = data();
+    state.bruhs[1].status = BruhStatus::Paused;
+    let (mut ui, host) = open(state, false);
+    write(&mut ui, WRITE, "Unsaved draft");
+    ui.resize(390., 720.);
+    assert!(
+        ui.input("crew-resume-all", Input::Activate),
+        "Compact Crew is missing Resume all"
+    );
+    confirm(&mut ui);
+    assert!(matches!(
+        &host.writes.lock().unwrap()[..],
+        [ReactiveCommand::ResumeAll]
+    ));
+    assert_eq!(ui.model().dock.crew.draft(), "Unsaved draft");
+    assert!(!ui.input("crew-resume-all", Input::Activate));
 }

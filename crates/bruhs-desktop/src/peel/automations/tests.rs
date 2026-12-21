@@ -26,7 +26,7 @@ fn crew_private_work_requires_an_owned_real_folder_for_the_selected_bruh() {
 }
 
 #[test]
-fn crew_changes_accept_permission_and_room_commands_but_reject_vault_or_resume_all() {
+fn crew_changes_restrict_resume_all_to_mac_and_reject_vault() {
     use super::{supported, ReactiveCommand};
     assert!(supported(&ReactiveCommand::SetBruh {
         agent_id: "ada".into(),
@@ -45,7 +45,10 @@ fn crew_changes_accept_permission_and_room_commands_but_reject_vault_or_resume_a
         agent_id: "ada".into(),
         entries: vec![]
     }));
-    assert!(!supported(&ReactiveCommand::ResumeAll));
+    assert_eq!(
+        supported(&ReactiveCommand::ResumeAll),
+        cfg!(target_os = "macos")
+    );
 }
 
 #[cfg(target_os = "macos")]

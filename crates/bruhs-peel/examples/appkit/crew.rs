@@ -176,6 +176,12 @@ fn advance(step: Step, directory: &Path, _: &Host) -> Option<Step> {
             assert!(window.makeFirstResponder(Some(&editor)));
             replace(&editor, MESSAGE);
             capture(window, directory, "bruh");
+            press(window, "crew-resume-all");
+            let review = field("crew-review-text").string().to_string();
+            assert!(review.contains("Sol") && !review.contains("Ada"));
+            capture(window, directory, "resume-review");
+            esc();
+            assert_eq!(field("crew-write").string().to_string(), MESSAGE);
             press(window, "crew-send");
             assert!(field("crew-review-text")
                 .string()
