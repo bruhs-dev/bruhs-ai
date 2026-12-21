@@ -33,7 +33,7 @@
 1292 crates/bruhs-core/src/secrets/storage/vault.rs
 1506 crates/bruhs-core/src/secrets/storage/vault_tests.rs
 1330 crates/bruhs-core/src/updates.rs
-1807 crates/bruhs-desktop/src/peel/tests.rs
+1796 crates/bruhs-desktop/src/peel/tests.rs
 1357 crates/bruhs-desktop/src/server_client.rs
 2651 crates/bruhs-desktop/src/views/chat.rs
 3169 crates/bruhs-desktop/src/views/chat/composer_ui.rs
