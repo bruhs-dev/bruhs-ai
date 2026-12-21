@@ -55,9 +55,11 @@ impl Dock {
         &mut self,
         maintenance: Option<Arc<dyn maintenance::MaintenanceHost>>,
         devices: Option<Arc<dyn Host>>,
+        backup: Option<Arc<dyn backup::BackupHost>>,
     ) {
         self.maintenance.host = maintenance;
         self.devices = devices;
+        self.backup.host = backup;
     }
 }
 

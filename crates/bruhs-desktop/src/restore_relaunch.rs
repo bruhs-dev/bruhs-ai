@@ -6,6 +6,7 @@
 use std::path::Path;
 use std::process::{Command, Stdio};
 
+#[cfg(feature = "gpui")]
 use gpui::App;
 
 /// Starts a new instance of this app, detached from this one, then quits:
@@ -15,21 +16,23 @@ use gpui::App;
     test,
     expect(dead_code, reason = "tests hand Settings, Backup a stand-in")
 )]
+#[cfg(feature = "gpui")]
 pub fn relaunch_and_quit(cx: &mut App) {
+    if let Err(error) = start_replacement() {
+        tracing::warn!("couldn't start Bruhs again: {error}");
+    }
+    cx.quit();
+}
+
+pub(crate) fn start_replacement() -> std::io::Result<()> {
     let bundle = bruhs_core::updates::release::current_app_bundle();
     let exe = std::env::current_exe().ok();
-    let spawned = relaunch_command(bundle.as_deref(), exe.as_deref())
+    relaunch_command(bundle.as_deref(), exe.as_deref())
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
-        .spawn();
-    match spawned {
-        // `open` returns at once; a source build's child is reaped by init
-        // once this app exits.
-        Ok(child) => drop(child),
-        Err(error) => tracing::warn!("couldn't start Bruhs again: {error}"),
-    }
-    cx.quit();
+        .spawn()
+        .map(drop)
 }
 
 fn relaunch_command(bundle: Option<&Path>, exe: Option<&Path>) -> Command {

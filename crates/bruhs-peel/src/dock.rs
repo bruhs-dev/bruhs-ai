@@ -107,6 +107,7 @@ pub(super) struct Dock {
     pub(crate) simlock_hosts: bool,
     pub(crate) simlock_configured: bool,
     pub(crate) maintenance: settings::maintenance::State,
+    pub(crate) backup: settings::backup::State,
     pub(crate) meetings: settings::meetings::Capture,
     pub(crate) code: settings::code::Code,
     pub(crate) trusted: settings::trusted::Folders,

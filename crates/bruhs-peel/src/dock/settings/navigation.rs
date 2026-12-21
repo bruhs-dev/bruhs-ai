@@ -112,6 +112,7 @@ impl Settings {
                     && self.notifications.is_none()
                     && self.labs.is_none()
                     && self.maintenance.is_none()
+                    && self.backup.is_none()
                     && self.meetings.is_none()
                     && self.devices.is_none()
                     && self.browser.is_none()
@@ -237,6 +238,15 @@ impl Settings {
                     icons::WRENCH,
                     MAINTENANCE,
                     self.maintenance.is_some(),
+                ));
+            }
+            if Offered::of(dock).has(BACKUP) {
+                content.push(link(
+                    "settings-backup",
+                    "Backup",
+                    icons::DOWNLOAD,
+                    BACKUP,
+                    self.backup.is_some(),
                 ));
             }
             content.push(link(

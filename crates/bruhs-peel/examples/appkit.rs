@@ -5,6 +5,9 @@ mod api;
 #[path = "appkit/automations.rs"]
 mod automations;
 #[cfg(target_os = "macos")]
+#[path = "appkit/backup.rs"]
+mod backup;
+#[cfg(target_os = "macos")]
 #[path = "support/boards.rs"]
 mod board_fixture;
 #[cfg(target_os = "macos")]
@@ -189,6 +192,7 @@ fn main() -> std::io::Result<()> {
             Some("--maintenance") => {
                 return maintenance::run(args.next().expect("capture directory").into())
             }
+            Some("--backup") => return backup::run(args.next().expect("capture directory").into()),
             Some("--meetings") => {
                 return meetings::run(args.next().expect("capture directory").into())
             }

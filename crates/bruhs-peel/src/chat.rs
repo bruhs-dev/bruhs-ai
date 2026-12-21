@@ -423,7 +423,7 @@ pub fn desktop_with_files(
     }
     let dock = &mut sidebar.dock;
     dock.voice.attach(services.voice, services.voice_devices);
-    dock.install_system_settings(services.maintenance, services.devices);
+    dock.install_system_settings(services.maintenance, services.devices, services.backup);
     dock.install_recording(services.meeting_audio, services.meeting_recorder);
     if let Some(rules) = services
         .shortcuts

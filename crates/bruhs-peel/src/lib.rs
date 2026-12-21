@@ -31,6 +31,7 @@ mod dock;
 pub use dock::automations::AutomationHost;
 pub use dock::move_in::MoveInHost;
 pub use dock::recording::{MeetingRecorder, RecordingError};
+pub use dock::settings::backup::{BackupHost, BackupReply, BackupRequest};
 mod folds;
 mod messaging;
 mod model_picker;
