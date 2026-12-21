@@ -1,6 +1,6 @@
 use super::*;
 use bruhs_models::{coordination::NewTask, delivery::generation::OptionKind, workbench_handoff};
-use peel::{document, TextBuffer, TextSnapshot, WebSession};
+use peel::{document, TextBuffer, TextSnapshot};
 use std::sync::Arc;
 use url::Url;
 
@@ -20,7 +20,8 @@ fn edit(change: Edit) -> Action {
 
 #[derive(Default)]
 pub(super) struct Workbench {
-    session: WebSession,
+    #[cfg(target_os = "macos")]
+    session: peel::WebSession,
     address: String,
     revision: u64,
     review: Option<Review>,
