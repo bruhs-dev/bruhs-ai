@@ -129,6 +129,7 @@ impl Preview {
                 drawing.clone(),
                 |_| None,
             )
+            .drawing_font(theme.body.font)
             .height(size.1.to_u16_saturating()),
         );
         let button = |key, title, action| {

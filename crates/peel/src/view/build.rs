@@ -153,6 +153,7 @@ pub fn web_view<A>(
 
 /// A retained display list and its local input handler.
 pub struct DrawingLayer<A> {
+    pub font: crate::Font,
     pub drawing: crate::Drawing,
     pub adjustable_value: Option<String>,
     pub change: fn(crate::DrawEvent) -> Option<A>,
@@ -174,12 +175,31 @@ pub fn drawing<A>(
             name: name.into(),
             scene: Scene::new(crate::Rgb(r, g, b)),
             drawing: Some(Box::new(DrawingLayer {
+                font: crate::Font::default(),
                 drawing,
                 change,
                 adjustable_value: None,
             })),
         },
     ))
+}
+
+impl<A> View<A> {
+    /// Use this face for the drawing’s text on AppKit. Each item retains its own point size.
+    pub fn drawing_font(mut self, font: crate::Font) -> Self {
+        let Kind::Leaf(
+            _,
+            Control::Canvas {
+                drawing: Some(layer),
+                ..
+            },
+        ) = &mut self.kind
+        else {
+            panic!("drawing_font requires an interactive drawing")
+        };
+        layer.font = font;
+        self
+    }
 }
 
 /// A retained Metal surface. Supply a text alternative for the graphic.

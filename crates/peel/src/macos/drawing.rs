@@ -1,6 +1,6 @@
 mod hybrid;
 use super::{send, Event};
-use crate::{DrawEvent, DrawItem, Drawing, Key, Rect};
+use crate::{DrawEvent, DrawItem, Drawing, Font, Key, Rect};
 use objc2::{define_class, msg_send, rc::Retained, AllocAnyThread, DefinedClass, MainThreadOnly};
 use objc2_app_kit::*;
 use objc2_foundation::{
@@ -15,6 +15,7 @@ use std::{
 pub(super) struct State {
     key: Key,
     adjustable: Cell<bool>,
+    font: Cell<Font>,
     current: RefCell<Option<Drawing>>,
     gpu: RefCell<Option<hybrid::Compositor>>,
     images: RefCell<HashMap<*const u8, Retained<NSImage>>>,
@@ -131,6 +132,7 @@ impl Canvas {
         let this = Self::alloc(mtm).set_ivars(State {
             key,
             adjustable: Cell::new(false),
+            font: Cell::default(),
             current: RefCell::default(),
             gpu: RefCell::new(hybrid::Compositor::requested()),
             images: RefCell::default(),
@@ -172,7 +174,13 @@ impl Canvas {
                 key: key.into(),
             })
     }
-    pub(super) fn sync(&self, data: &Drawing) {
+    pub(super) fn sync(&self, data: &Drawing, font: Font) {
+        if self.ivars().font.replace(font) != font {
+            if let Some(gpu) = self.ivars().gpu.borrow_mut().as_mut() {
+                gpu.set_font(font);
+            }
+            self.setNeedsDisplay(true);
+        }
         let mut state = self.ivars().current.borrow_mut();
         if state.as_ref().is_some_and(|s| s.same_snapshot(data)) {
             return;
@@ -330,7 +338,7 @@ impl Canvas {
                 if text.is_empty() || !size.is_finite() || *size <= 0. {
                     return;
                 }
-                let s = label(text, *size, *ink);
+                let s = label(text, *size, *ink, self.ivars().font.get());
                 let extent = s.size();
                 rotated(bounds, *rotation, |rect| {
                     s.drawAtPoint(NSPoint::new(
@@ -348,7 +356,22 @@ impl Canvas {
     }
 }
 
-fn label(text: &str, size: f64, ink: [u8; 4]) -> Retained<NSMutableAttributedString> {
+fn drawing_font(font: Font, size: f64) -> Retained<NSFont> {
+    match font {
+        Font::System => NSFont::systemFontOfSize(size),
+        Font::Bold => NSFont::boldSystemFontOfSize(size),
+        Font::Monospace => NSFont::monospacedSystemFontOfSize_weight(size, 0.),
+        _ => {
+            let face = super::style::font(crate::TextStyle {
+                font,
+                ..Default::default()
+            });
+            NSFont::fontWithDescriptor_size(&face.fontDescriptor(), size)
+                .unwrap_or_else(|| NSFont::systemFontOfSize(size))
+        }
+    }
+}
+fn label(text: &str, size: f64, ink: [u8; 4], font: Font) -> Retained<NSMutableAttributedString> {
     let s = NSMutableAttributedString::initWithString(
         NSMutableAttributedString::alloc(),
         &NSString::from_str(text),
@@ -356,7 +379,7 @@ fn label(text: &str, size: f64, ink: [u8; 4]) -> Retained<NSMutableAttributedStr
     let range = NSRange::new(0, s.length());
     // SAFETY: The font and color attributes cover the full UTF-16 string.
     unsafe {
-        s.addAttribute_value_range(NSFontAttributeName, &NSFont::systemFontOfSize(size), range);
+        s.addAttribute_value_range(NSFontAttributeName, &drawing_font(font, size), range);
         s.addAttribute_value_range(NSForegroundColorAttributeName, &color(ink), range);
     }
     s

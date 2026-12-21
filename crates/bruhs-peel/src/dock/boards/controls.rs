@@ -270,9 +270,7 @@ fn canvas(boards: &Boards, seat: &Seat, bounds: Rect) -> View<Action> {
         theme.surface
     };
     let mut content = vec![header.height(layout.header).background(chrome)];
-    if layout.desktop {
-        content.push(desktop_tools(seat, &layout));
-    } else if layout.toolbar > 0 {
+    if !layout.desktop && layout.toolbar > 0 {
         let tools = BoardTool::ALL.chunks(layout.columns).map(|tools| {
             row(tools
                 .iter()
@@ -290,8 +288,18 @@ fn canvas(boards: &Boards, seat: &Seat, bounds: Rect) -> View<Action> {
         );
     }
     if layout.context > 0 {
+        let selected = Arc::new(Selection {
+            board: doc.id.clone(),
+            project: doc.project_path.clone(),
+            revision: doc.revision,
+            shared: doc.agent_read,
+            shapes: editor.selection.clone(),
+        });
+        if layout.desktop {
+            content.push(desktop_tools(seat, &layout, selected.clone()));
+        }
         content.push(
-            context(seat, bounds, layout.desktop)
+            context(seat, bounds, layout.desktop, &selected)
                 .height(layout.context)
                 .background(chrome),
         );
@@ -310,22 +318,25 @@ fn canvas(boards: &Boards, seat: &Seat, bounds: Rect) -> View<Action> {
         "Control K"
     };
     let description = format!("Whiteboard canvas. {}. {status}. {privacy}. {tool}. {zoom}. {selection}. Tab selects the next shape. {shortcut} opens commands.",doc.title);
-    content.push(drawing(
-        SURFACE,
-        description,
-        seat.drawing.as_ref().expect("prepared").clone(),
-        |event| {
-            if let peel::DrawEvent::Key {
-                key,
-                primary: true,
-                shift,
-            } = &event
-            {
-                commands::shortcut(key, *shift)?;
-            }
-            Some(edit(Command::Draw(event)))
-        },
-    ));
+    content.push(
+        drawing(
+            SURFACE,
+            description,
+            seat.drawing.as_ref().expect("prepared").clone(),
+            |event| {
+                if let peel::DrawEvent::Key {
+                    key,
+                    primary: true,
+                    shift,
+                } = &event
+                {
+                    commands::shortcut(key, *shift)?;
+                }
+                Some(edit(Command::Draw(event)))
+            },
+        )
+        .drawing_font(theme.body.font),
+    );
     let mut footer = vec![if boards.notice.is_empty() {
         let text = if layout.desktop {
             let hint = if seat.writer.is_none() {
@@ -360,6 +371,20 @@ fn canvas(boards: &Boards, seat: &Seat, bounds: Rect) -> View<Action> {
             button("board-links", "Links", edit(Command::Links))
                 .width(62)
                 .enabled(!boards.busy),
+        );
+    }
+    if layout.desktop && layout.columns == 7 {
+        footer.push(
+            appearance::controls()
+                .small_button(
+                    "board-redo",
+                    "Redo",
+                    None,
+                    run(Op::Redo),
+                    bruhs_ui::controls::ButtonStyle::Outline,
+                    chrome,
+                )
+                .enabled(seat.writer.is_some() && editor.can_redo()),
         );
     }
     if !layout.desktop {
@@ -484,6 +509,7 @@ pub(super) struct Selection {
     board: String,
     project: String,
     revision: u64,
+    shared: bool,
     shapes: std::collections::BTreeSet<String>,
 }
 
@@ -494,7 +520,8 @@ impl Selection {
         doc.id == self.board
             && doc.project_path == self.project
             && doc.revision == self.revision
-            && editor.selection == self.shapes
+            && doc.agent_read == self.shared
+            && (command == Op::Share || editor.selection == self.shapes)
             && allowed(seat, command)
     }
 }
@@ -504,6 +531,7 @@ fn allowed(seat: &Seat, command: Op) -> bool {
     let selection = &editor.selection;
     seat.writer.is_some()
         && match command {
+            Op::Share => true,
             Op::EditText => selection.len() == 1,
             Op::ConnectNext => {
                 selection.len() == 1
@@ -517,7 +545,7 @@ fn allowed(seat: &Seat, command: Op) -> bool {
         }
 }
 
-fn context(seat: &Seat, bounds: Rect, desktop: bool) -> View<Action> {
+fn context(seat: &Seat, bounds: Rect, desktop: bool, selected: &Arc<Selection>) -> View<Action> {
     let editor = &seat.input.editor;
     let theme = appearance::theme();
     let surface = if desktop { theme.window } else { theme.surface };
@@ -550,12 +578,6 @@ fn context(seat: &Seat, bounds: Rect, desktop: bool) -> View<Action> {
             .center_items()
             .padding_xy(12, 0);
     }
-    let selected = Arc::new(Selection {
-        board: doc.id.clone(),
-        project: doc.project_path.clone(),
-        revision: doc.revision,
-        shapes: editor.selection.clone(),
-    });
     let mut parts = Vec::new();
     if bounds.width >= 400. {
         parts.push(caption("board-selection-title", "Selection").width(86));
@@ -588,7 +610,7 @@ fn context(seat: &Seat, bounds: Rect, desktop: bool) -> View<Action> {
     row(parts).gap(6).center_items().padding_xy(10, 0)
 }
 
-fn desktop_tools(seat: &Seat, layout: &Layout) -> View<Action> {
+fn desktop_tools(seat: &Seat, layout: &Layout, selected: Arc<Selection>) -> View<Action> {
     let theme = appearance::theme();
     let editor = &seat.input.editor;
     let tools = BoardTool::ALL;
@@ -617,6 +639,9 @@ fn desktop_tools(seat: &Seat, layout: &Layout) -> View<Action> {
         ("board-undo", Op::Undo, editor.can_undo()),
         ("board-redo", Op::Redo, editor.can_redo()),
     ] {
+        if action == Op::Redo && layout.columns == 7 {
+            continue;
+        }
         second.push(
             button(key, action.label(), action)
                 .width(58)
@@ -626,8 +651,26 @@ fn desktop_tools(seat: &Seat, layout: &Layout) -> View<Action> {
     let zoom = format!("{:.0}%", editor.camera.zoom * 100.);
     second.push(
         button("board-zoom", &zoom, Op::ResetZoom)
-            .width(62)
+            .width(58)
             .accessibility(format!("Reset zoom from {zoom}")),
+    );
+    let name = if selected.shared {
+        "Stop agent sharing"
+    } else {
+        "Share with agents"
+    };
+    second.push(
+        controls
+            .small_button(
+                "board-share",
+                name,
+                None,
+                edit(Command::Selection(selected, Op::Share)),
+                bruhs_ui::controls::ButtonStyle::Outline,
+                theme.window,
+            )
+            .enabled(allowed(seat, Op::Share))
+            .height(30),
     );
     second.push(spacer());
     column([

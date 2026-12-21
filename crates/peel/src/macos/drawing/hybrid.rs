@@ -1,7 +1,7 @@
 mod atlas;
 mod geometry;
 mod pacing;
-use super::{label, Canvas};
+use super::{drawing_font, label, Canvas};
 use crate::macos::metal::Pipeline;
 use crate::retained::{origin, Cache};
 use crate::{DrawItem, Drawing};
@@ -166,6 +166,14 @@ impl Compositor {
         })
     }
 
+    pub(super) fn set_font(&mut self, font: crate::Font) {
+        if self.atlas.font != font {
+            self.cache = Cache::new(MAX_BYTES - atlas::LIMIT);
+            self.atlas = atlas::Atlas::default();
+            self.atlas.font = font;
+        }
+    }
+
     fn prepare(
         &mut self,
         data: &Drawing,
@@ -202,7 +210,7 @@ impl Compositor {
                     let bytes = size_of_val(run.glyphs.as_slice());
                     return Some((Ink::Text(run), bytes));
                 }
-                let (raster, bytes) = rasterize(&device, item, scale, &render)?;
+                let (raster, bytes) = rasterize(&device, item, scale, self.atlas.font, &render)?;
                 self.uploads += 1;
                 Some((Ink::Sprite(raster), bytes))
             })?;
@@ -403,7 +411,7 @@ fn extend(commands: &mut Vec<Command>, range: std::ops::Range<usize>, page: Opti
     commands.push(Command::Shapes(range, page));
 }
 
-fn extent(item: &DrawItem) -> Option<[f64; 4]> {
+fn extent(item: &DrawItem, font: crate::Font) -> Option<[f64; 4]> {
     match item {
         DrawItem::Path { points, stroke, .. } => {
             let (x, y) = origin(item)?;
@@ -437,7 +445,7 @@ fn extent(item: &DrawItem) -> Option<[f64; 4]> {
                 if !size.is_finite() || *size <= 0. || *size > 4096. {
                     return None;
                 }
-                let measured = label(text, *size, *color).size();
+                let measured = label(text, *size, *color, font).size();
                 if !centered {
                     let shift = (measured.width - w) * 0.5;
                     x += shift * c;
@@ -459,9 +467,10 @@ fn rasterize(
     device: &ProtocolObject<dyn MTLDevice>,
     item: &DrawItem,
     scale: f64,
+    font: crate::Font,
     render: &impl Fn(&DrawItem),
 ) -> Option<(Raster, usize)> {
-    let [left, top, right, bottom] = extent(item)?;
+    let [left, top, right, bottom] = extent(item, font)?;
     let (x, y) = origin(item)?;
     let (ax, ay) = (x * scale, y * scale);
     let (l, t) = (

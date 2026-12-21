@@ -180,3 +180,27 @@ fn apple_canvas_selection_controls_require_a_writable_shape() {
         }
     }
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn apple_canvas_font_and_sharing_follow_the_current_board() {
+    for writable in [false, true] {
+        let mut ui = Session::new(board(writable), 1200., 700.);
+        let peel::Control::Canvas {
+            drawing: Some(layer),
+            ..
+        } = &ui.node(SURFACE).unwrap().control
+        else {
+            panic!()
+        };
+        assert!(layer.font == appearance::theme().body.font);
+        for width in [1200., 834., 610., 600.] {
+            ui.resize(width, 570.);
+            let button = ui.node("board-share").unwrap();
+            let natural = bruhs_ui::controls::Controls::small_width(button.control.name(), false);
+            assert!(button.bounds.width >= f64::from(natural));
+            assert!(button.bounds.x + button.bounds.width <= width);
+            assert_eq!(ui.input("board-share", Input::Activate), writable);
+        }
+    }
+}

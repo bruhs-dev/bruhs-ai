@@ -1129,3 +1129,53 @@ fn apple_canvas_file_preview_preserves_warnings_and_excludes_stale_confirmations
     assert!(ui.take_requests().into_iter().all(|j| j.delay().is_some()));
     assert_eq!(store.0.lock().unwrap().boards.len(), 1);
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn apple_canvas_sharing_requires_the_displayed_board_and_permission() {
+    fn event(ui: &Session<Sidebar>, label: &str) -> Action {
+        let Some(button) = ui.node("board-share") else {
+            panic!("Whiteboard needs an explicit agent sharing action")
+        };
+        assert_eq!(button.control.name(), label);
+        let peel::Control::Button { action, .. } = &button.control else {
+            panic!()
+        };
+        action.clone()
+    }
+    let (mut ui, store) = open();
+    store.0.lock().unwrap().refuse_save = false;
+    let id = document(&ui).id.clone();
+    let revoke = event(&ui, "Stop agent sharing");
+    press(&mut ui, "board-share");
+    assert_eq!(ui.take_focus(), Some(SURFACE));
+    finish(&mut ui);
+    assert!(!store.0.lock().unwrap().boards[&id].board.agent_read);
+    ui.dispatch(revoke);
+    assert!(!document(&ui).agent_read);
+    let old = event(&ui, "Share with agents");
+    draw(&mut ui, 32.);
+    finish(&mut ui);
+    ui.dispatch(old);
+    assert!(!document(&ui).agent_read);
+    ui.resize(610., 570.);
+    press(&mut ui, "board-share");
+    finish(&mut ui);
+    {
+        let db = store.0.lock().unwrap();
+        let saved = &db.boards[&id].board;
+        assert!(board::shared_board(saved, FIRST).is_ok());
+        assert!(board::shared_board(saved, SECOND).is_err());
+        drop(db);
+    }
+    press(&mut ui, "board-undo");
+    finish(&mut ui);
+    assert!(!document(&ui).agent_read);
+    let stale = event(&ui, "Share with agents");
+    press(&mut ui, "board-new");
+    finish(&mut ui);
+    assert_ne!(document(&ui).id, id);
+    ui.dispatch(stale);
+    assert!(!document(&ui).agent_read);
+    assert_eq!(store.0.lock().unwrap().attempts, [1, 2, 3, 4]);
+}

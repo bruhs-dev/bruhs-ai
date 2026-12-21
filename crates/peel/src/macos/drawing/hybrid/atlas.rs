@@ -1,7 +1,7 @@
-use super::{bitmap, label, vertex, Device, DrawItem, Texture};
+use super::{bitmap, drawing_font, label, vertex, Device, DrawItem, Texture};
 use objc2::{rc::Retained, AllocAnyThread};
 use objc2_app_kit::{
-    NSAttributedStringNSStringDrawing, NSFont, NSLayoutManager, NSTextContainer, NSTextStorage,
+    NSAttributedStringNSStringDrawing, NSLayoutManager, NSTextContainer, NSTextStorage,
 };
 use objc2_core_text::CTFont;
 use objc2_foundation::{NSPoint, NSSize};
@@ -56,6 +56,7 @@ impl Layout {
 
 #[derive(Default)]
 pub(super) struct Atlas {
+    pub font: crate::Font,
     scale: f64,
     pub pages: Vec<Page>,
     bytes: usize,
@@ -83,7 +84,7 @@ impl Atlas {
         if side * side > LIMIT - self.bytes || self.pages.len() >= 8 {
             return None;
         }
-        let font = NSFont::systemFontOfSize(size);
+        let font = drawing_font(self.font, size);
         let ct: &CTFont = font.as_ref();
         let mut chars = std::array::from_fn::<_, 95, _>(|i| {
             32 + u16::try_from(i).expect("printable character index")
@@ -97,7 +98,7 @@ impl Atlas {
         }
         let (texture, bytes) = bitmap(device, side, side, scale, [0., cell * 20.], true, || {
             for (i, ch) in (32u8..=126).enumerate() {
-                let s = label(&char::from(ch).to_string(), size, [255; 4]);
+                let s = label(&char::from(ch).to_string(), size, [255; 4], self.font);
                 for phase in 0..4u8 {
                     let pos = slot(i * 4 + usize::from(phase), cell);
                     s.drawAtPoint(NSPoint::new(
@@ -143,7 +144,7 @@ impl Atlas {
         let index = self.page(device, *size)?;
         let page = &self.pages[index];
         let layout = self.layout.get_or_insert_with(Layout::new);
-        let s = label(text, *size, *color);
+        let s = label(text, *size, *color, self.font);
         layout.storage.setAttributedString(&s);
         let range = layout.manager.glyphRangeForTextContainer(&layout.container);
         if range.location != 0 || range.length != text.len() {

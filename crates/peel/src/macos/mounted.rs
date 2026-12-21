@@ -478,7 +478,7 @@ impl Mounted {
             ) => {
                 view.setAccessibilityLabel(Some(&name));
                 view.adjustable(layer.adjustable_value.as_deref());
-                view.sync(&layer.drawing);
+                view.sync(&layer.drawing, layer.font);
             }
             (Widget::Canvas(surface), Control::Canvas { scene, .. }) => {
                 surface.view.setAccessibilityElement(true);

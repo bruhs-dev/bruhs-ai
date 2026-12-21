@@ -188,7 +188,23 @@ fn focused(window: &NSWindow, key: &str) {
         "{key}"
     );
 }
+fn sharing(w: &NSWindow, name: &str, enabled: bool) {
+    let button = control(w, "board-share")
+        .downcast::<objc2_app_kit::NSButton>()
+        .expect("agent access");
+    assert_eq!(button.title().to_string(), name);
+    assert_eq!(button.isEnabled(), enabled);
+    assert_eq!(
+        NSAccessibility::accessibilityLabel(&*button)
+            .expect("agent access action")
+            .to_string(),
+        name
+    );
+    let min = bruhs_ui::controls::Controls::small_width(name, false);
+    assert!(button.bounds().size.width >= f64::from(min));
+}
 fn check_header(w: &NSWindow) {
+    sharing(w, "Share with agents", false);
     for (key, expected) in [("board-status", "Read only"), ("board-title", TITLES[1])] {
         check_label(w, key, expected);
     }
@@ -238,6 +254,7 @@ impl Scene {
     }
     fn review(&self, w: &NSWindow, size: &str) {
         let snap = |name: &str| capture(w, &self.directory, &format!("{name}-{size}"));
+        sharing(w, "Share with agents", true);
         snap("canvas");
         send_key(w, "\t", 48, Mod::empty());
         let surface = control(w, "board-surface");
@@ -543,6 +560,44 @@ impl Scene {
                 }
                 press(&w, "board-fit");
                 capture(&w, &self.directory, "connected");
+                sharing(&w, "Share with agents", true);
+                press(&w, "board-share");
+                focused(&w, "board-surface");
+            }
+            14 => {
+                if !self.saved(5) {
+                    return Some(step);
+                }
+                sharing(&w, "Stop agent sharing", true);
+                {
+                    let boards = self.store.boards.lock().expect("boards");
+                    let board = &boards[1].board;
+                    assert!(
+                        bruhs_models::whiteboard::shared_board(board, &self.store.project).is_ok()
+                    );
+                    assert!(
+                        bruhs_models::whiteboard::shared_board(board, "/fixture/elsewhere")
+                            .is_err()
+                    );
+                    assert_eq!(boards.iter().filter(|b| b.board.agent_read).count(), 1);
+                    drop(boards);
+                }
+                capture(&w, &self.directory, "shared");
+                press(&w, "board-share");
+            }
+            15 => {
+                if !self.saved(6) {
+                    return Some(step);
+                }
+                sharing(&w, "Share with agents", true);
+                assert!(self
+                    .store
+                    .boards
+                    .lock()
+                    .expect("boards")
+                    .iter()
+                    .all(|b| !b.board.agent_read));
+                capture(&w, &self.directory, "private");
                 press(&w, "board-file");
                 let search = control(&w, "board-command-search")
                     .downcast::<NSTextField>()
@@ -553,7 +608,7 @@ impl Scene {
                 focused(&w, "board-import-cancel");
                 press(&w, "board-import-accept");
             }
-            14 => {
+            16 => {
                 if title(&w) != "Mermaid board" {
                     return Some(step);
                 }
