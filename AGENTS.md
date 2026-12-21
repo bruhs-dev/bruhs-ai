@@ -13,8 +13,9 @@ Keep machine-specific settings, credentials and private project notes out of Git
   `scripts/check.sh --affected --plan` and run the affected checks.
   Use `--base <revision>` to include committed changes.
 - Keep build disk usage bounded: `scripts/check.sh` and `scripts/engineering.py`
-  default to `CARGO_INCREMENTAL=0`; set `CARGO_INCREMENTAL=0` for one-off raw
-  `cargo` runs too. Never set `BRUHS_TARGET_SWEEP=0` in automated runs, and
+  default to `CARGO_INCREMENTAL=0`. Run raw `cargo` builds through
+  [`scripts/build_slot.py`](CONTRIBUTING.md#one-build-at-a-time), which turns it on,
+  caps its size and queues heavy builds across worktrees. Never set `BRUHS_TARGET_SWEEP=0` in automated runs, and
   do not create custom `CARGO_TARGET_DIR` directories or staged checkouts under
   `target/` without cleaning them up when finished (use `scripts/check.sh --isolated`
   or `--snapshot` instead).

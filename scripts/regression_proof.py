@@ -164,7 +164,7 @@ def run_test(root, folder, label, args, command, warm=None):
     env = dict(os.environ, CARGO_NET_OFFLINE="true", CARGO_TERM_COLOR="never", RUST_BACKTRACE="0",
                CARGO_PROFILE_TEST_DEBUG="0", BRUHS_SERVER_URL="http://127.0.0.1:0",
                BRUHS_CAPTURE_URL="http://127.0.0.1:0")
-    env.setdefault("CARGO_INCREMENTAL", "0")
+    env["CARGO_INCREMENTAL"] = "0"
     timed_out = False
     start = time.monotonic()
     build = nullcontext(str(warm / "build")) if warm else tempfile.TemporaryDirectory()

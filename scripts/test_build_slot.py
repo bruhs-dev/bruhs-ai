@@ -3,6 +3,7 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 
 from build_slot import HELD, settings
@@ -39,7 +40,19 @@ class BuildSlotTests(unittest.TestCase):
         nested = [sys.executable, SLOT, sys.executable, "-c", "raise SystemExit(7)"]
         self.assertEqual(self.start(self.main, *nested).wait(timeout=30), 7)
 
-    def test_a_chosen_job_count_wins(self):
+    def test_trims_only_old_incremental_sessions_after_a_build(self):
+        sessions = self.linked / "target/debug/incremental"
+        for name, age in (("old", 7 * 3600), ("recent", 60)):
+            (sessions / name).mkdir(parents=True)
+            for path in (sessions / name / "data", sessions / name):
+                path.touch()
+                os.utime(path, (time.time() - age,) * 2)
+        self.assertEqual(self.start(self.linked, "true").wait(timeout=30), 0)
+        self.assertEqual([p.name for p in sessions.iterdir()], ["recent"])
+
+    def test_chosen_settings_win(self):
+        self.assertEqual(settings({}, 12)["CARGO_INCREMENTAL"], "1")
+        self.assertEqual(settings({"CARGO_INCREMENTAL": "0"}, 12)["CARGO_INCREMENTAL"], "0")
         self.assertEqual(settings({}, 12)["CARGO_BUILD_JOBS"], "8")
         self.assertEqual(settings({}, 1)["CARGO_BUILD_JOBS"], "1")
         self.assertEqual(settings({"CARGO_BUILD_JOBS": "3"}, 12)["CARGO_BUILD_JOBS"], "3")
