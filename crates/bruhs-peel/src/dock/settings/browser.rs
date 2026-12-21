@@ -375,6 +375,22 @@ impl Sidebar {
     }
 }
 
+fn switch(key: Key, title: Key, name: &'static str, on: bool, change: Change) -> View<Action> {
+    let theme = appearance::theme();
+    let control = appearance::controls().switch(
+        key,
+        name,
+        (on, true),
+        act(change),
+        theme.window,
+        theme.surface,
+    );
+    row([label(title, name), control.height(36)])
+        .gap(10)
+        .center_items()
+        .height(40)
+}
+
 impl Page {
     pub(super) fn choosing(&self) -> bool {
         #[cfg(target_os = "macos")]
@@ -446,15 +462,13 @@ impl Page {
                     .gap(8)
                     .height(36),
                 );
-                body.push(
-                    button(
-                        "browser-auto-preview",
-                        "Show floating preview automatically",
-                        act(Change::TogglePreview),
-                    )
-                    .checked(prefs.auto_show_floating_preview)
-                    .height(36),
-                );
+                body.push(switch(
+                    "browser-auto-preview",
+                    "browser-auto-label",
+                    "Show floating preview automatically",
+                    prefs.auto_show_floating_preview,
+                    Change::TogglePreview,
+                ));
                 body.push(heading("browser-recording", "Recording").height(30));
             }
             let (key, name) = field.label();
@@ -568,21 +582,23 @@ impl Page {
                 );
             }
         }
-        for (key, name, on, change) in [
+        for (key, title, name, on, change) in [
             (
                 "browser-show-keys",
+                "browser-keys-label",
                 "Show key presses",
                 prefs.recording_show_key_presses,
                 Change::ToggleKeys,
             ),
             (
                 "browser-show-clicks",
+                "browser-clicks-label",
                 "Highlight clicks and holds",
                 prefs.recording_show_mouse_presses,
                 Change::ToggleClicks,
             ),
         ] {
-            body.push(button(key, name, act(change)).checked(on).height(34));
+            body.push(switch(key, title, name, on, change));
         }
         if let Some(problem) = self.problem {
             body.push(label("browser-problem", problem).height(44));

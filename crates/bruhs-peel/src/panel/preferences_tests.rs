@@ -315,3 +315,35 @@ fn settings_browser_invalid_preferences_cannot_be_overwritten() {
     assert!(ui.node("browser-add-profile").is_none());
     assert!(ui.model().panel.browser_edits().is_none());
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn settings_browser_switches_have_visible_and_spoken_states() {
+    let mut ui = workspace(None);
+    assert!(ui.shortcut(peel::Shortcut::character(',', false, false), Some("draft")));
+    press(&mut ui, "settings-browser");
+    for key in [
+        "browser-auto-preview",
+        "browser-show-keys",
+        "browser-show-clicks",
+    ] {
+        let state = |ui: &Session<Sidebar>| {
+            let node = ui.node(key).unwrap();
+            let Control::Button {
+                style: Some(style), ..
+            } = &node.control
+            else {
+                panic!("missing visible Browser switch")
+            };
+            let enabled = node.control.toggled().unwrap();
+            let accessible = style.accessibility_label.as_deref().unwrap();
+            assert!(accessible.ends_with(if enabled { ", on" } else { ", off" }));
+            (enabled, style.svg.expect("missing visible Browser switch"))
+        };
+        let (before, art) = state(&ui);
+        press(&mut ui, key);
+        let (after, other) = state(&ui);
+        assert_ne!(before, after);
+        assert_ne!(art, other);
+    }
+}

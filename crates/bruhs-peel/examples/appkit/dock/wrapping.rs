@@ -79,9 +79,20 @@ fn browser(window: &NSWindow, folder: Option<&std::path::Path>) {
         let check = control(window, key)
             .downcast::<NSButton>()
             .expect("recording switch");
+        assert!(check.image().is_some());
+        assert!(check
+            .accessibilityLabel()
+            .expect("off label")
+            .to_string()
+            .ends_with(", off"));
         assert_eq!(check.state(), objc2_app_kit::NSControlStateValueOff);
         press(window, key);
         assert_eq!(check.state(), objc2_app_kit::NSControlStateValueOn);
+        assert!(check
+            .accessibilityLabel()
+            .expect("on label")
+            .to_string()
+            .ends_with(", on"));
     }
     if let Some(dir) = folder {
         super::super::mac::save_view(
