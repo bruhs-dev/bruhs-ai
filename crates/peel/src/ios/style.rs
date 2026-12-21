@@ -133,6 +133,51 @@ pub(super) fn selected_line(view: &UITextView) -> Option<f64> {
     Some(view.caretRectForPosition(&selection.start()).origin.y - view.contentOffset().y)
 }
 
+pub(super) struct Suspended {
+    text: TextSnapshot,
+    reading: Option<Reading>,
+}
+
+impl Suspended {
+    pub(super) fn capture(view: &UITextView, text: &TextSnapshot) -> Self {
+        Self {
+            text: text.clone(),
+            reading: (!follows_end(view)).then(|| Reading::capture(view, text, text)),
+        }
+    }
+
+    pub(super) fn matches(&self, id: &crate::DocumentId) -> bool {
+        self.text.identity().same(id)
+    }
+
+    pub(super) fn restore(&self, view: &UITextView, next: &TextSnapshot) {
+        if !self.text.same_document(next) {
+            return;
+        }
+        if let Some(saved) = &self.reading {
+            let selection = saved
+                .selection
+                .clone()
+                .and_then(|range| next.remap_utf16(&self.text, range));
+            let anchor = saved
+                .anchor
+                .and_then(|(at, dy)| Some((next.remap_utf16(&self.text, at..at)?.start, dy)));
+            if anchor.is_some() || selection.is_some() {
+                Reading {
+                    selection,
+                    anchor,
+                    offset: saved.offset,
+                }
+                .restore(view);
+            }
+        } else {
+            view.layoutIfNeeded();
+            let bottom = (view.contentSize().height - view.bounds().size.height).max(0.);
+            view.setContentOffset(CGPoint::new(0., bottom));
+        }
+    }
+}
+
 struct Reading {
     selection: Option<std::ops::Range<usize>>,
     anchor: Option<(usize, f64)>,

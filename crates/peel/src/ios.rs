@@ -179,6 +179,7 @@ define_class!(
 struct Host<M: App> {
     ui: Session<M>,
     mounted: HashMap<Key, Mounted>,
+    suspended: Option<style::Suspended>,
     fills: Vec<(Retained<UIView>, Retained<UIView>)>,
     scrolls: HashMap<Key, Retained<UIScrollView>>,
     bounds: Option<CGRect>,
@@ -334,12 +335,28 @@ impl<M: App> Host<M> {
                 view.setContentSize(size);
             }
         }
+        let suspended = self.ui.model().suspended_document();
+        let returning = if let Some(id) = &suspended {
+            if self
+                .suspended
+                .as_ref()
+                .is_some_and(|saved| !saved.matches(id))
+            {
+                self.suspended = None;
+            }
+            None
+        } else {
+            self.suspended.take()
+        };
         self.mounted.retain(|key, mounted| {
             let keep = self
                 .ui
                 .node(key)
                 .is_some_and(|node| mounted.matches(&node.control));
             if !keep {
+                if let Some(saved) = suspended.as_ref().and_then(|id| mounted.suspend(id)) {
+                    self.suspended = Some(saved);
+                }
                 mounted.view().removeFromSuperview();
             }
             keep
@@ -399,7 +416,7 @@ impl<M: App> Host<M> {
             {
                 parent.addSubview(view);
             }
-            control.sync(node, origin, theme, rescale);
+            control.sync(node, origin, theme, rescale, returning.as_ref());
             if let Some(key) = node.scroll.filter(|_| view.isFirstResponder()) {
                 self.scrolls[key].scrollRectToVisible_animated(view.frame(), false);
             }
@@ -463,6 +480,7 @@ pub(super) fn run<M: App>(_: &str, width: u16, height: u16, model: M) -> io::Res
     let host = RefCell::new(Host {
         ui,
         mounted: HashMap::new(),
+        suspended: None,
         fills: Vec::new(),
         scrolls: HashMap::new(),
         bounds: None,

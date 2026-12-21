@@ -250,6 +250,9 @@ pub trait App: 'static {
     fn scrollbar_style(&self) -> Option<crate::ScrollbarStyle> {
         None
     }
+    fn suspended_document(&self) -> Option<crate::DocumentId> {
+        None
+    }
     /// UIKit reports the scene's preferred appearance at layout and on a change.
     /// A fixed-theme application can ignore it.
     fn system_appearance_changed(&mut self, _dark: bool) {}
