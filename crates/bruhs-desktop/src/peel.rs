@@ -73,6 +73,7 @@ mod quota;
 #[path = "peel/recording.rs"]
 mod recording;
 #[cfg(target_os = "macos")]
+#[path = "restore_relaunch/process.rs"]
 mod restore_relaunch;
 #[path = "peel/runtime_models.rs"]
 mod runtime_models;
