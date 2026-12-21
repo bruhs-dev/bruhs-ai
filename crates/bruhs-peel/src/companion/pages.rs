@@ -181,8 +181,6 @@ impl Pages {
             && self.draft.destination_ready()
     }
 
-    /// Peel desktop requires Prompt as well as LinkedDrafts for every reservation,
-    /// even an empty thread. The GPUI host permits LinkedDrafts alone with Read.
     pub(super) fn can_create_empty(&self) -> bool {
         self.tools_open()
             && self.creating()
