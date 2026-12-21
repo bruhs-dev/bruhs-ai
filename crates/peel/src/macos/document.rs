@@ -688,9 +688,8 @@ impl Document {
         }
         if horizontal && (wrap_changed || !unchanged || resize) {
             // SAFETY: The view owns this TextKit container and its storage.
-            if let (Some(container), Some(storage)) =
-                unsafe { (self.view.textContainer(), self.view.textStorage()) }
-            {
+            let parts = unsafe { (self.view.textContainer(), self.view.textStorage()) };
+            if let (Some(container), Some(storage)) = parts {
                 let limit = text.maxSize().height;
                 let width = self
                     .gutter
