@@ -31,7 +31,7 @@ const ICON: u16 = 12;
 const MARK_OPACITY: &str = "0.6";
 pub(crate) const DEFAULT_INTERVAL: u32 = 300;
 const LAUNCH_DELAY: Duration = Duration::from_secs(3);
-const RUNTIMES: [AgentProvider; 6] = [
+pub(super) const RUNTIMES: [AgentProvider; 6] = [
     AgentProvider::Claude,
     AgentProvider::Codex,
     AgentProvider::Cursor,
@@ -161,7 +161,7 @@ impl Default for Runtimes {
     }
 }
 
-fn select_key(provider: AgentProvider) -> Key {
+pub(super) fn select_key(provider: AgentProvider) -> Key {
     match provider {
         AgentProvider::Claude => "provider-select-claude",
         AgentProvider::Codex => "provider-select-codex",
