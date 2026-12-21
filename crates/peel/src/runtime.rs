@@ -316,6 +316,8 @@ pub enum Input {
     Edit(String),
     /// Header start and optional anchor [x, y, width, height] in window points.
     EditorHeader(Option<usize>, Option<[i32; 4]>),
+    /// The selection of a cursor-aware editor changed. Supply its native snapshot.
+    EditorCursor,
     #[cfg(all(feature = "native", target_os = "macos"))]
     #[doc(hidden)]
     EditorReflow,

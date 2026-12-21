@@ -66,6 +66,16 @@ impl<A> View<A> {
         self
     }
 
+    /// Report the UTF-8 start of a changed selection on AppKit. The host
+    /// skips composition and snapshots that disagree with the current value.
+    pub fn on_cursor(mut self, action: fn(usize) -> A) -> Self {
+        let Kind::Leaf(_, Control::Editor { cursor, .. }) = &mut self.kind else {
+            panic!("on_cursor requires an editor")
+        };
+        *cursor = Some(action);
+        self
+    }
+
     /// Dismiss a desktop suggestion instead of accepting or navigating it
     /// when the native caret no longer matches the triggering byte offset.
     pub fn guard_suggestions(mut self, byte: usize, dismiss: A) -> Self {

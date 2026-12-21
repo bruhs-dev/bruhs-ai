@@ -11,7 +11,7 @@ use objc2_app_kit::{
     NSAccessibility, NSButton, NSEvent, NSEventModifierFlags as Mod, NSEventType, NSTableView,
     NSTextField, NSTextView, NSWindow,
 };
-use objc2_foundation::{NSIndexSet, NSPoint, NSSize};
+use objc2_foundation::{NSIndexSet, NSPoint, NSRange, NSSize};
 use std::{
     path::PathBuf,
     time::{Duration, Instant},
@@ -189,6 +189,104 @@ fn check_picker(w: &NSWindow, capture: impl Fn(&str)) {
     w.setContentSize(NSSize::new(1152., 814.));
 }
 
+fn check_custom_cards(w: &NSWindow, capture: impl Fn(&str)) {
+    let escape = || send_key(w, "\u{1b}", 53, Mod::empty());
+    let click = |key| {
+        let button = control(w, key);
+        button.scrollRectToVisible(button.bounds());
+        assert!(w.makeFirstResponder(Some(&button)));
+        send_key(w, " ", 49, Mod::empty());
+    };
+    let focused = |key| {
+        assert!(
+            w.firstResponder().as_deref() == Some(&*control(w, key)),
+            "{key} should recover focus"
+        )
+    };
+    press(w, "settings-add-theme");
+    press(w, "settings-import-theme");
+    let json = control(w, "theme-import-json")
+        .downcast::<NSTextView>()
+        .expect("theme source");
+    write(
+        &json,
+        r##"{"bruhs-theme":1,"id":"forest","name":"Forest","modes":{"dark":{"canvas":"#163925","sidebar-label":"#ffcf86"},"light":{"canvas":"#faf6f1"}}}"##,
+    );
+    press(w, "theme-import-save");
+    press(w, "settings-theme-Bruhs");
+    let card = control(w, "custom-theme-0");
+    card.scrollRectToVisible(card.bounds());
+    for (key, expected) in [
+        ("custom-theme-0", "Use Forest for light and dark modes"),
+        ("custom-copy-0", "Edit a copy of Forest"),
+        ("custom-edit-0", "Edit Forest"),
+        ("custom-export-0", "Export Forest"),
+        ("custom-remove-0", "Remove Forest"),
+        ("custom-light-0", "Use Forest for Light mode"),
+        ("custom-dark-0", "Use Forest for Dark mode"),
+    ] {
+        let button = control(w, key)
+            .downcast::<NSButton>()
+            .expect("theme action");
+        let cell = button.cell().expect("button cell");
+        assert_eq!(
+            cell.accessibilityLabel()
+                .expect("spoken theme action")
+                .to_string(),
+            expected
+        );
+        assert!(cell.isAccessibilityElement());
+        assert!(button.bounds().size.height >= 26.);
+        assert!(button.visibleRect().size.height >= 24., "{key}");
+        if key == "custom-light-0" || key == "custom-dark-0" {
+            assert_eq!(
+                button.image().expect("custom variant swatch").size().width,
+                20.
+            );
+        }
+    }
+    capture("custom");
+    w.setContentSize(NSSize::new(680., 720.));
+    card.scrollRectToVisible(card.bounds());
+    capture("narrow-custom");
+    w.setContentSize(NSSize::new(1152., 814.));
+    click("custom-edit-0");
+    let name = control(w, "theme-editor-name")
+        .downcast::<NSTextField>()
+        .expect("theme name input");
+    assert!(name.currentEditor().is_some());
+    assert_eq!(name.stringValue().to_string(), "Forest");
+    capture("custom-edit");
+    w.setContentSize(NSSize::new(680., 720.));
+    capture("narrow-custom-edit");
+    w.setContentSize(NSSize::new(1152., 814.));
+    escape();
+    focused("custom-edit-0");
+    click("custom-remove-0");
+    focused("theme-editor-cancel");
+    escape();
+    focused("custom-remove-0");
+    click("custom-copy-0");
+    let copy = control(w, "theme-editor-name")
+        .downcast::<NSTextField>()
+        .expect("theme name input");
+    assert_eq!(copy.stringValue().to_string(), "Forest copy");
+    escape();
+    focused("custom-copy-0");
+    click("custom-light-0");
+    focused("custom-light-0");
+    super::fields::check_color(&w.backgroundColor(), [20, 18, 16], "inactive light variant");
+    click("custom-theme-0");
+    focused("custom-theme-0");
+    super::fields::check_color(&w.backgroundColor(), [22, 57, 37], "paired canvas");
+    capture("custom-selected");
+    click("custom-remove-0");
+    press(w, "theme-confirm-remove");
+    focused("settings-theme-library");
+    assert!(find_control(w, "custom-theme-0").is_none());
+    super::fields::check_color(&w.backgroundColor(), [20, 18, 16], "removed palette");
+}
+
 fn check_custom_css(w: &NSWindow, capture: impl Fn(&str)) {
     let editor = |key| {
         control(w, key)
@@ -215,6 +313,30 @@ fn check_custom_css(w: &NSWindow, capture: impl Fn(&str)) {
     let source=":root.dark {\n  --bruhs-canvas: #153548 !important;\n}\n[data-slot=sidebar] { background: #203330; }";
     write(&field, source);
     super::fields::check_color(&w.backgroundColor(), [21, 53, 72], "CSS canvas");
+    let position = || {
+        control(w, "theme-css-position")
+            .downcast::<NSTextField>()
+            .expect("cursor")
+            .stringValue()
+            .to_string()
+    };
+    field.setSelectedRange(NSRange::new(0, 0));
+    assert_eq!(position(), "Ln 1, Col 1");
+    field.setSelectedRange(NSRange::new(15, 0));
+    assert_eq!(position(), "Ln 2, Col 3");
+    let clear = control(w, "theme-css-clear")
+        .downcast::<NSButton>()
+        .expect("clear");
+    assert_eq!(
+        clear
+            .cell()
+            .expect("clear button cell")
+            .accessibilityLabel()
+            .expect("spoken Clear name")
+            .to_string(),
+        "Clear CSS"
+    );
+    clear.scrollRectToVisible(clear.bounds());
     capture("styled");
     escape();
     assert!(w.firstResponder().as_deref() == Some(&*control(w, "theme-css-toggle")));
@@ -234,7 +356,12 @@ fn check_custom_css(w: &NSWindow, capture: impl Fn(&str)) {
     let field = editor("theme-css");
     assert_eq!(field.string().to_string(), source);
     assert!(w.makeFirstResponder(Some(&field)));
-    write(&field, "");
+    let clear = control(w, "theme-css-clear");
+    assert!(w.makeFirstResponder(Some(&clear)));
+    send_key(w, " ", 49, Mod::empty());
+    assert!(w.firstResponder().as_deref() == Some(&*field));
+    assert!(field.string().length() == 0);
+    assert_eq!(position(), "Ln 1, Col 1");
     toggle();
     super::fields::check_color(&w.backgroundColor(), [20, 18, 16], "cleared CSS");
     press(w, "settings-import-theme");
@@ -339,6 +466,7 @@ impl Scene {
                 w.setContentSize(NSSize::new(680., 720.));
                 capture("narrow-original");
                 w.setContentSize(NSSize::new(1152., 814.));
+                check_custom_cards(w, capture);
                 press(w, "settings-add-theme");
             }
             2 => {
@@ -700,7 +828,7 @@ pub(super) fn run(dir: PathBuf) -> std::io::Result<()> {
     schedule_driver(true, move || {
         Scene {
             dir,
-            deadline: Instant::now() + Duration::from_secs(15),
+            deadline: Instant::now() + Duration::from_secs(20),
         }
         .drive(0)
     });

@@ -280,6 +280,7 @@ pub fn editor<A>(
             change_at: None,
             header: None,
             caret_guard: None,
+            cursor: None,
             arrows: None,
             submit: None,
         },

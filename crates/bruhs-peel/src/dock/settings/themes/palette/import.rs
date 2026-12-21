@@ -7,7 +7,8 @@ use std::{
 
 const JSON: Key = "theme-import-json";
 const CHOOSE: Key = "theme-import-choose";
-const MAX_BYTES: usize = 256 * 1024;
+mod variants;
+pub(super) const MAX_BYTES: usize = 256 * 1024;
 const SIZE_ERROR: &str = "Theme files must be 256 KiB or smaller.";
 
 #[derive(Clone)]
@@ -94,6 +95,7 @@ fn read(path: &Path) -> Result<String, String> {
 fn read_selection(paths: Vec<PathBuf>) -> Selection {
     let mut result = Selection::default();
     let batch = paths.len() > 1;
+    let mut parsed = Vec::new();
     for path in paths {
         let name = path
             .file_name()
@@ -107,13 +109,16 @@ fn read_selection(paths: Vec<PathBuf>) -> Selection {
             }
             Ok(text) => match parse(&text) {
                 Ok(file) => {
-                    result.names.push(file.name.clone());
-                    result.themes.push(file);
+                    parsed.push((path, file));
                 }
                 Err(error) => result.errors.push(format!("{name}  {error}")),
             },
             Err(error) => result.errors.push(format!("{name}  {error}")),
         }
+    }
+    if batch {
+        result.themes = variants::group(parsed);
+        result.names = result.themes.iter().map(|t| t.name.clone()).collect();
     }
     result
 }
@@ -366,8 +371,13 @@ impl Import {
             content.push(view::note(
                 "theme-import-summary",
                 format!(
-                    "Add {} themes without changing the current theme.",
-                    selected.themes.len()
+                    "Import {} {}. Keep using the current theme.",
+                    selected.themes.len(),
+                    if selected.themes.len() == 1 {
+                        "theme"
+                    } else {
+                        "themes"
+                    }
                 ),
             ));
             content.push(

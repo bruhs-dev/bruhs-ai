@@ -117,20 +117,50 @@ impl Draft {
             .gap(6)
             .center_items()
             .height(36),
-            self.field(Role::Canvas, "Background", "theme-role-canvas", |s| {
-                send(Event::Color(Some(Role::Canvas), s))
-            }),
-            self.field(Role::AccentFill, "Accent", "theme-role-accent-fill", |s| {
-                send(Event::Color(Some(Role::AccentFill), s))
-            }),
         ];
-        if self.advanced {
+        if !self.advanced {
+            fields.extend([
+                self.field(Role::Canvas, "Background", "theme-role-canvas", |s| {
+                    send(Event::Color(Some(Role::Canvas), s))
+                }),
+                self.field(Role::AccentFill, "Accent", "theme-role-accent-fill", |s| {
+                    send(Event::Color(Some(Role::AccentFill), s))
+                }),
+            ]);
+        } else {
             let mut search = input(FILTER, "Filter colors", &self.filter, |query| {
                 send(Event::Filter(query))
             })
             .height(34);
             let rows = Rows::new(self.roles().map(|(id, role)| {
-                Item::new(id, format!("{}  ·  {}", role.group().label(), role.label()))
+                let value = self
+                    .file
+                    .modes
+                    .get(&self.mode)
+                    .and_then(|colors| colors.get(&role))
+                    .map_or("Inherited", String::as_str);
+                let row = Item::new(id, format!("{}  ·  {}", role.group().label(), role.label()))
+                    .detail(value);
+                let Ok(color) = bruhs_models::css_color::parse(value) else {
+                    return row;
+                };
+                let base = appearance::prose().palette.surface[1];
+                let color = Rgb::from_hex(theme::color::composite(color.to_rgba8(), base));
+                let fill = peel::MarkDot {
+                    x: 512,
+                    y: 512,
+                    radius: 448,
+                    stroke: 0,
+                    color,
+                };
+                let border = peel::MarkDot {
+                    stroke: 48,
+                    color: appearance::card_ring(color),
+                    ..fill
+                };
+                let mark = peel::RowMark::new(String::new(), TextStyle::default(), 0)
+                    .with_dots(16, [fill, border].into());
+                row.detail_mark(std::sync::Arc::new(mark), None)
             }))
             .expect("unique roles");
             if let Some((id, _)) = self.roles().next() {
@@ -143,7 +173,7 @@ impl Draft {
                 fields.push(
                     list_box(ROLES, "Colors", rows, |id| send(Event::Role(id)))
                         .wrap_navigation()
-                        .height(120),
+                        .height(if self.role.is_some() { 144 } else { 200 }),
                 );
             }
             if let Some(role) = self.role {
@@ -188,7 +218,7 @@ impl Editor {
                             .height(260),
                         note(
                             "theme-library-hint",
-                            "Choose a theme to duplicate, edit or remove.",
+                            "Choose a theme to duplicate, edit, export or remove.",
                         ),
                     ],
                     None,
@@ -222,9 +252,42 @@ impl Editor {
                 ];
                 if !*builtin && !file.managed {
                     fields.push(button("theme-edit", "Edit", send(Event::Edit)).height(34));
+                }
+                if !*builtin {
+                    fields.push(
+                        button(
+                            "theme-export",
+                            if self.export.busy() {
+                                "Exporting…"
+                            } else {
+                                "Export…"
+                            },
+                            send(Event::Export(export::Export::Start(self.nonce))),
+                        )
+                        .enabled(!self.export.busy())
+                        .height(34)
+                        .control_style(ControlStyle {
+                            accessibility_label: Some(format!("Export {}", file.name)),
+                            ..Default::default()
+                        }),
+                    );
+                }
+                if !*builtin && !file.managed {
                     fields.push(button("theme-remove", "Remove…", send(Event::Remove)).height(34));
                 }
-                ("Manage theme", fields, None, 346.)
+                if self.export == export::Progress::Saved {
+                    fields.push(note("theme-exported", "Theme exported."));
+                }
+                (
+                    "Manage theme",
+                    fields,
+                    None,
+                    if self.error.is_some() || self.export == export::Progress::Saved {
+                        420.
+                    } else {
+                        360.
+                    },
+                )
             }
             Page::Draft(draft) => (
                 if draft.original.is_some() {
@@ -238,7 +301,7 @@ impl Editor {
                         .button(
                             "theme-editor-save",
                             if draft.original.is_some() {
-                                "Save theme"
+                                "Save"
                             } else {
                                 "Create and apply"
                             },

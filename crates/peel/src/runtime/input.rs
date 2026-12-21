@@ -221,6 +221,18 @@ impl<M: App> Session<M> {
         match (&node.control, event) {
             (
                 Control::Editor {
+                    cursor: Some(action),
+                    ..
+                },
+                Input::EditorCursor,
+            ) => {
+                let Some(range) = self.editor_range(node.key, read) else {
+                    return false;
+                };
+                self.dispatch(action(range.start));
+            }
+            (
+                Control::Editor {
                     header: Some(action),
                     presentation: Some(_),
                     value,

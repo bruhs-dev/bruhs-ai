@@ -1385,3 +1385,76 @@ fn settings_custom_css_duplicate_reviews_guard_against_a_superseded_choice() {
         assert_eq!(state["custom_themes"]["dark"], "forest");
     }
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn settings_theme_import_pairs_light_and_dark_files_without_changing_active_theme() {
+    use peel::App;
+    let dir = bruhs_os::temp::tempdir().unwrap();
+    let path = fixture(dir.path());
+    let mut ui = window(dir.path(), &path).unwrap();
+    let original = ui.model().theme().unwrap().window;
+    let mut variants = vec![];
+    for (mode, color) in [("Dark", "#123"), ("Light", "#ffe")] {
+        let p = dir.path().join(format!("Frost {mode}.json"));
+        let source = json!({"bruhs-theme":1,"name":"Frost","modes":{(mode.to_lowercase()):{"canvas":color}}});
+        fs::write(&p, source.to_string()).unwrap();
+        variants.push(p);
+    }
+    assert!(ui.shortcut(peel::Shortcut::character(',', false, false), Some("draft")));
+    for key in [
+        "settings-add-theme",
+        "settings-import-theme",
+        "theme-import-choose",
+    ] {
+        assert!(ui.input(key, Input::Activate));
+    }
+    let prompt = ui.take_file_prompt().unwrap();
+    assert!(ui.complete(prompt.finish(Ok(variants)).unwrap()));
+    step(&mut ui);
+    assert_eq!(
+        ui.node("theme-import-names").unwrap().control.name(),
+        "Frost",
+        "Light and dark files must be reviewed as one theme"
+    );
+    assert!(ui.input("theme-import-save", Input::Activate));
+    assert_eq!(ui.model().theme().unwrap().window, original);
+    save(&mut ui);
+    let state = read(&path);
+    let themes = state["custom_themes"]["themes"].as_array().unwrap();
+    assert_eq!(themes.len(), 1);
+    assert_eq!(themes[0]["id"], "frost");
+    assert_eq!(themes[0]["modes"]["dark"]["canvas"], "#123");
+    assert_eq!(themes[0]["modes"]["light"]["canvas"], "#ffe");
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn settings_theme_export_reopens_custom_css_and_both_modes() {
+    let dir = bruhs_os::temp::tempdir().unwrap();
+    let path = fixture(dir.path());
+    let mut state = read(&path);
+    let css = ":root { --bruhs-canvas: #473 !important; }";
+    let source = json!({"bruhs-theme":1,"id":"frost","name":"Frost","modes":{"dark":{"canvas":"#123"},"light":{"canvas":"#ffe"}},"css":css});
+    state["custom_themes"] = json!({"themes":[source]});
+    fs::write(&path, serde_json::to_vec(&state).unwrap()).unwrap();
+    let mut ui = window(dir.path(), &path).unwrap();
+    assert!(ui.shortcut(peel::Shortcut::character(',', false, false), Some("draft")));
+    assert!(ui.input("settings-theme-library", Input::Activate));
+    assert!(ui.input("theme-library", Input::Open(0)));
+    assert!(ui.node("theme-export").is_none());
+    assert!(ui.dismiss_dialog());
+    assert!(ui.input("theme-library", Input::Open(5)));
+    assert!(
+        ui.input("theme-export", Input::Activate),
+        "Custom themes must offer JSON export"
+    );
+    let picker = ui.take_file_prompt().unwrap();
+    assert_eq!(picker.suggested_name.as_deref(), Some("frost.json"));
+    let target = dir.path().join("frost.json");
+    assert!(ui.complete(picker.finish(Ok(vec![target.clone()])).unwrap()));
+    step(&mut ui);
+    assert_eq!(read(&target), source);
+    assert_eq!(ui.take_focus(), Some("theme-export"));
+    assert_eq!(read(&path), state);
+}

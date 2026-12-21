@@ -31,6 +31,23 @@ impl Desktop {
 }
 
 impl Choices {
+    pub(crate) fn palette_selected(&self, mode: Mode, id: &str) -> bool {
+        self.get(
+            "custom_themes",
+            if mode == Mode::Dark { "dark" } else { "light" },
+        )
+        .and_then(Value::as_str)
+            == Some(id)
+    }
+
+    pub(crate) fn select_palette(&mut self, file: &Theme, pick: Option<Mode>) {
+        for (mode, key) in [(Mode::Light, "light"), (Mode::Dark, "dark")] {
+            if file.modes.contains_key(&mode) && pick.is_none_or(|selected| selected == mode) {
+                self.put("custom_themes", key, json!(file.id));
+            }
+        }
+    }
+
     pub(crate) fn new_palette(&self) -> (Theme, Vec<Mode>) {
         let mut manual = Vec::new();
         let mut theme = Theme::new("", BTreeMap::new());

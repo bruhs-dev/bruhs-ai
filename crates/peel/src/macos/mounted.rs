@@ -448,16 +448,20 @@ impl Mounted {
                     document_id,
                     command,
                     presentation,
+                    cursor,
                     ..
                 },
-            ) => e.sync(
-                &name,
-                *document_id,
-                value,
-                *command,
-                style.as_deref(),
-                *presentation,
-            ),
+            ) => {
+                e.observe_cursor(cursor.is_some());
+                e.sync(
+                    &name,
+                    *document_id,
+                    value,
+                    *command,
+                    style.as_deref(),
+                    *presentation,
+                );
+            }
             (Widget::Group(view), Control::Group(group)) => view.sync(group),
             (Widget::Divider(view), Control::Divider { .. }) => {
                 view.setAccessibilityElement(true);
@@ -609,6 +613,9 @@ impl Mounted {
                     style::template(bytes)
                 } else {
                     hints.as_ref().and_then(|style| {
+                        if let Some(mark) = &style.row_mark {
+                            return Some(style::mark(mark));
+                        }
                         let bytes = style.svg?;
                         let template = style.text.foreground.is_some() && !style.preserve_svg_color;
                         let size =

@@ -3,6 +3,7 @@ use crate::appearance::{choices::Choices, Desktop};
 use bruhs_models::theme::{self, Mode, Role, Tokens};
 use bruhs_ui::tokens::ThemeFamily;
 mod css;
+mod export;
 mod import;
 mod picker;
 mod view;
@@ -19,7 +20,10 @@ const GUIDED: [Role; 2] = [Role::Canvas, Role::AccentFill];
 #[derive(Clone)]
 pub(crate) enum Event {
     New,
+    Page(usize, usize),
+    Custom(cards::custom::Choice),
     Import(import::Edit),
+    Export(export::Export),
     CopyPreset(ThemeFamily, Key),
     Library,
     Pick(u64),
@@ -34,7 +38,9 @@ pub(crate) enum Event {
     Advanced,
     CssToggle,
     CssEscape,
-    Css(String),
+    Css(String, Option<usize>),
+    CssCursor(usize),
+    ClearCss,
     Filter(String),
     Role(u64),
     Swatch(Role, Key),
@@ -68,6 +74,7 @@ pub(in crate::dock::settings) struct Editor {
     origin: Key,
     page: Page,
     error: Option<String>,
+    export: export::Progress,
 }
 
 enum Page {
@@ -91,6 +98,7 @@ struct Draft {
     role: Option<Role>,
     picker: Option<Box<picker::Picker>>,
     css_open: bool,
+    css_at: usize,
     import: Option<Box<import::Import>>,
 }
 
@@ -131,6 +139,7 @@ impl Draft {
             *file.modes.keys().next().expect("valid theme")
         };
         Page::Draft(Box::new(Self {
+            css_at: file.css.len(),
             original: editing.then(|| file.clone()),
             mode,
             preview: current.preview_file(mode, &file),
@@ -216,9 +225,17 @@ impl Draft {
                     "theme-css-toggle"
                 });
             }
-            Event::Css(value) if self.css_open => {
+            Event::Css(value, at) if self.css_open => {
+                self.css_at = at.unwrap_or(value.len());
                 self.file.css = value;
                 self.preview = self.preview.preview_file(self.mode, &self.file);
+            }
+            Event::CssCursor(at) if self.css_open => self.css_at = at,
+            Event::ClearCss if self.css_open => {
+                self.file.css.clear();
+                self.css_at = 0;
+                self.preview = self.preview.preview_file(self.mode, &self.file);
+                cx.focus("theme-css");
             }
             Event::Advanced => {
                 self.advanced = !self.advanced;
@@ -265,6 +282,43 @@ impl Sidebar {
         self.appearance
     }
 
+    fn custom_action(&mut self, choice: cards::custom::Choice, cx: &mut Context<Action>) {
+        use cards::custom::Kind;
+        if !choice.current(self) {
+            return;
+        }
+        let file = &*choice.file;
+        if file.managed && matches!(choice.kind, Kind::Edit | Kind::Remove) {
+            return;
+        }
+        self.dock.settings.choosing_theme = None;
+        let id = nonce();
+        let event = match choice.kind {
+            Kind::Use(mode) => {
+                self.layout.themes.select_palette(file, mode);
+                self.apply_theme(cx);
+                cx.focus(choice.origin);
+                return;
+            }
+            Kind::Edit => Event::Edit,
+            Kind::Remove => Event::Remove,
+            Kind::Copy => Event::Duplicate,
+            Kind::Export => Event::Export(export::Export::Start(id)),
+        };
+        self.dock.settings.palette = Some(Box::new(Editor {
+            nonce: id,
+            origin: choice.origin,
+            page: Page::Detail {
+                file: file.clone(),
+                builtin: false,
+                confirm: false,
+            },
+            error: None,
+            export: Default::default(),
+        }));
+        self.palette_event(event, cx);
+    }
+
     pub(super) fn palette_event(&mut self, event: Event, cx: &mut Context<Action>) {
         if !cfg!(target_os = "macos") || !matches!(self.dock.overlay, Overlay::Settings(_)) {
             return;
@@ -274,6 +328,11 @@ impl Sidebar {
         let Some(editor) = settings.palette.as_mut() else {
             if !settings.appearance_active() {
                 return;
+            }
+            match event {
+                Event::Custom(choice) => return self.custom_action(choice, cx),
+                Event::Page(from, to) => return self.theme_page(from, to, cx),
+                _ => {}
             }
             let origin = match &event {
                 Event::Library => MANAGE,
@@ -305,9 +364,28 @@ impl Sidebar {
                 origin,
                 page,
                 error: None,
+                export: Default::default(),
             }));
             return;
         };
+        if let Event::Export(event) = event {
+            let pending = editor.export.busy();
+            editor.export_event(event, choices, cx);
+            if pending && !editor.export.busy() && editor.error.is_none() && editor.origin != MANAGE
+            {
+                cx.focus(editor.origin);
+                settings.palette = None;
+            }
+            return;
+        }
+        if editor.export.busy() {
+            if matches!(event, Event::Back) && matches!(editor.export, export::Progress::Picking(_))
+            {
+                editor.export = export::Progress::Idle;
+                cx.focus("theme-export");
+            }
+            return;
+        }
         if let Page::Draft(draft) = &mut editor.page {
             if draft.import.is_some()
                 || (draft.picker.is_none() && matches!(event, Event::Import(_)))
@@ -332,6 +410,11 @@ impl Sidebar {
         }
         editor.error = None;
         let result = match (&mut editor.page, event) {
+            (Page::Detail { .. }, Event::Back) if editor.origin != MANAGE => {
+                cx.focus(editor.origin);
+                settings.palette = None;
+                return;
+            }
             (Page::Detail { confirm: true, .. }, Event::Back) => {
                 if let Page::Detail { confirm, .. } = &mut editor.page {
                     *confirm = false;
@@ -361,6 +444,8 @@ impl Sidebar {
                 } else {
                     return;
                 };
+                editor.export = export::Progress::Idle;
+                editor.nonce = nonce();
                 editor.page = Page::Detail {
                     file,
                     builtin,
@@ -430,8 +515,14 @@ impl Sidebar {
         };
         match result {
             Ok(()) => {
+                let focus = if matches!(&editor.page,Page::Draft(draft) if draft.original.is_some())
+                {
+                    editor.origin
+                } else {
+                    MANAGE
+                };
                 settings.palette = None;
-                cx.focus(MANAGE);
+                cx.focus(focus);
                 self.apply_theme(cx);
             }
             Err(message) => editor.error = Some(message),

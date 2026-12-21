@@ -140,6 +140,7 @@ struct State {
     paint: Retained<presentation::LayoutDelegate>,
     key: Key,
     command: Cell<Option<CommandHandler>>,
+    observe_cursor: Cell<bool>,
     undo: Retained<NSUndoManager>,
     view: Retained<NSTextView>,
 }
@@ -181,6 +182,9 @@ define_class!(
         fn selected(&self, _: &NSNotification) {
             let state = self.ivars();
             state.completion.layout(&state.view);
+            if state.observe_cursor.get() && !state.view.hasMarkedText(){
+                send(Event::Input(state.key, Input::EditorCursor));
+            }
             if state.paint.ivars().selection(&state.view) {
                 state.headers.invalidate();
                 send(Event::Input(state.key, Input::EditorReflow));
@@ -415,6 +419,7 @@ impl Editor {
             paint: presentation::LayoutDelegate::new(),
             key,
             command: Cell::new(None),
+            observe_cursor: Cell::new(false),
             undo: NSUndoManager::new(mtm),
             view: view.clone(),
         });
@@ -567,6 +572,10 @@ impl Editor {
 
     pub fn link_header_keys(&self) {
         self.delegate.ivars().headers.link_keys(&self.view);
+    }
+
+    pub fn observe_cursor(&self, enabled: bool) {
+        self.delegate.ivars().observe_cursor.set(enabled);
     }
 
     pub fn pass_file_drops(&self, pass: bool) {

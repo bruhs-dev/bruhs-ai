@@ -227,6 +227,7 @@ pub(super) struct Settings {
     pub(super) expanded: bool,
     palette: Option<Box<themes::palette::Editor>>,
     choosing_theme: Option<crate::appearance::choices::Field>,
+    theme_page: usize,
     fonts_open: bool,
     query: String,
     results: Rows,

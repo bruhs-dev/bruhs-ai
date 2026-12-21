@@ -51,20 +51,66 @@ impl Draft {
         if self.css_open {
             fields.push(
                 peel::editor("theme-css", "Custom CSS", id, &self.file.css, |s| {
-                    send(Event::Css(s))
+                    send(Event::Css(s, None))
                 })
                 .control_style(appearance::field_style(
                     true,
                     Some(appearance::theme().window),
                 ))
+                .on_edit_selection(
+                    |_| true,
+                    |s, range| send(Event::Css(s, range.map(|r| r.start))),
+                )
+                .on_cursor(|at| send(Event::CssCursor(at)))
                 .on_command(command)
                 .height(156),
             );
-            fields.push(view::note("theme-css-help",if self.file.css.is_empty(){
-                "Example  [data-slot=sidebar] { background: #203330; }"
-            }else{
-                "Theme colors preview live. Images stay in the CSS. Press Escape to leave the editor."
-            }));
+            let text = &self.file.css;
+            let prefix = text.get(..self.css_at).unwrap_or(text);
+            let line = prefix.bytes().filter(|b| *b == b'\n').count() + 1;
+            let col = prefix
+                .rsplit('\n')
+                .next()
+                .unwrap_or_default()
+                .encode_utf16()
+                .count()
+                + 1;
+            let mut status = vec![
+                label("theme-css-position", format!("Ln {line}, Col {col}"))
+                    .height(26)
+                    .control_style(ControlStyle {
+                        text: appearance::theme().secondary,
+                        accessibility_label: Some(format!("Line {line}, column {col}")),
+                        ..Default::default()
+                    }),
+                label("theme-css-hint", "Esc to leave")
+                    .height(26)
+                    .width(104)
+                    .control_style(ControlStyle {
+                        text: appearance::theme().secondary,
+                        ..Default::default()
+                    }),
+            ];
+            if !text.is_empty() {
+                status.push(
+                    button("theme-css-clear", "Clear", send(Event::ClearCss))
+                        .width(72)
+                        .height(28)
+                        .control_style(ControlStyle {
+                            accessibility_label: Some("Clear CSS".into()),
+                            ..Default::default()
+                        }),
+                );
+            }
+            fields.push(row(status).gap(6).height(30).center_items());
+            fields.push(view::note(
+                "theme-css-help",
+                if text.is_empty() {
+                    "Example  [data-slot=sidebar] { background: #203330; }"
+                } else {
+                    "Theme colors preview live. Images stay in the CSS."
+                },
+            ));
         }
     }
 }

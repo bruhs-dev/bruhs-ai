@@ -269,6 +269,7 @@ pub enum Control<A> {
         change_at: Option<EditorChange<A>>,
         header: Option<crate::edit::HeaderAction<A>>,
         caret_guard: Option<Box<(usize, A)>>,
+        cursor: Option<fn(usize) -> A>,
         arrows: Option<Box<[A; 2]>>,
         submit: Option<A>,
     },

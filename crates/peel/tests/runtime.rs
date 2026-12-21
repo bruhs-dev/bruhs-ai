@@ -692,3 +692,42 @@ fn disclosure_headers_toggle_without_opening_and_never_match_search() {
     assert!(ui.input("rows", Input::Open(2)));
     assert_eq!(ui.model().log.last(), Some(&Action::Open(2)));
 }
+
+#[test]
+fn editor_cursor_only_reads_opted_in_matching_snapshots() {
+    #[derive(Default)]
+    struct Cursor(Vec<usize>);
+    impl App for Cursor {
+        type Action = usize;
+        fn view(&self) -> View<Self::Action> {
+            column([
+                editor("ordinary", "Input", 1, "🍊 Rust", |_| 0),
+                editor("tracked", "Source", 2, "🍊 Rust", |_| 0).on_cursor(|start| start),
+            ])
+        }
+        fn update(&mut self, start: usize, _: &mut Context<usize>) {
+            self.0.push(start);
+        }
+    }
+    let mut ui = Session::new(Cursor::default(), 240., 120.);
+    assert!(
+        !ui.input_with_selection("ordinary", Input::EditorCursor, |_| panic!(
+            "ordinary editor cannot request a selection"
+        ))
+    );
+    for invalid in [
+        None,
+        Some(("🍊 Rust".into(), 1..3)),
+        Some(("🍋 Rust".into(), 4..4)),
+    ] {
+        assert!(!ui.input_with_selection("tracked", Input::EditorCursor, |_| invalid));
+    }
+    assert!(ui.model().0.is_empty());
+    assert!(
+        ui.input_with_selection("tracked", Input::EditorCursor, |key| {
+            assert_eq!(key, "tracked");
+            Some(("🍊 Rust".into(), 5..9))
+        })
+    );
+    assert_eq!(ui.model().0, vec![5]);
+}

@@ -1,4 +1,7 @@
 use super::*;
+pub(super) mod custom;
+#[cfg(all(test, target_os = "macos"))]
+mod tests;
 use bruhs_ui::tokens::{Palette, ThemeFamily, ThemeMode};
 use std::sync::OnceLock;
 
@@ -236,14 +239,15 @@ impl Sidebar {
         let active = |field| ThemeFamily::ALL.get(choices.options(field).1).copied();
         let light = active(Field::Light);
         let dark = active(Field::Dark);
-        let columns = if width >= 628. {
+        let installed = !choices.installed().is_empty();
+        let columns = if width >= if installed { 805. } else { 628. } {
             3
-        } else if width >= 424. {
+        } else if width >= if installed { 542. } else { 424. } {
             2
         } else {
             1
         };
-        let compact = width < 212.;
+        let compact = width < if installed { 279. } else { 212. };
         let mut cards: Vec<_> = CARDS
             .into_iter()
             .enumerate()
@@ -256,7 +260,11 @@ impl Sidebar {
                 )
             })
             .collect();
+        let pages = custom::append(self, &mut cards, compact);
         cards.push(palette::actions());
+        while !cards.len().is_multiple_of(columns) {
+            cards.push(spacer());
+        }
         let mut rows = Vec::new();
         while !cards.is_empty() {
             rows.push(
@@ -265,6 +273,7 @@ impl Sidebar {
                     .height(if compact { 114 } else { 80 }),
             );
         }
+        rows.extend(pages);
         column(rows)
             .gap(8)
             .padding(12)
