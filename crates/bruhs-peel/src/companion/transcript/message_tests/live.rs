@@ -542,10 +542,13 @@ fn phone_outbox_ignores_a_removal_after_the_selection_changes() {
     model.outbox = Some(
         Outbox::new(
             Arc::new(move |edit| {
-                let mut ids = removed.lock().unwrap();
-                if let Edit::Remove(id) = edit {
-                    ids.push(id);
-                }
+                let ids = {
+                    let mut removed = removed.lock().unwrap();
+                    if let Edit::Remove(id) = edit {
+                        removed.push(id);
+                    }
+                    removed.clone()
+                };
                 Ok(State {
                     items: (1..=3)
                         .map(|i| MobileQueuedPrompt {
