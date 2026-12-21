@@ -2,7 +2,7 @@ use super::{
     phone::{display, scaled},
     *,
 };
-use crate::appearance::{small_action_width, theme_for};
+use crate::appearance::{overlay, small_action_width, theme_for};
 use pages::{Event, Tab};
 
 fn inset(view: View<Action>) -> View<Action> {
@@ -16,7 +16,8 @@ impl Inbox {
             return self.new_thread(bounds);
         }
         let p = crate::appearance::prose_for(self.mode);
-        let stacked = display(10) >= 15 && bounds.height >= 480.;
+        let mobile_search = self.search_open && cfg!(target_os = "ios");
+        let stacked = display(10) >= 15 && bounds.height >= if mobile_search { 400. } else { 480. };
         let text = |index| TextStyle {
             size: if stacked {
                 display(p.body.size)
@@ -36,34 +37,91 @@ impl Inbox {
                     .view(!self.commands.busy(), self.capture.active()),
             ));
         } else {
+            let height = if mobile_search {
+                display(28).max(46)
+            } else {
+                44
+            };
             let mut top = Vec::new();
             if self.search_open {
-                top.push(
-                    input(
-                        "search",
-                        "Search threads or projects",
-                        &self.query,
-                        Action::Search,
-                    )
-                    .navigates("results")
-                    .on_cancel(Action::SearchOpen(false)),
-                );
-                if !self.query.is_empty() {
+                let field = input(
+                    "search",
+                    "Search threads or projects",
+                    &self.query,
+                    Action::Search,
+                )
+                .navigates("results")
+                .on_cancel(Action::SearchOpen(false));
+                let clear = (!self.query.is_empty()).then(|| {
+                    button("clear-search", "×", Action::Search(String::new()))
+                        .width(44)
+                        .control_style(ControlStyle {
+                            text: text(2),
+                            image: mobile_search.then(|| asset!("x")),
+                            icon_only: mobile_search,
+                            svg_size: Some(display(16)),
+                            accessibility_label: Some("Clear search".into()),
+                            ..Default::default()
+                        })
+                });
+                let size = if mobile_search {
+                    let theme = theme_for(self.mode);
+                    let radius = display(8);
+                    let ink = if theme.dark {
+                        Rgb(255, 255, 255)
+                    } else {
+                        Rgb(0, 0, 0)
+                    };
+                    let field = field.control_style(ControlStyle {
+                        text: TextStyle {
+                            size: display(16).min(24),
+                            ..text(0)
+                        },
+                        placeholder: Some(Rgb::from_hex(p.palette.text[3])),
+                        ..Default::default()
+                    });
+                    let icon = label("search-icon", "")
+                        .width(16)
+                        .control_style(ControlStyle {
+                            text: text(3),
+                            image: Some(asset!("search")),
+                            ..Default::default()
+                        });
+                    let bar = row([
+                        spacer().width(11),
+                        icon.height(height - 2),
+                        spacer().width(12),
+                        field.height(height - 2),
+                        clear
+                            .unwrap_or_else(|| spacer().width(12))
+                            .height(height - 2),
+                    ])
+                    .height(height - 2)
+                    .gap(0)
+                    .background(overlay(theme.window, ink, 4))
+                    .corner_radius(radius);
                     top.push(
-                        button("clear-search", "×", Action::Search(String::new()))
-                            .width(44)
-                            .control_style(ControlStyle {
-                                text: text(2),
-                                accessibility_label: Some("Clear search".into()),
-                                ..Default::default()
-                            }),
+                        column([bar])
+                            .padding(1)
+                            .background(overlay(theme.window, ink, 17))
+                            .corner_radius(radius + 1),
                     );
-                }
+                    display(p.body.size).min(21)
+                } else {
+                    top.push(field);
+                    top.extend(clear);
+                    p.body.size
+                };
                 top.push(
                     button("cancel-search", "Cancel", Action::SearchOpen(false))
-                        .width(64)
+                        .width(if mobile_search {
+                            small_action_width("Cancel", size) + 10
+                        } else {
+                            64
+                        })
                         .control_style(ControlStyle {
                             text: TextStyle {
+                                size,
                                 foreground: Some(Rgb::from_hex(p.palette.accent[3])),
                                 ..p.body
                             },
@@ -121,7 +179,7 @@ impl Inbox {
                     );
                 }
             }
-            views.push(inset(row(top.into_iter().map(|v| v.height(44))).gap(8)).height(44));
+            views.push(inset(row(top.into_iter().map(|v| v.height(height))).gap(8)).height(height));
             views.push(spacer().height(4));
             let face = text(2);
             let selector_height = if stacked {
@@ -486,7 +544,22 @@ impl Inbox {
             } else {
                 "No threads yet."
             };
-            views.push(label("empty", message).height(44));
+            views.push(if cfg!(target_os = "ios") {
+                let empty = heading("empty", message)
+                    .height(display(48))
+                    .padding_xy(24, 0)
+                    .control_style(ControlStyle {
+                        text: TextStyle {
+                            size: display(13),
+                            ..crate::appearance::prose_for(self.mode).body
+                        },
+                        centered: true,
+                        ..Default::default()
+                    });
+                column([spacer(), empty, spacer()]).gap(0)
+            } else {
+                label("empty", message).height(44)
+            });
         }
         if working > 0 {
             views.push(

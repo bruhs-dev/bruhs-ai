@@ -604,18 +604,9 @@ impl Mounted {
         let restyle = rescale || previous != theme;
         if restyle {
             if let Some(t) = theme {
-                let face = font(t.body);
-                let ink = t.body.foreground.map(color);
-                match &self.widget {
-                    Widget::Field(v) => {
-                        v.setTextColor(ink.as_deref());
-                        v.setFont(Some(&face));
-                    }
-                    Widget::Editor(v, ..) => {
-                        v.setTextColor(ink.as_deref());
-                        v.setFont(Some(&face));
-                    }
-                    _ => {}
+                if let Widget::Editor(v, ..) = &self.widget {
+                    v.setTextColor(t.body.foreground.map(color).as_deref());
+                    v.setFont(Some(&font(t.body)));
                 }
                 if !matches!(
                     node.control,
@@ -721,12 +712,13 @@ impl Mounted {
                     value,
                     target,
                     cancel,
+                    style,
                     ..
                 },
             ) => {
                 v.bind(target.is_some(), cancel.is_some());
                 v.setEnabled(node.control.is_enabled());
-                v.setPlaceholder(Some(&name));
+                v.appearance(&name, style.as_deref(), theme, restyle);
                 if let Some(clear) = node.control.secure_clear() {
                     if self.target.ivars().secure.replace(Some(clear)) != Some(clear) {
                         v.setText(None);

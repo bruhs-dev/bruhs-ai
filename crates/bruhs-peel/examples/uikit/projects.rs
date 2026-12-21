@@ -1,6 +1,8 @@
 use super::ios::{control, press};
 #[path = "keys.rs"]
 mod keys;
+#[path = "search.rs"]
+mod search;
 use objc2::{rc::Retained, sel, MainThreadOnly};
 use objc2_foundation::{NSIndexPath, NSObjectProtocol, NSString};
 use objc2_ui_kit::*;
@@ -194,6 +196,9 @@ pub(super) fn check_paired(root: &UIView) -> Option<&'static str> {
     thread_local! {
         static STAGE: Cell<usize> = const {Cell::new(0)};
         static START: Cell<Option<Instant>>=const {Cell::new(None)};
+    }
+    if std::env::args().any(|arg| arg == "--paired-search") {
+        return search::check(root);
     }
     let stage = STAGE.get();
     let filter = control(root, "filter")?;

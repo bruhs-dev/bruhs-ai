@@ -65,6 +65,7 @@ def check_controls(uid, bundle, device, layout):
         ("checks", ["--checks"]),
         ("companion", ["--companion"]),
         ("paired", ["--paired"]),
+        ("paired-search", ["--paired", "--grouped-directory", "--paired-search"]),
         ("paired-projects", ["--paired", "--grouped-directory"]),
         ("paired-short-project", ["--paired", "--grouped-directory", "--short-project"]),
         ("paired-diff", ["--paired", "--diff"]),

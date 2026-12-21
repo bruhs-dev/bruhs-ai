@@ -632,3 +632,24 @@ fn companion_project_filter_retains_its_touch_target_for_short_names() {
         "short project name shrank the filter below 44pt"
     );
 }
+
+#[test]
+fn companion_project_picker_takes_focus_without_losing_the_search_query() {
+    let mut ui = Session::new(catalog::sample(), 390., 844.);
+    assert!(ui.input("search-inbox", Input::Activate));
+    assert!(ui.input("search", Input::Edit("café".into())));
+    assert_eq!(keys(&ui, "results"), [1]);
+    assert_eq!(ui.take_focus(), Some("search"));
+    assert!(ui.input("filter", Input::Activate));
+    assert!(ui.node("project-list").is_some());
+    assert_eq!(
+        ui.take_focus(),
+        Some("filter"),
+        "project picker kept the keyboard on search"
+    );
+    assert!(ui.input("filter", Input::Activate));
+    assert_eq!(keys(&ui, "results"), [1]);
+    assert!(ui.input("clear-search", Input::Activate));
+    assert_eq!(ui.take_focus(), Some("search"));
+    assert_eq!(keys(&ui, "results").len(), 5);
+}
