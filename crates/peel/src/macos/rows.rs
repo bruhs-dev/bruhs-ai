@@ -1,3 +1,4 @@
+pub(super) mod anchor;
 mod cell;
 pub(super) mod pulse;
 mod table_row;

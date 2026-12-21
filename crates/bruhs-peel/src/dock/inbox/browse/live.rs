@@ -16,6 +16,8 @@ pub(crate) enum Event {
     Count,
     Counted(Option<Arc<MailboxesSnapshot>>),
     New,
+    Above(u64, usize),
+    Top,
 }
 
 fn action(event: Event) -> Action {
@@ -33,6 +35,7 @@ pub(super) struct State {
     hinted: i64,
     relaxed: bool,
     new_mail: bool,
+    above: usize,
     pub(super) removed: bool,
     counting: bool,
     recount: bool,
@@ -102,28 +105,58 @@ impl Browse {
         if !matches!(request, InboxRequest::Thread { .. }) {
             self.live.hinted = 0;
             self.live.new_mail = false;
+            self.live.above = 0;
         }
         self.live.removed = false;
     }
 
-    pub(super) fn live_controls(&self, body: &mut Vec<View<Action>>) {
-        if self.live.unreadable || self.live.failures >= 3 {
-            body.push(
-                message(
-                    "mail-live-warning",
-                    "Live updates unavailable. Refresh to see new mail.",
-                )
-                .height(36),
-            );
+    pub(super) fn live_warning(&self) -> Option<View<Action>> {
+        (self.live.unreadable || self.live.failures >= 3).then(|| {
+            message(
+                "mail-live-warning",
+                "Live updates unavailable. Refresh to see new mail.",
+            )
+        })
+    }
+
+    pub(super) fn removed_notice(&self, narrow: bool) -> View<Action> {
+        if !self.live.removed {
+            return spacer();
         }
-        if self.selected.is_some() {
-            if self.live.removed {
-                body.push(
-                    message("mail-removed", "This thread is no longer on the server.").height(36),
-                );
-            }
-        } else if self.live.new_mail && self.request.is_none() {
-            body.push(button("mail-show-new", "Show new mail", action(Event::New)).height(32));
+        let provider = self
+            .thread
+            .as_ref()
+            .map_or("the server", |thread| thread.connected_mail.provider.name());
+        let notice = if narrow {
+            format!("Removed from {provider}.")
+        } else {
+            format!("This conversation was removed from {provider}.")
+        };
+        message("mail-removed", notice)
+    }
+
+    pub(super) fn new_mail(&self) -> Option<View<Action>> {
+        if self.live.new_mail {
+            Some(button("mail-show-new", "Show new mail", action(Event::New)).width(125))
+        } else if self.live.above > 0 {
+            Some(
+                button(
+                    "mail-new-above",
+                    format!("{} new", self.live.above),
+                    action(Event::Top),
+                )
+                .control_style(ControlStyle {
+                    accessibility_label: Some(format!(
+                        "Show {} new conversations above",
+                        self.live.above
+                    )),
+                    fill: Some(appearance::theme().selection),
+                    ..appearance::outline(&appearance::theme(), appearance::theme().selection)
+                })
+                .width(88),
+            )
+        } else {
+            None
         }
     }
 
@@ -242,15 +275,27 @@ impl Browse {
                     self.apply_counts(&fresh);
                 }
             }
-            Event::New
-                if self.live.new_mail && self.selected.is_none() && self.request.is_none() =>
-            {
+            Event::Above(id, count) if self.rows.position(id).is_some() => {
+                self.live.above = if count == 0 {
+                    0
+                } else {
+                    self.live.above.saturating_add(count)
+                };
+            }
+            Event::Top if self.live.above > 0 => {
+                self.live.above = 0;
+                if let Some(first) = self.rows.items().first() {
+                    cx.select(THREADS, first.id);
+                    cx.focus(THREADS);
+                }
+            }
+            Event::New if self.live.new_mail && self.request.is_none() => {
                 self.query.clear();
                 self.applied.clear();
                 self.load_page(service, 0, cx);
                 cx.focus(QUERY);
             }
-            Event::New => {}
+            Event::New | Event::Above(..) | Event::Top => {}
         }
         self.live_settled(service, cx);
     }
@@ -333,6 +378,20 @@ impl Browse {
         self.thread = Some(next.clone());
         if !same {
             self.show_message();
+        }
+    }
+}
+
+impl Sidebar {
+    pub(crate) fn prepare_inbox(&mut self, bounds: Rect) {
+        let inbox = &mut self.dock.inbox;
+        if self.dock.page != Page::Inbox
+            || inbox.local.is_some()
+            || inbox.composer.is_some()
+            || inbox.browse.rows.items().is_empty()
+            || (bounds.width < SPLIT_WIDTH && inbox.browse.selected.is_some())
+        {
+            inbox.browse.live.above = 0;
         }
     }
 }

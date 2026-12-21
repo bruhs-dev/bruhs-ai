@@ -73,3 +73,42 @@ fn cancelling_a_timer_releases_the_sleeping_worker() {
     assert_eq!(rx.recv_timeout(Duration::from_secs(2)), Ok(true));
     worker.join().unwrap();
 }
+
+#[test]
+fn replacing_a_missing_row_by_position_requires_an_anchored_focused_list() {
+    struct Browser {
+        anchored: bool,
+        ids: Vec<u64>,
+    }
+    impl App for Browser {
+        type Action = ();
+        fn view(&self) -> View<()> {
+            let rows = crate::Rows::new(self.ids.iter().map(|id| crate::Item::new(*id, "Thread")))
+                .unwrap();
+            let view = crate::list_box("rows", "Threads", rows, |_| ()).initial_selection(10);
+            if self.anchored {
+                view.on_rows_above(|_, _| ())
+            } else {
+                view
+            }
+        }
+        fn update(&mut self, (): (), _: &mut Context<()>) {
+            self.ids.remove(1);
+        }
+    }
+
+    for (anchored, focused, expected) in [(false, true, 10), (true, false, 10), (true, true, 12)] {
+        let mut ui = Session::new(
+            Browser {
+                anchored,
+                ids: vec![10, 11, 12],
+            },
+            320.,
+            280.,
+        );
+        ui.set_focus(focused.then_some("rows"));
+        assert!(ui.input("rows", Input::Select(11)));
+        ui.dispatch(());
+        assert_eq!(ui.node("rows").unwrap().selected, Some(expected));
+    }
+}

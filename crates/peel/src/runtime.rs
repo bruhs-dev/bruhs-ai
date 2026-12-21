@@ -348,8 +348,8 @@ pub enum Input {
     Extend,
     ExtendOpen(u64),
     ContextMenu(u64, Key),
+    RowsAbove(u64, usize),
 }
-
 pub struct Node<A> {
     pub scroll: Option<Key>,
     /// The owner of a scrolling header or footer. Bounds

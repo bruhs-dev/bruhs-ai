@@ -330,3 +330,23 @@ fn measured_rows_capture_snapshot_geometry_and_invalidate_after_remapping() {
     assert_eq!(replacement.cell_height_at(1), Some(51));
     assert_eq!(changed.cell_height_at(1), Some(38));
 }
+
+#[test]
+fn list_row_tab_stops_are_opt_in_and_leave_the_list_at_both_ends() {
+    let plain = Rows::new([Item::new(4, "First"), Item::new(6, "Next")]).unwrap();
+    assert_eq!(plain.next_tab_stop(Some(0), false), None);
+    let rows = plain.clone().with_row_tab_stops();
+    assert!(!plain.same_snapshot(&rows));
+    assert_eq!(rows.next_tab_stop(None, false), Some(4));
+    assert_eq!(rows.next_tab_stop(Some(0), false), Some(6));
+    assert_eq!(rows.next_tab_stop(Some(1), true), Some(4));
+    assert_eq!(rows.next_tab_stop(Some(0), true), None);
+    assert_eq!(rows.next_tab_stop(Some(1), false), None);
+    let headings = Rows::new([
+        Item::new(1, "First").disclosure(true),
+        Item::new(2, "Child"),
+        Item::new(3, "Second").disclosure(false),
+    ])
+    .unwrap();
+    assert_eq!(headings.next_tab_stop(Some(0), false), Some(3));
+}

@@ -337,7 +337,7 @@ pub fn list_box<A>(
             initial: None,
             auto_select: true,
             active: None,
-            preview: None,
+            viewport: None,
             retain_on_replace: false,
             activate,
             extend: None,

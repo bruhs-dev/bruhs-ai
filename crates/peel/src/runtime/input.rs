@@ -403,6 +403,19 @@ impl<M: App> Session<M> {
         let node = &self.nodes[index];
         let action = match (&node.control, event) {
             (
+                Control::List {
+                    viewport: Some(viewport),
+                    rows,
+                    ..
+                },
+                Input::RowsAbove(id, count),
+            ) if rows.position(id).is_some() => {
+                let Some(notify) = viewport.above else {
+                    return false;
+                };
+                notify(id, count)
+            }
+            (
                 Control::Button {
                     radio: Some((group, _)),
                     enabled: true,

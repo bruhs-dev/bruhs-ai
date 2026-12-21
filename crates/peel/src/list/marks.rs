@@ -135,6 +135,33 @@ impl Item {
 }
 
 impl Rows {
+    pub fn with_row_tab_stops(mut self) -> Self {
+        Arc::make_mut(&mut self.data).tab_stops = true;
+        self
+    }
+
+    pub fn next_tab_stop(&self, index: Option<usize>, back: bool) -> Option<u64> {
+        if !self.data.tab_stops {
+            return self
+                .has_disclosures()
+                .then(|| self.next_header(index, back))
+                .flatten();
+        }
+        let items = self.items();
+        let row = if back {
+            items
+                .get(..index.unwrap_or(items.len()))?
+                .iter()
+                .rfind(|item| !item.heading)
+        } else {
+            items
+                .get(index.map_or(0, |i| i.saturating_add(1))..)?
+                .iter()
+                .find(|item| !item.heading)
+        };
+        row.map(|item| item.id)
+    }
+
     /// Tint an unselected AppKit row under the pointer without revealing
     /// extra controls. Takes precedence over [`super::RowActions::row_fill`].
     pub fn with_hover_fill(mut self, fill: crate::Rgb) -> Self {

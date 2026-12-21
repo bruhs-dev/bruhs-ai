@@ -16,6 +16,7 @@ mod triage;
 mod view;
 pub(super) use view::timestamp;
 
+const SPLIT_WIDTH: f64 = 1024.;
 const READ: Key = "mail-read";
 const THREADS: Key = "mail-threads";
 const BACK: Key = "mail-back";
@@ -302,7 +303,7 @@ impl Browse {
                         .as_ref()
                         .and_then(|p| p.rows.iter().position(|row| row.external_id == external))
                     {
-                        cx.select(THREADS, self.rows.items()[index].id);
+                        cx.select_in_place(THREADS, self.rows.items()[index].id);
                     }
                 }
             }
@@ -331,7 +332,7 @@ impl Browse {
                     cx.focus(QUERY);
                 }
             }
-            _ if self.selected.is_some() || self.mailbox().is_none() => {}
+            _ if self.mailbox().is_none() => {}
             Change::Query(text) => self.query = text,
             Change::Search | Change::Filter(_) => {
                 if let Change::Filter(filter) = event {
@@ -352,8 +353,11 @@ impl Browse {
                     return;
                 };
                 let Some(page) = &self.page else { return };
-                self.open_thread(page.rows[index].external_id.clone(), service, cx);
-                cx.focus(BACK);
+                let external = page.rows[index].external_id.clone();
+                self.clear_detail();
+                self.open_thread(external, service, cx);
+                cx.select_in_place(THREADS, id);
+                cx.focus_first_available(vec![THREADS, BACK]);
             }
             Change::Retry => {}
         }

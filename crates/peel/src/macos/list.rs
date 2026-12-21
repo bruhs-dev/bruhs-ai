@@ -180,7 +180,7 @@ define_class!(
                 | NSEventModifierFlags::Control;
             if event.keyCode() == 48 && !event.modifierFlags().intersects(modifiers) {
                 let back = event.modifierFlags().contains(NSEventModifierFlags::Shift);
-                if let Some(id) = self.header_after_selection(back) {
+                if let Some(id) = self.tab_after_selection(back) {
                     if send(Event::Input(self.ivars().ivars().key, Input::Select(id))) { return; }
                 }
             }
@@ -267,12 +267,9 @@ impl ListView {
         Some(NSArray::from_retained_slice(&children))
     }
 
-    fn header_after_selection(&self, back: bool) -> Option<u64> {
+    fn tab_after_selection(&self, back: bool) -> Option<u64> {
         let rows = self.ivars().ivars().rows.borrow();
-        if !rows.has_disclosures() {
-            return None;
-        }
-        rows.next_header(usize::try_from(self.selectedRow()).ok(), back)
+        rows.next_tab_stop(usize::try_from(self.selectedRow()).ok(), back)
     }
 
     fn menu_mark_hit(&self, event: &NSEvent) -> Option<(isize, NSPoint)> {

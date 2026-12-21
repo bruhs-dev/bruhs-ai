@@ -317,3 +317,142 @@ fn connected_inbox_new_arrivals_preserve_the_selected_document() {
     );
     assert!(body(&ui).same_document(&document));
 }
+
+#[test]
+fn connected_inbox_split_anchors_merge_batches_and_ignore_stale_rows_and_search_results() {
+    let mut ui = desktop(answer);
+    launch(&mut ui);
+    let first = items(&ui, THREADS)[0].id;
+    let id = items(&ui, THREADS)[12].id;
+    assert!(ui.input(THREADS, Input::Open(id)));
+    settle(&mut ui);
+    assert_eq!(ui.take_focus(), Some(THREADS));
+    let before = ui.node(THREADS).unwrap().bounds;
+    assert!(ui.input(THREADS, Input::RowsAbove(id, 2)));
+    assert!(ui.input(THREADS, Input::RowsAbove(id, 3)));
+    assert_eq!(ui.node("mail-new-above").unwrap().control.name(), "5 new");
+    assert_eq!(ui.node(THREADS).unwrap().bounds, before);
+    assert_eq!(ui.node(THREADS).unwrap().selected, Some(id));
+    assert!(ui.input("mail-new-above", Input::Activate));
+    assert_eq!(ui.take_focus(), Some(THREADS));
+    assert_eq!(ui.node(THREADS).unwrap().selected, Some(first));
+    assert!(body(&ui).text().ends_with(super::super::tests::NEWEST));
+    assert!(ui.input(THREADS, Input::RowsAbove(id, 1)));
+    assert!(ui.input(THREADS, Input::RowsAbove(id, 0)));
+    assert!(ui.node("mail-new-above").is_none());
+    assert!(ui.input(QUERY, Input::Edit("Zoë".into())));
+    assert!(ui.input("mail-search", Input::Activate));
+    settle(&mut ui);
+    let current = items(&ui, THREADS)[0].id;
+    assert!(!ui.input(THREADS, Input::RowsAbove(id, 2)));
+    assert!(!ui.input(THREADS, Input::RowsAbove(current, 2)));
+    assert!(ui.node("mail-new-above").is_none());
+}
+
+#[test]
+fn connected_inbox_split_missing_keyboard_row_falls_back_to_its_position() {
+    let rev = Rc::new(Cell::new(2));
+    let revision = rev.clone();
+    let mut ui = desktop(move |request| {
+        let mut response = revised(request, revision.get());
+        if let Some(page) = &mut response.page {
+            if revision.get() == 3 {
+                Arc::make_mut(page).rows.remove(12);
+            } else if revision.get() == 4 {
+                Arc::make_mut(page).rows.truncate(10);
+            }
+        }
+        response
+    });
+    launch(&mut ui);
+    ui.set_focus(Some(THREADS));
+    let selected = items(&ui, THREADS)[12].id;
+    let next = items(&ui, THREADS)[13].id;
+    let last = items(&ui, THREADS)[9].id;
+    assert!(ui.input(THREADS, Input::Select(selected)));
+    rev.set(3);
+    batch(&mut ui, vec![hint("a", 3)]);
+    settle(&mut ui);
+    assert_eq!(items(&ui, THREADS)[12].id, next);
+    assert_eq!(
+        ui.node(THREADS).unwrap().selected,
+        Some(next),
+        "A vanished keyboard row sent focus to the start of the inbox"
+    );
+    rev.set(4);
+    batch(&mut ui, vec![hint("a", 4)]);
+    settle(&mut ui);
+    assert_eq!(ui.node(THREADS).unwrap().selected, Some(last));
+    assert!(ui.input(THREADS, Input::Activate));
+    settle(&mut ui);
+    assert!(body(&ui).text().ends_with(super::super::tests::NEWEST));
+}
+
+#[test]
+fn connected_inbox_split_hiding_the_list_clears_the_new_marker() {
+    let mut ui = desktop(answer);
+    launch(&mut ui);
+    let id = items(&ui, THREADS)[12].id;
+    assert!(ui.input(THREADS, Input::Open(id)));
+    settle(&mut ui);
+    assert!(ui.input(THREADS, Input::RowsAbove(id, 2)));
+    assert!(ui.node("mail-new-above").is_some());
+    ui.resize(760., 760.);
+    assert!(ui.node(THREADS).is_none());
+    ui.resize(1280., 760.);
+    assert!(ui.node(THREADS).is_some());
+    assert!(
+        ui.node("mail-new-above").is_none(),
+        "A hidden list restored a stale arrival count"
+    );
+}
+
+#[test]
+fn connected_inbox_split_alerts_leave_the_saved_reader_in_place() {
+    for (width, removed) in [(1280., true), (1280., false), (390., true)] {
+        let missing = Rc::new(Cell::new(false));
+        let gone = missing.clone();
+        let mut ui = desktop(move |request| {
+            if gone.get() && matches!(request, InboxRequest::Thread { .. }) {
+                return InboxData {
+                    removed_thread: true,
+                    ..Default::default()
+                };
+            }
+            revised(request, 2)
+        });
+        launch(&mut ui);
+        ui.resize(width, 760.);
+        assert!(ui.input(THREADS, Input::Activate));
+        settle(&mut ui);
+        let before = ui.node("mail-body").unwrap().bounds;
+        let list = ui.node(THREADS).map(|node| node.bounds);
+        missing.set(removed);
+        batch(
+            &mut ui,
+            vec![if removed {
+                open()
+            } else {
+                mail::Update::Unreadable
+            }],
+        );
+        settle(&mut ui);
+        assert_eq!(
+            ui.node("mail-body").unwrap().bounds.y,
+            before.y,
+            "A live notice moved the saved email while reading"
+        );
+        assert_eq!(ui.node(THREADS).map(|node| node.bounds), list);
+        let notice = ui
+            .node(if removed {
+                "mail-removed"
+            } else {
+                "mail-live-warning"
+            })
+            .unwrap();
+        assert!(notice.bounds.y + notice.bounds.height <= before.y);
+        if removed {
+            assert!(notice.control.name().contains("Gmail"));
+        }
+    }
+}

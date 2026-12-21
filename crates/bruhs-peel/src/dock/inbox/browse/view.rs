@@ -24,6 +24,25 @@ pub(in crate::dock::inbox) fn timestamp(ms: i64) -> String {
     )
 }
 
+fn card_date(ms: i64, today: calendar::Date) -> String {
+    let Some(at) = calendar::wall_clock_from_instant(ms, calendar::local_offset_minutes_east)
+    else {
+        return "Unknown date".into();
+    };
+    let date = at.date();
+    match today.unix_days() - date.unix_days() {
+        0 => at.format(clock_format::pattern()).to_string(),
+        1 => "Yesterday".into(),
+        2..=6 => date.format("%a").to_string(),
+        _ if date.year() == today.year() => date.format("%b %-d").to_string(),
+        _ => date.format("%b %-d, %Y").to_string(),
+    }
+}
+
+fn one_line(value: &str) -> String {
+    value.replace("\r\n", "\n").replace(['\r', '\n'], " ")
+}
+
 impl Browse {
     pub(super) fn rebuild_accounts(&mut self) {
         let mailboxes = &self.snapshot.as_ref().expect("loaded snapshot").mailboxes;
@@ -58,6 +77,7 @@ impl Browse {
             .map(|(row, item)| (row.external_id.as_str(), item.id))
             .collect();
         let mut used = std::collections::HashSet::new();
+        let today = calendar::now().date();
         self.rows = Rows::new(page.rows.iter().map(|thread| {
             let id = previous
                 .get(thread.external_id.as_str())
@@ -68,18 +88,18 @@ impl Browse {
                     self.next_id - 1
                 });
             let card = &thread.card;
-            let sender = if card.unread {
-                format!("Unread · {}", card.sender)
-            } else {
-                card.sender.clone()
-            };
+            let mut sender = one_line(&card.sender);
+            if card.unread {
+                sender.insert_str(0, "Unread · ");
+            }
             Item::new(id, sender)
                 .emphasized(card.unread)
-                .detail(subject(&card.subject))
-                .footer_lead(card.preview.as_str())
-                .footer(timestamp(card.message_at_ms), None)
+                .detail(one_line(subject(&card.subject)))
+                .footer_lead(one_line(&card.preview))
+                .footer(card_date(card.message_at_ms, today), None)
         }))
-        .expect("unique mail rows");
+        .expect("unique mail rows")
+        .with_row_tab_stops();
     }
 
     pub(super) fn detail(&self) -> Option<&bruhs_models::mail::MailMessageDetail> {
@@ -183,7 +203,7 @@ impl Browse {
     fn reader(&self, narrow: bool) -> View<Action> {
         let mut body = vec![row([
             button(BACK, "Back to email", change(Change::Back)).width(120),
-            spacer(),
+            self.removed_notice(narrow),
         ])
         .height(34)];
         if let Some(status) = self.status() {
@@ -232,14 +252,16 @@ impl Browse {
                     .center_items(),
                 );
             } else {
-                body.push(label("mail-empty", "This thread has no saved messages."));
+                body.push(label(
+                    "mail-thread-empty",
+                    "This thread has no saved messages.",
+                ));
             }
         }
         column(body).gap(8)
     }
 
-    fn list(&self, narrow: bool) -> View<Action> {
-        let mut body = vec![];
+    fn browse_controls(&self, body: &mut Vec<View<Action>>, narrow: bool) {
         if self.mailbox().is_some() {
             body.push(
                 row([
@@ -255,7 +277,9 @@ impl Browse {
                     })
                     .on_submit(change(Change::Search)),
                     button("mail-search", "Search", change(Change::Search)).width(72),
-                ])
+                ]
+                .into_iter()
+                .chain(self.new_mail()))
                 .height(34),
             );
             let filters = [
@@ -268,32 +292,35 @@ impl Browse {
             let theme = appearance::theme();
             let tabs: Vec<_> = filters.into_iter().zip(InboxFilter::ALL).collect();
             for group in tabs.chunks(if narrow { 3 } else { 5 }) {
-                body.push(
-                    row(group.iter().map(|&(key, filter)| {
-                        let active = self.filter == filter;
-                        button(key, filter.label(), change(Change::Filter(filter)))
-                            .focus_group("mail-filters")
-                            .control_style(ControlStyle {
-                                text: appearance::small_action(),
-                                fill: active.then_some(theme.selection),
-                                accessibility_label: active
-                                    .then(|| format!("{}, selected", filter.label())),
-                                ..appearance::outline(
-                                    &theme,
-                                    if active {
-                                        theme.selection
-                                    } else {
-                                        theme.surface
-                                    },
-                                )
-                            })
-                    }))
-                    .gap(4)
-                    .height(32),
-                );
+                let tabs = row(group.iter().map(|&(key, filter)| {
+                    let active = self.filter == filter;
+                    button(key, filter.label(), change(Change::Filter(filter)))
+                        .focus_group("mail-filters")
+                        .control_style(ControlStyle {
+                            text: appearance::small_action(),
+                            fill: active.then_some(theme.selection),
+                            accessibility_label: active
+                                .then(|| format!("{}, selected", filter.label())),
+                            ..appearance::outline(
+                                &theme,
+                                if active {
+                                    theme.selection
+                                } else {
+                                    theme.surface
+                                },
+                            )
+                        })
+                }))
+                .gap(4)
+                .height(32);
+                body.push(if narrow { tabs } else { tabs.width(439) });
             }
         }
-        if let Some(status) = self.status() {
+    }
+
+    fn list(&self) -> View<Action> {
+        let mut body = vec![];
+        if let Some(status) = self.status().filter(|_| self.selected.is_none()) {
             body.push(status);
         } else if let Some(page) = &self.page {
             if page.rows.is_empty() {
@@ -306,12 +333,22 @@ impl Browse {
                     },
                 ));
             } else {
-                body.push(list_box(
-                    THREADS,
-                    "Saved conversations",
-                    self.rows.clone(),
-                    |id| change(Change::Open(id)),
-                ));
+                let mut list = list_box(THREADS, "Saved conversations", self.rows.clone(), |id| {
+                    change(Change::Open(id))
+                });
+                if let Some(index) = self
+                    .selected
+                    .as_ref()
+                    .and_then(|id| page.rows.iter().position(|row| &row.external_id == id))
+                {
+                    list = list.initial_selection(self.rows.items()[index].id);
+                }
+                if page.page == 0 && self.applied.is_empty() {
+                    list = list.on_rows_above(|id, count| {
+                        change(Change::Live(live::Event::Above(id, count)))
+                    });
+                }
+                body.push(list);
                 let end = Self::end(page);
                 let start = end.saturating_sub(page.rows.len() as u64).saturating_add(1);
                 body.push(
@@ -404,13 +441,38 @@ impl Sidebar {
                     }),
             );
         }
-        browse.live_controls(&mut parts);
-        parts.push(if browse.selected.is_some() {
-            browse.reader(narrow)
+        let wide = bounds.width >= SPLIT_WIDTH;
+        let split = wide && browse.selected.is_some();
+        if wide && browse.mailbox().is_some() {
+            let mut compose = vec![];
+            browse.compose_controls(&mut compose, false);
+            parts.push(
+                row([
+                    column(compose).width(218),
+                    browse.live_warning().unwrap_or_else(spacer),
+                ])
+                .height(32),
+            );
+        } else if let Some(warning) = browse.live_warning() {
+            parts.push(warning.height(36));
+        }
+        if split || browse.selected.is_none() {
+            browse.browse_controls(&mut parts, narrow);
+        }
+        if split {
+            parts.push(row([browse.list().width(320), browse.reader(width < 860.)]).gap(16));
+        } else if browse.selected.is_some() {
+            parts.push(browse.reader(narrow));
         } else {
-            browse.list(narrow)
-        });
-        browse.compose_controls(&mut parts);
+            parts.push(browse.list());
+        }
+        if split {
+            let mut right = vec![];
+            browse.compose_controls(&mut right, true);
+            parts.push(row([spacer().width(320), column(right)]).gap(16).height(32));
+        } else if !wide {
+            browse.compose_controls(&mut parts, browse.selected.is_some());
+        }
         browse.operation_controls(&mut parts, width < 780.);
         let pane = column(parts).gap(8).padding_xy(16, 6);
         row(sidebar

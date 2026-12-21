@@ -857,6 +857,7 @@ impl Mounted {
                 Widget::List(scroll, table),
                 Control::List {
                     rows,
+                    viewport,
                     wrap,
                     transfer,
                     ..
@@ -912,6 +913,12 @@ impl Mounted {
                     table.sizeLastColumnToFit();
                 }
                 let changed = restyled || !self.target.ivars().rows.borrow().same_snapshot(rows);
+                let refreshing = changed
+                    && viewport.as_ref().is_some_and(|v| v.above.is_some())
+                    && !self.target.ivars().rows.borrow().items().is_empty();
+                let anchor = refreshing
+                    .then(|| self.target.row_anchor(table, rows))
+                    .flatten();
                 let template = rows.cell_height().filter(|_| theme.is_some());
                 if changed {
                     let height = if let Some(height) = template {
@@ -937,7 +944,16 @@ impl Mounted {
                     self.target
                         .sync_rows(table, rows, height_changed || restyled);
                 }
-                Self::select(table, rows, node.selected, changed, node.preserve_scroll);
+                Self::select(
+                    table,
+                    rows,
+                    node.selected,
+                    changed,
+                    node.preserve_scroll || refreshing,
+                );
+                if let Some(anchor) = anchor {
+                    self.target.restore_anchor(table, anchor);
+                }
             }
             _ => unreachable!("control kind changed without remount"),
         }

@@ -64,6 +64,9 @@ mod fields;
 #[path = "appkit/folders.rs"]
 mod folders;
 #[cfg(target_os = "macos")]
+#[path = "appkit/inbox_split.rs"]
+mod inbox_split;
+#[cfg(target_os = "macos")]
 #[path = "appkit/knowledge.rs"]
 mod knowledge;
 #[cfg(target_os = "macos")]
@@ -339,6 +342,9 @@ fn main() -> std::io::Result<()> {
             Some("--people-write") => return library::run(library::Probe::People),
             Some("--sharing") => return sharing::run(false),
             Some("--sharing-frontmost") => return sharing::run(true),
+            Some("--inbox-split") => {
+                return inbox_split::run(args.next().expect("capture directory").into())
+            }
             Some("--inbox") => return dock::inbox(args.next().map(Into::into)),
             Some("--reader") => return reader::run(false, Scene::Standard),
             Some("--follow") => return reader::run(true, Scene::Standard),

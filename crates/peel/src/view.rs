@@ -13,6 +13,7 @@ mod layout;
 #[cfg(test)]
 mod reveal_tests;
 mod rows;
+pub use rows::RowViewport;
 #[path = "viewport_scrollbar.rs"]
 pub(crate) mod scrollbar;
 #[cfg(test)]
@@ -293,7 +294,7 @@ pub enum Control<A> {
         initial: Option<u64>,
         auto_select: bool,
         active: Option<u64>,
-        preview: Option<u64>,
+        viewport: Option<Box<RowViewport<A>>>,
         retain_on_replace: bool,
         activate: fn(u64) -> A,
         extend: Option<fn(u64) -> A>,

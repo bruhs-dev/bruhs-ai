@@ -420,6 +420,7 @@ struct Data {
     disclosures: bool,
     headers: bool,
     tooltips: bool,
+    tab_stops: bool,
     hover_delay: Option<std::time::Duration>,
 }
 
@@ -603,6 +604,7 @@ impl Rows {
                 disclosures,
                 headers,
                 tooltips: false,
+                tab_stops: false,
                 hover_delay: None,
             }),
             cells: None,

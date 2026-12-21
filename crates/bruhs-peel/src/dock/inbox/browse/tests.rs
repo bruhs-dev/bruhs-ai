@@ -185,7 +185,7 @@ fn connected_inbox_saved_mail_opens_the_external_id_and_returns_to_the_same_row_
     assert!(item.footer.is_some());
     let id = item.id;
     assert!(ui.input(THREADS, Input::Open(id)));
-    assert_eq!(ui.take_focus(), Some(BACK));
+    assert_eq!(ui.take_focus(), Some(THREADS));
     assert!(ui.node("mail-loading").is_some());
     ui.poll_local(|| {});
     assert!(body(&ui).text().contains("Zoë <zoe@example.test>"));
@@ -462,4 +462,97 @@ fn connected_inbox_offers_composition_and_reply_without_sending_from_the_reader(
     assert!(ui.node("mail-reply").is_some());
     assert!(ui.node("mail-reply-all").is_some());
     assert!(ui.node("mail-send").is_none());
+}
+
+#[test]
+fn connected_inbox_split_reader_keeps_keyboard_focus_and_browses_the_next_thread() {
+    let mut ui = desktop(answer);
+    launch(&mut ui);
+    let first = items(&ui, THREADS)[40].id;
+    let next = items(&ui, THREADS)[41].id;
+    assert!(ui.input(THREADS, Input::Open(first)));
+    assert!(
+        ui.node(THREADS).is_some(),
+        "Opening wide mail removed the conversation list"
+    );
+    assert_eq!(ui.take_focus(), Some(THREADS));
+    ui.poll_local(|| {});
+    assert_eq!(ui.node(THREADS).unwrap().selected, Some(first));
+    assert!(ui.input(THREADS, Input::Down));
+    assert!(ui.input(THREADS, Input::Activate));
+    assert!(ui.node("mail-body").is_none());
+    ui.poll_local(|| {});
+    assert_eq!(
+        ui.model().dock.inbox.browse.selected.as_deref(),
+        Some("external-0-41")
+    );
+    assert_eq!(ui.node(THREADS).unwrap().selected, Some(next));
+    assert!(ui.input("mail-older", Input::Activate));
+    for width in [1280., 1024., 1023., 390., 1100.] {
+        ui.resize(width, 760.);
+        assert!(body(&ui).text().ends_with(OLDER));
+        if width >= 1024. {
+            let left = ui.node(THREADS).unwrap().bounds;
+            let right = ui.node("mail-body").unwrap().bounds;
+            assert!(left.x + left.width <= right.x && right.width >= 300.);
+            assert_eq!(left.width, 320.);
+            assert_eq!(ui.node(THREADS).unwrap().selected, Some(next));
+        } else {
+            assert!(ui.node(THREADS).is_none());
+        }
+    }
+    assert!(ui.input(BACK, Input::Activate));
+    assert_eq!(ui.take_focus(), Some(THREADS));
+    assert_eq!(ui.node(THREADS).unwrap().selected, Some(next));
+}
+
+#[test]
+fn connected_inbox_split_search_can_leave_a_reader_without_replacing_its_unsent_query() {
+    let mut ui = desktop(answer);
+    launch(&mut ui);
+    assert!(ui.input(THREADS, Input::Activate));
+    ui.poll_local(|| {});
+    assert!(
+        ui.input(QUERY, Input::Edit("none".into())),
+        "The split reader removed the search field"
+    );
+    assert!(body(&ui).text().ends_with(NEWEST));
+    assert!(ui.input("mail-search", Input::Activate));
+    ui.poll_local(|| {});
+    assert!(ui.node("mail-body").is_none());
+    assert!(ui.node("mail-empty").is_some());
+    assert_eq!(ui.take_focus(), Some(QUERY));
+    assert!(ui.input(QUERY, Input::Edit(String::new())));
+    assert!(ui.input("mail-search", Input::Activate));
+    ui.poll_local(|| {});
+    ui.resize(760., 700.);
+    assert!(ui.input(THREADS, Input::Activate));
+    assert_eq!(ui.take_focus(), Some(BACK));
+    assert!(ui.node(THREADS).is_none());
+}
+
+#[test]
+fn connected_inbox_split_cards_reserve_the_preview_for_one_line_of_mail() {
+    let mut ui = desktop(|request| {
+        let mut result = answer(request);
+        if let Some(page) = &mut result.page {
+            let card = &mut Arc::make_mut(page).rows[0].card;
+            card.sender = "Kai\nQuinn".into();
+            card.subject = "Studio\r\nreview".into();
+            card.preview = "First line\nNext line".into();
+        }
+        result
+    });
+    launch(&mut ui);
+    let item = &items(&ui, THREADS)[0];
+    assert!(
+        item.footer.as_deref().unwrap().len() <= 13,
+        "The list included a full timestamp beside the preview"
+    );
+    assert!(item.label.ends_with("Kai Quinn"));
+    assert_eq!(item.detail.as_deref(), Some("Studio review"));
+    assert_eq!(item.footer_lead.as_deref(), Some("First line Next line"));
+    assert!(ui.input(THREADS, Input::Activate));
+    ui.poll_local(|| {});
+    assert!(body(&ui).text().starts_with(&timestamp(3)));
 }

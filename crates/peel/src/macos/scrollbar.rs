@@ -237,6 +237,11 @@ impl Track {
             ..
         } = self.ivars();
         let bounds = clip.bounds();
+        if *vertical && bounds.origin.y <= 0.5 {
+            if let Some(table) = doc.downcast_ref::<super::list::ListView>() {
+                table.ivars().clear_above();
+            }
+        }
         let frame = clip.frame();
         let size = doc.bounds().size;
         let limit_x = size.width - bounds.size.width;

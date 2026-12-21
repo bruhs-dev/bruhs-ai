@@ -188,7 +188,7 @@ fn inbox_step(step: usize, captures: Option<std::path::PathBuf>) {
                     5 => {
                         let body = || control(&window, "mail-body")
                             .downcast::<NSTextView>().expect("selectable mail body");
-                        assert!(window.firstResponder().as_deref() == Some(&*control(&window, "mail-back")));
+                        assert!(window.firstResponder().as_deref() == Some(&*control(&window, "mail-threads")));
                         assert!(!body().isEditable());
                         assert!(body().string().to_string().ends_with("Newest body <script>not HTML</script>"));
                         save("message.png");

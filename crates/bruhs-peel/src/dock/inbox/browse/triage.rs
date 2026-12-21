@@ -394,9 +394,10 @@ impl Browse {
     }
 
     fn compose_scope(&self, entry: mail::Entry) -> u64 {
-        match entry {
-            mail::Entry::Reply(_) => self.reply_scope,
-            mail::Entry::New | mail::Entry::Drafts => self.scope(),
+        if self.selected.is_some() || matches!(entry, mail::Entry::Reply(_)) {
+            self.reply_scope
+        } else {
+            self.scope()
         }
     }
 
@@ -412,8 +413,8 @@ impl Browse {
     )> {
         use bruhs_models::mail::{reply_content, MailComposeContent, MailReplyTarget};
         if scope != self.compose_scope(entry)
-            || self.live.removed
-            || matches!(entry, mail::Entry::Reply(_)) != self.selected.is_some()
+            || matches!(entry, mail::Entry::Reply(_))
+                && (self.live.removed || self.selected.is_none())
             || self.request.is_some()
             || self.triage.pending.is_some()
             || self.triage.confirming.is_some()
@@ -441,8 +442,8 @@ impl Browse {
         Some((scope, account.account_label.clone(), reply, content))
     }
 
-    pub(super) fn compose_controls(&self, parts: &mut Vec<View<Action>>) {
-        if self.mailbox().is_none() || self.request.is_some() || self.triage.confirming.is_some() {
+    pub(super) fn compose_controls(&self, parts: &mut Vec<View<Action>>, reply: bool) {
+        if self.mailbox().is_none() || self.triage.confirming.is_some() {
             return;
         }
         let entry = |key, title: &'static str, kind| {
@@ -451,9 +452,9 @@ impl Browse {
                 title,
                 mail::action(mail::Event::Start(self.compose_scope(kind), kind)),
             )
-            .enabled(self.triage.pending.is_none())
+            .enabled(self.triage.pending.is_none() && self.request.is_none())
         };
-        if self.selected.is_none() {
+        if !reply {
             parts.push(
                 row([
                     entry("mail-new", "New email", mail::Entry::New),

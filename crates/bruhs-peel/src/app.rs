@@ -294,6 +294,7 @@ impl App for Sidebar {
     }
 
     fn prepare_view(&mut self, bounds: Rect) {
+        self.prepare_inbox(bounds);
         let _appearance = self.appearance.enter();
         if self.dock.page == dock::Page::Boards {
             self.dock.boards.title_inset = self.title_inset;
