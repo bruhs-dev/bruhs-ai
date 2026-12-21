@@ -168,7 +168,7 @@ fn main() -> std::io::Result<()> {
             Some("--people-write") => return library::run(library::Probe::People),
             Some("--sharing") => return sharing::run(false),
             Some("--sharing-frontmost") => return sharing::run(true),
-            Some("--inbox") => return dock::inbox(),
+            Some("--inbox") => return dock::inbox(args.next().map(Into::into)),
             Some("--reader") => return reader::run(false, Scene::Standard),
             Some("--follow") => return reader::run(true, Scene::Standard),
             Some("--reader-inline") => return reader::run(false, Scene::Inline),

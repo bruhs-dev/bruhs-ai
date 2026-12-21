@@ -177,6 +177,12 @@ fn connected_inbox_saved_mail_opens_the_external_id_and_returns_to_the_same_row_
     assert_eq!(items(&ui, "mail-accounts").len(), 2);
     let item = &items(&ui, THREADS)[41];
     assert!(item.label.contains("Zoë"));
+    assert_eq!(item.footer_lead.as_deref(), Some(NEWEST));
+    assert!(
+        item.trailing.is_none(),
+        "The short status slot clips full mail timestamps"
+    );
+    assert!(item.footer.is_some());
     let id = item.id;
     assert!(ui.input(THREADS, Input::Open(id)));
     assert_eq!(ui.take_focus(), Some(BACK));

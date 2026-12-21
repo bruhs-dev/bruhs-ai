@@ -54,8 +54,8 @@ impl Browse {
             Item::new(id, sender)
                 .emphasized(card.unread)
                 .detail(subject(&card.subject))
-                .footer(card.preview.as_str(), None)
-                .trailing(timestamp(card.message_at_ms))
+                .footer_lead(card.preview.as_str())
+                .footer(timestamp(card.message_at_ms), None)
         }))
         .expect("unique mail rows");
         self.next_id += page.rows.len() as u64;
@@ -319,20 +319,21 @@ impl Sidebar {
                 0.
             };
         let narrow = width < 510.;
-        let mut parts = vec![row([
-            self.dock_back(compact),
-            heading("mail-title", "Inbox"),
-            button("mail-chat", "Chat", action(Event::Chat)).width(56),
-        ])
-        .height(if compact { 44 } else { 32 })
-        .center_items()];
-        parts.push(
-            row([
-                button("mail-settings", "Accounts", open("mail-settings")).width(96),
-                spacer(),
-                button(REFRESH, "Refresh", change(Change::Refresh)).width(82),
-            ])
-            .height(32),
+        let settings = button("mail-settings", "Accounts", open("mail-settings")).width(96);
+        let refresh = button(REFRESH, "Refresh", change(Change::Refresh)).width(82);
+        let mut header = vec![self.dock_back(compact), heading("mail-title", "Inbox")];
+        let mut parts = Vec::new();
+        if narrow {
+            parts.push(row([settings, spacer(), refresh]).height(32));
+        } else {
+            header.extend([settings, refresh]);
+        }
+        header.push(button("mail-chat", "Chat", action(Event::Chat)).width(56));
+        parts.insert(
+            0,
+            row(header)
+                .height(if compact { 44 } else { 32 })
+                .center_items(),
         );
         if !sidebar && browse.mailbox().is_some() {
             parts.push(

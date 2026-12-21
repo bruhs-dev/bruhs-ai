@@ -1,17 +1,22 @@
 use super::*;
 
-pub fn inbox() -> std::io::Result<()> {
+pub fn inbox(captures: Option<std::path::PathBuf>) -> std::io::Result<()> {
     let model = crate::chat::inbox()?;
-    inbox_step(0);
+    crate::mac::schedule_driver(captures.is_some(), move || inbox_step(0, captures));
     peel::run("Peel checks", 1280, 900, model)
 }
 
-fn inbox_step(step: usize) {
+fn inbox_step(step: usize, captures: Option<std::path::PathBuf>) {
     let delay = DispatchTime::try_from(std::time::Duration::from_millis(150)).expect("Inbox delay");
     DispatchQueue::main()
         .after(delay, move || {
             let ok = std::panic::catch_unwind(|| {
                 let window = test_window();
+                let save = |name| {
+                    if let Some(folder) = &captures {
+                        crate::mac::save_window(&window, &folder.join(name));
+                    }
+                };
                 match step {
                     0 => {
                         assert!(crate::mac::shortcut(&window, ",", 43, false));
@@ -133,7 +138,7 @@ fn inbox_step(step: usize) {
                         assert_eq!(summary.title().to_string(), "Bruhs with access: ash");
                         press(&window, "inbox-calendar");
                     }
-                    _ => {
+                    3 => {
                         assert!(find_control(&window, "inbox-calendars").is_none());
                         let button = control(&window, "inbox-calendar")
                             .downcast::<objc2_app_kit::NSButton>()
@@ -145,14 +150,60 @@ fn inbox_step(step: usize) {
                         press(&window, "inbox-keep");
                         press(&window, "settings-close");
                         println!("AppKit Inbox, mailbox grant, focus, pause and Keep passed");
+                        press(&window, "settings-close");
+                        let editor = draft(&window);
+                        assert!(window.makeFirstResponder(Some(&editor)));
+                        // SAFETY: This empty fixture editor is on the main thread.
+                        unsafe {
+                            editor.insertText_replacementRange(&NSString::from_str("keep 🍊"), NSRange::new(0, 0));
+                        }
+                        let text: &NSText = &editor;
+                        text.setSelectedRange(NSRange::new(5, 2));
+                        press(&window, "apps");
+                        for _ in 0..4 {
+                            send_key(&window, "\u{f701}", 125, Mod::Function);
+                        }
+                        enter(&window);
+                    }
+                    4 => {
+                        let list = control(&window, "mail-threads")
+                            .downcast::<objc2_app_kit::NSTableView>()
+                            .expect("saved conversations");
+                        assert_eq!(list.numberOfRows(), 2);
+                        assert!(window.makeFirstResponder(Some(&list)));
+                        list.selectRowIndexes_byExtendingSelection(&objc2_foundation::NSIndexSet::indexSetWithIndex(1), false);
+                        save("saved-mail.png");
+                        enter(&window);
+                    }
+                    _ => {
+                        let body = || control(&window, "mail-body")
+                            .downcast::<NSTextView>().expect("selectable mail body");
+                        assert!(window.firstResponder().as_deref() == Some(&*control(&window, "mail-back")));
+                        assert!(!body().isEditable());
+                        assert!(body().string().to_string().ends_with("Newest body <script>not HTML</script>"));
+                        save("message.png");
+                        press(&window, "mail-older");
+                        assert!(body().string().to_string().ends_with("Older saved body"));
+                        press(&window, "mail-back");
+                        let list = control(&window, "mail-threads")
+                            .downcast::<objc2_app_kit::NSTableView>().expect("restored mail list");
+                        assert!(window.firstResponder().as_deref() == Some(&*list));
+                        assert_eq!(list.selectedRow(), 1);
+                        press(&window, "mail-chat");
+                        let editor = draft(&window);
+                        assert!(window.firstResponder().as_deref() == Some(&*editor));
+                        assert_eq!(editor.string().to_string(), "keep 🍊");
+                        let text: &NSText = &editor;
+                        assert_eq!(text.selectedRange(), NSRange::new(5, 2));
+                        println!("AppKit saved Inbox passed with row and draft selection restored");
                     }
                 }
             })
             .is_ok();
-            if !ok || step == 3 {
+            if !ok || step == 5 {
                 std::process::exit(i32::from(!ok));
             }
-            inbox_step(step + 1);
+            inbox_step(step + 1, captures);
         })
         .expect("schedule inbox");
 }

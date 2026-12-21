@@ -464,6 +464,9 @@ pub fn inbox() -> std::io::Result<impl peel::App> {
     };
     let missed = std::cell::Cell::new(true);
     let service = InboxService::new(|request| async move {
+        if let Some(saved) = saved_mail(&request) {
+            return saved;
+        }
         let mut apps = AppsListing {
             protocol: CREW_PROTOCOL,
             bruhs: ["ash", "cody"]
@@ -553,4 +556,122 @@ pub fn inbox() -> std::io::Result<impl peel::App> {
         services,
         |_| panic!("unexpected submission"),
     )
+}
+
+fn saved_mail(request: &bruhs_peel::chat::InboxRequest) -> Option<bruhs_peel::chat::InboxData> {
+    use bruhs_models::{
+        connections::ServiceProvider::Gmail, mail::*, InboxConversation, InboxMessage, InboxSource,
+    };
+    use bruhs_peel::chat::{InboxData, InboxRequest};
+    use std::sync::Arc;
+
+    let mut data = InboxData::default();
+    let record = |id: &str| {
+        let (sender, subject, latest) = if id == "first" {
+            (
+                "Ari",
+                "Updated delivery date",
+                "The new samples will arrive on Monday.",
+            )
+        } else {
+            (
+                "Zoë",
+                "Native mail fixture",
+                "Newest body <script>not HTML</script>",
+            )
+        };
+        let sent = 1_797_771_600_000;
+        let mut conversation = InboxConversation::new(InboxSource::Email, subject, vec![], sent);
+        conversation.id = format!("canonical-{id}");
+        conversation.receive(InboxMessage::incoming(sender, "Older saved body", sent));
+        conversation.receive(InboxMessage::incoming(sender, latest, sent + 3_600_000));
+        let messages = conversation
+            .messages
+            .iter()
+            .enumerate()
+            .map(|(index, message)| MailMessageDetail {
+                id: message.id.clone(),
+                external_id: format!("{id}-{index}"),
+                label_ids: vec!["INBOX".into()],
+                envelope: MailEnvelope {
+                    from: vec![MailAddress {
+                        name: sender.into(),
+                        address: format!("{id}@example.test"),
+                    }],
+                    to: vec![MailAddress {
+                        name: String::new(),
+                        address: "a@example.test".into(),
+                    }],
+                    ..Default::default()
+                },
+                attachments: vec![],
+                body_from_html: false,
+            })
+            .collect();
+        ConnectedMailThread {
+            conversation,
+            connected_mail: ConnectedMailMetadata {
+                provider: Gmail,
+                mailbox_id: "box-a".into(),
+                external_thread_id: id.into(),
+                messages,
+            },
+        }
+    };
+    match request {
+        InboxRequest::Mailboxes => {
+            data.mailboxes = Some(Arc::new(MailboxesSnapshot {
+                host_id: "host-a".into(),
+                mailboxes: vec![MailboxSummary {
+                    mailbox_id: "box-a".into(),
+                    provider: Gmail,
+                    last_connection_id: "a".into(),
+                    account_label: "a@example.test".into(),
+                    revision: 1,
+                    threads: 2,
+                    drafts: 0,
+                }],
+            }));
+        }
+        InboxRequest::Browse {
+            host,
+            mailbox,
+            page,
+            ..
+        } => {
+            assert_eq!(host, "host-a");
+            assert_eq!(mailbox, "box-a");
+            assert_eq!(*page, 0);
+            data.page = Some(Arc::new(MailThreadsPage {
+                host_id: host.clone(),
+                mailbox_id: mailbox.clone(),
+                page: 0,
+                revision: 1,
+                total_matches: 2,
+                rows: ["first", "second"]
+                    .map(|id| {
+                        let thread = record(id);
+                        let card =
+                            connected_mail_card(&thread.conversation, &thread.connected_mail);
+                        MailThreadRow {
+                            card,
+                            external_id: id.into(),
+                        }
+                    })
+                    .to_vec(),
+            }));
+        }
+        InboxRequest::Thread {
+            host,
+            mailbox,
+            external,
+        } => {
+            assert_eq!(host, "host-a");
+            assert_eq!(mailbox, "box-a");
+            assert_eq!(external, "second");
+            data.thread = Some(Arc::new(record(external)));
+        }
+        _ => return None,
+    }
+    Some(data)
 }
