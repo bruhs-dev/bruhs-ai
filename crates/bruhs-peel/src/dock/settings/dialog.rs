@@ -79,7 +79,7 @@ impl Sidebar {
             .sharing
             .as_ref()
             .filter(|_| phone.available || self.dock.trusted.available());
-        let nav = settings.navigation(compact, &self.dock, height);
+        let nav = settings.navigation(compact, &self.dock, height, self.live.is_some());
         let about = settings.about.as_ref().zip(self.dock.about.as_ref());
         let browsing = about.is_some_and(|(page, _)| page.browser.is_some());
         let voice_page = settings.voice && self.dock.voice.available();
@@ -108,6 +108,8 @@ impl Sidebar {
             .as_deref()
             .and_then(environments::Page::back)
         {
+            back
+        } else if let Some(back) = settings.plugins.as_deref().and_then(plugins::Page::back) {
             back
         } else if let Some(back) = settings.devices.as_deref().and_then(devices::Page::back) {
             back
@@ -169,6 +171,8 @@ impl Sidebar {
                 "Meetings"
             } else if settings.environments.is_some() {
                 "Environments"
+            } else if settings.plugins.is_some() {
+                plugins::TITLE
             } else if settings.devices.is_some() {
                 "Devices"
             } else if settings.browser.is_some() {
@@ -296,6 +300,9 @@ impl Sidebar {
             } else if let Some(page) = &settings.environments {
                 lifted = Some(("settings-environments-scroll", "Remote environments"));
                 page.view(&self.dock, page_width)
+            } else if let Some(page) = &settings.plugins {
+                lifted = Some(("settings-plugins-scroll", plugins::TITLE));
+                page.view(&self.dock.plugins, page_width)
             } else if let Some(page) = &settings.devices {
                 lifted = Some(("settings-devices-scroll", "Device settings"));
                 page.view(self)

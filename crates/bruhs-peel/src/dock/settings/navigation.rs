@@ -1,6 +1,12 @@
 use super::*;
 impl Settings {
-    pub(super) fn navigation(&self, compact: bool, dock: &Dock, height: f64) -> View<Action> {
+    pub(super) fn navigation(
+        &self,
+        compact: bool,
+        dock: &Dock,
+        height: f64,
+        live: bool,
+    ) -> View<Action> {
         let inbox = matches!(dock.overlay, Overlay::Inbox(_));
         let archived = dock.archived();
         let keyboard = dock.keyboard.is_some();
@@ -117,6 +123,7 @@ impl Settings {
                     && self.meetings.is_none()
                     && self.environments.is_none()
                     && self.devices.is_none()
+                    && self.plugins.is_none()
                     && self.browser.is_none()
                     && !self.providers
                     && self.code.is_none(),
@@ -228,6 +235,15 @@ impl Settings {
             }
             if !rail && height >= 410. {
                 content.push(group("settings-connections", "Connections"));
+            }
+            if cfg!(target_os = "macos") && live {
+                content.push(link(
+                    plugins::LINK,
+                    plugins::TITLE,
+                    icons::PLUG,
+                    PLUGINS,
+                    self.plugins.is_some(),
+                ));
             }
             content.push(link("settings-inbox", "Inbox", icons::INBOX, INBOX, inbox));
             if phone || dock.trusted.available() {

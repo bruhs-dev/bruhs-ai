@@ -68,6 +68,9 @@ mod panel;
 pub mod paths;
 #[path = "peel/phone.rs"]
 mod phone;
+#[cfg(target_os = "macos")]
+#[path = "peel/plugins.rs"]
+mod plugins;
 #[path = "peel/providers.rs"]
 mod providers;
 #[path = "peel/quota.rs"]
@@ -378,6 +381,7 @@ fn desktop_with_preferences(
     {
         let suggestions = runtime.clone();
         services = services
+            .with_plugins(plugins::Host(runtime.clone()))
             .with_maintenance(maintenance::Host(runtime.clone()))
             .with_devices(devices::Host::new(runtime.clone(), projects))
             .with_prompt_suggestions(move |request, project| {

@@ -436,3 +436,32 @@ fn settings_environments_search_recovers_without_an_owner_and_restores_focus() {
         assert_eq!(ui.take_focus(), Some("draft"));
     }
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn apple_plugins_settings_explain_an_unavailable_owner_without_loading_credentials() {
+    let model = crate::chat::build(
+        "Orchard".into(),
+        Some("/fixture".into()),
+        "synthetic".into(),
+        Box::new(|_| unreachable!()),
+    );
+    let mut ui = Session::new(model, 1250., 810.);
+    ui.take_requests();
+    assert!(ui.shortcut(Shortcut::character(',', false, false), Some("draft")));
+    assert!(
+        ui.input("settings-plugins", Input::Activate),
+        "missing Plugins settings"
+    );
+    assert!(ui.node("plugins-unavailable").is_some());
+    assert!(ui.node("plugin-token").is_none());
+    assert!(ui
+        .take_requests()
+        .iter()
+        .all(|r| r.key() != Some("plugins-load")));
+    assert!(ui.input("settings-inbox", Input::Activate));
+    assert!(ui.node("plugins-unavailable").is_none());
+    assert!(ui.input("settings-search", Input::Edit("plugins".into())));
+    assert!(ui.input("settings-search", Input::Activate));
+    assert!(ui.node("plugins-unavailable").is_some());
+}
