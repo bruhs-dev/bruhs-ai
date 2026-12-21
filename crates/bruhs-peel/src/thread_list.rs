@@ -287,7 +287,10 @@ impl Sidebar {
         self.picker = None;
         self.details = None;
         let next = self.id(key).to_owned();
-        self.unread.remove(&next);
+        let read = self.unread.remove(&next);
+        if read {
+            self.regroup();
+        }
         let unfolded = self.open_fold_for(&next, cx);
         let previous = std::mem::replace(&mut self.current, next);
         if previous != self.current {
@@ -295,7 +298,7 @@ impl Sidebar {
                 live.kiro.forget();
             }
         }
-        if previous != self.current || unfolded {
+        if previous != self.current || unfolded || read {
             self.refresh();
         }
         self.alerts.opened(&self.current);

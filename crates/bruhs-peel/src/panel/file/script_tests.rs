@@ -154,6 +154,7 @@ fn thread_details_scripts_manage_only_local_commands_and_confirm_deletion() {
     }
     assert!(ui.input("script-shortcut", Input::Edit(String::new())));
     assert!(ui.input("script-name", Input::Edit("Changed".into())));
+    assert!(ui.input("script-create", Input::Activate));
     assert!(ui.input("script-setup", Input::Activate));
     assert!(ui.input("script-save", Input::Activate));
     let script = &ui.model().panel.scripts.book.as_ref().unwrap()[&folder("project")][0];
@@ -193,4 +194,276 @@ fn thread_details_scripts_open_only_opted_in_previews_and_honor_the_browser_pref
         run(&mut ui, "project-script");
         assert_eq!(ui.model().panel.preview_open(), opt_in && !suppressed);
     }
+}
+
+#[test]
+fn thread_details_scripts_stop_owned_tabs_on_settle_but_keep_new_shells() {
+    let host = Arc::new(Host::default());
+    let runs = Runs::default();
+    let mut ui = window(&host, &runs, "build");
+    let owner = ui.model().threads[&ui.model().current].key;
+    assert!(ui.input("details-toggle", Input::Activate));
+    assert!(ui.input("detail-run-script", Input::Activate));
+    run(&mut ui, "project-script");
+    assert!(ui.input("terminal-new", Input::Activate));
+    assert!(ui.node("terminal-before").is_some());
+    ui.dispatch(crate::shelf::command(owner, "settle"));
+    assert!(
+        ui.node("terminal-before").is_none(),
+        "settling left the owned script running"
+    );
+    assert!(ui.node("terminal-close").is_some());
+    assert!(ui.node("terminal-after").is_none());
+    assert_eq!(runs.borrow().len(), 2);
+}
+
+#[test]
+fn thread_details_scripts_worktree_creation_launches_only_nonblocking_hooks_in_background() {
+    let host = Arc::new(Host::default());
+    let mut app = model(&host);
+    let runs = Runs::default();
+    let seen = runs.clone();
+    app.terminal.launch = Some(Box::new(move |location| {
+        seen.borrow_mut().push(location);
+        Box::new(Fake)
+    }));
+    app.panel.scripts.restore(Some(serde_json::from_value(serde_json::json!({
+        "":[{"id":"deps","name":"Setup","command":"install","run_on_worktree_create":true,"wait_for_setup":true},
+            {"id":"watch","name":"Watch","command":"watch","run_on_worktree_create":true,"stop_on_settle":true}],
+        (folder("project")):[{"id":"dev","name":"Dev","command":"dev","run_on_worktree_create":true}],
+        (folder("other")):[{"id":"other","name":"Other","command":"other","run_on_worktree_create":true}]
+    })).unwrap()),None);
+    let mut ui = Session::new(app, 1280., 740.);
+    run(&mut ui, "worktree-repo-defaults");
+    assert!(ui.input("draft", Input::Edit("test".into())));
+    assert!(ui.input("send", Input::Activate));
+    run(&mut ui, "worktree-place");
+    assert_eq!(
+        ui.model().threads[&ui.model().current].reply.project_path(),
+        folder("worktree")
+    );
+    let verification = ui
+        .take_requests()
+        .into_iter()
+        .find(|job| job.key() == Some("project-hook"))
+        .expect("new worktree skipped the background script check");
+    assert!(runs.borrow().is_empty());
+    assert!(ui.complete(verification.run().unwrap()));
+    let launches = runs.borrow();
+    assert_eq!(
+        launches
+            .iter()
+            .filter_map(|l| l.script.as_deref())
+            .collect::<Vec<_>>(),
+        ["watch", "dev"]
+    );
+    assert!(launches
+        .iter()
+        .all(|l| l.cwd.as_ref() == Some(&folder("worktree"))));
+    assert!(ui.node("terminal").is_none());
+    assert_ne!(ui.take_focus(), Some("terminal"));
+}
+
+#[test]
+fn thread_details_scripts_reading_an_overdue_thread_settles_it_and_runs_once() {
+    let host = Arc::new(Host::default());
+    let mut app = model(&host);
+    let runs = Runs::default();
+    let seen = runs.clone();
+    app.terminal.launch = Some(Box::new(move |loc| {
+        seen.borrow_mut().push(loc);
+        Box::new(Fake)
+    }));
+    app.panel.scripts.restore(Some(serde_json::from_value(serde_json::json!({
+        (folder("project")):[{"id":"tidy","name":"Tidy","command":"tidy","run_on_settle":true}]
+    })).unwrap()),None);
+    let id = app.current.clone();
+    let thread = app.threads.get_mut(&id).unwrap();
+    let key = thread.key;
+    thread.updated_at_ms = 1;
+    app.panel.lifecycle = Some(crate::panel::lifecycle::State::restore(
+        &bruhs_models::logic::desktop_store::Object::parse("{}").unwrap(),
+        true,
+    ));
+    app.unread.insert(id.clone());
+    app.refresh_shelves();
+    let mut ui = Session::new(app, 1280., 740.);
+    ui.dispatch(Action::NewThread {
+        inherit_project: true,
+    });
+    let next = ui.model().threads[&ui.model().current].key;
+    assert_ne!(key, next);
+    assert!(!ui
+        .take_requests()
+        .iter()
+        .any(|r| r.key() == Some("project-hook")));
+    ui.dispatch(Action::Open(key));
+    assert!(
+        ui.model().groups.settled.contains(&id),
+        "reading an overdue thread left it outside Settled"
+    );
+    run(&mut ui, "project-hook");
+    ui.dispatch(Action::Open(next));
+    ui.dispatch(Action::Open(key));
+    assert!(!ui
+        .take_requests()
+        .iter()
+        .any(|r| r.key() == Some("project-hook")));
+    assert_eq!(runs.borrow().len(), 1);
+}
+
+fn lifecycle_app(host: &Arc<Host>, runs: &Runs, owner: bool) -> Sidebar {
+    let mut app = model(host);
+    let seen = runs.clone();
+    app.terminal.launch = Some(Box::new(move |loc| {
+        seen.borrow_mut().push(loc);
+        Box::new(Fake)
+    }));
+    app.panel.lifecycle = Some(crate::panel::lifecycle::State::restore(
+        &bruhs_models::logic::desktop_store::Object::parse("{}").unwrap(),
+        owner,
+    ));
+    app.panel.scripts.restore(Some(serde_json::from_value(serde_json::json!({
+        "":[{"id":"log","name":"Log","command":"log","run_on_settle":true}],
+        (folder("project")):[
+            {"id":"tidy","name":"Tidy","command":"tidy","run_on_settle":true,"stop_on_settle":true},
+            {"id":"broken","name":"Broken","command":"one\ntwo","run_on_settle":true}],
+        (folder("other")):[{"id":"other","name":"Other","command":"wrong","run_on_settle":true}]
+    })).unwrap()),None);
+    app
+}
+
+#[test]
+fn thread_details_scripts_idle_deadline_runs_once_and_restored_settled_history_is_silent() {
+    for restored in [true, false] {
+        let host = Arc::new(Host::default());
+        let runs = Runs::default();
+        let mut app = lifecycle_app(&host, &runs, true);
+        let id = app.current.clone();
+        let thread = app.threads.get_mut(&id).unwrap();
+        thread.updated_at_ms = 1;
+        app.now = bruhs_models::EpochMs::saturating_from_i64(if restored {
+            90_000_000
+        } else {
+            80_000_000
+        });
+        app.refresh_shelves();
+        let mut ui = Session::new(app, 1280., 740.);
+        let jobs = ui.take_requests();
+        assert!(!jobs.iter().any(|r| r.key() == Some("project-hook")));
+        let deadline = jobs
+            .into_iter()
+            .find(|r| r.key() == Some("project-script-idle"));
+        if restored {
+            assert!(deadline.is_none());
+            ui.dispatch(Action::NewThread {
+                inherit_project: true,
+            });
+            assert!(!ui
+                .take_requests()
+                .iter()
+                .any(|r| r.key() == Some("project-hook")));
+            assert!(runs.borrow().is_empty());
+        } else {
+            let due = deadline.expect("a single wakeup for the upcoming idle transition");
+            assert!(ui.complete(due.run().unwrap()));
+            assert!(ui.model().groups.settled.contains(&id));
+            run(&mut ui, "project-hook");
+            assert_eq!(runs.borrow().len(), 2);
+            assert!(ui.node("terminal").is_none());
+            assert!(!ui
+                .take_requests()
+                .iter()
+                .any(|r| matches!(r.key(), Some("project-hook" | "project-script-idle"))));
+        }
+    }
+}
+
+#[test]
+fn thread_details_scripts_settlement_preserves_owner_across_thread_switches_and_checks_trust() {
+    for deny in [false, true] {
+        let host = Arc::new(Host::default());
+        let runs = Runs::default();
+        let mut app = lifecycle_app(&host, &runs, true);
+        let first = app.threads.get_mut(&app.current).unwrap();
+        first
+            .reply
+            .place_on(folder("worktree"), Some("feature".into()));
+        let key = first.key;
+        let mut ui = Session::new(app, 1280., 740.);
+        ui.dispatch(crate::shelf::command(key, "settle"));
+        let pending = job(&mut ui, "project-hook");
+        ui.dispatch(Action::NewThread {
+            inherit_project: true,
+        });
+        let second = ui.model().threads[&ui.model().current].key;
+        assert_ne!(key, second);
+        assert!(ui.input("draft", Input::Edit("still here".into())));
+        host.deny_project.store(deny, Ordering::Relaxed);
+        assert!(ui.complete(pending.run().unwrap()));
+        let started = runs.borrow();
+        assert_eq!(ui.model().threads[&ui.model().current].draft, "still here");
+        assert_eq!(started.len(), if deny { 0 } else { 2 });
+        if !deny {
+            assert_eq!(host.verified.load(Ordering::Relaxed), 1);
+            assert_eq!(started[0].script.as_deref(), Some("log"));
+            assert_eq!(started[1].script.as_deref(), Some("tidy"));
+            assert!(started
+                .iter()
+                .all(|loc| loc.cwd.as_ref() == Some(&folder("worktree"))));
+        }
+        assert!(ui.node("terminal").is_none());
+    }
+}
+
+#[test]
+fn thread_details_scripts_settle_cancels_an_owned_pending_start_and_never_runs_from_a_mirror() {
+    let host = Arc::new(Host::default());
+    let runs = Runs::default();
+    let mut ui = window(&host, &runs, "watch");
+    let key = ui.model().threads[&ui.model().current].key;
+    assert!(ui.input("details-toggle", Input::Activate));
+    assert!(ui.input("detail-run-script", Input::Activate));
+    let ready = job(&mut ui, "project-script").run().unwrap();
+    ui.dispatch(crate::shelf::command(key, "settle"));
+    assert!(ui.complete(ready));
+    assert!(runs.borrow().is_empty());
+    let mut ui = Session::new(lifecycle_app(&host, &runs, false), 1280., 740.);
+    let key = ui.model().threads[&ui.model().current].key;
+    ui.dispatch(crate::shelf::command(key, "settle"));
+    assert!(!ui
+        .take_requests()
+        .iter()
+        .any(|r| matches!(r.key(), Some("project-hook" | "project-script-idle"))));
+}
+
+#[test]
+fn thread_details_scripts_a_closed_pull_triggers_one_batch_for_its_background_thread() {
+    let host = Arc::new(Host::default());
+    let runs = Runs::default();
+    let mut app = lifecycle_app(&host, &runs, true);
+    let id = app.current.clone();
+    app.threads
+        .get_mut(&id)
+        .unwrap()
+        .reply
+        .record_branch("main");
+    host.closed_review.store(true, Ordering::Relaxed);
+    let lookup = crate::panel::lifecycle::Check::active(&app, "main")
+        .lookup(app.thread_checkout(&id), host.as_ref());
+    let answer = Action::Panel(crate::panel::Event::PullsChecked(vec![lookup].into()));
+    let mut ui = Session::new(app, 1280., 740.);
+    ui.dispatch(Action::NewThread {
+        inherit_project: true,
+    });
+    ui.dispatch(answer.clone());
+    assert!(ui.model().threads[&id].shelf.settled);
+    run(&mut ui, "project-hook");
+    ui.dispatch(answer);
+    assert!(!ui
+        .take_requests()
+        .iter()
+        .any(|r| r.key() == Some("project-hook")));
+    assert_eq!(runs.borrow().len(), 2);
+    assert!(ui.node("terminal").is_none());
 }

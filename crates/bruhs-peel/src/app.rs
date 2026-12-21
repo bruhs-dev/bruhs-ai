@@ -27,6 +27,7 @@ impl App for Sidebar {
         #[cfg(all(feature = "live-components", debug_assertions))]
         self.start_component_updates(cx);
         self.arm_snooze(cx);
+        self.observe_script_shelves(cx);
         self.panel_project_changed(cx);
         self.check_account(cx);
         self.start_runtime_checks(cx);
@@ -948,6 +949,7 @@ impl App for Sidebar {
         self.reconcile_trust(cx);
         self.reconcile_secret();
         self.reconcile_unread(cx);
+        self.observe_script_shelves(cx);
         if check_branches {
             self.arm_pull_checks(cx);
         }

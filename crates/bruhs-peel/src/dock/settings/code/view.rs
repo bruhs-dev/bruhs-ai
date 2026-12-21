@@ -1,7 +1,6 @@
 use super::*;
-use crate::dock::settings::notifications::switch_art;
 use crate::dock::settings::voice::{card, section, style, tinted, Style};
-use bruhs_ui::controls::{overlay, ButtonStyle, Controls};
+use bruhs_ui::controls::{ButtonStyle, Controls, SWITCH_WIDTH};
 use peel::{editor, input, Item, Rgb, Rows, TextStyle};
 
 mod roles;
@@ -47,7 +46,6 @@ const SELECT_TEXT: u16 = 14;
 const ICON: u16 = 16;
 const SMALL: u16 = 28;
 const FOLDER_WIDTH: u16 = 400;
-const SWITCH_WIDTH: u16 = 36;
 const OPTION_HEIGHT: u16 = 30;
 const DISCLOSURE: u16 = 39;
 const STATUS_LINE: u16 = 22;
@@ -220,35 +218,7 @@ fn switch_with(
     action: Action,
     s: &Style,
 ) -> View<Action> {
-    let palette = appearance::prose().palette;
-    let (track, ring, thumb) = if on {
-        let accent = Rgb::from_hex(palette.accent[4]);
-        (accent, accent, Rgb::from_hex(palette.surface[0]))
-    } else {
-        (
-            s.field,
-            overlay(s.fill, ink(), 24),
-            Rgb::from_hex(palette.text[4]),
-        )
-    };
-    let (track, ring, thumb) = if enabled {
-        (track, ring, thumb)
-    } else {
-        let dim = |color| overlay(s.fill, color, 60);
-        (dim(track), dim(ring), dim(thumb))
-    };
-    let state = if on { "on" } else { "off" };
-    button(key, name, action)
-        .control_style(ControlStyle {
-            svg: Some(switch_art(on, track, ring, thumb)),
-            preserve_svg_color: true,
-            svg_size: Some(SWITCH_WIDTH),
-            icon_only: true,
-            accessibility_label: Some(format!("{name}, {state}")),
-            ..Default::default()
-        })
-        .width(SWITCH_WIDTH)
-        .enabled(enabled)
+    appearance::controls().switch(key, name, (on, enabled), action, s.fill, s.field)
 }
 
 fn icon_button(
@@ -269,14 +239,6 @@ fn icon_button(
         })
         .width(ICON_BUTTON)
         .height(ICON_BUTTON)
-}
-
-fn ink() -> Rgb {
-    if appearance::theme().dark {
-        Rgb(255, 255, 255)
-    } else {
-        Rgb(0, 0, 0)
-    }
 }
 
 fn status(key: Key, value: &str, s: &Style) -> (View<Action>, u16) {

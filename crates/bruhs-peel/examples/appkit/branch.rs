@@ -286,7 +286,21 @@ fn script_form(step: usize, directory: PathBuf) {
         .expect("script name field");
     assert_eq!(field.stringValue().to_string(), "Build");
     assert!(field.currentEditor().is_some());
+    let enabled = |key| {
+        control(&window, key)
+            .downcast_ref::<objc2_app_kit::NSButton>()
+            .expect("script switch")
+            .isEnabled()
+    };
+    assert!(!enabled("script-setup"));
+    press(&window, "script-create");
+    assert!(enabled("script-setup"));
+    press(&window, "script-setup");
+    press(&window, "script-settle");
+    press(&window, "script-stop");
     save_window(&window, &directory.join("thread-script-editor.png"));
+    press(&window, "script-create");
+    assert!(!enabled("script-setup"));
     press(&window, "script-cancel");
     press(&window, "script-close");
     press(&window, "details-toggle");

@@ -7,6 +7,7 @@ use bruhs_models::logic::{
 use peel::{Item, Rows, Shortcut};
 use std::{collections::BTreeMap, sync::Arc};
 
+mod hooks;
 mod view;
 
 const JOB: &str = "project-script";
@@ -32,7 +33,12 @@ pub(crate) enum Command {
     New,
     Text(Field, String),
     AutoPreview,
+    Create,
     Setup,
+    Settle,
+    Stop,
+    HookVerified(u64, Result<String, String>),
+    IdleDeadline,
     Save,
     Delete,
     Back,
@@ -73,6 +79,7 @@ pub(crate) struct State {
     generation: u64,
     popup: Option<Popup>,
     pending: Option<Request>,
+    hooks: hooks::Hooks,
     bindings: BTreeMap<String, Vec<(Chord, String)>>,
 }
 
@@ -107,6 +114,7 @@ impl State {
 
     fn rebind(&mut self) {
         self.bindings.clear();
+        self.hooks.configure(self.book.as_deref());
         for (scope, scripts) in self.book.iter().flat_map(|b| b.iter()) {
             for script in scripts {
                 if let Some(c) = script.shortcut.as_deref().and_then(chord) {
@@ -417,15 +425,21 @@ impl Sidebar {
             self.schedule_checkpoint(cx, false);
         }
         self.terminal_event(
-            terminal::Event::Script(terminal::Location {
-                cwd: Some(cwd),
-                project: std::path::Path::new(&scope)
-                    .file_name()
-                    .map(|n| n.to_string_lossy().into_owned()),
-                title: Some(script.name),
-                script: Some(script.command),
-                ..Default::default()
-            }),
+            terminal::Event::Script(
+                terminal::Location {
+                    cwd: Some(cwd),
+                    project: std::path::Path::new(&scope)
+                        .file_name()
+                        .map(|n| n.to_string_lossy().into_owned()),
+                    title: Some(script.name),
+                    script: Some(script.command),
+                    ..Default::default()
+                },
+                script
+                    .lifecycle
+                    .stop_on_settle
+                    .then_some(self.threads[&self.current].key),
+            ),
             cx,
         );
         if script.auto_open_preview && !self.panel.scripts.suppress_preview {
@@ -449,6 +463,11 @@ impl Sidebar {
     }
 
     pub(super) fn script_event(&mut self, command: Command, cx: &mut Context<Action>) {
+        match command {
+            Command::HookVerified(token, result) => return self.finish_hook(token, result, cx),
+            Command::IdleDeadline => return self.script_deadline(cx),
+            _ => {}
+        }
         if let Command::Verified(token, result) = command {
             return self.finish_script(token, result, cx);
         }
@@ -500,12 +519,25 @@ impl Sidebar {
                 form.deleting = false;
                 form.error = None;
             }
-            (Some(Popup::Edit(form)), Command::Setup) => {
+            (
+                Some(Popup::Edit(form)),
+                cmd @ (Command::Create | Command::Setup | Command::Settle | Command::Stop),
+            ) => {
                 let life = &mut form.value.lifecycle;
-                life.wait_for_setup = !(life.run_on_worktree_create && life.wait_for_setup);
-                life.run_on_worktree_create = life.wait_for_setup;
-                form.deleting = false;
+                match cmd {
+                    Command::Create => {
+                        life.run_on_worktree_create = !life.run_on_worktree_create;
+                        life.wait_for_setup &= life.run_on_worktree_create;
+                    }
+                    Command::Setup if life.run_on_worktree_create => {
+                        life.wait_for_setup = !life.wait_for_setup
+                    }
+                    Command::Settle => life.run_on_settle = !life.run_on_settle,
+                    Command::Stop => life.stop_on_settle = !life.stop_on_settle,
+                    _ => return,
+                }
                 form.error = None;
+                form.deleting = false;
             }
             (Some(Popup::Edit(_)), Command::Save) => self.update_script(&scope, false, cx),
             (Some(Popup::Edit(_)), Command::Delete) => self.update_script(&scope, true, cx),

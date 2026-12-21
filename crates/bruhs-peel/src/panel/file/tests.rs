@@ -21,6 +21,7 @@ pub(super) struct Host {
     icon_reads: AtomicUsize,
     release: AtomicBool,
     no_review: AtomicBool,
+    pub(super) closed_review: AtomicBool,
     pub(super) deny_project: AtomicBool,
     pub(super) removed: AtomicBool,
     pub(super) verified: AtomicUsize,
@@ -138,7 +139,12 @@ impl Backend for Host {
                 number,
                 title: format!("Review {branch}"),
                 url: format!("https://github.com/example/repo/pull/{number}"),
-                state: "draft".into(),
+                state: if self.closed_review.load(Ordering::Relaxed) {
+                    "closed"
+                } else {
+                    "draft"
+                }
+                .into(),
             }),
         )
     }

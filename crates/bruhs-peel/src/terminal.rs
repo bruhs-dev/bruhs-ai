@@ -64,6 +64,7 @@ const UNAVAILABLE: &str =
     "The terminal changed or is unavailable. Check the screen before sending.";
 
 struct Tab {
+    stop_for: Option<u64>,
     id: u64,
     location: Location,
     shell: Rc<RefCell<Box<dyn Shell>>>,
@@ -100,7 +101,7 @@ pub(super) enum Event {
     Input(DocumentKey),
     Scroll(i32),
     Update(u64, Result<Status, String>),
-    Script(Location),
+    Script(Location, Option<u64>),
     Prefilled { title: String, command: String },
 }
 
@@ -163,13 +164,71 @@ impl Drawer {
             .phone_input(session, input)
     }
 
+    fn add_tab(
+        &mut self,
+        mut location: Location,
+        stop_for: Option<u64>,
+        activate: bool,
+        cx: &mut Context<Action>,
+    ) {
+        let Some(launch) = &self.launch else {
+            return;
+        };
+        (location.cols, location.rows) = self.grid;
+        self.serial += 1;
+        let shell = launch(location.clone());
+        location.script = None;
+        let tab = Tab {
+            stop_for,
+            id: self.serial,
+            shell: Rc::new(RefCell::new(shell)),
+            location,
+            status: Status::Starting,
+            error: None,
+        };
+        tab.listen(cx);
+        if activate {
+            self.active = self.tabs.len();
+        }
+        self.tabs.push(tab);
+    }
+
+    fn remove_tab(&mut self, index: usize, cx: &mut Context<Action>) {
+        cx.cancel_local_for(STREAM, self.tabs[index].id);
+        self.tabs.remove(index);
+        if index < self.active || self.active == self.tabs.len() {
+            self.active = self.active.saturating_sub(1);
+        }
+    }
+
+    pub(crate) fn background_script(
+        &mut self,
+        location: Location,
+        stop_for: Option<u64>,
+        cx: &mut Context<Action>,
+    ) {
+        self.add_tab(location, stop_for, false, cx);
+    }
+
+    pub(crate) fn stop_scripts(&mut self, owner: u64, cx: &mut Context<Action>) -> bool {
+        let before = self.tabs.len();
+        for index in (0..before).rev() {
+            if self.tabs[index].stop_for == Some(owner) {
+                self.remove_tab(index, cx);
+            }
+        }
+        before != self.tabs.len()
+    }
+
     fn event(
         &mut self,
         event: Event,
         location: impl FnOnce() -> Location,
         cx: &mut Context<Action>,
     ) {
-        let Some(launch) = &self.launch else { return };
+        if !self.available() {
+            return;
+        }
         match event {
             Event::Hide | Event::Toggle if self.open => {
                 self.open = false;
@@ -182,9 +241,9 @@ impl Drawer {
             | Event::Repeat
             | Event::Toggle
             | Event::Show
-            | Event::Script(_)
+            | Event::Script(..)
             | Event::Prefilled { .. } => {
-                let mut location = if matches!(event, Event::Repeat) {
+                let location = if matches!(event, Event::Repeat) {
                     self.tabs
                         .get(self.active)
                         .map_or_else(location, |t| Location {
@@ -195,20 +254,12 @@ impl Drawer {
                 } else {
                     location()
                 };
-                (location.cols, location.rows) = self.grid;
-                self.serial += 1;
-                let shell = launch(location.clone());
-                location.script = None;
-                let tab = Tab {
-                    id: self.serial,
-                    shell: Rc::new(RefCell::new(shell)),
-                    location,
-                    status: Status::Starting,
-                    error: None,
+                let stop_for = if let Event::Script(_, owner) = event {
+                    owner
+                } else {
+                    None
                 };
-                tab.listen(cx);
-                self.active = self.tabs.len();
-                self.tabs.push(tab);
+                self.add_tab(location, stop_for, true, cx);
             }
             Event::Update(id, result) => {
                 let Some(tab) = self.tabs.iter_mut().find(|t| t.id == id) else {
@@ -254,11 +305,7 @@ impl Drawer {
                 let Some(index) = self.tabs.iter().position(|t| t.id == id) else {
                     return;
                 };
-                cx.cancel_local_for(STREAM, id);
-                self.tabs.remove(index);
-                if index < self.active || self.active == self.tabs.len() {
-                    self.active = self.active.saturating_sub(1);
-                }
+                self.remove_tab(index, cx);
             }
         }
         self.open = true;
@@ -447,7 +494,7 @@ impl Sidebar {
             }
         }
         let prefilled = match &event {
-            Event::Script(location) => Some(location.clone()),
+            Event::Script(location, _) => Some(location.clone()),
             Event::Prefilled { title, command } => Some(Location {
                 title: Some(title.clone()),
                 prefill: Some(command.clone()),

@@ -43,7 +43,7 @@ pub(crate) type Observations = Arc<HashMap<String, Observation>>;
 
 #[derive(Default)]
 pub(crate) struct State {
-    owner: bool,
+    pub(super) owner: bool,
     preferences: Preferences,
     days: u16,
     projects: HashMap<String, Project>,
@@ -239,6 +239,7 @@ impl Sidebar {
             return;
         };
         let mut changed = false;
+        let mut settled = Vec::new();
         for lookup in results {
             for (id, key) in &lookup.check.threads {
                 let Some(thread) = self.threads.get_mut(id).filter(|t| t.key == *key) else {
@@ -250,8 +251,15 @@ impl Sidebar {
                         .live
                         .as_ref()
                         .is_some_and(|live| live.working(*key) || live.waiting(*key));
+                let was_settled = thread.shelf.settled;
                 changed |= state.observe(id, thread, lookup, idle);
+                if !was_settled && thread.shelf.settled {
+                    settled.push(id);
+                }
             }
+        }
+        for id in settled {
+            self.settle_scripts(id, cx);
         }
         if changed {
             self.refresh_shelves();

@@ -39,6 +39,7 @@ impl Shell for Probe {
 
 fn tab(id: u64, probe: Probe) -> Tab {
     Tab {
+        stop_for: None,
         id,
         location: Location::default(),
         shell: Rc::new(RefCell::new(Box::new(probe))),

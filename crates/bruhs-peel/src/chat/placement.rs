@@ -523,6 +523,7 @@ impl Sidebar {
         };
         match result {
             Ok(placement) => {
+                let created = matches!(placement, Placed::Worktree { created: true, .. });
                 match placement {
                     Placed::Stay => thread.reply.place_mut().lock(),
                     Placed::Worktree {
@@ -549,6 +550,9 @@ impl Sidebar {
                 }
                 live.launch(&id, thread, visible, files, cx);
                 self.thread_waits.launched(key, live.generation(key));
+                if created {
+                    self.worktree_scripts(&id, cx);
+                }
             }
             Err(error) => {
                 thread.begin_turn(visible, files, cx);

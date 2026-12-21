@@ -17,7 +17,10 @@ use std::{
     future::Future,
     pin::Pin,
     rc::Rc,
-    sync::Arc,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc,
+    },
     task::{self, Poll},
 };
 use tokio::{
@@ -34,11 +37,15 @@ mod phone_tests;
 mod screen;
 
 struct Owner {
+    script: bool,
     manager: TerminalManager,
     id: String,
 }
 impl Drop for Owner {
     fn drop(&mut self) {
+        if self.script {
+            let _ = self.manager.write(&self.id, &[3]);
+        }
         self.manager.close(&self.id);
     }
 }
@@ -88,7 +95,20 @@ pub(super) fn launcher(
             )
         });
         let manager = manager.clone();
+        let cancelled = location
+            .script
+            .as_ref()
+            .map(|_| Arc::new(AtomicBool::new(false)));
+        let check = cancelled.clone();
         let launch = runtime.spawn_blocking(move || {
+            let stopped = || {
+                check
+                    .as_ref()
+                    .is_some_and(|flag| flag.load(Ordering::Acquire))
+            };
+            if stopped() {
+                return Err("Script cancelled.".into());
+            }
             let cwd = location.cwd.map(std::path::PathBuf::from);
             if let Some(path) = &cwd {
                 if !path.canonicalize().is_ok_and(|actual| actual == *path) {
@@ -113,6 +133,10 @@ pub(super) fn launcher(
                         && !command.chars().any(char::is_control) =>
                 {
                     let info = manager.create(spec).map_err(|e| e.to_string())?;
+                    if stopped() {
+                        manager.close(&info.id);
+                        return Err("Script cancelled.".into());
+                    }
                     if let Err(error) = manager.write(&info.id, format!("{command}\r").as_bytes()) {
                         manager.close(&info.id);
                         return Err(error.to_string());
@@ -123,11 +147,13 @@ pub(super) fn launcher(
             }
             .map_err(|e| e.to_string())?;
             Ok(Owner {
+                script: check.is_some(),
                 manager,
                 id: info.id,
             })
         });
         Box::new(Pty {
+            cancelled,
             runtime: runtime.clone(),
             title,
             launch: Some(launch),
@@ -146,6 +172,7 @@ pub(super) fn launcher(
 }
 
 struct Pty {
+    cancelled: Option<Arc<AtomicBool>>,
     runtime: Handle,
     title: String,
     launch: Option<JoinHandle<Result<Owner, String>>>,
@@ -193,6 +220,17 @@ fn phone_bytes(id: &str, session: Uuid, input: &TerminalInput, mode: TermMode) -
         matches!(input, TerminalInput::Interrupt),
         mode,
     )
+}
+
+impl Drop for Pty {
+    fn drop(&mut self) {
+        if let Some(flag) = &self.cancelled {
+            flag.store(true, Ordering::Release);
+        }
+        if let Some(launch) = &self.launch {
+            launch.abort();
+        }
+    }
 }
 
 impl Pty {

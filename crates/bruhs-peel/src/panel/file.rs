@@ -136,7 +136,18 @@ impl Sidebar {
     }
 
     pub(super) fn file_checkout(&self) -> Result<Checkout, String> {
-        let thread = &self.threads[&self.current];
+        let checkout = self.thread_checkout(&self.current)?;
+        if checkout.root != self.panel.checkout {
+            return Err("The project checkout changed or is unavailable.".into());
+        }
+        Ok(checkout)
+    }
+
+    pub(super) fn thread_checkout(&self, id: &str) -> Result<Checkout, String> {
+        let thread = self
+            .threads
+            .get(id)
+            .ok_or("The thread is no longer available.")?;
         let project = thread
             .project
             .and_then(|i| self.projects.get(i))
@@ -150,7 +161,6 @@ impl Sidebar {
             .live
             .as_ref()
             .is_some_and(|live| live.missing_project(thread))
-            || root != self.panel.checkout
             || thread.reply.settings_path() != project.path
             || !matches_checkout
         {

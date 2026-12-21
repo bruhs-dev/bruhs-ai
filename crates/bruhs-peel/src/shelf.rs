@@ -270,6 +270,9 @@ impl Sidebar {
         if ends_recovery {
             self.cancel_quota(key, cx);
         }
+        if matches!(change, Change::Settle) && !was_settled {
+            self.settle_scripts(&id, cx);
+        }
         self.shelf_changed(&id, cx);
     }
 
@@ -396,6 +399,7 @@ impl Sidebar {
     }
 
     pub(super) fn regroup(&mut self) {
+        self.panel.scripts.shelves_changed();
         let facts: Vec<_> = self.active_ids().map(|id| self.facts(id)).collect();
         self.groups = group_threads(
             &facts,
