@@ -7,6 +7,8 @@ pub(crate) mod connections;
 mod keys;
 #[path = "models.rs"]
 mod models;
+#[path = "outbox.rs"]
+mod outbox;
 #[path = "preferences.rs"]
 pub(crate) mod preferences;
 #[path = "search.rs"]

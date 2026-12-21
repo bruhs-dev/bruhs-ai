@@ -419,7 +419,7 @@ impl App for Inbox {
         if let Some(view) = self.terminal_view(bounds) {
             return view;
         }
-        if let Some(view) = self.queue_view() {
+        if let Some(view) = self.queue_view(bounds) {
             return view;
         }
         if let Some(view) = self.creation_access.view() {
@@ -795,7 +795,7 @@ impl App for Inbox {
                         self.history.as_mut().filter(|_| unavailable)
                     {
                         if let Some(queue) = self.outbox.as_mut() {
-                            queue.offline = true;
+                            queue.set_offline(true);
                             self.commands
                                 .notice
                                 .get_or_insert("Computer offline. You can queue a reply.");
@@ -816,7 +816,7 @@ impl App for Inbox {
                 };
                 if let Some(queue) = self.outbox.as_mut() {
                     if queue.offline {
-                        queue.offline = false;
+                        queue.set_offline(false);
                         self.commands.notice = None;
                     }
                     self.deliver_next(cx);

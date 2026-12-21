@@ -107,6 +107,13 @@ impl Outbox {
         Ok(())
     }
 
+    pub(super) fn set_offline(&mut self, offline: bool) {
+        self.offline = offline;
+        if offline {
+            self.retry = None;
+        }
+    }
+
     pub(super) fn activate(&mut self, active: bool) {
         if !active {
             self.active.store(false, Ordering::Release);
@@ -122,6 +129,7 @@ pub enum Event {
     Back,
     Select(u64),
     Remove(Uuid),
+    RemoveInline(Uuid),
     Check,
     Probed(Result<(), Failure>),
     Retry(Uuid),
@@ -239,7 +247,7 @@ impl Inbox {
                 "Computer offline. Your replies are saved on this device."
             });
             if error == Failure::Unavailable {
-                queue.offline = true;
+                queue.set_offline(true);
                 self.stop_follow(cx);
             }
         }
@@ -250,7 +258,7 @@ impl Inbox {
             self.stop_follow(cx);
         }
         if let Some(queue) = &mut self.outbox {
-            queue.offline = offline;
+            queue.set_offline(offline);
             if let Err(reason) = queue.change(Edit::Read) {
                 self.outbox_error(reason, cx);
             }
@@ -353,6 +361,35 @@ impl Inbox {
     }
 
     pub(super) fn queue_action(&mut self, event: Event, cx: &mut Context<Action>) {
+        if let Event::Retry(id) | Event::Recover(id) | Event::Remove(id) | Event::RemoveInline(id) =
+            &event
+        {
+            let Some(queue) = &self.outbox else {
+                return;
+            };
+            let rows = queue.visible(self.opened().map(|thread| thread.id.as_str()));
+            let inline = matches!(event, Event::RemoveInline(_));
+            let reserved = matches!(event, Event::Retry(_) | Event::Recover(_));
+            if !self.foreground || self.commands.busy() || inline == queue.open {
+                return;
+            }
+            if inline {
+                if !self.phone_layout()
+                    || self.opened.is_none()
+                    || rows.len() != 1
+                    || rows[0].id != *id
+                    || rows[0].reserved
+                    || queue.state.pending.is_some()
+                {
+                    return;
+                }
+            } else if !queue
+                .selected_row(&rows)
+                .is_some_and(|(_, row)| row.id == *id && row.reserved == reserved)
+            {
+                return;
+            }
+        }
         let Some(queue) = &mut self.outbox else {
             return;
         };
@@ -379,7 +416,7 @@ impl Inbox {
                     .zip(0u64..)
                     .find_map(|(item, index)| (index == key).then_some(item.id));
             }
-            Event::Remove(id) if !self.commands.busy() => {
+            Event::Remove(id) | Event::RemoveInline(id) => {
                 if let Err(error) = queue.change(Edit::Remove(id)) {
                     self.outbox_error(error, cx);
                     return;
@@ -387,7 +424,6 @@ impl Inbox {
                 queue.selected = None;
                 self.reconnect_later(cx);
             }
-            Event::Remove(_) => {}
             Event::Check => {
                 if queue.open {
                     queue.held = None;
@@ -395,7 +431,7 @@ impl Inbox {
                 self.deliver_next(cx);
             }
             Event::Probed(Ok(())) => {
-                queue.offline = false;
+                queue.set_offline(false);
                 self.deliver_next(cx);
                 self.follow(cx);
             }
@@ -449,7 +485,7 @@ impl Inbox {
                     }
                 };
                 let recovered = queue.offline;
-                queue.offline = false;
+                queue.set_offline(false);
                 match result.as_ref() {
                     ResultKind::Receipt(cmd, receipt) | ResultKind::Linked(cmd, receipt, _) => {
                         if linked_id(cmd).is_some()

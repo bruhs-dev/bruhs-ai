@@ -1,19 +1,23 @@
 use super::*;
 use crate::appearance::{outline, theme_for};
+use bruhs_models::num::ToIntSaturating;
+use phone::display;
 
-fn notice(theme: Theme, message: &'static str, error: bool) -> View<Action> {
+fn notice(theme: Theme, message: &'static str, error: bool, width: f64) -> View<Action> {
     let (icon, title, height) = if error {
         ("delivery-error-icon", "delivery-error", 80)
     } else {
         ("delivery-info-icon", "delivery-state", 40)
     };
+    let size = display(14);
+    let lines = conversation::review_lines(message, width - 52., size, 14);
     conversation::notice(
         theme,
         message,
         error,
         (icon, title),
-        theme.body.size,
-        height,
+        size,
+        height.max(display(20) * lines + 18),
     )
 }
 
@@ -42,47 +46,58 @@ impl Inbox {
             return self.queue_summary();
         }
         let theme = theme_for(self.mode);
+        let width = (bounds.width - 32.).max(1.);
+        let text = TextStyle {
+            size: display(14),
+            ..theme.body
+        };
+        let line = |key, value: &str, style: TextStyle| {
+            let lines = conversation::review_lines(value, width, style.size, 6);
+            label(key, value)
+                .height(lines * display(20))
+                .control_style(ControlStyle {
+                    text: style,
+                    wrap_label: true,
+                    ..Default::default()
+                })
+        };
+        let mut style = outline(&theme, theme.window);
+        style.text = TextStyle {
+            size: display(13),
+            ..text
+        };
+        style.wrap_label = true;
+        let action = "Remove from outbox";
+        let lines = conversation::review_lines(action, width - 20., style.text.size, 4);
         let mut content = vec![
-            spacer().height(4),
             heading("outbox-title", "Outbox")
-                .height(28)
+                .height(display(26))
                 .control_style(ControlStyle {
-                    text: theme.heading,
+                    text: TextStyle {
+                        size: display(16),
+                        ..theme.heading
+                    },
                     ..Default::default()
                 }),
-            spacer().height(14),
-            label("queued-thread", &thread.title)
-                .height(24)
-                .control_style(ControlStyle {
-                    text: theme.body,
-                    ..Default::default()
-                }),
-            notice(theme, "Queued", false),
-            label("queued-text", item.text)
-                .height(28)
-                .control_style(ControlStyle {
-                    text: theme.body,
-                    ..Default::default()
-                }),
-            spacer().height(12),
+            line("queued-thread", &thread.title, text),
+            notice(theme, "Queued", false, width),
+            line("queued-text", item.text, text),
             button(
                 "remove-queued",
-                "Remove from outbox",
-                Action::Outbox(Event::Remove(item.id)),
+                action,
+                Action::Outbox(Event::RemoveInline(item.id)),
             )
-            .height(44)
+            .height((display(20) * lines + 14).max(44))
             .enabled(self.foreground && !self.commands.busy())
-            .control_style(outline(&theme, theme.window)),
-            spacer().height(20),
+            .control_style(style),
         ];
-        let mut height = 214;
         if queue.offline {
             content.push(notice(
                 theme,
                 "Couldn’t reach this computer. Reconnect and check the current state.",
                 true,
+                width,
             ));
-            height += 80;
             if self
                 .pages
                 .connection
@@ -91,32 +106,25 @@ impl Inbox {
                 .and_then(|d| d.values.get(&thread.id))
                 .is_some_and(|d| !d.trim().is_empty())
             {
-                content.push(spacer().height(12));
-                content.push(
-                    label(
-                        "queue-note",
-                        "Queued replies send when the connection is ready.",
-                    )
-                    .height(48)
-                    .control_style(ControlStyle {
-                        text: TextStyle {
-                            size: 13,
-                            ..theme.secondary
-                        },
-                        ..Default::default()
-                    }),
-                );
-                height += 60;
+                content.push(line(
+                    "queue-note",
+                    "Queued replies send when the connection is ready.",
+                    TextStyle {
+                        size: display(13),
+                        ..theme.secondary
+                    },
+                ));
             }
         }
+        let body = column(content).gap(10).padding_xy(16, 6);
+        let h = body
+            .natural_height()
+            .min(bounds.height * 0.45)
+            .to_u16_saturating();
         Some(
-            row([
-                spacer().width(16),
-                column(content).gap(0),
-                spacer().width(16),
-            ])
-            .gap(0)
-            .height(height),
+            body.scroll_y_fit("inline-outbox")
+                .scroll_label("Outbox")
+                .height(h),
         )
     }
 }
@@ -131,6 +139,7 @@ fn outbox_warning_has_room_for_three_lines_on_a_phone() {
                 theme_for(ThemeMode::Light),
                 "Couldn’t reach this computer. Reconnect and check the current state.",
                 true,
+                328.,
             )
         }
         fn update(&mut self, _: Action, _: &mut Context<Action>) {}

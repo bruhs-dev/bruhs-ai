@@ -461,3 +461,168 @@ fn phone_thread_models_explicit_cancellation_and_denied_access_never_submit() {
         assert!(ui.take_requests().is_empty());
     }
 }
+
+#[test]
+fn phone_outbox_ignores_a_retry_from_a_dismissed_review() {
+    use crate::companion::outbox::{Attempt, Edit, Outbox, ResultKind, State};
+    use bruhs_models::mobile::{MobileAction, MobileCommand};
+    let mut model = inbox(true, "new edit");
+    model.pages.connection.as_mut().unwrap().submit =
+        Some(Arc::new(|_| panic!("unexpected direct send")));
+    let pending = MobileCommand {
+        id: Uuid::from_u128(15),
+        sequence: 3,
+        action: MobileAction::Prompt {
+            thread_id: "test".into(),
+            text: "saved reply".into(),
+        },
+    };
+    model.outbox = Some(
+        Outbox::new(
+            Arc::new(move |edit| {
+                assert!(matches!(edit, Edit::Read));
+                Ok(State {
+                    items: Vec::new(),
+                    pending: Some(pending.clone()),
+                })
+            }),
+            Arc::new(|| panic!("no probe")),
+            Arc::new(|attempt, _| {
+                let Attempt::Check(command) = attempt else {
+                    panic!("only checking delivery")
+                };
+                Ok(ResultKind::Retry(command.clone()))
+            }),
+        )
+        .unwrap(),
+    );
+    let mut ui = Session::with_scroll_areas(Paired::with_test_inbox(model), 390., 844.);
+    assert!(ui.input("outbox", Input::Activate));
+    assert!(ui.input("check-queued", Input::Activate));
+    let result = ui.take_requests().pop().unwrap().run().unwrap();
+    assert!(ui.complete(result));
+    let Control::Button { action, .. } = &ui.node("retry-queued").unwrap().control else {
+        unreachable!()
+    };
+    let retry = action.clone();
+    assert!(ui.node("remove-queued").is_none());
+    assert!(ui.input("outbox-back", Input::Activate));
+    ui.dispatch(retry.clone());
+    assert!(
+        ui.take_requests().is_empty(),
+        "dismissed outbox review scheduled a retry"
+    );
+    let Control::Editor { value, .. } = &ui.node("message").unwrap().control else {
+        unreachable!()
+    };
+    assert_eq!(value, "new edit");
+    assert!(ui.input("outbox", Input::Activate));
+    ui.dispatch(Action::Read(0, None, None));
+    assert!(!ui.input("retry-queued", Input::Activate));
+    ui.dispatch(retry);
+    assert!(
+        ui.take_requests().is_empty(),
+        "a disconnected review scheduled a retry"
+    );
+    assert!(ui.input("check-queued", Input::Activate));
+    let result = ui.take_requests().pop().unwrap().run().unwrap();
+    assert!(ui.complete(result));
+    assert!(ui.input("retry-queued", Input::Activate));
+    assert!(!ui.input("retry-queued", Input::Activate));
+    assert_eq!(ui.take_requests().len(), 1);
+}
+
+#[test]
+fn phone_outbox_ignores_a_removal_after_the_selection_changes() {
+    use crate::companion::outbox::{Edit, Outbox, State};
+    use bruhs_models::mobile::MobileQueuedPrompt;
+    let mut model = inbox(true, "local text");
+    let removals = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let removed = removals.clone();
+    model.outbox = Some(
+        Outbox::new(
+            Arc::new(move |edit| {
+                let mut ids = removed.lock().unwrap();
+                if let Edit::Remove(id) = edit {
+                    ids.push(id);
+                }
+                Ok(State {
+                    items: (1..=3)
+                        .map(|i| MobileQueuedPrompt {
+                            id: Uuid::from_u128(i),
+                            thread_id: "test".into(),
+                            text: format!("Saved reply {i}"),
+                            issue: None,
+                        })
+                        .filter(|item| !ids.contains(&item.id))
+                        .collect(),
+                    pending: None,
+                })
+            }),
+            Arc::new(|| panic!("no probe")),
+            Arc::new(|_, _| panic!("no delivery")),
+        )
+        .unwrap(),
+    );
+    let mut ui = Session::with_scroll_areas(Paired::with_test_inbox(model), 390., 844.);
+    assert!(ui.input("outbox", Input::Activate));
+    let Control::Button { action, .. } = &ui.node("remove-queued").unwrap().control else {
+        unreachable!()
+    };
+    let stale = action.clone();
+    assert!(ui.input("queued-replies", Input::Open(1)));
+    ui.dispatch(stale);
+    assert!(
+        removals.lock().unwrap().is_empty(),
+        "stale action removed the previously selected reply"
+    );
+    assert!(ui.input("remove-queued", Input::Activate));
+    assert_eq!(*removals.lock().unwrap(), vec![Uuid::from_u128(2)]);
+    assert!(ui.take_requests().is_empty());
+}
+
+#[test]
+fn phone_outbox_short_window_keeps_the_review_and_delivery_controls_reachable() {
+    use crate::companion::outbox::{Outbox, State};
+    use bruhs_models::mobile::MobileQueuedPrompt;
+    let mut model = inbox(true, "");
+    model.outbox = Some(
+        Outbox::new(
+            Arc::new(|_| {
+                Ok(State {
+                    items: (1..=2)
+                        .map(|i| MobileQueuedPrompt {
+                            id: Uuid::from_u128(i),
+                            thread_id: "test".into(),
+                            text: format!("Queued reply {i}"),
+                            issue: None,
+                        })
+                        .collect(),
+                    pending: None,
+                })
+            }),
+            Arc::new(|| panic!("no probe")),
+            Arc::new(|_, _| panic!("no delivery")),
+        )
+        .unwrap(),
+    );
+    let mut ui = Session::with_scroll_areas(Paired::with_test_inbox(model), 844., 235.);
+    assert!(ui.input("outbox", Input::Activate));
+    for (width, height) in [(844., 235.), (280., 300.), (390., 844.), (834., 1210.)] {
+        ui.resize(width, height);
+        for key in [
+            "queued-text",
+            "queued-replies",
+            "remove-queued",
+            "check-queued",
+            "outbox-back",
+        ] {
+            let size = ui.node(key).unwrap().bounds;
+            assert!(
+                size.height >= 44. && size.width >= 44.,
+                "compact outbox hid the active review or action {key}: {size:?}"
+            );
+        }
+    }
+    assert!(ui.take_requests().is_empty());
+}
