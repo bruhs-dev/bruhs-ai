@@ -242,21 +242,13 @@ impl Choices {
         let desktop = if let Some(preset) = ThemeFamily::ALL.get(index) {
             Desktop::preset(mode, *preset, self.contrast())
         } else {
-            use bruhs_models::theme;
             let Some(theme) = self
                 .themes(field.mode().expect("palette mode"))
                 .nth(index - ThemeFamily::ALL.len())
             else {
                 return current;
             };
-            let roles = theme::parse_tokens(&theme.modes[&mode.into()]);
-            let reference = (*ThemeFamily::Bruhs.palette(mode)).into();
-            Desktop::resolve(
-                mode,
-                theme::resolve(&roles, &reference).into(),
-                &roles,
-                self.contrast(),
-            )
+            Desktop::custom(mode.into(), theme, self.contrast())
         };
         desktop
             .with_faces(super::fonts::Faces::read(

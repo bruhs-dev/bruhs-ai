@@ -77,6 +77,7 @@ pub mod snooze;
 pub mod spinner;
 #[cfg(feature = "gpui")]
 pub mod stepper;
+pub mod stylesheet;
 #[cfg(feature = "gpui")]
 pub mod switch;
 #[cfg(feature = "gpui")]

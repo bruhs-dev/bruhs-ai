@@ -2,6 +2,8 @@ use super::*;
 use crate::appearance::{choices::Choices, Desktop};
 use bruhs_models::theme::{self, Mode, Role, Tokens};
 use bruhs_ui::tokens::ThemeFamily;
+mod css;
+mod import;
 mod picker;
 mod view;
 
@@ -17,6 +19,7 @@ const GUIDED: [Role; 2] = [Role::Canvas, Role::AccentFill];
 #[derive(Clone)]
 pub(crate) enum Event {
     New,
+    Import(import::Edit),
     CopyPreset(ThemeFamily, Key),
     Library,
     Pick(u64),
@@ -29,6 +32,9 @@ pub(crate) enum Event {
     Mode(Mode),
     Color(Option<Role>, String),
     Advanced,
+    CssToggle,
+    CssEscape,
+    Css(String),
     Filter(String),
     Role(u64),
     Swatch(Role, Key),
@@ -84,6 +90,8 @@ struct Draft {
     filter: String,
     role: Option<Role>,
     picker: Option<Box<picker::Picker>>,
+    css_open: bool,
+    import: Option<Box<import::Import>>,
 }
 
 fn nonce() -> u64 {
@@ -125,13 +133,15 @@ impl Draft {
         Page::Draft(Box::new(Self {
             original: editing.then(|| file.clone()),
             mode,
-            preview: current.preview_palette(mode, &file.modes[&mode]),
+            preview: current.preview_file(mode, &file),
             file,
             advanced: manual.contains(&mode),
             manual,
             filter: String::new(),
             role: None,
             picker: None,
+            css_open: false,
+            import: None,
         }))
     }
 
@@ -188,7 +198,7 @@ impl Draft {
                 *colors = theme::derive(mode, &guided, &reference);
             }
         }
-        self.preview = self.preview.preview_palette(mode, colors);
+        self.preview = self.preview.preview_file(mode, &self.file);
     }
 
     fn update(&mut self, event: Event, cx: &mut Context<Action>) {
@@ -196,9 +206,19 @@ impl Draft {
             Event::Name(name) => self.file.name = name,
             Event::Mode(mode) => {
                 self.mode = mode;
-                self.preview = self
-                    .preview
-                    .preview_palette(mode, self.file.modes.get(&mode).unwrap_or(&Tokens::new()));
+                self.preview = self.preview.preview_file(mode, &self.file);
+            }
+            Event::CssToggle => {
+                self.css_open = !self.css_open;
+                cx.focus(if self.css_open {
+                    "theme-css"
+                } else {
+                    "theme-css-toggle"
+                });
+            }
+            Event::Css(value) if self.css_open => {
+                self.file.css = value;
+                self.preview = self.preview.preview_file(self.mode, &self.file);
             }
             Event::Advanced => {
                 self.advanced = !self.advanced;
@@ -289,8 +309,24 @@ impl Sidebar {
             return;
         };
         if let Page::Draft(draft) = &mut editor.page {
+            if draft.import.is_some()
+                || (draft.picker.is_none() && matches!(event, Event::Import(_)))
+            {
+                if draft.import_event(event, choices, cx) {
+                    settings.palette = None;
+                    cx.focus(MANAGE);
+                    self.apply_theme(cx);
+                }
+                return;
+            }
             if draft.picker.is_some() || matches!(event, Event::Swatch(..) | Event::Picker(_)) {
                 draft.picker_event(event, self.panel.bounds.width, cx);
+                return;
+            }
+        }
+        if let Page::Draft(draft) = &editor.page {
+            if draft.css_open && matches!(event, Event::CssEscape) {
+                cx.focus("theme-css-toggle");
                 return;
             }
         }

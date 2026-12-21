@@ -1132,3 +1132,256 @@ fn settings_theme_editor_keeps_the_scrollbar_clear_of_advanced_colors() {
         "leave the color field clear of the scrollbar"
     );
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn settings_custom_css_applies_local_colors_and_round_trips_the_stylesheet() {
+    use peel::App;
+    let dir = bruhs_os::temp::tempdir().unwrap();
+    let path = fixture(dir.path());
+    let mut state = read(&path);
+    state["appearance"] = json!({"scheme":"dark"});
+    let css = ":root.dark { --bruhs-canvas: #163925 !important; }";
+    state["custom_themes"] = json!({"dark":"forest","themes":[{"bruhs-theme":1,"id":"forest","name":"Forest","modes":{"dark":{"canvas":"#fff"}},"css":css,"future":9}]});
+    fs::write(&path, serde_json::to_vec(&state).unwrap()).unwrap();
+    let mut ui = window(dir.path(), &path).unwrap();
+    assert_eq!(
+        ui.model().theme().unwrap().window,
+        peel::Rgb::from_hex(0x163925),
+        "Saved custom CSS should override the dark canvas"
+    );
+    assert!(ui.shortcut(peel::Shortcut::character(',', false, false), Some("draft")));
+    assert!(ui.input("settings-theme-library", Input::Activate));
+    assert!(ui.input("theme-library", Input::Open(5)));
+    assert!(ui.input("theme-edit", Input::Activate));
+    assert!(ui.node("settings-import-theme").is_none());
+    assert!(ui.input("theme-css-toggle", Input::Activate));
+    assert_eq!(ui.take_focus(), Some("theme-css"));
+    let next=":root { --ink: #152235; --bruhs-canvas: var(--ink) !important; }\n[data-slot=sidebar] { background: #203330; }\n";
+    assert!(ui.input("theme-css", Input::Edit(next.into())));
+    assert_eq!(
+        ui.model().theme().unwrap().window,
+        peel::Rgb::from_hex(0x152235)
+    );
+    assert!(ui.take_requests().is_empty());
+    assert!(ui.input("theme-editor-save", Input::Activate));
+    save(&mut ui);
+    drop(ui);
+    let saved = read(&path);
+    let entry = &saved["custom_themes"]["themes"][0];
+    assert_eq!(entry["css"], next);
+    assert_eq!(entry["future"], 9);
+    assert_eq!(entry["modes"]["dark"]["canvas"], "#fff");
+    let ui = window(dir.path(), &path).unwrap();
+    assert_eq!(
+        ui.model().theme().unwrap().window,
+        peel::Rgb::from_hex(0x152235)
+    );
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn settings_custom_css_validates_before_saving_and_can_be_cleared() {
+    use peel::edit::Command;
+    use peel::App;
+    let dir = bruhs_os::temp::tempdir().unwrap();
+    let path = fixture(dir.path());
+    let mut state = read(&path);
+    state["appearance"] = json!({"scheme":"dark"});
+    state["custom_themes"] = json!({"dark":"forest","themes":[{"bruhs-theme":1,"id":"forest","name":"Forest","modes":{"dark":{"canvas":"#123"}},"css":":root { --bruhs-canvas: #234 !important; }","unknown":true}]});
+    fs::write(&path, serde_json::to_vec(&state).unwrap()).unwrap();
+    let mut ui = window(dir.path(), &path).unwrap();
+    assert!(ui.shortcut(peel::Shortcut::character(',', false, false), Some("draft")));
+    assert!(ui.input("settings-theme-library", Input::Activate));
+    assert!(ui.input("theme-library", Input::Open(5)));
+    assert!(ui.input("theme-edit", Input::Activate));
+    assert!(ui.node("settings-import-theme").is_none());
+    assert!(ui.input("theme-css-toggle", Input::Activate));
+    assert!(ui.input("theme-css", Input::Edit("α {".into())));
+    assert_eq!(
+        ui.editor_command("theme-css", 4..4, Command::Enter),
+        Some(7..7)
+    );
+    assert_eq!(
+        ui.editor_command("theme-css", 7..7, Command::ShiftTab),
+        Some(5..5)
+    );
+    assert!(ui.input("theme-css", Input::Cancel));
+    assert_eq!(ui.take_focus(), Some("theme-css-toggle"));
+    assert!(ui.input("theme-css", Input::Edit("🟩".repeat(25_001))));
+    assert!(ui.input("theme-editor-save", Input::Activate));
+    assert!(ui.node("theme-editor-error").is_some());
+    assert!(ui.take_requests().is_empty());
+    assert!(ui.input("theme-css", Input::Edit("".into())));
+    assert_eq!(
+        ui.model().theme().unwrap().window,
+        peel::Rgb::from_hex(0x112233)
+    );
+    assert!(ui.input("theme-editor-save", Input::Activate));
+    save(&mut ui);
+    drop(ui);
+    let after = read(&path);
+    let file = &after["custom_themes"]["themes"][0];
+    assert!(file.get("css").is_none());
+    assert_eq!(file["unknown"], true);
+    let ui = window(dir.path(), &path).unwrap();
+    assert_eq!(
+        ui.model().theme().unwrap().window,
+        peel::Rgb::from_hex(0x112233)
+    );
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn settings_custom_css_import_cancel_and_late_file_reads_keep_the_current_draft() {
+    use peel::{App, Control};
+    let dir = bruhs_os::temp::tempdir().unwrap();
+    let path = fixture(dir.path());
+    let mut state = read(&path);
+    state["appearance"] = json!({"scheme":"dark"});
+    fs::write(&path, serde_json::to_vec(&state).unwrap()).unwrap();
+    let source = dir.path().join("single.json");
+    let imported = r##"{"bruhs-theme":1,"name":"Spruce","modes":{"dark":{"canvas":"#175"}}}"##;
+    fs::write(&source, imported).unwrap();
+    let mut ui = window(dir.path(), &path).unwrap();
+    assert!(ui.shortcut(peel::Shortcut::character(',', false, false), Some("draft")));
+    assert!(ui.input("settings-add-theme", Input::Activate));
+    assert!(ui.input("theme-editor-name", Input::Edit("Unfinished".into())));
+    assert!(ui.input("settings-import-theme", Input::Activate));
+    assert!(ui.input("theme-import-choose", Input::Activate));
+    let picker = ui.take_file_prompt().unwrap();
+    assert!(ui.complete(picker.finish(Ok(vec![source.clone()])).unwrap()));
+    let job = ui.take_requests().pop().unwrap();
+    assert!(ui.input("theme-import-json", Input::Edit("typed".into())));
+    assert!(ui.complete(job.run().unwrap()));
+    let Control::Editor { value, .. } = &ui.node("theme-import-json").unwrap().control else {
+        panic!()
+    };
+    assert_eq!(value, "typed");
+    assert!(ui.input("theme-import-save", Input::Activate));
+    assert!(ui.node("theme-import-error").is_some());
+    assert!(ui.dismiss_dialog());
+    assert_eq!(ui.take_focus(), Some("settings-import-theme"));
+    let Control::Field { value, .. } = &ui.node("theme-editor-name").unwrap().control else {
+        panic!()
+    };
+    assert_eq!(value, "Unfinished");
+    assert!(ui.take_requests().is_empty());
+    assert!(ui.input("settings-import-theme", Input::Activate));
+    assert!(ui.input("theme-import-choose", Input::Activate));
+    let picker = ui.take_file_prompt().unwrap();
+    assert!(ui.complete(picker.finish(Ok(vec![source])).unwrap()));
+    step(&mut ui);
+    let Control::Editor { value, .. } = &ui.node("theme-import-json").unwrap().control else {
+        panic!()
+    };
+    assert_eq!(value, imported);
+    assert!(ui.take_requests().is_empty());
+    assert!(ui.input("theme-import-save", Input::Activate));
+    assert_eq!(
+        ui.model().theme().unwrap().window,
+        peel::Rgb::from_hex(0x117755)
+    );
+    save(&mut ui);
+    assert_eq!(read(&path)["custom_themes"]["dark"], "spruce");
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn settings_custom_css_import_offers_only_valid_local_files_without_switching_on_batch() {
+    use peel::App;
+    let dir = bruhs_os::temp::tempdir().unwrap();
+    let path = fixture(dir.path());
+    let mut ui = window(dir.path(), &path).unwrap();
+    let color = ui.model().theme().unwrap().window;
+    let first = dir.path().join("grove.json");
+    fs::write(
+        &first,
+        r##"{"bruhs-theme":1,"name":"Spruce","modes":{"dark":{"canvas":"#175"}}}"##,
+    )
+    .unwrap();
+    let second = dir.path().join("other.json");
+    fs::write(&second,r##"{/*VS Code*/"name":"Hearth","type":"dark","colors":{"editor.background":"#123456",},}"##).unwrap();
+    let huge = dir.path().join("too-big.json");
+    fs::write(&huge, vec![b' '; 262145]).unwrap();
+    let alias = dir.path().join("link.json");
+    std::os::unix::fs::symlink(&first, &alias).unwrap();
+    assert!(ui.shortcut(peel::Shortcut::character(',', false, false), Some("draft")));
+    for key in [
+        "settings-add-theme",
+        "settings-import-theme",
+        "theme-import-choose",
+    ] {
+        assert!(ui.input(key, Input::Activate), "{key}");
+    }
+    let picker = ui.take_file_prompt().unwrap();
+    assert!(ui.complete(picker.finish(Ok(vec![first, second, huge, alias])).unwrap()));
+    step(&mut ui);
+    assert!(ui
+        .node("theme-import-skipped")
+        .unwrap()
+        .control
+        .name()
+        .contains("Skipped 2"));
+    assert!(ui.take_requests().is_empty());
+    assert!(ui.input("theme-import-save", Input::Activate));
+    assert_eq!(ui.model().theme().unwrap().window, color);
+    save(&mut ui);
+    let saved = read(&path);
+    let files = saved["custom_themes"]["themes"].as_array().unwrap();
+    assert_eq!(files.len(), 2);
+    assert_eq!(files[0]["name"], "Spruce");
+    assert_eq!(files[1]["name"], "Hearth");
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn settings_custom_css_duplicate_reviews_guard_against_a_superseded_choice() {
+    use peel::Control;
+    for keep in [true, false] {
+        let dir = bruhs_os::temp::tempdir().unwrap();
+        let path = fixture(dir.path());
+        let mut state = read(&path);
+        state["custom_themes"] = json!({"dark":"forest","themes":[{"bruhs-theme":1,"id":"forest","name":"Forest","modes":{"dark":{"canvas":"#123"}},"future":9}]});
+        fs::write(&path, serde_json::to_vec(&state).unwrap()).unwrap();
+        let mut ui = window(dir.path(), &path).unwrap();
+        assert!(ui.shortcut(peel::Shortcut::character(',', false, false), Some("draft")));
+        assert!(ui.input("settings-add-theme", Input::Activate));
+        assert!(ui.input("settings-import-theme", Input::Activate));
+        let text = r##"{"bruhs-theme":1,"id":"forest","name":"Forest","modes":{"dark":{"canvas":"#175"}}}"##;
+        assert!(ui.input("theme-import-json", Input::Edit(text.into())));
+        assert!(ui.input("theme-import-save", Input::Activate));
+        assert_eq!(ui.take_focus(), Some("theme-import-cancel"));
+        let Control::Button { action, .. } = &ui.node("theme-import-replace").unwrap().control
+        else {
+            panic!()
+        };
+        let stale = action.clone();
+        assert!(ui.dismiss_dialog());
+        assert!(ui.input("theme-import-save", Input::Activate));
+        ui.dispatch(stale);
+        assert!(ui.take_requests().is_empty());
+        assert!(ui.input(
+            if keep {
+                "theme-import-copy"
+            } else {
+                "theme-import-replace"
+            },
+            Input::Activate
+        ));
+        save(&mut ui);
+        let state = read(&path);
+        let themes = state["custom_themes"]["themes"].as_array().unwrap();
+        assert_eq!(themes.len(), if keep { 2 } else { 1 });
+        assert_eq!(themes[0]["future"], 9);
+        assert_eq!(
+            themes[0]["modes"]["dark"]["canvas"],
+            if keep { "#123" } else { "#175" }
+        );
+        if keep {
+            assert_eq!(themes[1]["name"], "Forest (1)");
+            assert_eq!(themes[1]["modes"]["dark"]["canvas"], "#175");
+        }
+        assert_eq!(state["custom_themes"]["dark"], "forest");
+    }
+}

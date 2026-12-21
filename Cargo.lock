@@ -1423,6 +1423,7 @@ dependencies = [
  "bruhs-models",
  "bruhs-time",
  "bruhs-ui",
+ "cssparser 0.36.0",
  "gpui",
  "libc",
  "objc2 0.6.5",

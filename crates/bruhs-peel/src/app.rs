@@ -89,7 +89,7 @@ impl App for Sidebar {
 
     fn cancel(&self, focus: Key) -> Option<Action> {
         if self.dock.open() {
-            return None;
+            return self.dock.theme_css_escape(focus);
         }
         if self.dock.page.away() {
             return self.workspace_cancel();

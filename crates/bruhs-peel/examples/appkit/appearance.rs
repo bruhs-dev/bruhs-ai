@@ -9,7 +9,7 @@ use bruhs_peel::chat::{desktop_with_files, DesktopServices, FileStore};
 use dispatch2::{DispatchQueue, DispatchTime};
 use objc2_app_kit::{
     NSAccessibility, NSButton, NSEvent, NSEventModifierFlags as Mod, NSEventType, NSTableView,
-    NSTextField, NSWindow,
+    NSTextField, NSTextView, NSWindow,
 };
 use objc2_foundation::{NSIndexSet, NSPoint, NSSize};
 use std::{
@@ -187,6 +187,92 @@ fn check_picker(w: &NSWindow, capture: impl Fn(&str)) {
         "#292557"
     );
     w.setContentSize(NSSize::new(1152., 814.));
+}
+
+fn check_custom_css(w: &NSWindow, capture: impl Fn(&str)) {
+    let editor = |key| {
+        control(w, key)
+            .downcast::<NSTextView>()
+            .expect("theme text")
+    };
+    let escape = || send_key(w, "\u{1b}", 53, Mod::empty());
+    let toggle = || press(w, "theme-css-toggle");
+    toggle();
+    let field = editor("theme-css");
+    assert!(w.firstResponder().as_deref() == Some(&*field));
+    assert!(field.visibleRect().size.height > 60.);
+    capture("css");
+    w.setContentSize(NSSize::new(680., 720.));
+    capture("narrow-css");
+    w.setContentSize(NSSize::new(1152., 814.));
+    write(&field, ":root {");
+    enter(w);
+    assert_eq!(field.string().to_string(), ":root {\n  ");
+    send_key(w, "\t", 48, Mod::empty());
+    assert_eq!(field.string().to_string(), ":root {\n    ");
+    send_key(w, "\u{19}", 48, Mod::Shift);
+    assert_eq!(field.string().to_string(), ":root {\n  ");
+    let source=":root.dark {\n  --bruhs-canvas: #153548 !important;\n}\n[data-slot=sidebar] { background: #203330; }";
+    write(&field, source);
+    super::fields::check_color(&w.backgroundColor(), [21, 53, 72], "CSS canvas");
+    capture("styled");
+    escape();
+    assert!(w.firstResponder().as_deref() == Some(&*control(w, "theme-css-toggle")));
+    press(w, "settings-import-theme");
+    let json = editor("theme-import-json");
+    assert!(w.firstResponder().as_deref() == Some(&*json));
+    capture("import");
+    w.setContentSize(NSSize::new(680., 720.));
+    capture("narrow-import");
+    w.setContentSize(NSSize::new(1152., 814.));
+    write(&json, "{broken");
+    press(w, "theme-import-save");
+    assert!(find_control(w, "theme-import-error").is_some());
+    capture("import-error");
+    escape();
+    assert!(w.firstResponder().as_deref() == Some(&*control(w, "settings-import-theme")));
+    let field = editor("theme-css");
+    assert_eq!(field.string().to_string(), source);
+    assert!(w.makeFirstResponder(Some(&field)));
+    write(&field, "");
+    toggle();
+    super::fields::check_color(&w.backgroundColor(), [20, 18, 16], "cleared CSS");
+    press(w, "settings-import-theme");
+    let json = editor("theme-import-json");
+    write(
+        &json,
+        r##"{"bruhs-theme":1,"name":"Tide","modes":{"dark":{"canvas":"#173047"}}}"##,
+    );
+    press(w, "theme-import-save");
+    super::fields::check_color(&w.backgroundColor(), [23, 48, 71], "imported canvas");
+    assert!(w.firstResponder().as_deref() == Some(&*control(w, "settings-theme-library")));
+    capture("imported");
+    press(w, "settings-add-theme");
+    assert!(!control(w, "theme-editor-save")
+        .downcast::<NSButton>()
+        .expect("theme save")
+        .isEnabled());
+    press(w, "settings-import-theme");
+    let duplicate = editor("theme-import-json");
+    let replacement = r##"{"bruhs-theme":1,"name":"Tide","modes":{"dark":{"canvas":"#292557"}}}"##;
+    write(&duplicate, replacement);
+    press(w, "theme-import-save");
+    assert!(w.firstResponder().as_deref() == Some(&*control(w, "theme-import-cancel")));
+    capture("import-review");
+    escape();
+    assert_eq!(
+        editor("theme-import-json").string().to_string(),
+        replacement
+    );
+    press(w, "theme-import-save");
+    press(w, "theme-import-copy");
+    super::fields::check_color(
+        &w.backgroundColor(),
+        [23, 48, 71],
+        "copy preserves current theme",
+    );
+    press(w, "settings-close");
+    assert_eq!(draft(w).string().to_string(), "Review the garden plan");
 }
 
 struct Scene {
@@ -567,6 +653,9 @@ impl Scene {
             }
             25 => {
                 assert_eq!(draft(w).string().to_string(), "Review the garden plan");
+                assert!(shortcut(w, ",", 43, false));
+                press(w, "settings-add-theme");
+                check_custom_css(w, capture);
                 return None;
             }
             _ => unreachable!(),

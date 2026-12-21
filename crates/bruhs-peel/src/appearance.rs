@@ -10,6 +10,7 @@ use std::cell::Cell;
 pub(crate) mod choices;
 mod contrast;
 mod fonts;
+mod stylesheet;
 pub(crate) use fonts::{prompt_font, terminal_font};
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) mod fixture;
@@ -183,20 +184,10 @@ impl Desktop {
         else {
             return self;
         };
-        let Some(tokens) = file.modes.get(&mode) else {
+        if !file.modes.contains_key(&mode) {
             return self;
-        };
-        let roles = theme::parse_tokens(tokens);
-        Self::resolve(
-            self.mode,
-            theme::resolve(&roles, &reference(mode)).into(),
-            &roles,
-            self.contrast,
-        )
-        .with_faces(self.fonts)
-        .with_detail_rows(self.detail_rows)
-        .with_effort_bars(self.effort_bars.is_some())
-        .with_code_wrap(self.wrap_code)
+        }
+        self.preview_file(mode, &file)
     }
 
     pub(crate) fn with_fonts(self, saved: Option<&serde_json::Value>) -> Self {

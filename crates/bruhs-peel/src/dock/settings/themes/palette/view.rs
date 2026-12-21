@@ -76,7 +76,7 @@ impl Draft {
         .center_items()
     }
 
-    fn fields(&self, width: f64) -> Vec<View<Action>> {
+    fn fields(&self, width: f64, id: u64) -> Vec<View<Action>> {
         let mode = |key, title, mode| {
             button(key, title, send(Event::Mode(mode)))
                 .radio_group("theme-editor-mode", self.mode == mode)
@@ -152,10 +152,7 @@ impl Draft {
                 }));
             }
         }
-        fields.push(note(
-            "theme-editor-hint",
-            "Use a CSS color or hex value. Clear a field to use its default.",
-        ));
+        self.stylesheet(id, &mut fields);
         fields
     }
 }
@@ -168,6 +165,9 @@ impl Editor {
     ) -> Dialog<Action> {
         let width = (bounds.width - 32.).clamp(0., 496.);
         if let Page::Draft(draft) = &self.page {
+            if let Some(import) = &draft.import {
+                return import.dialog(bounds);
+            }
             if let Some(picker) = &draft.picker {
                 return picker.dialog(bounds);
             }
@@ -232,19 +232,23 @@ impl Editor {
                 } else {
                     "Create theme"
                 },
-                draft.fields(width - 40.),
-                Some(appearance::controls().button(
-                    "theme-editor-save",
-                    if draft.original.is_some() {
-                        "Save theme"
-                    } else {
-                        "Create and apply"
-                    },
-                    send(Event::Save(self.nonce)),
-                    bruhs_ui::controls::ButtonStyle::Primary,
-                    appearance::floating(),
-                )),
-                if draft.advanced {
+                draft.fields(width - 40., self.nonce),
+                Some(
+                    appearance::controls()
+                        .button(
+                            "theme-editor-save",
+                            if draft.original.is_some() {
+                                "Save theme"
+                            } else {
+                                "Create and apply"
+                            },
+                            send(Event::Save(self.nonce)),
+                            bruhs_ui::controls::ButtonStyle::Primary,
+                            appearance::floating(),
+                        )
+                        .enabled(!draft.file.name.trim().is_empty()),
+                ),
+                if draft.advanced || draft.css_open {
                     880.
                 } else if width < 396. {
                     648.
@@ -258,7 +262,23 @@ impl Editor {
         }
         let height = (bounds.height - 44.).clamp(0., preferred);
         let cancel = send(Event::Back);
-        let mut footer = vec![button(CANCEL, "Cancel", cancel.clone())];
+        let mut footer = Vec::new();
+        if matches!(&self.page, Page::Draft(draft) if draft.original.is_none()) {
+            footer.push(
+                button(
+                    "settings-import-theme",
+                    "Import…",
+                    send(Event::Import(import::Edit::Open)),
+                )
+                .width(94),
+            );
+            if width > 440. {
+                footer.push(spacer().width(80));
+            }
+            footer.push(button(CANCEL, "Cancel", cancel.clone()).width(90));
+        } else {
+            footer.push(button(CANCEL, "Cancel", cancel.clone()));
+        }
         footer.extend(submit);
         let body = column([
             row([heading("theme-editor-title", title)])

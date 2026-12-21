@@ -32,6 +32,7 @@ workspace = true
 [dependencies]
 async-channel = { version = "2", optional = true }
 bruhs-models = { workspace = true }
+cssparser = "0.36"
 bruhs-time = { workspace = true, features = ["serde"] }
 gpui = { workspace = true, optional = true }
 peel.workspace = true
