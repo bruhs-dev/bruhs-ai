@@ -115,6 +115,7 @@ def check_controls(uid, bundle, device, layout):
         ("paired-projects", ["--paired", "--grouped-directory"]),
         ("paired-short-project", ["--paired", "--grouped-directory", "--short-project"]),
         ("paired-diff", ["--paired", "--diff"]),
+        ("paired-diff-dense", ["--paired", "--diff", "--dense-diff"]),
         ("paired-follow", ["--paired", "--follow"]),
         ("paired-live", ["--paired", "--live"]),
         ("paired-recovery", ["--paired", "--recovery"]),
@@ -129,6 +130,7 @@ def check_controls(uid, bundle, device, layout):
         simctl("ui", uid, "content_size", "accessibility-extra-large")
         check_flows(uid, device, [
             ("saved-offline", ["--saved-offline"]),
+            ("paired-diff-dense", ["--paired", "--diff", "--dense-diff"]),
             ("thread-link", ["--thread-link"]),
             ("append-link", ["--append-link"]),
             ("repo-link", ["--repo-link"]),

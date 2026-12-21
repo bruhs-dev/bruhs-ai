@@ -331,7 +331,12 @@ impl Changes {
                 let body = document("diff", "Changes", patch);
                 views.push(if phone {
                     body.control_style(ControlStyle {
-                        text_padding: Some((5, 4)),
+                        text_padding: Some(if dense(&page.text) {
+                            let padding = phone::display(12);
+                            (padding, padding)
+                        } else {
+                            (5, 4)
+                        }),
                         fit_document: true,
                         radius: 12,
                         fill: Some(crate::appearance::theme_for(mode).surface),
@@ -401,6 +406,10 @@ impl Changes {
     }
 }
 
+fn dense(text: &str) -> bool {
+    text.lines().nth(400).is_some()
+}
+
 fn render(
     text: &str,
     mode: ThemeMode,
@@ -409,7 +418,14 @@ fn render(
 ) -> (TextSnapshot, View<Action>, u16) {
     let mut out = TextBuffer::default();
     let p = crate::appearance::prose_for(mode);
-    let decorated = phone && text.lines().take(401).count() <= 400;
+    let raw = phone && dense(text);
+    let decorated = phone && !raw;
+    if raw {
+        out.set_paragraph(Some(Paragraph {
+            line_height: 20,
+            ..Default::default()
+        }));
+    }
     let theme = crate::appearance::theme_for(mode);
     let body = TextStyle {
         size: if phone { 13 } else { p.body.size },
@@ -424,9 +440,14 @@ fn render(
     let green = if dark { 0x7fcc6e } else { 0x245521 };
     let red = if dark { 0xf8a09c } else { 0x8f2930 };
     let (mut added, mut removed) = (0usize, 0usize);
-    while let Some(line) = lines.next() {
-        let number = hunk.advance(line);
-        if let Some(path) = file_header(line, &mut lines) {
+    let mut original = text.split_inclusive('\n');
+    while let Some(line) = if raw { original.next() } else { lines.next() } {
+        let (number, header) = if raw {
+            (None, None)
+        } else {
+            (hunk.advance(line), file_header(line, &mut lines))
+        };
+        if let Some(path) = header {
             #[cfg(target_os = "ios")]
             if decorated {
                 out.set_paragraph(Some(Paragraph {
@@ -453,7 +474,8 @@ fn render(
             );
             continue;
         }
-        let file = number.is_none() && (line.starts_with("+++ ") || line.starts_with("--- "));
+        let file = (raw && line.starts_with("diff --git "))
+            || (number.is_none() && (line.starts_with("+++ ") || line.starts_with("--- ")));
         let ink = if file {
             p.palette.text[2]
         } else if line.starts_with('+') {
@@ -471,6 +493,14 @@ fn render(
         } else {
             p.palette.text[1]
         };
+        let style = TextStyle {
+            foreground: Some(Rgb::from_hex(ink)),
+            ..body
+        };
+        if raw {
+            out.push_styled(line, style);
+            continue;
+        }
         if decorated {
             let indent = number.map_or(edge, |n| {
                 edge + gutter
@@ -519,10 +549,7 @@ fn render(
                     "\n"
                 }
             ),
-            TextStyle {
-                foreground: Some(Rgb::from_hex(ink)),
-                ..body
-            },
+            style,
         );
     }
     if phone {
