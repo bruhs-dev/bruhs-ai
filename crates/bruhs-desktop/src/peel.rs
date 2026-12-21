@@ -78,6 +78,8 @@ mod providers;
 #[path = "peel/quota.rs"]
 mod quota;
 #[cfg(target_os = "macos")]
+mod receivers;
+#[cfg(target_os = "macos")]
 #[path = "peel/recording.rs"]
 mod recording;
 #[cfg(target_os = "macos")]
@@ -461,6 +463,8 @@ fn desktop_with_preferences(
             )
             .with_live_store(path);
     }
+    #[cfg(target_os = "macos")]
+    let services = services.with_receivers(receivers::Host(runtime.clone()));
     chat::desktop_with_files(
         Some(&data_dir),
         root,

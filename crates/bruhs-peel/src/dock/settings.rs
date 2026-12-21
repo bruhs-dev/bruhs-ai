@@ -32,6 +32,7 @@ use peel::{input, Rgb, TextStyle};
 pub(crate) struct OwnerServices {
     pub(crate) environments: Option<Arc<dyn crate::EnvironmentHost>>,
     pub(crate) backup: Option<Arc<dyn crate::BackupHost>>,
+    pub(crate) receivers: Option<Arc<dyn diagnostics::ReceiverHost>>,
     pub(crate) vault: Option<Arc<dyn crate::VaultHost>>,
 }
 
@@ -356,7 +357,7 @@ impl Settings {
                 DIAGNOSTICS,
                 "Diagnostics",
                 "Diagnostics",
-                "resource usage cpu memory disk read write process tree",
+                if cfg!(target_os="macos") {"resource usage cpu memory disk read write process tree OpenTelemetry export OTLP HTTP receiver traces metrics logs"} else {"resource usage cpu memory disk read write process tree"},
             ),
             (
                 CHAT_WIDTH,
@@ -504,6 +505,11 @@ impl Sidebar {
         #[cfg(target_os = "macos")]
         if let Edit::Browser(browser::Change::Removed(id, result)) = change {
             return self.browser_removed(id, result, cx);
+        }
+        if let Edit::Diagnostics(diagnostics::Change::Receiver(event)) = change {
+            let visible =
+                self.dock.settings.diagnostics && matches!(self.dock.overlay, Overlay::Settings(_));
+            return self.dock.diagnostics.receiver(event, visible, cx);
         }
         if let Edit::Labs(event) = change {
             return self.edit_labs(event, cx);

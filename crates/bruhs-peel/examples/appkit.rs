@@ -46,6 +46,9 @@ mod database;
 #[path = "appkit/devices.rs"]
 mod devices;
 #[cfg(target_os = "macos")]
+#[path = "appkit/diagnostics.rs"]
+mod diagnostics;
+#[cfg(target_os = "macos")]
 #[path = "appkit/dock.rs"]
 mod dock;
 #[cfg(target_os = "macos")]
@@ -242,6 +245,9 @@ fn main() -> std::io::Result<()> {
             }
             Some("--terminal-workspace") => {
                 return terminal_workspace::run(args.next().expect("capture directory").into())
+            }
+            Some("--diagnostics") => {
+                return diagnostics::run(args.next().expect("capture directory").into())
             }
             Some("--shortcuts") => {
                 return shortcuts::run(args.next().expect("capture directory").into())
