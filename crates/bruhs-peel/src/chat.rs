@@ -400,6 +400,10 @@ pub fn desktop_with_files(
     sidebar.panel.service = services.panel;
     sidebar.dock.usage.load = services.usage;
     sidebar.dock.usage.attach_limits(services.limits);
+    sidebar
+        .dock
+        .usage
+        .attach_linked_usage(services.linked_usage);
     sidebar.apply_launch_appearance(services.appearance, services.themes);
     sidebar.dock.boards.storage = services.boards;
     sidebar.dock.about = services.about;

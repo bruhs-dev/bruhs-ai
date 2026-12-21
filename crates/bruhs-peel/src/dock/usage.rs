@@ -1,3 +1,4 @@
+mod history;
 mod limits;
 use super::*;
 use bruhs_models::{
@@ -30,6 +31,7 @@ impl Default for Period {
 #[derive(Clone)]
 pub(crate) enum Edit {
     Limits(limits::Change),
+    History(history::Change),
     Period(Period),
     Providers(bool),
     Provider(u64, Option<bool>),
@@ -48,6 +50,7 @@ pub(crate) struct Usage {
     refreshing: bool,
     error: Option<String>,
     limits: Box<limits::Limits>,
+    history: Box<history::History>,
     data: Option<Arc<UsageDashboardReport>>,
     rendered: Option<TextSnapshot>,
 }
@@ -73,6 +76,7 @@ impl Dock {
             && self.usage.load.is_some()
             && self.usage.filters.is_none()
             && !self.usage.limits.nested()
+            && !self.usage.history.nested()
     }
 
     pub(crate) fn usage_key(&self, command: &str) -> Option<Action> {
@@ -94,6 +98,9 @@ impl Dock {
 
 impl Usage {
     pub(super) fn dismiss(&self) -> Action {
+        if self.history.nested() {
+            return self.history.dismiss();
+        }
         if self.limits.active && self.limits.nested() {
             return self.limits.back();
         }
@@ -127,6 +134,7 @@ impl Usage {
     }
 
     fn reload(&mut self, cx: &mut Context<Action>) {
+        self.history.clear();
         self.data = None;
         self.rendered = None;
         self.read_history(cx);
@@ -147,19 +155,15 @@ impl Usage {
             provider: None,
             providers: self.providers,
         };
+        let request = self.history.request(period, cx);
         cx.latest(READ, move || {
-            edit(Edit::Loaded(
-                load(UsageDashboardRequest {
-                    period,
-                    environments: None,
-                })
-                .map(Arc::new),
-            ))
+            edit(Edit::Loaded(load(request).map(Arc::new)))
         });
     }
 
     pub fn update(&mut self, event: Edit, cx: &mut Context<Action>) {
         match event {
+            Edit::History(e) => return self.history_event(e, cx),
             Edit::Limits(change) => return self.limits.update(change, cx),
             Edit::Metric(metric) if self.limits.active => {
                 if self.limits.nested() {
@@ -213,58 +217,9 @@ impl Usage {
             }
             Edit::Refresh => return self.read_history(cx),
             Edit::Metric(metric) => self.cost = metric == Metric::Cost,
-            Edit::Loaded(data) => {
-                self.refreshing = false;
-                match data {
-                    Err(reason) => {
-                        cx.announce(&reason);
-                        self.error = Some(reason);
-                        return;
-                    }
-                    Ok(report) => self.data = Some(report),
-                }
-            }
+            Edit::Loaded(result) => return self.receive(false, result, cx),
         }
-        let Some(data) = &self.data else { return };
-        let mut text = TextBuffer::default();
-        let total = summary(&data.report);
-        let theme = appearance::theme();
-        text.push_styled("This computer\n", theme.heading);
-        if total.turns == 0 {
-            text.push("No usage recorded in this period.");
-        } else {
-            text.push(&format!(
-                "{} turns, {} tokens, {} estimated cost",
-                total.turns,
-                processed(&total),
-                row_cost(&total)
-            ));
-            let metric = if self.cost {
-                Metric::Cost
-            } else {
-                Metric::Tokens
-            };
-            for row in ranked_models(&data.report, metric) {
-                text.push_styled(
-                    &format!("\n\n{}: {}", row.provider.as_str(), row.model),
-                    theme.body,
-                );
-                let value = if self.cost {
-                    row_cost(row.total)
-                } else {
-                    format!("{} tokens", processed(row.total))
-                };
-                text.push(&format!("\n{} turns, {value}", row.total.turns));
-            }
-        }
-        for model in &data.local_unpriced_models {
-            text.push(&format!("\n\nNo pricing available for {model}."));
-        }
-        for notice in &data.notices {
-            text.push("\n\n");
-            text.push(notice);
-        }
-        self.rendered = Some(text.snapshot());
+        self.render_history();
     }
 
     pub fn view(&self, width: f64) -> View<Action> {
@@ -276,6 +231,9 @@ impl Usage {
                 "usage-offline",
                 "Local usage is available in live desktop sessions.",
             );
+        }
+        if let Some(page) = self.history.page() {
+            return page;
         }
         if let Some(rows) = &self.filters {
             return column([
@@ -319,10 +277,15 @@ impl Usage {
         let providers = button("usage-providers", name, edit(Edit::Providers(true)));
         let mut body = if self.limits.available() {
             let mut controls = vec![self.limits.tabs(Some(self.cost)), periods.height(34)];
+            let mut filters = vec![providers];
+            if self.history.load.is_some() {
+                filters.insert(0, self.history.button());
+            }
             if width < 530. {
-                controls.extend([providers.height(34), refresh.height(34)]);
+                controls.extend([row(filters).height(34), refresh.height(34)]);
             } else {
-                controls.push(row([providers, refresh]).height(34));
+                filters.push(refresh);
+                controls.push(row(filters).height(34));
             }
             controls
         } else {
@@ -337,9 +300,25 @@ impl Usage {
             } else {
                 vec![row([periods, metrics]).height(34)]
             };
-            controls.push(providers.height(34));
+            controls.push(if self.history.load.is_some() {
+                row([self.history.button(), providers]).height(34)
+            } else {
+                providers.height(34)
+            });
             controls
         };
+        if self.data.is_some() {
+            body.push(
+                self.history.controls(
+                    self.period == Period::Last24h,
+                    !self.refreshing
+                        && self
+                            .data
+                            .as_ref()
+                            .is_some_and(|data| !data.report.by_model.is_empty()),
+                ),
+            );
+        }
         if let Some(error) = &self.error {
             body.push(label("usage-error", error.clone()).height(40));
         }

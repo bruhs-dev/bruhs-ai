@@ -4,7 +4,9 @@ use super::{
 };
 use bruhs_models::{
     agent_extensions::{
-        QuotaWindow, UsageCreditChoice, UsageLimitAccount, UsageLimitSnapshot, UsageManagementPage,
+        QuotaWindow, UsageCreditChoice, UsageDashboardReport, UsageDashboardRequest,
+        UsageLimitAccount, UsageLimitSnapshot, UsageManagementPage, UsageModelHistory, UsageTotal,
+        THIS_COMPUTER,
     },
     EpochMs, Uuid,
 };
@@ -101,6 +103,50 @@ impl LimitHost for Fixture {
         true
     }
 }
+fn history(request: UsageDashboardRequest, local: bool) -> UsageDashboardReport {
+    let mut data = UsageDashboardReport::default();
+    let (host, provider, turns, input) = if local {
+        (THIS_COMPUTER, "codex", 12, 1500)
+    } else {
+        data.environments.push("Lab".into());
+        ("Lab", "claude", 4, 600)
+    };
+    if request
+        .environments
+        .is_some_and(|names| !names.iter().any(|n| n == host))
+    {
+        return data;
+    }
+    let total = UsageTotal {
+        turns,
+        input,
+        output: 80,
+        cache_read: input * 2,
+        cache_write: 12,
+        estimated_usd: local.then_some(0.35),
+        unpriced_turns: if local { 0 } else { turns },
+        ..Default::default()
+    };
+    if !local {
+        data.notices.push("Lab has no price for Orchard.".into());
+    }
+    let mut detail = UsageModelHistory {
+        total: total.clone(),
+        ..Default::default()
+    };
+    detail.by_day.insert("2026-12-20".into(), total.clone());
+    detail.by_hour.insert(1_797_764_400, total.clone());
+    data.report.by_day.clone_from(&detail.by_day);
+    data.report.by_hour.clone_from(&detail.by_hour);
+    data.report.by_model.insert("Orchard".into(), total);
+    data.report
+        .breakdown
+        .model_details
+        .entry(provider.into())
+        .or_default()
+        .insert("Orchard".into(), detail);
+    data
+}
 struct Scene {
     _root: bruhs_os::temp::TempDir,
     calls: Arc<Mutex<Vec<String>>>,
@@ -123,6 +169,15 @@ impl Scene {
             "usage-limit-accounts",
             "usage-limit-filter",
             "usage-limit-accounts",
+            "usage-body",
+            "usage-model-list",
+            "usage-model-report",
+            "usage-model-list",
+            "usage-by-time",
+            "usage-body",
+            "usage-body",
+            "usage-environment-list",
+            "usage-environments-done",
             "usage-body",
             "usage-limit-accounts",
         ][step];
@@ -207,8 +262,88 @@ impl Scene {
                 capture(w, &self.dir, "filtered");
                 send_key(w, "t", 17, Mod::empty());
             }
-            11 => send_key(w, "l", 37, Mod::empty()),
-            12 => return None,
+            11 => {
+                let body = control(w, key)
+                    .downcast::<NSTextView>()
+                    .expect("native usage control")
+                    .string()
+                    .to_string();
+                if !body.contains("16 turns") {
+                    return Some(step);
+                }
+                assert!(
+                    body.contains("codex: Orchard") && body.contains("claude: Orchard"),
+                    "{body}"
+                );
+                capture(w, &self.dir, "tokens");
+                press(w, "usage-inspect");
+            }
+            12 => select(key),
+            13 => {
+                let detail = control(w, key)
+                    .downcast::<NSTextView>()
+                    .expect("native usage control")
+                    .string()
+                    .to_string();
+                assert!(
+                    detail.contains("Cache read") && detail.contains("2026-12-20"),
+                    "{detail}"
+                );
+                capture(w, &self.dir, "model");
+                send_key(w, "\u{1b}", 53, Mod::empty());
+            }
+            14 => send_key(w, "\u{1b}", 53, Mod::empty()),
+            15 => press(w, key),
+            16 => {
+                capture(w, &self.dir, "days");
+                press(w, "usage-day");
+            }
+            17 => {
+                let report = control(w, key)
+                    .downcast::<NSTextView>()
+                    .expect("native usage control")
+                    .string()
+                    .to_string();
+                if !report.contains("16 turns") {
+                    return Some(step);
+                }
+                assert!(report.contains("UTC"));
+                capture(w, &self.dir, "hours");
+                press(w, "usage-environments");
+            }
+            18 => {
+                capture(w, &self.dir, "environments");
+                let table = control(w, key)
+                    .downcast::<NSTableView>()
+                    .expect("native usage control");
+                assert!(w.makeFirstResponder(Some(&table)));
+                for _ in 0..2 {
+                    if table.selectedRow() == 1 {
+                        break;
+                    }
+                    send_key(w, "\u{f701}", 125, Mod::empty());
+                }
+                assert_eq!(table.selectedRow(), 1);
+                enter(w);
+            }
+            19 => press(w, key),
+            20 => {
+                let report = control(w, key)
+                    .downcast::<NSTextView>()
+                    .expect("native usage control")
+                    .string()
+                    .to_string();
+                if !report.contains("4 turns") {
+                    return Some(step);
+                }
+                assert!(
+                    report.starts_with("Lab\n") && !report.contains("16 turns"),
+                    "{report}"
+                );
+                capture(w, &self.dir, "linked");
+                send_key(w, "l", 37, Mod::empty());
+            }
+            21 => return None,
             _ => unreachable!(),
         }
         Some(step + 1)
@@ -242,7 +377,8 @@ pub(super) fn run(dir: PathBuf) -> io::Result<()> {
     fs::create_dir_all(&dir)?;
     let calls = Arc::new(Mutex::new(Vec::new()));
     let services = DesktopServices::from(FileStore::new(|_, _| unreachable!(), |_| false))
-        .with_usage_history(|_| Ok(Default::default()))
+        .with_usage_history(|q| Ok(history(q, true)))
+        .with_linked_usage(|q| history(q, false))
         .with_usage_limits(Fixture {
             id: Uuid::new_v4(),
             calls: calls.clone(),

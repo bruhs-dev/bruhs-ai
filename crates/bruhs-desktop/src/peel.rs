@@ -475,9 +475,22 @@ fn desktop_with_preferences(
             .with_live_store(path);
     }
     #[cfg(target_os = "macos")]
+    let linked_usage = runtime.clone();
+    #[cfg(target_os = "macos")]
     let services = services
         .with_receivers(receivers::Host(runtime.clone()))
-        .with_usage_limits(limits::Host(runtime.clone()));
+        .with_usage_limits(limits::Host(runtime.clone()))
+        .with_linked_usage(move |request| {
+            linked_usage.block_on(bruhs_core::agent_extensions::dashboard::linked(
+                &request,
+                async {
+                    server_client::ServerClient::workbench_client()
+                        .remote_hosts(None)
+                        .await
+                        .ok()
+                },
+            ))
+        });
     chat::desktop_with_files(
         Some(&data_dir),
         root,

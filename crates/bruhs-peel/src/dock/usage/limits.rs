@@ -111,6 +111,7 @@ impl Usage {
         !self.limits.pending
     }
     pub(in crate::dock) fn close(&mut self, cx: &mut Context<Action>) {
+        self.history.close(cx);
         cx.cancel(READ);
         self.refreshing = false;
         cx.cancel(LOAD);
