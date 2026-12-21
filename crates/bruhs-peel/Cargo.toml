@@ -16,7 +16,8 @@ doctest = false
 workspace = true
 
 [features]
-test-support = []
+live-components = []
+test-support = ["live-components"]
 
 [dependencies]
 bruhs-models.workspace = true

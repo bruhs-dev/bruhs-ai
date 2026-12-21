@@ -11,6 +11,13 @@ import tempfile
 
 
 ROOT = Path(__file__).resolve().parents[1]
+SCENES = {
+    "queue": "AppKit queue, Return, edit, row remove and draft recovery passed",
+    "composer": "AppKit composer focus and drops passed",
+    "reader": "AppKit live Markdown, selection, position, focus, tool and completion passed",
+    "fields": "AppKit field colors, selection and undo passed",
+    "dock": "AppKit dock passed",
+}
 
 
 def compare_controls(directory, candidate):
@@ -40,6 +47,7 @@ def compare_controls(directory, candidate):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--scene", choices=SCENES, help="Replay one native scene for Peel development")
     mode.add_argument("--media", action="store_true", help="Check inline images, audio, video, PDF, widget isolation, Find and sent and question file previews")
     mode.add_argument("--credentials", action="store_true", help="Check secure entry, keyboard navigation and long credential reviews")
     mode.add_argument("--branch", action="store_true", help="Check branch menu accessibility, paste routing and pull requests")
@@ -67,7 +75,7 @@ def main():
         ("--licenses", "AppKit license browser passed"),
     ] if library else [("--boards", "AppKit whiteboards passed")] if options.boards else [("--preview", "AppKit preview passed")] if options.preview else [("--sharing-frontmost", "AppKit phone access passed")]
     if options.reader:
-        probes = [(f"--{mode}{scene}", "AppKit live Markdown, selection, position, focus, tool and completion passed")
+        probes = [(f"--{mode}{scene}", SCENES["reader"])
                   for scene in ("", "-edit", "-inline") for mode in ("reader", "follow")]
     if options.media:
         probes = [("--media", "audio resized, video decoded and closed, PDF rendered"),
@@ -81,10 +89,15 @@ def main():
         probes = [("--branch", "AppKit branch chip, switcher, Edit paste routing and # pull requests passed")]
     features = []
     if options.fields:
-        probes = [(name, "AppKit field colors, selection and undo passed")
+        probes = [(name, SCENES["fields"])
                   for name in ("--fields", "--drawn-fields")]
     if options.dock:
-        probes = [("--dock", "AppKit dock passed"), ("--drawn-dock", "AppKit dock passed")]
+        probes = [("--dock", SCENES["dock"]), ("--drawn-dock", SCENES["dock"])]
+    if options.scene:
+        probes = [("--" + options.scene, SCENES[options.scene])]
+        folder = ROOT / "target/peel-dev" / options.scene
+        folder.mkdir(parents=True, exist_ok=True)
+        print(f"Captures in {folder}", flush=True)
     if options.reference:
         features = ["--features", "test-support"]
         probes = [(f"--{host}-{mode}", "AppKit reference controls passed")
@@ -126,8 +139,14 @@ def main():
             if isinstance(captures, Path):
                 args = [str(captures.resolve() / backend)]
             action = option.replace("--drawn-", "--") if captures else option
+            if options.scene:
+                renderer = ["--env", "PEEL_RENDERER=native"]
+                if options.scene == "reader":
+                    renderer.extend(["--env", "BRUHS_REPLY_SAMPLES=0", "--env", f"PEEL_REPLY_CAPTURE={folder}"])
+                else:
+                    args = [str(folder)]
             subprocess.run(["open", "-nW", *renderer, "--stdout", stdout, "--stderr", stderr,
-                            app, "--args", action, *args], check=True, timeout=60 if options.dock else 30)
+                            app, "--args", action, *args], check=True, timeout=60 if options.dock or options.scene == "dock" else 30)
             if marker not in stdout.read_text():
                 raise RuntimeError(f"{option} or key window check failed. {stderr.read_text()}")
             if options.hybrid and "Metal board attached" not in stdout.read_text():

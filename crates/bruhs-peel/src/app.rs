@@ -24,6 +24,8 @@ impl App for Sidebar {
     }
     fn start(&mut self, cx: &mut Context<Action>) {
         let _appearance = self.appearance.enter();
+        #[cfg(all(feature = "live-components", debug_assertions))]
+        self.start_component_updates(cx);
         self.arm_snooze(cx);
         self.panel_project_changed(cx);
         self.check_account(cx);
@@ -401,7 +403,8 @@ impl App for Sidebar {
         let ring = composer.border;
         let radius = tokens::CHAT_COMPOSER_RADIUS;
         let inset = tokens::CHAT_COMPOSER_INPUT_INSET - 1;
-        let bottom_padding = 1;
+        let chat = &self.components(compact, !current.draft.is_empty()).chat;
+        let bottom_padding = chat.bottom_padding;
         let prompt_style = TextStyle {
             foreground: Some(composer.value),
             font: appearance::prose().code,
@@ -461,7 +464,7 @@ impl App for Sidebar {
             480.
         };
         let gutter = if !compact && pane_width >= desktop_min {
-            8
+            chat.gutter
         } else {
             0
         };
@@ -891,6 +894,13 @@ impl App for Sidebar {
     }
 
     fn update(&mut self, action: Action, cx: &mut Context<Action>) {
+        #[cfg(all(feature = "live-components", debug_assertions))]
+        if let Action::ComponentUpdate(line) = action {
+            if let Some(line) = line {
+                self.component_update(&line, cx);
+            }
+            return;
+        }
         let _appearance = self.appearance.enter();
         let notify = self.dock.phone.running
             && matches!(

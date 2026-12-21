@@ -508,6 +508,7 @@ pub struct Context<A> {
     work: Vec<Request<A>>,
     local: HashMap<(Key, Option<u64>), local::Local<A>>,
     ready: Option<Arc<std::sync::Mutex<local::Ready>>>,
+    focused: Option<Key>,
     focus: Option<Key>,
     placement: Option<Placement>,
     selections: HashMap<Key, (u64, bool)>,
@@ -597,7 +598,6 @@ pub struct Session<M: App> {
     system_dark: Option<bool>,
     dialog: Option<(Rect, M::Action)>,
     covered_selections: HashMap<Key, u64>,
-    focused: Option<Key>,
     dropping: Option<u32>,
 }
 
@@ -765,7 +765,6 @@ impl<M: App> Session<M> {
             system_dark: None,
             dialog: None,
             covered_selections: HashMap::new(),
-            focused: None,
             dropping: None,
             bounds: Rect {
                 width: width.max(0.),
@@ -785,6 +784,7 @@ impl<M: App> Session<M> {
                 work: Vec::new(),
                 local: HashMap::new(),
                 ready: None,
+                focused: None,
                 focus: None,
                 placement: None,
                 selections: HashMap::new(),

@@ -1,6 +1,8 @@
 fn main() -> std::io::Result<()> {
     let mut args = std::env::args_os().skip(1);
     match (args.next(), args.next(), args.next()) {
+        #[cfg(feature = "test-support")]
+        (Some(flag), None, None) if flag == "--live" => bruhs_peel::preview::run(),
         (None, None, None) => peel::run(
             "Bruhs (Peel sidebar trial)",
             1280,

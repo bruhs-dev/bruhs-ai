@@ -2,10 +2,15 @@
 pub mod chat;
 pub mod panel;
 pub mod phone;
+#[cfg(feature = "test-support")]
+pub mod preview;
 mod prompts;
 mod snapshot;
 pub mod terminal;
+mod workspace_components;
 mod workspace_copy;
+mod workspace_parts;
+mod workspace_views;
 pub use dock::library::KnowledgeStorage;
 #[cfg(feature = "test-support")]
 pub use snapshot::open_snapshot_with_runtimes;
@@ -79,6 +84,8 @@ struct Thread {
 }
 
 struct Sidebar {
+    #[cfg(feature = "live-components")]
+    preview_components: Option<Box<[workspace_parts::Components; 4]>>,
     title_inset: u16,
     alerts: alerts::State,
     appearance: appearance::Desktop,
@@ -129,6 +136,10 @@ struct Sidebar {
 
 #[derive(Clone)]
 enum Action {
+    #[cfg(feature = "test-support")]
+    Preview(preview::Event),
+    #[cfg(all(feature = "live-components", debug_assertions))]
+    ComponentUpdate(Option<String>),
     Phone(phone::Command),
     Alert(alerts::Event),
     Dock(dock::Event),
@@ -380,6 +391,10 @@ impl Sidebar {
         }
         self.record_change(&action, cx);
         match action {
+            #[cfg(feature = "test-support")]
+            Action::Preview(_) => unreachable!("handled by preview"),
+            #[cfg(all(feature = "live-components", debug_assertions))]
+            Action::ComponentUpdate(_) => unreachable!("handled before workspace actions"),
             Action::Phone(command) => return self.control_phone(command, cx),
             Action::Alert(event) => return self.alert_event(event, cx),
             Action::Dock(event) => return self.workspace_action(event, cx),

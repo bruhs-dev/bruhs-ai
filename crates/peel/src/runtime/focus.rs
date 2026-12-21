@@ -6,20 +6,20 @@ impl<M: App> Session<M> {
     /// changes. Returns true when a [`crate::View::focus_background`] fill
     /// changed color, so the host repaints its backgrounds.
     pub fn set_focus(&mut self, focus: Option<Key>) -> bool {
-        self.focused = focus;
+        self.context.focused = focus;
         self.paint_fills()
     }
 
     /// The control the host last reported as focused.
     pub fn focused(&self) -> Option<Key> {
-        self.focused
+        self.context.focused()
     }
 
     /// Whether the focused control lies inside the fill at this index of
     /// [`Session::backgrounds`].
     pub fn holds_focus(&self, fill: usize) -> bool {
         let mut group = self
-            .focused
+            .focused()
             .and_then(|key| self.node(key))
             .and_then(|node| node.focus_group);
         while let Some(index) = group {
@@ -52,7 +52,7 @@ impl<M: App> Session<M> {
                         self.holds_focus(index)
                             && state
                                 .focus_control
-                                .is_none_or(|control| self.focused == Some(control))
+                                .is_none_or(|control| self.focused() == Some(control))
                     })
                     .or_else(|| state.hovered.filter(|_| self.hover_fill == Some(index)))
                     .unwrap_or(state.rest),

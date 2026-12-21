@@ -130,3 +130,27 @@ fn button_hover_tracks_layout_and_yields_to_focus_and_disable() {
     assert_eq!(ui.backgrounds()[0].color, REST);
     assert!(!ui.hover_at(None));
 }
+
+#[test]
+fn snapshot_focus_uses_the_host_even_with_a_pending_request() {
+    struct Preview(Option<crate::Key>);
+    impl App for Preview {
+        type Action = ();
+        fn view(&self) -> View<()> {
+            row([button("one", "One", ()), button("two", "Two", ())])
+        }
+        fn update(&mut self, (): (), cx: &mut Context<()>) {
+            cx.focus("two");
+            self.0 = cx.focused();
+        }
+    }
+
+    let mut ui = Session::new(Preview(None), 240., 80.);
+    ui.set_focus(Some("one"));
+    ui.dispatch(());
+    assert_eq!(ui.model().0, Some("one"));
+    assert_eq!(ui.take_focus(), Some("two"));
+    ui.set_focus(None);
+    ui.dispatch(());
+    assert_eq!(ui.model().0, None);
+}

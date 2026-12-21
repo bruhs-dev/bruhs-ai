@@ -171,7 +171,8 @@ impl Sidebar {
             Page::Chat => ("Chat", icons::MESSAGE_SQUARE),
             _ => ("Agenda", icons::CALENDAR),
         };
-        let size = if compact { 44 } else { 32 };
+        let dock = &self.components(compact, false).dock;
+        let size = dock.height;
         let theme = appearance::theme();
         let apps = button("apps", caption, action(Event::Apps))
             .control_style(ControlStyle {
@@ -204,18 +205,31 @@ impl Sidebar {
                     label_width
                 })
         };
+        let usage = utility(
+            "usage",
+            &dock.usage,
+            icons::GAUGE,
+            Event::Usage("usage"),
+            68,
+        );
+        let settings = utility(
+            "settings",
+            &dock.settings,
+            icons::SETTINGS,
+            Event::Settings("settings"),
+            84,
+        );
+        let (first, second) = if dock.settings_first {
+            (settings, usage)
+        } else {
+            (usage, settings)
+        };
         row([
             apps,
-            spacer().width(6),
-            utility("usage", "Usage", icons::GAUGE, Event::Usage("usage"), 68),
+            spacer().width(dock.gap),
+            first,
             spacer().width(2),
-            utility(
-                "settings",
-                "Settings",
-                icons::SETTINGS,
-                Event::Settings("settings"),
-                84,
-            ),
+            second,
             spacer().width(u16::from(compact)),
         ])
         .gap(0)

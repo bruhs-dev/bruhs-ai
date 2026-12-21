@@ -89,6 +89,252 @@ cargo test --locked -p bruhs-peel --lib --target-dir target/profile-baseline \
 Use Cargo's `--timings` to see which crates rebuild. Release settings and
 platform linkers are unchanged.
 
+### Working on Peel
+
+Run `./peel` from the repository root with Python 3.11+ and cached Cargo
+dependencies. Live modes use `watchfiles`. If it is missing, the launcher
+can use `uv` to install it in an isolated environment. On Windows use
+`python peel` with the same arguments.
+
+```sh
+./peel gallery                               # shared controls and composer
+./peel gallery --screen chat --inspect       # offline app with layout inspector
+./peel app                                   # live components in your real desktop workspace
+./peel test --affected --plan                # see the suites selected by local changes
+./peel test --affected --watch               # select tests again on each save
+./peel dev --watch                           # check Bruhs views without linking
+./peel test --watch --test composer_auto_grow
+./peel test --watch --runtime viewport_scrollbar_reaches
+./peel dev --appkit queue                    # one signed Mac workflow
+./peel check                                 # headless gallery tests and repeat captures
+./peel check --native                        # also open and replace two native previews
+./peel latency --kind view --samples 10      # measure saved layouts in a test window
+./peel latency --kind logic --samples 40 --enforce
+./peel latency --kind component --samples 40 --enforce
+./peel latency --screen tasks --samples 12 --enforce
+./peel latency --kind restart --samples 5    # time the full Cargo handoff separately
+```
+
+#### Live gallery
+
+The [gallery](crates/bruhs-ui/examples/gallery/main.rs) runs the shared
+Bruhs buttons, choices, keycaps and a synthetic composer independently of
+the desktop application. Try typing an unsent draft and scrolling the
+history. Use synthetic input. There is no provider or account connection.
+Use `./peel gallery --once` to run without file watching.
+
+Edit [layout.rs](crates/bruhs-ui/examples/gallery/layout.rs) for live changes
+to the controls gallery. The two captions accept plain Rust string literals
+of 1–48 characters. Set `PADDING` (0–60), `GAP` (0–48), `CHOICES_FIRST` or
+`SHOW_KEYS` to test layout and section changes. The watcher handles simple
+literal saves in place. On macOS,
+direct file notifications supplement the recursive watcher so in-place
+updates do not have to wait for filesystem event batching.
+
+Edit [tokens.rs](crates/bruhs-ui/src/tokens.rs) and save to update the
+open gallery. The fast path accepts literal changes to the three
+`BRUHS_LIGHT` color ramps and these point values:
+
+| Token | Gallery use | Live range |
+|---|---|---|
+| `CONTROL_HEIGHT` | Button height | 24–54 |
+| `APP_INPUT_TEXT_SIZE` | Body and input text | 10–20 |
+| `CHAT_HERO_SIZE` | Headings | 12–28 |
+| `EMPTY_STATE_GAP` | Space between controls | 0–24 |
+| `CHAT_COMPOSER_INPUT_INSET` | Padding | 0–28 |
+| `CHAT_COMPOSER_RADIUS` | Corner radius | 0–32 |
+
+These values come from the application source. The preview does not write
+a second theme. An out-of-range live update leaves the last style in place.
+The reported time ends at the model's acknowledgement. Measuring the
+framework's edit-to-presentation targets also requires a display timestamp.
+
+Edit [logic.rs](crates/bruhs-ui/examples/gallery/logic.rs) to change the
+counter behavior without replacing the window. For example, rename
+`_stage` to `stage` and set `step: if stage == 1 { 5 } else { 1 }`.
+Select Review to see the new button label and increment. The three
+stages are Draft, Review and Published. Each rule needs a positive step
+and a reset value at or below its limit.
+
+Saving just this module runs `rustc` on the same function Cargo builds.
+Keep it pure and independent of host APIs and pointer width. With Node
+and the repository’s Wasm target installed, a short-lived Node process
+evaluates the compiled module without host imports. Otherwise the watcher
+builds and runs a small native executable. The window validates the three
+rules together. A failed compilation or rejected update leaves the last
+working behavior in place. No guest code loads into the UI process.
+
+Edit [component.rs](crates/bruhs-ui/examples/gallery/component.rs) to change
+how the gallery builds its controls and composer. For example, set
+`status_first: stage == 1` and select Review. The status moves above the
+buttons while Review is selected. The same function runs in ordinary Cargo
+builds. The native host owns the window, renderer, fonts, draft, focus,
+scroll position and selection throughout a compatible edit.
+
+The watcher compiles this module into a separate worker using the same
+Wasm or native compiler path as the rules. The worker receives the stage,
+count and active rule on each change. It returns a description of the
+buttons, their actions and labels, the status and the composer controls.
+Use one to four unique button faces, labels of 1–96 characters without
+control characters and a clear button width of 48–240 points.
+
+The host validates a replacement before retiring the previous worker and
+ignores replies for older input. A failed replacement leaves the last
+working view in place. If an installed worker fails on later input, the
+host falls back to the component from the last successful Cargo build.
+Use trusted local source. The native worker runs with your permissions.
+
+Edits to the host, shared types, dependencies or multiple files rebuild
+the example. A component that fails to compile in isolation also tries
+Cargo, so it can import a workspace dependency. The live build
+omits the headless capture code and debug information for the example.
+Use `./peel check` for captures, which enables `gallery-capture` and the
+reference renderer. These options leave normal workspace profiles alone.
+
+The running window stays open through compilation. A replacement receives
+the current page, draft, choice, count, scroll offset and last reported
+focus key over a private pipe. The old
+window closes after the replacement responds. Focus depends on the host
+reporting the control. Window geometry, caret, undo history and uncommitted
+IME input are outside the snapshot. Closing the gallery discards its state.
+Restart the watcher after adding dependencies or new source roots.
+
+`Context::focused()` exposes the same host state as `Session::focused()`
+during an update. Pending focus requests remain distinct. Keep this workflow scoped to development until
+matched native trials show a repeatable save-to-presentation improvement
+and draft, focus and scroll replays pass on the intended host.
+
+#### Preview the application
+
+Use `--screen chat`, `--screen tasks` or `--screen agenda` for the real
+Bruhs desktop views. These run in a test-support build with a temporary
+synthetic workspace. The chat contains a Markdown reply with a Rust block.
+No provider client is attached. Use synthetic data and avoid linking personal
+files. The watcher deletes the temporary workspace copies on exit.
+
+Save [workspace_components.rs](crates/bruhs-peel/src/workspace_components.rs)
+to update the shared dock, Chat search, new thread button and composer
+spacing, Tasks toolbar or Agenda actions in place. For example, change
+`settings_first: false` to `settings_first: !compact` to swap Settings and
+Usage on wide screens. The same Rust functions supply normal builds.
+The worker computes all four combinations of width and screen state on
+each save. Rust in the app selects a variant as the window resizes, a
+draft changes, the task filter toggles or the agenda switches to meetings.
+The worker receives no workspace contents. The host validates the entire
+update before applying it and keeps the current controls on invalid input.
+Existing actions, focus keys and open forms stay in the app.
+
+Use `./peel app` for the same edits in the **real desktop client**.
+It builds the debug client with `bruhs-peel/live-components` and opens
+your normal workspace with its configured services. The watcher sends
+component data over the child's stdin. It cannot request a workspace
+snapshot. Ctrl-C detaches the watcher and leaves the app open. Close
+the app and rerun the command for changes outside the component module
+or edits that need new dependencies. Ordinary launches and release builds
+do not listen for updates. Use the offline screens for isolated experiments.
+
+Other Rust saves in the offline previews trigger a rebuild. The launcher transfers the
+offline workspace, including new threads and saved tasks, along with the
+active thread, in-memory drafts, filter, sidebar visibility, screen and
+supported focus keys. Close any open dialog or rename field and save again
+if a swap is blocked. The launcher keeps the old window if the restored
+snapshot differs or a draft changes during startup. Transient UI state
+such as native scroll positions, caret, undo and IME state is outside this
+workspace snapshot. The controls gallery has its own live token, layout,
+logic and component modules.
+
+Add `--inspect` to either preview. The footer arrows cycle through control
+keys, roles and bounds. The footer counts new or moved controls since the
+last layout and measures a separate view construction and layout pass.
+It reserves 44 points and adds work. Turn it off for size and speed checks.
+
+#### Checking a change
+
+`./peel test --affected` selects development suites from tracked changes
+since HEAD and new files. Pass paths to focus on particular components,
+for example `./peel test --affected crates/bruhs-peel/src/chat/composer.rs`.
+Chat and dock edits run the corresponding library tests and the workspace
+preview tests. Shared controls and runtime changes select wider coverage.
+Use the repository checks for complete dependency and platform coverage.
+
+`./peel capture` writes CPU reference PNGs and control trees for two states
+to `target/peel-dev/gallery/`. Copy that directory elsewhere to keep a
+reviewed baseline. `./peel check --baseline PATH` runs the gallery tests,
+checks the scripted composer restoration, compares three renders and checks
+the saved files byte for byte. Without a baseline it checks repeatability.
+The CPU reference covers styled controls. Use a native fixture for editors,
+text input and OS accessibility. `./peel bench` reports the median time for
+200 headless page switches over three runs. Pass `--budget-ms N` to check
+or bench to enforce a local limit.
+
+`dev` defaults to `bruhs-peel`. Use `-p peel-ui` for the framework or
+`-p bruhs-ui` for shared controls. `--test` filters library tests and
+`--runtime` selects the portable Peel runtime tests. Both fail on zero
+matches. On macOS, `--appkit` takes keyboard focus and saves PNGs in
+`target/peel-dev/<scene>/` for `queue`, `composer`, `fields`, `reader` or
+`dock`. Check the terminal result before using those files.
+
+The manual [preview parity workflow](.github/workflows/peel-preview.yml)
+checks native handoff and workspace replay on macOS, Linux under Xvfb and
+Windows. It compares both reference PNGs and both control dumps against
+the Mac job. Exact reference checks cover portable rendering. Review native
+controls, text input and accessibility on each intended host separately.
+
+#### Timing a save
+
+`./peel latency` edits a disposable gallery copy and watches for the color
+of a marker tied to the updated style, padding or compiled logic. Results
+include watcher delay. The logic sample changes the increment for Draft,
+compiles the Rust module and updates the running gallery. The marker
+reflects the resulting count transition. The report includes watcher,
+preparation and acknowledgement times alongside the observed frame time.
+The component sample changes a Rust branch that reorders the status and
+button row based on the current stage, count and limit. Each sample records
+the native host PID so a run can be checked for unexpected replacements.
+
+Use `--screen chat`, `--screen tasks` or `--screen agenda` to measure a
+component edit in the offline desktop. Each save alternates the dock
+order in a private copy of the module. The timing marker changes when
+the screen renders the new variant. These runs measure only component
+edits and use the same 500 ms p95 budget.
+
+Use `--kind restart` to time the logic edit through Cargo, snapshot transfer,
+window replacement and observer startup. This separate upper bound is
+excluded from the four default live categories. The report records the
+time to acquire the build lock and compile in `build_ms`. The subsequent
+copy, cache maintenance and snapshot exchange are in `handoff_ms`. The
+total includes waiting for the replacement window’s changed frame. A
+passing live logic run makes no guarantee about a native relink.
+
+The command records two warmups per category, five measured samples by
+default, and nearest-rank p50, p95 and p99 in `target/peel-dev/latency.json`.
+Use `--kind style|view|logic|component` for one category and `--samples N` for more
+observations. `--enforce` fails at or above the provisional p95 limits of
+16 ms for styles, 100 ms for literal layouts and 500 ms for compiled
+rules and components. Run on an idle desktop with the window
+visible and unobscured. This development probe measures one host and
+cannot establish a performance comparison with other frameworks.
+
+On macOS 14+ the Swift probe needs Screen Recording access. It reads the
+synthetic process’s window with ScreenCaptureKit and saves no frames.
+The disposable window joins desktop spaces at launch. Use a visible
+desktop with the window unobscured for the duration of the run.
+It uses the compositor display timestamp and records the display's maximum
+refresh rate. An offscreen sample prevents a passing visible result.
+Windows uses a Win32 client pixel. Linux needs X11 or XWayland with
+`xwininfo` and `xprop` and a standard true-color visual. Both report
+when the changed pixel was observed. These timings do not measure physical
+scanout and the different host boundaries should be reported separately.
+
+The first build warms an offline Cargo cache in `target/peel-dev/build`.
+Peel development runs share that cache. The launcher scans it at most once
+per minute under the build lock. Above 8 GiB it removes
+older incremental build directories first, clearing the whole cache only
+if the other artifacts still exceed the limit. Regular
+checks and snapshots can use separate directories. The development commands
+skip workspace verification and engineering history. Run the regular focused
+or affected checks before handing off a change.
+
 ## Focused Rust checks
 
 With Python 3.11+ and cached Cargo dependencies, run these from the project root.

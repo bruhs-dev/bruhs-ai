@@ -33,6 +33,7 @@ impl Sidebar {
         let board = &self.dock.board;
         let width = self.task_pane_width(bounds);
         let narrow = width < 820.;
+        let tasks = &self.components(narrow, board.hide_done).tasks;
         let modes = if width < 435. {
             let (key, mode) = if board.columns.is_some() {
                 ("task-mode-list", TaskViewMode::List)
@@ -73,7 +74,7 @@ impl Sidebar {
                 ..Default::default()
             })
         };
-        let hide = button("task-hide", "Open only", edit(Edit::HideDone))
+        let hide = button("task-hide", &tasks.filter, edit(Edit::HideDone))
             .width(if width < 350. { 84 } else { 92 })
             .control_style(ControlStyle {
                 text: peel::TextStyle {
@@ -81,7 +82,8 @@ impl Sidebar {
                     ..appearance::small_action()
                 },
                 accessibility_label: Some(format!(
-                    "Open only, {}",
+                    "{}, {}",
+                    tasks.filter,
                     if board.hide_done { "on" } else { "off" }
                 )),
                 ..Default::default()
@@ -135,7 +137,7 @@ impl Sidebar {
         }
         let mut body = Vec::new();
         let search = || {
-            input("task-search", "Search tasks", &board.filter, |s| {
+            input("task-search", &tasks.search, &board.filter, |s| {
                 edit(Edit::Filter(s))
             })
             .navigates(board.target())
@@ -156,7 +158,7 @@ impl Sidebar {
         bar.push(
             button(
                 "task-new",
-                "+ New task",
+                &tasks.new_task,
                 edit(Edit::New(Status::Backlog, "task-new")),
             )
             .background(tint)
@@ -174,10 +176,10 @@ impl Sidebar {
                 radius: 8,
                 ..Default::default()
             })
-            .width(98)
+            .width(tasks.new_width)
             .height(28),
         );
-        body.push(row(bar).gap(4).height(32).center_items());
+        body.push(row(bar).gap(tasks.gap).height(32).center_items());
         if !controls.is_empty() {
             body.push(row(controls).gap(2).height(32).center_items());
         }

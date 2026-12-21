@@ -423,6 +423,7 @@ impl Agenda {
         docked: bool,
         can_plan: bool,
         width: f64,
+        actions: &crate::workspace_parts::Agenda,
     ) -> View<Action> {
         let palette = appearance::prose().palette;
         let theme = appearance::theme();
@@ -532,7 +533,7 @@ impl Agenda {
             ..Default::default()
         };
         let sun = appearance::icon(icons::SUN, "").bytes;
-        let plan = button("calendar-plan", "Plan my day", action(Event::PlanDay))
+        let plan = button("calendar-plan", &actions.plan, action(Event::PlanDay))
             .control_style(action_style(palette.text[0], sun))
             .enabled(can_plan);
         bar.push(spacer().width(8));
@@ -551,19 +552,19 @@ impl Agenda {
             if theme.dark { 16 } else { 14 },
         );
         bar.push(
-            button("agenda-new", "New event", edit(Edit::New))
+            button("agenda-new", &actions.create, edit(Edit::New))
                 .control_style(ControlStyle {
                     border: Some(appearance::overlay(
                         tint,
                         peel::Rgb::from_hex(palette.accent[3]),
                         20,
                     )),
-                    accessibility_label: Some("New event".into()),
+                    accessibility_label: Some(actions.create.clone()),
                     ..action_style(palette.accent[1], appearance::icon(icons::PLUS, "").bytes)
                 })
                 .background(tint)
                 .corner_radius(8)
-                .width(121)
+                .width(actions.create_width)
                 .height(32),
         );
         row(bar).gap(0).center_items()
@@ -914,8 +915,9 @@ impl Sidebar {
         }
         let width = self.calendar_width(bounds);
         let wide = width >= 820.;
+        let actions = &self.components(!wide, meetings).agenda;
         let plan = || {
-            button("calendar-plan", "Plan my day", action(Event::PlanDay))
+            button("calendar-plan", &actions.plan, action(Event::PlanDay))
                 .control_style(ControlStyle {
                     text: appearance::small_action(),
                     svg: Some(appearance::icon(icons::SUN, "").bytes),
@@ -946,7 +948,7 @@ impl Sidebar {
                     spacer().height(2),
                     style::small_button(
                         "agenda-new",
-                        "New note",
+                        &actions.create,
                         edit(Edit::New),
                         style::Kind::Soft,
                         true,
@@ -955,7 +957,7 @@ impl Sidebar {
                     spacer().height(2),
                 ])
                 .gap(0)
-                .width(style::small_width("New note")),
+                .width(style::small_width(&actions.create)),
             ])
             .gap(0)
         } else if wide {
@@ -964,6 +966,7 @@ impl Sidebar {
                 docked,
                 self.can_plan_today(),
                 width,
+                actions,
             )
         } else {
             let mut header = vec![
@@ -973,34 +976,26 @@ impl Sidebar {
                         text: appearance::theme().body,
                         ..Default::default()
                     })
-                    .width(if wide { 144 } else { 142 }),
+                    .width(142),
             ];
             header.push(spacer());
             if !meetings {
                 header.push(
-                    button(
-                        "calendar-rail",
-                        "Panel",
-                        edit(if docked {
-                            Edit::Rail
-                        } else {
-                            Edit::Drawer(true)
-                        }),
-                    )
-                    .icon(appearance::icon(icons::PANEL_RIGHT, "").bytes)
-                    .width(if cfg!(target_os = "macos") { 34 } else { 64 }),
+                    button("calendar-rail", "Panel", edit(Edit::Drawer(true)))
+                        .icon(appearance::icon(icons::PANEL_RIGHT, "").bytes)
+                        .width(if cfg!(target_os = "macos") { 34 } else { 64 }),
                 );
             }
             header.push(
                 appearance::controls()
                     .button(
                         "agenda-new",
-                        if meetings { "New note" } else { "+ New event" },
+                        &actions.create,
                         edit(Edit::New),
                         bruhs_ui::controls::ButtonStyle::Soft,
                         appearance::theme().window,
                     )
-                    .width(119)
+                    .width(actions.create_width)
                     .height(28),
             );
             row(header).gap(6).center_items()

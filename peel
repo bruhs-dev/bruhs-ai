@@ -1,0 +1,13 @@
+#!/usr/bin/env python3
+"""Run the repository's Peel development tools."""
+from pathlib import Path
+import os
+import sys
+
+root = Path(__file__).resolve().parent
+os.chdir(root)
+sys.path.insert(0, str(root / "scripts"))
+
+from peel_cli import main
+
+sys.exit(main(sys.argv[1:]))

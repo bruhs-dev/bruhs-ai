@@ -49,7 +49,7 @@ impl<M: App> Session<M> {
         self.node(key)
             .and_then(|node| reveal_keys(&node.control))
             .is_none()
-            || self.focused == Some(key)
+            || self.focused() == Some(key)
             || self.revealing.contains(&key)
     }
 

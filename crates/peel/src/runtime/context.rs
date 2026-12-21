@@ -4,6 +4,12 @@ use super::{
 use std::sync::Arc;
 
 impl<A> Context<A> {
+    /// The last control reported by the host. A queued focus request does
+    /// not change this key until the host moves focus.
+    pub fn focused(&self) -> Option<Key> {
+        self.focused
+    }
+
     /// Bounds of the button that started this update, in window points.
     /// Scrolling hosts own the offset inside scroll areas, so those
     /// buttons have no window anchor until the host reports it with

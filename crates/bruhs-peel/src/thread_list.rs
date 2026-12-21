@@ -163,6 +163,8 @@ impl Sidebar {
             folds,
             folders: Default::default(),
             query: String::new(),
+            #[cfg(feature = "live-components")]
+            preview_components: None,
             title_inset: 0,
             rows: Rows::default(),
             unfiltered: None,
@@ -575,7 +577,10 @@ impl Sidebar {
         .icon(appearance::icon(icons::COMMAND, "").bytes)
         .control_style(appearance::sidebar_icon());
         let brand = label("sidebar", "bruhs").width(44).height(14);
-        let search = input("filter", "Search", &self.query, Action::Search)
+        let chat = &self
+            .components(compact, !self.threads[&self.current].draft.is_empty())
+            .chat;
+        let search = input("filter", &chat.search, &self.query, Action::Search)
             .navigates("threads")
             .on_cancel(Action::Clear);
         let (header, search) = if cfg!(target_os = "macos") {
@@ -667,12 +672,12 @@ impl Sidebar {
                 spacer().width(4),
                 button(
                     "new",
-                    "New thread",
+                    &chat.new_thread,
                     Action::NewThread {
                         inherit_project: false,
                     },
                 )
-                .width(106)
+                .width(chat.new_width)
                 .height(height)
                 .icon(appearance::icon(icons::SQUARE_PEN, "").bytes)
                 .control_style(appearance::sidebar_icon()),

@@ -46,3 +46,18 @@ impl CopyWriter {
         self.schedule(cx);
     }
 }
+
+#[cfg(feature = "test-support")]
+impl CopyWriter {
+    pub(crate) fn preview_bytes(&self) -> std::io::Result<String> {
+        let mut file = self
+            .file
+            .lock()
+            .map_err(|_| std::io::Error::other("Workspace writer stopped"))?;
+        if let Some(changes) = &self.pending {
+            file.save(self.generation, changes)
+                .map_err(std::io::Error::other)?;
+        }
+        std::fs::read_to_string(&file.path)
+    }
+}
