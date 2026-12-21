@@ -638,7 +638,13 @@ impl App for Inbox {
                 return;
             }
             Action::Draft(value) => {
-                self.write_draft(value, false, cx);
+                if self
+                    .pages
+                    .allowed(bruhs_models::mobile::MobileScope::Prompt)
+                    && matches!(self.history, Some(History::Ready(_)))
+                {
+                    self.write_draft(value, false, cx);
+                }
                 return;
             }
             Action::Page(_) if self.creation_access != creation::Access::Ready => return,

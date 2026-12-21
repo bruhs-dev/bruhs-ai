@@ -154,7 +154,7 @@ fn elapsed(stage: &str) {
     }
 }
 
-fn hold_at(stage: &str) -> bool {
+pub(super) fn hold_at(stage: &str) -> bool {
     thread_local! {static SHOWN:Cell<bool>=const{Cell::new(false)};}
     if !std::env::args().any(|a| a == "--capture-review") {
         return false;
@@ -178,7 +178,7 @@ fn spoken(root: &UIView, key: &str) -> String {
         .to_string()
 }
 
-fn verify_notice(root: &UIView, key: &str, expected: &str) {
+pub(super) fn verify_notice(root: &UIView, key: &str, expected: &str) -> f64 {
     let label = control(root, key)
         .expect("notice")
         .downcast::<UILabel>()
@@ -195,13 +195,13 @@ fn verify_notice(root: &UIView, key: &str, expected: &str) {
     let face = label.font().expect("notice font");
     // SAFETY: The label retains the font on the UIKit thread.
     let font = unsafe { face.pointSize() };
-    assert!(
-        font >= if peel::ios_text_scale() >= 2. {
-            25.
-        } else {
-            13.
-        }
-    );
+    let minimum = if peel::ios_text_scale() >= 2. {
+        25.
+    } else {
+        13.
+    };
+    assert!(font >= minimum, "{key} notice too small at {font} pt");
+    font
 }
 
 pub(super) fn check(root: &UIView) -> Option<&'static str> {

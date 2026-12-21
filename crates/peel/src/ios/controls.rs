@@ -100,7 +100,7 @@ define_class!(
 
         #[unsafe(method(textViewDidChange:))]
         fn edit(&self, editor: &UITextView) {
-            send(Event::Input(self.ivars().key, Input::Edit(editor.text().to_string())));
+            super::send_edit(self.ivars().key, editor, editor.text().to_string());
         }
 
         #[unsafe(method(textViewDidBeginEditing:))]

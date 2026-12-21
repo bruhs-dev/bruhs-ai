@@ -105,6 +105,28 @@ pub(super) fn notice(
         .height(height)
 }
 
+fn draft_error(theme: Theme, message: &str, bounds: Rect) -> View<Action> {
+    let width = (bounds.width.min(760.) - 82.).max(1.);
+    let size = phone::display(13).min(if bounds.height < 380. { 18 } else { 29 });
+    let style = TextStyle { size, ..theme.body };
+    let lines = style
+        .wrapped_lines(message, width, 8)
+        .and_then(|n| u16::try_from(n).ok())
+        .unwrap_or_else(|| review_lines(message, width, size, 8));
+    let height = (lines * (size + 6) + 18).max(40);
+    let banner = notice(
+        theme,
+        message,
+        true,
+        ("draft-error-icon", "draft-mode"),
+        size,
+        height,
+    );
+    row([spacer().width(16), banner, spacer().width(16)])
+        .gap(0)
+        .height(height)
+}
+
 impl Inbox {
     pub(super) fn review_layout(
         &self,
@@ -329,17 +351,19 @@ impl Inbox {
             .connection
             .as_ref()
             .is_some_and(|c| c.submit.is_some());
-        let notice = if let Some(error) = self.draft_errors.get(&thread.id) {
-            Some(*error)
-        } else if self.media_error.is_some() {
-            self.media_error
-        } else if enabled {
+        let draft_failure = self.draft_errors.get(&thread.id).copied();
+        let status = if enabled {
             self.commands.notice
         } else {
             Some("Draft only. Sending is unavailable in the reader.")
         };
+        let notice = draft_failure.or(self.media_error).or(status);
         if let Some(notice) = notice {
-            detail.push(label("draft-mode", notice).height(48));
+            detail.push(if self.phone_layout() && draft_failure.is_some() {
+                draft_error(crate::appearance::theme_for(self.mode), notice, bounds)
+            } else {
+                label("draft-mode", notice).height(48)
+            });
         }
         if self.phone_layout() {
             detail.push(self.phone_composer(thread, value, enabled, bounds));

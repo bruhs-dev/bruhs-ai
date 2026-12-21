@@ -1487,3 +1487,14 @@ fn phone_review_permission_keeps_the_input_and_decisions_reachable_in_compact_wi
     assert!(!ui.input("allow", Input::Activate));
     assert!(ui.take_requests().is_empty());
 }
+
+#[test]
+fn switching_threads_rejects_edits_before_the_next_editor_mounts() {
+    let mut model = inbox(true, "pending");
+    let conn = model.pages.connection.as_mut().unwrap();
+    conn.drafts.as_mut().unwrap().save = Arc::new(|_, _| panic!("late draft write"));
+    let mut ui = Session::new(model, 834., 1210.);
+    assert!(ui.input("thread-sidebar", Input::Open(1)));
+    assert!(ui.node("message").is_none());
+    ui.dispatch(Action::Draft("stale".into()));
+}

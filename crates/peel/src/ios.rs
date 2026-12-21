@@ -10,7 +10,7 @@ mod style;
 use crate::{App, Completion, Input, Key, Session};
 use controls::Mounted;
 
-use objc2::{define_class, msg_send, rc::Retained, ClassType, MainThreadOnly};
+use objc2::{define_class, msg_send, rc::Retained, ClassType, MainThreadOnly, Message};
 use objc2_core_foundation::{CGPoint, CGRect, CGSize};
 use objc2_foundation::{MainThreadMarker, NSObject, NSObjectProtocol, NSSet, NSString};
 use objc2_ui_kit::*;
@@ -32,6 +32,7 @@ pub(super) fn text_scale() -> f64 {
 enum Event {
     Layout,
     Input(Key, Input),
+    Edit(Key, Retained<UIView>, String),
     Drawing(Key, crate::DrawEvent),
     Local,
     Ready(Box<dyn Any>),
@@ -57,6 +58,10 @@ fn open_urls(urls: &NSSet<UIOpenURLContext>) {
             send(Event::OpenUrl(url.to_string()));
         }
     }
+}
+
+fn send_edit(key: Key, source: &UIView, value: String) {
+    send(Event::Edit(key, source.retain(), value));
 }
 
 fn send(event: Event) -> bool {
@@ -271,6 +276,16 @@ impl<M: App> Host<M> {
             }
             Event::Drawing(key, event) => {
                 if !self.ui.draw_input(key, event) {
+                    return false;
+                }
+            }
+            Event::Edit(key, source, value) => {
+                if !self
+                    .mounted
+                    .get(key)
+                    .is_some_and(|control| std::ptr::eq(control.view(), &*source))
+                    || !self.ui.input(key, Input::Edit(value))
+                {
                     return false;
                 }
             }
