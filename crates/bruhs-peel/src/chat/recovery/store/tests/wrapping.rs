@@ -130,6 +130,7 @@ fn settings_browser_removes_only_known_profiles_from_an_existing_workspace() {
         panic!("expected live workspace")
     };
     let updated = diff::apply(&doc.to_string(), &writer.baseline, &next).unwrap();
+    drop(disk);
     let saved: Value = serde_json::from_str(&updated).unwrap();
     assert_eq!(
         saved["browser_preferences"]["profiles"],
