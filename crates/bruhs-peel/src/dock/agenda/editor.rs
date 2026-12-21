@@ -1,5 +1,80 @@
 use super::*;
 
+impl EventForm {
+    pub(super) fn new(anchor: Date) -> Self {
+        let current = cal::now();
+        let start = if anchor == current.date() {
+            cal::default_event_start(current)
+        } else {
+            cal::at_hour(anchor, 9)
+        };
+        Self::at(start)
+    }
+    pub(super) fn at(start: DateTime) -> Self {
+        Self {
+            quick: None,
+            colors: false,
+            card: None,
+            event: Appointment {
+                id: Uuid::new_v4().to_string(),
+                color: Some("persimmon".into()),
+                ..Default::default()
+            },
+            start: cal::format_event_form_datetime(start),
+            end: cal::format_event_form_datetime(start + Span::hours(1)),
+            existing: false,
+            original_all_day: false,
+            read_only: false,
+        }
+    }
+    pub(super) fn from(event: &Appointment, read_only: bool) -> Option<Self> {
+        let (start, end) = times(event)?;
+        Some(Self {
+            quick: None,
+            colors: false,
+            card: None,
+            event: event.clone(),
+            start: cal::format_event_form_datetime(start),
+            end: cal::format_event_form_datetime(end),
+            existing: true,
+            original_all_day: event.all_day,
+            read_only,
+        })
+    }
+    pub(super) fn prepare(&self) -> Result<(Appointment, Date), &'static str> {
+        if self.read_only {
+            return Err("This event is read only.");
+        }
+        let mut a = self.event.clone();
+        a.title = a.title.trim().to_string();
+        if a.title.is_empty() {
+            return Err("Enter an event title.");
+        }
+        let parse = |s: &str| {
+            cal::parse_event_form_datetime(s)
+                .filter(|d| (1..=9998).contains(&d.date().year()))
+                .ok_or("Use a valid date and time in YYYY-MM-DDTHH:MM format.")
+        };
+        let start = parse(&self.start)?;
+        let end = if a.all_day { start } else { parse(&self.end)? };
+        let (start, end) = cal::normalize_event_form_times(start, end, a.all_day);
+        let original = times(&a).filter(|(s, e)| {
+            cal::format_event_form_datetime(*s) == self.start
+                && cal::format_event_form_datetime(*e) == self.end
+                && self.original_all_day == a.all_day
+        });
+        let (start, end) = original.unwrap_or((start, end));
+        if original.is_none() || a.start_at_ms.zip(a.end_at_ms).is_none() {
+            a.start_at_ms = Some(instant(start));
+            a.end_at_ms = Some(instant(end));
+        }
+        let (start, end) = times(&a).ok_or("Choose an end after the start.")?;
+        a.start_at = start.format(STORED).to_string();
+        a.end_at = end.format(STORED).to_string();
+        Ok((a, start.date()))
+    }
+}
+
 impl Agenda {
     pub(crate) fn note_patch(note: &MeetingNote) -> serde_json::Value {
         let mut value = serde_json::json!(note);
@@ -134,6 +209,9 @@ impl Agenda {
 }
 impl Sidebar {
     pub(super) fn update_form(&mut self, cmd: Edit, meetings: bool, cx: &mut Context<Action>) {
+        if self.dock.recording.reviewing() {
+            return;
+        }
         if self.handle_calendar_card(&cmd, cx) {
             return;
         }
@@ -143,6 +221,35 @@ impl Sidebar {
         let a = &mut self.dock.agenda;
         let filing = matches!(cmd, Edit::Cancel) && a.filing_changed();
         if let Some(form) = &mut a.form {
+            if let Form::Event(f) = form {
+                if f.read_only && !matches!(cmd, Edit::Cancel) {
+                    return;
+                }
+                if f.colors && matches!(cmd, Edit::Cancel | Edit::Colors | Edit::Color(_)) {
+                    match cmd {
+                        Edit::Cancel | Edit::Colors => (),
+                        Edit::Color(token)
+                            if cal::EVENT_COLOR_OPTIONS.iter().any(|&(id, _)| id == token) =>
+                        {
+                            f.event.color = Some(token.into())
+                        }
+                        _ => return,
+                    }
+                    f.colors = false;
+                    cx.focus("event-color-select");
+                    return;
+                }
+                f.colors = false;
+                if cfg!(target_os = "macos")
+                    && matches!(cmd, Edit::Colors)
+                    && !a.confirm
+                    && f.quick.is_none()
+                {
+                    f.colors = true;
+                    cx.focus("event-color-options");
+                    return;
+                }
+            }
             if read_only
                 && matches!(form,Form::Note(note) if note.recording_id.is_some())
                 && !matches!(cmd, Edit::Cancel)

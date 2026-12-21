@@ -1,6 +1,7 @@
 use super::*;
 use peel::input;
 mod dialog;
+mod event;
 mod month;
 mod sources;
 

@@ -53,6 +53,9 @@ impl Agenda {
             if let Some(anchor) = f.quick {
                 return Some(f.quick_dialog(bounds, anchor, self.error));
             }
+            if cfg!(target_os = "macos") && !self.confirm {
+                return Some(f.event_dialog(self, sidebar, bounds));
+            }
         }
         let (name, title, body, existing, read_only) = match form {
             Form::Note(n) => (

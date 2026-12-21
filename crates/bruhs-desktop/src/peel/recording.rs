@@ -48,6 +48,14 @@ impl MeetingRecorder for Host {
             calendar_event_id: None,
         }))
     }
+    fn create_for_event(&self, title: &str, event_id: &str) -> Result<Meeting, Error> {
+        bruhs_models::ids::validate_id(event_id).map_err(|_| Error::Rejected)?;
+        self.run(self.client.create_meeting(CreateMeetingBody {
+            title: title.into(),
+            started_at_ms: EpochMs::now(),
+            calendar_event_id: Some(event_id.to_owned()),
+        }))
+    }
     fn start(&self, meeting: &Meeting, prefs: &MeetingPrefs) -> Result<CaptureSession, Error> {
         let body = capture_start_body(prefs, &meeting.id, meeting.started_at_ms)
             .map_err(|_| Error::Rejected)?;

@@ -68,6 +68,7 @@ pub(crate) enum Edit {
     End(String),
     AllDay,
     Color(&'static str),
+    Colors,
     Save,
     Delete,
     Confirm,
@@ -207,80 +208,8 @@ struct EventForm {
     end: String,
     existing: bool,
     original_all_day: bool,
+    colors: bool,
     read_only: bool,
-}
-
-impl EventForm {
-    fn new(anchor: Date) -> Self {
-        let current = cal::now();
-        let start = if anchor == current.date() {
-            cal::default_event_start(current)
-        } else {
-            cal::at_hour(anchor, 9)
-        };
-        Self::at(start)
-    }
-    fn at(start: DateTime) -> Self {
-        Self {
-            quick: None,
-            card: None,
-            event: Appointment {
-                id: Uuid::new_v4().to_string(),
-                color: Some("persimmon".into()),
-                ..Default::default()
-            },
-            start: cal::format_event_form_datetime(start),
-            end: cal::format_event_form_datetime(start + Span::hours(1)),
-            existing: false,
-            original_all_day: false,
-            read_only: false,
-        }
-    }
-    fn from(event: &Appointment, read_only: bool) -> Option<Self> {
-        let (start, end) = times(event)?;
-        Some(Self {
-            quick: None,
-            card: None,
-            event: event.clone(),
-            start: cal::format_event_form_datetime(start),
-            end: cal::format_event_form_datetime(end),
-            existing: true,
-            original_all_day: event.all_day,
-            read_only,
-        })
-    }
-    fn prepare(&self) -> Result<(Appointment, Date), &'static str> {
-        if self.read_only {
-            return Err("This event is read only.");
-        }
-        let mut a = self.event.clone();
-        a.title = a.title.trim().to_string();
-        if a.title.is_empty() {
-            return Err("Enter an event title.");
-        }
-        let parse = |s: &str| {
-            cal::parse_event_form_datetime(s)
-                .filter(|d| (1..=9998).contains(&d.date().year()))
-                .ok_or("Use a valid date and time in YYYY-MM-DDTHH:MM format.")
-        };
-        let start = parse(&self.start)?;
-        let end = if a.all_day { start } else { parse(&self.end)? };
-        let (start, end) = cal::normalize_event_form_times(start, end, a.all_day);
-        let original = times(&a).filter(|(s, e)| {
-            cal::format_event_form_datetime(*s) == self.start
-                && cal::format_event_form_datetime(*e) == self.end
-                && self.original_all_day == a.all_day
-        });
-        let (start, end) = original.unwrap_or((start, end));
-        if original.is_none() || a.start_at_ms.zip(a.end_at_ms).is_none() {
-            a.start_at_ms = Some(instant(start));
-            a.end_at_ms = Some(instant(end));
-        }
-        let (start, end) = times(&a).ok_or("Choose an end after the start.")?;
-        a.start_at = start.format(STORED).to_string();
-        a.end_at = end.format(STORED).to_string();
-        Ok((a, start.date()))
-    }
 }
 
 enum Form {
@@ -672,9 +601,10 @@ impl Sidebar {
                 if matches.next().is_some() {
                     return;
                 }
-                let Some(form) = EventForm::from(event, read_only) else {
+                let Some(mut form) = EventForm::from(event, read_only) else {
                     return;
                 };
+                form.bind(a, &self.dock.board.items, None, None);
                 a.anchor = times(event).expect("validated event").0.date();
                 a.begin(Form::Event(form), cx);
                 return;

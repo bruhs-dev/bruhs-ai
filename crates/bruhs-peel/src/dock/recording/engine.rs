@@ -12,6 +12,9 @@ pub enum RecordingError {
 pub trait MeetingRecorder: Send + Sync {
     fn active(&self) -> Result<Option<CaptureSession>, RecordingError>;
     fn create(&self, title: &str) -> Result<Meeting, RecordingError>;
+    fn create_for_event(&self, _title: &str, _event_id: &str) -> Result<Meeting, RecordingError> {
+        Err(RecordingError::Rejected)
+    }
     fn start(
         &self,
         meeting: &Meeting,
@@ -48,7 +51,13 @@ impl Phase {
     }
 }
 pub(super) enum Task {
-    Start(String, Arc<MeetingPrefs>, Audio, std::sync::Weak<()>),
+    Start(
+        Option<Arc<bruhs_ui::calendar::PersistedCalendarEvent>>,
+        String,
+        Arc<MeetingPrefs>,
+        Audio,
+        std::sync::Weak<()>,
+    ),
     Recover,
     Stop,
     Save,
@@ -57,8 +66,11 @@ pub(super) enum Task {
 pub(super) struct Engine {
     pub host: Arc<dyn MeetingRecorder>,
     pub owned: Option<CaptureSession>,
+    pub calendar_event: Option<String>,
 }
 
+const STALE: &str =
+    "The saved event or recording settings changed. Reopen the event before recording.";
 const UNAVAILABLE: &str =
     "Can’t reach the recorder. Check that the local capture service is up to date and running.";
 const UNCERTAIN: &str = "Recording status unknown. Check the local capture service and try again.";
@@ -68,8 +80,11 @@ const UNSAVED: &str = "Audio stopped. Retry saving the meeting.";
 
 impl Engine {
     pub(super) fn run(&mut self, task: Task, phase: &Phase, path: Option<&Path>) -> ResultState {
+        if matches!(phase, Phase::Idle) {
+            self.calendar_event = None;
+        }
         match (task, phase) {
-            (Task::Start(title, prefs, audio, alive), Phase::Idle) => {
+            (Task::Start(source, title, prefs, audio, alive), Phase::Idle) => {
                 if alive.strong_count() == 0 {
                     return ResultState::default();
                 }
@@ -79,6 +94,14 @@ impl Engine {
                 if prefs.transcription.validate().is_err() {
                     return Phase::Idle
                         .message("Check the transcription model in Meetings settings.");
+                }
+                let current = || {
+                    source.as_deref().is_none_or(|event| {
+                        path.is_some_and(|path| storage::matches_event(path, event, &prefs))
+                    })
+                };
+                if !current() {
+                    return Phase::Idle.message(STALE);
                 }
                 match self.host.active() {
                     Ok(None) => {}
@@ -99,11 +122,23 @@ impl Engine {
                 if alive.strong_count() == 0 {
                     return ResultState::default();
                 }
-                let Ok(meeting) = self.host.create(&title) else {
+                let created = if let Some(event) = &source {
+                    if !current() {
+                        return Phase::Idle.message(STALE);
+                    }
+                    self.host.create_for_event(&title, &event.id)
+                } else {
+                    self.host.create(&title)
+                };
+                let Ok(meeting) = created else {
                     return Phase::Idle
                         .message("Couldn’t create the meeting. Check the local server.");
                 };
                 if !valid(&meeting)
+                    || source.as_ref().is_some_and(|event| {
+                        meeting.calendar_event_id.as_ref() != Some(&event.id)
+                            || meeting.title != title
+                    })
                     || meeting.status != MeetingStatus::Live
                     || meeting.ended_at_ms.is_some()
                 {
@@ -111,7 +146,8 @@ impl Engine {
                         "The server returned an invalid meeting. Recording didn’t start.",
                     );
                 }
-                if alive.strong_count() == 0 {
+                self.calendar_event = source.as_ref().map(|event| event.id.clone());
+                if alive.strong_count() == 0 || !current() {
                     return self.abandon(meeting.id);
                 }
                 match self.host.start(&meeting, &prefs) {
@@ -197,6 +233,9 @@ impl Engine {
             Ok(meeting)
                 if meeting.id == id
                     && valid(&meeting)
+                    && self.calendar_event.as_ref().is_none_or(|expected| {
+                        meeting.calendar_event_id.as_ref() == Some(expected)
+                    })
                     && meeting.status == MeetingStatus::Ended
                     && meeting.ended_at_ms.is_some() =>
             {
@@ -236,3 +275,6 @@ fn cache(meeting: Arc<Meeting>, path: Option<&Path>) -> ResultState {
         ..Default::default()
     }
 }
+
+#[cfg(test)]
+mod tests;

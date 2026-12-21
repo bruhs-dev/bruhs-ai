@@ -23,9 +23,9 @@ pub(super) struct Preview {
     event: Appointment,
     provider: bool,
     raw: Option<CalendarEvent>,
-    task: Option<String>,
+    pub(super) task: Option<String>,
     active: bool,
-    opening: bool,
+    pub(super) opening: bool,
 }
 
 fn unique<T>(mut found: impl Iterator<Item = T>) -> Option<T> {
@@ -62,7 +62,7 @@ impl Preview {
         }
     }
 
-    fn provider_link(&self) -> Option<&str> {
+    pub(super) fn provider_link(&self) -> Option<&str> {
         let link = self.raw.as_ref()?.html_link.as_deref()?.trim();
         crate::panel::valid_preview_url(link).then_some(link)
     }
@@ -182,28 +182,8 @@ impl Sidebar {
             }
         };
         let Some(mut form) = form else { return };
-        if let (Some((origin, binding)), Form::Event(f)) =
-            (origin.filter(|_| cfg!(target_os = "macos")), &mut form)
-        {
-            let (raw, task) = if f.read_only {
-                (provider_event(a, &f.event.id).cloned(), None)
-            } else {
-                (
-                    None,
-                    source_task(&self.dock.board.items, &f.event.id).map(|(_, id)| id.to_owned()),
-                )
-            };
-            f.card = Some(Box::new(Preview {
-                origin,
-                anchor: cx.button_anchor(),
-                binding,
-                event: f.event.clone(),
-                provider: f.read_only,
-                raw,
-                task,
-                active: true,
-                opening: false,
-            }));
+        if let Form::Event(f) = &mut form {
+            f.bind(a, &self.dock.board.items, origin, cx.button_anchor());
         }
         a.begin(form, cx);
         if meetings {
@@ -216,9 +196,26 @@ impl Sidebar {
         let Some(Form::Event(form)) = a.form.as_ref() else {
             return false;
         };
-        let Some(card) = form.preview() else {
+        let Some(card) = form.card.as_deref() else {
             return false;
         };
+        if !card.active {
+            if !matches!(cmd, Edit::Card(..)) {
+                return false;
+            }
+            if a.confirm
+                || form.colors
+                || !matches!(
+                    cmd,
+                    Edit::Card(_, Command::Visit | Command::Opened(_) | Command::Task)
+                )
+            {
+                return true;
+            }
+            if matches!(cmd, Edit::Card(_, Command::Task)) && !form.unchanged() {
+                return true;
+            }
+        }
         if matches!(cmd, Edit::Cancel) {
             if a.confirm {
                 a.confirm = false;
@@ -298,5 +295,79 @@ impl Sidebar {
             _ => {}
         }
         true
+    }
+}
+
+impl EventForm {
+    pub(super) fn bind(
+        &mut self,
+        a: &Agenda,
+        items: &[Arc<Task>],
+        origin: Option<(Key, peel::ButtonBinding)>,
+        anchor: Option<Rect>,
+    ) {
+        if !cfg!(target_os = "macos") {
+            return;
+        }
+        let active = origin.is_some();
+        let (origin, binding) = origin.unwrap_or_else(|| ("agenda-new", Default::default()));
+        let (raw, task) = if self.read_only {
+            (provider_event(a, &self.event.id).cloned(), None)
+        } else {
+            (
+                None,
+                source_task(items, &self.event.id).map(|(_, id)| id.to_owned()),
+            )
+        };
+        self.card = Some(Box::new(Preview {
+            origin,
+            anchor,
+            binding,
+            event: self.event.clone(),
+            provider: self.read_only,
+            raw,
+            task,
+            active,
+            opening: false,
+        }));
+    }
+    pub(super) fn unchanged(&self) -> bool {
+        let Some(saved) = self.card.as_deref().map(|p| &p.event) else {
+            return false;
+        };
+        self.event.id == saved.id
+            && self.event.title == saved.title
+            && self.event.notes == saved.notes
+            && self.event.all_day == saved.all_day
+            && self.event.color == saved.color
+            && times(saved).is_some_and(|(start, end)| {
+                self.start == cal::format_event_form_datetime(start)
+                    && self.end == cal::format_event_form_datetime(end)
+            })
+    }
+}
+
+impl Agenda {
+    pub(in crate::dock) fn event_for_recording(&self, owner: u64) -> Option<&Appointment> {
+        if self.confirm || owner != self.editor_id {
+            return None;
+        }
+        let Form::Event(form) = self.form.as_ref()? else {
+            return None;
+        };
+        let card = form.card.as_ref()?;
+        if card.active
+            || form.read_only
+            || !form.existing
+            || form.colors
+            || !form.unchanged()
+            || !card.current(self)
+        {
+            return None;
+        }
+        Some(&card.event)
+    }
+    pub(in crate::dock) fn exit_recording_event(&mut self, cx: &mut Context<Action>) {
+        self.finish_editor(cx);
     }
 }

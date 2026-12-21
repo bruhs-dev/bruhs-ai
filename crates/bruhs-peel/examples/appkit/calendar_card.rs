@@ -10,7 +10,9 @@ use objc2_foundation::NSSize;
 use serde_json::json;
 use std::{fs, path::PathBuf};
 
-fn check(dir: PathBuf) {
+#[path = "calendar_card/editor.rs"]
+mod editor;
+fn check(dir: PathBuf, host: &editor::Host) {
     let window = test_window();
     let w = &*window;
     let snap = |name| capture(w, &dir, name);
@@ -51,6 +53,7 @@ fn check(dir: PathBuf) {
     press(w, "mini-cell-16");
     press(w, "calendar-week");
     press(w, "toggle");
+    host.editor(w, &dir);
     check_month(w, &dir);
     check_grid(w, &dir);
     let local = block("Orchard review");
@@ -162,7 +165,6 @@ fn check(dir: PathBuf) {
     control(w, "task-body");
     assert_eq!(field("task-detail-title"), "Order seedlings");
     snap("task");
-    println!("AppKit Calendar event previews passed");
 }
 
 pub(super) fn run(dir: PathBuf) -> std::io::Result<()> {
@@ -176,20 +178,22 @@ pub(super) fn run(dir: PathBuf) -> std::io::Result<()> {
     fs::write(
         &path,
         serde_json::to_vec(&json!({
-            "threads":[],
+            "threads":[],"meeting_prefs":{"audio_mode":"microphone_only"},
             "calendar_events":[
                 {"id":"all-day","title":"Planting day","start_at":"2026-05-19T00:00:00","end_at":"2026-05-20T00:00:00","all_day":true,"color":"pandan"},
                 {"id":"early","title":"Early route","start_at":"2026-05-19T01:00:00","end_at":"2026-05-19T01:45:00","all_day":false,"color":"durian"},
                 {"id":"local","title":"Orchard review","notes":"Review spring planting plans.","start_at":"2026-05-12T09:00:00","end_at":"2026-05-12T10:00:00","all_day":false,"color":"persimmon"},
                 {"id":"focus","title":"Focus: Order seedlings","notes":"Prepare the variety list.","start_at":"2026-05-12T13:00:00","end_at":"2026-05-12T14:00:00","all_day":false,"color":"persimmon"}
             ],
-            "google_events":[{"id":"invite","title":"Field trip","notes":"Meet at the west gate.","source":"google","created_at":0,"updated_at":0,"all_day":false,"color":"persimmon","start_at_ms":at(11),"end_at_ms":at(12)}],
+            "google_events":[{"id":"invite","title":"Field trip","notes":"Meet at the west gate.","source":"google","html_link":"https://calendar.example.test/meeting","created_at":0,"updated_at":0,"all_day":false,"color":"persimmon","start_at_ms":at(11),"end_at_ms":at(12)}],
             "work_items":[{"id":"due","title":"Review delivery","status":"todo","priority":"medium","updated_at":1,"due_date":"2026-05-19","planning":{"time_block_event_ids":["early"]}},{"id":"seed","title":"Order seedlings","status":"todo","priority":"medium","updated_at":1,"planning":{"time_block_event_ids":["focus"]}}]
         }))?,
     )?;
     let services = DesktopServices::from(FileStore::new(|_, _| unreachable!(), |_| false))
         .with_desktop_workspace(path.clone())
         .with_live_store(path);
+    let host = editor::Host::default();
+    let services = host.install(services);
     let model = desktop_with_files(
         Some(root.path()),
         Some(root.path()),
@@ -200,9 +204,17 @@ pub(super) fn run(dir: PathBuf) -> std::io::Result<()> {
         |_| unreachable!(),
     )?;
     schedule_driver(true, move || {
-        let result = std::panic::catch_unwind(move || check(dir));
-        drop(root);
-        std::process::exit(i32::from(result.is_err()));
+        if std::panic::catch_unwind(|| check(dir.clone(), &host)).is_err() {
+            drop(root);
+            std::process::exit(1);
+        }
+        editor::Finish {
+            host,
+            dir,
+            root,
+            deadline: std::time::Instant::now() + std::time::Duration::from_secs(16),
+        }
+        .drive(0);
     });
     peel::run("Peel checks", 1280, 900, model)
 }

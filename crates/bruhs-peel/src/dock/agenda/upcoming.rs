@@ -224,7 +224,8 @@ impl Sidebar {
         if matches.next().is_some() {
             return Err("Multiple events have this ID.".into());
         }
-        let form = EventForm::from(event, read_only).ok_or("This event has invalid times.")?;
+        let mut form = EventForm::from(event, read_only).ok_or("This event has invalid times.")?;
+        form.bind(agenda, &self.dock.board.items, None, None);
         self.dock.agenda.anchor = times(event).expect("validated event").0.date();
         self.enter_agenda(false, cx);
         self.dock.agenda.begin(Form::Event(form), cx);

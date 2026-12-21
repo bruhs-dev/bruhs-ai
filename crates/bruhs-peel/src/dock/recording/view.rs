@@ -36,17 +36,32 @@ impl Recorder {
         let height = (bounds.height - 24.).clamp(0., 448.);
         let mut lines = vec![
             heading("meeting-recording-heading", "Record meeting").height(28),
-            input(
-                "meeting-recording-title",
-                "Meeting title",
-                &review.title,
-                |s| event(Edit::Title(s)),
-            )
-            .select_on_focus()
-            .height(34),
+            if review.owner.is_some() {
+                label("meeting-recording-title", review.title.as_str())
+                    .control_style(ControlStyle {
+                        wrap_label: true,
+                        ..Default::default()
+                    })
+                    .height(48)
+            } else {
+                input(
+                    "meeting-recording-title",
+                    "Meeting title",
+                    &review.title,
+                    |s| event(Edit::Title(s)),
+                )
+                .select_on_focus()
+                .height(34)
+            },
             label("meeting-recording-source", source).height(26),
             note("meeting-recording-transcription", transcription),
         ];
+        if review.owner.is_some() {
+            lines.push(note(
+                "meeting-recording-event-link",
+                "This meeting will be linked to the saved calendar event.",
+            ));
+        }
         if prefs.diarize.video_ocr_enabled && prefs.audio_mode == Some(Mode::MicrophoneAndSystem) {
             lines.push(note(
                 "meeting-recording-video",
@@ -66,7 +81,8 @@ impl Recorder {
         let actions = row([
             button(CANCEL, "Cancel", dismiss.clone()).width(84),
             spacer(),
-            button(START, "Start recording", event(Edit::Start))
+            button(START, "Start recording", event(Edit::Start(review.owner)))
+                .button_binding(&review.start_binding)
                 .enabled(review.valid())
                 .width(148),
         ])
@@ -182,6 +198,10 @@ impl Sidebar {
                             .enabled(self.dock.meetings.prefs.is_some())
                             .width(152),
                     ],
+                ),
+                Phase::Idle if recorder.calendar_start && state.message.is_some() => (
+                    "Meeting recording",
+                    vec![button(DISMISS, "Dismiss", event(Edit::Dismiss)).width(85)],
                 ),
                 Phase::Finish(..) | Phase::Cache(_) => (
                     "Meeting not saved",

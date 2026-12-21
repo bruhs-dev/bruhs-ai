@@ -14,6 +14,8 @@ mod view;
 use engine::{Engine, Phase, ResultState, Task};
 pub use engine::{MeetingRecorder, RecordingError};
 
+const EVENT: Key = "event-record-meeting";
+const DISMISS: Key = "meeting-recording-dismiss";
 const RECORD: Key = "meeting-record";
 const RECORDING: Key = "meeting-recording-work";
 const SETTINGS: Key = "meeting-recording-settings";
@@ -42,6 +44,7 @@ pub(crate) struct Recorder {
     state: ResultState,
     busy: Option<&'static str>,
     review: Option<Review>,
+    calendar_start: bool,
 }
 impl Dock {
     pub(crate) fn install_recording(
@@ -50,7 +53,13 @@ impl Dock {
         host: Option<Arc<dyn MeetingRecorder>>,
     ) {
         self.meetings.audio = audio;
-        self.recording.engine = host.map(|host| Arc::new(Mutex::new(Engine { host, owned: None })));
+        self.recording.engine = host.map(|host| {
+            Arc::new(Mutex::new(Engine {
+                host,
+                owned: None,
+                calendar_event: None,
+            }))
+        });
         self.recording.path = self
             .library
             .source
@@ -75,6 +84,8 @@ impl Drop for Recorder {
 }
 
 struct Review {
+    owner: Option<u64>,
+    start_binding: peel::ButtonBinding,
     prefs: Arc<MeetingPrefs>,
     title: String,
 }
@@ -82,10 +93,12 @@ struct Review {
 #[derive(Clone)]
 pub(crate) enum Edit {
     Review,
+    Event(u64),
+    Dismiss,
     Title(String),
     Configure,
     Cancel,
-    Start,
+    Start(Option<u64>),
     Check,
     Stop(CaptureSession),
     Compact(CaptureSession, bool),
@@ -98,6 +111,31 @@ fn event(edit: Edit) -> Action {
 }
 
 impl Sidebar {
+    pub(in crate::dock) fn event_recorder(&self, owner: u64) -> Option<View<Action>> {
+        if !self.recording_enabled() || self.dock.recording.path.is_none() {
+            return None;
+        }
+        let recorder = &self.dock.recording;
+        let ready = recorder.busy.is_none()
+            && matches!(recorder.state.phase, Phase::Idle)
+            && self.dock.meetings.prefs.is_some()
+            && self.dock.agenda.event_for_recording(owner).is_some();
+        Some(
+            button(EVENT, "Record meeting", event(Edit::Event(owner)))
+                .enabled(ready)
+                .control_style(ControlStyle {
+                    text: peel::TextStyle {
+                        foreground: Some(peel::Rgb::from_hex(
+                            appearance::prose().palette.accent[3],
+                        )),
+                        ..appearance::small_action()
+                    },
+                    accessibility_label: Some("Record meeting".into()),
+                    ..Default::default()
+                })
+                .width(130),
+        )
+    }
     fn recording_enabled(&self) -> bool {
         cfg!(target_os = "macos")
             && self.dock.recording.engine.is_some()
@@ -109,6 +147,7 @@ impl Sidebar {
     pub(super) fn recording_event(&mut self, edit: Edit, cx: &mut Context<Action>) {
         let enabled = self.recording_enabled();
         let visible = self.dock.page == Page::Meetings;
+        let in_agenda = self.dock.page.agenda() && matches!(self.dock.overlay, Overlay::Closed);
         let modal = self.dock.open();
         let recorder = &mut self.dock.recording;
         if let Edit::Done(state) = edit {
@@ -118,6 +157,16 @@ impl Sidebar {
             let saved = state.saved;
             recorder.compact = false;
             recorder.state = state;
+            if !modal && recorder.calendar_start && self.dock.page == Page::Calendar {
+                cx.focus(match recorder.state.phase {
+                    Phase::Idle if recorder.state.message.is_some() => DISMISS,
+                    Phase::Idle => "agenda-new",
+                    _ => recorder.primary(),
+                });
+            }
+            if saved {
+                recorder.calendar_start = false;
+            }
             if !modal && visible {
                 if saved {
                     self.refresh_recording_history(cx);
@@ -144,11 +193,43 @@ impl Sidebar {
         }
         let idle = matches!(recorder.state.phase, Phase::Idle);
         let (task, progress) = match edit {
+            Edit::Dismiss if idle && recorder.calendar_start && !modal => {
+                recorder.state.message = None;
+                recorder.calendar_start = false;
+                if in_agenda {
+                    cx.focus("agenda-new");
+                }
+                return;
+            }
+            Edit::Event(owner)
+                if enabled
+                    && in_agenda
+                    && idle
+                    && recorder.review.is_none()
+                    && recorder.path.is_some() =>
+            {
+                let Some(source) = self.dock.agenda.event_for_recording(owner) else {
+                    return;
+                };
+                let Some(prefs) = self.dock.meetings.prefs.clone() else {
+                    return;
+                };
+                recorder.review = Some(Review {
+                    owner: Some(owner),
+                    start_binding: Default::default(),
+                    prefs,
+                    title: source.title.clone(),
+                });
+                cx.focus(CANCEL);
+                return;
+            }
             Edit::Review if enabled && visible && idle && !modal => {
                 let Some(prefs) = self.dock.meetings.prefs.clone() else {
                     return;
                 };
                 recorder.review = Some(Review {
+                    owner: None,
+                    start_binding: Default::default(),
                     prefs,
                     title: format!(
                         "Meeting at {}",
@@ -159,25 +240,44 @@ impl Sidebar {
                 return;
             }
             Edit::Title(s) => {
-                if let Some(review) = &mut recorder.review {
+                if let Some(review) = recorder.review.as_mut().filter(|r| r.owner.is_none()) {
                     review.title = s;
                 }
                 return;
             }
-            Edit::Cancel if recorder.review.is_some() => {
-                recorder.review = None;
-                cx.focus(RECORD);
-                return;
-            }
-            Edit::Configure if visible && recorder.review.is_some() => {
-                recorder.review = None;
-                self.show_appearance(RECORD, cx);
+            Edit::Cancel | Edit::Configure if in_agenda && recorder.review.is_some() => {
+                let origin = if recorder.review.take().is_some_and(|r| r.owner.is_some()) {
+                    EVENT
+                } else {
+                    RECORD
+                };
+                if matches!(edit, Edit::Cancel) {
+                    cx.focus(origin);
+                    return;
+                }
+                self.show_appearance(origin, cx);
                 self.edit_settings(settings::Edit::Section(settings::MEETINGS), cx);
                 return;
             }
-            Edit::Start if enabled && visible && idle => {
+            Edit::Start(owner) if enabled && in_agenda && idle => {
                 let Some(review) = recorder.review.as_ref() else {
                     return;
+                };
+                let source = match owner {
+                    _ if owner != review.owner => return,
+                    Some(id) => {
+                        let Some(current) = self
+                            .dock
+                            .agenda
+                            .event_for_recording(id)
+                            .filter(|event| event.title == review.title)
+                        else {
+                            return;
+                        };
+                        Some(Arc::new(current.clone()))
+                    }
+                    None if visible => None,
+                    None => return,
                 };
                 if !review.valid() || self.dock.meetings.prefs.as_ref() != Some(&review.prefs) {
                     return;
@@ -186,12 +286,12 @@ impl Sidebar {
                     return;
                 };
                 let task = Task::Start(
+                    source,
                     review.title.trim().to_owned(),
                     review.prefs.clone(),
                     audio,
                     Arc::downgrade(&recorder.alive),
                 );
-                recorder.review = None;
                 (task, "Starting recording…")
             }
             Edit::Check
@@ -230,6 +330,12 @@ impl Sidebar {
                 .unwrap_or_default();
             event(Edit::Done(state))
         }) {
+            if let Some(review) = recorder.review.take() {
+                recorder.calendar_start = review.owner.is_some();
+                if recorder.calendar_start {
+                    self.dock.agenda.exit_recording_event(cx);
+                }
+            }
             recorder.busy = Some(progress);
             recorder.state.message = None;
         }
