@@ -468,6 +468,7 @@ impl History {
                 }
                 starts.push(super::find::Placed {
                     start: turn_start,
+                    end: buffer.snapshot().utf16_len(),
                     body,
                 });
             }

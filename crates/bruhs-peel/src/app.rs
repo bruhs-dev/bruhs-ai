@@ -621,6 +621,8 @@ impl App for Sidebar {
                     text_padding: Some((TRANSCRIPT_SIDE_PADDING, TRANSCRIPT_TOP_PADDING)),
                     search_match: self.find_match(found.as_ref()),
                     #[cfg(target_os = "macos")]
+                    search_outline: self.find_outline(found.as_ref()),
+                    #[cfg(target_os = "macos")]
                     scroll_to_end: Some(&snapshot::History::SCROLL_TO_END),
                     ..ControlStyle::default()
                 });
@@ -662,9 +664,10 @@ impl App for Sidebar {
                     body
                 }
             };
-        let body = match self.find_bar(pane_width, found.as_ref()) {
-            Some(bar) => column([bar, body]).gap(0),
-            None => body,
+        let find = self.find_bar(pane_width, found.as_ref());
+        let (body, pane_find) = match find {
+            Some(bar) if !cfg!(target_os = "macos") => (column([bar, body]).gap(0), None),
+            bar => (body, bar),
         };
         let body = match self.fork_source(pane_width) {
             Some(source) => column([source, body]).gap(0),
@@ -848,10 +851,9 @@ impl App for Sidebar {
             std::iter::once(header)
                 .chain(second_row)
                 .chain(self.recording_bar())
-                .chain([
-                    spacer().height(1).background(rule),
-                    self.conversation(body, gutter),
-                ])
+                .chain([spacer().height(1).background(rule)])
+                .chain(pane_find)
+                .chain([self.conversation(body, gutter)])
                 .chain(if self.panel.side_terminal() {
                     None
                 } else {

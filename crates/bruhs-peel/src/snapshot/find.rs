@@ -54,6 +54,7 @@ const CLOSE: u16 = 32;
 
 pub(super) struct Placed {
     pub(super) start: usize,
+    pub(super) end: usize,
     pub(super) body: Range<usize>,
 }
 
@@ -132,9 +133,7 @@ impl History {
         let text = snapshot.text();
         let placed = self.starts.borrow();
         let turn = placed.get(index)?;
-        let end = placed
-            .get(index + 1)
-            .map_or(snapshot.utf16_len(), |next| next.start);
+        let end = turn.end;
         let content = self
             .messages
             .get(index)
@@ -230,6 +229,22 @@ impl Sidebar {
     pub(crate) fn find_match(&self, found: Option<&Found>) -> Option<Range<usize>> {
         let history = &self.threads[&self.current].reply;
         history.find_range(history.find.as_deref()?, &found?.0)
+    }
+
+    #[cfg(target_os = "macos")]
+    pub(crate) fn find_outline(&self, found: Option<&Found>) -> Option<(Range<usize>, peel::Rgb)> {
+        let history = &self.threads[&self.current].reply;
+        let hits = &found?.0;
+        let current = history.find.as_deref()?.index.checked_rem(hits.len())?;
+        let index: usize = hits[current].source_id.parse().ok()?;
+        let placed = history.starts.borrow();
+        let turn = placed.get(index)?;
+        (turn.start < turn.end).then(|| {
+            (
+                turn.start..turn.end,
+                peel::Rgb::from_hex(appearance::prose().palette.accent[3]),
+            )
+        })
     }
 
     pub(crate) fn find_bar(

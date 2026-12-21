@@ -10,6 +10,7 @@ mod flow;
 mod jump;
 #[cfg(feature = "webview")]
 mod media;
+mod outline;
 mod snippets;
 
 define_class!(
@@ -65,6 +66,10 @@ define_class!(
 
         #[unsafe(method(drawRect:))]
         fn draw(&self, rect: NSRect) {
+            let outline = outline::current(self);
+            if outline.is_some() {
+                objc2_app_kit::NSGraphicsContext::saveGraphicsState_class();
+            }
             // SAFETY: AppKit supplied this dirty rect, and the clip only applies within this draw pass.
             unsafe { let _: () = msg_send![super(self), drawRect: rect]; }
             if let Some(margins) = flow::margins(self, rect) {
@@ -72,6 +77,10 @@ define_class!(
                 margins.addClip();
                 self.drawViewBackgroundInRect(rect);
                 objc2_app_kit::NSGraphicsContext::restoreGraphicsState_class();
+            }
+            if let Some(item) = outline {
+                objc2_app_kit::NSGraphicsContext::restoreGraphicsState_class();
+                outline::draw(self, item);
             }
         }
 
@@ -284,6 +293,7 @@ pub(super) fn key_input(event: &objc2_app_kit::NSEvent) -> Option<crate::Documen
 
 impl Drop for Document {
     fn drop(&mut self) {
+        outline::forget(&self.view);
         snippets::forget(&self.view);
         super::reveal::forget(&self.view);
     }
@@ -482,13 +492,16 @@ impl Document {
 
     fn reveal(&self, next: &TextSnapshot, style: Option<&ControlStyle>, replaced: bool) {
         let text: &NSText = &self.view;
+        let framed = outline::update(&self.view, style, next.utf16_len());
         let target = self.search.borrow_mut().update(next, style, replaced, || {
             let selection = text.selectedRange();
             selection.location..selection.location + selection.length
         });
         if let Some(target) = target {
             let range = NSRange::new(target.start, target.len());
-            text.setSelectedRange(range);
+            if !framed {
+                text.setSelectedRange(range);
+            }
             text.scrollRangeToVisible(range);
             flow::reveal(&self.view, range);
         }

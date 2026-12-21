@@ -7,6 +7,36 @@ use dispatch2::{DispatchQueue, DispatchTime};
 use objc2_app_kit::{NSEventModifierFlags as Mod, NSTableView, NSTextField, NSTextView};
 use std::{path::PathBuf, time::Duration};
 
+fn check_outline(window: &objc2_app_kit::NSWindow, open: bool) {
+    let view = control(window, "reply")
+        .downcast::<NSTextView>()
+        .expect("reply");
+    let bounds = view.visibleRect();
+    let image = view
+        .bitmapImageRepForCachingDisplayInRect(bounds)
+        .expect("transcript bitmap");
+    view.cacheDisplayInRect_toBitmapImageRep(bounds, &image);
+    let width = image.pixelsWide();
+    let height = image.pixelsHigh();
+    let pad = 6;
+    for left in [0, width - pad] {
+        let lines = (0..height)
+            .filter(|y| {
+                (left..left + pad).any(|x| {
+                    image.colorAtX_y(x, *y).is_some_and(|c| {
+                        c.redComponent() > 0.66 && c.redComponent() - c.blueComponent() > 0.35
+                    })
+                })
+            })
+            .count();
+        assert_eq!(
+            lines > 16,
+            open,
+            "Incomplete Find outline at {left}, found {lines} pixels"
+        );
+    }
+}
+
 fn drive(step: u8, folder: PathBuf) {
     let w = test_window();
     let field = |key| {
@@ -35,6 +65,13 @@ fn drive(step: u8, folder: PathBuf) {
             .string()
             .to_string()
     };
+    let keep = objc2_foundation::NSRange::new(0, 7);
+    let selection = || {
+        control(&w, "reply")
+            .downcast::<NSTextView>()
+            .expect("conversation")
+            .selectedRange()
+    };
     match step {
         0 => {
             assert!(message().contains("Orchard one"));
@@ -50,6 +87,11 @@ fn drive(step: u8, folder: PathBuf) {
         3 => {
             assert_eq!(field("thread-find-count"), "2 of 2");
             save_window(&w, &folder.join("first.png"));
+            assert_eq!(
+                selection().length,
+                0,
+                "Find took over the transcript selection"
+            );
             switch(true);
         }
         4 => {
@@ -75,19 +117,31 @@ fn drive(step: u8, folder: PathBuf) {
             assert_eq!(field("thread-find"), "apple");
             assert_eq!(field("thread-find-count"), "2 of 2");
             save_window(&w, &folder.join("restored.png"));
+            check_outline(&w, true);
+            assert_eq!(selection().length, 0);
             assert!(shortcut(&w, "f", 3, false));
         }
-        8 => send_key(&w, "\r", 36, Mod::Shift),
+        8 => {
+            control(&w, "reply")
+                .downcast::<NSTextView>()
+                .expect("transcript")
+                .setSelectedRange(keep);
+            assert_eq!(selection(), keep);
+            send_key(&w, "\r", 36, Mod::Shift);
+        }
         9 => {
+            assert_eq!(selection(), keep, "Find replaced a manual selection");
             assert_eq!(field("thread-find-count"), "1 of 2");
             send_key(&w, "\u{1b}", 53, Mod::empty());
         }
         _ => {
             assert!(find_control(&w, "thread-find").is_none());
+            assert_eq!(selection(), keep, "Closing Find cleared the selection");
             let composer = draft(&w);
             assert!(w.firstResponder().as_deref() == Some(&*composer));
             assert_eq!(composer.string().to_string(), "Keep my draft");
             save_window(&w, &folder.join("closed.png"));
+            check_outline(&w, false);
             println!("AppKit per-thread Find and focus passed");
             std::process::exit(0);
         }

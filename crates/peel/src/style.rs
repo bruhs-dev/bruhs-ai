@@ -189,6 +189,10 @@ pub struct ControlStyle {
     /// Reveal a desktop document match without focusing the document.
     /// Offsets count Unicode scalars in the displayed text.
     pub search_match: Option<std::ops::Range<usize>>,
+    /// Outline this UTF-16 block in AppKit while revealing a search match.
+    /// Keeps the user's text selection intact.
+    #[cfg(target_os = "macos")]
+    pub search_outline: Option<(std::ops::Range<usize>, Rgb)>,
     /// Line height on UIKit labels and AppKit plain labels, whose glyphs sit
     /// centered in each line, and minimum numbered row height on AppKit.
     /// AppKit editors apply this height to every line, including soft wraps.

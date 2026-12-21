@@ -179,3 +179,64 @@ fn find_keeps_the_query_and_active_match_in_the_owning_chat() {
     assert!(ui.input("thread-find-close", Input::Activate));
     assert_eq!(ui.take_focus(), Some("reply"));
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn find_bar_fills_the_chat_pane_independently_of_reading_width() {
+    let mut ui = thread();
+    ui.dispatch(crate::Action::Find(FindEvent::Open(Some("reply"))));
+    for width in [1280., 880., 1600.] {
+        ui.resize(width, 820.);
+        let field = ui.node(FIND_FIELD).unwrap().bounds;
+        let close = ui.node("thread-find-close").unwrap().bounds;
+        let pad = f64::from(BAR_PADDING);
+        assert_eq!(
+            field.x,
+            f64::from(crate::tokens::SIDEBAR_WIDTH) + pad,
+            "Find is inset into the reading column"
+        );
+        assert_eq!(width - close.x - close.width, pad);
+        assert!(close.y < ui.node("reply").unwrap().bounds.y);
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn find_frames_the_whole_unicode_message_without_neighboring_turns() {
+    let bytes = serde_json::to_vec(
+        &json!({"threads":[{"id":"a","title":"One","project_name":"","messages":[
+            {"role":"user","content":"🍏 Start"},
+            {"role":"assistant","content":"🍊 Slice the orange. Peel the orange."},
+            {"role":"user","content":"Done"}
+        ]}]}),
+    )
+    .unwrap();
+    let mut ui = Session::new(decode(&bytes, EpochMs::now()).unwrap(), 1280., 820.);
+    ui.dispatch(crate::Action::Find(FindEvent::Open(Some("reply"))));
+    let outline = |ui: &Session<Sidebar>| {
+        let Control::Document { text, style, .. } = &ui.node("reply")?.control else {
+            return None;
+        };
+        let (range, _) = style.as_ref()?.search_outline.as_ref()?;
+        let units = text.text().encode_utf16().collect::<Vec<_>>();
+        Some(String::from_utf16(&units[range.clone()]).unwrap())
+    };
+    assert!(ui.input(FIND_FIELD, Input::Edit("orange".into())));
+    let first = outline(&ui).expect("active message");
+    assert!(
+        first.contains("🍊 Slice the orange. Peel the orange."),
+        "{first}"
+    );
+    assert!(
+        !first.contains("Start") && !first.contains("Done"),
+        "{first}"
+    );
+    assert!(ui.input(FIND_FIELD, Input::Activate));
+    assert_eq!(outline(&ui), Some(first));
+    assert!(ui.input(FIND_FIELD, Input::Edit("missing".into())));
+    assert_eq!(outline(&ui), None);
+    assert!(ui.input(FIND_FIELD, Input::Edit("Start".into())));
+    assert!(outline(&ui).unwrap().contains("🍏 Start"));
+    assert!(ui.input(FIND_FIELD, Input::Cancel));
+    assert_eq!(outline(&ui), None);
+}
