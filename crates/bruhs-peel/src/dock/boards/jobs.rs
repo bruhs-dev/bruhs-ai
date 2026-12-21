@@ -16,7 +16,7 @@ pub(super) enum ResultData {
     Listed(Vec<BoardSummary>),
     Unavailable(Vec<BoardSummary>),
     Opened(OpenedBoard, Images),
-    Import(Box<board::BoardImport>),
+    Import(Box<board::BoardImport>, Images),
     Image(Box<files::Picture>),
     Paste(Box<PortableBoard>, Images),
     Export,
@@ -263,16 +263,8 @@ impl Boards {
                 self.fault = None;
                 self.notice.clear();
             }
-            ResultData::Import(data) if focus => {
-                let message = format!(
-                    "Import “{}” as a new board?\n{}",
-                    data.portable.board.title,
-                    data.warnings.join("\n")
-                );
-                self.pending_import = Some(data.portable);
-                self.prompt = Some(prompt::Prompt::confirm(message));
-            }
-            ResultData::Import(_) => {}
+            ResultData::Import(data, images) if focus => self.review_import(*data, images)?,
+            ResultData::Import(..) => {}
             ResultData::Image(picture) => {
                 if let Some(s) = &mut self.seat {
                     files::insert(s, *picture, now())?;
@@ -414,9 +406,13 @@ impl Boards {
         let project = self.project.clone();
         match pick {
             Pick::Import => self.job(cx, move || {
-                files::import(&path, project, now())
-                    .map(Box::new)
-                    .map(ResultData::Import)
+                let data = files::import(&path, project, now())?;
+                let images = if cfg!(target_os = "macos") {
+                    files::images(&data.portable)?
+                } else {
+                    Images::new()
+                };
+                Ok(ResultData::Import(Box::new(data), images))
             }),
             Pick::Image => {
                 let Some(writer) = self.seat.as_ref().and_then(|s| s.writer.clone()) else {

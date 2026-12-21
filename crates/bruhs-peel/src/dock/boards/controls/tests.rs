@@ -165,3 +165,18 @@ fn tool_navigation_obeys_access_and_canvas_announces_selection() {
     assert!(frozen.input("board-tools", Input::Activate));
     assert!(frozen.input("board-fit", Input::Activate));
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn apple_canvas_selection_controls_require_a_writable_shape() {
+    for writable in [false, true] {
+        let mut ui = Session::new(board(writable), 1200., 800.);
+        for width in [1200., 610., 320.] {
+            ui.resize(width, 570.);
+            for key in ["board-edit", "board-connect", "board-link"] {
+                assert!(ui.node(key).unwrap().bounds.width >= 50.);
+                assert_eq!(ui.input(key, Input::Activate), writable, "{key}");
+            }
+        }
+    }
+}

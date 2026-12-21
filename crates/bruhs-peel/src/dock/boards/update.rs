@@ -19,6 +19,16 @@ impl Boards {
             Command::New => self.run(Tool::Action(Op::NewBoard), cx),
             Command::Back => self.run(Tool::Action(Op::AllBoards), cx),
             Command::Draw(event) => self.draw(event, cx),
+            Command::Selection(selected, op) => {
+                if !self
+                    .seat
+                    .as_ref()
+                    .is_some_and(|seat| selected.current(seat, op))
+                {
+                    return;
+                }
+                self.run(Tool::Action(op), cx)
+            }
             Command::Links => {
                 let Some(seat) = &self.seat else { return };
                 let links = links::selected(&seat.input);
@@ -134,7 +144,12 @@ impl Boards {
             }
             Tool::Action(Op::Import) => return self.choose(Pick::Import, cx),
             Tool::Action(Op::ImportMermaid) => {
-                self.show(Prompt::form(Op::ImportMermaid, String::new()), cx);
+                let source = if cfg!(target_os = "macos") {
+                    "flowchart LR\n  Browser --> API\n  API --> Database"
+                } else {
+                    ""
+                };
+                self.show(Prompt::form(Op::ImportMermaid, source.into()), cx);
                 return Ok(());
             }
             _ => {}
@@ -223,24 +238,45 @@ impl Boards {
             }
             ResultKind::Confirm => {
                 if let Some(data) = self.pending_import.take() {
-                    self.create(data, cx)
+                    if self.can_replace()
+                        && self.project == data.board.project_path
+                        && !data.board.agent_read
+                    {
+                        self.create(data, cx);
+                    } else {
+                        self.notice = "The board changed. Review the import again.".into();
+                    }
                 }
             }
             ResultKind::Apply(Op::ImportMermaid, text) => {
                 let board = board::import_mermaid(
                     &text,
                     self.project.clone(),
-                    "Mermaid diagram".into(),
+                    if cfg!(target_os = "macos") {
+                        "Mermaid board"
+                    } else {
+                        "Mermaid diagram"
+                    }
+                    .into(),
                     now(),
                 )
                 .map_err(|e| e.to_string())?;
-                self.create(
-                    PortableBoard {
-                        board,
-                        payloads: BTreeMap::new(),
-                    },
-                    cx,
-                );
+                let portable = PortableBoard {
+                    board,
+                    payloads: BTreeMap::new(),
+                };
+                if cfg!(target_os = "macos") {
+                    self.review_import(
+                        board::BoardImport {
+                            portable,
+                            warnings: Vec::new(),
+                        },
+                        BTreeMap::new(),
+                    )?;
+                    self.focus(cx);
+                    return Ok(());
+                }
+                self.create(portable, cx);
             }
             ResultKind::Follow(link) => cx.emit(edit(Command::Follow(link))),
             ResultKind::Link(link) => {

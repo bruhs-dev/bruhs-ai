@@ -485,6 +485,7 @@ impl Sidebar {
         let compact = bounds.width < bruhs_models::logic::layout::SM_BREAKPOINT;
         let wide = cfg!(target_os = "macos") && self.visible && !compact;
         self.dock.boards.show_toggle = !compact;
+        self.dock.boards.show_rail = wide;
         self.dock.boards.title_inset = if wide { 0 } else { self.title_inset };
         self.dock.boards.prepare(board_bounds(bounds, wide));
     }
@@ -494,4 +495,15 @@ fn board_bounds(mut bounds: Rect, wide: bool) -> Rect {
         bounds.width = (bounds.width - f64::from(bruhs_ui::tokens::SIDEBAR_WIDTH)).max(0.);
     }
     bounds
+}
+
+pub(super) fn panel_bounds(bounds: Rect, wide: bool) -> Rect {
+    let mut area = board_bounds(bounds, wide);
+    area.x += bounds.width - area.width;
+    let inset = if area.width < 540. { 70. } else { 44. };
+    if area.height > inset + 220. {
+        area.y += inset;
+        area.height -= inset;
+    }
+    area
 }

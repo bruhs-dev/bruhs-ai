@@ -50,6 +50,7 @@ use std::collections::BTreeMap;
 
 mod controls;
 mod files;
+mod preview;
 mod prompt;
 
 const SURFACE: Key = "board-surface";
@@ -69,6 +70,7 @@ enum Command {
     Index,
     Folder(folders::Change),
     Links,
+    Selection(Arc<controls::Selection>, Op),
     Follow(board::BoardLink),
     WebOpened(bool),
     Run(board::BoardCommand),
@@ -88,6 +90,7 @@ pub(crate) struct Boards {
     pub(crate) title_inset: u16,
     pub(crate) storage: Option<Arc<dyn BoardStorage>>,
     show_toggle: bool,
+    show_rail: bool,
     project: String,
     folders: folders::Folders,
     library: Option<Box<super::library::BoardPosition>>,
@@ -123,7 +126,13 @@ impl Boards {
         self.prompt.is_some()
     }
     pub(super) fn dialog(&self, bounds: Rect) -> Option<Dialog<Action>> {
-        self.prompt.as_ref().map(|p| p.view(bounds))
+        let p = self.prompt.as_ref()?;
+        let area = if p.in_panel() {
+            shell::panel_bounds(bounds, self.show_rail)
+        } else {
+            bounds
+        };
+        Some(p.view(area))
     }
     pub(crate) fn shortcut(&self, key: Shortcut) -> Option<Action> {
         (key.primary && !key.shift && !key.alt && key.key == ShortcutKey::Enter)

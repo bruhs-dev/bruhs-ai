@@ -1,6 +1,7 @@
 use super::{board, edit, links::Kind, Action, Command, Context, Key};
 use crate::appearance;
 use board::{BoardAction, BoardCommand, BoardTool};
+use bruhs_models::num::ToIntSaturating;
 use peel::{
     button, column, document, editor, heading, input, label, list_box, row, spacer, ButtonBinding,
     ControlStyle, Dialog, Item, Rect, Rows, TextBuffer, TextSnapshot,
@@ -89,6 +90,7 @@ pub(super) struct Prompt {
     value: String,
     binding: ButtonBinding,
     error: Option<TextSnapshot>,
+    pub(super) preview: Option<Box<super::preview::Preview>>,
 }
 
 fn entries() -> impl Iterator<Item = (u64, BoardCommand)> {
@@ -143,6 +145,7 @@ impl Prompt {
             value,
             binding: ButtonBinding::default(),
             error: None,
+            preview: None,
         }
     }
 
@@ -281,9 +284,30 @@ impl Prompt {
         ResultKind::Stay
     }
 
+    pub(super) fn in_panel(&self) -> bool {
+        cfg!(target_os = "macos")
+            && (self.preview.is_some()
+                || matches!(
+                    self.mode,
+                    Mode::Commands {
+                        scope: Scope::Files,
+                        ..
+                    } | Mode::Form(BoardAction::ImportMermaid, _)
+                ))
+    }
+
     pub(super) fn view(&self, bounds: Rect) -> Dialog<Action> {
         let theme = appearance::theme();
         let dismiss = change(Change::Cancel);
+        if let (Mode::Confirm(details), Some(preview)) = (&self.mode, &self.preview) {
+            return preview.dialog(
+                bounds,
+                details.clone(),
+                change(Change::Confirm(self.binding.clone())),
+                dismiss,
+                &self.binding,
+            );
+        }
         let (title, max_height) = match self.mode {
             Mode::Commands {
                 scope: Scope::Files,
@@ -301,9 +325,18 @@ impl Prompt {
             Mode::Form(kind, _) => (kind.label(), 152.),
             Mode::Confirm(_) => ("Import preview", 324.),
         };
-        let width = (bounds.width - 24.).clamp(0., 540.);
-        let height = (bounds.height - 24.)
-            .clamp(0., max_height + if self.error.is_some() { 60. } else { 0. });
+        let panel = self.in_panel();
+        let width = if panel {
+            bounds.width
+        } else {
+            (bounds.width - 24.).clamp(0., 540.)
+        };
+        let height = if panel {
+            bounds.height.min(354.)
+        } else {
+            (bounds.height - 24.)
+                .clamp(0., max_height + if self.error.is_some() { 60. } else { 0. })
+        };
         let compact = height < 250. || width < 360.;
         let mut parts = vec![heading("board-dialog-title", title)
             .height(if width < 390. && title.len() > 24 {
@@ -350,8 +383,24 @@ impl Prompt {
                             .flex_basis(46),
                     );
                 }
-                footer.push(spacer());
-                footer.push(button("board-dialog-cancel", "Cancel", dismiss.clone()).width(100));
+                if panel {
+                    footer.push(
+                        appearance::controls()
+                            .small_button(
+                                "board-dialog-cancel",
+                                "Cancel",
+                                None,
+                                dismiss.clone(),
+                                bruhs_ui::controls::ButtonStyle::Outline,
+                                theme.window,
+                            )
+                            .width((width - if compact { 20. } else { 32. }).to_u16_saturating()),
+                    );
+                } else {
+                    footer.push(spacer());
+                    footer
+                        .push(button("board-dialog-cancel", "Cancel", dismiss.clone()).width(100));
+                }
             }
             Mode::Link { kind, rows } => {
                 let submit = change(Change::Submit);
@@ -439,7 +488,11 @@ impl Prompt {
         Dialog {
             bounds: Rect {
                 x: bounds.x + (bounds.width - width) / 2.,
-                y: bounds.y + (bounds.height - height) / 2.,
+                y: if panel {
+                    bounds.y
+                } else {
+                    bounds.y + (bounds.height - height) / 2.
+                },
                 width,
                 height,
             },
@@ -447,7 +500,7 @@ impl Prompt {
                 .padding(if compact { 10 } else { 16 })
                 .gap(if compact { 6 } else { 8 })
                 .background(theme.window)
-                .corner_radius(12),
+                .corner_radius(if panel { 0 } else { 12 }),
             dismiss,
         }
     }

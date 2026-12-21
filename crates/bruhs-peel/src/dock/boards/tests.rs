@@ -388,6 +388,8 @@ fn file_dialog_roundtrip_creates_a_private_copy_only_after_confirmation() {
         assert!(ui.complete(prompt.finish(Ok(vec![path.clone()])).unwrap()));
         finish(&mut ui);
         assert_eq!(ui.take_focus(), Some("board-import-cancel"));
+        #[cfg(target_os = "macos")]
+        assert!(ui.node("board-import-preview").is_some());
         assert_eq!(&original, document(&ui));
         assert_eq!(store.0.lock().unwrap().boards.len(), 1);
         if accept {
@@ -992,4 +994,138 @@ fn whiteboards_without_a_chooser_directs_users_back_to_chat() {
         assert!(!ui.input("board-new", Input::Activate));
         assert!(ui.take_file_prompt().is_none());
     }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn apple_canvas_mermaid_preview_never_creates_before_explicit_confirmation() {
+    let (mut ui, store) = open();
+    let original = document(&ui).clone();
+    let mut stale = None;
+    for accept in [false, true] {
+        command(&mut ui, Op::ImportMermaid);
+        assert!(ui.input("board-dialog-editor", Input::Edit("unsupported".into())));
+        press(&mut ui, "board-dialog-apply");
+        assert!(ui.node("board-dialog-error").is_some());
+        assert_eq!(store.0.lock().unwrap().boards.len(), 1);
+        assert!(ui.input(
+            "board-dialog-editor",
+            Input::Edit("flowchart LR\n  Browser --> API\n  API --> Database".into())
+        ));
+        press(&mut ui, "board-dialog-apply");
+        if ui.node("board-import-preview").is_none() {
+            finish(&mut ui);
+        }
+        assert!(
+            ui.node("board-import-preview").is_some(),
+            "Pasted Mermaid must show the diagram before saving"
+        );
+        assert_eq!(&original, document(&ui));
+        assert_eq!(store.0.lock().unwrap().boards.len(), 1);
+        assert_eq!(ui.take_focus(), Some("board-import-cancel"));
+        if accept {
+            ui.dispatch(stale.take().unwrap());
+            assert!(ui.node("board-import-preview").is_some());
+            press(&mut ui, "board-import-accept");
+            finish(&mut ui);
+        } else {
+            let peel::Control::Button { action, .. } =
+                &ui.node("board-import-accept").unwrap().control
+            else {
+                panic!()
+            };
+            stale = Some(action.clone());
+            press(&mut ui, "board-import-cancel");
+            assert_eq!(ui.take_focus(), Some(SURFACE));
+        }
+    }
+    assert_eq!(store.0.lock().unwrap().boards.len(), 2);
+    let imported = document(&ui);
+    assert_eq!(imported.project_path, FIRST);
+    assert_eq!(imported.title, "Mermaid board");
+    assert!(!imported.agent_read);
+    assert_eq!(imported.shapes.len(), 5);
+    assert_eq!(store.0.lock().unwrap().boards[&original.id].board, original);
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn apple_canvas_selection_edits_connects_and_links_without_moving_the_surface() {
+    let (mut ui, store) = open();
+    store.0.lock().unwrap().refuse_save = false;
+    let bounds = ui.node(SURFACE).unwrap().bounds;
+    draw(&mut ui, 32.);
+    finish(&mut ui);
+    assert_eq!(ui.node(SURFACE).unwrap().bounds, bounds);
+    assert!(
+        ui.input("board-edit", Input::Activate),
+        "A selected shape needs an Edit text action"
+    );
+    assert_eq!(ui.take_focus(), Some("board-dialog-editor"));
+    assert!(ui.input("board-dialog-editor", Input::Edit("Collect".into())));
+    press(&mut ui, "board-dialog-apply");
+    assert_eq!(ui.take_focus(), Some(SURFACE));
+    finish(&mut ui);
+    let peel::Control::Button { action, .. } = &ui.node("board-edit").unwrap().control else {
+        panic!()
+    };
+    let stale = action.clone();
+    press(&mut ui, "board-connect");
+    assert!(ui.input("board-dialog-field", Input::Edit("Next".into())));
+    press(&mut ui, "board-dialog-field");
+    finish(&mut ui);
+    assert_eq!(document(&ui).shapes.len(), 3);
+    ui.dispatch(stale);
+    assert!(ui.node("board-dialog-editor").is_none());
+    press(&mut ui, "board-link");
+    assert_eq!(ui.take_focus(), Some("board-link-types"));
+    assert!(ui.input("board-link-types", Input::Down));
+    press(&mut ui, "board-link-types");
+    assert!(ui.input("board-dialog-field", Input::Edit("thread-4".into())));
+    press(&mut ui, "board-dialog-field");
+    finish(&mut ui);
+    let shapes = &document(&ui).shapes;
+    assert!(shapes
+        .values()
+        .any(|s| s.text == "Collect" && s.links.is_empty()));
+    assert!(shapes
+        .values()
+        .any(|s| s.text == "Next" && s.links == [thread_link("thread-4")]));
+    assert_eq!(ui.node(SURFACE).unwrap().bounds, bounds);
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn apple_canvas_file_preview_preserves_warnings_and_excludes_stale_confirmations() {
+    let (mut ui, store) = open();
+    let original = document(&ui).clone();
+    let dir = bruhs_os::temp::tempdir().unwrap();
+    let path = dir.path().join("legacy.excalidraw");
+    std::fs::write(&path,r#"{"type":"excalidraw","version":2,"elements":[{"id":"r","type":"rectangle","width":30,"height":40}]}"#).unwrap();
+    command(&mut ui, Op::Import);
+    let picker = ui.take_file_prompt().unwrap();
+    assert!(ui.complete(picker.finish(Ok(vec![path])).unwrap()));
+    finish(&mut ui);
+    let Some(preview) = ui.node("board-import-preview") else {
+        panic!("Imported files must show the converted shapes")
+    };
+    assert!(preview.control.name().contains("1 editable shape"));
+    assert!(ui.node("board-import-warning").unwrap().bounds.height >= 60.);
+    for (width, height) in [(610., 570.), (320., 238.), (1280., 900.)] {
+        ui.resize(width, height);
+        let area = ui.node("board-import-preview").unwrap().bounds;
+        assert!(area.width >= 300. && area.height >= 90.);
+        assert!(area.y + area.height <= ui.node("board-import-accept").unwrap().bounds.y);
+        assert_eq!(document(&ui), &original);
+    }
+    let peel::Control::Button { action, .. } = &ui.node("board-import-accept").unwrap().control
+    else {
+        panic!()
+    };
+    let stale = action.clone();
+    assert!(ui.dismiss_dialog());
+    ui.dispatch(stale);
+    assert_eq!(ui.take_focus(), Some(SURFACE));
+    assert!(ui.take_requests().into_iter().all(|j| j.delay().is_some()));
+    assert_eq!(store.0.lock().unwrap().boards.len(), 1);
 }

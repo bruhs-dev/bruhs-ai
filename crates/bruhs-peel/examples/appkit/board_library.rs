@@ -3,10 +3,12 @@ use super::{
     mac::{control, enter, find_control, press, schedule_driver, send_key, test_window},
 };
 use bruhs_models::whiteboard::{BoardDocument, BoardSummary, PortableBoard};
-use bruhs_peel::chat::{desktop_with_files, BoardStorage, DesktopServices, FileStore, OpenedBoard};
+use bruhs_peel::chat::{
+    desktop_with_files, BoardSave, BoardStorage, DesktopServices, FileStore, OpenedBoard,
+};
 use dispatch2::{DispatchQueue, DispatchTime};
 use objc2_app_kit::{
-    NSAccessibility, NSEventModifierFlags as Mod, NSTableView, NSTextField, NSWindow,
+    NSAccessibility, NSEventModifierFlags as Mod, NSTableView, NSTextField, NSTextView, NSWindow,
 };
 use objc2_foundation::{MainThreadMarker, NSSize};
 use std::{
@@ -22,6 +24,99 @@ const TITLES: [&str; 3] = ["Architecture", "Orchard backlog", "Release map"];
 struct Store {
     project: String,
     boards: Arc<Mutex<Vec<Arc<PortableBoard>>>>,
+}
+
+impl BoardSave for Store {
+    fn put_asset(
+        &self,
+        _: &bruhs_models::whiteboard::Asset,
+        _: &bruhs_models::whiteboard::AssetPayload,
+    ) -> Result<(), String> {
+        panic!("No assets in this fixture")
+    }
+    fn save(&self, document: Arc<BoardDocument>) -> Result<(), String> {
+        assert_eq!(document.project_path, self.project);
+        let mut boards = self.boards.lock().expect("boards");
+        let board = boards
+            .iter_mut()
+            .find(|b| b.board.id == document.id)
+            .expect("saved board");
+        assert_eq!(board.board.title, TITLES[1]);
+        Arc::make_mut(board).board.clone_from(&document);
+        drop(boards);
+        Ok(())
+    }
+}
+fn click_blank(window: &NSWindow) {
+    use objc2_app_kit::{NSEvent, NSEventType};
+    let canvas = control(window, "board-surface");
+    let point = canvas.convertPoint_toView(objc2_foundation::NSPoint::new(4., 4.), None);
+    let event = |kind| {
+        NSEvent::mouseEventWithType_location_modifierFlags_timestamp_windowNumber_context_eventNumber_clickCount_pressure(
+        kind,point,Mod::empty(),0.,window.windowNumber(),None,1,1,1.
+    ).expect("blank canvas click")
+    };
+    canvas.mouseDown(&event(NSEventType::LeftMouseDown));
+    canvas.mouseUp(&event(NSEventType::LeftMouseUp));
+    assert!(find_control(window, "board-edit").is_none());
+}
+
+fn populate(board: &mut BoardDocument) {
+    use bruhs_models::whiteboard::{Color, Endpoint, Point, Rect, Shape, ShapeKind};
+    for (z, key, x, title, kind, fill) in [
+        (
+            0,
+            "collect",
+            0.,
+            "Collect",
+            ShapeKind::Rectangle,
+            Color::rgb(33, 54, 52),
+        ),
+        (
+            1,
+            "review",
+            238.,
+            "Review",
+            ShapeKind::Ellipse,
+            Color::rgb(67, 47, 35),
+        ),
+        (
+            2,
+            "ship",
+            476.,
+            "Ship",
+            ShapeKind::Rectangle,
+            Color::rgb(49, 45, 74),
+        ),
+    ] {
+        let mut shape = Shape::node(
+            key.into(),
+            kind,
+            Rect::new(x, 0., 160., 90.),
+            z,
+            title.into(),
+        );
+        shape.style.fill = Some(fill);
+        board.shapes.insert(key.into(), shape);
+    }
+    for (z, key, from, to) in [
+        (3, "first", "collect", "review"),
+        (4, "second", "review", "ship"),
+    ] {
+        let mut edge = Shape::node(
+            key.into(),
+            ShapeKind::Arrow {
+                start: Endpoint::bound(from.into(), Point::new(1., 0.5)),
+                end: Endpoint::bound(to.into(), Point::new(0., 0.5)),
+            },
+            Rect::default(),
+            z,
+            String::new(),
+        );
+        edge.style.fill = None;
+        board.shapes.insert(key.into(), edge);
+    }
+    board.validate().expect("valid Orchard scene");
 }
 impl BoardStorage for Store {
     fn list(&self, project: &str) -> Result<Vec<BoardSummary>, String> {
@@ -44,7 +139,9 @@ impl BoardStorage for Store {
             .find(|b| b.board.id == id)
             .cloned()
             .ok_or("Missing board")?;
-        Ok(OpenedBoard { data, writer: None })
+        let writer = (data.board.title == TITLES[1] && !data.board.shapes.is_empty())
+            .then(|| Arc::new(self.clone()) as Arc<dyn BoardSave>);
+        Ok(OpenedBoard { data, writer })
     }
     fn create(&self, project: &str, board: PortableBoard) -> Result<OpenedBoard, String> {
         assert_eq!(project, self.project);
@@ -93,28 +190,29 @@ fn focused(window: &NSWindow, key: &str) {
 }
 fn check_header(w: &NSWindow) {
     for (key, expected) in [("board-status", "Read only"), ("board-title", TITLES[1])] {
-        let label = control(w, key)
-            .downcast::<NSTextField>()
-            .expect("board label");
-        let text = label.stringValue();
-        assert_eq!(text.to_string(), expected);
-        let measuring = NSTextField::labelWithString(
-            &text,
-            MainThreadMarker::new().expect("AppKit main thread"),
-        );
-        measuring.setFont(label.font().as_deref());
-        let required = measuring
-            .cell()
-            .expect("label measurement")
-            .cellSize()
-            .width;
-        let available = label.bounds().size.width;
-        println!("{key} needs {required} pt, has {available} pt");
-        assert!(
-            required <= available,
-            "{key} clipped: {required} pt in {available} pt"
-        );
+        check_label(w, key, expected);
     }
+}
+fn check_label(w: &NSWindow, key: &str, expected: &str) {
+    let label = control(w, key)
+        .downcast::<NSTextField>()
+        .expect("board label");
+    let text = label.stringValue();
+    assert_eq!(text.to_string(), expected);
+    let measuring =
+        NSTextField::labelWithString(&text, MainThreadMarker::new().expect("AppKit main thread"));
+    measuring.setFont(label.font().as_deref());
+    let required = measuring
+        .cell()
+        .expect("label measurement")
+        .cellSize()
+        .width;
+    let available = label.bounds().size.width;
+    println!("{key} needs {required} pt, has {available} pt");
+    assert!(
+        required <= available,
+        "{key} clipped: {required} pt in {available} pt"
+    );
 }
 impl Scene {
     fn pair(&self, w: &NSWindow, name: &str) {
@@ -129,6 +227,77 @@ impl Scene {
             check_header(w);
         }
         w.setContentSize(NSSize::new(1280., 900.));
+    }
+    fn saved(&self, revision: u64) -> bool {
+        let w = test_window();
+        let status = control(&w, "board-status")
+            .downcast::<NSTextField>()
+            .expect("status");
+        status.stringValue().to_string() == "Saved"
+            && self.store.boards.lock().expect("boards")[1].board.revision == revision
+    }
+    fn review(&self, w: &NSWindow, size: &str) {
+        let snap = |name: &str| capture(w, &self.directory, &format!("{name}-{size}"));
+        snap("canvas");
+        send_key(w, "\t", 48, Mod::empty());
+        let surface = control(w, "board-surface");
+        let label = surface
+            .accessibilityLabel()
+            .expect("canvas label")
+            .to_string();
+        assert!(label.contains("1 selected: Collect"), "{label}");
+        check_label(w, "board-selection-title", "Selection");
+        snap("selected");
+        for (key, dialog) in [
+            ("board-edit", "board-dialog-editor"),
+            ("board-connect", "board-dialog-field"),
+            ("board-link", "board-link-types"),
+        ] {
+            press(w, key);
+            assert!(find_control(w, dialog).is_some(), "{dialog}");
+            send_key(w, "\u{1b}", 53, Mod::empty());
+            focused(w, "board-surface");
+        }
+        press(w, "board-file");
+        snap("files");
+        let search = control(w, "board-command-search")
+            .downcast::<NSTextField>()
+            .expect("file menu");
+        super::native::search(&search, "Import Mermaid");
+        enter(w);
+        let editor = control(w, "board-dialog-editor")
+            .downcast::<NSTextView>()
+            .expect("Mermaid editor");
+        assert_eq!(
+            editor.string().to_string(),
+            "flowchart LR\n  Browser --> API\n  API --> Database"
+        );
+        super::creation::replace(&editor, "unsupported syntax");
+        press(w, "board-dialog-apply");
+        assert!(find_control(w, "board-dialog-error").is_some());
+        assert_eq!(editor.string().to_string(), "unsupported syntax");
+        super::creation::replace(
+            &editor,
+            "flowchart LR\n  Browser --> API\n  API --> Database",
+        );
+        press(w, "board-dialog-apply");
+        focused(w, "board-import-cancel");
+        let preview = control(w, "board-import-preview");
+        let label = preview
+            .accessibilityLabel()
+            .expect("preview label")
+            .to_string();
+        assert!(
+            label.contains("5 editable shapes") && label.contains("Private copy"),
+            "{label}"
+        );
+        assert_eq!(self.store.boards.lock().expect("boards").len(), 4);
+        for key in ["board-import-cancel", "board-import-accept"] {
+            assert!(
+                (control(w, key).bounds().size.width - preview.bounds().size.width).abs() <= 1.
+            );
+        }
+        snap("preview");
     }
     fn advance(&self, step: usize) -> Option<usize> {
         let w = test_window();
@@ -241,6 +410,161 @@ impl Scene {
                 assert_eq!(title(&w), "Untitled board");
                 assert_eq!(self.store.boards.lock().expect("boards").len(), 4);
                 focused(&w, "board-surface");
+                {
+                    let mut boards = self.store.boards.lock().expect("boards");
+                    let board = boards
+                        .iter_mut()
+                        .find(|b| b.board.title == TITLES[1])
+                        .expect("fixture board");
+                    populate(&mut Arc::make_mut(board).board);
+                    drop(boards);
+                }
+                press(&w, "board-back");
+            }
+            8 => {
+                if !shown("board-list") {
+                    return Some(step);
+                }
+                let list = control(&w, "board-list")
+                    .downcast::<NSTableView>()
+                    .expect("boards");
+                let i = (0..list.numberOfRows())
+                    .find(|i| row_name(&list, *i).contains(TITLES[1]))
+                    .expect("backlog");
+                assert!(row_name(&list, i).contains("5 shapes"));
+                for _ in 0..list.numberOfRows() {
+                    if list.selectedRow() == i {
+                        break;
+                    }
+                    if list.selectedRow() > i {
+                        send_key(&w, "\u{f700}", 126, Mod::Function);
+                    } else {
+                        send_key(&w, "\u{f701}", 125, Mod::Function);
+                    }
+                }
+                assert_eq!(list.selectedRow(), i);
+                enter(&w);
+            }
+            9 => {
+                if !shown("board-surface") {
+                    return Some(step);
+                }
+                assert_eq!(title(&w), TITLES[1]);
+                for (size, width, height) in [("wide", 1280., 900.), ("narrow", 610., 570.)] {
+                    w.setContentSize(NSSize::new(width, height));
+                    press(&w, "board-fit");
+                    focused(&w, "board-surface");
+                    self.review(&w, size);
+                    if size == "wide" {
+                        press(&w, "board-import-cancel");
+                        focused(&w, "board-surface");
+                        click_blank(&w);
+                    }
+                }
+                send_key(&w, "\u{1b}", 53, Mod::empty());
+                focused(&w, "board-surface");
+                press(&w, "board-edit");
+                let editor = control(&w, "board-dialog-editor")
+                    .downcast::<NSTextView>()
+                    .expect("shape editor");
+                assert_eq!(editor.string().to_string(), "Collect");
+                super::creation::replace(&editor, "Gather");
+                press(&w, "board-dialog-apply");
+                focused(&w, "board-surface");
+            }
+            10 => {
+                if !self.saved(1) {
+                    return Some(step);
+                }
+                send_key(&w, "c", 8, Mod::empty());
+                super::creation::type_field(&w, "board-dialog-field", "Next node text", "Organize");
+                enter(&w);
+                focused(&w, "board-surface");
+            }
+            11 => {
+                if !self.saved(2) {
+                    return Some(step);
+                }
+                {
+                    let boards = self.store.boards.lock().expect("boards");
+                    let board = &boards[1].board;
+                    assert_eq!(board.shapes["collect"].text, "Gather");
+                    assert!(board.shapes.values().any(|s| s.text == "Organize"));
+                    assert_eq!(board.shapes.len(), 7);
+                    drop(boards);
+                }
+                press(&w, "board-fit");
+                capture(&w, &self.directory, "connected-overlap");
+                for (count, expected) in [(0, "Organize"), (2, "Review")] {
+                    for _ in 0..count {
+                        send_key(&w, "\t", 48, Mod::empty());
+                    }
+                    press(&w, "board-edit");
+                    let editor = control(&w, "board-dialog-editor")
+                        .downcast::<NSTextView>()
+                        .expect("overlapping shape editor");
+                    assert_eq!(editor.string().to_string(), expected);
+                    send_key(&w, "\u{1b}", 53, Mod::empty());
+                    focused(&w, "board-surface");
+                }
+                press(&w, "board-undo");
+            }
+            12 => {
+                if !self.saved(3) {
+                    return Some(step);
+                }
+                click_blank(&w);
+                send_key(&w, "\t", 48, Mod::Shift);
+                let label = control(&w, "board-surface")
+                    .accessibilityLabel()
+                    .expect("shape")
+                    .to_string();
+                assert!(label.contains("1 selected: Ship"), "{label}");
+                press(&w, "board-connect");
+                super::creation::type_field(&w, "board-dialog-field", "Next node text", "Archive");
+                enter(&w);
+            }
+            13 => {
+                if !self.saved(4) {
+                    return Some(step);
+                }
+                {
+                    let boards = self.store.boards.lock().expect("boards");
+                    let board = &boards[1].board;
+                    assert_eq!(board.shapes.len(), 7);
+                    assert!(!board.shapes.values().any(|s| s.text == "Organize"));
+                    let next = board
+                        .shapes
+                        .values()
+                        .find(|s| s.text == "Archive")
+                        .expect("new node");
+                    assert!(next.rect.x > board.shapes["ship"].rect.right());
+                    drop(boards);
+                }
+                press(&w, "board-fit");
+                capture(&w, &self.directory, "connected");
+                press(&w, "board-file");
+                let search = control(&w, "board-command-search")
+                    .downcast::<NSTextField>()
+                    .expect("file menu");
+                super::native::search(&search, "Import Mermaid");
+                enter(&w);
+                press(&w, "board-dialog-apply");
+                focused(&w, "board-import-cancel");
+                press(&w, "board-import-accept");
+            }
+            14 => {
+                if title(&w) != "Mermaid board" {
+                    return Some(step);
+                }
+                focused(&w, "board-surface");
+                let boards = self.store.boards.lock().expect("boards");
+                assert_eq!(boards.len(), 5);
+                let copy = boards.last().expect("private copy");
+                assert_eq!(copy.board.shapes.len(), 5);
+                assert!(!copy.board.agent_read);
+                drop(boards);
+                capture(&w, &self.directory, "private-copy");
                 return None;
             }
             _ => unreachable!(),
