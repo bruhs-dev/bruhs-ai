@@ -7,7 +7,7 @@ fn lowered(crumb: View<Action>) -> View<Action> {
 }
 
 impl Sidebar {
-    fn appearance_settings(&self) -> View<Action> {
+    fn appearance_settings(&self, width: f64) -> View<Action> {
         let theme = appearance::theme();
         let buttons = [
             ("width-comfortable", "Comfortable", ChatWidth::Comfortable),
@@ -35,7 +35,11 @@ impl Sidebar {
                 })
                 .corner_radius(8)
         });
-        column([
+        let mut sections = Vec::new();
+        if cfg!(target_os = "macos") {
+            sections.push(self.theme_settings(width));
+        }
+        sections.extend([
             label("width-heading", "Chat width").height(28),
             column(buttons)
                 .padding(8)
@@ -44,8 +48,8 @@ impl Sidebar {
                 .corner_radius(12)
                 .height(132),
             self.wrap_settings(),
-        ])
-        .gap(8)
+        ]);
+        column(sections).gap(8)
     }
 
     pub(in crate::dock) fn settings_dialog(&self, bounds: Rect) -> Dialog<Action> {
@@ -81,6 +85,8 @@ impl Sidebar {
         let voice_page = settings.voice && self.dock.voice.available();
         let close = if let Some(back) = keyboard.and_then(keyboard::Keyboard::cancel) {
             back
+        } else if settings.choosing_theme.is_some() {
+            edit(Edit::Theme(themes::Change::Close))
         } else if alerts.is_some_and(|page| page.choosing) {
             edit(Edit::Notifications(notifications::Change::Close))
         } else if settings
@@ -239,7 +245,7 @@ impl Sidebar {
                 self.code_page(page)
             } else {
                 lifted = Some(("appearance-scroll", "Appearance"));
-                self.appearance_settings()
+                self.appearance_settings(page_width)
             };
             let body = if keyboard.is_some() {
                 page

@@ -68,6 +68,8 @@ struct Workspace {
     fonts: Option<crate::appearance::Wrapping>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     browser_preferences: Option<serde_json::Value>,
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    theme_edits: std::collections::BTreeMap<String, serde_json::Value>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     thread_notifications: Option<crate::alerts::Preferences>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -277,6 +279,7 @@ impl Workspace {
             peel_access: live.access,
             fonts: sidebar.layout.wrapping,
             browser_preferences: sidebar.panel.browser_edits().cloned(),
+            theme_edits: sidebar.layout.themes.edits.clone(),
             chat_width: (sidebar.layout.width != crate::details::ChatWidth::default())
                 .then_some(sidebar.layout.width),
             thread_notifications: sidebar.alerts.saved.then_some(sidebar.alerts.prefs),
@@ -439,6 +442,7 @@ impl Workspace {
         sidebar.panel.collapsed = self.diff_collapsed;
         sidebar.layout.width = self.chat_width.unwrap_or_default();
         sidebar.layout.wrapping = self.fonts;
+        sidebar.layout.themes.edits = self.theme_edits;
         if let Some(prefs) = self.browser_preferences {
             sidebar.panel.restore_browser_edits(prefs);
         }

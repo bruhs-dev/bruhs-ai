@@ -84,6 +84,11 @@ fn root(state: &Workspace) -> serde_json::Result<Map<String, Value>> {
     put("editor_id", to(&state.editor_id)?);
     put("thread_folder_opener", to(&state.thread_folder_opener)?);
     put("chat_width", to(&state.chat_width)?);
+    for section in ["appearance", "custom_themes"] {
+        if let Some(edits) = state.theme_edits.get(section) {
+            put(section, edits.clone());
+        }
+    }
     if let Some(prefs) = &state.browser_preferences {
         put("browser_preferences", prefs.clone());
     }

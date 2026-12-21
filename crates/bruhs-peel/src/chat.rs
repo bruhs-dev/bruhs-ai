@@ -390,7 +390,7 @@ pub fn desktop_with_files(
     sidebar.panel.external_pulls = services.external_pulls;
     sidebar.panel.service = services.panel;
     sidebar.dock.usage.load = services.usage;
-    sidebar.apply_launch_appearance(services.appearance);
+    sidebar.apply_launch_appearance(services.appearance, services.themes);
     sidebar.dock.boards.storage = services.boards;
     sidebar.dock.about = services.about;
     sidebar.dock.keymap = services.keymap;

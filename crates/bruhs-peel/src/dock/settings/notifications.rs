@@ -140,6 +140,9 @@ pub(super) fn prompt(bounds: Rect, names: &[&str]) -> Dialog<Action> {
 impl Sidebar {
     pub(super) fn device_changes(&self) -> Vec<&'static str> {
         let mut names = changed(self.alerts.prefs, self.layout.width);
+        if cfg!(target_os = "macos") && self.layout.themes.customized() {
+            names.push("Theme");
+        }
         if self.appearance.wrap_code.is_some() {
             names.push("Word wrap");
         }
@@ -214,6 +217,10 @@ impl Sidebar {
                     }
                     #[cfg(target_os = "macos")]
                     self.restore_browser_defaults(cx);
+                    if cfg!(target_os = "macos") && self.layout.themes.customized() {
+                        self.layout.themes.reset();
+                        self.apply_theme(cx);
+                    }
                     self.change_alert_preferences(Preferences::default(), cx);
                     cx.focus(LINK);
                 }

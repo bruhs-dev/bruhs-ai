@@ -101,5 +101,43 @@ fn browser(window: &NSWindow, folder: Option<&std::path::Path>) {
         );
     }
     press(window, "settings-appearance");
+    for (name, key, target) in [
+        ("Blueberry", "theme-light-family", 2),
+        ("Light", "theme-scheme", 1),
+        ("Dark", "theme-scheme", 2),
+    ] {
+        press(window, key);
+        let menu = control(window, "theme-choices")
+            .downcast::<objc2_app_kit::NSTableView>()
+            .expect("theme choices");
+        let current = menu.selectedRow();
+        assert!(current >= 0);
+        for _ in current..target {
+            send_key(window, "\u{f701}", 125, Mod::Function);
+        }
+        for _ in target..current {
+            send_key(window, "\u{f700}", 126, Mod::Function);
+        }
+        assert_eq!(menu.selectedRow(), target);
+        enter(window);
+        let chosen = control(window, key)
+            .downcast::<NSButton>()
+            .expect("theme choice");
+        assert!(
+            chosen
+                .accessibilityLabel()
+                .expect("spoken theme")
+                .to_string()
+                .contains(name),
+            "expected {name}, got {}",
+            chosen.title()
+        );
+        if let Some(dir) = folder {
+            super::super::mac::save_view(
+                &window.contentView().expect("theme settings"),
+                &dir.join(format!("theme-{name}.png")),
+            );
+        }
+    }
     println!("AppKit browser settings, zoom, accessibility and menu dismissal passed");
 }

@@ -1,0 +1,213 @@
+use super::{Desktop, ThemeFamily, ThemeMode};
+use serde_json::{json, Value};
+use std::{cell::OnceCell, collections::BTreeMap};
+
+#[derive(Default)]
+pub(crate) struct Choices {
+    pub(crate) saved: Option<Value>,
+    pub(crate) library: Option<Value>,
+    pub(crate) edits: BTreeMap<String, Value>,
+    installed: OnceCell<Vec<bruhs_models::theme::Theme>>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Field {
+    Scheme,
+    Light,
+    Dark,
+}
+
+impl Field {
+    fn mode(self) -> Option<&'static str> {
+        match self {
+            Self::Scheme => None,
+            Self::Light => Some("light"),
+            Self::Dark => Some("dark"),
+        }
+    }
+    fn key(self) -> &'static str {
+        match self {
+            Self::Scheme => "scheme",
+            Self::Light => "light_theme",
+            Self::Dark => "dark_theme",
+        }
+    }
+}
+
+impl Choices {
+    pub(crate) fn new(saved: Option<Value>, library: Option<Value>) -> Self {
+        Self {
+            saved,
+            library,
+            ..Self::default()
+        }
+    }
+
+    pub(crate) fn attach(&mut self, source: Self) {
+        if source.saved.is_some() {
+            self.saved = source.saved;
+        }
+        if source.library.is_some() {
+            self.library = source.library;
+            self.installed.take();
+        }
+    }
+
+    fn get(&self, section: &str, key: &str) -> Option<&Value> {
+        let saved = if section == "appearance" {
+            &self.saved
+        } else {
+            &self.library
+        };
+        self.edits
+            .get(section)
+            .and_then(|v| v.get(key))
+            .or_else(|| saved.as_ref()?.get(key))
+    }
+
+    fn themes(&self, mode: &str) -> impl Iterator<Item = &bruhs_models::theme::Theme> {
+        use bruhs_models::theme::{Mode, Theme};
+        let mode = if mode == "dark" {
+            Mode::Dark
+        } else {
+            Mode::Light
+        };
+        self.installed
+            .get_or_init(|| {
+                let mut seen = std::collections::HashSet::new();
+                self.library
+                    .as_ref()
+                    .and_then(|v| v["themes"].as_array())
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|v| {
+                        Theme::read_value(v.clone(), |m| {
+                            (*ThemeFamily::Bruhs.palette(m.into())).into()
+                        })
+                        .ok()
+                    })
+                    .map(|loaded| loaded.theme)
+                    .filter(|t| seen.insert(t.id.clone()))
+                    .collect()
+            })
+            .iter()
+            .filter(move |t| t.modes.contains_key(&mode))
+    }
+
+    pub(crate) fn options(&self, field: Field) -> (Vec<String>, usize) {
+        let saved = self.get("appearance", field.key());
+        let Some(mode) = field.mode() else {
+            let selected = match saved.and_then(Value::as_str) {
+                Some("light") => 1,
+                Some("dark") => 2,
+                None if self.saved.is_none() => 2,
+                _ => 0,
+            };
+            return (
+                vec!["System".into(), "Light".into(), "Dark".into()],
+                selected,
+            );
+        };
+        let custom = self.get("custom_themes", mode).and_then(Value::as_str);
+        let mut selected = ThemeFamily::ALL
+            .iter()
+            .position(|f| Some(&json!(f)) == saved)
+            .unwrap_or(0);
+        let mut names: Vec<String> = ThemeFamily::ALL.iter().map(|f| f.label().into()).collect();
+        for theme in self.themes(mode) {
+            if Some(theme.id.as_str()) == custom {
+                selected = names.len();
+            }
+            names.push(theme.name.clone());
+        }
+        (names, selected)
+    }
+
+    fn put(&mut self, section: &str, key: &str, value: Value) {
+        self.edits
+            .entry(section.to_owned())
+            .or_insert_with(|| json!({}))[key] = value;
+    }
+
+    pub(crate) fn select(&mut self, field: Field, index: usize) -> Option<()> {
+        if let Some(mode) = field.mode() {
+            if let Some(family) = ThemeFamily::ALL.get(index) {
+                self.put("appearance", field.key(), json!(family));
+                if self.get("custom_themes", mode).is_some() {
+                    self.put("custom_themes", mode, Value::Null);
+                }
+            } else {
+                let id = self
+                    .themes(mode)
+                    .nth(index.checked_sub(ThemeFamily::ALL.len())?)?
+                    .id
+                    .clone();
+                self.put("custom_themes", mode, Value::String(id));
+            }
+        } else {
+            self.put(
+                "appearance",
+                "scheme",
+                json!(["system", "light", "dark"].get(index)?),
+            );
+        }
+        Some(())
+    }
+
+    pub(crate) fn resolve(&self, current: Desktop) -> Desktop {
+        let scheme = ["system", "light", "dark"][self.options(Field::Scheme).1];
+        let mode = match scheme {
+            "light" => ThemeMode::Light,
+            "dark" => ThemeMode::Dark,
+            _ => Desktop::system_mode(),
+        };
+        let field = if mode == ThemeMode::Dark {
+            Field::Dark
+        } else {
+            Field::Light
+        };
+        let index = self.options(field).1;
+        let desktop = if let Some(preset) = ThemeFamily::ALL.get(index) {
+            Desktop::builtin(mode, *preset)
+        } else {
+            use bruhs_models::theme;
+            let Some(theme) = self
+                .themes(field.mode().expect("palette mode"))
+                .nth(index - ThemeFamily::ALL.len())
+            else {
+                return current;
+            };
+            let roles = theme::parse_tokens(&theme.modes[&mode.into()]);
+            let reference = (*ThemeFamily::Bruhs.palette(mode)).into();
+            Desktop::resolve(mode, theme::resolve(&roles, &reference).into(), &roles)
+        };
+        desktop
+            .with_detail_rows(current.detail_rows)
+            .with_effort_bars(current.effort_bars.is_some())
+            .with_code_wrap(current.wrap_code)
+    }
+}
+
+impl Choices {
+    pub(crate) fn customized(&self) -> bool {
+        [
+            ("scheme", "system"),
+            ("light_theme", "bruhs"),
+            ("dark_theme", "bruhs"),
+        ]
+        .into_iter()
+        .any(|(key, default)| {
+            self.get("appearance", key)
+                .and_then(Value::as_str)
+                .is_some_and(|v| v != default)
+        }) || ["light", "dark"]
+            .into_iter()
+            .any(|key| self.get("custom_themes", key).is_some_and(Value::is_string))
+    }
+
+    pub(crate) fn reset(&mut self) {
+        for field in [Field::Light, Field::Dark, Field::Scheme] {
+            let _ = self.select(field, 0);
+        }
+    }
+}

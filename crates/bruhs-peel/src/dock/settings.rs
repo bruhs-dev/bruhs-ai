@@ -11,6 +11,7 @@ mod reveal;
 pub(crate) mod roles;
 pub(super) use restore::button_while_customized as restore_button;
 mod sharing;
+mod themes;
 pub(crate) mod trusted;
 pub(crate) mod voice;
 mod wrapping;
@@ -62,6 +63,7 @@ const TRUSTED: u64 = 16;
 const WORD_WRAP: u64 = 17;
 const BROWSER: u64 = 18;
 const SCHEDULED: u64 = 19;
+const THEME: u64 = 20;
 const NOTICES: Key = "settings-notices";
 const SITE: Key = "settings-site";
 
@@ -100,6 +102,7 @@ pub(crate) enum Edit {
     Query(String),
     Wrap(Option<bool>),
     Browser(browser::Change),
+    Theme(themes::Change),
     Clear,
     Collapse,
     Section(u64),
@@ -158,7 +161,7 @@ impl Offered {
             id if reveal::is_row(id) => self.has(reveal::page_of(id)),
             ABOUT | LICENSES => self.about,
             SCHEDULED => self.scheduled,
-            BROWSER => cfg!(target_os = "macos"),
+            BROWSER | THEME => cfg!(target_os = "macos"),
             SHARING => self.phone || self.trusted,
             VOICE => self.voice,
             PROVIDERS => self.runtimes,
@@ -172,6 +175,7 @@ impl Offered {
 #[derive(Default)]
 pub(super) struct Settings {
     pub(super) expanded: bool,
+    choosing_theme: Option<crate::appearance::choices::Field>,
     query: String,
     results: Rows,
     about: Option<AboutPage>,
@@ -280,6 +284,7 @@ impl Settings {
                 "comfortable wide full",
             ),
             (APPEARANCE, "Appearance", "Appearance", "display"),
+            (THEME,"Color scheme","Appearance","system light dark theme themes pandan blueberry persimmon mangosteen"),
             (WORD_WRAP, "Word wrap", "Appearance", "code diffs previews line wrapping"),
             (
                 PROVIDERS,
@@ -722,6 +727,7 @@ impl Sidebar {
             }
             Edit::Wrap(wrap) => self.set_word_wrap(wrap, cx),
             Edit::Browser(event) => self.edit_browser(event, cx),
+            Edit::Theme(event) => self.theme_event(event, cx),
             Edit::Restore => {
                 if self
                     .dock
@@ -874,12 +880,14 @@ impl Sidebar {
                         self.dock.diagnostics.start(cx);
                         cx.focus("settings-diagnostics");
                     }
-                    APPEARANCE | CHAT_WIDTH | WORD_WRAP => {
+                    APPEARANCE | CHAT_WIDTH | WORD_WRAP | THEME => {
                         if inbox {
                             self.dock.inbox.back(cx);
                         }
                         self.show_appearance(origin, cx);
-                        if id == WORD_WRAP {
+                        if id == THEME {
+                            cx.focus("theme-scheme");
+                        } else if id == WORD_WRAP {
                             cx.focus(self.wrap_key());
                         } else if id == APPEARANCE {
                             cx.focus("settings-appearance");

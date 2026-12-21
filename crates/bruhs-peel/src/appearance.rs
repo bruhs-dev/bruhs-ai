@@ -7,6 +7,7 @@ use peel::{Font, Rgb, TextStyle, Theme};
 use serde::Deserialize;
 use std::cell::Cell;
 
+pub(crate) mod choices;
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) mod fixture;
 #[cfg(test)]
@@ -18,7 +19,13 @@ pub(crate) struct Wrapping {
 }
 
 impl crate::Sidebar {
-    pub(crate) fn apply_launch_appearance(&mut self, desktop: Desktop) {
+    pub(crate) fn apply_launch_appearance(&mut self, desktop: Desktop, choices: choices::Choices) {
+        self.layout.themes.attach(choices);
+        let desktop = if !self.layout.themes.edits.is_empty() {
+            self.layout.themes.resolve(desktop)
+        } else {
+            desktop
+        };
         self.appearance = self
             .layout
             .wrapping

@@ -137,7 +137,7 @@ struct Changes {
     day_plan: Option<Option<Arc<super::dock::DayPlanReceipt>>>,
     width: Option<super::details::ChatWidth>,
     wrap: Option<Option<bool>>,
-    browser: Option<serde_json::Value>,
+    preferences: std::collections::BTreeMap<&'static str, serde_json::Value>,
     alerts: Option<crate::alerts::Preferences>,
     code: Option<crate::chat::CodePreferences>,
     shortcuts: Option<Arc<Vec<bruhs_models::logic::keybindings::Keybinding>>>,
@@ -466,11 +466,9 @@ fn patch(bytes: &[u8], changes: &Changes, written: u64) -> serde_json::Result<Ve
         );
         add("keybinding_schema", b"1".to_vec());
     }
-    if let Some(edits) = &changes.browser {
-        add(
-            "browser_preferences",
-            sidebar::browser_bytes(fields.get("browser_preferences").copied(), edits)?,
-        );
+    for (&section, edits) in &changes.preferences {
+        let value = sidebar::preference_bytes(fields.get(section).copied(), edits)?;
+        add(section, value);
     }
     if let Some(wrap) = changes.wrap {
         add(

@@ -197,3 +197,57 @@ fn settings_browser_recording_preferences_and_reset_preserve_profiles() {
         serde_json::from_value(prefs.clone()).unwrap();
     assert!(!settings.has_changed_settings());
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn settings_theme_persists_each_scheme_and_preserves_installed_themes_on_reset() {
+    use peel::App;
+    let dir = bruhs_os::temp::tempdir().unwrap();
+    let path = fixture(dir.path());
+    let mut data = read(&path);
+    let themes = json!([{"bruhs-theme":1,"name":"Sky","modes":{"dark":{"canvas":"#152235"}}}]);
+    data["appearance"] = json!({"scheme":"dark","contrast":104,"light_theme":"grove","extra":23});
+    data["custom_themes"] = json!({"dark":"sky","themes":themes,"foreign":9});
+    fs::write(&path, serde_json::to_vec(&data).unwrap()).unwrap();
+    let mut ui = window(dir.path(), &path).unwrap();
+    assert!(ui.shortcut(peel::Shortcut::character(',', false, false), Some("draft")));
+    assert!(ui.input("settings-search", Input::Edit("color scheme".into())));
+    assert!(ui.input("settings-search", Input::Activate));
+    assert_eq!(ui.take_focus(), Some("theme-scheme"));
+    for (key, index) in [("theme-dark-family", 4), ("theme-scheme", 1)] {
+        assert!(ui.input(key, Input::Activate));
+        assert!(ui.input("theme-choices", Input::Open(index)));
+    }
+    save(&mut ui);
+    drop(ui);
+    let saved = read(&path);
+    assert_eq!(
+        saved["appearance"],
+        json!({"scheme":"light","contrast":104,"light_theme":"grove","dark_theme":"iris","extra":23})
+    );
+    assert_eq!(
+        saved["custom_themes"],
+        json!({"dark":null,"themes":themes,"foreign":9})
+    );
+    let mut ui = window(dir.path(), &path).unwrap();
+    assert!(!ui.model().theme().unwrap().dark);
+    assert!(ui.shortcut(peel::Shortcut::character(',', false, false), Some("draft")));
+    for key in [
+        "settings-notifications",
+        "settings-restore-device",
+        "settings-restore-device-confirm",
+    ] {
+        assert!(
+            ui.input(key, Input::Activate),
+            "theme defaults unavailable at {key}"
+        );
+    }
+    save(&mut ui);
+    drop(ui);
+    let saved = read(&path);
+    assert_eq!(saved["appearance"]["scheme"], "system");
+    assert_eq!(saved["appearance"]["light_theme"], "bruhs");
+    assert_eq!(saved["appearance"]["dark_theme"], "bruhs");
+    assert_eq!(saved["appearance"]["extra"], 23);
+    assert_eq!(saved["custom_themes"]["themes"], themes);
+}
