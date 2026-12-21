@@ -233,10 +233,17 @@ fn advance(step: Step, directory: &Path) -> Option<Step> {
             assert!(window.firstResponder().as_deref() == Some(&*table));
             capture(window, directory, "response");
             assert!(row_name(&table, 1).contains("fruit"));
+            assert!(row_name(&table, 1).ends_with("Collapsed"));
+            let attach = control(window, "api-attach");
+            let tree = table.enclosingScrollView().expect("response area");
+            assert!((tree.frame().size.width - attach.frame().size.width).abs() < 2.);
+
             assert!(window.makeFirstResponder(Some(&table)));
             send_key(window, "\u{f701}", 125, Mod::empty());
             enter(window);
             assert!((0..list().numberOfRows()).any(|i| row_name(&list(), i).contains("Gala")));
+            assert!(row_name(&list(), 1).ends_with("Expanded"));
+            assert_eq!(list().selectedRow(), 1);
             capture(window, directory, "json");
             let tab = control(window, "api-json");
             assert!(window.makeFirstResponder(Some(&tab)));

@@ -466,3 +466,34 @@ fn apple_api_response_starts_in_the_tree_and_remembers_the_selected_tab() {
     }
     assert_eq!(service.sent.lock().unwrap().len(), 3);
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn apple_api_tree_exposes_expansion_and_keeps_attach_aligned_with_the_response() {
+    let (mut ui, service, _) = window(false);
+    press(&mut ui, "api-send");
+    press(&mut ui, "api-confirm");
+    run(&mut ui, API);
+    for expanded in [false, true, false] {
+        let list = ui.node(LIST).expect("JSON tree");
+        let Control::List { rows, .. } = &list.control else {
+            panic!("Expected the API tree")
+        };
+        let fruit = &rows.items()[1];
+        let name = fruit.display_text(", ");
+        let state = if expanded { "Expanded" } else { "Collapsed" };
+        assert!(
+            name.contains("fruit") && name.ends_with(state),
+            "JSON property is missing its expansion state: {name}"
+        );
+        assert_eq!(rows.items().len(), if expanded { 3 } else { 2 });
+        if expanded {
+            assert_eq!(rows.items()[2].trailing, None);
+        }
+        let attach = ui.node("api-attach").unwrap().bounds;
+        assert_eq!(list.bounds.x, attach.x);
+        assert_eq!(list.bounds.width, attach.width);
+        assert!(ui.input(LIST, Input::Open(fruit.id)));
+    }
+    assert_eq!(service.sent.lock().unwrap().len(), 1);
+}

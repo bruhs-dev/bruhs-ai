@@ -40,7 +40,7 @@ fn area(
         ..appearance::outline(&theme, theme.surface)
     })
 }
-fn response_info(response: &ApiResponse) -> View<Action> {
+fn response_info(response: &ApiResponse, width: u16) -> View<Action> {
     use peel::Rgb;
     let theme = appearance::theme();
     let colors = appearance::prose().palette;
@@ -109,16 +109,17 @@ fn response_info(response: &ApiResponse) -> View<Action> {
             .height(22),
         );
     }
+    let hint = if width >= 410 { 20 } else { 38 };
     parts.push(
         note(
             "api-response-hint",
             "Response from the last send. HTML is displayed as text.",
         )
-        .height(38),
+        .height(hint),
     );
     column(parts)
         .gap(5)
-        .height(if response.redacted { 92 } else { 65 })
+        .height(hint + if response.redacted { 54 } else { 27 })
 }
 
 fn review_document(text: &str) -> View<Action> {
@@ -235,16 +236,29 @@ impl Client {
         );
     }
     fn list(&self, name: &str) -> View<Action> {
-        list_box(LIST, name, self.rows.clone(), |i| edit(Edit::Select(i)))
+        let mut rows = self.rows.clone();
+        if cfg!(target_os = "macos") && self.tab == Tab::Response {
+            let theme = appearance::theme();
+            let edge = appearance::pane_border(theme.window);
+            rows = rows.with_headers(|_| 1).with_cards(peel::CardStyle {
+                fill: theme.window,
+                ring: edge,
+                divider: edge,
+                radius: 8,
+                max_width: 0,
+                margin: 0,
+            });
+        }
+        list_box(LIST, name, rows, |i| edit(Edit::Select(i)))
             .initial_selection(self.first)
             .wrap_navigation()
     }
-    fn response_controls(&self, parts: &mut Vec<View<Action>>, write: bool) {
+    fn response_controls(&self, parts: &mut Vec<View<Action>>, write: bool, width: u16) {
         let Some(response) = &self.response else {
             return;
         };
         if cfg!(target_os = "macos") {
-            parts.push(response_info(response));
+            parts.push(response_info(response, width));
             let tabs = appearance::controls().segmented_fit(
                 "api-response-tabs",
                 appearance::theme().window,
@@ -306,13 +320,13 @@ impl Client {
                     bruhs_ui::controls::ButtonStyle::Outline,
                     appearance::theme().window,
                 )
-                .height(28)
+                .width(width)
         } else {
             control("api-attach", "Add response to draft", Edit::Attach).height(34)
         };
         parts.push(attach.enabled(write));
     }
-    pub(in crate::panel) fn view(&self, write: bool) -> View<Action> {
+    pub(in crate::panel) fn view(&self, write: bool, width: u16) -> View<Action> {
         let mut parts = vec![row([
             heading("api-heading", "API client"),
             control("api-refresh", "Reload", Edit::Refresh)
@@ -363,7 +377,9 @@ impl Client {
                         parts.push(self.list("Project API proposals"));
                     }
                 }
-                Tab::Response => self.response_controls(&mut parts, write),
+                Tab::Response => {
+                    self.response_controls(&mut parts, write, width.saturating_sub(20))
+                }
             }
         }
         column(parts).gap(8).padding(10)

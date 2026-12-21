@@ -212,7 +212,7 @@ impl Sidebar {
         column([
             row(modes).gap(6).padding_xy(10, 6).height(44),
             if p.api.active {
-                p.api.view(self.project_data_writable())
+                p.api.view(self.project_data_writable(), p.width)
             } else if p.database.active {
                 p.database.browser(self.project_data_writable())
             } else {

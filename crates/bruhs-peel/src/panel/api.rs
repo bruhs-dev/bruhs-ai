@@ -260,17 +260,24 @@ impl Client {
                                     } else {
                                         "▸ ".into()
                                     };
-                                    items.push(
-                                        Item::new(
-                                            self.first + i as u64,
-                                            format!(
-                                                "{}{prefix}{}",
-                                                "  ".repeat(line.depth.min(12)),
-                                                line.text
-                                            ),
-                                        )
-                                        .tooltip(line.text.as_str()),
-                                    );
+                                    let item = Item::new(
+                                        self.first + i as u64,
+                                        format!(
+                                            "{}{prefix}{}",
+                                            "  ".repeat(line.depth.min(12)),
+                                            line.text
+                                        ),
+                                    )
+                                    .tooltip(line.text.as_str());
+                                    items.push(if cfg!(target_os = "macos") && line.expandable {
+                                        item.trailing(if line.expanded {
+                                            "Expanded"
+                                        } else {
+                                            "Collapsed"
+                                        })
+                                    } else {
+                                        item
+                                    });
                                 }
                                 self.lines = lines;
                             }
