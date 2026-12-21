@@ -30,6 +30,7 @@ mod removal;
 #[cfg(feature = "peel-actions")]
 pub(super) mod tasks;
 mod terminal;
+mod thread;
 
 pub(super) const DEVELOPMENT: bool = cfg!(debug_assertions);
 
@@ -125,9 +126,14 @@ fn connect(host: &Host) -> Result<Catalog, Failure> {
     let workspace = vault.workspace(host).map_err(classify)?;
     let transport = transport(&vault)?;
     let client = HostClient::new(host.clone(), transport, DEVELOPMENT).map_err(classify)?;
-    let mut result = catalog_with_terminal(
+    let mut result = catalog_with_feeds(
         client,
-        terminal::watch,
+        |runtime, client, device| {
+            (
+                terminal::watch(runtime.clone(), client.clone(), device),
+                Some(thread::watch(runtime, client, device)),
+            )
+        },
         workspace.pinned,
         validate_saved,
         #[cfg(any(feature = "peel-actions", test))]
@@ -250,10 +256,10 @@ fn catalog<T: Transport + 'static, S: bruhs_mobile_client::vault::SecretStore>(
     validate: impl Fn(&Host) -> Result<(), Failure> + Send + Sync + 'static,
     storage: Option<impl Fn() -> Vault<S> + Send + Sync + 'static>,
 ) -> Result<Catalog, Failure> {
-    catalog_with_terminal(client, |_, _, _| None, pins, validate, storage)
+    catalog_with_feeds(client, |_, _, _| (None, None), pins, validate, storage)
 }
 
-fn catalog_with_terminal<
+fn catalog_with_feeds<
     T: Transport + 'static,
     #[cfg(any(feature = "peel-actions", test))] S: bruhs_mobile_client::vault::SecretStore,
 >(
@@ -262,7 +268,10 @@ fn catalog_with_terminal<
         tokio::runtime::Handle,
         Arc<HostClient<T>>,
         &MobileDevice,
-    ) -> Option<bruhs_peel::companion::pages::terminal::Watch>,
+    ) -> (
+        Option<bruhs_peel::companion::pages::terminal::Watch>,
+        Option<bruhs_peel::companion::live::Watch>,
+    ),
     pins: BTreeSet<String>,
     validate: impl Fn(&Host) -> Result<(), Failure> + Send + Sync + 'static,
     #[cfg(any(feature = "peel-actions", test))] storage: Option<
@@ -286,10 +295,10 @@ fn catalog_with_terminal<
     let terminal_device = device.id;
     let host = bruhs_mobile_client::host::host_title(client.host()).to_owned();
     let client = Arc::new(client);
-    let terminal = watch(runtime.handle().clone(), client.clone(), &device);
+    let (terminal, thread) = watch(runtime.handle().clone(), client.clone(), &device);
     let service = Arc::new((runtime, client, validate));
     let reads = service.clone();
-    let catalog = Catalog::new(threads, pins, move |id, before| {
+    let mut catalog = Catalog::new(threads, pins, move |id, before| {
         let (runtime, client, validate) = &*reads;
         validate(client.host())?;
         let result = runtime.block_on(async {
@@ -301,6 +310,9 @@ fn catalog_with_terminal<
     });
     #[cfg(any(feature = "peel-actions", test))]
     let actions = service.clone();
+    if let Some(watch) = thread {
+        catalog.set_thread_watch(watch);
+    }
     #[cfg(any(feature = "peel-actions", test))]
     let queue_scopes = device.scopes.clone();
     #[cfg(any(feature = "peel-actions", test))]

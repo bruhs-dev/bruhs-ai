@@ -53,6 +53,10 @@ impl Transcript {
         &self.page
     }
 
+    pub(super) fn shared_page(&self) -> Arc<MobileThreadSnapshot> {
+        self.page.clone()
+    }
+
     pub(super) fn model(&self) -> &str {
         &self.page.model
     }

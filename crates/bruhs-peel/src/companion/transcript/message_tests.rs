@@ -1065,3 +1065,6 @@ fn phone_project_search_navigates_from_the_first_thread_with_an_empty_query() {
     assert!(ui.node("search").is_none());
     assert_eq!(ui.model().results.disclosure_at(0), Some(true));
 }
+
+#[path = "message_tests/live.rs"]
+mod live;

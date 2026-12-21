@@ -31,6 +31,7 @@ pub mod commands;
 mod conversation;
 pub mod creation;
 mod directory;
+pub mod live;
 pub mod media;
 pub mod outbox;
 pub mod pages;
@@ -83,6 +84,7 @@ pub struct Inbox {
     opened: Option<u64>,
     thread_access: bool,
     reader: Option<Reader>,
+    live: live::Live,
     history: Option<History>,
     reading: bool,
     earlier_failed: bool,
@@ -116,6 +118,7 @@ pub enum Action {
     SwitchThread(u64),
     Refresh,
     Follow,
+    Frame(live::Frame),
     Earlier,
     Read(u64, Option<usize>, Option<Arc<MobileThreadSnapshot>>),
     Back,
@@ -166,6 +169,7 @@ impl Inbox {
             opened: None,
             thread_access: false,
             reader: None,
+            live: Default::default(),
             history: None,
             reading: false,
             earlier_failed: false,
@@ -202,7 +206,7 @@ impl Inbox {
         cx.cancel("history");
         cx.cancel("message-copy");
         cx.cancel("answer-picker");
-        cx.cancel("follow");
+        self.stop_follow(cx);
         cx.cancel("diff");
         cx.cancel("thread-models");
         self.stop_media(cx);
@@ -236,7 +240,7 @@ impl Inbox {
         if !matches!(self.history, Some(History::Ready(_))) {
             self.history = Some(History::Loading);
         }
-        cx.cancel("follow");
+        self.stop_follow(cx);
         self.commands.cancel_loading(cx);
         self.reading = true;
         self.earlier_failed = false;
@@ -247,20 +251,24 @@ impl Inbox {
         });
     }
 
-    fn follow(&self, cx: &mut Context<Action>) {
-        if self.foreground
-            && self.terminal.is_none()
-            && self.pages.connection.is_some()
-            && self
-                .opened()
-                .is_some_and(|t| t.state == bruhs_models::mobile::MobileThreadState::Running)
-            && matches!(self.history, Some(History::Ready(_)))
-        {
-            cx.after(
-                "follow",
-                std::time::Duration::from_millis(bruhs_models::mobile::REFRESH_MS),
-                Action::Follow,
-            );
+    fn apply_snapshot(&mut self, key: u64, snapshot: Arc<MobileThreadSnapshot>) {
+        let thread = &mut self.threads[usize::try_from(key).expect("valid catalog index")];
+        let changed = *thread != snapshot.thread;
+        if changed {
+            thread.clone_from(&snapshot.thread);
+        }
+        if let Some(History::Ready(page)) = &mut self.history {
+            page.update(snapshot);
+        } else {
+            self.history = Some(History::Ready(Box::new(transcript::Transcript::new(
+                snapshot,
+                self.mode,
+                cfg!(target_os = "ios"),
+                self.can_quote(),
+            ))));
+        }
+        if changed {
+            self.refresh();
         }
     }
 
@@ -477,7 +485,12 @@ impl App for Inbox {
                 });
                 return;
             }
-            Action::Follow if !self.foreground || self.terminal.is_some() => return,
+            Action::Frame(frame) => return self.frame(frame, cx),
+            Action::Follow
+                if !self.foreground || self.terminal.is_some() || self.changes.is_some() =>
+            {
+                return
+            }
             Action::Connection(_) => return,
             Action::Outbox(event) => {
                 self.queue_action(event, cx);
@@ -679,25 +692,9 @@ impl App for Inbox {
                     }
                     self.deliver_next(cx);
                 }
-                let thread = &mut self.threads[usize::try_from(key).expect("valid catalog index")];
-                let changed = *thread != snapshot.thread;
-                if changed {
-                    thread.clone_from(&snapshot.thread);
-                }
-                if let Some(History::Ready(page)) = &mut self.history {
-                    page.update(snapshot);
-                } else {
-                    self.history = Some(History::Ready(Box::new(transcript::Transcript::new(
-                        snapshot,
-                        self.mode,
-                        cfg!(target_os = "ios"),
-                        self.can_quote(),
-                    ))));
-                }
+                self.apply_snapshot(key, snapshot);
                 self.follow(cx);
-                if !changed {
-                    return;
-                }
+                return;
             }
             Action::Pin => {
                 let Some(id) = self.opened().map(|t| t.id.clone()) else {

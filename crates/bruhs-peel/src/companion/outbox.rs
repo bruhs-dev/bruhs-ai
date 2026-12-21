@@ -215,11 +215,15 @@ impl Inbox {
             });
             if error == Failure::Unavailable {
                 queue.offline = true;
+                self.stop_follow(cx);
             }
         }
     }
 
     pub(super) fn reload_outbox(&mut self, offline: bool, cx: &mut Context<Action>) {
+        if offline && self.outbox.is_some() {
+            self.stop_follow(cx);
+        }
         if let Some(queue) = &mut self.outbox {
             queue.offline = offline;
             if let Err(reason) = queue.change(Edit::Read) {
@@ -374,6 +378,7 @@ impl Inbox {
             Event::Probed(Ok(())) => {
                 queue.offline = false;
                 self.deliver_next(cx);
+                self.follow(cx);
             }
             Event::Probed(Err(reason)) => {
                 self.outbox_error(reason, cx);

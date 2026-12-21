@@ -115,10 +115,15 @@ pub struct Catalog {
     threads: Vec<MobileThread>,
     pins: BTreeSet<String>,
     read: super::Reader,
+    watch: Option<super::live::Watch>,
     connection: Option<super::pages::Connection>,
 }
 
 impl Catalog {
+    pub fn set_thread_watch(&mut self, watch: super::live::Watch) {
+        self.watch = Some(watch);
+    }
+
     pub fn set_outbox(&mut self, outbox: super::outbox::Outbox) {
         self.outbox = Some(outbox);
     }
@@ -187,6 +192,7 @@ impl Catalog {
             outbox: None,
             pins,
             read: Arc::new(read),
+            watch: None,
             connection: None,
         }
     }
@@ -249,7 +255,7 @@ impl Inbox {
         } else {
             self.cancel_terminal(cx);
             cx.cancel("outbox");
-            cx.cancel("follow");
+            self.stop_follow(cx);
             if !matches!(self.capture, super::media::Capture::Picking) {
                 self.stop_media(cx);
             }
@@ -493,7 +499,7 @@ impl App for Paired {
             if let Screen::Open(inbox) = &mut self.screen {
                 inbox.update(action, cx);
                 if self.incoming.is_some() {
-                    cx.cancel("follow");
+                    inbox.stop_follow(cx);
                     cx.cancel("outbox");
                 }
             }
@@ -616,12 +622,14 @@ impl App for Paired {
                     outbox,
                     pins,
                     read,
+                    watch,
                     connection,
                 } = Arc::unwrap_or_clone(catalog);
                 if let Ok(mut inbox) = Inbox::new(threads, pins) {
                     inbox.pages.appearance = connection.as_ref().and_then(|c| c.appearance);
                     inbox.system_appearance_changed(self.mode == ThemeMode::Dark);
                     inbox.reader = Some(read);
+                    inbox.live.watch = watch;
                     inbox.pages.connection = connection;
                     inbox.foreground = self.foreground;
                     inbox.outbox = outbox;
