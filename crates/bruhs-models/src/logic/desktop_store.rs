@@ -213,6 +213,7 @@ pub mod keys {
         "editor_id",
         "chat_width",
         "fonts",
+        "browser_preferences",
         "thread_notifications",
         "task_view_mode",
         "health_interval",

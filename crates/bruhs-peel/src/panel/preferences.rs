@@ -1,8 +1,10 @@
 use bruhs_models::Uuid;
+use bruhs_ui::browser::BrowserPreferences;
 use peel::{WebAppearance, WebOptions};
 use serde::Deserialize;
 use serde_json::value::RawValue;
 use std::collections::HashSet;
+use std::sync::Arc;
 
 const INVALID: &str = "Could not read saved browser preferences.";
 const PROFILE: &str = "Could not verify the saved browser profile.";
@@ -10,7 +12,6 @@ const PROFILE: &str = "Could not verify the saved browser profile.";
 #[derive(Deserialize)]
 #[serde(default)]
 struct Settings<'a> {
-    open_links_in_app: bool,
     zoom_percent: u16,
     appearance: String,
     #[serde(deserialize_with = "viewport")]
@@ -23,7 +24,6 @@ struct Settings<'a> {
 impl Default for Settings<'_> {
     fn default() -> Self {
         Self {
-            open_links_in_app: false,
             zoom_percent: 100,
             appearance: "system".into(),
             viewport: None,
@@ -93,11 +93,11 @@ fn viewport<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<(u16, u16)>
     }
 }
 
-pub(super) type Page = Result<(WebOptions, bool), &'static str>;
+pub(crate) type Page = Result<(WebOptions, Arc<BrowserPreferences>), &'static str>;
 
 pub(super) fn page(value: Option<&RawValue>) -> Page {
     let Some(raw) = value.filter(|v| v.get() != "null") else {
-        return Ok((WebOptions::default(), false));
+        return Ok((WebOptions::default(), Arc::default()));
     };
     let settings: Settings<'_> = object(raw)?;
     let appearance = match settings.appearance.as_str() {
@@ -135,12 +135,12 @@ pub(super) fn page(value: Option<&RawValue>) -> Page {
             profile: settings.default_profile.map(Uuid::into_bytes),
             appearance,
         },
-        settings.open_links_in_app,
+        Arc::new(object::<BrowserPreferences>(raw)?),
     ))
 }
 
 #[cfg(target_os = "macos")]
-pub(super) fn read(path: &std::path::Path) -> Page {
+pub(crate) fn read(path: &std::path::Path) -> Page {
     #[derive(Deserialize)]
     struct Workspace<'a> {
         #[serde(borrow)]
@@ -150,12 +150,61 @@ pub(super) fn read(path: &std::path::Path) -> Page {
     let bytes = match std::fs::read(path) {
         Ok(bytes) => bytes,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            return Ok((WebOptions::default(), false))
+            return Ok((WebOptions::default(), Arc::default()))
         }
         Err(_) => return Err(INVALID),
     };
     let workspace: Workspace<'_> = serde_json::from_slice(&bytes).map_err(|_| INVALID)?;
     page(workspace.browser_preferences)
+}
+
+impl super::Panel {
+    pub(crate) fn browser_settings(&self) -> Result<&BrowserPreferences, &'static str> {
+        self.preview.options().map(|_| self.preview.prefs.as_ref())
+    }
+
+    pub(crate) fn browser_edits(&self) -> Option<&serde_json::Value> {
+        self.preview.edits.as_ref()
+    }
+
+    pub(crate) fn restore_browser_edits(&mut self, value: serde_json::Value) {
+        if let Ok(raw) = serde_json::value::to_raw_value(&value) {
+            self.restore_browser(Some(&raw));
+            self.preview.edits = Some(value);
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    pub(crate) fn pending_browser(&self) -> Option<&std::path::Path> {
+        self.preview.link_settings().ok().flatten()
+    }
+
+    #[cfg(target_os = "macos")]
+    pub(crate) fn finish_browser_read(&mut self, page: Page) {
+        if self.pending_browser().is_some() {
+            self.preview.configure(page);
+        }
+    }
+
+    pub(crate) fn update_browser(&mut self, prefs: BrowserPreferences) -> Result<(), &'static str> {
+        let before = serde_json::to_value(self.browser_settings()?).map_err(|_| INVALID)?;
+        let raw = serde_json::value::to_raw_value(&prefs).map_err(|_| INVALID)?;
+        let mut diff = serde_json::to_value(&prefs).map_err(|_| INVALID)?;
+        diff.as_object_mut()
+            .ok_or(INVALID)?
+            .retain(|k, v| before.get(k) != Some(v));
+        self.preview.apply(page(Some(&raw)))?;
+        self.scripts.suppress_preview = !prefs.auto_show_floating_preview;
+        let writes = self
+            .preview
+            .edits
+            .get_or_insert_with(|| serde_json::json!({}));
+        writes
+            .as_object_mut()
+            .ok_or(INVALID)?
+            .extend(diff.as_object().ok_or(INVALID)?.clone());
+        Ok(())
+    }
 }
 
 #[cfg(test)]

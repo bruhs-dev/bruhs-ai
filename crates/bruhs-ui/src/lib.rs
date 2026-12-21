@@ -12,6 +12,7 @@ pub mod badge;
 pub mod banner;
 #[cfg(feature = "gpui")]
 pub mod breadcrumb;
+pub mod browser;
 #[cfg(feature = "gpui")]
 pub mod button;
 pub mod calendar;
