@@ -60,6 +60,7 @@ pub(super) fn enabled() -> bool {
             arg.as_str(),
             "--live"
                 | "--recovery"
+                | "--offline-resume"
                 | "--sizing"
                 | "--creation"
                 | "--history"

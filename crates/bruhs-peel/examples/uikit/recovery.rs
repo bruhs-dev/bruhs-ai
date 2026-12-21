@@ -1,6 +1,9 @@
 use super::*;
 use bruhs_models::mobile::REFRESH_MS;
 
+#[path = "resume.rs"]
+mod resume;
+
 const FALLBACK: &str = "Recovered with a snapshot.";
 const RESUMED: &str = "Following the thread after resume.";
 
@@ -11,7 +14,7 @@ thread_local! {
 }
 
 pub(super) fn enabled() -> bool {
-    std::env::args().any(|arg| arg == "--recovery")
+    resume::enabled() || std::env::args().any(|arg| arg == "--recovery")
 }
 
 fn update(page: &mut MobileThreadSnapshot, text: &str) {
@@ -22,6 +25,9 @@ fn update(page: &mut MobileThreadSnapshot, text: &str) {
 }
 
 pub(super) fn catalog() -> Catalog {
+    if resume::enabled() {
+        return resume::catalog();
+    }
     let mut thread = crate::catalog::threads().remove(0);
     thread.last_turn = None;
     let mut catalog = Catalog::new(
@@ -75,6 +81,9 @@ impl Drop for Connection {
 }
 
 pub(super) fn check(root: &UIView) -> Option<&'static str> {
+    if resume::enabled() {
+        return resume::check(root);
+    }
     let reads = READS.load(Ordering::SeqCst);
     assert!(reads <= 2, "unexpected poll after resume");
     if control(root, "directory").is_some() {

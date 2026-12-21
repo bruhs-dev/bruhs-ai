@@ -1,0 +1,244 @@
+use super::*;
+use bruhs_models::mobile::MobileScope;
+use bruhs_peel::companion::{
+    outbox::{Edit, Outbox, State},
+    pages::Drafts,
+};
+
+const DRAFT: &str = "Add the café stop 🍊";
+const SNAPSHOT: &str = "The guide changed while away.";
+const DELTA: &str = "Route checked.";
+
+thread_local! {
+    static OPENED: Cell<Option<Instant>> = const { Cell::new(None) };
+    static ANCHOR: Cell<Option<NSRange>> = const { Cell::new(None) };
+    static FALLBACK_TIME: Cell<Option<Duration>> = const { Cell::new(None) };
+    static ACTIVE: Cell<Option<Instant>> = const { Cell::new(None) };
+    static SCROLLED: Cell<bool> = const { Cell::new(false) };
+    static START_MEASURED: Cell<bool> = const { Cell::new(false) };
+    static DELIVERED: Cell<bool> = const { Cell::new(false) };
+}
+
+pub(super) fn enabled() -> bool {
+    std::env::args().any(|arg| arg == "--offline-resume")
+}
+
+pub(super) fn catalog() -> Catalog {
+    let mut thread = crate::catalog::threads().remove(0);
+    thread.last_turn = None;
+    let mut connection = read_only();
+    connection.device.scopes.insert(MobileScope::Prompt);
+    connection.submit = Some(Arc::new(|_| panic!("unexpected submission")));
+    connection.drafts = Some(Drafts {
+        values: [(thread.id.clone(), DRAFT.into())].into(),
+        save: Arc::new(|_, _| panic!("unexpected draft write")),
+    });
+    let mut catalog = Catalog::new(
+        vec![thread.clone()],
+        Default::default(),
+        move |id, before| {
+            assert_eq!(id, thread.id);
+            assert!(before.is_none());
+            let n = READS.fetch_add(1, Ordering::SeqCst);
+            assert!(n < 3, "unexpected snapshot after resuming");
+            if n == 1 {
+                return Err(Failure::Unavailable);
+            }
+            let mut page = crate::catalog::history(thread.clone());
+            page.thread.state = MobileThreadState::Idle;
+            page.thread.needs_answer = n == 0;
+            let reply = &mut page.messages[1];
+            reply.text = format!(
+                "{}\n\n{SELECTION}\n\n{}",
+                "Taking the river path.\n\n".repeat(12),
+                "Continue through the garden.\n\n".repeat(48)
+            );
+            reply.full_bytes = reply.text.len();
+            let tail = page.messages.last_mut().expect("tail");
+            tail.text = if n == 0 {
+                "Which path should I take?".into()
+            } else {
+                SNAPSHOT.into()
+            };
+            tail.full_bytes = tail.text.len();
+            Ok(page)
+        },
+    )
+    .with_connection(connection);
+    catalog.set_outbox(
+        Outbox::new(
+            Arc::new(|edit| {
+                assert!(matches!(edit, Edit::Read));
+                Ok(State::default())
+            }),
+            Arc::new(|| panic!("unexpected outbox probe")),
+            Arc::new(|_, _| panic!("unexpected outbox delivery")),
+        )
+        .expect("empty outbox"),
+    );
+    catalog.set_thread_watch(Arc::new(|initial| {
+        STARTED.set(STARTED.get() + 1);
+        CLOSED.set(false);
+        let result = match STARTED.get() {
+            1 => {
+                assert!(initial.thread.needs_answer);
+                OPENED.set(Some(Instant::now()));
+                Err(Failure::Unavailable)
+            }
+            2 => {
+                assert!(ACTIVE.get().is_some());
+                let mut page = (*initial).clone();
+                assert!(!page.thread.needs_answer);
+                let tail = page.messages.last_mut().expect("reply");
+                assert_eq!(tail.text, SNAPSHOT);
+                tail.text.push_str("\n\n");
+                tail.text.push_str(DELTA);
+                tail.full_bytes = tail.text.len();
+                Ok(page)
+            }
+            _ => panic!("more than one resumed subscription"),
+        };
+        Box::new(Connection(Some(result)))
+    }));
+    catalog
+}
+
+fn verify_anchor(history: &UITextView, anchor: NSRange) -> f64 {
+    assert_eq!(selected(history), anchor);
+    assert_eq!(
+        history.text().substringWithRange(anchor).to_string(),
+        SELECTION
+    );
+    let start = history.selectedTextRange().expect("selection").start();
+    let y = history.caretRectForPosition(&start).origin.y - history.contentOffset().y;
+    assert!((y - 60.).abs() <= 2., "reading position moved to {y}");
+    y
+}
+
+pub(super) fn check(root: &UIView) -> Option<&'static str> {
+    let reads = READS.load(Ordering::SeqCst);
+    assert!(reads <= 3);
+    if control(root, "directory").is_some() {
+        if ACTIVE.get().is_some() {
+            assert_eq!(reads, 3);
+            assert!(CLOSED.get());
+            assert_eq!(STARTED.get(), 2);
+            println!("PEEL_RESUME reads=3 subscriptions=2 closed=true");
+            return Some("paired-offline-resume");
+        }
+        let table = control(root, "working")
+            .or_else(|| control(root, "results"))?
+            .downcast::<UITableView>()
+            .expect("working threads");
+        let count = table.numberOfRowsInSection(0);
+        assert!((1..=2).contains(&count));
+        let row = objc2_foundation::NSIndexPath::indexPathForRow_inSection(count - 1, 0);
+        table
+            .delegate()?
+            .tableView_didSelectRowAtIndexPath(&table, &row);
+        return None;
+    }
+    let opened = OPENED.get()?;
+    let history = control(root, "history")?
+        .downcast::<UITextView>()
+        .expect("thread");
+    let text = history.text().to_string();
+    let editor = control(root, "message")?
+        .downcast::<UITextView>()
+        .expect("composer");
+    assert_eq!(editor.text().to_string(), DRAFT);
+    let send = control(root, "send")?
+        .accessibilityLabel(root.mtm())?
+        .to_string();
+    let Some(anchor) = ANCHOR.get() else {
+        let index = text.find(SELECTION)?;
+        let range = NSRange::new(
+            text[..index].encode_utf16().count(),
+            SELECTION.encode_utf16().count(),
+        );
+        history.layoutIfNeeded();
+        history.becomeFirstResponder();
+        select_range(&history, range);
+        ANCHOR.set(Some(range));
+        return None;
+    };
+    if !SCROLLED.get() {
+        if opened.elapsed() < Duration::from_millis(200) {
+            return None;
+        }
+        assert_eq!(reads, 1);
+        history.layoutIfNeeded();
+        let start = history.selectedTextRange().expect("selection").start();
+        let mut offset = history.contentOffset();
+        offset.y = history.caretRectForPosition(&start).origin.y - 60.;
+        history.setContentOffset(offset);
+        SCROLLED.set(true);
+        return None;
+    }
+    if let Some(active) = ACTIVE.get() {
+        if !text.contains(DELTA) {
+            assert!(
+                active.elapsed() < Duration::from_secs(6),
+                "stale conversation after foreground"
+            );
+            return None;
+        }
+        assert_eq!(reads, 3);
+        assert!(!CLOSED.get());
+        assert_eq!(send, "Send");
+        assert_eq!(text.matches(SNAPSHOT).count(), 1);
+        assert_eq!(text.matches(DELTA).count(), 1);
+        let y = verify_anchor(&history, anchor);
+        if !DELIVERED.replace(true) {
+            println!(
+                "PEEL_RESUME updated_ms={} selected_y={y} draft=true",
+                active.elapsed().as_millis()
+            );
+        }
+        if !review::hold_at("updated") {
+            press(root, "back");
+        }
+        return None;
+    }
+    assert_eq!(STARTED.get(), 1);
+    if send != "Queue reply" {
+        if opened.elapsed() >= Duration::from_millis(500) && !START_MEASURED.replace(true) {
+            let y = verify_anchor(&history, anchor);
+            println!("PEEL_RESUME initial_y={y}");
+        }
+        assert!(
+            opened.elapsed() < Duration::from_secs(6),
+            "failed feed delayed an unanswered request"
+        );
+        return None;
+    }
+    if FALLBACK_TIME.get().is_none() {
+        FALLBACK_TIME.set(Some(opened.elapsed()));
+    }
+    if INACTIVE.get().is_none() && review::hold_at("offline") {
+        return None;
+    }
+    let y = verify_anchor(&history, anchor);
+    let scene = root.window()?.windowScene()?;
+    let delegate = scene.delegate().expect("scene delegate");
+    assert!(CLOSED.get());
+    assert_eq!(reads, 2);
+    if let Some(since) = INACTIVE.get() {
+        if since.elapsed() >= Duration::from_millis(REFRESH_MS + 250) {
+            println!(
+                "PEEL_RESUME inactive_ms={} reads={reads}",
+                since.elapsed().as_millis()
+            );
+            ACTIVE.set(Some(Instant::now()));
+            delegate.sceneDidBecomeActive(&scene);
+        }
+    } else {
+        println!(
+            "PEEL_RESUME fallback_ms={} selected_y={y} draft=true",
+            FALLBACK_TIME.get().expect("observed fallback").as_millis()
+        );
+        delegate.sceneWillResignActive(&scene);
+        INACTIVE.set(Some(Instant::now()));
+    }
+    None
+}
