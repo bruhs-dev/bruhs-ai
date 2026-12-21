@@ -17,13 +17,10 @@ thread_local! {
 }
 
 struct Header {
-    block: Snippet,
+    content: RefCell<Content>,
     language: Retained<NSAttributedString>,
     toggle: Retained<NSButton>,
     wrapped: Cell<Option<bool>>,
-    copy_width: f64,
-    copy: Retained<NSAttributedString>,
-    copied: Retained<NSAttributedString>,
     until: Cell<Option<Instant>>,
     #[cfg(feature = "test-support")]
     board: RefCell<Option<Retained<NSPasteboard>>>,
@@ -47,7 +44,8 @@ define_class!(
             // SAFETY: The button is mounted directly on the owning document view.
             let Some(parent) = (unsafe { self.superview() }) else { return };
             if let Some(view) = parent.downcast_ref::<NSTextView>() {
-                flow::toggle(view, &self.ivars().block);
+                let block = self.ivars().content.borrow().block.clone();
+                flow::toggle(view, &block);
             }
         }
 
@@ -56,7 +54,7 @@ define_class!(
             // SAFETY: The retained parent is queried synchronously on the AppKit thread.
             let Some(parent) = (unsafe { self.superview() }) else { return };
             let Some(view) = parent.downcast_ref::<NSTextView>() else { return };
-            let range = &self.ivars().block.utf16;
+            let range = self.ivars().content.borrow().block.utf16.clone();
             let text = view.string();
             if range.end > text.length() || range.is_empty() { return; }
             let source = text.substringWithRange(NSRange::new(range.start,range.len()));
@@ -104,8 +102,15 @@ fn title(value: &str, style: TextStyle) -> Retained<NSAttributedString> {
     }
 }
 
-impl CopyButton {
-    fn create(view: &NSTextView, block: Snippet, index: usize) -> Retained<Self> {
+struct Content {
+    block: Snippet,
+    copy_width: f64,
+    copy: Retained<NSAttributedString>,
+    copied: Retained<NSAttributedString>,
+}
+
+impl Content {
+    fn new(block: Snippet) -> Self {
         let style = block.style;
         let copy = title(if block.partial { "Copy so far" } else { "Copy" }, style);
         let copied = title(
@@ -116,16 +121,25 @@ impl CopyButton {
             },
             style,
         );
-        let object = Self::alloc(view.mtm()).set_ivars(Header {
+        Self {
             copy_width: (copy.size().width.ceil() + 30.)
                 .max(copied.size().width.ceil() + 12.)
                 .max(68.),
-            language: title(block.label, style),
-            toggle: NSButton::new(view.mtm()),
-            wrapped: Cell::new(None),
             copy,
             copied,
             block,
+        }
+    }
+}
+
+impl CopyButton {
+    fn create(view: &NSTextView, block: Snippet, index: usize) -> Retained<Self> {
+        let style = block.style;
+        let object = Self::alloc(view.mtm()).set_ivars(Header {
+            language: title(block.label, style),
+            toggle: NSButton::new(view.mtm()),
+            wrapped: Cell::new(None),
+            content: RefCell::new(Content::new(block)),
             until: Cell::new(None),
             #[cfg(feature = "test-support")]
             board: RefCell::default(),
@@ -158,28 +172,46 @@ impl CopyButton {
         button
     }
 
+    fn update(&self, block: &Snippet) {
+        let header = self.ivars();
+        let mut content = header.content.borrow_mut();
+        if content.block == *block {
+            return;
+        }
+        let relabel = content.block.partial != block.partial;
+        if relabel {
+            *content = Content::new(block.clone());
+        } else {
+            content.block = block.clone();
+        }
+        drop(content);
+        if header.until.take().is_some() || relabel {
+            self.update_label();
+        }
+    }
+
     fn detach(&self) {
         self.ivars().toggle.removeFromSuperview();
         self.removeFromSuperview();
     }
 
-    fn place_toggle(&self, view: &NSTextView, frame: NSRect) {
+    fn place_toggle(&self, view: &NSTextView, block: &Snippet, frame: NSRect) {
         let header = self.ivars();
         let button = &header.toggle;
-        let wrap = flow::wrapped(view, &header.block);
+        let wrap = flow::wrapped(view, block);
         if header.wrapped.replace(Some(wrap)) != Some(wrap) {
             let label = if wrap { "Unwrap" } else { "Wrap" };
-            let name = if header.block.label == "Code" {
+            let name = if block.label == "Code" {
                 NSString::from_str(&format!("{label} code"))
             } else {
-                NSString::from_str(&format!("{label} {} code", header.block.label))
+                NSString::from_str(&format!("{label} {} code", block.label))
             };
-            button.setAttributedTitle(&title(label, header.block.style));
+            button.setAttributedTitle(&title(label, block.style));
             button.setAccessibilityLabel(Some(&name));
             button.setToolTip(Some(&name));
         }
         let width = 62.;
-        let right = frame.origin.x + frame.size.width - header.copy_width;
+        let right = frame.origin.x + frame.size.width - header.content.borrow().copy_width;
         let visible = right - frame.origin.x >= width;
         if button.isHidden() == visible {
             button.setHidden(!visible)
@@ -194,7 +226,8 @@ impl CopyButton {
     }
 
     fn update_label(&self) {
-        let label = self.ivars().block.label;
+        let block = self.ivars().content.borrow().block.clone();
+        let label = block.label;
         let verb = if self.ivars().until.get().is_some() {
             "Copied"
         } else {
@@ -205,7 +238,7 @@ impl CopyButton {
         } else {
             format!("{verb} {label} code")
         };
-        if self.ivars().block.partial {
+        if block.partial {
             name.push_str(" so far");
         }
         let name = NSString::from_str(&name);
@@ -217,10 +250,11 @@ impl CopyButton {
 
     fn paint(&self) {
         let header = self.ivars();
+        let content = header.content.borrow();
         let action = if header.until.get().is_some() {
-            &header.copied
+            &content.copied
         } else {
-            &header.copy
+            &content.copy
         };
         let size = self.bounds().size;
         let width = action.size().width.ceil();
@@ -228,7 +262,7 @@ impl CopyButton {
         let height = action.size().height.ceil();
         let y = ((size.height - height) * 0.5).round();
         if self.isHighlighted() {
-            if let Some(ink) = header.block.style.foreground {
+            if let Some(ink) = content.block.style.foreground {
                 color(ink).colorWithAlphaComponent(0.12).setFill();
                 let highlight = NSRect::new(
                     NSPoint::new(x - 22., 2.),
@@ -239,7 +273,7 @@ impl CopyButton {
         }
         action.drawInRect(NSRect::new(NSPoint::new(x, y), NSSize::new(width, height)));
         if x > 18. && header.until.get().is_none() {
-            if let Some(ink) = header.block.style.foreground {
+            if let Some(ink) = content.block.style.foreground {
                 color(ink).setStroke();
                 let top = ((size.height - 12.) * 0.5).round();
                 let paper = NSBezierPath::bezierPathWithRoundedRect_xRadius_yRadius(
@@ -257,7 +291,7 @@ impl CopyButton {
                 back.stroke();
             }
         }
-        if size.width > header.language.size().width + header.copy_width + 76. {
+        if size.width > header.language.size().width + content.copy_width + 76. {
             header.language.drawInRect(NSRect::new(
                 NSPoint::new(6., y),
                 NSSize::new(x - 16., height),
@@ -307,6 +341,12 @@ pub(super) fn set(view: &NSTextView, next: &TextSnapshot, style: Option<crate::S
     place(view);
 }
 
+fn same_header(current: &Snippet, next: &Snippet) -> bool {
+    current.utf16.start == next.utf16.start
+        && current.label == next.label
+        && current.style == next.style
+}
+
 pub(super) fn place(view: &NSTextView) {
     let _ = HEADERS.try_with(|all| {
         let Ok(mut all) = all.try_borrow_mut() else {
@@ -337,18 +377,17 @@ pub(super) fn place(view: &NSTextView) {
         row.text.visit_snippets(
             visible.location..visible.location.saturating_add(visible.length),
             |index, block| {
-                if let Some(i) = buttons[count..]
-                    .iter()
-                    .position(|(id, b)| *id == index && b.ivars().block == block)
-                {
+                if let Some(i) = buttons[count..].iter().position(|(id, b)| {
+                    *id == index && same_header(&b.ivars().content.borrow().block, &block)
+                }) {
                     buttons.swap(count, count + i);
+                    buttons[count].1.update(&block);
                 } else {
-                    let button = CopyButton::create(view, block, index);
+                    let button = CopyButton::create(view, block.clone(), index);
                     buttons.insert(count, (index, button));
                 }
                 let button = &buttons[count].1;
                 count += 1;
-                let block = &button.ivars().block;
                 let glyph = layout.glyphIndexForCharacterAtIndex(block.utf16.start);
                 // SAFETY: The first character belongs to the visible range.
                 let line = unsafe {
@@ -362,7 +401,7 @@ pub(super) fn place(view: &NSTextView) {
                     NSPoint::new(origin.x + left, origin.y + line.origin.y),
                     NSSize::new(width, f64::from(Snippet::HEADER_HEIGHT)),
                 );
-                button.place_toggle(view, frame);
+                button.place_toggle(view, &block, frame);
                 if button.frame() != frame {
                     button.setFrame(frame);
                 }
@@ -373,3 +412,6 @@ pub(super) fn place(view: &NSTextView) {
         }
     });
 }
+
+#[cfg(test)]
+mod tests;

@@ -52,7 +52,7 @@ fn step(index: usize) {
         let before = "Before.\n\n".repeat(20);
         let items = "42, ".repeat(52);
         send(Event::Text(format!(
-            "{before}First example\n\n```rust\n{code}\n```\n\nSecond example\n\n```js\n{JS}\nconst fruits = [{items}];"
+            "{before}First example\n\n```rust\n{code}\n```\n\nSecond example\n\n```js\n{JS}\nconst fruits = [{items}]"
         )));
         return;
     }
@@ -121,7 +121,7 @@ fn step(index: usize) {
         assert_eq!(view.string().to_string(), value);
     };
     let button = |id| control(&window, id).downcast::<NSButton>().expect("button");
-    if index == 1 {
+    if index <= 2 {
         let label = |id| {
             button(id)
                 .accessibilityLabel()
@@ -130,7 +130,22 @@ fn step(index: usize) {
         };
         assert_eq!(label("copy-snippet-0"), "Copy Rust code");
         assert_eq!(label("copy-snippet-1"), "Copy JavaScript code so far");
-        capture("partial");
+        if index == 1 {
+            button("copy-snippet-1").setTag(31);
+            button("wrap-snippet-1").setTag(32);
+            capture("partial");
+        } else {
+            assert_eq!(
+                button("copy-snippet-1").tag(),
+                31,
+                "streaming replaced Copy"
+            );
+            assert_eq!(
+                button("wrap-snippet-1").tag(),
+                32,
+                "streaming replaced Wrap"
+            );
+        }
         let board = NSPasteboard::pasteboardWithUniqueName();
         let copy = button("copy-snippet-1");
         // SAFETY: The synthetic button accepts a private pasteboard and the standard click selector.
@@ -142,13 +157,17 @@ fn step(index: usize) {
                     .stringForType(NSPasteboardTypeString)
                     .expect("partial JavaScript on private pasteboard")
                     .to_string(),
-                format!("{JS}\nconst fruits = [{}];", "42, ".repeat(52))
+                format!(
+                    "{JS}\nconst fruits = [{}]{}",
+                    "42, ".repeat(52),
+                    if index == 1 { "" } else { ";" }
+                )
             );
         }
         assert_eq!(label("copy-snippet-1"), "Copied JavaScript code so far");
         board.clearContents();
         check_at(380.);
-        send(Event::Text("\n```".into()));
+        send(Event::Text(if index == 1 { ";" } else { "\n```" }.into()));
         return;
     }
 
@@ -159,7 +178,18 @@ fn step(index: usize) {
             .to_string(),
         "Copy JavaScript code"
     );
+    let index = index - 1;
     if index == 2 {
+        assert_eq!(
+            button("copy-snippet-1").tag(),
+            31,
+            "closing the fence replaced Copy"
+        );
+        assert_eq!(
+            button("wrap-snippet-1").tag(),
+            32,
+            "closing the fence replaced Wrap"
+        );
         check_at(380.);
         capture("closed");
         send(Event::Text(format!("\n\n{}", "After.\n\n".repeat(20))));
