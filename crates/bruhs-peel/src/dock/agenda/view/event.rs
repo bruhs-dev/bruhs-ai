@@ -83,7 +83,12 @@ impl EventForm {
         });
         let mut fields = vec![section("event-title-label", "Title", title, 38)];
         let time = |key, name: &'static str, value: &str| {
-            input(
+            let endpoint = if key == "event-start" {
+                picker::Endpoint::Start
+            } else {
+                picker::Endpoint::End
+            };
+            let field = input(
                 key,
                 "YYYY-MM-DDTHH:MM",
                 value,
@@ -97,7 +102,14 @@ impl EventForm {
             .control_style(ControlStyle {
                 accessibility_label: Some(name.into()),
                 ..field()
-            })
+            });
+            endpoint.field(
+                field,
+                owner,
+                self.picker_open(endpoint),
+                value,
+                !self.read_only,
+            )
         };
         let start = section(
             "event-from",
@@ -112,6 +124,9 @@ impl EventForm {
             fields.push(row([start, end]).gap(12).height(59));
         } else {
             fields.extend([start, end]);
+        }
+        if let Some(picker) = self.picker.as_ref() {
+            fields.push(picker.panel(owner, self));
         }
         let token = self.event.color.as_deref().unwrap_or("persimmon");
         let color = cal::EVENT_COLOR_OPTIONS
@@ -199,7 +214,16 @@ impl EventForm {
             .as_ref()
             .is_some_and(|source| source.task.is_some());
         let width = (bounds.width - 24.).clamp(0., if has_task { 510. } else { 448. });
-        let height = (bounds.height - 24.).clamp(0., if self.colors { 716. } else { 492. });
+        let height = (bounds.height - 24.).clamp(
+            0.,
+            if self.picker.is_some() {
+                828.
+            } else if self.colors {
+                716.
+            } else {
+                492.
+            },
+        );
         let title = if self.read_only {
             "Google event (read only)"
         } else if self.existing {
@@ -227,7 +251,7 @@ impl EventForm {
         ])
         .height(32)];
         body.push(
-            column(self.inputs(width >= 364., a.editor_id))
+            column(self.inputs(width >= 420., a.editor_id))
                 .gap(12)
                 .scroll_y_fit("event-scroll")
                 .scroll_label("Event details"),
@@ -264,7 +288,7 @@ impl EventForm {
                         "Open task",
                         change(card::Command::Task),
                         style::Kind::Ghost,
-                        !changed && !self.colors,
+                        !changed && !self.colors && self.picker.is_none(),
                     )
                     .width(91),
                 );

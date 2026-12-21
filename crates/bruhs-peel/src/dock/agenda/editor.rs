@@ -1,5 +1,10 @@
 use super::*;
 
+pub(super) enum Form {
+    Event(EventForm),
+    Note(MeetingNoteDraft),
+}
+
 impl EventForm {
     pub(super) fn new(anchor: Date) -> Self {
         let current = cal::now();
@@ -14,6 +19,7 @@ impl EventForm {
         Self {
             quick: None,
             colors: false,
+            picker: None,
             card: None,
             event: Appointment {
                 id: Uuid::new_v4().to_string(),
@@ -32,6 +38,7 @@ impl EventForm {
         Some(Self {
             quick: None,
             colors: false,
+            picker: None,
             card: None,
             event: event.clone(),
             start: cal::format_event_form_datetime(start),
@@ -223,6 +230,15 @@ impl Sidebar {
         if let Some(form) = &mut a.form {
             if let Form::Event(f) = form {
                 if f.read_only && !matches!(cmd, Edit::Cancel) {
+                    return;
+                }
+                if cfg!(target_os = "macos")
+                    && !f.read_only
+                    && !a.confirm
+                    && f.quick.is_none()
+                    && f.handle_picker(a.editor_id, &cmd, cx)
+                {
+                    a.error = None;
                     return;
                 }
                 if f.colors && matches!(cmd, Edit::Cancel | Edit::Colors | Edit::Color(_)) {

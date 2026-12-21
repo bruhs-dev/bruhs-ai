@@ -1,4 +1,4 @@
-use super::{paint_fills, scrollbar};
+use super::{paint_fills, scrollbar, Mounted, Widget};
 use crate::{Background, Key, ScrollArea, ScrollbarStyle};
 use objc2::{define_class, msg_send, rc::Retained, DefinedClass, MainThreadOnly};
 use objc2_app_kit::{NSAccessibility, NSResponder, NSScrollView, NSView, NSWindowOrderingMode};
@@ -54,6 +54,7 @@ impl Page {
 pub(super) struct Area {
     scroll: Retained<NSScrollView>,
     page: Retained<Page>,
+    before_resize: Option<NSRect>,
 }
 
 impl Area {
@@ -79,7 +80,11 @@ impl Area {
             scrollbar::install(&scroll, style, false);
         }
         parent.addSubview_positioned_relativeTo(&scroll, NSWindowOrderingMode::Below, None);
-        Self { scroll, page }
+        Self {
+            scroll,
+            page,
+            before_resize: None,
+        }
     }
 
     pub(super) fn view(&self) -> &NSView {
@@ -90,12 +95,14 @@ impl Area {
         &self.page
     }
 
-    pub(super) fn sync(&self, area: &ScrollArea, parent_height: f64) {
+    pub(super) fn sync(&mut self, area: &ScrollArea, parent_height: f64) {
         let b = area.viewport;
         let frame = NSRect::new(
             NSPoint::new(b.x, parent_height - b.y - b.height),
             NSSize::new(b.width, b.height),
         );
+        self.before_resize =
+            (self.scroll.frame().size != frame.size).then(|| self.scroll.documentVisibleRect());
         if self.scroll.frame() != frame {
             self.scroll.setFrame(frame);
         }
@@ -107,6 +114,19 @@ impl Area {
             self.page
                 .scrollPoint(NSPoint::new(0., offset.clamp(0., limit)));
         }
+    }
+
+    pub(super) fn reveal_if_focused(&self, control: &Mounted, moved: bool) -> bool {
+        if moved {
+            return matches!(control.widget, Widget::Button(_) | Widget::Field(..))
+                || super::editor::reveal_below(control.responder()) > 0;
+        }
+        matches!(control.widget, Widget::Field(..))
+            && self.before_resize.is_some_and(|visible| {
+                let field = control.view().frame();
+                field.origin.y >= visible.origin.y
+                    && field.origin.y + field.size.height <= visible.origin.y + visible.size.height
+            })
     }
 
     pub(super) fn offset(&self) -> f64 {

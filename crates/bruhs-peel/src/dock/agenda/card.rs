@@ -205,6 +205,7 @@ impl Sidebar {
             }
             if a.confirm
                 || form.colors
+                || form.picker.is_some()
                 || !matches!(
                     cmd,
                     Edit::Card(_, Command::Visit | Command::Opened(_) | Command::Task)
@@ -360,6 +361,7 @@ impl Agenda {
             || form.read_only
             || !form.existing
             || form.colors
+            || form.picker.is_some()
             || !form.unchanged()
             || !card.current(self)
         {

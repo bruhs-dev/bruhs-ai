@@ -851,6 +851,10 @@ impl<M: App> Host<M> {
                 mounted
             });
             let reparented = moved(control.view());
+            let reveal = node
+                .scroll
+                .and_then(|key| self.areas.get(key))
+                .is_some_and(|area| area.reveal_if_focused(control, reparented));
             if reparented {
                 parent.addSubview(control.view());
             }
@@ -864,12 +868,7 @@ impl<M: App> Host<M> {
             if let Widget::Editor(editor) = &control.widget {
                 editor.pass_file_drops(self.ui.in_drop_zone(node.key));
             }
-            if reparented
-                && node.scroll.is_some()
-                && (matches!(control.widget, Widget::Button(_))
-                    || super::editor::reveal_below(control.responder()) > 0)
-                && control.focused(self.window.firstResponder().as_deref())
-            {
+            if reveal && control.focused(self.window.firstResponder().as_deref()) {
                 area::reveal(control.responder());
             }
             #[cfg(feature = "reference-appkit")]

@@ -11,9 +11,11 @@ mod booking;
 mod card;
 mod day_plan;
 mod editor;
+use editor::Form;
 mod folders;
 pub(super) mod history;
 mod notes;
+mod picker;
 pub(crate) use day_plan::DayPlanReceipt;
 mod scheduling;
 mod style;
@@ -69,6 +71,7 @@ pub(crate) enum Edit {
     AllDay,
     Color(&'static str),
     Colors,
+    Picker(picker::Command),
     Save,
     Delete,
     Confirm,
@@ -209,12 +212,8 @@ struct EventForm {
     existing: bool,
     original_all_day: bool,
     colors: bool,
+    picker: Option<Box<picker::Picker>>,
     read_only: bool,
-}
-
-enum Form {
-    Event(EventForm),
-    Note(MeetingNoteDraft),
 }
 
 impl Agenda {

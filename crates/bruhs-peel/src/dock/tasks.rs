@@ -4,6 +4,7 @@ mod checkout;
 pub(crate) use checkout::{Checkout, CheckoutList};
 mod details;
 mod due;
+pub(super) use due::month_grid;
 mod form;
 pub(crate) mod handoff;
 mod panel;

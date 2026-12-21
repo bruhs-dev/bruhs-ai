@@ -125,6 +125,7 @@ impl Host {
         press(w, "calendar-card-edit");
         control(w, "event-record-meeting");
         snap("event-local");
+        check_picker(w, dir);
         press(w, "event-color-select");
         let list = control(w, "event-color-options")
             .downcast::<NSTableView>()
@@ -280,4 +281,77 @@ impl Finish {
         }
         Some(step + 1)
     }
+}
+fn check_picker(w: &NSWindow, dir: &Path) {
+    let field = |key| {
+        control(w, key)
+            .downcast::<NSTextField>()
+            .expect("date or time field")
+            .stringValue()
+            .to_string()
+    };
+    let label = |key| {
+        let button = control(w, key)
+            .downcast::<NSButton>()
+            .expect("picker action");
+        NSAccessibility::accessibilityLabel(&*button)
+            .expect("picker action name")
+            .to_string()
+    };
+    let esc = || send_key(w, "\u{1b}", 53, NSEventModifierFlags::empty());
+    let focused = |key| w.firstResponder().as_deref() == Some(&*control(w, key));
+    assert_eq!(label("event-start-picker"), "Event start, 2026-05-12 09:00");
+    press(w, "event-start-picker");
+    assert_eq!(label("day-12"), "2026-05-12, selected");
+    assert_eq!(field("picker-hour"), "09");
+    assert_eq!(field("picker-minute"), "00");
+    capture(w, dir, "event-picker-start");
+    press(w, "next-month");
+    assert_eq!(label("day-12"), "2026-06-12");
+    assert_eq!(field("event-start"), "2026-05-12T09:00");
+    esc();
+    assert!(focused("event-start-picker"));
+    press(w, "event-end-picker");
+    assert_eq!(field("picker-hour"), "10");
+    capture(w, dir, "event-picker-end");
+    let hour = control(w, "picker-hour")
+        .downcast::<NSTextField>()
+        .expect("compact hour");
+    let selection = || {
+        hour.currentEditor()
+            .expect("hour remains active")
+            .selectedRange()
+    };
+    let selected = selection();
+    assert!(hour.visibleRect().size.height >= 26.);
+    w.setContentSize(NSSize::new(390., 340.));
+    assert!(
+        hour.visibleRect().size.height >= 26.,
+        "hour field clipped after compact resize, editor active = {}",
+        hour.currentEditor().is_some()
+    );
+    assert_eq!(selection(), selected);
+    capture(w, dir, "event-picker-compact");
+    let title = control(w, "agenda-title");
+    title.scrollRectToVisible(title.bounds());
+    assert!(title.visibleRect().size.height >= 26.);
+    assert!(hour.visibleRect().size.height < 1.);
+    w.setContentSize(NSSize::new(390., 350.));
+    assert!(
+        hour.visibleRect().size.height < 1.,
+        "user scroll was overridden"
+    );
+    assert!(title.visibleRect().size.height >= 26.);
+    capture(w, dir, "event-picker-user-scroll");
+    w.setContentSize(NSSize::new(1280., 900.));
+    assert_eq!(selection(), selected);
+    assert!(hour.visibleRect().size.height >= 26.);
+    press(w, "day-19");
+    type_field(w, "picker-minute", "17");
+    assert_eq!(field("event-end"), "2026-05-19T10:17");
+    enter(w);
+    assert!(focused("event-end-picker"));
+    assert!(find_control(w, "picker-hour").is_none());
+    type_field(w, "event-end", "2026-05-12T10:00");
+    assert_eq!(field("event-start"), "2026-05-12T09:00");
 }

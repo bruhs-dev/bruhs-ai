@@ -245,3 +245,123 @@ fn agenda_editor_compact_color_list_restores_focus_and_keeps_notes_reachable() {
     assert_eq!(event.color.as_deref(), Some("blueberry"));
     assert_eq!(event.notes.as_deref(), Some("Keep this"));
 }
+
+#[test]
+fn agenda_date_picker_keeps_typed_time_until_a_day_or_time_is_chosen() {
+    let mut ui = Session::new(Sidebar::fixture(), 1280., 900.);
+    let value = |ui: &Session<Sidebar>, key| {
+        let peel::Control::Field { value, .. } = &ui.node(key).expect("date field").control else {
+            panic!("Expected a date field")
+        };
+        value.to_string()
+    };
+    assert!(ui.input("apps", Input::Activate));
+    assert!(ui.input("apps-list", Input::Open(2)));
+    assert!(ui.input("agenda-new", Input::Activate));
+    assert!(ui.input("agenda-title", Input::Edit("Leap day visit".into())));
+    assert!(ui.input("event-start", Input::Edit("2028-02-27T13:42".into())));
+    assert!(ui.input("event-end", Input::Edit("2028-02-27T16:30".into())));
+    assert!(
+        ui.input("event-start-picker", Input::Activate),
+        "The Calendar editor did not open a start date picker"
+    );
+    assert!(ui.node("day-29").is_some());
+    assert!(ui.node("day-30").is_none());
+    assert_eq!(value(&ui, "picker-hour"), "13");
+    assert_eq!(value(&ui, "picker-minute"), "42");
+    assert!(ui.input("next-month", Input::Activate));
+    assert!(ui.node("day-31").is_some());
+    assert_eq!(value(&ui, "event-start"), "2028-02-27T13:42");
+    assert!(ui.dismiss_dialog());
+    assert_eq!(ui.take_focus(), Some("event-start-picker"));
+    assert!(ui.input("event-start-picker", Input::Activate));
+    assert!(ui.input("day-29", Input::Activate));
+    assert_eq!(value(&ui, "event-start"), "2028-02-29T13:42");
+    assert!(ui.input("picker-hour", Input::Edit("11".into())));
+    assert!(ui.input("picker-minute", Input::Edit("7".into())));
+    assert_eq!(value(&ui, "event-start"), "2028-02-29T11:07");
+    assert!(ui.input("event-start-picker", Input::Activate));
+    assert!(ui.node("picker-hour").is_none());
+    assert_eq!(value(&ui, "event-end"), "2028-02-27T16:30");
+    assert!(ui.input("event-end-picker", Input::Activate));
+    assert!(ui.input("day-29", Input::Activate));
+    assert!(ui.dismiss_dialog());
+    assert_eq!(ui.take_focus(), Some("event-end-picker"));
+    assert!(ui.input("agenda-save", Input::Activate));
+    let saved = &ui.model().dock.agenda.events[0];
+    assert_eq!(saved.title, "Leap day visit");
+    let (start, end) = times(saved).unwrap();
+    assert_eq!(cal::format_event_form_datetime(start), "2028-02-29T11:07");
+    assert_eq!(cal::format_event_form_datetime(end), "2028-02-29T16:30");
+}
+
+#[test]
+fn agenda_date_picker_rejects_provider_changes_and_normalizes_invalid_time() {
+    let (mut ui, _) = invitation("https://calendar.example.test/visit");
+    assert!(ui.input("calendar-card-details", Input::Activate));
+    assert!(!ui.input("event-start-picker", Input::Activate));
+    assert!(!ui.input("event-end-picker", Input::Activate));
+    assert!(ui.node("picker-hour").is_none());
+    assert!(ui.dismiss_dialog());
+    assert!(ui.input("agenda-new", Input::Activate));
+    assert!(ui.input("event-end", Input::Edit("2026-05-01T11:47".into())));
+    assert!(
+        ui.input("event-end-picker", Input::Activate),
+        "The Calendar editor did not open an end date picker"
+    );
+    assert!(ui.input("picker-hour", Input::Edit("26".into())));
+    assert!(ui.input("picker-minute", Input::Edit("60".into())));
+    assert!(
+        matches!(&ui.node("event-end").unwrap().control,peel::Control::Field { value, .. } if value=="2026-05-01T23:59")
+    );
+    assert!(ui.input("picker-hour", Input::Edit(String::new())));
+    assert!(ui.input("picker-minute", Input::Edit("n/a".into())));
+    assert!(
+        matches!(&ui.node("event-end").unwrap().control,peel::Control::Field { value, .. } if value=="2026-05-01T09:00")
+    );
+    assert!(ui.dismiss_dialog());
+    assert!(ui.input("agenda-cancel", Input::Activate));
+    assert!(ui.model().dock.agenda.events.is_empty());
+}
+
+#[test]
+fn agenda_date_picker_reselecting_the_same_day_keeps_exact_saved_instants() {
+    let mut model = Sidebar::fixture();
+    let date = Date::new(2026, 11, 1).unwrap();
+    let start = instant(cal::at_hour(date, 10)) + 41_813;
+    let end = start + 3_600_123;
+    model.dock.agenda.anchor = date;
+    model.dock.agenda.events = Arc::new(vec![Appointment {
+        id: "shifted".into(),
+        title: "Planting review".into(),
+        start_at: "2026-10-31T16:00:00".into(),
+        end_at: "2026-10-31T17:00:00".into(),
+        start_at_ms: Some(start),
+        end_at_ms: Some(end),
+        ..Default::default()
+    }]);
+    let mut ui = Session::new(model, 1280., 900.);
+    assert!(ui.input("apps", Input::Activate));
+    assert!(ui.input("apps-list", Input::Open(2)));
+    assert!(ui.input("calendar-day", Input::Activate));
+    assert!(ui.input("calendar-grid-events", Input::Activate));
+    assert!(ui.input("agenda-list", Input::Activate));
+    assert!(
+        ui.input("event-start-picker", Input::Activate),
+        "Saved instants did not have a local date picker"
+    );
+    assert_eq!(
+        ui.node("day-1").unwrap().control.accessibility_label(),
+        Some("2026-11-01, selected")
+    );
+    assert!(ui.input("day-1", Input::Activate));
+    assert!(ui.dismiss_dialog());
+    assert!(ui.input("agenda-body", Input::Edit("Reassigned".into())));
+    assert!(ui.input("agenda-save", Input::Activate));
+    let event = &ui.model().dock.agenda.events[0];
+    assert_eq!(event.notes.as_deref(), Some("Reassigned"));
+    assert_eq!(
+        (event.start_at_ms, event.end_at_ms),
+        (Some(start), Some(end))
+    );
+}
