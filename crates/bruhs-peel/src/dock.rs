@@ -19,7 +19,7 @@ pub(crate) mod recording;
 pub(crate) mod search;
 mod workbench;
 mod workspace_edit;
-pub(crate) use agenda::DayPlanReceipt;
+pub(crate) use agenda::{Agenda, DayPlanReceipt};
 pub(crate) mod keyboard;
 pub(crate) mod settings;
 pub(crate) mod tasks;
@@ -87,7 +87,7 @@ pub(super) struct Dock {
     pub(crate) host: Option<crate::phone::Service>,
     overlay: Overlay,
     pub page: Page,
-    pub agenda: agenda::Agenda,
+    pub agenda: Agenda,
     pub board: tasks::Board,
     pub usage: usage::Usage,
     pub inbox: inbox::Inbox,
@@ -350,7 +350,14 @@ impl Sidebar {
                     .dock
                     .board
                     .dialog(bounds)
-                    .or_else(|| self.dock.agenda.dialog(bounds))
+                    .or_else(|| {
+                        self.dock.agenda.dialog(
+                            bounds,
+                            self.local_writable()
+                                || self.dock.library.source.is_none()
+                                || self.workspace_copy.is_some(),
+                        )
+                    })
                     .or_else(|| self.dock.library.dialog(bounds))
                     .or_else(|| self.dock.boards.dialog(bounds));
             }

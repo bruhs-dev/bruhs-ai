@@ -238,3 +238,227 @@ fn meeting_recording_manual_setup_keeps_automatic_recording_off() {
     assert!(ui.node("meetings-ask").is_none());
     assert!(ui.take_requests().is_empty());
 }
+
+fn setup_recordings(path: &Path) {
+    let mut data = read(path);
+    data["meeting_cache"] = json!({"records":{
+        "april":{"id":"april","title":"Planning","started_at_ms":1,"created_at":1,"updated_at":1,"status":"ended"},
+        "may":{"id":"may","title":"Planning","started_at_ms":2,"created_at":2,"updated_at":2,"status":"ended"}
+    },"future":"untouched"});
+    data["meeting_notes"] = json!([]);
+    data["meeting_folders"] = json!([bruhs_models::MeetingFolder::new("folder", "Garden")]);
+    fs::write(path, data.to_string()).unwrap();
+}
+
+fn saved_meetings(dir: &Path, path: &Path, writable: bool) -> Session<Sidebar> {
+    let mut ui = launch_with(dir, path, None, &Sent::default(), |app| {
+        app.dock.library.source = Some(path.to_owned());
+        app.dock.library.writable = writable;
+    })
+    .unwrap();
+    ui.take_requests();
+    press(&mut ui, "apps");
+    assert!(ui.input("apps-list", Input::Open(3)));
+    step(&mut ui);
+    let Control::List { rows, .. } = &ui.node("meeting-history").unwrap().control else {
+        panic!()
+    };
+    assert!(ui.input("meeting-history", Input::Open(rows.items()[1].id)));
+    ui
+}
+
+fn begin_linked_note(ui: &mut Session<Sidebar>) {
+    press(ui, "meeting-new-linked-note");
+    step(ui);
+    assert_eq!(ui.take_focus(), Some("agenda-title"));
+    assert!(ui.input("agenda-title", Input::Edit("Garden".into())));
+    assert!(ui.input("agenda-body", Input::Edit("Prepare 🍊".into())));
+}
+
+fn edit_saved(ui: &mut Session<Sidebar>) {
+    press(ui, "meeting-summary-close");
+    press(ui, "meeting-notes");
+    press(ui, "agenda-list");
+    step(ui);
+}
+
+#[test]
+fn linked_note_persists_the_exact_recording_and_folder_and_round_trips_the_draft() {
+    let dir = bruhs_os::temp::tempdir().unwrap();
+    let path = fixture(dir.path());
+    setup_recordings(&path);
+    let mut ui = saved_meetings(dir.path(), &path, true);
+    begin_linked_note(&mut ui);
+    press(&mut ui, "agenda-cancel");
+    press(&mut ui, "note-keep-editing");
+    press(&mut ui, "note-unlink");
+    press(&mut ui, "note-restore-link");
+    let Control::List { rows, .. } = &ui.node("note-folders").unwrap().control else {
+        panic!()
+    };
+    let key = rows.items()[0].id;
+    assert!(ui.input("note-folders", Input::Open(key)));
+    press(&mut ui, "agenda-save");
+    step(&mut ui);
+    assert_eq!(ui.take_focus(), Some("meeting-summary"));
+    save(&mut ui);
+    let disk = read(&path);
+    let note = &disk["meeting_notes"][0];
+    assert_eq!(note["recording_id"], "april");
+    assert_eq!(note["body"], "Prepare 🍊");
+    assert_eq!(disk["meeting_cache"]["future"], "untouched");
+    assert!(disk["meeting_folders"][0]["items"]
+        .to_string()
+        .contains(note["id"].as_str().unwrap()));
+    drop(ui);
+    let mut ui = saved_meetings(dir.path(), &path, true);
+    edit_saved(&mut ui);
+    assert!(ui.input("agenda-title", Input::Edit("Unfinished".into())));
+    press(&mut ui, "note-recording");
+    step(&mut ui);
+    assert!(ui.node("meeting-new-linked-note").is_none());
+    press(&mut ui, "meeting-summary-close");
+    assert_eq!(ui.take_focus(), Some("note-recording"));
+    let Control::Field { value, .. } = &ui.node("agenda-title").unwrap().control else {
+        panic!()
+    };
+    assert_eq!(value, "Unfinished");
+    press(&mut ui, "note-unlink");
+    assert_eq!(read(&path)["meeting_notes"][0]["recording_id"], "april");
+    press(&mut ui, "agenda-save");
+    save(&mut ui);
+    assert_eq!(ui.model().dock.agenda.notes[0].recording_id, None);
+    drop(ui);
+    let reopened = window(dir.path(), &path).unwrap();
+    assert_eq!(
+        reopened.model().dock.agenda.notes[0].recording_id,
+        None,
+        "removed recording link came back on reopen"
+    );
+    let after = read(&path);
+    assert!(after["meeting_notes"][0]["recording_id"].is_null());
+    assert_eq!(after["meeting_notes"][0]["title"], "Unfinished");
+    assert_eq!(after["meeting_notes"][0]["id"], note["id"]);
+    assert_eq!(after["meeting_folders"], disk["meeting_folders"]);
+}
+
+#[test]
+fn linked_note_cancel_drops_late_results_and_a_replaced_recording_cannot_receive_the_draft() {
+    let dir = bruhs_os::temp::tempdir().unwrap();
+    let path = fixture(dir.path());
+    setup_recordings(&path);
+    let mut ui = saved_meetings(dir.path(), &path, true);
+    press(&mut ui, "meeting-new-linked-note");
+    let old = ui.take_requests().pop().unwrap().run().unwrap();
+    press(&mut ui, "note-recording-cancel");
+    assert!(!ui.complete(old));
+    assert_eq!(ui.take_focus(), Some("meeting-summary"));
+    begin_linked_note(&mut ui);
+    let mut changed = read(&path);
+    changed["meeting_cache"]["records"]["april"]["started_at_ms"] = json!(42);
+    fs::write(&path, changed.to_string()).unwrap();
+    press(&mut ui, "agenda-save");
+    step(&mut ui);
+    assert!(ui.node("agenda-error").is_some());
+    let Control::Editor { value, .. } = &ui.node("agenda-body").unwrap().control else {
+        panic!()
+    };
+    assert_eq!(value, "Prepare 🍊");
+    assert!(ui.model().dock.agenda.notes.is_empty());
+    press(&mut ui, "agenda-cancel");
+    press(&mut ui, "note-discard");
+    assert_eq!(ui.take_focus(), Some("meeting-summary"));
+    press(&mut ui, "meeting-new-linked-note");
+    step(&mut ui);
+    assert!(ui.node("agenda-title").is_none());
+    assert_eq!(read(&path), changed);
+}
+
+#[test]
+fn linked_note_missing_recording_is_preserved_and_read_only_routes_cannot_modify_it() {
+    let dir = bruhs_os::temp::tempdir().unwrap();
+    let path = fixture(dir.path());
+    setup_recordings(&path);
+    let mut data = read(&path);
+    data["meeting_notes"] = json!([{"id":"local","title":"Local","body":"Draft","recording_id":"missing","created_at":1,"updated_at":2}]);
+    fs::write(&path, data.to_string()).unwrap();
+    let mut ui = saved_meetings(dir.path(), &path, false);
+    assert!(ui.node("meeting-new-linked-note").is_none());
+    edit_saved(&mut ui);
+    assert!(!ui.input("note-recording", Input::Activate));
+    assert!(ui.node("note-unlink").is_none());
+    assert!(ui.node("agenda-save").is_none());
+    assert!(ui.node("agenda-details").is_some());
+    press(&mut ui, "agenda-cancel");
+    drop(ui);
+    assert_eq!(read(&path), data);
+    let mut ui = saved_meetings(dir.path(), &path, true);
+    edit_saved(&mut ui);
+    assert!(!ui.input("note-recording", Input::Activate));
+    assert!(ui.input("agenda-title", Input::Edit("Revised".into())));
+    press(&mut ui, "agenda-save");
+    save(&mut ui);
+    assert_eq!(read(&path)["meeting_notes"][0]["recording_id"], "missing");
+}
+
+#[test]
+fn linked_note_workspace_projection_persists_a_removed_recording_link() {
+    let dir = bruhs_os::temp::tempdir().unwrap();
+    let path = fixture(dir.path());
+    let mut data = read(&path);
+    data["meeting_notes"] = json!([{"id":"local","title":"Local","body":"Draft","recording_id":"missing","created_at":1,"updated_at":2}]);
+    data["other"] = json!({"future":true});
+    fs::write(&path, data.to_string()).unwrap();
+    let mut ui = launch_with(dir.path(), &path, None, &Sent::default(), |app| {
+        let note = &mut Arc::make_mut(&mut app.dock.agenda.notes)[0];
+        note.recording_id = None;
+        note.updated_at = 3;
+    })
+    .unwrap();
+    assert!(ui.input("draft", Input::Edit("Unrelated draft".into())));
+    save(&mut ui);
+    assert!(ui.model().dock.agenda.notes[0].recording_id.is_none());
+    drop(ui);
+    let reopened = window(dir.path(), &path).unwrap();
+    let note = &reopened.model().dock.agenda.notes[0];
+    assert!(
+        note.recording_id.is_none(),
+        "unlinked meeting note regained its recording after restart"
+    );
+    assert_eq!(note.body, "Draft");
+    assert_eq!(read(&path)["other"], data["other"]);
+}
+
+#[test]
+fn linked_note_unlink_in_a_workspace_copy_leaves_the_original_untouched() {
+    let dir = bruhs_os::temp::tempdir().unwrap();
+    let source = dir.path().join("original");
+    let copy = dir.path().join("copy");
+    let original = json!({
+        "threads":[{"id":"a","title":"A","project_name":"","messages":[]}],
+        "meeting_notes":[{"id":"n","title":"Local","body":"Before","recording_id":"old","created_at":1,"updated_at":2}],
+        "other":{"keep":true}
+    });
+    fs::write(&source, original.to_string()).unwrap();
+    let mut ui = Session::new(
+        crate::workspace_copy::create_copy(&source, &copy).unwrap(),
+        1200.,
+        720.,
+    );
+    press(&mut ui, "apps");
+    assert!(ui.input("apps-list", Input::Open(3)));
+    press(&mut ui, "agenda-list");
+    press(&mut ui, "note-unlink");
+    press(&mut ui, "agenda-save");
+    step(&mut ui);
+    assert!(ui.model().dock.agenda.notes[0].recording_id.is_none());
+    drop(ui);
+    let restored =
+        crate::snapshot::decode(&fs::read(&copy).unwrap(), bruhs_models::EpochMs::now()).unwrap();
+    assert!(restored.dock.agenda.notes[0].recording_id.is_none());
+    let saved = read(&copy);
+    assert!(saved["meeting_notes"][0]["recording_id"].is_null());
+    assert_eq!(saved["meeting_notes"][0]["body"], "Before");
+    assert_eq!(saved["other"], original["other"]);
+    assert_eq!(read(&source), original);
+}

@@ -371,3 +371,43 @@ fn workspace_search_drops_closed_transcripts_and_rejects_a_replaced_recording() 
     };
     assert!(style.as_ref().unwrap().search_match.is_none());
 }
+
+#[test]
+fn saved_meeting_search_creates_a_note_linked_to_the_selected_recording_and_returns_to_it() {
+    let root = bruhs_os::temp::tempdir().unwrap();
+    let path = root.path().join("workspace.json");
+    let mut data: serde_json::Value = serde_json::from_slice(&saved(&path)).unwrap();
+    let mut other = data["meeting_cache"]["records"]["m"].clone();
+    other["id"] = json!("other");
+    other["started_at_ms"] = json!(99);
+    data["meeting_cache"]["records"]["other"] = other;
+    fs::write(&path, data.to_string()).unwrap();
+    let mut app = Sidebar::fixture();
+    app.dock.library.source = Some(path);
+    app.dock.library.writable = true;
+    let mut ui = Session::new(app, 390., 780.);
+    ui.take_requests();
+    assert!(ui.input("apps", Input::Activate));
+    assert!(ui.input("apps-list", Input::Open(10)));
+    assert!(ui.input(QUERY, Input::Edit("escalation".into())));
+    complete(&mut ui);
+    assert!(ui.input(QUERY, Input::Activate));
+    complete(&mut ui);
+    complete(&mut ui);
+    assert!(ui.node("meeting-transcript").is_some());
+    assert!(
+        ui.input("meeting-new-linked-note", Input::Activate),
+        "saved recording cannot start a linked note"
+    );
+    complete(&mut ui);
+    assert_eq!(ui.take_focus(), Some("agenda-title"));
+    assert!(ui.input("agenda-title", Input::Edit("Policy review".into())));
+    assert!(ui.input("agenda-body", Input::Edit("Next step 🍊".into())));
+    assert!(ui.input("agenda-save", Input::Activate));
+    complete(&mut ui);
+    let notes = &ui.model().dock.agenda.notes;
+    assert_eq!(notes.len(), 1);
+    assert_eq!(notes[0].recording_id.as_deref(), Some("m"));
+    assert_eq!(notes[0].body, "Next step 🍊");
+    assert!(ui.node("meeting-transcript").is_some());
+}

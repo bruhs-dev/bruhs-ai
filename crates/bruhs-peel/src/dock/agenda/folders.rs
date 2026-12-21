@@ -140,6 +140,24 @@ impl Agenda {
         .expect("unique note folder keys");
     }
 
+    pub(super) fn filing_changed(&self) -> bool {
+        let Some(Form::Note(note)) = &self.form else {
+            return false;
+        };
+        let item = MeetingFolderItem::Note(note.id.clone());
+        self.folders
+            .filing
+            .items()
+            .iter()
+            .zip(self.meeting_folders.iter())
+            .enumerate()
+            .any(|(i, (row, folder))| {
+                let initial = folder.contains(&item)
+                    || (note.expected.is_none() && self.folders.selected == Some(i));
+                row.checked != Some(initial)
+            })
+    }
+
     pub(super) fn file_note(&mut self, key: u64, value: Option<bool>) {
         let rows = &mut self.folders.filing;
         let Some(i) = rows.position(key) else { return };

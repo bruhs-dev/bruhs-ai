@@ -59,16 +59,19 @@ struct Record {
     when: String,
 }
 
+pub(super) fn recorded_at(started: f64) -> String {
+    let ms = EpochMs::saturating_from_f64(started).as_millis();
+    wall(ms).map_or_else(String::new, |t| {
+        format!(
+            "{}  {}",
+            t.format("%b %-d, %Y"),
+            t.format(bruhs_ui::clock_format::pattern())
+        )
+    })
+}
 impl From<Meeting> for Record {
     fn from(m: Meeting) -> Self {
-        let ms = EpochMs::saturating_from_f64(m.started_at_ms).as_millis();
-        let when = wall(ms).map_or_else(String::new, |t| {
-            format!(
-                "{}  {}",
-                t.format("%b %-d, %Y"),
-                t.format(bruhs_ui::clock_format::pattern())
-            )
-        });
+        let when = recorded_at(m.started_at_ms);
         Self {
             id: m.id,
             started: m.started_at_ms,
@@ -293,7 +296,20 @@ impl History {
         )
     }
 
-    pub(super) fn dialog(&self, bounds: Rect) -> Option<Dialog<Action>> {
+    pub(super) fn preview(&mut self, meeting: Meeting, cx: &mut Context<Action>) {
+        self.summary = Some(detail::Detail::new(Arc::new(Record::from(meeting)), 0));
+        cx.focus("meeting-summary");
+    }
+    pub(super) fn restore_focus(&self, cx: &mut Context<Action>) {
+        if let Some(summary) = &self.summary {
+            summary.restore_focus(cx);
+        }
+    }
+    pub(super) fn recording(&self, row: u64) -> Option<(&str, f64)> {
+        let detail = self.summary.as_ref().filter(|detail| detail.row == row)?;
+        Some((&detail.record.id, detail.record.started))
+    }
+    pub(super) fn dialog(&self, bounds: Rect, writable: bool) -> Option<Dialog<Action>> {
         let summary = self.summary.as_ref()?;
         let dismiss = command(Command::Close);
         let width = (bounds.width - 24.).clamp(0., 760.);
@@ -305,7 +321,7 @@ impl History {
                 width,
                 height,
             },
-            body: summary.view(width < 460.),
+            body: summary.view(width < 460., writable),
             dismiss,
         })
     }
@@ -337,10 +353,18 @@ impl Sidebar {
         let modal = self.dock.open();
         let a = &mut self.dock.agenda;
         let now = a.planning_now().as_f64();
+        if a.link.blocked() || a.link.editing() {
+            return;
+        }
         let h = &mut a.history;
         match cmd {
             Command::Close if h.summary.is_some() => {
                 cx.cancel(detail::LOAD);
+                if a.form.is_some() {
+                    h.summary = None;
+                    cx.focus("note-recording");
+                    return;
+                }
                 if let Some(detail) = h.summary.take() {
                     cx.select(LIST, detail.row);
                 }
