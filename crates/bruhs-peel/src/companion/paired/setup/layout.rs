@@ -1,5 +1,7 @@
+use super::super::linked::Review;
 use super::{Action, Event, Page, Route, Setup, Source};
 use crate::appearance;
+use bruhs_models::num::ToIntSaturating;
 use bruhs_ui::{text::Prose, tokens::ThemeMode};
 use peel::*;
 
@@ -112,7 +114,17 @@ impl Style {
             })
     }
 
-    fn intro(&self, bounds: Rect) -> View<Action> {
+    fn intro(&self, bounds: Rect, review: Option<&Review>) -> View<Action> {
+        let caption_text = if review.is_some() {
+            "Connect the computer for this linked draft."
+        } else {
+            "Follow threads and reply from your phone."
+        };
+        let read = |source| {
+            review.map_or(Setup::Read(source), |review| {
+                Setup::ReadLinked(review.key(), source)
+            })
+        };
         let narrow = bounds.width < 365.;
         let extra: f64 = if narrow { 67. } else { 0. };
         let compact = bounds.height < (651. + extra).max(692_f64);
@@ -129,7 +141,10 @@ impl Style {
                     ..self.text(0, 20)
                 },
             );
-            guide.push_styled(&format!("Follow threads and reply from your phone.\n\n1. {WIFI}\n\n2. {SHARING}\n\n3. {ACCESS}"), self.text(3,15));
+            guide.push_styled(
+                &format!("{caption_text}\n\n1. {WIFI}\n\n2. {SHARING}\n\n3. {ACCESS}"),
+                self.text(3, 15),
+            );
             views.push(document(
                 "pairing-guide",
                 "Setup instructions",
@@ -153,7 +168,11 @@ impl Style {
             {
                 let mut caption = TextBuffer::default();
                 caption.push_styled(
-                    "Follow threads and reply\nfrom your phone.",
+                    if review.is_some() {
+                        caption_text
+                    } else {
+                        "Follow threads and reply\nfrom your phone."
+                    },
                     self.text(3, 15),
                 );
                 let caption = rich_label("setup-caption", caption.snapshot())
@@ -201,7 +220,7 @@ impl Style {
             self.control(
                 "scan",
                 "Scan QR code",
-                Setup::Read(Source::Scan),
+                read(Source::Scan),
                 asset!("camera"),
                 true,
             ),
@@ -209,18 +228,27 @@ impl Style {
             self.control(
                 "paste",
                 "Paste pairing link",
-                Setup::Read(Source::Paste),
+                read(Source::Paste),
                 asset!("copy"),
                 false,
             ),
             spacer().height(6),
-            self.control(
-                "advanced",
-                "Advanced",
-                Setup::Advanced,
-                asset!("chevron-right"),
-                false,
-            ),
+            if let Some(review) = review {
+                button(
+                    "dismiss-link",
+                    "Cancel",
+                    Action::Connection(review.dismiss()),
+                )
+                .height(44)
+            } else {
+                self.control(
+                    "advanced",
+                    "Advanced",
+                    Setup::Advanced,
+                    asset!("chevron-right"),
+                    false,
+                )
+            },
         ]);
         if !scroll {
             views.push(spacer());
@@ -235,11 +263,36 @@ pub(super) fn screen(
     bounds: Rect,
     tasks: bool,
     relay: bool,
+    review: Option<&Review>,
+    scale: f64,
 ) -> View<Action> {
     let style = Style(appearance::prose_for(mode));
     let back = || button("back", "Back", action(Setup::Back)).height(44);
     let pane = match page {
-        Page::Intro => style.intro(bounds),
+        Page::Intro => {
+            if let Some(back) = review.and_then(Review::back) {
+                let size = (14. * scale.clamp(1., 2.2)).round().to_u16_saturating();
+                let height = (size * 2).max(44);
+                let area = Rect {
+                    height: (bounds.height - f64::from(height)).max(0.),
+                    ..bounds
+                };
+                column([
+                    button("choose-another", "Back", back)
+                        .height(height)
+                        .control_style(ControlStyle {
+                            text: style.text(2, size),
+                            image: Some(asset!("chevron-left")),
+                            svg_size: Some(size),
+                            ..Default::default()
+                        }),
+                    style.intro(area, review),
+                ])
+                .gap(0)
+            } else {
+                style.intro(bounds, review)
+            }
+        }
         Page::Reading => column([back(), heading("reading", "Reading pairing link…")]),
         Page::TaskAddress(address) => column([
             back(),

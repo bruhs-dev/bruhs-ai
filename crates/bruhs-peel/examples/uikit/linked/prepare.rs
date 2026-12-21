@@ -6,6 +6,7 @@ use bruhs_models::{
 use bruhs_peel::companion::{
     commands::Outcome,
     pages::{Data, Request},
+    paired::{Offer, Route, Source},
 };
 use objc2::MainThreadOnly;
 use objc2_ui_kit::{NSObjectUIAccessibility, UITableView};
@@ -15,6 +16,7 @@ const PULL: &str = "bruhs://new?prompt=Review+the+garden+guide&pr=demo%2Fgarden%
 const TEXT: &str = "Review the garden guide";
 const CREATED: &str = "created";
 const ID: Uuid = Uuid::from_u128(225);
+static PAIRS: AtomicUsize = AtomicUsize::new(0);
 static SELECTED: AtomicUsize = AtomicUsize::new(0);
 static COMMANDS: AtomicUsize = AtomicUsize::new(0);
 static CHECKS: AtomicUsize = AtomicUsize::new(0);
@@ -29,15 +31,20 @@ fn value(repo: bool) -> String {
 
 pub(super) fn app(mode: &'static str) -> Paired {
     let repo = mode == "repo-link";
-    let no_text = matches!(mode, "pr-only" | "pr-choose" | "pr-restore");
-    let choose = mode == "pr-choose";
-    let cold = choose || mode == "pr-restore";
-    let origin = if choose {
+    let pair = matches!(mode, "pr-pair" | "pr-initial");
+    let choose = matches!(mode, "pr-choose" | "pr-pair");
+    let cold = pair || choose || mode == "pr-restore";
+    let no_text = cold || mode == "pr-only";
+    let origin = if pair {
+        "https://new.invalid"
+    } else if choose {
         "https://desktop.invalid"
     } else {
         "https://test.invalid"
     };
-    Paired::new(|| panic!("unexpected switch")).with_restore(move || {
+    let connected = Arc::new(std::sync::OnceLock::new());
+    let paired = connected.clone();
+    let app = Paired::new(|| panic!("unexpected switch")).with_restore(move || {
         if cold {
             let start = Instant::now();
             while !RESTORE.load(Ordering::SeqCst) {
@@ -45,13 +52,15 @@ pub(super) fn app(mode: &'static str) -> Paired {
                 std::thread::sleep(Duration::from_millis(10));
             }
         }
-        let name = if choose {
+        let name = if pair {
+            "New computer"
+        } else if choose {
             "Test desktop"
         } else {
             "Test laptop"
         };
         let host = Computer::new(name.into(), move || {
-            assert_eq!(SELECTED.load(Ordering::SeqCst), usize::from(choose));
+            assert_eq!(SELECTED.load(Ordering::SeqCst), usize::from(choose || pair));
             let mut connection = crate::ios::read_only();
             connection
                 .device
@@ -148,6 +157,18 @@ pub(super) fn app(mode: &'static str) -> Paired {
             assert_eq!(SELECTED.fetch_add(1, Ordering::SeqCst), 0);
             Ok(())
         });
+        let host = if pair {
+            assert!(paired.set(host).is_ok());
+            if mode == "pr-initial" {
+                return Ok(Launch::Setup);
+            }
+            Computer::new("Test desktop".into(), || {
+                panic!("saved desktop opened instead of new pairing")
+            })
+            .with_origin("https://desktop.invalid")
+        } else {
+            host
+        };
         if choose {
             let other = Computer::new("Test laptop".into(), || panic!("wrong laptop"))
                 .with_origin("https://test.invalid");
@@ -158,6 +179,24 @@ pub(super) fn app(mode: &'static str) -> Paired {
         } else {
             Ok(Launch::Resume(host))
         }
+    });
+    if !pair {
+        return app;
+    }
+    app.with_pairing(move |source| {
+        assert!(matches!(source, Source::Paste));
+        let host = connected.get().expect("new computer").clone();
+        Ok(Box::new(move || {
+            Ok(Some(Offer::new(
+                origin.into(),
+                true,
+                Route::Direct,
+                move || {
+                    assert_eq!(PAIRS.fetch_add(1, Ordering::SeqCst), 0);
+                    Ok(host)
+                },
+            )))
+        }))
     })
 }
 
@@ -167,10 +206,13 @@ pub(super) fn check(root: &UIView, mode: &'static str) -> Option<&'static str> {
     if mode == "invalid-link" {
         return invalid(root);
     }
-    let no_text = matches!(mode, "pr-only" | "pr-choose" | "pr-restore");
-    let choose = mode == "pr-choose";
-    let cold = choose || mode == "pr-restore";
-    let origin = if choose {
+    let pair = matches!(mode, "pr-pair" | "pr-initial");
+    let choose = matches!(mode, "pr-choose" | "pr-pair");
+    let cold = pair || choose || mode == "pr-restore";
+    let no_text = cold || mode == "pr-only";
+    let origin = if pair {
+        "https://new.invalid"
+    } else if choose {
         "https://desktop.invalid"
     } else {
         "https://test.invalid"
@@ -215,7 +257,10 @@ pub(super) fn check(root: &UIView, mode: &'static str) -> Option<&'static str> {
             }
         }
     };
-    let capture = |suffix| hold("PREPARE_READY", "--capture-prepare", suffix);
+    let capture = |suffix| {
+        !(pair && matches!(suffix, "ready" | "confirm"))
+            && hold("PREPARE_READY", "--capture-prepare", suffix)
+    };
     let choice = if repo {
         "confirm-clone"
     } else {
@@ -226,7 +271,13 @@ pub(super) fn check(root: &UIView, mode: &'static str) -> Option<&'static str> {
             control(root, "loading")?;
             assert!(peel::open_test_url(url));
             RESTORE.store(true, Ordering::SeqCst);
-            STAGE.set(if choose { 5 } else { 1 });
+            STAGE.set(if choose {
+                5
+            } else if pair {
+                8
+            } else {
+                1
+            });
             return None;
         }
         5 | 6 => {
@@ -266,12 +317,57 @@ pub(super) fn check(root: &UIView, mode: &'static str) -> Option<&'static str> {
                 if capture("chooser") {
                     return None;
                 }
-                activate(root, "dismiss-link");
-                STAGE.set(7);
+                if pair {
+                    assert_eq!(spoken(root, "pair-link-host"), "Connect a computer");
+                    activate(root, "pair-link-host");
+                    STAGE.set(8);
+                } else {
+                    activate(root, "dismiss-link");
+                    STAGE.set(7);
+                }
             } else {
                 super::super::connections::select(&list, 1);
                 STAGE.set(1);
             }
+            return None;
+        }
+        8 => {
+            control(root, "scan")?;
+            assert_eq!(
+                spoken(root, "setup-caption"),
+                "Connect the computer for this linked draft."
+            );
+            assert_eq!(spoken(root, "paste"), "Paste pairing link");
+            assert_eq!(spoken(root, "dismiss-link"), "Cancel");
+            assert!(control(root, "advanced").is_none());
+            assert!(control(root, "prepare-linked-draft").is_none());
+            assert_eq!(PAIRS.load(Ordering::SeqCst), 0);
+            assert_eq!(COMMANDS.load(Ordering::SeqCst), 0);
+            assert!(!peel::open_test_url(url));
+            if capture("setup") {
+                return None;
+            }
+            activate(root, "paste");
+            STAGE.set(9);
+            return None;
+        }
+        9 => {
+            let details = control(root, "pair-origin")?
+                .downcast::<objc2_ui_kit::UITextView>()
+                .expect("pairing address");
+            let text = details.text().to_string();
+            assert!(text.contains(origin) && text.contains("only this computer"));
+            assert!(details.bounds().size.height > 0.);
+            assert_eq!(spoken(root, "pair"), "Pair");
+            assert_eq!(PAIRS.load(Ordering::SeqCst), 0);
+            assert_eq!(COMMANDS.load(Ordering::SeqCst), 0);
+            assert_eq!(SELECTED.load(Ordering::SeqCst), 0);
+            assert!(control(root, "prepare-linked-draft").is_none());
+            if capture("pair") {
+                return None;
+            }
+            activate(root, "pair");
+            STAGE.set(1);
             return None;
         }
         7 => {
@@ -313,6 +409,7 @@ pub(super) fn check(root: &UIView, mode: &'static str) -> Option<&'static str> {
             } else {
                 assert_eq!(spoken(root, "linked-text"), TEXT);
             }
+            assert_eq!(PAIRS.load(Ordering::SeqCst), usize::from(pair));
             assert_eq!(spoken(root, "linked-host"), origin);
             assert!(spoken(root, "linked-target").contains(if repo {
                 "demo/garden"
@@ -354,6 +451,7 @@ pub(super) fn check(root: &UIView, mode: &'static str) -> Option<&'static str> {
             } else {
                 assert_eq!(spoken(root, "linked-text"), TEXT);
             }
+            assert_eq!(PAIRS.load(Ordering::SeqCst), usize::from(pair));
             assert_eq!(spoken(root, "linked-host"), origin);
             assert!(button(root, "close-progress").isEnabled());
             show("without-project");
@@ -374,7 +472,7 @@ pub(super) fn check(root: &UIView, mode: &'static str) -> Option<&'static str> {
             );
             assert!(button(root, "send").isEnabled());
             assert_eq!(spoken(root, "status"), "Garden");
-            assert_eq!(SELECTED.load(Ordering::SeqCst), usize::from(choose));
+            assert_eq!(SELECTED.load(Ordering::SeqCst), usize::from(choose || pair));
             assert_eq!(COMMANDS.load(Ordering::SeqCst), 2);
             let writes = usize::from(!no_text);
             assert_eq!(WRITES.load(Ordering::SeqCst), writes);

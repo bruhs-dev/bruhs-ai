@@ -189,6 +189,15 @@ pub(super) fn eligible_hosts(hosts: &[Computer], linked: bool) -> impl Iterator<
 
 impl Paired {
     pub(super) fn show_hosts(&mut self, hosts: Arc<Vec<Computer>>) {
+        if self.present.is_some()
+            && self
+                .link
+                .as_ref()
+                .is_some_and(|review| review.can_pair() && !review.can_choose(&hosts))
+        {
+            self.screen = Screen::Setup(setup::Page::Intro);
+            return;
+        }
         self.link = self.link.take().filter(|review| review.can_choose(&hosts));
         let rows = Rows::new(eligible_hosts(&hosts, self.link.is_some()).map(|host| {
             let key = self.next_host;
@@ -272,7 +281,19 @@ impl Paired {
         } else {
             action("disconnect", "Back", None, Event::Disconnect)
         }];
-        if self.link.is_none() && hosts.iter().any(|h| h.manage.is_some()) {
+        if let Some(review) = &self.link {
+            if self.present.is_some() && review.can_pair() {
+                actions.insert(
+                    0,
+                    action(
+                        "pair-link-host",
+                        "Connect a computer",
+                        Some(asset!("plus")),
+                        Event::Linked(Link::Pair(review.key())),
+                    ),
+                );
+            }
+        } else if hosts.iter().any(|h| h.manage.is_some()) {
             actions.push(action(
                 "manage-connections",
                 "Manage connections",

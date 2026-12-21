@@ -398,3 +398,163 @@ fn phone_link_host_never_forwards_thread_ids_or_prepares_a_task_only_draft() {
         assert!(ui.take_requests().is_empty());
     }
 }
+
+#[test]
+fn phone_link_pair_offers_a_new_desktop_with_separate_pair_and_draft_review() {
+    let app = Paired::new(|| {
+        Ok(vec![Computer::new("Refreshed".into(), || {
+            panic!("automatic selection")
+        })])
+    })
+    .with_pairing(|source| {
+        assert!(matches!(source, Source::Paste));
+        Ok(Box::new(|| {
+            Ok(Some(Offer::new(
+                "https://desktop.invalid".into(),
+                true,
+                Route::Direct,
+                || Ok(Computer::new("New".into(), || Err(Failure::Access))),
+            )))
+        }))
+    })
+    .with_restore(|| {
+        Ok(Launch::Choose(vec![
+            Computer::new("Saved".into(), || panic!("stale computer")),
+            Computer::task_host("Tasks".into(), || panic!("task host")),
+        ]))
+    });
+    let mut ui = Session::with_scroll_areas(app, 320., 260.);
+    complete_read(&mut ui);
+    let link = "bruhs://new?pr=demo%2Fgarden%2342";
+    assert!(ui.open_url(link));
+    let offer = ui
+        .node("pair-link-host")
+        .expect("linked chooser has no new computer action");
+    let Control::Button { action, .. } = &offer.control else {
+        unreachable!()
+    };
+    let stale = action.clone();
+    let list = ui.node("hosts").unwrap().bounds;
+    let cancel = ui.node("dismiss-link").unwrap().bounds;
+    assert!(list.height >= 44. && offer.bounds.height >= 44. && cancel.height >= 44.);
+    assert!(
+        list.y + list.height <= offer.bounds.y
+            && offer.bounds.y + offer.bounds.height <= cancel.y
+            && cancel.y + cancel.height <= 260.
+    );
+    assert!(ui.input("dismiss-link", Input::Activate));
+    assert!(ui.open_url(link));
+    ui.dispatch(stale);
+    assert!(ui.node("choose-link-host").is_some());
+    ui.set_active(false);
+    assert!(ui.input("pair-link-host", Input::Activate));
+    assert!(ui.node("choose-link-host").is_some());
+    ui.set_active(true);
+    assert!(ui.input("pair-link-host", Input::Activate));
+    assert!(ui.node("pairing-guide").is_some());
+    assert!(ui.input("choose-another", Input::Activate));
+    complete_read(&mut ui);
+    assert!(ui.node("choose-link-host").is_some());
+    let Control::List { rows, .. } = &ui.node("hosts").unwrap().control else {
+        unreachable!()
+    };
+    assert_eq!(rows.items().len(), 1);
+    assert_eq!(rows.items()[0].label.as_ref(), "Refreshed");
+    assert!(ui.input("pair-link-host", Input::Activate));
+    assert!(ui.node("dismiss-link").is_some());
+    assert!(ui.take_requests().is_empty());
+    assert!(!ui.open_url("bruhs://thread/test?prompt=Keep"));
+    assert!(!ui.open_url("bruhs://pair?url=replacement"));
+    assert!(ui.input("paste", Input::Activate));
+    complete_read(&mut ui);
+    let Control::Button { action, .. } = &ui.node("pair").unwrap().control else {
+        unreachable!()
+    };
+    let stale = action.clone();
+    assert!(ui.input("back", Input::Activate));
+    assert!(ui.input("paste", Input::Activate));
+    complete_read(&mut ui);
+    ui.dispatch(stale);
+    assert!(ui.take_requests().is_empty());
+    assert!(ui.input("pair", Input::Activate));
+    complete_read(&mut ui);
+    complete_read(&mut ui);
+    assert!(ui.node("error").is_some());
+    assert!(ui.node("link-heading").is_none());
+    assert!(ui.take_requests().is_empty());
+}
+
+#[test]
+fn phone_link_pair_retains_only_unbound_drafts_during_initial_setup() {
+    for cold in [false, true] {
+        let app = Paired::new(|| panic!("unexpected list"))
+            .with_pairing(|_| panic!("automatic input"))
+            .with_restore(|| Ok(Launch::Setup));
+        let mut ui = Session::with_scroll_areas(app, 390., 844.);
+        if !cold {
+            complete_read(&mut ui);
+            assert!(!ui.open_url("bruhs://thread/test?prompt=Keep"));
+        }
+        assert!(
+            ui.open_url("bruhs://new?prompt=Keep"),
+            "linked draft unavailable on initial setup"
+        );
+        if cold {
+            complete_read(&mut ui);
+        }
+        assert!(
+            ui.node("dismiss-link").is_some(),
+            "initial setup discarded the linked draft"
+        );
+        assert!(ui.node("advanced").is_none());
+        let Control::Button { action, .. } = &ui.node("paste").unwrap().control else {
+            unreachable!()
+        };
+        let stale = action.clone();
+        assert!(ui.input("dismiss-link", Input::Activate));
+        ui.dispatch(stale);
+        assert!(ui.node("advanced").is_some());
+        assert!(ui.take_requests().is_empty());
+    }
+}
+
+#[test]
+fn phone_link_pair_rejects_task_credentials_and_a_returned_task_host() {
+    for task_offer in [false, true] {
+        let app = Paired::new(|| panic!("unexpected list"))
+            .with_pairing(move |source| {
+                assert!(matches!(source, Source::Paste));
+                Ok(Box::new(move || {
+                    Ok(Some(Offer::new(
+                        "https://invalid.example".into(),
+                        true,
+                        if task_offer {
+                            Route::Tasks
+                        } else {
+                            Route::Direct
+                        },
+                        move || {
+                            assert!(!task_offer, "task credentials submitted");
+                            Ok(Computer::task_host("Tasks".into(), || {
+                                panic!("task host opened")
+                            }))
+                        },
+                    )))
+                }))
+            })
+            .with_restore(|| Ok(Launch::Setup));
+        let mut ui = Session::with_scroll_areas(app, 390., 844.);
+        assert!(ui.open_url("bruhs://new?prompt=Keep"));
+        complete_read(&mut ui);
+        assert!(ui.input("paste", Input::Activate));
+        complete_read(&mut ui);
+        if !task_offer {
+            assert!(ui.input("pair", Input::Activate));
+            complete_read(&mut ui);
+        }
+        assert!(ui.node("problem").is_some());
+        assert!(ui.node("pair").is_none());
+        assert!(ui.node("prepare-linked-draft").is_none());
+        assert!(ui.take_requests().is_empty());
+    }
+}

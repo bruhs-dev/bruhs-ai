@@ -46,6 +46,8 @@ pub(super) fn mode() -> Option<&'static str> {
         "pr-only",
         "pr-restore",
         "pr-choose",
+        "pr-pair",
+        "pr-initial",
         "invalid-link",
     ]
     .into_iter()
@@ -63,7 +65,14 @@ fn expected(mode: &str) -> String {
 pub(super) fn app(mode: &'static str) -> Paired {
     if matches!(
         mode,
-        "repo-link" | "pull-link" | "pr-only" | "pr-restore" | "pr-choose" | "invalid-link"
+        "repo-link"
+            | "pull-link"
+            | "pr-only"
+            | "pr-restore"
+            | "pr-choose"
+            | "pr-pair"
+            | "pr-initial"
+            | "invalid-link"
     ) {
         return prepare::app(mode);
     }
@@ -128,7 +137,14 @@ pub(super) fn app(mode: &'static str) -> Paired {
 pub(super) fn check(root: &UIView, mode: &'static str) -> Option<&'static str> {
     if matches!(
         mode,
-        "repo-link" | "pull-link" | "pr-only" | "pr-restore" | "pr-choose" | "invalid-link"
+        "repo-link"
+            | "pull-link"
+            | "pr-only"
+            | "pr-restore"
+            | "pr-choose"
+            | "pr-pair"
+            | "pr-initial"
+            | "invalid-link"
     ) {
         return prepare::check(root, mode);
     }

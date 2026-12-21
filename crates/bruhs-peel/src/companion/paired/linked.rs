@@ -32,6 +32,8 @@ pub enum Link {
     Review(Arc<Offer>),
     Invalid(PromptLinkError),
     DismissError,
+    Pair(Uuid),
+    ChooseAnother(Uuid),
     Prepare(Uuid),
     Open(Uuid),
     Dismiss(Uuid),
@@ -54,6 +56,7 @@ enum Phase {
 pub(super) struct Review {
     offer: Arc<Offer>,
     expected: String,
+    from_chooser: bool,
     phase: Phase,
     error: Option<&'static str>,
 }
@@ -63,12 +66,26 @@ impl Review {
         Self {
             offer,
             expected: String::new(),
+            from_chooser: false,
             phase: Phase::Ready,
             error: None,
         }
     }
     pub(super) fn can_choose(&self, hosts: &[Computer]) -> bool {
         self.offer.can_choose(hosts)
+    }
+
+    pub(super) fn can_pair(&self) -> bool {
+        self.offer.can_pair()
+    }
+
+    pub(super) fn back(&self) -> Option<Action> {
+        self.from_chooser
+            .then(|| action(Link::ChooseAnother(self.key())))
+    }
+
+    pub(super) fn key(&self) -> Uuid {
+        self.offer.key
     }
 
     pub(super) fn dismiss(&self) -> Event {
@@ -150,8 +167,12 @@ impl Offer {
         })
     }
 
+    fn can_pair(&self) -> bool {
+        matches!(self.route, Route::Create(_))
+    }
+
     fn can_choose(&self, hosts: &[Computer]) -> bool {
-        matches!(self.route, Route::Create(_)) && hosts.iter().any(|h| !h.task)
+        self.can_pair() && hosts.iter().any(|h| !h.task)
     }
 
     fn thread(&self) -> Option<&str> {
@@ -225,7 +246,13 @@ impl Paired {
         }
         match &self.screen {
             Screen::Open(inbox) => offer.destination(inbox).is_some(),
-            Screen::Choose(hosts, _) => self.recover_saved && offer.can_choose(hosts),
+            Screen::Choose(hosts, _) => {
+                self.recover_saved
+                    && (offer.can_choose(hosts) || self.present.is_some() && offer.can_pair())
+            }
+            Screen::Setup(setup::Page::Intro) => {
+                self.recover_saved && self.present.is_some() && offer.can_pair()
+            }
             Screen::Loading => self.recover_saved,
             Screen::Waiting(page) => page.connecting(),
             _ => false,
@@ -264,6 +291,7 @@ impl Paired {
                 let offer = Arc::make_mut(&mut review.offer);
                 offer.epoch = self.next_retry;
                 offer.key = Uuid::new_v4();
+                review.from_chooser = false;
                 review.expected = expected.to_owned();
             } else {
                 self.link = None;
@@ -315,6 +343,38 @@ impl Paired {
                 if let Screen::Choose(hosts, _) = &self.screen {
                     self.show_hosts(hosts.clone());
                 }
+            }
+            return;
+        }
+        if let Link::Pair(id) | Link::ChooseAnother(id) = event {
+            let Some(review) = &mut self.link else { return };
+            if !self.foreground
+                || self.present.is_none()
+                || review.key() != id
+                || !review.can_pair()
+            {
+                return;
+            }
+            match (&self.screen, event) {
+                (Screen::Choose(..), Link::Pair(_)) => {
+                    Arc::make_mut(&mut review.offer).key = Uuid::new_v4();
+                    review.from_chooser = true;
+                    self.screen = Screen::Setup(setup::Page::Intro);
+                }
+                (Screen::Setup(setup::Page::Intro), Link::ChooseAnother(_))
+                    if review.from_chooser =>
+                {
+                    Arc::make_mut(&mut review.offer).key = Uuid::new_v4();
+                    review.from_chooser = false;
+                    self.reload_hosts(cx);
+                }
+                _ => (),
+            }
+            return;
+        }
+        if let (Screen::Setup(setup::Page::Intro), Link::Dismiss(id)) = (&self.screen, &event) {
+            if self.link.as_ref().is_some_and(|review| review.key() == *id) {
+                self.clear_link(cx);
             }
             return;
         }

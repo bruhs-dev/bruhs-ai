@@ -92,6 +92,7 @@ pub(super) type Present = Box<dyn Fn(Source) -> Result<Pending, Issue>>;
 #[derive(Clone)]
 pub enum Setup {
     Read(Source),
+    ReadLinked(bruhs_models::Uuid, Source),
     TaskHost,
     Address(String),
     EnterToken,
@@ -216,8 +217,14 @@ impl Paired {
             return;
         };
         let next = match (page, event) {
-            (Page::Intro, Setup::Advanced) => Page::Advanced,
-            (Page::Intro | Page::Advanced, Setup::Read(source)) => {
+            (Page::Intro, Setup::Advanced) if self.link.is_none() => Page::Advanced,
+            (Page::Intro, Setup::ReadLinked(key, source))
+                if self.foreground
+                    && self.link.as_ref().is_some_and(|review| review.key() == key) =>
+            {
+                Self::read_input(present(source), cx)
+            }
+            (Page::Intro | Page::Advanced, Setup::Read(source)) if self.link.is_none() => {
                 Self::read_input(present(source), cx)
             }
             (Page::Advanced, Setup::TaskHost) if self.task_input.is_some() => {
@@ -230,6 +237,11 @@ impl Paired {
                     return;
                 };
                 Self::read_input(input(address), cx)
+            }
+            (Page::Reading, Setup::Reviewed(Ok(Some(offer))))
+                if self.link.is_some() && matches!(offer.route, Route::Tasks) =>
+            {
+                Page::Error(Issue::Invalid)
             }
             (Page::Reading, Setup::Reviewed(Ok(Some(offer)))) => Page::Review(offer),
             (Page::Reading, Setup::Reviewed(Ok(None))) => Page::Intro,
@@ -247,6 +259,11 @@ impl Paired {
                 Page::Pairing
             }
             (Page::Pairing, Setup::Finished(Ok(host))) => {
+                if self.link.is_some() && host.task {
+                    self.clear_link(cx);
+                    self.screen = Screen::Setup(Page::Error(Issue::Rejected));
+                    return;
+                }
                 self.select(&host, cx);
                 return;
             }
@@ -275,12 +292,23 @@ impl Paired {
     }
 
     pub(super) fn setup_view(&self, page: &Page, bounds: Rect) -> View<Action> {
+        self.setup_view_at_scale(page, bounds, crate::companion::phone::text_scale())
+    }
+
+    pub(super) fn setup_view_at_scale(
+        &self,
+        page: &Page,
+        bounds: Rect,
+        scale: f64,
+    ) -> View<Action> {
         layout::screen(
             page,
             self.mode,
             bounds,
             self.task_input.is_some(),
             self.relay.is_some(),
+            self.link.as_deref(),
+            scale,
         )
     }
 }

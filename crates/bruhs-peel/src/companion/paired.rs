@@ -245,6 +245,7 @@ pub enum Event {
     Tasks(tasks::Edit),
     TaskHost(Arc<tasks::Connection>),
     Setup(Setup),
+    InitialSetup,
     Resume(Computer),
     Reconnect(u64),
     RetryReady(u64),
@@ -405,6 +406,17 @@ impl Paired {
         });
     }
 
+    fn reload_hosts(&mut self, cx: &mut Context<Action>) {
+        let list = self.list.clone();
+        self.screen = Screen::Loading;
+        cx.latest("computers", move || {
+            Action::Connection(match list() {
+                Ok(hosts) => Event::Found(Arc::new(hosts)),
+                Err(error) => Event::Failed(error),
+            })
+        });
+    }
+
     fn reset(&mut self, cx: &mut Context<Action>) {
         self.clear_link(cx);
         self.save_link = None;
@@ -447,7 +459,7 @@ impl App for Paired {
             self.screen = Screen::Loading;
             cx.latest("computers", move || {
                 Action::Connection(match restore() {
-                    Ok(Launch::Setup) => Event::Disconnect,
+                    Ok(Launch::Setup) => Event::InitialSetup,
                     Ok(Launch::Choose(hosts)) => Event::Found(Arc::new(hosts)),
                     Ok(Launch::Resume(host)) => Event::Resume(host),
                     Err(error) => Event::Failed(error),
@@ -672,6 +684,17 @@ impl App for Paired {
             Event::Setup(Setup::Incoming(offer)) => self.show_link(offer, cx),
             Event::Setup(event) => self.setup_action(event, cx),
             Event::Disconnect => self.reset(cx),
+            Event::InitialSetup => {
+                if matches!(self.screen, Screen::Loading) {
+                    if self.present.is_some()
+                        && self.link.as_ref().is_some_and(|review| review.can_pair())
+                    {
+                        self.screen = Screen::Setup(setup::Page::Intro);
+                    } else {
+                        self.reset(cx);
+                    }
+                }
+            }
             Event::Resume(host) => {
                 if matches!(self.screen, Screen::Loading) {
                     if host.task {
@@ -694,14 +717,7 @@ impl App for Paired {
             }
             Event::List => {
                 self.reset(cx);
-                let list = self.list.clone();
-                self.screen = Screen::Loading;
-                cx.latest("computers", move || {
-                    Action::Connection(match list() {
-                        Ok(hosts) => Event::Found(Arc::new(hosts)),
-                        Err(error) => Event::Failed(error),
-                    })
-                });
+                self.reload_hosts(cx);
             }
             Event::Found(hosts) => {
                 if matches!(self.screen, Screen::Loading) {
@@ -728,7 +744,9 @@ impl App for Paired {
                 self.select(&host, cx);
             }
             Event::Connected(catalog) => {
-                if matches!(self.screen, Screen::Choose(..)) {
+                if matches!(self.screen, Screen::Choose(..) | Screen::Setup(_))
+                    || self.link.is_some() && matches!(self.screen, Screen::Loading)
+                {
                     return;
                 }
                 let Catalog {
