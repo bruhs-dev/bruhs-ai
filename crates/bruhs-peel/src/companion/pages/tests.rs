@@ -327,3 +327,55 @@ fn working_and_first_project_disclosures_have_separate_identities() {
         "first project reused the working disclosure identity"
     );
 }
+
+fn usage_session(allowed: bool) -> Session<Inbox> {
+    let mut inbox = Inbox::new(vec![], Default::default()).unwrap();
+    let mut conn = phone(vec![], None)
+        .model()
+        .pages
+        .connection
+        .clone()
+        .unwrap();
+    if allowed {
+        conn.device.scopes.insert(MobileScope::Usage);
+    }
+    conn.read = Arc::new(move |request| {
+        assert!(allowed);
+        assert!(matches!(request, Request::Limits(None)));
+        let limit = |account_number, used_percent, resets_at| MobileLimit {
+            pool_left: 39,
+            pool_refill: 15,
+            pace: None,
+            provider: "Codex".into(),
+            account_number,
+            name: "Session".into(),
+            used_percent,
+            resets_at,
+            observed_at: 0,
+        };
+        Ok(Data::Limits(MobileLimits {
+            rows: vec![
+                limit(1, 93, None),
+                limit(2, 29, None),
+                MobileLimit {
+                    name: "Expired".into(),
+                    ..limit(3, 99, Some(1))
+                },
+            ],
+            ..Default::default()
+        }))
+    });
+    inbox.pages.connection = Some(conn);
+    let mut ui = Session::new(inbox, 390., 844.);
+    assert!(ui.input("usage", Input::Activate));
+    ui
+}
+
+#[test]
+fn usage_without_a_grant_never_reads_or_displays_account_data() {
+    let mut denied = usage_session(false);
+    assert!(denied.take_requests().is_empty());
+    assert!(denied.node("usage-access").is_some());
+    assert!(denied.node("refresh-usage").is_none());
+    assert!(denied.node("usage-data").is_none());
+}
