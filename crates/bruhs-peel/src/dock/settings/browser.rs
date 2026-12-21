@@ -14,6 +14,7 @@ pub(crate) enum Field {
     Zoom,
     Viewport,
     Profile,
+    FrameRate,
 }
 
 impl Field {
@@ -24,6 +25,7 @@ impl Field {
             Self::Appearance => ("browser-appearance", "Appearance"),
             Self::Zoom => ("browser-zoom", "Page zoom"),
             Self::Viewport => ("browser-viewport", "Viewport"),
+            Self::FrameRate => ("browser-frame-rate", "Frame rate"),
             Self::Profile => ("browser-profile", "Default profile"),
         }
     }
@@ -63,6 +65,10 @@ impl Field {
                 };
                 (items, at)
             }
+            Self::FrameRate => options(
+                Prefs::FRAME_RATES,
+                &prefs.effective_recording_frame_rate().to_string(),
+            ),
             Self::Profile => {
                 let mut items = vec!["Built-in profile".into()];
                 items.extend(prefs.profiles.iter().map(|p| p.name.clone()));
@@ -102,6 +108,9 @@ impl Field {
                 1 => "responsive",
                 _ => BrowserViewport::PRESETS.get(at - 2)?.0,
             }),
+            Self::FrameRate => {
+                prefs.recording_frame_rate = Prefs::FRAME_RATES.get(at)?.0.parse().ok()?
+            }
             Self::Profile => {
                 prefs.default_profile = if at == 0 {
                     None
@@ -132,6 +141,8 @@ pub(crate) enum Change {
     Template(String),
     SaveTemplate,
     TogglePreview,
+    ToggleKeys,
+    ToggleClicks,
     Size(bool, String),
     ApplySize,
 }
@@ -332,6 +343,12 @@ impl Sidebar {
                     return;
                 }
             },
+            Change::ToggleKeys => {
+                next.recording_show_key_presses = !current.recording_show_key_presses
+            }
+            Change::ToggleClicks => {
+                next.recording_show_mouse_presses = !current.recording_show_mouse_presses
+            }
             Change::TogglePreview => {
                 next.auto_show_floating_preview = !current.auto_show_floating_preview
             }
@@ -401,7 +418,45 @@ impl Page {
             Field::Zoom,
             Field::Viewport,
             Field::Profile,
+            Field::FrameRate,
         ] {
+            if field == Field::FrameRate {
+                #[cfg(target_os = "macos")]
+                if let Some(id) = prefs.default_profile.filter(|_| self.can_delete) {
+                    body.push(
+                        button(
+                            "browser-delete",
+                            "Delete selected profile…",
+                            act(Change::Delete(id)),
+                        )
+                        .height(34),
+                    );
+                }
+                body.push(
+                    row([
+                        input(PROFILE, "New browser profile", &self.name, |s| {
+                            act(Change::Name(s))
+                        })
+                        .on_submit(act(Change::Add))
+                        .height(34),
+                        button("browser-add-profile", "Add profile", act(Change::Add))
+                            .width(118)
+                            .height(34),
+                    ])
+                    .gap(8)
+                    .height(36),
+                );
+                body.push(
+                    button(
+                        "browser-auto-preview",
+                        "Show floating preview automatically",
+                        act(Change::TogglePreview),
+                    )
+                    .checked(prefs.auto_show_floating_preview)
+                    .height(36),
+                );
+                body.push(heading("browser-recording", "Recording").height(30));
+            }
             let (key, name) = field.label();
             let (names, selected) = field.choices(prefs);
             let value =
@@ -429,6 +484,7 @@ impl Page {
                     Field::Appearance => "browser-appearance-label",
                     Field::Viewport => "browser-viewport-label",
                     Field::Profile => "browser-profile-label",
+                    Field::FrameRate => "browser-frame-rate-label",
                 },
                 name,
             )
@@ -449,6 +505,7 @@ impl Page {
                     Field::Zoom => |id| act(Change::Pick(Field::Zoom, id)),
                     Field::Viewport => |id| act(Change::Pick(Field::Viewport, id)),
                     Field::Profile => |id| act(Change::Pick(Field::Profile, id)),
+                    Field::FrameRate => |id| act(Change::Pick(Field::FrameRate, id)),
                 };
                 let mut list = list_box(LIST, name, rows, pick)
                     .wrap_navigation()
@@ -511,43 +568,22 @@ impl Page {
                 );
             }
         }
-        #[cfg(target_os = "macos")]
-        if let Some(id) = prefs.default_profile.filter(|_| self.can_delete) {
-            body.push(
-                button(
-                    "browser-delete",
-                    "Delete selected profile…",
-                    act(Change::Delete(id)),
-                )
-                .height(34),
-            );
+        for (key, name, on, change) in [
+            (
+                "browser-show-keys",
+                "Show key presses",
+                prefs.recording_show_key_presses,
+                Change::ToggleKeys,
+            ),
+            (
+                "browser-show-clicks",
+                "Highlight clicks and holds",
+                prefs.recording_show_mouse_presses,
+                Change::ToggleClicks,
+            ),
+        ] {
+            body.push(button(key, name, act(change)).checked(on).height(34));
         }
-        body.push(
-            row([
-                input(PROFILE, "New browser profile", &self.name, |s| {
-                    act(Change::Name(s))
-                })
-                .on_submit(act(Change::Add))
-                .height(34),
-                button("browser-add-profile", "Add profile", act(Change::Add))
-                    .width(118)
-                    .height(34),
-            ])
-            .gap(8)
-            .height(36),
-        );
-        body.push(
-            button(
-                "browser-auto-preview",
-                if prefs.auto_show_floating_preview {
-                    "✓  Show floating preview automatically"
-                } else {
-                    "Show floating preview automatically"
-                },
-                act(Change::TogglePreview),
-            )
-            .height(36),
-        );
         if let Some(problem) = self.problem {
             body.push(label("browser-problem", problem).height(44));
         }
@@ -557,6 +593,20 @@ impl Page {
 
 #[cfg(target_os = "macos")]
 impl Sidebar {
+    pub(super) fn restore_browser_defaults(&mut self, cx: &mut Context<Action>) {
+        let Ok(current) = self.panel.browser_settings() else {
+            return;
+        };
+        if !current.has_changed_settings() || self.panel.removing_profile.is_some() {
+            return;
+        }
+        let mut prefs = current.clone();
+        prefs.restore_defaults();
+        if self.panel.update_browser(prefs).is_ok() {
+            self.save_browser_settings(cx);
+        }
+    }
+
     pub(crate) fn browser_checkpoint(
         &mut self,
         generation: u64,

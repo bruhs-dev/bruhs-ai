@@ -138,3 +138,62 @@ fn settings_browser_removes_only_known_profiles_from_an_existing_workspace() {
         "deleted profile returned on disk"
     );
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn settings_browser_recording_preferences_and_reset_preserve_profiles() {
+    let dir = bruhs_os::temp::tempdir().unwrap();
+    let path = fixture(dir.path());
+    let id = bruhs_models::Uuid::new_v4();
+    let mut data = read(&path);
+    let profiles = json!([{"name":"Video","id":id,"foreign":9}]);
+    data["browser_preferences"] = json!({"profiles":profiles,"default_profile":id,"future":5});
+    fs::write(&path, serde_json::to_vec(&data).unwrap()).unwrap();
+    let mut ui = window(dir.path(), &path).unwrap();
+    assert!(ui.shortcut(peel::Shortcut::character(',', false, false), Some("draft")));
+    assert!(ui.input("settings-search", Input::Edit("recording".into())));
+    ui.input("settings-search", Input::Activate);
+    assert!(
+        ui.input("browser-frame-rate", Input::Activate),
+        "missing browser recording choices"
+    );
+    assert!(ui.input("browser-choices", Input::Open(1)));
+    for (key, before) in [
+        ("browser-show-keys", false),
+        ("browser-show-clicks", false),
+        ("browser-auto-preview", true),
+    ] {
+        assert_eq!(ui.node(key).unwrap().control.toggled(), Some(before));
+        assert!(ui.input(key, Input::Activate));
+        assert_eq!(ui.node(key).unwrap().control.toggled(), Some(!before));
+    }
+    save(&mut ui);
+    drop(ui);
+    let saved = read(&path);
+    let prefs = &saved["browser_preferences"];
+    assert_eq!(prefs["recording_frame_rate"], 60);
+    assert_eq!(prefs["recording_show_key_presses"], true);
+    assert_eq!(prefs["recording_show_mouse_presses"], true);
+    assert_eq!(prefs["auto_show_floating_preview"], false);
+    let mut ui = window(dir.path(), &path).unwrap();
+    assert!(ui.shortcut(peel::Shortcut::character(',', false, false), Some("draft")));
+    for key in [
+        "settings-notifications",
+        "settings-restore-device",
+        "settings-restore-device-cancel",
+        "settings-restore-device",
+        "settings-restore-device-confirm",
+    ] {
+        assert!(ui.input(key, Input::Activate), "{key}");
+    }
+    save(&mut ui);
+    drop(ui);
+    let saved = read(&path);
+    let prefs = &saved["browser_preferences"];
+    assert_eq!(prefs["profiles"], profiles);
+    assert_eq!(prefs["future"], 5);
+    assert!(prefs["default_profile"].is_null());
+    let settings: bruhs_ui::browser::BrowserPreferences =
+        serde_json::from_value(prefs.clone()).unwrap();
+    assert!(!settings.has_changed_settings());
+}

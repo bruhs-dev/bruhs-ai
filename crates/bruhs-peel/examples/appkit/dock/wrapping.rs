@@ -64,6 +64,31 @@ fn browser(window: &NSWindow, folder: Option<&std::path::Path>) {
         super::super::mac::save_window(window, &dir.join("browser-wide.png"));
     }
     window.setContentSize(objc2_foundation::NSSize::new(650., 700.));
+    press(window, "browser-frame-rate");
+    send_key(window, "\u{f701}", 125, Mod::Function);
+    enter(window);
+    let rate = control(window, "browser-frame-rate")
+        .downcast::<NSButton>()
+        .expect("frame rate");
+    assert!(rate
+        .accessibilityLabel()
+        .expect("recording label")
+        .to_string()
+        .contains("60 fps"));
+    for key in ["browser-show-keys", "browser-show-clicks"] {
+        let check = control(window, key)
+            .downcast::<NSButton>()
+            .expect("recording switch");
+        assert_eq!(check.state(), objc2_app_kit::NSControlStateValueOff);
+        press(window, key);
+        assert_eq!(check.state(), objc2_app_kit::NSControlStateValueOn);
+    }
+    if let Some(dir) = folder {
+        super::super::mac::save_view(
+            &window.contentView().expect("recording window"),
+            &dir.join("browser-recording.png"),
+        );
+    }
     press(window, "settings-appearance");
     println!("AppKit browser settings, zoom, accessibility and menu dismissal passed");
 }

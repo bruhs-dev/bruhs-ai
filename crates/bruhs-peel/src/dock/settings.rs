@@ -253,7 +253,7 @@ impl Settings {
             worktrees,
             notifications::search_entry(),
             (SCHEDULED,"Scheduled tasks","Agent workflows","automations schedule recurring jobs prompt"),
-            (BROWSER, "Browser", "Browser", "preview links search engine default profile page zoom appearance viewport"),
+            (BROWSER, "Browser", "Browser", "preview links search engine default profile page zoom appearance viewport recording frame rate fps key presses mouse clicks holds"),
             trusted::search_entry(),
             (
                 ABOUT,
