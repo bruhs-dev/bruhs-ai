@@ -19,7 +19,20 @@ pub(super) fn check_thread_sidebar(root: &UIView) {
             .row(),
         1
     );
-    for (row, title) in [(0, "Working"), (1, "Approve"), (3, "Reply"), (4, "Working")] {
+    let active = if std::env::args().any(|arg| arg == "--follow")
+        && control(root, "history")
+            .unwrap()
+            .downcast::<UITextView>()
+            .unwrap()
+            .text()
+            .to_string()
+            .ends_with("Queued on computer (2)")
+    {
+        "Working"
+    } else {
+        "Approve"
+    };
+    for (row, title) in [(0, "Working"), (1, active), (3, "Reply"), (4, "Working")] {
         let path = NSIndexPath::indexPathForRow_inSection(row, 0);
         let cell = table.cellForRowAtIndexPath(&path).expect("visible thread");
         let children = cell.contentView().subviews().to_vec();

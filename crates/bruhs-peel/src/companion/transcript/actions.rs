@@ -229,8 +229,8 @@ impl Transcript {
         })
     }
 
-    pub(in crate::companion) fn interactive(&self) -> View<Action> {
-        let view = document("history", "Messages", self.snapshot());
+    pub(in crate::companion) fn interactive(&self, online: bool) -> View<Action> {
+        let view = self.document_view(online);
         if self.menu.phone {
             static LATEST: ScrollToEnd = ScrollToEnd {
                 name: "Jump to latest",
