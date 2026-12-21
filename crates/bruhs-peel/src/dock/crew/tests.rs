@@ -14,6 +14,10 @@ struct Host {
     untrusted: AtomicBool,
     fail: AtomicBool,
     wrong_room: AtomicBool,
+    #[cfg(target_os = "macos")]
+    browser: Mutex<bruhs_models::local_tools::ComputerState>,
+    #[cfg(target_os = "macos")]
+    commands: Mutex<Vec<bruhs_models::local_tools::ComputerRequest>>,
 }
 fn bruh(id: &str, name: &str) -> BruhState {
     serde_json::from_value(
@@ -61,6 +65,31 @@ fn data() -> ReactiveSnapshot {
 }
 
 impl AutomationHost for Host {
+    #[cfg(target_os = "macos")]
+    fn computer(
+        &self,
+        id: &str,
+        request: Option<bruhs_models::local_tools::ComputerRequest>,
+    ) -> Result<bruhs_models::local_tools::ComputerState, String> {
+        use bruhs_models::local_tools::{ComputerRequest as Request, Control as Driver};
+        assert_eq!(id, "ada");
+        let mut browser = self.browser.lock().unwrap();
+        if let Some(request) = request {
+            self.commands.lock().unwrap().push(request);
+            match request {
+                Request::Open => browser.session_id = Some("synthetic".into()),
+                Request::Close => browser.session_id = None,
+                Request::TakeControl => browser.control = Driver::Owner,
+                Request::HandBack => {
+                    browser.control = Driver::Bruh;
+                    browser.headed = false;
+                }
+                Request::OpenWindow => browser.headed = true,
+            }
+        }
+        Ok(browser.clone())
+    }
+
     fn snapshot(&self) -> Result<ReactiveSnapshot, String> {
         Ok(self.state.lock().unwrap().clone())
     }
@@ -1015,4 +1044,117 @@ fn crew_mac_header_exposes_the_current_face_and_wake_without_repeating_the_name(
             .unwrap()
     );
     assert!(ui.node("crew-job-line").unwrap().bounds.width > 200.);
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn crew_computer_explains_disabled_access_without_reading_or_starting_a_browser() {
+    let (mut ui, host) = open(data(), false);
+    write(&mut ui, WRITE, "Preserve local text");
+    assert!(
+        ui.input("crew-computer-tab", Input::Activate),
+        "Crew has no Computer tab"
+    );
+    assert!(ui
+        .node("crew-computer-status")
+        .unwrap()
+        .control
+        .name()
+        .contains("Computer is off"));
+    assert!(ui.node("crew-computer-open").is_none());
+    assert!(ui.node("crew-computer-take").is_none());
+    assert!(ui.take_requests().is_empty());
+    assert!(host.writes.lock().unwrap().is_empty());
+    press(&mut ui, "crew-computer-access");
+    assert!(ui.node("crew-computer").is_some());
+    press(&mut ui, "crew-conversation");
+    assert_eq!(ui.model().dock.crew.draft(), "Preserve local text");
+}
+
+#[cfg(target_os = "macos")]
+fn with_browser() -> (Session<Sidebar>, Arc<Host>) {
+    let mut state = data();
+    state.agents[0].model = bruhs_models::agent::AgentProvider::Claude
+        .default_model()
+        .expect("Claude default model")
+        .into();
+    state.bruhs[0].computer = true;
+    state.bruhs[0].access.level = AccessLevel::Ask;
+    let (mut ui, host) = open(state, false);
+    host.browser.lock().unwrap().agent_id = "ada".into();
+    press(&mut ui, "crew-computer-tab");
+    finish(&mut ui);
+    (ui, host)
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn crew_computer_limits_the_controls_and_polls_to_the_current_owner() {
+    use bruhs_models::local_tools::ComputerRequest as Request;
+    let (mut ui, host) = with_browser();
+    let mut sent = Vec::new();
+    for (key, command) in [
+        ("crew-computer-open", Request::Open),
+        ("crew-computer-take", Request::TakeControl),
+        ("crew-computer-window", Request::OpenWindow),
+        ("crew-computer-return", Request::HandBack),
+        ("crew-computer-close", Request::Close),
+    ] {
+        let mut timers = ui.take_requests();
+        assert_eq!(timers.len(), 1);
+        let poll = timers.pop().unwrap();
+        assert_eq!(
+            poll.delay(),
+            Some(std::time::Duration::from_millis(COMPUTER_POLL_MS))
+        );
+        let expired = poll.run().unwrap();
+        press(&mut ui, key);
+        assert!(!ui.input(key, Input::Activate));
+        assert!(!ui.complete(expired));
+        finish(&mut ui);
+        sent.push(command);
+        assert_eq!(*host.commands.lock().unwrap(), sent);
+    }
+    let timer = ui.take_requests().pop().unwrap();
+    press(&mut ui, "crew-conversation");
+    assert!(timer.run().is_none());
+    assert!(ui.take_requests().is_empty());
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn crew_computer_refuses_stale_grants_and_session_changes_before_contacting_the_browser() {
+    for index in 0..4 {
+        let (mut ui, host) = with_browser();
+        ui.take_requests();
+        press(&mut ui, "crew-computer-open");
+        match index {
+            0 => host.state.lock().unwrap().bruhs[0].computer = false,
+            1 => host.untrusted.store(true, Ordering::SeqCst),
+            2 => host.browser.lock().unwrap().session_id = Some("replaced".into()),
+            _ => host.browser.lock().unwrap().agent_id = "sol".into(),
+        }
+        finish(&mut ui);
+        assert!(host.commands.lock().unwrap().is_empty());
+        assert!(ui.node("crew-computer-open").is_none());
+        assert!(ui.node("crew-computer-refresh").is_some());
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn crew_computer_drops_a_late_read_and_never_enables_unsupported_browsers() {
+    let (mut ui, host) = with_browser();
+    let poll = ui.take_requests().pop().unwrap();
+    host.browser.lock().unwrap().unsupported = true;
+    assert!(ui.complete(poll.run().unwrap()));
+    finish(&mut ui);
+    assert!(ui.node("crew-computer-open").is_none());
+    assert!(ui.take_requests().is_empty());
+    press(&mut ui, "crew-computer-refresh");
+    let late = ui.take_requests().pop().unwrap().run().unwrap();
+    select(&mut ui, 1);
+    assert!(!ui.complete(late));
+    assert!(ui.node("crew-computer-status").is_none());
+    assert!(host.commands.lock().unwrap().is_empty());
 }

@@ -5,6 +5,7 @@ use super::{
         test_window,
     },
 };
+use bruhs_models::local_tools::{ComputerRequest, ComputerState, Control as Driver};
 use bruhs_models::{
     delivery::writer_catalog::WriterCatalog,
     reactive::{ReactiveCommand, ReactiveRun, ReactiveSnapshot},
@@ -66,8 +67,35 @@ fn fixture() -> ReactiveSnapshot {
 struct Host {
     root: PathBuf,
     saved: Arc<Mutex<ReactiveSnapshot>>,
+    browser: Arc<Mutex<ComputerState>>,
+    commands: Arc<Mutex<Vec<ComputerRequest>>>,
 }
 impl AutomationHost for Host {
+    fn computer(
+        &self,
+        id: &str,
+        request: Option<ComputerRequest>,
+    ) -> Result<ComputerState, String> {
+        assert_eq!(id, "ada");
+        let mut state = self.browser.lock().expect("fixture browser");
+        if let Some(request) = request {
+            self.commands
+                .lock()
+                .expect("fixture browser commands")
+                .push(request);
+            match request {
+                ComputerRequest::Open => state.session_id = Some("orchard-session".into()),
+                ComputerRequest::Close => state.session_id = None,
+                ComputerRequest::TakeControl => state.control = Driver::Owner,
+                ComputerRequest::OpenWindow => state.headed = true,
+                ComputerRequest::HandBack => {
+                    state.control = Driver::Bruh;
+                    state.headed = false;
+                }
+            }
+        }
+        Ok(state.clone())
+    }
     fn trusted(&self, project: &str) -> bool {
         self.root == Path::new(project)
     }
@@ -123,12 +151,15 @@ enum Step {
     Routines,
     Editor,
     Saved,
+    Reloaded,
+    Browser(usize),
 }
-fn advance(step: Step, directory: &Path, _: &Host) -> Option<Step> {
+fn advance(step: Step, directory: &Path, host: &Host) -> Option<Step> {
     let window = test_window();
     let window = &*window;
     let ready = match step {
         Step::Chat => "draft",
+        Step::Browser(_) => "crew-computer-status",
         Step::Workflows => "automation-reload",
         Step::Routines => "automation-new",
         Step::Editor => "automation-model",
@@ -404,6 +435,69 @@ fn advance(step: Step, directory: &Path, _: &Host) -> Option<Step> {
             capture(window, directory, "routine-saved");
             press(window, "crew-conversation");
             assert_eq!(field("crew-write").string().to_string(), MESSAGE);
+            press(window, "crew-computer-tab");
+            assert!(find_control(window, "crew-computer-open").is_none());
+            capture(window, directory, "computer-off");
+            press(window, "crew-conversation");
+            host.saved.lock().expect("crew fixture").bruhs[0].computer = true;
+            press(window, "crew-refresh");
+            Some(Step::Reloaded)
+        }
+        Step::Reloaded => {
+            assert_eq!(field("crew-write").string().to_string(), MESSAGE);
+            press(window, "crew-computer-tab");
+            Some(Step::Browser(0))
+        }
+        Step::Browser(i) => {
+            let steps = [
+                (
+                    "crew-computer-open",
+                    "computer-closed",
+                    ComputerRequest::Open,
+                ),
+                (
+                    "crew-computer-take",
+                    "computer-running",
+                    ComputerRequest::TakeControl,
+                ),
+                (
+                    "crew-computer-window",
+                    "computer-owner",
+                    ComputerRequest::OpenWindow,
+                ),
+                (
+                    "crew-computer-return",
+                    "computer-window",
+                    ComputerRequest::HandBack,
+                ),
+                (
+                    "crew-computer-close",
+                    "computer-returned",
+                    ComputerRequest::Close,
+                ),
+            ];
+            let check = control(window, "crew-computer-refresh");
+            if !check
+                .downcast_ref::<objc2_app_kit::NSButton>()
+                .expect("check browser status")
+                .isEnabled()
+            {
+                return Some(step);
+            }
+            let commands = host.commands.lock().expect("fixture commands").clone();
+            assert_eq!(commands, steps[..i].iter().map(|v| v.2).collect::<Vec<_>>());
+            if let Some(&(key, image, _)) = steps.get(i) {
+                let button = control(window, key);
+                assert!(NSAccessibility::accessibilityLabel(&*button)
+                    .is_some_and(|name| name.length() > 0));
+                capture(window, directory, image);
+                press(window, key);
+                return Some(Step::Browser(i + 1));
+            }
+            assert!(find_control(window, "crew-computer-open").is_some());
+            assert!(find_control(window, "crew-computer-close").is_none());
+            press(window, "crew-conversation");
+            assert_eq!(field("crew-write").string().to_string(), MESSAGE);
             press(window, "crew-chat");
             assert_eq!(draft(window).string().to_string(), DRAFT);
             None
@@ -445,6 +539,11 @@ pub(super) fn run(directory: PathBuf) -> std::io::Result<()> {
     let host = Host {
         root: project.canonicalize()?,
         saved: Arc::new(Mutex::new(state)),
+        browser: Arc::new(Mutex::new(ComputerState {
+            agent_id: "ada".into(),
+            ..Default::default()
+        })),
+        commands: Arc::default(),
     };
     let services = DesktopServices::from(FileStore::new(|_, _| unreachable!(), |_| false))
         .with_desktop_workspace(root.path().join("desktop.json"))

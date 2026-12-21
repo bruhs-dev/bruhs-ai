@@ -9,6 +9,8 @@ use peel::{document, TextBuffer, TextSnapshot};
 use std::{collections::HashMap, sync::Arc};
 
 mod access;
+#[cfg(target_os = "macos")]
+mod computer;
 mod form;
 mod mentions;
 mod rail;
@@ -45,6 +47,8 @@ pub(crate) enum Tab {
     #[default]
     Chat,
     Memory,
+    #[cfg(target_os = "macos")]
+    Computer,
     Routines,
     Requests,
     Access,
@@ -64,6 +68,8 @@ pub(crate) enum Intent {
 
 #[derive(Clone)]
 pub(crate) enum Edit {
+    #[cfg(target_os = "macos")]
+    Computer(computer::Event),
     Reload,
     Loaded(Result<Arc<ReactiveSnapshot>, String>, bool),
     StopReview(u64, Result<Arc<ReactiveSnapshot>, String>),
@@ -101,6 +107,8 @@ pub(crate) struct Crew {
     targets: Vec<Target>,
     rows: Rows,
     portrait: Option<Arc<peel::RowMark>>,
+    #[cfg(target_os = "macos")]
+    computer: computer::Computer,
     first: u64,
     selected: Option<Target>,
     tab: Tab,
@@ -180,11 +188,15 @@ impl Crew {
         match self.tab {
             Tab::Requests => self.question().and_then(|id| self.answers.get(id)),
             Tab::Chat => self.selected.as_ref().and_then(|t| self.drafts.get(t)),
+            #[cfg(target_os = "macos")]
+            Tab::Computer => None,
             Tab::Memory | Tab::Access | Tab::Routines => None,
         }
         .map_or("", String::as_str)
     }
     fn load(&mut self, host: Arc<dyn AutomationHost>, rail: bool, cx: &mut Context<Action>) {
+        #[cfg(target_os = "macos")]
+        self.reset_computer(cx);
         self.mentions.clear();
         cx.cancel(HISTORY);
         self.fetching = false;
@@ -262,6 +274,12 @@ impl Crew {
                 .collect();
         }
         self.render_record();
+        #[cfg(target_os = "macos")]
+        if self.tab == Tab::Computer {
+            self.show_computer(host.clone(), cx);
+        } else {
+            self.reset_computer(cx);
+        }
         self.fetch(host, cx);
         if let Some(i) = self
             .targets
@@ -286,6 +304,8 @@ impl Crew {
     }
     fn focus(&self, cx: &mut Context<Action>) {
         cx.focus(match self.tab {
+            #[cfg(target_os = "macos")]
+            Tab::Computer => "crew-computer-tab",
             Tab::Memory => "crew-memory",
             Tab::Routines => "crew-routines",
             Tab::Access => "crew-access",
@@ -307,6 +327,8 @@ impl Crew {
         });
     }
     fn switch(&mut self, tab: Tab, index: usize, cx: &mut Context<Action>) {
+        #[cfg(target_os = "macos")]
+        self.reset_computer(cx);
         self.tab = tab;
         self.index = index;
         self.rev += 1;
@@ -502,6 +524,13 @@ impl Sidebar {
                     Err(e) => page.error = Some(e),
                 }
             }
+            #[cfg(target_os = "macos")]
+            Edit::Tab(Tab::Computer) if page.agent().is_some() => {
+                page.switch(Tab::Computer, 0, cx);
+                page.show_computer(host, cx);
+            }
+            #[cfg(target_os = "macos")]
+            Edit::Computer(event) => page.computer_event(event, host, writable, cx),
             Edit::Tab(Tab::Routines) if cfg!(target_os = "macos") && page.agent().is_some() => {
                 page.switch(Tab::Routines, 0, cx);
                 self.open_routines(cx);

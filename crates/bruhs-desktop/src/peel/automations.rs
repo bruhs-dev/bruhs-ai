@@ -61,6 +61,24 @@ async fn notification_preferences(
 }
 impl AutomationHost for Host {
     #[cfg(target_os = "macos")]
+    fn computer(
+        &self,
+        id: &str,
+        request: Option<bruhs_models::local_tools::ComputerRequest>,
+    ) -> Result<bruhs_models::local_tools::ComputerState, String> {
+        let client = owner()?
+            .local_owner_client()
+            .map_err(|_| "A local owner service is required.")?;
+        if client.owner_token().is_none() {
+            return Err("A local owner service is required.".into());
+        }
+        match request {
+            None => self.0.block_on(client.computer_state(id)),
+            Some(request) => self.0.block_on(client.computer_request(id, &request)),
+        }
+        .map_err(|_| "Couldn’t confirm the browser state. Refresh before trying again.".into())
+    }
+    #[cfg(target_os = "macos")]
     fn notification_zone(&self) -> String {
         bruhs_core::reactive::clock::local_zone_name()
     }

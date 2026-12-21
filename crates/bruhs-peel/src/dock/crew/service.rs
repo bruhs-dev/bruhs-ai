@@ -79,7 +79,7 @@ pub(super) fn history(
     Ok(page)
 }
 
-fn trusted(host: &dyn AutomationHost, id: &str, project: &str) -> Result<(), String> {
+pub(super) fn trusted(host: &dyn AutomationHost, id: &str, project: &str) -> Result<(), String> {
     if !project.is_empty() && (!Path::new(project).is_absolute() || !host.trusted_bruh(id, project))
     {
         return Err("This project is no longer trusted.".into());

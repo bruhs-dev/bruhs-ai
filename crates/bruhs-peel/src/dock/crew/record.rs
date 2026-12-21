@@ -70,6 +70,8 @@ impl Crew {
     }
     pub(super) fn count(&self) -> usize {
         match self.tab {
+            #[cfg(target_os = "macos")]
+            Tab::Computer => 0,
             Tab::Chat | Tab::Access | Tab::Routines => 0,
             Tab::Memory => self.proposals().len(),
             Tab::Requests => self.requests().len(),
@@ -85,6 +87,8 @@ impl Crew {
     fn bruh_record(&self, a: &ReactiveAgent) -> TextSnapshot {
         let mut buffer = TextBuffer::default();
         match self.tab {
+            #[cfg(target_os = "macos")]
+            Tab::Computer => {}
             Tab::Routines => {}
             Tab::Access => {
                 buffer.push(&self.permission_text(a));

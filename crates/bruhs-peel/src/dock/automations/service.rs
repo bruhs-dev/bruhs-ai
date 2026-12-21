@@ -8,6 +8,14 @@ use std::{collections::HashSet, path::Path};
 /// Access to the owner's background service. All calls run off the UI thread.
 pub trait AutomationHost: Send + Sync {
     #[cfg(target_os = "macos")]
+    fn computer(
+        &self,
+        _id: &str,
+        _request: Option<bruhs_models::local_tools::ComputerRequest>,
+    ) -> Result<bruhs_models::local_tools::ComputerState, String> {
+        Err("Computer is unavailable on this service.".into())
+    }
+    #[cfg(target_os = "macos")]
     fn notification_zone(&self) -> String {
         "UTC".into()
     }

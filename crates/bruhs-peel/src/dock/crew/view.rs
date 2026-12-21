@@ -92,6 +92,7 @@ impl Crew {
         })
     }
 
+    #[cfg(target_os = "macos")]
     fn mac_tabs(&self, enabled: bool, compact: bool) -> View<Action> {
         let controls = appearance::controls();
         let surface = appearance::theme().window;
@@ -113,6 +114,7 @@ impl Crew {
             "Requests".into()
         };
         let chat = choice("crew-conversation", "Chat", Tab::Chat);
+        let computer = choice("crew-computer-tab", "Computer", Tab::Computer);
         let memory = choice("crew-memory", &memory, Tab::Memory);
         let routines = choice("crew-routines", "Routines", Tab::Routines);
         let requests = choice("crew-requests", &requests, Tab::Requests);
@@ -123,9 +125,9 @@ impl Crew {
             .height(28);
         if compact {
             column([
-                controls.segmented("crew-tabs", surface, [chat, memory, routines]),
+                controls.segmented("crew-tabs", surface, [chat, computer, memory]),
                 row([
-                    controls.segmented("crew-more-tabs", surface, [requests, access]),
+                    controls.segmented("crew-more-tabs", surface, [routines, requests, access]),
                     settings,
                 ])
                 .gap(6)
@@ -139,7 +141,7 @@ impl Crew {
                 controls.segmented_fit(
                     "crew-tabs",
                     surface,
-                    [chat, memory, routines, requests, access],
+                    [chat, computer, memory, routines, requests, access],
                 ),
                 settings,
                 spacer(),
@@ -284,6 +286,7 @@ impl Crew {
     }
     fn content(&self, parts: &mut Vec<View<Action>>, enabled: bool, compact: bool) {
         if self.bruh().is_some() && cfg!(target_os = "macos") {
+            #[cfg(target_os = "macos")]
             parts.push(self.mac_tabs(enabled, compact));
         } else if self.bruh().is_some() {
             let count = self.requests().len();
@@ -310,6 +313,11 @@ impl Crew {
                 tab("crew-access", "Access", 0, Tab::Access),
             ];
             parts.push(row(tabs).height(32).gap(6));
+        }
+        #[cfg(target_os = "macos")]
+        if self.tab == Tab::Computer {
+            self.computer_content(parts, enabled, compact);
+            return;
         }
         if self.tab == Tab::Routines {
             return;
@@ -659,7 +667,7 @@ impl Sidebar {
             } else {
                 0.
             };
-        let narrow = cfg!(target_os = "macos") && pane_width < 610.;
+        let narrow = cfg!(target_os = "macos") && pane_width < 690.;
         let mut parts = vec![row([
             self.dock_back(compact),
             heading("crew-heading", "Crew"),
