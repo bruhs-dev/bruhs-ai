@@ -175,6 +175,8 @@ pub struct ControlStyle {
     pub centered: bool,
     /// Allow desktop labels to wrap within the height reserved by the view.
     pub wrap_label: bool,
+    /// Let a UIKit document shrink to its wrapped content within its allotted height.
+    pub fit_document: bool,
     /// Desktop documents normally soft-wrap at the viewport edge. Opt into
     /// horizontal scrolling for wide source lines without replacing the text.
     pub horizontal_scroll: bool,
@@ -220,7 +222,8 @@ pub struct ControlStyle {
     pub svg_spacing: u16,
     /// A decorative trailing template, in points. AppKit uses horizontal
     /// text padding on both sides of a leading image and trailing accessory.
-    /// UIKit accepts PNG bytes here alongside a trailing caption.
+    /// UIKit accepts PNG bytes alongside a trailing caption or in place of the
+    /// first object replacement character (U+FFFC) in a button title.
     pub accessory: Option<(&'static [u8], u16)>,
     pub trailing: bool,
     /// Hide the visual title when the native control can render its icon.

@@ -283,7 +283,7 @@ mod ios {
             .tableView_didSelectRowAtIndexPath(table, &path);
     }
 
-    fn check_directory(root: &UIView) {
+    pub(super) fn check_directory(root: &UIView) {
         let list = |key| {
             control(root, key)
                 .expect("visible list")
@@ -852,12 +852,12 @@ mod ios {
         if super::live::enabled() {
             return super::live::check(&root);
         }
+        if std::env::args().any(|arg| arg == "--diff") {
+            return super::diff::check(&root);
+        }
         if control(&root, "directory").is_some() {
             check_directory(&root);
             return None;
-        }
-        if std::env::args().any(|arg| arg == "--diff") {
-            return super::diff::check(&root);
         }
         if std::env::args().any(|arg| arg == "--capture-code") {
             thread_local! { static OPENED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) }; }

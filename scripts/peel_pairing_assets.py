@@ -26,7 +26,7 @@ def main():
     bake("bot", (CRATES / "bruhs-ui/assets/icons/bot.svg").read_text(), 34, 34)
     icons = (CRATES / "bruhs-ui/src/icons.rs").read_text()
     for name in ("camera", "chevron-right", "copy", "shield-check", "search", "square-pen",
-                 "message-square", "gauge", "settings", "monitor", "chevron-down", "pin",
+                 "message-square", "gauge", "settings", "monitor", "git-branch", "chevron-down", "pin",
                  "check", "loader", "circle-alert", "message-circle-question", "folder",
                  "chevron-left", "file-diff", "ellipsis", "arrow-up", "refresh-cw", "clock", "help-circle",
                  "mic", "square", "x", "paperclip", "lock-keyhole"):

@@ -435,6 +435,10 @@ pub fn button(view: &UIButton, name: &str, style: &ControlStyle) {
         (_, false) => NSString::from_str(&format!(" {name}")),
     };
     view.setTitle_forState(Some(&text), normal);
+    let title = inline_title(&text, style, &ink);
+    if title.is_some() || view.currentAttributedTitle().is_some() {
+        view.setAttributedTitle_forState(title.as_deref().map(|s| s.as_ref()), normal);
+    }
     button_detail(view, style, &ink);
     let caption = view.viewWithTag(102);
     if let Some(value) = &style.leading_caption {
@@ -461,6 +465,47 @@ pub fn button(view: &UIButton, name: &str, style: &ControlStyle) {
     } else if let Some(caption) = caption {
         caption.removeFromSuperview();
     }
+}
+
+fn inline_title(
+    text: &NSString,
+    style: &ControlStyle,
+    ink: &UIColor,
+) -> Option<Retained<NSMutableAttributedString>> {
+    use objc2::AllocAnyThread;
+    use objc2_core_foundation::{CGRect, CGSize};
+    use objc2_ui_kit::{
+        NSAttachmentAttributeName, NSFontAttributeName, NSForegroundColorAttributeName,
+        NSTextAttachment,
+    };
+    let (png, side) = style.accessory?;
+    if style.trailing_caption.is_some() {
+        return None;
+    }
+    let source = text.to_string();
+    let (prefix, _) = source.split_once('\u{fffc}')?;
+    let icon = image(Raster {
+        png,
+        scale: std::num::NonZeroU8::MIN,
+    })?;
+    let face = font(style.text);
+    let side = f64::from(side);
+    let attachment = NSTextAttachment::new();
+    attachment.setImage(Some(&icon.imageWithTintColor(ink)));
+    let title = NSMutableAttributedString::initWithString(NSMutableAttributedString::alloc(), text);
+    let range = NSRange::new(0, text.length());
+    let marker = NSRange::new(prefix.encode_utf16().count(), 1);
+    // SAFETY: The marker and the full UTF-16 range belong to this title. UIKit retains the typed attributes.
+    unsafe {
+        attachment.setBounds(CGRect::new(
+            CGPoint::new(0., (face.capHeight() - side) / 2.),
+            CGSize::new(side, side),
+        ));
+        title.addAttribute_value_range(NSFontAttributeName, &face, range);
+        title.addAttribute_value_range(NSForegroundColorAttributeName, ink, range);
+        title.addAttribute_value_range(NSAttachmentAttributeName, &attachment, marker);
+    }
+    Some(title)
 }
 
 fn button_detail(view: &UIButton, style: &ControlStyle, ink: &UIColor) {

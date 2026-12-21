@@ -901,6 +901,17 @@ impl Mounted {
                     restyle || (resized && !actions.is_empty()),
                     rescale,
                 );
+                if style.as_ref().is_some_and(|s| s.fit_document) {
+                    let mut frame = bounds;
+                    frame.size.height = v
+                        .sizeThatFits(bounds.size)
+                        .height
+                        .ceil()
+                        .min(bounds.size.height);
+                    if frame != bounds {
+                        v.setFrame(frame);
+                    }
+                }
                 if follow_resize {
                     v.layoutIfNeeded();
                     let bottom = (v.contentSize().height - v.bounds().size.height).max(0.);

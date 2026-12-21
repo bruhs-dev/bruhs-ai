@@ -115,6 +115,9 @@ pub enum TextDecoration {
         size: u16,
         gap: u16,
     },
+    /// Leading template PNG, size, gap and tint. Like Icon, it leaves the text intact.
+    #[cfg(target_os = "ios")]
+    RasterIcon(&'static [u8], u16, u16, crate::Rgb),
     /// An image in a box `height` points tall, `gap` points below the
     /// run's last line, spanning the paragraph from its inset to its end
     /// inset. The image keeps its aspect ratio, is scaled up or down to fit

@@ -60,13 +60,17 @@ impl Inbox {
             } else {
                 "No project"
             });
-        let name = selected
+        let branch = selected
             .and_then(|p| p.branch.as_deref())
-            .filter(|v| !v.trim().is_empty())
-            .map_or_else(
-                || project.to_owned(),
-                |branch| format!("{project} · {branch}"),
-            );
+            .filter(|v| !v.trim().is_empty());
+        let name = branch.map_or_else(
+            || project.to_owned(),
+            |branch| format!("{project} \u{fffc} {branch}"),
+        );
+        let spoken = branch.map_or_else(
+            || project.to_owned(),
+            |branch| format!("{project} · {branch}"),
+        );
         let navigation = |icon| ControlStyle {
             image: Some(icon),
             icon_only: true,
@@ -83,7 +87,7 @@ impl Inbox {
         let mut views = vec![
             spacer().height(4),
             row([
-                spacer().width(12),
+                spacer().width(8),
                 button("back", "Back", Action::Page(Event::Switch(Tab::Threads)))
                     .width(44)
                     .height(44)
@@ -91,7 +95,7 @@ impl Inbox {
                 spacer(),
                 button(
                     "creation-host",
-                    host,
+                    format!("\u{fffc} {host}"),
                     Action::Page(Event::Picker(Some(Picker::Computer))),
                 )
                 .enabled(idle)
@@ -99,11 +103,15 @@ impl Inbox {
                 .height(44)
                 .control_style(ControlStyle {
                     image: Some(asset!("chevron-down")),
+                    accessory: Some((asset!("monitor").png, 18)),
                     fill: Some(theme.surface),
                     border: Some(Rgb::from_hex(p.palette.surface[2])),
                     radius: 22,
                     trailing: true,
-                    text: small,
+                    text: TextStyle {
+                        size: scaled(13).min(small.size),
+                        ..small
+                    },
                     centered: true,
                     accessibility_label: Some(format!("Choose computer, {host}")),
                     ..Default::default()
@@ -113,10 +121,10 @@ impl Inbox {
                     .height(44)
                     .control_style(navigation(asset!("folder")))
                     .enabled(draft.ready && idle),
-                spacer().width(12),
+                spacer().width(8),
             ])
             .height(44)
-            .gap(4),
+            .gap(8),
             spacer(),
         ];
         if bounds.height >= 480. {
@@ -160,7 +168,8 @@ impl Inbox {
                     image: Some(asset!("chevron-down")),
                     trailing: true,
                     text: small,
-                    accessibility_label: Some(format!("Change project, {name}")),
+                    accessibility_label: Some(format!("Change project, {spoken}")),
+                    accessory: branch.map(|_| (asset!("git-branch").png, 16)),
                     ..Default::default()
                 }),
         );

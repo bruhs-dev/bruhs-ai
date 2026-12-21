@@ -170,19 +170,45 @@ impl Anchors {
                     marked += 1;
                     continue;
                 }
-                if let TextDecoration::Disclosure {
-                    color,
-                    gap,
-                    size,
-                    open,
-                } = decoration
-                {
+                let glyph = match decoration {
+                    TextDecoration::RasterIcon(png, size, gap, color) => {
+                        let icon = super::super::style::image(crate::Raster {
+                            png,
+                            scale: std::num::NonZeroU8::MIN,
+                        })
+                        .map(|i| {
+                            i.imageWithRenderingMode(
+                                objc2_ui_kit::UIImageRenderingMode::AlwaysTemplate,
+                            )
+                        });
+                        Some((
+                            icon,
+                            color,
+                            first,
+                            first.origin.x - f64::from(gap) - f64::from(size),
+                            size,
+                        ))
+                    }
+                    TextDecoration::Disclosure {
+                        color,
+                        gap,
+                        size,
+                        open,
+                    } => {
+                        let name = if open {
+                            "chevron.down"
+                        } else {
+                            "chevron.right"
+                        };
+                        let icon = UIImage::systemImageNamed(&NSString::from_str(name));
+                        Some((icon, color, last, last.origin.x + f64::from(gap), size))
+                    }
+                    _ => None,
+                };
+                if let Some((icon, tint, line, x, size)) = glyph {
                     let size = f64::from(size);
                     let frame = CGRect::new(
-                        CGPoint::new(
-                            last.origin.x + f64::from(gap),
-                            last.origin.y + (last.size.height - size) * 0.5,
-                        ),
+                        CGPoint::new(x, line.origin.y + (line.size.height - size) * 0.5),
                         CGSize::new(size, size),
                     );
                     if marked == marks.len() {
@@ -196,14 +222,9 @@ impl Anchors {
                     mark.setContentMode(UIViewContentMode::ScaleAspectFit);
                     mark.setBackgroundColor(None);
                     mark.layer().setCornerRadius(0.);
-                    let name = if open {
-                        "chevron.down"
-                    } else {
-                        "chevron.right"
-                    };
-                    mark.setImage(UIImage::systemImageNamed(&NSString::from_str(name)).as_deref());
+                    mark.setImage(icon.as_deref());
                     // SAFETY: UIImageView retains the color for template rendering.
-                    unsafe { mark.setTintColor(Some(&super::color(color))) };
+                    unsafe { mark.setTintColor(Some(&super::color(tint))) };
                     mark.setFrame(frame);
                     marked += 1;
                     continue;
@@ -250,6 +271,7 @@ impl Anchors {
                         )
                     }
                     TextDecoration::Disclosure { .. }
+                    | TextDecoration::RasterIcon(..)
                     | TextDecoration::Icon { .. }
                     | TextDecoration::Image { .. } => continue,
                 };
