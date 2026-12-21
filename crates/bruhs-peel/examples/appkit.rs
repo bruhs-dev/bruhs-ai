@@ -87,6 +87,9 @@ mod native;
 #[cfg(target_os = "macos")]
 #[path = "appkit/notifications.rs"]
 mod notifications;
+#[cfg(target_os = "macos")]
+#[path = "appkit/people.rs"]
+mod people;
 #[path = "appkit/picker.rs"]
 mod picker;
 #[cfg(target_os = "macos")]
@@ -258,6 +261,7 @@ fn main() -> std::io::Result<()> {
                 return embedded::run(args.next().expect("capture directory").into())
             }
             Some("--api") => return api::run(args.next().expect("capture directory").into()),
+            Some("--people") => return people::run(args.next().expect("capture directory").into()),
             Some("--plugins") => {
                 return plugins::run(args.next().expect("capture directory").into())
             }

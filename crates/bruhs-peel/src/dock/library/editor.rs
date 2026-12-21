@@ -8,6 +8,7 @@ mod clip;
 mod contact;
 mod files;
 mod history;
+mod identity;
 mod note;
 mod storage;
 mod timeline;
@@ -21,6 +22,9 @@ pub(crate) enum Command {
     ShowHistory,
     ShowContact,
     ShowTimeline,
+    ShowIdentity(u64, bool),
+    Identity(identity::Field),
+    SaveIdentity(u64, u64),
     Contact(contact::Field),
     Timeline(timeline::Field),
     ShowFiles,
@@ -46,7 +50,7 @@ pub(crate) enum Command {
 impl Command {
     pub(super) fn page(&self) -> Page {
         match self {
-            Self::ShowContact | Self::ShowTimeline => Page::People,
+            Self::ShowContact | Self::ShowTimeline | Self::ShowIdentity(..) => Page::People,
             _ => Page::Knowledge,
         }
     }
@@ -106,6 +110,7 @@ pub(super) enum Change {
 }
 
 enum Form {
+    Identity(Box<identity::Panel>),
     Contact(Box<contact::Panel>),
     Timeline(Box<timeline::Panel>),
     Delete(Original),
@@ -120,6 +125,7 @@ enum Form {
 impl Form {
     fn first(&self) -> Key {
         match self {
+            Self::Identity(panel) => panel.first(),
             Self::Contact(_) => contact::FIRST,
             Self::Timeline(_) => timeline::FIRST,
             Self::History(_) => history::FIRST,
@@ -140,6 +146,7 @@ impl Form {
     fn dirty(&self) -> bool {
         match self {
             Self::Files(_) | Self::Delete(_) | Self::History(_) | Self::LoadingLinks(_) => false,
+            Self::Identity(panel) => panel.dirty(),
             Self::Contact(panel) => panel.dirty(),
             Self::Timeline(panel) => panel.dirty(),
             Self::References(panel) => panel.dirty(),
@@ -150,6 +157,7 @@ impl Form {
 }
 
 enum Destination {
+    Profile(String),
     People,
     Directory,
     Record(Kind, String),
@@ -181,6 +189,9 @@ impl Editor {
         let id = library.editor_id.wrapping_add(1);
         let creating = matches!(cmd, Command::NewNote | Command::NewClip);
         let form = match cmd {
+            Command::ShowIdentity(key, merge) => {
+                Form::Identity(Box::new(identity::Panel::new(library, id, key, merge)?))
+            }
             Command::ShowContact | Command::ShowTimeline => {
                 let person = library.people.selected_person()?;
                 let before = library.people.relationship(&person.id);
@@ -271,7 +282,7 @@ impl Editor {
                     now,
                 })
             }
-            Form::Delete(_) | Form::Files(_) | Form::LoadingLinks(_) => return,
+            Form::Identity(_) | Form::Delete(_) | Form::Files(_) | Form::LoadingLinks(_) => return,
             Form::References(ref panel) => Ok(Change::Revise {
                 original: panel.original().clone(),
                 revision: match panel.links() {
@@ -328,7 +339,7 @@ impl Editor {
         save: impl FnOnce(&Path) -> Result<(), &'static str> + Send + 'static,
         cx: &mut Context<Action>,
     ) {
-        let page = if matches!(target, Destination::People) {
+        let page = if matches!(target, Destination::People | Destination::Profile(_)) {
             Page::People
         } else {
             Page::Knowledge
@@ -365,6 +376,7 @@ impl Editor {
             Stage::Editing => {}
         }
         let (title, body) = match &self.form {
+            Form::Identity(panel) => panel.view(),
             Form::Contact(panel) => ("Contact details", panel.view(width, height)),
             Form::Timeline(panel) => ("Activity", panel.view(width, height)),
             Form::Files(panel) => ("Attachments", panel.view()),
@@ -446,6 +458,7 @@ impl Editor {
                 "Delete",
                 command(Command::ConfirmDelete),
             )),
+            Form::Identity(ref panel) => panel.confirm(),
             Form::Files(_) => None,
             _ => Some(
                 button(
@@ -536,6 +549,24 @@ impl Library {
             return;
         };
         match (&editor.stage, cmd) {
+            (Stage::Editing, Command::Identity(field)) => {
+                if let Form::Identity(panel) = &mut editor.form {
+                    editor.error = None;
+                    panel.update(field, cx);
+                }
+            }
+            (Stage::Editing, Command::SaveIdentity(id, generation)) if id == self.editor_id => {
+                if let (Form::Identity(panel), Some(path)) = (&editor.form, self.source.as_ref()) {
+                    if let Some(request) = panel.request(generation) {
+                        editor.write(
+                            Destination::Profile(request.destination().to_owned()),
+                            path.clone(),
+                            move |path| request.commit(path),
+                            cx,
+                        );
+                    }
+                }
+            }
             (Stage::Editing, Command::Contact(field)) => {
                 if let Form::Contact(panel) = &mut editor.form {
                     editor.error = None;
@@ -620,7 +651,10 @@ impl Library {
                     cx.cancel(TARGETS);
                 }
                 cx.focus(
-                    if matches!(editor.form, Form::Contact(_) | Form::Timeline(_)) {
+                    if matches!(
+                        editor.form,
+                        Form::Contact(_) | Form::Timeline(_) | Form::Identity(_)
+                    ) {
                         "people-profile"
                     } else {
                         self.knowledge.focus_after_edit()
@@ -642,6 +676,13 @@ impl Library {
                     match target {
                         Destination::Directory => self.knowledge.load(data, cx),
                         Destination::People => self.people.load(data, cx),
+                        Destination::Profile(id) => {
+                            self.people.load(data, cx);
+                            if !self.people.open_person(id, cx) {
+                                self.status = Status::SavedUnreadable;
+                                cx.focus("library-reload");
+                            }
+                        }
                         Destination::Record(kind, id) => {
                             self.knowledge.saved(data, *kind, id.clone(), cx)
                         }

@@ -107,6 +107,7 @@ pub struct DesktopServices {
     pub(super) desktop_history: Option<std::path::PathBuf>,
     pub(super) live_store: Option<std::path::PathBuf>,
     pub(super) edit_library: bool,
+    pub(super) people_host: Option<std::sync::Arc<dyn crate::PeopleHost>>,
     pub(super) knowledge_storage: Option<std::sync::Arc<dyn crate::KnowledgeStorage>>,
     pub(crate) automations: Option<Arc<dyn crate::AutomationHost>>,
     pub(super) inbox: Option<super::InboxService>,
@@ -220,6 +221,7 @@ impl DesktopServices {
             desktop_history: None,
             live_store: None,
             edit_library: false,
+            people_host: None,
             knowledge_storage: None,
             inbox: None,
             imports: None,
@@ -284,6 +286,13 @@ impl DesktopServices {
     #[must_use]
     pub fn with_live_store(mut self, path: std::path::PathBuf) -> Self {
         self.live_store = Some(path);
+        self
+    }
+
+    /// Enable owner-authorized changes to synchronized People profiles.
+    #[must_use]
+    pub fn with_people(mut self, host: impl crate::PeopleHost + 'static) -> Self {
+        self.people_host = Some(std::sync::Arc::new(host));
         self
     }
 
@@ -424,6 +433,7 @@ impl From<FileStore> for DesktopServices {
             desktop_history: None,
             live_store: None,
             edit_library: false,
+            people_host: None,
             knowledge_storage: None,
             inbox: None,
             imports: None,

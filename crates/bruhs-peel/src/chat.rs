@@ -388,6 +388,7 @@ pub fn desktop_with_files(
     }
     sidebar.dock.library.source = services.desktop_history;
     sidebar.dock.library.writable = services.edit_library;
+    sidebar.dock.library.people_host = services.people_host;
     sidebar.dock.library.storage = services.knowledge_storage;
     sidebar.terminal.launch = services.terminal;
     sidebar.panel.manual_panels = services.manual_panels;

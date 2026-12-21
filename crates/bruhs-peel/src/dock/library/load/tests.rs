@@ -10,7 +10,7 @@ fn read_knowledge(path: &Path) -> Documents {
 }
 
 fn read_people(path: &Path) -> Vec<Arc<PersonProfile>> {
-    let Content::People(people, _) = read(path, Page::People).unwrap() else {
+    let Content::People(people, ..) = read(path, Page::People).unwrap() else {
         panic!("wrong library page");
     };
     people
