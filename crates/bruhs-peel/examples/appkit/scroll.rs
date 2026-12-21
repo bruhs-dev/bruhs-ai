@@ -1,5 +1,5 @@
 use super::mac::{control, test_window};
-use objc2_app_kit::NSTableView;
+use objc2_app_kit::{NSAccessibility, NSTableView};
 use std::{
     alloc::{GlobalAlloc, Layout, System},
     sync::atomic::{AtomicUsize, Ordering::Relaxed},
@@ -25,17 +25,37 @@ unsafe impl GlobalAlloc for Counter {
     }
 }
 
+const THREADS: usize = 512;
+
+pub(super) fn check_shelves(table: &NSTableView) {
+    let shelves = [(256, "Snoozed ("), (385, "Settled (")];
+    assert_eq!(
+        usize::try_from(table.numberOfRows()).expect("nonnegative row count"),
+        THREADS + shelves.len()
+    );
+    for (index, name) in shelves {
+        let header = table
+            .viewAtColumn_row_makeIfNecessary(0, index, true)
+            .expect("shelf header");
+        let label = header.accessibilityLabel().expect("shelf name").to_string();
+        assert!(
+            label.starts_with(name),
+            "Expected {name} at {index}, saw {label}"
+        );
+    }
+}
+
 fn check() {
     let window = test_window();
     let table = control(&window, "threads")
         .downcast::<NSTableView>()
         .expect("table");
-    assert_eq!(table.numberOfRows(), 512);
+    check_shelves(&table);
     let step = |row: isize| {
         table.scrollRowToVisible(row);
         window.displayIfNeeded();
         let visible = table.rowsInRect(table.visibleRect());
-        assert!(visible.length > 0 && visible.length < 512);
+        assert!(visible.length > 0 && visible.length < THREADS);
         let index = usize::try_from(row).expect("non-negative table index");
         assert!((visible.location..visible.location + visible.length).contains(&index));
     };

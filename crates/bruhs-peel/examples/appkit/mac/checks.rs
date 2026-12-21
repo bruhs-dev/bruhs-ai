@@ -283,7 +283,8 @@ fn check_row_reuse(window: &NSWindow, table: &NSTableView) {
             );
         }
     }
-    for _ in 0..3 {
+    let mut recycled = 0;
+    for _ in 0..6 {
         search("Saved thread 511:", 1);
         let hit = visible();
         assert_eq!(
@@ -309,13 +310,14 @@ fn check_row_reuse(window: &NSWindow, table: &NSTableView) {
                 reused += 1;
             }
         }
+        recycled += reused;
         assert!(
             reused + 1 >= before.len(),
             "only {reused}/{} visible labels survived filtering",
             before.len()
         );
     }
-    println!("AppKit recycled visible rows with current titles, selection and accessible badges");
+    println!("AppKit recycled {recycled} visible labels across six filters with current titles, selection and accessible badges");
 }
 
 pub fn check() {
@@ -359,8 +361,20 @@ pub fn check() {
         .expect("visible thread view");
     let fields = row.subviews().to_vec();
     assert_eq!(fields.len(), 9);
-    assert!(fields[PIN_MARK + 1..].iter().all(|image| image.isHidden()));
-    for image in &fields[PROJECT_MARK..=PIN_MARK] {
+    assert!(fields[PIN_MARK + 2].isHidden());
+    assert!(!fields[3].isHidden());
+    let model = fields[3].downcast_ref::<NSTextField>().expect("model");
+    assert_eq!(model.stringValue().to_string(), "Sonnet 4.6");
+    assert!(model.frame().origin.y + model.frame().size.height <= fields[1].frame().origin.y);
+    assert!(fields[PIN_MARK + 1].isAccessibilityElement());
+    assert_eq!(
+        fields[PIN_MARK + 1]
+            .accessibilityLabel()
+            .expect("model provider")
+            .to_string(),
+        "Claude"
+    );
+    for image in &fields[PROJECT_MARK..=PIN_MARK + 1] {
         let image = image.downcast_ref::<NSImageView>().expect("row image");
         assert!(image.image().is_some() && !image.isHidden());
     }

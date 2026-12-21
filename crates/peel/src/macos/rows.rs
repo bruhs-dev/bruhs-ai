@@ -278,7 +278,6 @@ impl Target {
             };
             if rows.cell_height().is_some()
                 || item.is_disclosure()
-                || item.footer.is_some()
                 || item.checked.is_some()
                 || !rows.buttons().is_empty()
             {
@@ -287,7 +286,13 @@ impl Target {
             let inset = leading(item, false) + trailing(item, false);
             let old = previous - inset;
             let new = width - inset;
-            old.min(new) < 64. || trailing_width(item, old) != trailing_width(item, new)
+            let narrow = old.min(new);
+            let footer_changes = item.footer.is_some()
+                && (item.footer_lead.is_some()
+                    || item.footer_tag.is_some()
+                    || item.footer_max == 0
+                    || narrow < f64::from(item.footer_max) + 2. * LABEL_INSET + ROW_GAP);
+            footer_changes || narrow < 64. || trailing_width(item, old) != trailing_width(item, new)
         });
     }
 
@@ -314,14 +319,8 @@ impl Target {
         let cards_moved = (0..common).any(|i| {
             previous.card_at(i) != next.card_at(i)
                 || previous.disclosure_at(i).is_some() != next.disclosure_at(i).is_some()
-                || previous
-                    .items()
-                    .get(i)
-                    .map(|item| (item.detail.is_some(), item.footer.is_some()))
-                    != next
-                        .items()
-                        .get(i)
-                        .map(|item| (item.detail.is_some(), item.footer.is_some()))
+                || previous.items().get(i).is_some_and(|p| p.detail.is_some())
+                    != next.items()[i].detail.is_some()
         });
         if prior != previous.items().len()
             || (common > 0
@@ -353,6 +352,20 @@ impl Target {
         }
         if common == 0 {
             return;
+        }
+        let mut changed_heights = None;
+        for (i, (old, new)) in previous.items().iter().zip(next.items()).enumerate() {
+            if old.footer.is_some() != new.footer.is_some() {
+                changed_heights
+                    .get_or_insert_with(objc2_foundation::NSMutableIndexSet::new)
+                    .addIndex(i);
+            }
+        }
+        if let Some(rows) = changed_heights {
+            table.noteHeightOfRowsWithIndexesChanged(&rows);
+            if let Some(row) = grown_footer(&previous, next) {
+                reveal_bottom_edge(table, row);
+            }
         }
         let refresh_all = previous.cell_height().is_some()
             || next.cell_height().is_some()
