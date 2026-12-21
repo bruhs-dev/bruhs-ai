@@ -13,10 +13,11 @@ use std::time::Duration;
 use bruhs_models::api::{ActiveRecording, RunningCapture, SystemAudioPermission};
 use bruhs_models::ids::MeetingId;
 use bruhs_models::time::EpochMs;
+#[cfg(test)]
+use bruhs_models::{AutoRecordSettings, WhisperModel};
 use bruhs_models::{
-    AutoRecordSettings, Calendar, CalendarEvent, CalendarSyncEvent, DiarizeSettings, EventSource,
-    GoogleCalendarSyncState, Meeting, MeetingEvent, MeetingStatus, PersonProfile,
-    PersonalitySettings, TranscriptSegment, WhisperModel,
+    Calendar, CalendarEvent, CalendarSyncEvent, EventSource, GoogleCalendarSyncState, Meeting,
+    MeetingEvent, MeetingStatus, PersonProfile, TranscriptSegment,
 };
 use gpui::{AppContext as _, AsyncApp, Context, Entity, EventEmitter};
 use serde::{Deserialize, Serialize};
@@ -57,22 +58,7 @@ pub const SEARCH_LIMIT: usize = 50;
 const OAUTH_POLL_ATTEMPTS: u32 = 60;
 const OAUTH_POLL_INTERVAL: Duration = Duration::from_secs(2);
 
-/// Preferences the web keeps in `localStorage` (`bruhs.whisper_model`,
-/// `bruhs.whisper_model_live`, `bruhs.diarize`, `bruhs.auto_record`,
-/// `bruhs.auto_record.suppressed_events`, `bruhs.personality`); the desktop
-/// persists them in `desktop-state.json`.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct MeetingPrefs {
-    pub audio_mode: Option<bruhs_models::api::MeetingAudioMode>,
-    pub transcription: bruhs_models::TranscriptionSettings,
-    pub whisper_model: WhisperModel,
-    pub live_whisper_model: WhisperModel,
-    pub diarize: DiarizeSettings,
-    pub auto_record: AutoRecordSettings,
-    pub personality: PersonalitySettings,
-    pub suppressed_events: Vec<String>,
-}
+pub use bruhs_models::MeetingPrefs;
 
 /// Transient notice (web `push_banner`).
 #[derive(Clone, Debug, PartialEq, Eq)]

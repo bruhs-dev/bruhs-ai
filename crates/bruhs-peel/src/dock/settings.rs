@@ -4,6 +4,7 @@ pub(crate) mod code;
 pub(crate) mod diagnostics;
 mod dialog;
 mod licenses;
+pub(crate) mod meetings;
 mod notifications;
 pub(crate) mod providers;
 mod restore;
@@ -64,6 +65,7 @@ const WORD_WRAP: u64 = 17;
 const BROWSER: u64 = 18;
 const SCHEDULED: u64 = 19;
 const THEME: u64 = 20;
+const MEETINGS: u64 = 21;
 const NOTICES: Key = "settings-notices";
 const SITE: Key = "settings-site";
 
@@ -102,6 +104,7 @@ pub(crate) enum Edit {
     Query(String),
     Wrap(Option<bool>),
     Browser(browser::Change),
+    Meetings(meetings::Change),
     Theme(themes::Change),
     Clear,
     Collapse,
@@ -132,6 +135,7 @@ fn edit(change: Edit) -> Action {
 #[derive(Clone, Copy)]
 struct Offered {
     scheduled: bool,
+    meetings: bool,
     about: bool,
     phone: bool,
     voice: bool,
@@ -145,6 +149,7 @@ impl Offered {
     fn of(dock: &super::Dock) -> Self {
         Self {
             scheduled: dock.automations.host.is_some(),
+            meetings: cfg!(target_os = "macos") && dock.meetings.loaded,
             about: dock.about.is_some(),
             phone: dock.phone.available,
             voice: dock.voice.available(),
@@ -161,6 +166,7 @@ impl Offered {
             id if reveal::is_row(id) => self.has(reveal::page_of(id)),
             ABOUT | LICENSES => self.about,
             SCHEDULED => self.scheduled,
+            MEETINGS => self.meetings,
             BROWSER | THEME => cfg!(target_os = "macos"),
             SHARING => self.phone || self.trusted,
             VOICE => self.voice,
@@ -183,6 +189,7 @@ pub(super) struct Settings {
     sharing: Option<sharing::Page>,
     providers: bool,
     browser: Option<browser::Page>,
+    meetings: Option<meetings::Page>,
     restoring: bool,
     notifications: Option<notifications::Page>,
     pub(super) voice: bool,
@@ -258,6 +265,7 @@ impl Settings {
             notifications::search_entry(),
             (SCHEDULED,"Scheduled tasks","Agent workflows","automations schedule recurring jobs prompt"),
             (BROWSER, "Browser", "Browser", "preview links search engine default profile page zoom appearance viewport recording frame rate fps key presses mouse clicks holds"),
+            (MEETINGS,"Meetings","Meetings","recording transcription speakers people whisper diarize transcription provider final transcript live preview server model auto record calendar meetings minimum attendees stop after the event ends ask before recording detect audio activity excluded from auto recording separate remote max speakers read participant names from video link voices across meetings linking threshold save notes by speaker"),
             trusted::search_entry(),
             (
                 ABOUT,
@@ -446,6 +454,7 @@ impl Settings {
                     && self.sharing.is_none()
                     && self.about.is_none()
                     && self.notifications.is_none()
+                    && self.meetings.is_none()
                     && self.browser.is_none()
                     && !self.providers
                     && self.code.is_none(),
@@ -473,6 +482,15 @@ impl Settings {
                     icons::GLOBE,
                     BROWSER,
                     self.browser.is_some(),
+                ));
+            }
+            if Offered::of(dock).has(MEETINGS) {
+                content.push(link(
+                    "settings-meetings",
+                    "Meetings",
+                    icons::CALENDAR,
+                    MEETINGS,
+                    self.meetings.is_some(),
                 ));
             }
             if dock.automations.host.is_some() {
@@ -728,6 +746,7 @@ impl Sidebar {
             Edit::Wrap(wrap) => self.set_word_wrap(wrap, cx),
             Edit::Browser(event) => self.edit_browser(event, cx),
             Edit::Theme(event) => self.theme_event(event, cx),
+            Edit::Meetings(event) => self.edit_meetings(event, cx),
             Edit::Restore => {
                 if self
                     .dock
@@ -794,6 +813,17 @@ impl Sidebar {
                         }
                         self.dock.overlay = Overlay::Closed;
                         self.open_automations(true, cx);
+                    }
+                    MEETINGS => {
+                        if inbox {
+                            self.dock.inbox.back(cx);
+                        }
+                        self.dock.settings = Settings {
+                            meetings: Some(meetings::Page::default()),
+                            ..Default::default()
+                        };
+                        self.dock.overlay = Overlay::Settings(origin);
+                        cx.focus_first_available(vec!["meetings-provider", "settings-meetings"]);
                     }
                     BROWSER => {
                         if inbox {

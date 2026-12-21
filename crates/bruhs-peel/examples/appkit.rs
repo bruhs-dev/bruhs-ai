@@ -52,6 +52,9 @@ mod local_inbox;
 #[path = "appkit/media.rs"]
 mod media;
 #[cfg(target_os = "macos")]
+#[path = "appkit/meetings.rs"]
+mod meetings;
+#[cfg(target_os = "macos")]
 #[path = "appkit/mentions.rs"]
 mod mentions;
 #[cfg(target_os = "macos")]
@@ -171,6 +174,9 @@ fn main() -> std::io::Result<()> {
                 )
             }
             Some("--fields") => return fields::run(args.next().expect("capture directory").into()),
+            Some("--meetings") => {
+                return meetings::run(args.next().expect("capture directory").into())
+            }
             Some("--move-in") => {
                 return move_in::run(args.next().expect("capture directory").into())
             }

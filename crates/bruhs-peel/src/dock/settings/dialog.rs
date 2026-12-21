@@ -85,6 +85,8 @@ impl Sidebar {
         let voice_page = settings.voice && self.dock.voice.available();
         let close = if let Some(back) = keyboard.and_then(keyboard::Keyboard::cancel) {
             back
+        } else if let Some(back) = settings.meetings.as_ref().and_then(meetings::Page::back) {
+            back
         } else if settings.choosing_theme.is_some() {
             edit(Edit::Theme(themes::Change::Close))
         } else if alerts.is_some_and(|page| page.choosing) {
@@ -131,6 +133,8 @@ impl Sidebar {
                 notifications::TITLE
             } else if voice_page {
                 voice::TITLE
+            } else if settings.meetings.is_some() {
+                "Meetings"
             } else if settings.browser.is_some() {
                 "Browser"
             } else if settings.providers {
@@ -238,6 +242,9 @@ impl Sidebar {
                 let (page, scroll) = self.providers_page(page_width);
                 lifted = scroll;
                 page
+            } else if let Some(page) = &settings.meetings {
+                lifted = Some(("settings-meetings-scroll", "Meeting preferences"));
+                page.view(self, page_width)
             } else if let Some(page) = &settings.browser {
                 lifted = Some(("settings-browser-scroll", "Browser settings"));
                 page.view(self.panel.browser_settings(), page_width)

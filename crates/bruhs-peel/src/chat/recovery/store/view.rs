@@ -149,6 +149,9 @@ fn root(state: &Workspace) -> serde_json::Result<Map<String, Value>> {
         if let Some(collapsed) = &extras.collapsed {
             root.insert("labs_sidebar".into(), json!({"collapsed":collapsed}));
         }
+        if let Some(prefs) = &extras.meetings {
+            root.insert("meeting_prefs".to_owned(), to(prefs)?);
+        }
         if let Some(roles) = &extras.roles {
             root.insert("roles".to_owned(), roles.clone());
         }

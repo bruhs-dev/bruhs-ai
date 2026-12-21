@@ -7,6 +7,8 @@ use serde_json::{json, Value};
 mod folders;
 mod fork;
 mod kiro;
+#[cfg(target_os = "macos")]
+mod meetings;
 mod pulls;
 mod roles;
 mod scripts;

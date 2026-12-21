@@ -251,3 +251,40 @@ fn settings_theme_persists_each_scheme_and_preserves_installed_themes_on_reset()
     assert_eq!(saved["appearance"]["extra"], 23);
     assert_eq!(saved["custom_themes"]["themes"], themes);
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn meeting_settings_search_preserves_recording_consent_and_persists_live_model() {
+    let dir = bruhs_os::temp::tempdir().unwrap();
+    let path = fixture(dir.path());
+    let mut state = read(&path);
+    state["meeting_prefs"] =
+        json!({"live_whisper_model":"tiny_en","suppressed_events":["day-off"],"future":19});
+    fs::write(&path, serde_json::to_vec(&state).unwrap()).unwrap();
+    let mut ui = window(dir.path(), &path).unwrap();
+    assert!(ui.shortcut(peel::Shortcut::character(',', false, false), Some("draft")));
+    assert!(ui.input("settings-search", Input::Edit("Minimum attendees".into())));
+    assert!(
+        ui.input("settings-search", Input::Activate),
+        "Meeting recording preferences are missing from Settings search"
+    );
+    assert!(ui.node("meetings-auto-record").is_some());
+    assert!(ui.node("meetings-attendees-plus").is_none());
+    assert!(ui.node("meetings-remove-exclusion").is_some());
+    assert!(ui.take_requests().is_empty());
+    assert!(ui.input("meetings-live-model", Input::Activate));
+    assert!(ui.input("meetings-models", Input::Open(2)));
+    save(&mut ui);
+    drop(ui);
+    state["meeting_prefs"]["live_whisper_model"] = json!("small_en");
+    assert_eq!(read(&path)["meeting_prefs"], state["meeting_prefs"]);
+    let mut ui = window(dir.path(), &path).unwrap();
+    assert!(ui.shortcut(peel::Shortcut::character(',', false, false), Some("draft")));
+    assert!(ui.input("settings-meetings", Input::Activate));
+    assert!(ui
+        .node("meetings-live-model")
+        .unwrap()
+        .control
+        .name()
+        .contains("Small"));
+}
