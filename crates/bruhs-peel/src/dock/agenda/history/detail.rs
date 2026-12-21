@@ -142,7 +142,8 @@ pub(in crate::dock::agenda) struct Detail {
     pub(super) record: Arc<Record>,
     pub(super) row: u64,
     summary: TextSnapshot,
-    showing: bool,
+    pub(super) showing: bool,
+    pub(super) tasks: tasks::LinkedTasks,
     transcript: Option<Result<Transcript, ()>>,
     pub(super) query: String,
     hits: Vec<TextHit>,
@@ -158,6 +159,7 @@ impl Detail {
             record,
             row,
             showing: false,
+            tasks: Default::default(),
             transcript: None,
             query: String::new(),
             hits: vec![],
@@ -331,6 +333,9 @@ impl Detail {
                 "Saved meeting summary",
                 self.summary.clone(),
             ));
+            if let Some(list) = self.tasks.view() {
+                body.push(list);
+            }
         } else {
             match &self.transcript {
                 None => body.push(label("meeting-transcript-loading", "Reading transcript…")),

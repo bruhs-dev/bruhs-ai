@@ -4,7 +4,7 @@ use super::{
 };
 use bruhs_peel::chat::{desktop_with_files, DesktopServices, FileStore};
 use dispatch2::{DispatchQueue, DispatchTime};
-use objc2_app_kit::{NSAccessibility, NSTableView, NSTextView};
+use objc2_app_kit::{NSAccessibility, NSButton, NSTableView, NSTextView};
 use std::{
     fs,
     path::PathBuf,
@@ -25,6 +25,8 @@ impl Scene {
             "draft",
             "task-projects",
             "task-list",
+            "task-source-meeting",
+            "meeting-linked-tasks",
             "task-change-project",
             "task-project-options",
             "task-reveal",
@@ -91,16 +93,39 @@ impl Scene {
                 choose("task-list", 0);
             }
             3 => {
+                let source = control(w, "task-source-meeting")
+                    .downcast::<NSButton>()
+                    .expect("source button");
+                if !source.isEnabled() {
+                    return Some(step);
+                }
+                assert_eq!(
+                    source
+                        .accessibilityLabel()
+                        .expect("source label")
+                        .to_string(),
+                    "Open source meeting: Irrigation review"
+                );
+                snap("source");
+                press(w, "task-source-meeting");
+            }
+            4 => {
+                let tasks = table("meeting-linked-tasks");
+                assert_eq!(tasks.numberOfRows(), 1);
+                snap("meeting");
+                choose("meeting-linked-tasks", 0);
+            }
+            5 => {
                 assert_eq!(body().string().to_string(), "Visit the north field.");
                 snap("original");
                 press(w, "task-change-project");
             }
-            4 => choose("task-project-options", 2),
-            5 => {
+            6 => choose("task-project-options", 2),
+            7 => {
                 control(w, "task-empty");
                 reveal("Show this task in the list", "Check for leaks.", "moved");
             }
-            6 => {
+            8 => {
                 let list = table("task-list");
                 assert_eq!(list.selectedRow(), 0);
                 assert_eq!(list.numberOfRows(), 2);
@@ -109,12 +134,12 @@ impl Scene {
                 press(w, "task-mode-board");
                 press(w, "task-hide");
             }
-            7 => {
+            9 => {
                 assert_eq!(table("board-todo").numberOfRows(), 2);
                 snap("board");
                 press(w, "task-done");
             }
-            8 => {
+            10 => {
                 assert!(find_control(w, "board-done").is_none());
                 assert_eq!(body().string().to_string(), "Check for leaks.");
                 reveal(
@@ -123,7 +148,7 @@ impl Scene {
                     "completed",
                 );
             }
-            9 => {
+            11 => {
                 let done = table("board-done");
                 assert_eq!(done.selectedRow(), 0);
                 assert_eq!(table("board-todo").numberOfRows(), 2);
@@ -132,23 +157,23 @@ impl Scene {
                 snap("both");
                 press(w, "task-cancel");
             }
-            10 => {
+            12 => {
                 snap("canceled");
                 press(w, "task-delete");
             }
-            11 => {
+            13 => {
                 snap("confirmation");
                 press(w, "remove-cancel");
             }
-            12 => press(w, "task-reveal"),
-            13 => {
+            14 => press(w, "task-reveal"),
+            15 => {
                 assert_eq!(table("task-list").selectedRow(), 0);
                 assert_eq!(table("task-list").numberOfRows(), 3);
                 assert_eq!(body().string().to_string(), "All lines checked.");
                 snap("list");
                 choose("task-list", 2);
             }
-            14 => {
+            16 => {
                 assert_eq!(body().string().to_string(), "Check for leaks.");
                 let data: serde_json::Value = serde_json::from_slice(
                     &fs::read(self.root.path().join("desktop.json")).expect("read workspace"),
@@ -161,6 +186,13 @@ impl Scene {
                 assert_eq!(items.as_array().expect("work items").len(), 3);
                 assert_eq!(items[0]["description"], "All lines checked.");
                 assert_eq!(items[0]["planning"]["future"], "kept");
+                assert_eq!(items[0]["source"]["meeting_id"], "walk");
+                assert_eq!(items[0]["source"]["title"], "Before rename");
+                assert_eq!(items[2]["source"], items[0]["source"]);
+                assert_eq!(
+                    data["meeting_cache"]["records"]["walk"]["title"],
+                    "Irrigation review"
+                );
                 assert_eq!(items[1]["description"], "Keep this task.");
                 assert_eq!(items[2]["due_date"], "2026-12-21");
                 assert_eq!(items[2]["project_id"], "team");
@@ -171,7 +203,7 @@ impl Scene {
                 snap("next");
                 command("Threads");
             }
-            15 => {
+            17 => {
                 assert_eq!(draft(w).string().to_string(), "Keep this draft");
                 return None;
             }
@@ -215,8 +247,13 @@ pub(super) fn run(dir: PathBuf) -> std::io::Result<()> {
         &path,
         serde_json::to_vec(&serde_json::json!({
             "threads":[],"projects":[{"id":"garden","name":"Orchard"},{"id":"team","name":"Crew"}],
+            "meeting_cache":{"records":{
+                "other":{"id":"other","title":"Irrigation review","started_at_ms":1797534000000_u64,"ended_at_ms":1797535800000_u64,"status":"ended","created_at":2,"updated_at":2},
+                "walk":{"id":"walk","title":"Irrigation review","started_at_ms":1797447600000_u64,"ended_at_ms":1797449400000_u64,"status":"ended","created_at":1,"updated_at":1}
+            }},
             "work_items":[
                 {"id":"visit","title":"Inspect the irrigation lines","project_id":"garden","status":"todo",
+                 "source":{"kind":"meeting","meeting_id":"walk","title":"Before rename"},
                  "priority":"high","description":"Visit the north field.","updated_at":1,
                  "due_date":"2026-12-18","planning":{"recurrence":"weekdays","time_block_event_ids":["walk"],"future":"kept"}},
                 {"id":"seed","title":"Check the seed order","project_id":"team","status":"todo",
@@ -245,5 +282,5 @@ pub(super) fn run(dir: PathBuf) -> std::io::Result<()> {
         }
         .drive(0)
     });
-    peel::run("Peel checks", 1280, 820, model)
+    peel::run("Peel checks", 1280, 900, model)
 }

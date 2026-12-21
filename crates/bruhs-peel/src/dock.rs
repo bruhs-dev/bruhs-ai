@@ -403,7 +403,7 @@ impl Sidebar {
         })
     }
 
-    pub(super) fn show_tasks(&mut self, cx: &mut Context<Action>) {
+    fn enter_tasks(&mut self, cx: &mut Context<Action>) {
         self.dock.agenda.drawer = false;
         self.details = None;
         self.dock.page = Page::Tasks;

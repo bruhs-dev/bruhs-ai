@@ -11,7 +11,7 @@ mod booking;
 mod day_plan;
 mod editor;
 mod folders;
-mod history;
+pub(super) mod history;
 mod notes;
 pub(crate) use day_plan::DayPlanReceipt;
 mod scheduling;
@@ -701,8 +701,7 @@ impl Sidebar {
                     Target::Event(i) => EventForm::from(&a.events[i], false).map(Form::Event),
                     Target::Provider(i) => EventForm::from(&a.provider[i], true).map(Form::Event),
                     Target::Task(id) => {
-                        self.show_tasks(cx);
-                        self.dock.board.reveal(id, cx);
+                        self.show_task_by_index(id, cx);
                         return;
                     }
                 };
@@ -762,8 +761,7 @@ impl Sidebar {
             }
             Edit::Unscheduled(id) if !meetings => {
                 if a.rail.contains(id) {
-                    self.show_tasks(cx);
-                    self.dock.board.reveal(id, cx);
+                    self.show_task_by_index(id, cx);
                 }
                 return;
             }

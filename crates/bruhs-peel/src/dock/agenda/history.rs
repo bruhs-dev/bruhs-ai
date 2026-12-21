@@ -5,6 +5,7 @@ use std::{collections::HashMap, path::Path};
 
 mod detail;
 mod speakers;
+mod tasks;
 
 const READ: Key = "meeting-history-read";
 const LIST: Key = "meeting-history";
@@ -40,6 +41,8 @@ pub(crate) enum Command {
     Show(Section),
     Loaded(Result<Arc<Results>, ()>),
     Open(u64),
+    Task(u64),
+    TaskPage(bool),
     Summary,
     ShowTranscript,
     Speaker(speakers::Edit),
@@ -385,6 +388,8 @@ impl Sidebar {
             detail.speakers_enabled = service.is_some();
         }
         match cmd {
+            Command::TaskPage(forward) if a.form.is_none() => h.page_tasks(forward, cx),
+            Command::Task(key) if a.form.is_none() => self.follow_meeting_task(key, cx),
             Command::Close if h.summary.is_some() => {
                 cx.cancel(detail::LOAD);
                 if a.form.is_some() {
@@ -445,7 +450,7 @@ impl Sidebar {
                                 })
                         });
                     if let Some((row, record)) = entry {
-                        let mut detail = detail::Detail::new(record, row);
+                        let mut detail = h.with_tasks(record, row, &self.dock.board.items);
                         if let (Some(passage), Some(path)) = (passage, &self.dock.library.source) {
                             detail.query = passage;
                             detail.show(path, cx);
@@ -474,7 +479,8 @@ impl Sidebar {
                         }
                     }
                     Link::Meeting(record) => {
-                        h.summary = Some(detail::Detail::new(Arc::clone(record), id));
+                        h.summary =
+                            Some(h.with_tasks(Arc::clone(record), id, &self.dock.board.items));
                         cx.focus("meeting-summary");
                     }
                 }

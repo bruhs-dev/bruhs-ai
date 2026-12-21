@@ -431,6 +431,13 @@ impl Board {
             .on_cancel(edit_detail(details::Change::Close)),
             CONTROL,
         ));
+        if let Some(link) = self.source_button(task, key) {
+            body.push(field(
+                field_label("task-source-label", "Source", &tones),
+                link,
+                CONTROL,
+            ));
+        }
         if let Some((section, height)) = handoff {
             body.push(section.height(height));
         }
