@@ -599,3 +599,22 @@ fn sidebar_rename_hiding_the_sidebar_commits_once_and_drops_the_editor() {
     assert_eq!(ui.model().threads["alpha"].title, "Background");
     assert_eq!(ui.model().current, "general");
 }
+
+#[test]
+fn apple_palette_hides_unavailable_destinations_and_restores_the_draft_on_escape() {
+    let mut ui = workspace();
+    assert!(ui.input("draft", Input::Edit("still typing".into())));
+    assert!(ui.shortcut(primary(), Some("draft")));
+    assert!(ui.node("command-results").is_some());
+    for query in ["Knowledge", "People", "Life", "Whiteboards"] {
+        assert!(ui.input("command-query", Input::Edit(query.into())));
+        assert!(ui.node("command-empty").is_some(), "{query}");
+        assert!(!ui.input("command-query", Input::Activate));
+    }
+    assert!(ui.input("command-query", Input::Cancel));
+    assert_eq!(ui.take_focus(), Some("draft"));
+    assert_eq!(
+        ui.model().threads[&ui.model().current].draft,
+        "still typing"
+    );
+}

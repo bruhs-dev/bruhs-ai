@@ -184,7 +184,7 @@ impl Boards {
 }
 
 impl Sidebar {
-    pub(super) fn open_boards(&mut self, cx: &mut Context<Action>) {
+    pub(crate) fn open_boards(&mut self, cx: &mut Context<Action>) {
         if self.dock.boards.storage.is_none() {
             return;
         }

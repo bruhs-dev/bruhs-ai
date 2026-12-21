@@ -1,4 +1,4 @@
-use super::{prompts, Action, Sidebar};
+use super::{dock::Page as Workspace, prompts, Action, Sidebar};
 use bruhs_models::logic::palette::{self, PaletteActionId as Command, PALETTE_ACTIONS};
 use bruhs_models::workspace_bridge::LowercaseQuery;
 use peel::{button, column, input, label, list_box, row, Context, Dialog, Item, Key, Rect, Rows};
@@ -195,6 +195,10 @@ impl Sidebar {
                     | Command::NavUsage
                     | Command::ToggleSidebar
                     | Command::NewThread => true,
+                    Command::NavKnowledge | Command::NavPeople | Command::NavLife => {
+                        self.dock.library.available()
+                    }
+                    Command::NavWhiteboards => self.dock.boards.storage.is_some(),
                     Command::LocalServers => self.panel.available(),
                     _ if self.dock.page.away() => false,
                     Command::ToggleTerminal | Command::NewTerminal => self.terminal.available(),
@@ -462,6 +466,12 @@ impl Sidebar {
                     Target::Command(Command::StashPrompt) => {
                         cx.emit(Action::Prompt(prompts::Command::Stash))
                     }
+                    Target::Command(Command::NavKnowledge) => {
+                        self.open_library(Workspace::Knowledge, cx)
+                    }
+                    Target::Command(Command::NavPeople) => self.open_library(Workspace::People, cx),
+                    Target::Command(Command::NavLife) => self.open_life(cx),
+                    Target::Command(Command::NavWhiteboards) => self.open_boards(cx),
                     Target::Command(Command::NavTasks) => self.show_tasks(cx),
                     Target::Command(Command::NavCalendar) => self.show_agenda(false, false, cx),
                     Target::Command(Command::PlanDay) => self.plan_my_day(cx),

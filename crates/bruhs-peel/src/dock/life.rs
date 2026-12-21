@@ -296,7 +296,7 @@ impl Life {
 }
 
 impl Sidebar {
-    pub(super) fn open_life(&mut self, cx: &mut Context<Action>) {
+    pub(crate) fn open_life(&mut self, cx: &mut Context<Action>) {
         let Some(path) = self.dock.library.source.clone() else {
             return;
         };
