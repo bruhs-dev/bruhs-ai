@@ -11,6 +11,8 @@ use std::{collections::HashMap, sync::Arc};
 mod access;
 #[cfg(target_os = "macos")]
 mod computer;
+#[cfg(target_os = "macos")]
+mod create;
 mod form;
 mod mentions;
 mod rail;
@@ -84,6 +86,8 @@ pub(crate) enum Edit {
     HideMentions,
     Review(Intent),
     New(bool),
+    #[cfg(target_os = "macos")]
+    Create(create::Change),
     Modify,
     Models(u64, Result<Arc<Vec<String>>, String>),
     Name(String),
@@ -566,6 +570,18 @@ impl Sidebar {
             }
             Edit::HideMentions if page.mentions.visible() => page.mentions.clear(),
             Edit::Review(intent) => page.prepare(intent, cx),
+            #[cfg(target_os = "macos")]
+            Edit::New(false) => {
+                page.begin(false, true, None, host, cx);
+                if let Some(form) = page.form.as_mut() {
+                    let roles = self
+                        .live
+                        .as_ref()
+                        .map(|live| live.roles.book.resolved(""))
+                        .unwrap_or_default();
+                    form.create = Some(create::Creation::new(roles));
+                }
+            }
             Edit::New(room) => page.begin(room, true, project, host, cx),
             Edit::Modify if page.selected.is_some() => {
                 page.begin(page.room().is_some(), false, project, host, cx)

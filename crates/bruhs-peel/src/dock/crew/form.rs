@@ -31,6 +31,8 @@ pub(super) struct Form {
     pub choices: Vec<String>,
     pub dirty: bool,
     pub discarding: bool,
+    #[cfg(target_os = "macos")]
+    pub create: Option<create::Creation>,
 }
 
 impl Crew {
@@ -88,6 +90,8 @@ impl Crew {
             choices: Vec::new(),
             dirty: false,
             discarding: false,
+            #[cfg(target_os = "macos")]
+            create: None,
         });
         cx.focus("crew-name");
     }
@@ -123,6 +127,10 @@ impl Crew {
                 format!("{name}\n\nMembers\n{members}\n\nLead\n{lead}"),
                 command,
             ));
+        }
+        #[cfg(target_os = "macos")]
+        if let Some(create) = &form.create {
+            return create.review(form, name);
         }
         if form.instructions.trim().is_empty() {
             return Err("Describe the bruh’s job.");
@@ -506,11 +514,28 @@ impl Crew {
             return;
         }
         let Some(form) = &mut self.form else { return };
+        #[cfg(target_os = "macos")]
+        if let Edit::Create(change) = event {
+            if !form.discarding && create::apply(form, change, cx) {
+                self.dialog_error = None;
+            }
+            return;
+        }
+        #[cfg(target_os = "macos")]
+        if matches!(event, Edit::Cancel) && form.create.as_ref().is_some_and(|c| c.open) {
+            create::apply(form, create::Change::Expand(false), cx);
+            return;
+        }
         match event {
             Edit::Models(id, result) if id == self.rev => match result {
                 Ok(choices) => {
                     form.choices = Arc::unwrap_or_clone(choices);
-                    if form.new {
+                    if form.new && form.model.is_empty() {
+                        #[cfg(target_os = "macos")]
+                        if form.create.is_some() {
+                            form.model = create::default_model(form);
+                            return;
+                        }
                         form.model.clone_from(&form.choices[0]);
                     }
                 }
@@ -557,6 +582,10 @@ impl Crew {
                             .position(|id| id == &form.model)
                             .map_or(0, |i| (i + 1) % form.choices.len());
                         form.model.clone_from(&form.choices[i]);
+                        #[cfg(target_os = "macos")]
+                        if let Some(create) = form.create.as_mut() {
+                            create.effort = None;
+                        }
                     }
                     _ => return,
                 }

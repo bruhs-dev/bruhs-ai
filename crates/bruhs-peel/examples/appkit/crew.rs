@@ -139,7 +139,7 @@ impl AutomationHost for Host {
         self.root == Path::new(project)
     }
     fn models(&self, project: &str) -> Result<WriterCatalog, String> {
-        assert!(self.trusted(project));
+        assert!(project.is_empty() || self.trusted(project));
         Ok(WriterCatalog::saved_model_metadata())
     }
     fn runs(&self, _agent: &str) -> Result<Vec<ReactiveRun>, String> {
@@ -149,6 +149,26 @@ impl AutomationHost for Host {
         Ok(self.saved.lock().expect("synthetic store lock").clone())
     }
     fn change(&self, command: ReactiveCommand) -> Result<ReactiveSnapshot, String> {
+        if let ReactiveCommand::CreateBruh {
+            agent,
+            look,
+            access,
+            ..
+        } = command
+        {
+            let mut saved = self.saved.lock().expect("creation");
+            assert!(saved.agents.is_empty() && saved.bruhs.is_empty());
+            assert_eq!(agent.name, "Scout");
+            assert_eq!(agent.instructions, "Review the orchard notes.");
+            assert!(agent.project_path.is_empty());
+            assert_eq!(access, bruhs_models::crew::BruhAccess::default());
+            assert_eq!(look.look, bruhs_models::crew::Look::Right);
+            assert_eq!(look.face, bruhs_models::crew::BruhColor::ALL[2]);
+            assert_eq!(look.mouth, bruhs_models::crew::MouthColor::ALL[3]);
+            saved.bruhs.push(serde_json::from_value(serde_json::json!({"agent_id":agent.id,"name":agent.name,"look":look,"access":access,"status":"asleep"})).expect("created bruh"));
+            saved.agents.push(agent);
+            return Ok(saved.clone());
+        }
         let ReactiveCommand::SaveScheduledTask {
             automation,
             enabled: false,
@@ -194,12 +214,26 @@ enum Step {
     Browser(usize),
     NarrowBrowser,
     WideBrowser,
+    Empty,
+    Create,
+    CreateNarrow,
+    CreateRestore,
+    Compact,
+    ConfirmCreate,
+    Created,
 }
 fn advance(step: Step, directory: &Path, host: &Host) -> Option<Step> {
     let window = test_window();
     let window = &*window;
     let ready = match step {
         Step::Chat => "draft",
+        Step::Empty => "crew-empty",
+        Step::Create
+        | Step::CreateNarrow
+        | Step::CreateRestore
+        | Step::Compact
+        | Step::ConfirmCreate => "crew-folder",
+        Step::Created => "crew-write",
         Step::Browser(_) | Step::NarrowBrowser | Step::WideBrowser => "crew-computer-status",
         Step::Workflows => "automation-reload",
         Step::Routines => "automation-new",
@@ -615,6 +649,97 @@ fn advance(step: Step, directory: &Path, host: &Host) -> Option<Step> {
             assert!(find_control(window, "crew-computer-close").is_none());
             press(window, "crew-conversation");
             assert_eq!(field("crew-write").string().to_string(), MESSAGE);
+            press(window, "crew-chat");
+            assert_eq!(draft(window).string().to_string(), DRAFT);
+            *host.saved.lock().expect("reset synthetic Crew") = ReactiveSnapshot {
+                protocol: bruhs_models::crew::CREW_PROTOCOL,
+                ..Default::default()
+            };
+            assert!(shortcut(window, "b", 11, true));
+            Some(Step::Empty)
+        }
+        Step::Empty => {
+            capture(window, directory, "empty");
+            press(window, "crew-new-bruh");
+            Some(Step::Create)
+        }
+        Step::Create => {
+            if !control(window, "crew-review")
+                .downcast_ref::<objc2_app_kit::NSButton>()
+                .expect("review")
+                .isEnabled()
+            {
+                return Some(step);
+            }
+            let folder = control(window, "crew-folder")
+                .downcast::<NSTextField>()
+                .expect("working folder");
+            assert!(folder.stringValue().length() == 0);
+            assert_eq!(
+                NSAccessibility::accessibilityLabel(&*folder)
+                    .expect("folder label")
+                    .to_string(),
+                "Working folder"
+            );
+            capture(window, directory, "create");
+            let palette = |prefix: &str, i: usize, rgb: u32| {
+                let [_, r, g, b] = rgb.to_be_bytes();
+                super::appearance::check_swatch(window, &format!("{prefix}-{i}"), [r, g, b]);
+            };
+            for (i, color) in bruhs_models::crew::BruhColor::ALL.into_iter().enumerate() {
+                palette("crew-color", i, color.rgb());
+            }
+            for (i, color) in bruhs_models::crew::MouthColor::ALL.into_iter().enumerate() {
+                palette("crew-mouth", i, color.rgb());
+            }
+            window.setContentSize(objc2_foundation::NSSize::new(680., 720.));
+            Some(Step::CreateNarrow)
+        }
+        Step::CreateNarrow => {
+            capture(window, directory, "create-narrow");
+            window.setContentSize(objc2_foundation::NSSize::new(1280., 820.));
+            Some(Step::CreateRestore)
+        }
+        Step::CreateRestore => {
+            type_field(window, "crew-name", "Name", "Scout");
+            let job = field("crew-job");
+            assert!(window.makeFirstResponder(Some(&job)));
+            replace(&job, "Review the orchard notes.");
+            press(window, "crew-role");
+            capture(window, directory, "role");
+            esc();
+            assert!(find_control(window, "crew-role-list").is_none());
+            for key in ["crew-look-right", "crew-color-2", "crew-mouth-3"] {
+                let swatch = control(window, key);
+                assert!(NSAccessibility::accessibilityLabel(&*swatch)
+                    .is_some_and(|label| label.length() > 0));
+                press(window, key);
+            }
+            capture(window, directory, "create-ready");
+            window.setContentSize(objc2_foundation::NSSize::new(680., 420.));
+            Some(Step::Compact)
+        }
+        Step::Compact => {
+            for key in ["crew-review", "crew-cancel"] {
+                let btn = control(window, key);
+                assert!(btn.visibleRect().size.height >= btn.bounds().size.height - 1.);
+            }
+            capture(window, directory, "create-short");
+            window.setContentSize(objc2_foundation::NSSize::new(1280., 820.));
+            Some(Step::ConfirmCreate)
+        }
+        Step::ConfirmCreate => {
+            press(window, "crew-review");
+            let text = field("crew-review-text").string().to_string();
+            assert!(text.contains("Private folder") && text.contains("Read only"));
+            capture(window, directory, "create-review");
+            assert!(host.saved.lock().expect("fixture").agents.is_empty());
+            press(window, "crew-confirm");
+            Some(Step::Created)
+        }
+        Step::Created => {
+            capture(window, directory, "created");
+            assert_eq!(host.saved.lock().expect("fixture").agents.len(), 1);
             press(window, "crew-chat");
             assert_eq!(draft(window).string().to_string(), DRAFT);
             None

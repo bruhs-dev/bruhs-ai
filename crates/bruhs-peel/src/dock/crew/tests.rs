@@ -1418,3 +1418,48 @@ fn crew_computer_shortcuts_leave_the_live_view_and_read_paste_only_for_the_owner
     assert_eq!(reads.load(Ordering::SeqCst), 1);
     assert_eq!(feed.inputs.lock().unwrap().len(), 1);
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn crew_creation_keeps_the_current_project_private_until_a_folder_is_chosen() {
+    let mut model = Sidebar::fixture();
+    let thread = model.threads.get_mut(&model.current).unwrap();
+    thread.project = Some(model.projects.len());
+    model.projects.push(crate::projects::Project {
+        name: "Orchard".into(),
+        path: PROJECT.into(),
+    });
+    thread.reply.set_project_path(Some(PROJECT.into()));
+    let host = Arc::new(Host::default());
+    host.state.lock().unwrap().protocol = CREW_PROTOCOL;
+    model.dock.automations.host = Some(host.clone());
+    let mut ui = Session::new(model, 1200., 800.);
+    ui.take_requests();
+    assert!(ui.shortcut(Shortcut::character('b', true, false), Some("draft")));
+    finish(&mut ui);
+    press(&mut ui, "crew-new-bruh");
+    finish(&mut ui);
+    assert!(
+        ui.model()
+            .dock
+            .crew
+            .form
+            .as_ref()
+            .unwrap()
+            .project
+            .is_empty(),
+        "New bruh inherited the open project"
+    );
+    assert!(ui.node("crew-folder").is_some());
+    write(&mut ui, "crew-name", "Jun");
+    write(&mut ui, "crew-job", "Check orchard notes.");
+    write(&mut ui, "crew-folder", PROJECT);
+    press(&mut ui, "crew-review");
+    assert!(doc(&ui, "crew-review-text").contains(PROJECT));
+    assert!(host.writes.lock().unwrap().is_empty());
+    confirm(&mut ui);
+    assert_eq!(host.snapshot().unwrap().agents[0].project_path, PROJECT);
+}
+
+#[cfg(target_os = "macos")]
+mod creation;

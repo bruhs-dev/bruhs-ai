@@ -17,6 +17,38 @@ use std::{
     time::{Duration, Instant},
 };
 
+pub(super) fn check_swatch(w: &NSWindow, key: &str, expected: [u8; 3]) {
+    let swatch = control(w, key);
+    let content = w.contentView().expect("content");
+    let rect = swatch.convertRect_toView(swatch.bounds(), Some(&content));
+    let rep = content
+        .bitmapImageRepForCachingDisplayInRect(rect)
+        .expect("swatch pixels");
+    content.cacheDisplayInRect_toBitmapImageRep(rect, &rep);
+    let sample = rep
+        .colorAtX_y(rep.pixelsWide() / 2, rep.pixelsHigh() / 2)
+        .expect("swatch center");
+    let [r, g, b] = expected.map(|v| f64::from(v) / 255.);
+    let reference = objc2_app_kit::NSColor::colorWithSRGBRed_green_blue_alpha(r, g, b, 1.)
+        .colorUsingColorSpace(&rep.colorSpace())
+        .expect("swatch color profile");
+    let channels = |color: &objc2_app_kit::NSColor| {
+        [
+            color.redComponent(),
+            color.greenComponent(),
+            color.blueComponent(),
+        ]
+    };
+    let got = channels(&sample);
+    let want = channels(&reference);
+    assert!(
+        got.into_iter()
+            .zip(want)
+            .all(|(a, b)| (a - b).abs() * 255. < 2.),
+        "{key} pixel {got:?}, expected {want:?}"
+    );
+}
+
 fn check_picker(w: &NSWindow, capture: impl Fn(&str)) {
     let field = |key| {
         control(w, key)
@@ -33,37 +65,7 @@ fn check_picker(w: &NSWindow, capture: impl Fn(&str)) {
     let escape = || send_key(w, "\u{1b}", 53, Mod::empty());
     let original = field("theme-role-canvas").stringValue();
     capture("editor");
-    let read_swatch = |key, expected: [u8; 3]| {
-        let swatch = control(w, key);
-        let content = w.contentView().expect("content");
-        let rect = swatch.convertRect_toView(swatch.bounds(), Some(&content));
-        let rep = content
-            .bitmapImageRepForCachingDisplayInRect(rect)
-            .expect("swatch pixels");
-        content.cacheDisplayInRect_toBitmapImageRep(rect, &rep);
-        let sample = rep
-            .colorAtX_y(rep.pixelsWide() / 2, rep.pixelsHigh() / 2)
-            .expect("swatch center");
-        let [r, g, b] = expected.map(|v| f64::from(v) / 255.);
-        let reference = objc2_app_kit::NSColor::colorWithSRGBRed_green_blue_alpha(r, g, b, 1.)
-            .colorUsingColorSpace(&rep.colorSpace())
-            .expect("swatch color profile");
-        let channels = |color: &objc2_app_kit::NSColor| {
-            [
-                color.redComponent(),
-                color.greenComponent(),
-                color.blueComponent(),
-            ]
-        };
-        let got = channels(&sample);
-        let want = channels(&reference);
-        assert!(
-            got.into_iter()
-                .zip(want)
-                .all(|(a, b)| (a - b).abs() * 255. < 2.),
-            "{key} pixel {got:?}, expected {want:?}"
-        );
-    };
+    let read_swatch = |key: &str, expected| check_swatch(w, key, expected);
     read_swatch("theme-picker-accent", [223, 104, 21]);
     read_swatch("theme-picker-canvas", [20, 18, 16]);
     w.setContentSize(NSSize::new(680., 720.));

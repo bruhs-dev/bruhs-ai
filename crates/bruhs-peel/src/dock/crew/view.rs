@@ -455,6 +455,14 @@ impl Crew {
 
     pub(in crate::dock) fn dialog(&self, bounds: Rect) -> Option<Dialog<Action>> {
         let theme = appearance::theme();
+        #[cfg(target_os = "macos")]
+        if self.review.is_none() {
+            if let Some(form) = self.form.as_ref().filter(|f| !f.discarding) {
+                if let Some(create) = &form.create {
+                    return Some(create.dialog(self, form, bounds));
+                }
+            }
+        }
         let width = (bounds.width - 24.).clamp(0., 538.);
         let mut height = (bounds.height - 24.).clamp(0., 504.);
         let mut parts = Vec::new();
