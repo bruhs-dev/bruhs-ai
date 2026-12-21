@@ -1,5 +1,7 @@
 use super::*;
 
+type DayOrder<'a> = (bool, bool, Option<DateTime>, &'a str, &'a str);
+
 const LIST: Key = "calendar-grid-events";
 const DAYS: [[Key; 2]; 7] = [
     ["all-day-0-0", "all-day-0-1"],
@@ -43,7 +45,7 @@ fn block_style(ink: Rgb, label: String, size: u16) -> ControlStyle {
 }
 
 impl Block {
-    pub(super) fn button(&self, key: Key) -> View<Action> {
+    pub(super) fn button(&self, key: Key, visible_height: f64) -> View<Action> {
         let time = when(self.start, self.end);
         let date = self.start.format("%a, %b %-d");
         let name = event_label(&self.title, !self.movable, &format!("{date}, {time}"));
@@ -52,7 +54,7 @@ impl Block {
         let title = Rgb::from_hex(appearance::prose().palette.text[0]);
         let mut hints = block_style(title, name, 12);
         hints.text_padding = Some((9, 0));
-        if self.height >= 34. {
+        if visible_height >= 34. {
             hints.button_subtitle = Some((
                 time,
                 TextStyle {
@@ -165,7 +167,53 @@ impl Agenda {
                 }
             }
         }
+        for items in &mut headers {
+            items.sort_by_cached_key(|e| self.record_order(e.id));
+        }
         headers
+    }
+
+    fn record_order(&self, id: u64) -> Option<DayOrder<'_>> {
+        let target = self
+            .targets
+            .get(usize::try_from(id.checked_sub(self.first_key)?).ok()?)?;
+        let event = match *target {
+            Target::Provider(i) => &self.provider[i],
+            Target::Event(i) => &self.events[i],
+            Target::Task(_) => return Some((true, false, None, "", "")),
+            Target::Note(_) => return None,
+        };
+        Some((
+            false,
+            !event.all_day,
+            times(event).map(|(start, _)| start),
+            &event.title,
+            &event.id,
+        ))
+    }
+
+    pub(super) fn cache_overflow(&self, schedule: &mut Schedule, first: Date) {
+        for (day, items) in schedule
+            .headers
+            .iter()
+            .enumerate()
+            .filter(|(_, items)| items.len() > 2)
+        {
+            let ids = items.iter().map(|e| e.id).chain(
+                schedule
+                    .events
+                    .iter()
+                    .filter(|b| b.day == day)
+                    .map(|b| b.id),
+            );
+            let mut records = ids
+                .filter_map(|id| self.rows.position(id).map(|i| self.rows.items()[i].clone()))
+                .collect::<Vec<_>>();
+            records.sort_by_cached_key(|r| self.record_order(r.id));
+            let rows = Self::grid_cells(Rows::new(records).expect("One item per day"));
+            let date = first + Span::days(i64::try_from(day).expect("week index"));
+            schedule.overflow.push((DAYS[day][1], date, rows));
+        }
     }
 
     pub(super) fn all_day_row(&self, days: &[Date], edge: Rgb) -> Option<View<Action>> {
@@ -185,7 +233,9 @@ impl Agenda {
             })
             .width(AXIS)
             .background(bg)];
-        for ((items, keys), &date) in self.blocks.headers.iter().zip(DAYS).zip(days) {
+        for (day, ((items, keys), &date)) in
+            self.blocks.headers.iter().zip(DAYS).zip(days).enumerate()
+        {
             let mut cells = vec![];
             for (index, (&key, item)) in keys.iter().zip(items).enumerate() {
                 let cell = if index == 1 && items.len() > 2 {
@@ -196,7 +246,11 @@ impl Agenda {
                     )
                     .control_style(ControlStyle {
                         text: appearance::small_action(),
-                        accessibility_label: Some(format!("Show more events and tasks on {date}")),
+                        accessibility_label: Some(format!(
+                            "Show {} records on {}",
+                            self.counts[day],
+                            date.format("%A, %B %-d")
+                        )),
                         ..Default::default()
                     })
                 } else {
@@ -233,7 +287,11 @@ impl Agenda {
     }
 
     pub(super) fn set_grid_cells(&mut self) {
-        self.rows = self.rows.clone().with_cells(56, |item, theme| {
+        self.rows = Self::grid_cells(self.rows.clone());
+    }
+
+    fn grid_cells(rows: Rows) -> Rows {
+        rows.with_cells(56, |item, theme| {
             let mut title =
                 vec![
                     label("grid-event-name", item.label.as_ref()).control_style(ControlStyle {
@@ -268,14 +326,27 @@ impl Agenda {
             ])
             .gap(3)
             .padding_xy(10, 7)
-        });
+        })
+    }
+
+    fn visible_grid_rows(&self) -> (Option<Date>, &Rows) {
+        self.blocks
+            .overflow
+            .iter()
+            .find(|(key, _, _)| Some(*key) == self.grid_list)
+            .map_or((None, &self.rows), |(_, date, rows)| (Some(*date), rows))
     }
 
     pub(in crate::dock::agenda) fn grid_dialog(&self, bounds: Rect) -> Dialog<Action> {
-        let mut list = list_box("agenda-list", "Events and tasks", self.rows.clone(), |id| {
+        let (date, rows) = self.visible_grid_rows();
+        let title = date.map_or_else(
+            || "Events and tasks".to_string(),
+            |d| d.format("%A, %B %-d").to_string(),
+        );
+        let mut list = list_box("agenda-list", "Events and tasks", rows.clone(), |id| {
             edit(Edit::Open(id))
         });
-        if let Some(first) = self.rows.items().first() {
+        if let Some(first) = rows.items().first() {
             list = list.initial_selection(first.id);
         }
         let width = (bounds.width - 24.).clamp(0., 530.);
@@ -290,7 +361,7 @@ impl Agenda {
             ),
             body: column([
                 row([
-                    heading("grid-events-title", "Events and tasks"),
+                    heading("grid-events-title", title),
                     button("grid-events-close", "Close", close.clone()).width(65),
                 ])
                 .height(32),
@@ -325,7 +396,7 @@ impl Sidebar {
                 "agenda-list",
                 "agenda-new",
             ]),
-            Edit::Open(id) if a.rows.position(id).is_some() => {
+            Edit::Open(id) if a.visible_grid_rows().1.position(id).is_some() => {
                 let origin = a.grid_list.take();
                 self.open_agenda_row(id, None, false, cx);
                 if self.dock.agenda.form.is_some() {

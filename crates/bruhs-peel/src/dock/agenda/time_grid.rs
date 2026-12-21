@@ -154,6 +154,7 @@ impl EventForm {
 pub(super) struct Schedule {
     events: Vec<Block>,
     headers: Vec<Vec<overview::Entry>>,
+    overflow: Vec<(Key, Date, Rows)>,
     gaps: Vec<[(f64, f64); 24]>,
 }
 
@@ -293,6 +294,7 @@ impl Agenda {
                 entry.binding = binding;
             }
         }
+        self.cache_overflow(&mut schedule, first);
         self.blocks = Arc::new(schedule);
     }
 
@@ -551,9 +553,15 @@ impl Grid {
             let title = time
                 .format(if clock { "%H:00" } else { "%-I %p" })
                 .to_string();
-            if today.is_none() || now + 9. <= y + 2. || now - 9. >= y + 15. {
+            let top = if cfg!(target_os = "macos") {
+                (y + 5.).max(visible.y)
+            } else {
+                y + 5.
+            };
+            let fits = !cfg!(target_os = "macos") || top + 18. <= bottom.min(y + HOUR);
+            if fits && (today.is_none() || now + 9. <= top - 3. || now - 9. >= top + 10.) {
                 items.push((
-                    frame(4., y + 5., axis - 6., 18.),
+                    frame(4., top, axis - 6., 18.),
                     label(key, &title).control_style(ControlStyle {
                         text: appearance::small_label(),
                         ..Default::default()
@@ -633,7 +641,7 @@ impl Grid {
             let lane = width / count(b.lanes);
             let x = axis + count(b.day) * width + count(b.lane) * lane;
             let slot = if cfg!(target_os = "macos") {
-                b.button(key)
+                b.button(key, (b.top + b.height).min(bottom) - b.top.max(visible.y))
             } else {
                 button(
                     key,

@@ -107,6 +107,16 @@ impl Agenda {
         let (first, _) = self.range();
         match self.mode {
             Mode::Month => self.anchor.format("%B %Y").to_string(),
+            Mode::Week if cfg!(target_os = "macos") => {
+                let end = first + Span::days(6);
+                let finish = if first.month() == end.month() {
+                    "%-d, %Y"
+                } else {
+                    "%b %-d, %Y"
+                };
+                format!("{} to {}", first.format("%b %-d"), end.format(finish))
+            }
+            Mode::Day if cfg!(target_os = "macos") => self.anchor.format("%b %-d, %Y").to_string(),
             Mode::Week => format!(
                 "{} – {}",
                 first.format("%b %d"),
@@ -746,16 +756,18 @@ impl Sidebar {
                 actions,
             )
         } else {
-            let mut header = vec![
-                self.dock_back(compact),
-                label("agenda-heading-page", title)
-                    .control_style(ControlStyle {
-                        text: appearance::theme().body,
-                        ..Default::default()
-                    })
-                    .width(142),
-            ];
-            header.push(spacer());
+            let flexible = cfg!(target_os = "macos") && !meetings;
+            let page_title = label("agenda-heading-page", title).control_style(ControlStyle {
+                text: appearance::theme().body,
+                truncate_tail: flexible,
+                ..Default::default()
+            });
+            let mut header = vec![self.dock_back(compact)];
+            if flexible {
+                header.push(page_title);
+            } else {
+                header.extend([page_title.width(142), spacer()]);
+            }
             if !meetings {
                 header.push(
                     button("calendar-rail", "Panel", edit(Edit::Drawer(true)))

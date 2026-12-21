@@ -133,6 +133,15 @@ fn check(dir: PathBuf) {
     assert!(focused(&small));
     let target = frame(&small);
     assert!((target.origin.y - frame("hour-13").origin.y).abs() < 32.);
+    let week = control(w, "agenda-heading-page")
+        .downcast::<NSTextField>()
+        .expect("date range");
+    assert_eq!(week.stringValue().to_string(), "May 10 to 16, 2026");
+    assert!(week.cell().expect("heading cell").cellSize().width <= week.bounds().size.width);
+    for hour in 9..=13 {
+        let time = control(w, &format!("hour-{hour}"));
+        assert!(time.bounds().size.height >= 18., "cropped at {hour}");
+    }
     snap("compact-dismissed");
     press(w, &small);
     assert_eq!(resized, frame("calendar-card-edit"));
@@ -275,5 +284,26 @@ fn check_grid(w: &objc2_app_kit::NSWindow, dir: &std::path::Path) {
     press(w, "calendar-grid-events");
     escape();
     assert!(focused("calendar-grid-events"));
+    press(w, "agenda-new");
+    type_field(w, "agenda-title", "Deliver seed trays");
+    press(w, "event-all-day");
+    press(w, "agenda-save");
+    assert_eq!(label("all-day-2-1"), "Show 4 records on Tuesday, May 19");
+    press(w, "all-day-2-1");
+    let day = control(w, "agenda-list")
+        .downcast::<NSTableView>()
+        .expect("day list");
+    assert_eq!(day.numberOfRows(), 4);
+    assert!(super::creation::row_name(&day, 0).contains("Deliver seed trays"));
+    assert!(super::creation::row_name(&day, 3).contains("Review delivery"));
+    capture(w, dir, "all-day-overflow");
+    enter(w);
+    let selected = control(w, "agenda-title")
+        .downcast::<NSTextField>()
+        .expect("event to remove");
+    assert_eq!(selected.stringValue().to_string(), "Deliver seed trays");
+    press(w, "agenda-delete");
+    press(w, "agenda-confirm");
+    assert!(label("all-day-2-1").contains("Review delivery"));
     press(w, "calendar-prev");
 }

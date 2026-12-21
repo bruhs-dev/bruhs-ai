@@ -465,7 +465,7 @@ fn agenda_multi_day_overflow_keeps_exclusive_end_and_preserves_focus() {
     assert!(ui.input("apps-list", Input::Open(2)));
     assert!(ui.input("calendar-week", Input::Activate));
     assert_eq!(ui.node("all-day-2-1").unwrap().control.name(), "+2 more");
-    assert_eq!(ui.node("all-day-3-0").unwrap().control.name(), "Planting");
+    assert_eq!(ui.node("all-day-3-0").unwrap().control.name(), "Harvesting");
     assert!(ui.node("all-day-4-0").is_none());
     assert!(ui.input("all-day-3-0", Input::Activate));
     assert!(ui
@@ -485,4 +485,118 @@ fn agenda_multi_day_overflow_keeps_exclusive_end_and_preserves_focus() {
     assert_eq!(f.event.title, "Shipping");
     assert!(ui.dismiss_dialog());
     assert_eq!(ui.take_focus(), Some("all-day-3-1"));
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn agenda_calendar_compact_heading_reserves_the_year_and_matches_week_boundaries() {
+    let mut ui = review_week(9 * 60, 60, false);
+    assert!(ui.input("toggle", Input::Activate));
+    ui.resize(640., 380.);
+    let heading = ui.node("agenda-heading-page").unwrap();
+    assert!(
+        heading.bounds.width >= 176.,
+        "The compact week header clipped the year despite unused space"
+    );
+    assert_eq!(heading.control.name(), "May 3 to 9, 2026");
+    assert!(ui.input("calendar-prev", Input::Activate));
+    assert_eq!(
+        ui.node("agenda-heading-page").unwrap().control.name(),
+        "Apr 26 to May 2, 2026"
+    );
+    assert!(ui.input("calendar-day", Input::Activate));
+    assert_eq!(
+        ui.node("agenda-heading-page").unwrap().control.name(),
+        "Apr 27, 2026"
+    );
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn agenda_calendar_overflow_scopes_same_day_rows_and_opens_the_right_record() {
+    let mut model = Sidebar::fixture();
+    let date = Date::new(2026, 5, 12).unwrap();
+    let a = &mut model.dock.agenda;
+    a.anchor = date;
+    a.test_now = EpochMs::new(instant(cal::at_hour(date, 10))).ok();
+    for (name, day, hour) in [
+        ("Picking", 0, 0),
+        ("Delivery", 0, 0),
+        ("Orchard", 0, 0),
+        ("Review", 0, 8),
+        ("Another day", 1, 0),
+    ] {
+        let mut f = EventForm::at(cal::at_hour(date + Span::days(day), hour));
+        f.event.title = name.into();
+        f.event.all_day = hour == 0;
+        Arc::make_mut(&mut a.events).push(f.prepare().unwrap().0);
+    }
+    let mut ui = Session::new(model, 1280., 780.);
+    assert!(ui.input("apps", Input::Activate));
+    assert!(ui.input("apps-list", Input::Open(2)));
+    assert!(ui.input("calendar-week", Input::Activate));
+    assert!(ui.input("all-day-2-1", Input::Activate));
+    let peel::Control::List { rows, .. } = &ui.node("agenda-list").unwrap().control else {
+        panic!("agenda");
+    };
+    assert_eq!(
+        rows.items().len(),
+        4,
+        "More on Tuesday exposed records from another date"
+    );
+    assert_eq!(
+        rows.items()
+            .iter()
+            .map(|r| r.label.as_ref())
+            .collect::<Vec<_>>(),
+        ["Delivery", "Orchard", "Picking", "Review"]
+    );
+    let id = rows.items()[1].id;
+    assert!(ui.input("agenda-list", Input::Open(id)));
+    let Some(Form::Event(f)) = &ui.model().dock.agenda.form else {
+        panic!("overflow entry")
+    };
+    assert_eq!(f.event.title, "Orchard");
+    assert!(ui.dismiss_dialog());
+    assert_eq!(ui.take_focus(), Some("all-day-2-1"));
+    assert_eq!(ui.node("all-day-2-0").unwrap().control.name(), "Delivery");
+    assert!(ui.input("calendar-grid-events", Input::Activate));
+    let peel::Control::List { rows, .. } = &ui.node("agenda-list").unwrap().control else {
+        panic!("agenda");
+    };
+    assert_eq!(rows.items().len(), 5);
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn agenda_calendar_partial_hours_show_intact_labels_with_the_full_accessible_time() {
+    let mut ui = review_week(9 * 60, 60, false);
+    assert!(ui.input("toggle", Input::Activate));
+    ui.resize(640., 380.);
+    ui.dispatch(edit(Edit::ScrollTime(9. * HOUR + 15.)));
+    let nine = ui
+        .node("hour-9")
+        .expect("visible hour has room for its label");
+    assert!(
+        nine.bounds.height >= 18.,
+        "The top hour showed a cropped time label"
+    );
+    let event = ui.node("block-0-0").unwrap();
+    assert!(event
+        .control
+        .accessibility_label()
+        .unwrap()
+        .contains("9:00"));
+    let peel::Control::Button {
+        style: Some(style), ..
+    } = &event.control
+    else {
+        panic!("block style")
+    };
+    assert!(style.button_subtitle.is_none());
+    assert!(ui.input(event.key, Input::Activate));
+    assert_eq!(
+        ui.node("calendar-card-title").unwrap().control.name(),
+        "Review"
+    );
 }
