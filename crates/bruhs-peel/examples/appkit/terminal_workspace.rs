@@ -102,6 +102,8 @@ impl Scene {
             "terminal-resize",
             "terminal-taller",
             "panel-resize",
+            "terminal-tab",
+            "terminal-tab",
             "terminal-resize",
             "command-query",
             "terminal-chat",
@@ -155,38 +157,56 @@ impl Scene {
                 assert!(find_control(w, "terminal-resize").is_none());
                 assert_eq!(NSTextInputClient::selectedRange(&*shell()), selection);
                 shot("side");
-                press(w, "terminal-move");
+                w.setContentSize(objc2_foundation::NSSize::new(768., 740.));
             }
             4 => {
+                for key in [
+                    "terminal-tab",
+                    "terminal-close",
+                    "terminal-cite",
+                    "terminal-new",
+                    "terminal-move",
+                    "terminal-hide",
+                ] {
+                    assert!(control(w, key).frame().size.width >= 24., "{key} clipped");
+                }
+                shot("narrow-side");
+                w.setContentSize(objc2_foundation::NSSize::new(1280., 860.));
+            }
+            5 => {
+                assert_eq!(NSTextInputClient::selectedRange(&*shell()), selection);
+                press(w, "terminal-move");
+            }
+            6 => {
                 assert!(label("terminal-taller").contains("396"));
                 assert!(shortcut(w, "k", 40, false));
             }
-            5 => {
+            7 => {
                 type_field(w, "command-query", "shells, no thread needed");
                 enter(w);
             }
-            6 => {
+            8 => {
                 assert!(find_control(w, "draft").is_none());
                 assert!(w.firstResponder().as_deref() == Some(&*shell()));
                 shot("standalone");
                 send_key(w, "\u{f729}", 115, Mod::Command | Mod::Shift);
             }
-            7 => {
+            9 => {
                 assert!(shell().string().to_string().contains("Plot 0000"));
                 shot("history");
                 send_key(w, "\u{f72b}", 119, Mod::Command | Mod::Shift);
             }
-            8 => {
+            10 => {
                 assert!(shell().string().to_string().contains("Plot 5000"));
                 drag(w, "terminal-scrollback", 0.03, 180.);
             }
-            9 => {
+            11 => {
                 assert!(!shell().string().to_string().contains("Plot 5000"));
                 shell().setSelectedRange(selection);
                 shot("selection");
                 press(w, "terminal-cite");
             }
-            10 => {
+            12 => {
                 assert!(draft(w)
                     .string()
                     .to_string()

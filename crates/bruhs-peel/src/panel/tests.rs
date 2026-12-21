@@ -247,3 +247,28 @@ fn terminal_move_keeps_the_empty_drawer_empty_until_an_explicit_launch() {
     assert!(ui.input("terminal-move", Input::Activate));
     assert!(ui.node("terminal-start").is_some());
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn terminal_minimum_side_panel_keeps_every_action_and_tab_visible() {
+    let mut ui = active_terminal();
+    assert!(ui.input("terminal-move", Input::Activate));
+    ui.resize(768., 740.);
+    for key in [
+        "terminal-tab",
+        "terminal-close",
+        "terminal-cite",
+        "terminal-new",
+        "terminal-move",
+        "terminal-hide",
+    ] {
+        let bounds = ui.node(key).unwrap().bounds;
+        assert!(
+            bounds.x >= 608. && bounds.width >= 24. && bounds.x + bounds.width <= 768.,
+            "terminal header clipped {key} at the minimum width: {bounds:?}"
+        );
+    }
+    let height = ui.node("terminal").unwrap().bounds.height;
+    ui.resize(1280., 740.);
+    assert_eq!(ui.node("terminal").unwrap().bounds.height, height + 32.);
+}

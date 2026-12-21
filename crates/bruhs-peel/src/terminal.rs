@@ -353,6 +353,14 @@ impl Drawer {
         }
     }
 
+    fn extra_header(&self, width: f64) -> u16 {
+        if cfg!(target_os = "macos") && width < 300. && !self.tabs.is_empty() {
+            32
+        } else {
+            0
+        }
+    }
+
     pub fn chat_bounds(&self, mut bounds: Rect) -> Rect {
         if self.open && !self.side {
             bounds.height = (bounds.height - f64::from(self.height(bounds))).max(0.);
@@ -374,7 +382,11 @@ impl Drawer {
             .floor()
             .clamp(2., 1000.)
             .to_u16_saturating();
-        let rows = ((self.height(bounds) - 54) / 17).max(1);
+        let rows = (self
+            .height(bounds)
+            .saturating_sub(54 + self.extra_header(width))
+            / 17)
+            .max(1);
         self.grid = (cols, rows);
         if !visible {
             return false;
@@ -414,6 +426,7 @@ impl Drawer {
         let theme = appearance::theme();
         let action = Action::Terminal;
         let mut header = Vec::new();
+        let mut tabs = None;
         let mut contents = Vec::new();
         if let Some(tab) = self.tabs.get(self.active) {
             let shell = tab.shell.borrow();
@@ -489,6 +502,9 @@ impl Drawer {
                 .height(24)
                 .icon(appearance::icon(icons::CLOSE, "").bytes),
             );
+            if self.extra_header(width) > 0 {
+                tabs = Some(std::mem::take(&mut header));
+            }
             if cfg!(target_os = "macos") {
                 header.push(workspace::cite_button());
             }
@@ -516,9 +532,10 @@ impl Drawer {
             if let Some(reason) = &tab.error {
                 contents.push(label("terminal-error", reason.as_str()).height(24));
             }
-            let height =
-                self.height(bounds)
-                    .saturating_sub(if tab.error.is_some() { 57 } else { 33 });
+            let height = self
+                .height(bounds)
+                .saturating_sub(self.extra_header(width))
+                .saturating_sub(if tab.error.is_some() { 57 } else { 33 });
             contents.push(self.screen_view(&**shell, height));
         } else {
             header.push(label("terminal-title", "Terminal"));
@@ -543,14 +560,15 @@ impl Drawer {
                     .icon(appearance::icon(icons::CHEVRON_DOWN, "").bytes),
             );
         }
-        column([
-            self.drawer.edge(!self.side && !standalone, theme.surface),
-            row(header).padding(4).gap(4).center_items().height(32),
-            column(contents).gap(0),
-        ])
-        .gap(0)
-        .height(self.height(bounds))
-        .background(theme.window)
+        let bar = |items: Vec<View<Action>>| row(items).padding(4).gap(4).center_items().height(32);
+        let mut body = vec![self.drawer.edge(!self.side && !standalone, theme.surface)];
+        body.extend(tabs.map(bar));
+        body.push(bar(header));
+        body.push(column(contents).gap(0));
+        column(body)
+            .gap(0)
+            .height(self.height(bounds))
+            .background(theme.window)
     }
 }
 
