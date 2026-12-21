@@ -17,6 +17,7 @@ SCENES = {
     "reader": "AppKit live Markdown, selection, position, focus, tool and completion passed",
     "fields": "AppKit field colors, selection and undo passed",
     "dock": "AppKit dock passed",
+    "creation": "AppKit palette creation passed",
 }
 
 
@@ -145,6 +146,8 @@ def main():
                     renderer.extend(["--env", "BRUHS_REPLY_SAMPLES=0", "--env", f"PEEL_REPLY_CAPTURE={folder}"])
                 else:
                     args = [str(folder)]
+            if options.scene == "creation":
+                renderer.extend(["-g", "--env", "PEEL_CAPTURE_BACKGROUND=1"])
             subprocess.run(["open", "-nW", *renderer, "--stdout", stdout, "--stderr", stderr,
                             app, "--args", action, *args], check=True, timeout=60 if options.dock or options.scene == "dock" else 30)
             if marker not in stdout.read_text():

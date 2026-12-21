@@ -114,6 +114,14 @@ enum Record<'a> {
 }
 
 impl State {
+    pub(super) fn focus_after_edit(&self) -> Key {
+        if self.detail.is_some() {
+            DETAIL
+        } else {
+            SEARCH
+        }
+    }
+
     pub(super) fn content(&self) -> Option<Arc<Content>> {
         self.data.clone()
     }

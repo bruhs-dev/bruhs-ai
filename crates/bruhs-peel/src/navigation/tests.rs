@@ -606,7 +606,16 @@ fn apple_palette_hides_unavailable_destinations_and_restores_the_draft_on_escape
     assert!(ui.input("draft", Input::Edit("still typing".into())));
     assert!(ui.shortcut(primary(), Some("draft")));
     assert!(ui.node("command-results").is_some());
-    for query in ["Knowledge", "People", "Life", "Whiteboards"] {
+    for query in [
+        "Inbox",
+        "Knowledge",
+        "New document",
+        "Save web clip",
+        "People",
+        "Life",
+        "Whiteboards",
+        "New whiteboard",
+    ] {
         assert!(ui.input("command-query", Input::Edit(query.into())));
         assert!(ui.node("command-empty").is_some(), "{query}");
         assert!(!ui.input("command-query", Input::Activate));
@@ -676,4 +685,40 @@ fn palette_shows_catalog_hints_groups_and_keyboard_help_without_extra_stops() {
         .contains("Return"));
     assert!(ui.input("command-query", Input::Cancel));
     assert_eq!(ui.take_focus(), Some("draft"));
+}
+
+#[test]
+fn apple_palette_create_task_inherits_project_and_preserves_chat() {
+    let mut ui = workspace();
+    assert!(ui.input("draft", Input::Edit("keep 🍊".into())));
+    let new_task = |ui: &mut Session<Sidebar>, focus| {
+        assert!(ui.shortcut(primary(), Some(focus)));
+        assert!(ui.input("command-query", Input::Edit("New task".into())));
+        assert!(
+            ui.input("command-query", Input::Activate),
+            "missing palette action New task"
+        );
+        assert_eq!(ui.take_focus(), Some("task-title"));
+        assert!(!ui.shortcut(primary(), Some("task-title")));
+    };
+    new_task(&mut ui, "draft");
+    assert!(ui.input("task-title", Input::Edit("Canceled".into())));
+    assert!(ui.dismiss_dialog());
+    assert_eq!(ui.take_focus(), Some("task-new"));
+    assert!(ui.model().dock.board.items.is_empty());
+    assert!(ui.input("task-new-project", Input::Activate));
+    let projects = ui.model().dock.board.saved_projects();
+    new_task(&mut ui, "task-new");
+    assert!(ui.input("task-title", Input::Activate));
+    assert!(ui.node("task-error").is_some());
+    assert!(ui.input("task-title", Input::Edit("Check forecast".into())));
+    assert!(ui.input("task-title", Input::Activate));
+    assert_eq!(ui.take_focus(), Some("task-new"));
+    let items = &ui.model().dock.board.items;
+    assert_eq!(items.len(), 1);
+    assert_eq!(items[0].title, "Check forecast");
+    assert_eq!(items[0].status, "backlog");
+    assert_eq!(items[0].project_id.as_ref(), Some(&projects[0].id));
+    assert!(ui.input("tasks-chat", Input::Activate));
+    assert_eq!(ui.model().threads["general"].draft, "keep 🍊");
 }

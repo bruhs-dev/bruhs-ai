@@ -357,3 +357,149 @@ fn apple_palette_library_pages_restore_search_focus_and_preserve_the_draft() {
         ui.resize(650., 720.);
     }
 }
+
+#[test]
+fn apple_palette_create_document_and_web_clip_use_the_workspace_editor() {
+    let dir = bruhs_os::temp::tempdir().unwrap();
+    let path = dir.path().join("desktop.json");
+    let mut model = Sidebar::fixture();
+    model.dock.library.source = Some(path.clone());
+    model.dock.library.writable = true;
+    let mut ui = Session::new(model, 1280., 760.);
+    ui.take_requests();
+    assert!(ui.input("draft", Input::Edit("keep 🍊".into())));
+    let palette = peel::Shortcut::character('k', false, false);
+    assert!(ui.shortcut(palette, Some("draft")));
+    assert!(ui.input("command-query", Input::Edit("Knowledge".into())));
+    let peel::Control::List { rows, .. } = &ui.node("command-results").unwrap().control else {
+        panic!("missing Knowledge palette results")
+    };
+    let labels = rows
+        .items()
+        .iter()
+        .map(|item| item.label.as_ref())
+        .collect::<Vec<_>>();
+    assert_eq!(
+        labels,
+        ["Knowledge", "New document", "Save web clip"],
+        "missing Knowledge creation actions"
+    );
+    assert!(ui.input("command-query", Input::Down));
+    assert!(ui.input("command-query", Input::Activate));
+    assert!(ui.node("library-loading").is_some());
+    finish(&mut ui);
+    assert_eq!(ui.take_focus(), Some("knowledge-title"));
+    assert!(ui.input("knowledge-title", Input::Edit("Log".into())));
+    assert!(ui.input("knowledge-body", Input::Edit("Field notes".into())));
+    assert!(!ui.shortcut(palette, Some("knowledge-body")));
+    assert!(ui.dismiss_dialog());
+    assert_eq!(ui.take_focus(), Some("knowledge-resume"));
+    assert!(ui.dismiss_dialog());
+    assert_eq!(value(&ui, "knowledge-body"), "Field notes");
+    assert!(!path.exists());
+    assert!(ui.shortcut(
+        peel::Shortcut::character('s', false, false),
+        Some("knowledge-body")
+    ));
+    finish(&mut ui);
+    assert_eq!(ui.take_focus(), Some("knowledge-detail"));
+
+    ui.resize(560., 720.);
+    for cancel in [true, false] {
+        assert!(ui.shortcut(palette, Some("knowledge-detail")));
+        assert!(ui.input("command-query", Input::Edit("Save web clip".into())));
+        assert!(
+            ui.input("command-query", Input::Activate),
+            "missing palette action Save web clip"
+        );
+        assert_eq!(ui.take_focus(), Some("clip-title"));
+        if cancel {
+            assert!(ui.dismiss_dialog());
+            assert_eq!(ui.take_focus(), Some("knowledge-detail"));
+        }
+    }
+    assert!(ui.input("clip-title", Input::Edit("Forecast".into())));
+    assert!(ui.input("clip-url", Input::Edit("https://forecast.invalid".into())));
+    assert!(ui.input("knowledge-save", Input::Activate));
+    finish(&mut ui);
+    assert_eq!(ui.take_focus(), Some("knowledge-detail"));
+    let saved: serde_json::Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+    assert_eq!(
+        saved["knowledge_documents"][0]["body_markdown"],
+        "Field notes"
+    );
+    assert_eq!(saved["source_clips"][0]["title"], "Forecast");
+    assert!(ui.input("library-chat", Input::Activate));
+    assert_eq!(ui.model().threads[&ui.model().current].draft, "keep 🍊");
+}
+
+#[test]
+fn apple_palette_create_knowledge_requires_write_access_and_a_good_read() {
+    let dir = bruhs_os::temp::tempdir().unwrap();
+    let path = dir.path().join("desktop.json");
+    let palette = peel::Shortcut::character('k', false, false);
+    let unavailable = |ui: &mut Session<Sidebar>, focus| {
+        assert!(ui.shortcut(palette, Some(focus)));
+        for query in ["New document", "Save web clip"] {
+            assert!(ui.input("command-query", Input::Edit(query.into())));
+            assert!(ui.node("command-empty").is_some());
+            assert!(!ui.input("command-query", Input::Activate));
+        }
+        assert!(ui.input("command-query", Input::Cancel));
+        assert_eq!(ui.take_focus(), Some(focus));
+    };
+    unavailable(&mut open(&path, 1180.), "draft");
+    let mut model = Sidebar::fixture();
+    model.dock.library.writable = true;
+    let mut ui = Session::new(model, 1280., 760.);
+    unavailable(&mut ui, "draft");
+    assert!(!path.exists());
+
+    let mut ui = editable(&path);
+    assert!(ui.input("library-chat", Input::Activate));
+    std::fs::write(&path, b"bad data").unwrap();
+    assert!(ui.shortcut(palette, Some("draft")));
+    assert!(ui.input("command-query", Input::Edit("Save web clip".into())));
+    assert!(ui.input("command-query", Input::Activate));
+    finish(&mut ui);
+    assert_eq!(ui.take_focus(), Some("library-reload"));
+    assert!(ui.node("library-error").is_some());
+    unavailable(&mut ui, "library-reload");
+    assert_eq!(std::fs::read(&path).unwrap(), b"bad data");
+    std::fs::write(&path, b"{}").unwrap();
+    assert!(ui.input("library-reload", Input::Activate));
+    finish(&mut ui);
+    assert_eq!(ui.take_focus(), Some("knowledge-search"));
+    assert!(ui.dialog_bounds().is_none());
+}
+
+#[test]
+fn apple_palette_create_knowledge_drops_obsolete_requests_and_respects_an_open_dialog() {
+    let dir = bruhs_os::temp::tempdir().unwrap();
+    let path = dir.path().join("desktop.json");
+    let mut ui = editable(&path);
+    let palette = peel::Shortcut::character('k', false, false);
+    let create = |ui: &mut Session<Sidebar>, query: &str| {
+        assert!(ui.input("library-chat", Input::Activate));
+        assert!(ui.shortcut(palette, Some("draft")));
+        assert!(ui.input("command-query", Input::Edit(query.into())));
+        assert!(ui.input("command-query", Input::Activate));
+        assert!(ui.node("library-loading").is_some());
+    };
+    create(&mut ui, "New document");
+    let obsolete = ui.take_requests().pop().unwrap().run().unwrap();
+    create(&mut ui, "Save web clip");
+    assert!(!ui.complete(obsolete));
+    finish(&mut ui);
+    assert_eq!(ui.take_focus(), Some("clip-title"));
+    assert!(ui.dismiss_dialog());
+
+    create(&mut ui, "New document");
+    assert!(ui.shortcut(palette, Some("library-chat")));
+    assert_eq!(ui.take_focus(), Some("command-query"));
+    finish(&mut ui);
+    assert!(ui.node("command-query").is_some());
+    assert!(ui.input("command-query", Input::Cancel));
+    assert!(ui.dialog_bounds().is_none());
+    assert!(!path.exists());
+}

@@ -1,4 +1,7 @@
-use super::{dock::Page as Workspace, prompts, Action, Sidebar};
+use super::{
+    dock::{library::Creation, Page as Workspace},
+    prompts, Action, Sidebar,
+};
 use bruhs_models::logic::palette::{self, PaletteActionId as Command, PALETTE_ACTIONS};
 use bruhs_models::workspace_bridge::LowercaseQuery;
 use peel::{button, column, input, label, list_box, row, Context, Dialog, Item, Key, Rect, Rows};
@@ -44,6 +47,7 @@ pub(super) struct Menu {
     rows: Rows,
     targets: Vec<Target>,
     servers: Option<Box<servers::Picker>>,
+    board_project: Option<String>,
 }
 
 impl Menu {
@@ -188,6 +192,7 @@ impl Sidebar {
     fn menu_for(&self, page: Page, restore: Key, query: String) -> Menu {
         let mut rows = Vec::new();
         let mut targets = Vec::new();
+        let mut board_project = None;
         let mut previous = None;
         let mut push = |mut row: Item, target, group: &'static str| {
             if page == Page::Commands && previous != Some(group) {
@@ -204,6 +209,7 @@ impl Sidebar {
                 let available = match action.action {
                     Command::NavChat
                     | Command::NavTasks
+                    | Command::NewTask
                     | Command::NavCalendar
                     | Command::PlanDay
                     | Command::NavMeetings
@@ -214,6 +220,12 @@ impl Sidebar {
                     | Command::NewThread => true,
                     Command::NavKnowledge | Command::NavPeople | Command::NavLife => {
                         self.dock.library.available()
+                    }
+                    Command::NavInbox => self.dock.inbox.available(),
+                    Command::NewDocument | Command::NewWebClip => self.can_create_knowledge(),
+                    Command::NewWhiteboard => {
+                        board_project = self.new_board_project().map(str::to_owned);
+                        board_project.is_some()
                     }
                     Command::NavWhiteboards => self.dock.boards.storage.is_some(),
                     Command::LocalServers => self.panel.available(),
@@ -331,6 +343,7 @@ impl Sidebar {
             },
             targets,
             servers: None,
+            board_project,
         }
     }
 
@@ -492,6 +505,25 @@ impl Sidebar {
                     }
                     Target::Command(Command::StashPrompt) => {
                         cx.emit(Action::Prompt(prompts::Command::Stash))
+                    }
+                    Target::Command(Command::NavInbox) => self.open_inbox(cx),
+                    Target::Command(Command::NewDocument) => {
+                        self.create_knowledge(Creation::Document, cx)
+                    }
+                    Target::Command(Command::NewWebClip) => {
+                        self.create_knowledge(Creation::WebClip, cx)
+                    }
+                    Target::Command(Command::NewTask) => self.open_task_create(cx),
+                    Target::Command(Command::NewWhiteboard) => {
+                        if menu
+                            .board_project
+                            .as_deref()
+                            .is_some_and(|project| Some(project) == self.new_board_project())
+                        {
+                            self.show_boards(true, cx);
+                        } else {
+                            cx.focus(menu.restore);
+                        }
                     }
                     Target::Command(Command::NavKnowledge) => {
                         self.open_library(Workspace::Knowledge, cx)

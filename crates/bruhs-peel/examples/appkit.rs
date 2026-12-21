@@ -19,6 +19,9 @@ mod code;
 #[path = "appkit/composer.rs"]
 mod composer;
 #[cfg(target_os = "macos")]
+#[path = "appkit/creation.rs"]
+mod creation;
+#[cfg(target_os = "macos")]
 #[path = "appkit/dock.rs"]
 mod dock;
 #[cfg(target_os = "macos")]
@@ -147,6 +150,9 @@ fn main() -> std::io::Result<()> {
                 )
             }
             Some("--fields") => return fields::run(args.next().expect("capture directory").into()),
+            Some("--creation") => {
+                return creation::run(args.next().expect("capture directory").into())
+            }
             Some("--dock") => return dock::run(args.next().map(Into::into)),
             Some("--task-scroll") => {
                 return task_scroll::run(args.next().expect("capture directory").into())

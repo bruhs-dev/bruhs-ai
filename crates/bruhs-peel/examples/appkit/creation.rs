@@ -1,0 +1,243 @@
+//! Exercise the palette against a private workspace and an in-memory project board.
+use super::mac::{
+    control, draft, enter, find_control, press, save_view, schedule_driver, send_key, shortcut,
+    test_window,
+};
+use bruhs_peel::chat::{desktop_with_files, DesktopServices, FileStore};
+use dispatch2::{DispatchQueue, DispatchTime};
+use objc2_app_kit::{
+    NSAccessibility, NSEventModifierFlags as Mod, NSTableView, NSTextField, NSTextInputClient,
+    NSTextView, NSWindow,
+};
+use objc2_foundation::{NSRange, NSString};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    time::{Duration, Instant},
+};
+
+const DRAFT: &str = "Review the orchard plan 🍊";
+const NOTE: &str = "Orchard notes";
+const CLIP: &str = "Weather forecast";
+const TASK: &str = "Check the irrigation schedule";
+
+fn replace(view: &NSTextView, text: &str) {
+    // SAFETY: The test owns this focused editor. Replace its entire UTF-16 range.
+    unsafe {
+        view.insertText_replacementRange(
+            &NSString::from_str(text),
+            NSRange::new(0, view.string().length()),
+        );
+    }
+}
+
+fn type_field(window: &NSWindow, key: &str, label: &str, text: &str) {
+    let field = control(window, key)
+        .downcast::<NSTextField>()
+        .expect("input");
+    assert_eq!(
+        NSAccessibility::accessibilityLabel(&*field)
+            .expect("field label")
+            .to_string(),
+        label
+    );
+    let editor = field
+        .currentEditor()
+        .unwrap_or_else(|| panic!("{key} lost focus"))
+        .downcast::<NSTextView>()
+        .expect("field editor");
+    replace(&editor, text);
+}
+
+fn row_name(table: &NSTableView, row: isize) -> String {
+    let cell = table
+        .viewAtColumn_row_makeIfNecessary(0, row, true)
+        .expect("result");
+    cell.accessibilityLabel()
+        .expect("accessible row name")
+        .to_string()
+}
+
+fn results(window: &NSWindow, query: &str, labels: &[&str]) {
+    assert!(shortcut(window, "k", 40, false));
+    type_field(
+        window,
+        "command-query",
+        "Search commands and threads",
+        query,
+    );
+    let table = control(window, "command-results")
+        .downcast::<NSTableView>()
+        .expect("commands");
+    assert_eq!(
+        table.numberOfRows(),
+        isize::try_from(labels.len()).expect("row count")
+    );
+    assert_eq!(table.selectedRow(), 0);
+    for (row, label) in (0..).zip(labels) {
+        let name = row_name(&table, row);
+        assert!(name.contains(label), "expected {label} in {name}");
+    }
+}
+
+fn capture(window: &NSWindow, directory: &Path, name: &str) {
+    save_view(
+        &window.contentView().expect("content"),
+        &directory.join(format!("{name}.png")),
+    );
+}
+
+#[derive(Clone, Copy, Debug)]
+enum Step {
+    Chat,
+    Document,
+    SavedDocument,
+    SavedClip,
+    Board,
+}
+
+fn advance(step: Step, directory: &Path, workspace: &Path) -> Option<Step> {
+    let window = test_window();
+    let window = &*window;
+    let ready = match step {
+        Step::Chat => "draft",
+        Step::Document => "knowledge-title",
+        Step::SavedDocument | Step::SavedClip => "knowledge-detail",
+        Step::Board => "board-surface",
+    };
+    if find_control(window, ready).is_none() {
+        return Some(step);
+    }
+    match step {
+        Step::Chat => {
+            let editor = draft(window);
+            assert!(window.makeFirstResponder(Some(&editor)));
+            replace(&editor, DRAFT);
+            results(
+                window,
+                "Knowledge",
+                &[
+                    "Knowledge, documents & sources",
+                    "New document, Markdown note",
+                    "Save web clip, source & excerpt",
+                ],
+            );
+            capture(window, directory, "knowledge-results");
+            send_key(window, "\u{f701}", 125, Mod::Function);
+            enter(window);
+            Some(Step::Document)
+        }
+        Step::Document => {
+            type_field(window, "knowledge-title", "Document title", NOTE);
+            enter(window);
+            let body = control(window, "knowledge-body")
+                .downcast::<NSTextView>()
+                .expect("document body");
+            assert!(window.firstResponder().as_deref() == Some(&*body));
+            replace(&body, "Check the forecast before watering.");
+            capture(window, directory, "document");
+            assert!(shortcut(window, "s", 1, false));
+            Some(Step::SavedDocument)
+        }
+        Step::SavedDocument => {
+            results(
+                window,
+                "Save web clip",
+                &["Save web clip, source & excerpt"],
+            );
+            enter(window);
+            type_field(window, "clip-title", "Source title, required", CLIP);
+            send_key(window, "\t", 48, Mod::empty());
+            type_field(
+                window,
+                "clip-url",
+                "Source URL, required",
+                "https://forecast.invalid",
+            );
+            capture(window, directory, "web-clip");
+            assert!(shortcut(window, "s", 1, false));
+            Some(Step::SavedClip)
+        }
+        Step::SavedClip => {
+            let data: serde_json::Value =
+                serde_json::from_slice(&fs::read(workspace).expect("workspace"))
+                    .expect("saved records");
+            assert_eq!(data["knowledge_documents"][0]["title"], NOTE);
+            assert_eq!(data["source_clips"][0]["title"], CLIP);
+            results(window, "New task", &["New task, create"]);
+            enter(window);
+            type_field(window, "task-title", "Task title", TASK);
+            capture(window, directory, "task");
+            enter(window);
+            let list = control(window, "task-list")
+                .downcast::<NSTableView>()
+                .expect("task list");
+            assert!(row_name(&list, 0).contains(TASK));
+            results(
+                window,
+                "New whiteboard",
+                &["New whiteboard, draw and link a project diagram"],
+            );
+            enter(window);
+            Some(Step::Board)
+        }
+        Step::Board => {
+            let canvas = control(window, "board-surface");
+            assert!(window.firstResponder().as_deref() == Some(&*canvas));
+            capture(window, directory, "whiteboard");
+            press(window, "board-chat");
+            let editor = draft(window);
+            assert!(window.firstResponder().as_deref() == Some(&*editor));
+            assert_eq!(editor.string().to_string(), DRAFT);
+            None
+        }
+    }
+}
+
+fn drive(root: bruhs_os::temp::TempDir, directory: PathBuf, step: Step, deadline: Instant) {
+    let result = std::panic::catch_unwind(|| {
+        assert!(Instant::now() < deadline, "palette stalled at {step:?}");
+        advance(step, &directory, &root.path().join("desktop.json"))
+    });
+    if let Ok(Some(next)) = result {
+        let delay = DispatchTime::try_from(Duration::from_millis(40)).expect("wait");
+        DispatchQueue::main()
+            .after(delay, move || drive(root, directory, next, deadline))
+            .expect("schedule palette check");
+        return;
+    }
+    drop(root);
+    if result.is_ok() {
+        println!("AppKit palette creation passed");
+    }
+    std::process::exit(i32::from(result.is_err()));
+}
+
+pub(super) fn run(directory: PathBuf) -> std::io::Result<()> {
+    let root = bruhs_os::temp::tempdir()?;
+    let project = root.path().join("Orchard");
+    fs::create_dir(&project)?;
+    fs::create_dir_all(&directory)?;
+    let services = DesktopServices::from(FileStore::new(|_, _| unreachable!(), |_| false))
+        .with_desktop_workspace(root.path().join("desktop.json"))
+        .with_boards(crate::board_fixture::store(&project)?);
+    let model = desktop_with_files(
+        None,
+        Some(&project),
+        "codex/fixture".into(),
+        |_| unreachable!(),
+        None,
+        services,
+        |_| unreachable!(),
+    )?;
+    peel::assume_key_window(true);
+    schedule_driver(false, move || {
+        drive(
+            root,
+            directory,
+            Step::Chat,
+            Instant::now() + Duration::from_secs(12),
+        )
+    });
+    peel::run("Peel checks", 1280, 820, model)
+}

@@ -516,6 +516,14 @@ impl Board {
 }
 
 impl Sidebar {
+    pub(crate) fn open_task_create(&mut self, cx: &mut Context<Action>) {
+        if self.dock.open() {
+            return;
+        }
+        self.show_tasks(cx);
+        self.edit_task(Edit::New(Status::Backlog, "task-new"), cx);
+    }
+
     pub(super) fn open_task_record(
         &mut self,
         id: &str,

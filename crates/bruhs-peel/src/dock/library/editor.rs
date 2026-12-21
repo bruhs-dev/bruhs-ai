@@ -622,10 +622,8 @@ impl Library {
                 cx.focus(
                     if matches!(editor.form, Form::Contact(_) | Form::Timeline(_)) {
                         "people-profile"
-                    } else if editor.creating {
-                        "knowledge-search"
                     } else {
-                        "knowledge-detail"
+                        self.knowledge.focus_after_edit()
                     },
                 );
                 self.editor = None;
