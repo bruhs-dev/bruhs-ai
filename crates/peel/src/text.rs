@@ -15,6 +15,7 @@ pub struct TextAction<A> {
     pub name: String,
     pub action: A,
     pub button: Option<InlineButton>,
+    pub expanded: Option<bool>,
 }
 
 /// Position a 44-point-high button at the start of an anchor line.
@@ -38,6 +39,7 @@ impl<A> TextAction<A> {
             name: name.into(),
             action,
             button: None,
+            expanded: None,
         }
     }
 

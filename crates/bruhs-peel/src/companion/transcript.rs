@@ -138,7 +138,9 @@ impl Transcript {
         if self.page.thread.id != page.thread.id {
             self.document = DocumentId::default();
         }
-        if let Some(suffix) = streaming_suffix(&self.page, &page) {
+        let suffix = streaming_suffix(&self.page, &page);
+        self.menu.reconcile(&self.page, &page, suffix.is_some());
+        if let Some(suffix) = suffix.filter(|_| page.messages.last().is_some_and(|m| m.streaming)) {
             self.text.push_styled(suffix, body_style(self.mode));
             self.page = page;
             self.menu
@@ -160,11 +162,10 @@ fn streaming_suffix<'a>(
         || previous.next_before != next.next_before
         || old_rows != new_rows
         || !old.streaming
-        || !new.streaming
         || old.role != "assistant"
         || old.role != new.role
         || old.index != new.index
-        || old.reference != new.reference
+        || old.at_ms != new.at_ms
         || old.byte_offset != new.byte_offset
         || old.notice.is_some()
         || new.notice.is_some()

@@ -4,7 +4,8 @@ use bruhs_peel::companion::{
     live::Feed,
     paired::{Catalog, Failure},
 };
-use objc2_foundation::{MainThreadMarker, NSRange};
+use objc2::{rc::Retained, sel, MainThreadOnly};
+use objc2_foundation::{MainThreadMarker, NSObjectProtocol, NSRange};
 use objc2_ui_kit::*;
 use std::{
     cell::{Cell, RefCell},
@@ -26,9 +27,11 @@ mod recovery;
 mod sizing;
 
 const SELECTION: &str = "Café 👩🏽‍💻";
+const PRELOADED: &str = "let start = \"東京\";";
+const NEW_CODE: &str = "let end = \"京都\";";
 const FRAMES: [&str; 3] = [
     "The preview is ready for a final review.",
-    "The compact and wide layouts both passed the navigation checks.",
+    "```rust\nlet end = \"京都\";\n```",
     "All checks passed. The build is ready to share.",
 ];
 
@@ -77,6 +80,9 @@ pub(super) fn catalog() -> Catalog {
             assert_eq!(before, None);
             READS.fetch_add(1, Ordering::SeqCst);
             let mut page = super::catalog::history(thread.clone());
+            let previous = &mut page.messages[1];
+            previous.text = format!("```rust\n{PRELOADED}\n```");
+            previous.full_bytes = previous.text.len();
             let reply = page.messages.last_mut().expect("reply");
             reply.streaming = true;
             reply.duration_ms = None;
@@ -129,10 +135,11 @@ impl Drop for Stream {
 struct Probe {
     page: Option<MobileThreadSnapshot>,
     frame: usize,
+    previous_action: Option<Retained<UIButton>>,
     sent: Option<Instant>,
     observed: Option<Instant>,
     selected: Option<(NSRange, f64)>,
-    bottom: f64,
+    preview_y: f64,
     jumped: Option<Instant>,
 }
 
@@ -168,6 +175,42 @@ pub(super) fn check(root: &UIView) -> Option<&'static str> {
     None
 }
 
+fn reply_action(history: &UITextView, expanded: bool) -> Retained<UIButton> {
+    let mtm = history.mtm();
+    let button = history
+        .subviews()
+        .to_vec()
+        .into_iter()
+        .find(|v| {
+            v.accessibilityLabel(mtm)
+                .is_some_and(|s| s.to_string().contains("Preview checks"))
+        })
+        .expect("reply action")
+        .downcast::<UIButton>()
+        .expect("button");
+    assert!(button.isAccessibilityElement(mtm));
+    if button.respondsToSelector(sel!(accessibilityExpandedStatus)) {
+        assert_eq!(
+            button.accessibilityExpandedStatus(mtm),
+            if expanded {
+                UIAccessibilityExpandedStatus::Expanded
+            } else {
+                UIAccessibilityExpandedStatus::Collapsed
+            },
+            "wrong message expansion"
+        );
+    } else {
+        assert_eq!(
+            button
+                .accessibilityValue(mtm)
+                .expect("expansion")
+                .to_string(),
+            if expanded { "Expanded" } else { "Collapsed" }
+        );
+    }
+    button
+}
+
 impl Probe {
     fn tick(&mut self, root: &UIView, history: &UITextView) {
         if self.page.is_none() || WAITER.with_borrow(Option::is_none) {
@@ -190,6 +233,17 @@ impl Probe {
         }
         let text = history.text().to_string();
         let y = history.contentOffset().y;
+        let preview_y = || {
+            let start = text.find(FRAMES[0]).expect("first frame");
+            let index = text[..start + FRAMES[0].len()].encode_utf16().count();
+            let at = history
+                .positionFromPosition_offset(
+                    &history.beginningOfDocument(),
+                    isize::try_from(index).expect("short preview"),
+                )
+                .expect("preview end");
+            history.caretRectForPosition(&at).origin.y - y
+        };
         let status = control(root, "status")
             .expect("header")
             .downcast::<UILabel>()
@@ -203,8 +257,10 @@ impl Probe {
             }
             println!("PEEL_LIVE jumped offset={y} bottom={bottom}");
             assert!((y - bottom).abs() <= 2., "jump stopped at {y} of {bottom}");
+            self.preview_y = preview_y();
             self.jumped = None;
         } else if let Some(sent) = self.sent {
+            let done = self.frame + 1 == FRAMES.len();
             if !text.contains(FRAMES[self.frame]) {
                 return;
             }
@@ -215,10 +271,43 @@ impl Probe {
                     sent.elapsed().as_micros(),
                     READS.load(Ordering::SeqCst)
                 );
+                let old = self.previous_action.take().expect("earlier action");
+                assert!(old.superview().is_none());
+                old.sendActionsForControlEvents(UIControlEvents::TouchUpInside);
+                self.previous_action = Some(reply_action(history, true));
+                assert_eq!(control(history, "copy-snippet-1").is_some(), done);
+                let label = control(history, "copy-snippet-0")
+                    .expect("preloaded code")
+                    .accessibilityLabel(history.mtm())
+                    .expect("copy action")
+                    .to_string();
+                if self.frame == 0 && sent.elapsed() < Duration::from_secs(1) {
+                    assert_eq!(label, "Copied Rust code");
+                }
+                assert_eq!(
+                    control(root, "copy-message").is_some(),
+                    !done,
+                    "lost streaming menu"
+                );
+                if !done {
+                    let button = control(root, "copy-message")
+                        .expect("streaming control")
+                        .downcast::<UIButton>()
+                        .expect("button");
+                    assert_eq!(
+                        button
+                            .accessibilityLabel(history.mtm())
+                            .expect("copy name")
+                            .to_string(),
+                        "Copy message"
+                    );
+                    assert!(button.imageForState(UIControlState::Normal).is_some());
+                    assert_eq!(button.bounds().size.width, 44.);
+                }
+                println!("PEEL_LIVE preloaded={label} final_code={done}");
                 self.observed = Some(Instant::now());
                 return;
             }
-            let done = self.frame + 1 == FRAMES.len();
             assert_eq!(status, if done { "Atlas" } else { "Working" });
             assert_eq!(text.contains("Working…"), !done);
             assert_eq!(text.contains("Queued on computer (1)"), !done);
@@ -233,6 +322,13 @@ impl Probe {
                     (y - offset).abs() <= 2.,
                     "selection moved from {offset} to {y}"
                 );
+                let line = history
+                    .caretRectForPosition(&history.selectedTextRange().expect("selection").start())
+                    .origin
+                    .y
+                    - y;
+                println!("PEEL_LIVE selected_y={line}");
+                assert!((line - 60.).abs() <= 2., "selected line moved to {line}");
                 assert!(!jump.isHidden());
             } else {
                 assert!(
@@ -240,8 +336,22 @@ impl Probe {
                     "live frame left reader at {y} of {bottom}"
                 );
                 if !done {
-                    assert!(bottom > self.bottom, "bottom {} -> {bottom}", self.bottom);
+                    let new_y = preview_y();
+                    assert!(
+                        new_y < self.preview_y,
+                        "preview did not move up from {} to {new_y}",
+                        self.preview_y
+                    );
                 }
+                let end = history
+                    .caretRectForPosition(&history.endOfDocument())
+                    .origin
+                    .y
+                    - y;
+                assert!(
+                    (0.0..history.bounds().size.height).contains(&end),
+                    "tail outside viewport at {end}"
+                );
                 assert!(jump.isHidden());
             }
             if root.bounds().size.width >= 720. {
@@ -267,6 +377,16 @@ impl Probe {
                 self.frame, self.selected
             );
             if done {
+                assert!(!text.contains("```rust"));
+                history::copy(history, "copy-snippet-1", NEW_CODE);
+                self.previous_action
+                    .take()
+                    .expect("completed reply")
+                    .sendActionsForControlEvents(UIControlEvents::TouchUpInside);
+                reply_action(history, false);
+                println!(
+                    "PEEL_LIVE actions=expanded,stale_ignored,collapsed copied=preloaded,final"
+                );
                 press(root, "back");
                 return;
             }
@@ -284,6 +404,10 @@ impl Probe {
         } else {
             assert_eq!(status, "Working");
             assert!(text.contains("Working…"));
+            reply_action(history, false)
+                .sendActionsForControlEvents(UIControlEvents::TouchUpInside);
+            assert!(control(root, "copy-message").is_some());
+            self.previous_action = Some(reply_action(history, true));
             let index = text.find(SELECTION).expect("Unicode sample");
             let range = NSRange::new(
                 text[..index].encode_utf16().count(),
@@ -291,14 +415,20 @@ impl Probe {
             );
             history.becomeFirstResponder();
             select_range(history, range);
+            history.layoutIfNeeded();
+            let start = history.selectedTextRange().expect("selection").start();
+            let mut offset = history.contentOffset();
+            offset.y = history.caretRectForPosition(&start).origin.y - 60.;
+            history.setContentOffset(offset);
             self.selected = Some((range, history.contentOffset().y));
+            history::copy(history, "copy-snippet-0", PRELOADED);
         }
-        self.bottom = bottom;
         let page = self.page.as_mut().expect("initial snapshot");
         let tail = page.messages.last_mut().expect("reply");
         tail.text.push_str("\n\n");
         tail.text.push_str(FRAMES[self.frame]);
         tail.full_bytes = tail.text.len();
+        tail.reference = format!("reply-{}", self.frame);
         page.queued_prompts = 1;
         if self.frame + 1 == FRAMES.len() {
             page.queued_prompts = 0;

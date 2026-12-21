@@ -89,7 +89,7 @@ pub(super) fn catalog() -> Catalog {
     .with_connection(conn)
 }
 
-fn copy(view: &UITextView, key: &str, expected: &str) {
+pub(super) fn copy(view: &UITextView, key: &str, expected: &str) {
     let button = control(view, key)
         .expect("snippet")
         .downcast::<UIButton>()
@@ -124,7 +124,7 @@ fn copy(view: &UITextView, key: &str, expected: &str) {
         "code header overlaps the transcript by {gap} points"
     );
     let board = UIPasteboard::pasteboardWithUniqueName();
-    let before = selected(view);
+    let before = view.selectedTextRange().map(|_| selected(view));
     let offset = view.contentOffset();
     // SAFETY: This synthetic button accepts a private test pasteboard on the UIKit main thread.
     unsafe {
@@ -135,7 +135,7 @@ fn copy(view: &UITextView, key: &str, expected: &str) {
         assert_eq!(text, expected);
     }
     assert_eq!(label(), "Copied Rust code");
-    assert_eq!(selected(view), before);
+    assert_eq!(view.selectedTextRange().map(|_| selected(view)), before);
     assert_eq!(view.contentOffset(), offset);
 }
 
