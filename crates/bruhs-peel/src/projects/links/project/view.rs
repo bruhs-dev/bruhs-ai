@@ -1,0 +1,235 @@
+use super::*;
+
+fn list(name: &'static str, items: Vec<Item>) -> View<Action> {
+    if items.is_empty() {
+        return label("linked-no-options", "No choices available.").height(36);
+    }
+    list_box(CHOICES, name, shared_rows(items), |id| {
+        event(Edit::Select(id))
+    })
+    .wrap_navigation()
+    .height(220)
+}
+
+impl Page {
+    pub(super) fn option_rows(&self, t: &LinkedThreadSummary) -> Vec<(OptionKind, String, String)> {
+        let mut rows = Vec::new();
+        for option in model_options(&t.checkout.model) {
+            let current = self.controls.options.effective(&option);
+            for &(value, title) in option.choices {
+                let mark = if value == current { "✓ " } else { "" };
+                rows.push((
+                    option.kind,
+                    value.into(),
+                    format!("{mark}{} · {title}", option.label),
+                ))
+            }
+        }
+        rows
+    }
+
+    pub(in super::super) fn project_bar(&self, t: &LinkedThreadSummary) -> View<Action> {
+        let c = &self.controls;
+        let can_change = !self.draft.sending() && !self.draft.locked();
+        let show = |screen| event(Edit::Show(c.generation, screen));
+        let mut buttons = vec![button(
+            "linked-model-picker",
+            format!("Model · {}", t.checkout.model),
+            show(Screen::Models),
+        )
+        .enabled(can_change && !c.active())];
+        if !model_options(&t.checkout.model).is_empty() {
+            buttons.push(
+                button("linked-model-options", "Options", show(Screen::Settings))
+                    .width(80)
+                    .enabled(can_change && !c.active()),
+            );
+        }
+        let files = match self.draft.files.len() {
+            0 => "Attach files".to_owned(),
+            1 => "1 file".into(),
+            n => format!("{n} files"),
+        };
+        buttons.push(
+            button("linked-files", files, show(Screen::Files))
+                .width(110)
+                .enabled(can_change),
+        );
+        if !c.approvals.is_empty() {
+            buttons.push(
+                button(
+                    "linked-review",
+                    format!("Review ({})", c.approvals.len()),
+                    show(Screen::Approval(0)),
+                )
+                .width(110)
+                .enabled(can_change),
+            );
+        }
+        if c.active() {
+            buttons.push(
+                button("linked-stop", "Stop", show(Screen::Stop))
+                    .width(72)
+                    .enabled(can_change),
+            )
+        }
+        row(buttons).height(32).gap(8)
+    }
+
+    pub(in super::super) fn project_overlay(&self) -> Option<View<Action>> {
+        let c = &self.controls;
+        if c.busy() {
+            let message = match c.pending.as_ref().map(|(_, p)| p) {
+                Some(Pending::Upload(..)) => "Uploading to the shared checkout…",
+                Some(Pending::Act(_)) => "Confirming with the host…",
+                Some(_) => "Checking shared access…",
+                None => "Choose files to review…",
+            };
+            return Some(label("linked-action-busy", message).height(48));
+        }
+        if c.screen == Screen::Chat {
+            return None;
+        }
+        let t = self.project_target()?;
+        let key = c.generation;
+        let host = &self.sources[self.source];
+        let name = match c.screen {
+            Screen::Chat => return None,
+            Screen::Models => "Host model",
+            Screen::Settings => "Model options",
+            Screen::Files => "Attachments",
+            Screen::Stop => "Stop the current run?",
+            Screen::Approval(_) => "Review request",
+        };
+        let mut widgets = vec![
+            row([
+                button("linked-review-cancel", "Back", back()).width(76),
+                heading("linked-review-title", name),
+            ])
+            .gap(8)
+            .height(32)
+            .center_items(),
+            label(
+                "linked-review-host",
+                format!("{} · {} · {}", host.title, host.address, t.checkout.path),
+            )
+            .height(26),
+        ];
+        let confirm = |allow| event(Edit::Confirm(key, allow));
+        match c.screen {
+            Screen::Chat => return None,
+            Screen::Models => widgets.push(list(
+                "Host model",
+                c.models
+                    .models
+                    .iter()
+                    .enumerate()
+                    .map(|(i, m)| {
+                        let mark = if m.id == t.checkout.model { "✓ " } else { "" };
+                        item(key + i as u64, &format!("{mark}{}", m.label), &m.id)
+                    })
+                    .collect(),
+            )),
+            Screen::Settings => widgets.push(list(
+                "Model options",
+                self.option_rows(t)
+                    .into_iter()
+                    .enumerate()
+                    .map(|(i, (_, _, title))| item(key + i as u64, &title, &t.checkout.model))
+                    .collect(),
+            )),
+            Screen::Stop => {
+                widgets.push(
+                    label(
+                        "linked-stop-hint",
+                        format!("Stop {} on {}?", t.title, host.title),
+                    )
+                    .height(40),
+                );
+                widgets.push(button("linked-stop-confirm", "Stop run", confirm(true)).height(32));
+            }
+            Screen::Approval(index) => {
+                let approval = c.approvals.get(index)?;
+                let title = format!("Allow “{}” on {}?", approval.tool, host.title);
+                widgets.push(label("linked-review-tool", title).height(32));
+                let mut input = TextBuffer::default();
+                input.push(
+                    &serde_json::to_string_pretty(
+                        &serde_json::json!({"tool":approval.tool,"input":approval.input}),
+                    )
+                    .ok()?,
+                );
+                widgets.push(
+                    document(
+                        "linked-review-input",
+                        "Requested operation",
+                        input.snapshot().start_at_top(true),
+                    )
+                    .height(188),
+                );
+                let mut actions = vec![
+                    button("linked-approval-deny", "Deny", confirm(false)),
+                    button("linked-approval-allow", "Allow once", confirm(true)),
+                ];
+                if c.approvals.len() > 1 {
+                    actions.push(button(
+                        "linked-next-request",
+                        "Next request",
+                        event(Edit::Show(
+                            key,
+                            Screen::Approval((index + 1) % c.approvals.len()),
+                        )),
+                    ));
+                }
+                widgets.push(row(actions).height(32).gap(10))
+            }
+            Screen::Files => {
+                if let Some(prompt) = c.transfer.prompt() {
+                    widgets.push(prompt);
+                    widgets
+                        .push(button("linked-upload", "Upload to host", confirm(true)).height(32))
+                } else {
+                    widgets.push(
+                        button(
+                            "linked-select-files",
+                            "Choose files…",
+                            event(Edit::Pick(key)),
+                        )
+                        .height(32),
+                    );
+                    if !self.draft.files.is_empty() {
+                        widgets.push(
+                            label(
+                                "linked-files-help",
+                                "Select a file to remove it from this message.",
+                            )
+                            .height(26),
+                        );
+                        widgets.push(list(
+                            "Remove an attachment",
+                            self.draft
+                                .files
+                                .iter()
+                                .enumerate()
+                                .map(|(i, f)| {
+                                    item(key + i as u64, &f.name, &format!("{} bytes", f.bytes))
+                                })
+                                .collect(),
+                        ))
+                    }
+                }
+            }
+        }
+        if let Some(message) = &c.error {
+            widgets.push(
+                label("linked-operation-error", message.as_str())
+                    .height(40)
+                    .control_style(ControlStyle {
+                        wrap_label: true,
+                        ..Default::default()
+                    }),
+            );
+        }
+        Some(column(widgets).gap(10))
+    }
+}

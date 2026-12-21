@@ -13,6 +13,8 @@ use std::{
     sync::{Arc, Weak},
 };
 
+mod project;
+pub use project::{Decision, Operation, Target, Update};
 mod reply;
 pub use reply::Reply;
 
@@ -95,6 +97,7 @@ pub(crate) enum Change {
     Refresh,
     Reconnect,
     Reply(reply::Edit),
+    Project(project::Edit),
     Choose(u64),
     Earlier,
     Loaded(Weak<()>, Result<Arc<Content>, String>),
@@ -134,6 +137,7 @@ pub(crate) struct Page {
     error: Option<String>,
     local_thread: u64,
     draft: reply::Draft,
+    controls: Box<project::Controls>,
     reconnectable: HashSet<Uuid>,
     refreshing: bool,
 }
@@ -146,6 +150,24 @@ fn item(id: u64, title: &str, subtitle: &str) -> Item {
     };
     Item::new(id, bruhs_models::secrets::review_text(name))
         .detail(bruhs_models::secrets::review_text(subtitle))
+}
+fn shared_rows(rows: Vec<Item>) -> Rows {
+    Rows::new(rows)
+        .expect("unique shared rows")
+        .with_tooltips()
+        .with_cells(54, |item, theme| {
+            column([
+                label("linked-name", item.label.as_ref()).height(20),
+                label("linked-detail", item.detail.as_deref().unwrap_or_default())
+                    .control_style(ControlStyle {
+                        text: theme.secondary,
+                        ..Default::default()
+                    })
+                    .height(18),
+            ])
+            .gap(2)
+            .padding_xy(10, 7)
+        })
 }
 impl Page {
     fn new(
@@ -161,6 +183,7 @@ impl Page {
                 .map(|s| s.id)
                 .collect(),
             draft: Default::default(),
+            controls: Default::default(),
             refreshing: false,
             sources,
             source: 0,
@@ -218,22 +241,7 @@ impl Page {
             }
             Level::History | Level::Confirm => {}
         }
-        self.rows = Rows::new(rows)
-            .expect("unique shared rows")
-            .with_tooltips()
-            .with_cells(54, |item, theme| {
-                column([
-                    label("linked-name", item.label.as_ref()).height(20),
-                    label("linked-detail", item.detail.as_deref().unwrap_or_default())
-                        .control_style(ControlStyle {
-                            text: theme.secondary,
-                            ..Default::default()
-                        })
-                        .height(18),
-                ])
-                .gap(2)
-                .padding_xy(10, 7)
-            });
+        self.rows = shared_rows(rows);
         cx.focus_first_available(vec![
             "linked-reply",
             "linked-history",
@@ -256,6 +264,9 @@ impl Page {
         if self.draft.reviewing() {
             return self.draft.review();
         }
+        if let Some(page) = self.project_overlay() {
+            return page;
+        }
         let mut header = vec![
             button("linked-back", "Back", back())
                 .width(72)
@@ -263,6 +274,17 @@ impl Page {
             heading("linked-title", title),
         ];
         let enabled = self.pending.is_none() && !self.choosing_host() && !self.draft.sending();
+        if matches!(self.level, Level::Threads) && self.controls.can_start {
+            header.push(
+                button(
+                    "linked-new-thread",
+                    "New thread",
+                    project::new_thread(self.first),
+                )
+                .width(108)
+                .enabled(enabled),
+            );
+        }
         if self.reconnectable.contains(&host.id) && !self.choosing_host() {
             header.push(
                 button("linked-reconnect", "Reconnect", act(Change::Reconnect))
@@ -322,13 +344,18 @@ impl Page {
             }
             controls.push(
                 document("linked-history", "Shared conversation", history.clone()).height(
-                    if self.draft.composing() && self.before.is_some() {
+                    if self.project_target().is_some() {
+                        182
+                    } else if self.draft.composing() && self.before.is_some() {
                         196
                     } else {
                         246
                     },
                 ),
             );
+            if let Some(target) = self.project_target() {
+                controls.push(self.project_bar(target))
+            }
             if self.draft.composing() {
                 controls.push(self.draft.composer())
             }
@@ -421,6 +448,7 @@ impl Page {
             Content::Inventory(inventory)
                 if matches!(self.level, Level::Hosts | Level::Confirm | Level::Projects) =>
             {
+                self.controls.can_start = writable;
                 self.projects = inventory.projects;
                 self.project = 0;
                 self.thread = 0;
@@ -440,7 +468,15 @@ impl Page {
                 }
                 let mut text = TextBuffer::default();
                 self.draft.authorize(writable, Some(summary.state));
-                text.push(&format!("{} · {:?}\n\n", summary.title, summary.state));
+                self.controls.loaded(&summary);
+                if let Thread::Project(t) = &mut self.projects[self.project].threads[self.thread] {
+                    t.title = summary.title.clone()
+                }
+                text.push(&format!(
+                    "{} · {}\n\n",
+                    summary.title,
+                    project::status(summary.state)
+                ));
                 for message in summary.messages {
                     text.push(&format!("{}\n{}\n\n", message.role, message.text));
                 }
@@ -540,6 +576,9 @@ impl Page {
         host: Arc<dyn crate::chat::devices::Host>,
         cx: &mut Context<Action>,
     ) -> bool {
+        let Some(event) = self.route_project(event, host.clone(), cx) else {
+            return false;
+        };
         let event = match event {
             Change::Reply(edit) => match self.reply_event(edit, host.clone(), cx) {
                 Some(next) => next,
@@ -565,6 +604,8 @@ impl Page {
                     || self.error.is_some() && matches!(self.level, Level::History)
                 {
                     cx.cancel(READ);
+                    self.controls.reset();
+                    self.draft = Default::default();
                     self.leave_history();
                     self.projects.clear();
                     self.level = Level::Hosts;
@@ -574,6 +615,7 @@ impl Page {
                         Level::Projects | Level::Confirm => Level::Hosts,
                         Level::Threads => Level::Projects,
                         Level::History => {
+                            self.leave_project();
                             self.leave_history();
                             Level::Threads
                         }
@@ -581,6 +623,7 @@ impl Page {
                 }
                 self.error = None;
                 self.rebuild(cx);
+                self.follow_project(cx);
                 return false;
             }
             Change::Loaded(weak, result) => {
@@ -608,6 +651,7 @@ impl Page {
                         self.error = Some(e);
                     }
                     self.rebuild(cx);
+                    self.follow_project(cx);
                 }
                 return false;
             }
@@ -640,6 +684,7 @@ impl Page {
                     }
                     Level::Threads => {
                         self.thread = index;
+                        self.controls.reset();
                         self.draft.bind();
                         self.level = Level::History;
                         self.request(None)

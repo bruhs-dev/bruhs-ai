@@ -40,6 +40,14 @@ impl devices::Host for Host {
     ) -> Result<(), String> {
         self.1.reconnect(&self.0, id, pending)
     }
+    fn project_link(
+        &self,
+        id: bruhs_models::Uuid,
+        operation: devices::links::Operation,
+        pending: std::sync::Weak<()>,
+    ) -> Result<devices::links::Update, String> {
+        self.1.project(&self.0, id, operation, pending)
+    }
     fn reply_link(
         &self,
         id: bruhs_models::Uuid,

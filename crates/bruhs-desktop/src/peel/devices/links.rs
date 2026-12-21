@@ -1,3 +1,5 @@
+#[path = "links/project.rs"]
+mod project;
 #[path = "links/reply.rs"]
 mod reply;
 use super::owner;
@@ -253,7 +255,7 @@ impl Session<'_> {
             _ => Err(OFFLINE.into()),
         }
     }
-    async fn inventory(&self) -> Result<(Inventory, bool), String> {
+    async fn inventory(&self) -> Result<(Inventory, bool, bool), String> {
         let response = self.get(&[], None).await?;
         let permission = |name: &str| {
             let mut values = response.headers().get_all(name).iter();
@@ -274,17 +276,22 @@ impl Session<'_> {
         } else {
             vec![]
         };
-        Ok((projects(rows, summaries, tasks)?, reply))
+        Ok((projects(rows, summaries, tasks)?, reply, threads))
     }
     async fn fetch(&self, request: Request) -> Result<Content, String> {
-        let (inventory, reply) = self.inventory().await?;
+        let (inventory, reply, start) = self.inventory().await?;
         let Request::Open {
             path,
             thread,
             before,
         } = request
         else {
-            return Ok(Content::Inventory(inventory));
+            let data = Content::Inventory(inventory);
+            return Ok(if start {
+                Content::WithReply(Box::new(data))
+            } else {
+                data
+            });
         };
         if !inventory
             .projects

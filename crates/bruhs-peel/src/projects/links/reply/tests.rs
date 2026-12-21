@@ -268,3 +268,21 @@ fn settings_navigation_cannot_silently_drop_a_linked_reply() {
     assert!(ui.node("width-heading").is_some());
     assert!(host.sent.lock().expect("fixture").is_empty());
 }
+
+#[test]
+fn running_linked_project_can_be_stopped_only_with_the_hosts_thread_grant() {
+    let (mut ui, host) = begin();
+    host.busy.store(true, Relaxed);
+    read(&mut ui, 0);
+    assert!(
+        ui.node("linked-stop").is_some(),
+        "active shared project has no Stop action"
+    );
+    assert!(!ui.input(SEND, Input::Activate));
+    host.read_only.store(true, Relaxed);
+    assert!(ui.input("linked-refresh", Input::Activate));
+    finish(&mut ui);
+    assert!(ui.node("linked-stop").is_none());
+    assert!(ui.node(FIELD).is_none());
+    assert!(host.sent.lock().expect("fixture").is_empty());
+}

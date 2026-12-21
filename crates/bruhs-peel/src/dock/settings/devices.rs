@@ -47,6 +47,14 @@ pub trait Host: Send + Sync {
     fn reconnect_link(&self, _: Uuid, _: std::sync::Weak<()>) -> Result<(), String> {
         Err("Reconnecting this environment is unavailable.".into())
     }
+    fn project_link(
+        &self,
+        _: Uuid,
+        _: links::Operation,
+        _: Weak<()>,
+    ) -> Result<links::Update, String> {
+        Err("Project thread actions are unavailable.".into())
+    }
     fn reply_link(&self, _: Uuid, _: links::Reply, _: std::sync::Weak<()>) -> Result<Uuid, String> {
         Err("Reply access is unavailable.".into())
     }

@@ -1,7 +1,8 @@
 use super::*;
 use crate::chat::devices::Host;
 use bruhs_models::{
-    coordination::TaskState,
+    coordination::{linked_thread::LinkedAttachment, TaskState},
+    delivery::generation::GenerationOptions,
     logic::composer_text::{exceeds_message_limit, MESSAGE_LIMIT_HINT},
     reactive::LinkedThreadReply,
 };
@@ -10,12 +11,14 @@ const FIELD: &str = "linked-reply";
 const SEND: &str = "linked-send";
 const WRITE: &str = "linked-reply-write";
 
-/// A text reply bound to one shared checkout and thread.
+/// An initial message or reply bound to one shared checkout and thread.
 pub struct Reply {
     pub path: String,
     pub thread: Thread,
     pub payload: LinkedThreadReply,
     pub retry: bool,
+    pub attachments: Vec<LinkedAttachment>,
+    pub start: Option<GenerationOptions>,
 }
 
 #[derive(Clone)]
@@ -36,12 +39,15 @@ pub(super) struct Draft {
     id: u64,
     text: String,
     attempted: Option<LinkedThreadReply>,
+    attempted_files: Vec<LinkedAttachment>,
+    pub(super) files: Vec<LinkedAttachment>,
+    pub(super) fresh: bool,
     sending: Option<Arc<()>>,
     allowed: bool,
     active: bool,
     discard: bool,
     after_discard: Option<Box<Action>>,
-    notice: Option<String>,
+    pub(super) notice: Option<String>,
 }
 
 impl Draft {
@@ -66,7 +72,7 @@ impl Draft {
         self.sending.is_some()
     }
     pub(super) fn dirty(&self) -> bool {
-        !self.text.is_empty() || self.attempted.is_some()
+        !self.files.is_empty() || !self.text.is_empty() || self.attempted.is_some()
     }
     pub(super) fn composing(&self) -> bool {
         self.allowed || self.dirty()
@@ -80,16 +86,20 @@ impl Draft {
         self.discard
     }
 
+    pub(super) fn locked(&self) -> bool {
+        self.fresh && self.attempted.is_some()
+    }
     fn retry(&self) -> Option<&LinkedThreadReply> {
         self.attempted
             .as_ref()
-            .filter(|r| r.message == self.text.trim())
+            .filter(|r| r.message == self.text.trim() && self.files == self.attempted_files)
     }
     fn ready(&self) -> bool {
         self.allowed
             && !self.sending()
             && (!self.active || self.retry().is_some())
-            && !self.text.trim().is_empty()
+            && (!self.locked() || self.retry().is_some())
+            && (!self.text.trim().is_empty() || !self.files.is_empty())
             && !exceeds_message_limit(self.text.trim())
     }
     pub(super) fn review(&self) -> View<Action> {
@@ -109,10 +119,12 @@ impl Draft {
             Some("Sending reply…")
         } else if exceeds_message_limit(self.text.trim()) {
             Some(MESSAGE_LIMIT_HINT)
+        } else if self.locked() && self.retry().is_none() {
+            Some("Restore your original message to retry, or go back to discard.")
         } else if !self.allowed {
             Some("Reply access unavailable. Your draft stays here.")
         } else if self.active && self.retry().is_none() {
-            Some("The host is working. Refresh before sending.")
+            Some("The host is working. This thread updates automatically.")
         } else {
             self.notice.as_deref()
         };
@@ -131,6 +143,8 @@ impl Draft {
         .on_submit(change(Edit::Send(id)));
         let title = if self.retry().is_some() && !self.sending() {
             "Retry"
+        } else if self.fresh {
+            "Start"
         } else {
             "Send"
         };
@@ -154,7 +168,7 @@ impl Draft {
 
 impl Page {
     pub(crate) fn review_navigation(&mut self, next: Action, cx: &mut Context<Action>) -> bool {
-        if self.draft.sending() {
+        if self.draft.sending() || self.controls.busy() {
             cx.announce("Sending reply…");
             return true;
         }
@@ -188,7 +202,10 @@ impl Page {
                 if let Some(next) = d.after_discard.take() {
                     cx.emit(*next)
                 }
-                *d = Draft::default();
+                *d = Draft {
+                    fresh: d.fresh,
+                    ..Default::default()
+                };
                 return Some(Change::Back);
             }
             _ if d.discard => {}
@@ -207,6 +224,8 @@ impl Page {
                     path: project.path.clone(),
                     thread: project.threads[self.thread].clone(),
                     payload: payload.clone(),
+                    attachments: d.files.clone(),
+                    start: d.fresh.then(|| self.controls.options.clone()),
                     retry,
                 };
                 let owner = Arc::new(());
@@ -222,6 +241,7 @@ impl Page {
                 }) {
                     d.sending = Some(owner);
                     d.attempted = Some(payload);
+                    d.attempted_files.clone_from(&d.files);
                     d.notice = None;
                     cx.focus(FIELD);
                 }
@@ -239,12 +259,18 @@ impl Page {
                         d.text.clear()
                     }
                     d.attempted = None;
+                    d.fresh = false;
+                    d.files.clear();
+                    d.attempted_files.clear();
                     d.notice = Some("Reply sent.".into());
                     cx.announce("Reply sent.");
                 } else {
                     let message = "Reply unconfirmed. Retry the same text to avoid a duplicate.";
                     d.notice = Some(message.into());
                     cx.announce(message);
+                    if d.fresh {
+                        return None;
+                    }
                 }
                 return Some(Change::Refresh);
             }

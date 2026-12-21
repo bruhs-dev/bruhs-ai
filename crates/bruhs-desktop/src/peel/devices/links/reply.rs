@@ -133,13 +133,36 @@ impl Session<'_> {
             thread,
             payload,
             retry,
+            start,
+            attachments,
         } = reply;
         let id = payload.request_id;
         if id.is_nil()
-            || payload.message.trim().is_empty()
+            || payload.message.trim().is_empty() && attachments.is_empty()
             || exceeds_message_limit(&payload.message)
         {
             return Err(INVALID.into());
+        }
+        super::project::check_files(&attachments)?;
+        if let Some(options) = start {
+            let Thread::Project(summary) = thread else {
+                return Err(DENIED.into());
+            };
+            if path != summary.checkout.path {
+                return Err(STALE.into());
+            }
+            let initial = bruhs_models::coordination::linked_thread::StartThread {
+                checkout: summary.checkout,
+                message: payload.message,
+                attachments,
+                options,
+            };
+            self.start_thread(summary.id, initial, retry, validate)
+                .await?;
+            return Ok(id);
+        }
+        if !attachments.is_empty() && !matches!(thread, Thread::Project(_)) {
+            return Err(DENIED.into());
         }
         let Content::WithReply(authorized) = self
             .fetch(Request::Open {
@@ -160,7 +183,7 @@ impl Session<'_> {
                 self.client.post(url).json(&LinkedProjectReply {
                     request_id: id,
                     message: payload.message,
-                    attachments: vec![],
+                    attachments,
                 })
             }
             (Thread::Scheduled { task, thread, .. }, Content::Scheduled(_)) => {
@@ -187,4 +210,4 @@ impl Session<'_> {
 
 #[cfg(test)]
 #[path = "reply/tests.rs"]
-mod tests;
+pub(super) mod tests;

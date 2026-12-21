@@ -72,14 +72,14 @@ fn linked_projects_reconnect_only_the_verified_profile_once() {
     );
 }
 
-struct Exchange {
-    request: String,
-    access: &'static str,
-    body: Value,
-    post: Option<Value>,
+pub(in super::super) struct Exchange {
+    pub(in super::super) request: String,
+    pub(in super::super) access: &'static str,
+    pub(in super::super) body: Value,
+    pub(in super::super) post: Option<Value>,
 }
 
-async fn serve(listener: tokio::net::UnixListener, exchanges: Vec<Exchange>) {
+pub(in super::super) async fn serve(listener: tokio::net::UnixListener, exchanges: Vec<Exchange>) {
     for Exchange {
         request,
         access,
@@ -109,10 +109,14 @@ async fn serve(listener: tokio::net::UnixListener, exchanges: Vec<Exchange>) {
         if let Some(payload) = post {
             let mut bytes = vec![0; length];
             client.read_exact(&mut bytes).await.expect("request body");
-            assert_eq!(
-                serde_json::from_slice::<Value>(&bytes).expect("fixture"),
-                payload
-            )
+            if let Some(raw) = payload.as_str() {
+                assert_eq!(raw.as_bytes(), bytes)
+            } else {
+                assert_eq!(
+                    serde_json::from_slice::<Value>(&bytes).expect("fixture"),
+                    payload
+                )
+            }
         } else {
             assert_eq!(length, 0)
         }
@@ -260,6 +264,8 @@ async fn exercise(scheduled: bool, case: Case) {
         thread,
         payload,
         retry: false,
+        start: None,
+        attachments: vec![],
     };
     let result = session
         .reply(reply, || {
