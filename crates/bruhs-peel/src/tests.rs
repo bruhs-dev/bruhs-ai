@@ -637,3 +637,12 @@ fn sidebar_drafts_follow_thread_identity_through_filtering_and_folding() {
         matches!(&ui.node("draft").unwrap().control, Control::Editor {value, ..} if value == "draft 🍊")
     );
 }
+
+#[test]
+fn desktop_session_keeps_room_for_nested_phone_requests_on_the_default_stack() {
+    let bytes = std::mem::size_of::<crate::Sidebar>();
+    assert!(
+        bytes <= 16 * 1024,
+        "desktop session exceeds the stack budget at {bytes} bytes"
+    );
+}
