@@ -191,6 +191,25 @@ impl Sidebar {
         }
     }
 
+    pub(crate) fn folder_editor_generation(&self) -> Option<u64> {
+        let p = &self.panel;
+        let folder = &p.folder;
+        (p.available()
+            && self.trust.host.is_some()
+            && p.root.is_some()
+            && !p.checkout.is_empty()
+            && folder.requested.is_none()
+            && folder.pending.is_none()
+            && folder.picker.is_none()
+            && (folder.scanning
+                || folder
+                    .installed
+                    .as_ref()
+                    .is_some_and(|items| !items.is_empty()))
+            && self.file_checkout().is_ok())
+        .then_some(folder.generation)
+    }
+
     pub(crate) fn folder_editor_shortcut(&self, focus: Option<Key>) -> Option<Action> {
         (self.panel.available() && !self.dock.page.away()).then(|| {
             action(Command::Open(

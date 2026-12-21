@@ -85,6 +85,34 @@ impl History {
         self.fork.as_deref().map(|fork| fork.history.as_slice())
     }
 
+    pub(crate) fn thread_markdown(&self, title: &str) -> String {
+        use bruhs_models::logic::portable::{transcript_markdown, IMPORT_CONTEXT_MAX_CHARS};
+        let local: Vec<_> = self
+            .messages
+            .iter()
+            .filter(|m| {
+                matches!(Role::parse_lossy(&m.role), Role::User | Role::Assistant)
+                    && !m.streaming
+                    && !m.local_only
+                    && !m.interrupted_by_restart
+                    && m.error.is_none()
+            })
+            .map(|m| portable(m))
+            .collect();
+        let inherited = self.fork_history().unwrap_or_default();
+        let title = if self.messages.first().is_some_and(|m| m.local_only) {
+            "Conversation"
+        } else {
+            title
+        };
+        transcript_markdown(
+            title,
+            "bruhs",
+            inherited.iter().chain(&local),
+            IMPORT_CONTEXT_MAX_CHARS,
+        )
+    }
+
     pub(crate) fn can_fork(&self, index: usize) -> bool {
         let Some((reply, earlier)) = self.messages.get(..=index).and_then(<[_]>::split_last) else {
             return false;

@@ -1,5 +1,6 @@
 use super::{Action, Context, Entry, Sidebar};
 use crate::{panel::Repository, Thread};
+use bruhs_models::logic::app_link::PromptRepository;
 use serde::Deserialize;
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap},
@@ -48,9 +49,17 @@ pub(crate) struct Folders {
 struct Identity {
     key: String,
     label: String,
+    repository: Option<PromptRepository>,
 }
 
 impl Folders {
+    pub(crate) fn prompt_repository(&self, thread: &Thread) -> Option<&PromptRepository> {
+        if !self.enabled || thread.project.is_none() {
+            return None;
+        }
+        self.identities.get(path(thread))?.repository.as_ref()
+    }
+
     fn group<'a>(&'a self, path: &'a str) -> &'a str {
         self.identities
             .get(path)
@@ -98,7 +107,15 @@ impl Folders {
         {
             return false;
         }
-        self.identities.insert(path.into(), Identity { key, label });
+        let repository = PromptRepository::from_remote_identity(&repo.repository);
+        self.identities.insert(
+            path.into(),
+            Identity {
+                key,
+                label,
+                repository,
+            },
+        );
         true
     }
 }

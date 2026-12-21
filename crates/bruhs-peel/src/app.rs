@@ -234,6 +234,9 @@ impl App for Sidebar {
                 self.threads[&self.current].key,
                 shelf::Change::Settle,
             )),
+            "thread.copyLink" | "thread.copyResumeCommand" | "thread.copyMarkdown" => {
+                self.thread_copy_shortcut(command)
+            }
             "pull.copyLink" | "pull.copyNumber" if self.panel.available() => {
                 Some(Action::Panel(panel::Event::CopyPull {
                     link: command == "pull.copyLink",

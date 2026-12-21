@@ -944,3 +944,33 @@ fn reply_links_copy_commands_only_read_the_visible_review() {
     assert_eq!(*writes.borrow(), [url, "#42"]);
     assert!(ui.node("notice").is_some());
 }
+
+#[test]
+fn apple_palette_copy_pull_actions_follow_the_visible_review() {
+    use std::{cell::RefCell, rc::Rc};
+    let url = "https://github.com/example/repo/pull/42";
+    let (mut ui, host) = linked_reply(&format!("[review]({url})"), |_| {});
+    let writes = Rc::new(RefCell::new(Vec::new()));
+    let sink = writes.clone();
+    ui.set_clipboard_writer(move |text| {
+        sink.borrow_mut().push(text.to_owned());
+        true
+    });
+    let (id, _) = link_action(&ui, "review");
+    assert!(ui.input("reply", Input::Open(id)));
+    for query in ["Copy pull request link", "Copy pull request number"] {
+        assert!(ui.shortcut(Shortcut::character('k', false, false), Some("panel-close")));
+        assert!(ui.input("command-query", Input::Edit(query.into())));
+        assert!(
+            ui.input("command-query", Input::Activate),
+            "missing palette action {query}"
+        );
+        assert_eq!(ui.take_focus(), Some("panel-close"));
+    }
+    press(&mut ui, "panel-close");
+    assert!(ui.shortcut(Shortcut::character('k', false, false), Some("draft")));
+    assert!(ui.input("command-query", Input::Edit("Copy pull request".into())));
+    assert!(ui.node("command-empty").is_some());
+    assert_eq!(*writes.borrow(), [url, "#42"]);
+    assert!(host.opened.lock().unwrap().is_empty());
+}

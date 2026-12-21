@@ -73,3 +73,66 @@ fn a_reported_session_belongs_to_the_runtime_that_ran_the_turn() {
     state.record_session(None);
     assert!(state.session.is_none() && state.session_provider.is_none());
 }
+
+#[test]
+fn apple_palette_copy_resume_uses_the_recorded_session_and_quotes_the_checkout() {
+    use peel::{Input, Session, Shortcut};
+    use std::{cell::RefCell, rc::Rc};
+    let mut app = crate::chat::build(
+        "Orchard".into(),
+        Some("/test/orchard notes".into()),
+        "codex/fixture".into(),
+        Box::new(|_| unreachable!()),
+    );
+    let key = app.threads[&app.current].key;
+    app.live
+        .as_mut()
+        .unwrap()
+        .conversations
+        .insert(key, owned("test-42", AgentProvider::Codex));
+    let mut ui = Session::new(app, 1280., 740.);
+    let writes = Rc::new(RefCell::new(Vec::new()));
+    let sink = writes.clone();
+    ui.set_clipboard_writer(move |text| {
+        sink.borrow_mut().push(text.to_owned());
+        true
+    });
+    assert!(ui.shortcut(Shortcut::character('k', false, false), Some("draft")));
+    assert!(ui.input("command-query", Input::Edit("Copy resume command".into())));
+    assert!(
+        ui.input("command-query", Input::Activate),
+        "missing resume command action"
+    );
+    assert_eq!(
+        *writes.borrow(),
+        ["cd '/test/orchard notes' && codex resume test-42"]
+    );
+    assert_eq!(ui.take_focus(), Some("draft"));
+}
+
+#[test]
+fn apple_palette_copy_resume_rejects_invalid_or_unrelated_sessions() {
+    let mut app = crate::chat::build(
+        "Orchard".into(),
+        Some("/test/orchard".into()),
+        "codex/fixture".into(),
+        Box::new(|_| unreachable!()),
+    );
+    let key = app.threads[&app.current].key;
+    for state in [
+        owned("--help", AgentProvider::Codex),
+        owned("id\nother", AgentProvider::Codex),
+        owned("other-model", AgentProvider::Claude),
+        Conversation {
+            import_history: true,
+            ..owned("new", AgentProvider::Codex)
+        },
+        Conversation {
+            desktop_history: true,
+            ..owned("old", AgentProvider::Codex)
+        },
+    ] {
+        app.live.as_mut().unwrap().conversations.insert(key, state);
+        assert!(app.resume_command().is_none());
+    }
+}

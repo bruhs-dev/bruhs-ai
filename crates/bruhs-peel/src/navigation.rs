@@ -8,6 +8,7 @@ use peel::{button, column, input, label, list_box, row, Context, Dialog, Item, K
 
 mod results;
 mod servers;
+mod share;
 #[cfg(test)]
 mod tests;
 
@@ -23,6 +24,7 @@ pub(super) enum Event {
     Open(Page, Key),
     Query(String),
     Pick(u64, bool),
+    Copy(u64, Command),
     Close,
     ServerBack,
     Scanned(Vec<(u16, Item)>),
@@ -48,6 +50,7 @@ pub(super) struct Menu {
     targets: Vec<Target>,
     servers: Option<Box<servers::Picker>>,
     board_project: Option<String>,
+    share: share::Targets,
 }
 
 impl Menu {
@@ -193,6 +196,7 @@ impl Sidebar {
         let mut rows = Vec::new();
         let mut targets = Vec::new();
         let mut board_project = None;
+        let mut share = share::Targets::default();
         let mut previous = None;
         let mut push = |mut row: Item, target, group: &'static str| {
             if page == Page::Commands && previous != Some(group) {
@@ -230,6 +234,14 @@ impl Sidebar {
                     Command::NavWhiteboards => self.dock.boards.storage.is_some(),
                     Command::LocalServers => self.panel.available(),
                     _ if self.dock.page.away() => false,
+                    Command::CopyThreadLink
+                    | Command::CopyThreadMarkdown
+                    | Command::CopyResumeCommand
+                    | Command::CopyPromptLink
+                    | Command::CopyPromptLinkWithContext
+                    | Command::CopyPullLink
+                    | Command::CopyPullNumber
+                    | Command::OpenInEditor => share.include(self, action.action),
                     Command::ToggleTerminal | Command::NewTerminal => self.terminal.available(),
                     Command::TogglePanel
                     | Command::ToggleFiles
@@ -344,6 +356,7 @@ impl Sidebar {
             targets,
             servers: None,
             board_project,
+            share,
         }
     }
 
@@ -405,6 +418,11 @@ impl Sidebar {
                     }
                 }
             }
+            Event::Copy(owner, command) => {
+                if !self.dock.page.away() && self.threads[&self.current].key == owner {
+                    self.copy_thread(command, cx);
+                }
+            }
             Event::Pick(key, extend) => {
                 let Some(menu) = self.menu.as_ref() else {
                     return;
@@ -462,6 +480,16 @@ impl Sidebar {
                         cx.emit(super::model_picker::open(false))
                     }
                     Target::Command(Command::OpenProject) => cx.emit(Action::Projects),
+                    Target::Command(
+                        command @ (Command::CopyThreadLink
+                        | Command::CopyThreadMarkdown
+                        | Command::CopyResumeCommand
+                        | Command::CopyPromptLink
+                        | Command::CopyPromptLinkWithContext
+                        | Command::CopyPullLink
+                        | Command::CopyPullNumber
+                        | Command::OpenInEditor),
+                    ) => menu.share.run(self, command, menu.restore, cx),
                     Target::Command(Command::PinThread) => {
                         cx.emit(Action::Shelf(
                             self.threads[&self.current].key,

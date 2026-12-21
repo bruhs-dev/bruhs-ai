@@ -157,13 +157,19 @@ impl Panel {
 }
 
 impl Sidebar {
-    pub(super) fn copy_pull(&mut self, link: bool, cx: &mut Context<Action>) {
-        let target = self
-            .panel
+    pub(crate) fn visible_pull_target(&self) -> Option<&Arc<PullTarget>> {
+        if !self.panel.open || self.panel.active != Tool::Pull {
+            return None;
+        }
+        self.panel
             .pull
             .as_ref()
             .filter(|p| p.owner == self.threads[&self.current].key)
-            .map(|p| &p.target);
+            .map(|p| &p.target)
+    }
+
+    pub(super) fn copy_pull(&mut self, link: bool, cx: &mut Context<Action>) {
+        let target = self.visible_pull_target();
         match bruhs_models::logic::branch_pull::pull_copy_text(
             self.panel.open && self.panel.active == Tool::Pull,
             target.map(|p| p.number),

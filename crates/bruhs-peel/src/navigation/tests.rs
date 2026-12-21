@@ -722,3 +722,182 @@ fn apple_palette_create_task_inherits_project_and_preserves_chat() {
     assert!(ui.input("tasks-chat", Input::Activate));
     assert_eq!(ui.model().threads["general"].draft, "keep 🍊");
 }
+
+#[test]
+fn apple_palette_copy_thread_prompt_and_markdown_use_separate_sources() {
+    use std::{cell::RefCell, rc::Rc};
+    let raw = br#"{
+        "threads":[{"id":"alpha","title":"Orchard","project_name":"","messages":[
+            {"role":"user","content":"Question"},
+            {"role":"assistant","content":"Answer","thinking":"private reasoning",
+                "tool_calls":[{"id":"t","tool":"Read","input":{"path":"plan.md"}}]},
+            {"role":"assistant","content":"bad output","error":"failure"},
+            {"role":"user","content":"private prompt","local_only":true}
+        ]}]
+    }"#;
+    let mut ui = Session::new(snapshot::decode(raw, EpochMs::now()).unwrap(), 1280., 740.);
+    let writes = Rc::new(RefCell::new(Vec::new()));
+    let sink = writes.clone();
+    ui.set_clipboard_writer(move |text| {
+        sink.borrow_mut().push(text.to_owned());
+        true
+    });
+    assert!(ui.input("draft", Input::Edit("Café & 🍊".into())));
+    for query in [
+        "Copy thread link",
+        "Copy prompt link",
+        "Copy thread as Markdown",
+    ] {
+        assert!(ui.shortcut(primary(), Some("draft")));
+        assert!(ui.input("command-query", Input::Edit(query.into())));
+        assert!(
+            ui.input("command-query", Input::Activate),
+            "missing palette action {query}"
+        );
+        assert_eq!(ui.take_focus(), Some("draft"));
+    }
+    assert_eq!(ui.model().threads["alpha"].draft, "Café & 🍊");
+    assert!(ui.shortcut(Shortcut::character('c', true, false), Some("draft")));
+    let copies = writes.borrow();
+    assert_eq!(copies.len(), 4);
+    assert_eq!(copies[0], "bruhs://thread/alpha");
+    assert_eq!(
+        copies[1],
+        "https://bruhs.ai/prompt#/new?prompt=Caf%C3%A9+%26+%F0%9F%8D%8A"
+    );
+    assert!(copies[2].starts_with("# Orchard\n\n_Conversation from bruhs._"));
+    assert!(copies[2].contains("## User\n\nQuestion"));
+    assert!(copies[2].contains("## Assistant\n\n- tool `Read`: plan.md"));
+    assert!(copies[2].contains("Answer"));
+    for excluded in ["private", "bad output", "Café"] {
+        assert!(!copies[2].contains(excluded));
+    }
+    assert_eq!(copies[3], copies[0]);
+}
+
+#[test]
+fn apple_palette_copy_context_prompt_uses_only_the_recognized_repository_and_model() {
+    use std::{cell::RefCell, rc::Rc};
+    let mut app = crate::chat::build(
+        "Orchard".into(),
+        Some("/private/orchard".into()),
+        "codex/test".into(),
+        Box::new(|_| unreachable!()),
+    );
+    app.folders.enabled = true;
+    app.folders.update(
+        &Default::default(),
+        "/private/orchard",
+        Some(&crate::panel::Repository {
+            repository: "remote:github.com/example/orchard".into(),
+            relative_path: "private-folder".into(),
+            label: "Orchard".into(),
+        }),
+    );
+    let mut ui = Session::new(app, 1280., 740.);
+    let writes = Rc::new(RefCell::new(Vec::new()));
+    let sink = writes.clone();
+    ui.set_clipboard_writer(move |text| {
+        sink.borrow_mut().push(text.to_owned());
+        true
+    });
+    assert!(ui.input("draft", Input::Edit("Review".into())));
+    assert!(ui.shortcut(primary(), Some("draft")));
+    assert!(ui.input(
+        "command-query",
+        Input::Edit("Copy prompt link for this repository".into())
+    ));
+    assert!(
+        ui.input("command-query", Input::Activate),
+        "missing repository prompt action"
+    );
+    assert_eq!(*writes.borrow(), ["https://bruhs.ai/prompt#/new?prompt=Review&repo=example%2Forchard&provider=codex&model=codex%2Ftest"]);
+    assert_eq!(ui.model().threads[&ui.model().current].draft, "Review");
+}
+
+#[test]
+fn apple_palette_copy_rejects_unavailable_sources_and_keeps_the_draft_on_error() {
+    let mut ui = workspace();
+    ui.set_clipboard_writer(|_| panic!("unexpected clipboard write"));
+    assert!(ui.shortcut(primary(), Some("draft")));
+    for query in [
+        "Copy prompt link",
+        "Copy resume command",
+        "Copy pull request",
+        "Open project in editor",
+    ] {
+        assert!(ui.input("command-query", Input::Edit(query.into())));
+        assert!(ui.node("command-empty").is_some(), "{query}");
+    }
+    assert!(ui.input("command-query", Input::Cancel));
+    let draft = "a".repeat(8001);
+    assert!(ui.input("draft", Input::Edit(draft.clone())));
+    assert!(ui.shortcut(primary(), Some("draft")));
+    assert!(ui.input("command-query", Input::Edit("Copy prompt link".into())));
+    assert!(ui.input("command-query", Input::Activate));
+    assert!(ui.take_announcements().iter().any(|s| s.contains("8,000")));
+    assert_eq!(ui.take_focus(), Some("draft"));
+    assert_eq!(ui.model().threads["general"].draft, draft);
+    ui.set_clipboard_writer(|_| false);
+    assert!(ui.shortcut(Shortcut::character('c', true, false), Some("draft")));
+    assert!(ui
+        .take_announcements()
+        .iter()
+        .any(|s| s.contains("Couldn’t copy")));
+    assert_eq!(ui.model().threads["general"].draft, draft);
+}
+
+#[test]
+fn apple_palette_copy_rejects_changed_thread_and_changed_repository() {
+    let raw = br#"{"threads":[
+        {"id":"a","title":"One","project_name":"","messages":[]},
+        {"id":"b","title":"Two","project_name":"","messages":[]}
+    ]}"#;
+    let mut app = snapshot::decode(raw, EpochMs::now()).unwrap();
+    let menu = app.menu_for(super::Page::Commands, "draft", "Copy thread link".into());
+    let row = menu.rows.items()[0].id;
+    app.menu = Some(menu);
+    app.current = if app.current == "a" { "b" } else { "a" }.into();
+    let mut ui = Session::new(app, 1280., 740.);
+    ui.set_clipboard_writer(|_| panic!("copied a different thread"));
+    assert!(ui.input("command-results", Input::Open(row)));
+    assert_eq!(ui.take_focus(), Some("draft"));
+
+    let mut app = crate::chat::build(
+        "Orchard".into(),
+        Some("/private/orchard".into()),
+        "codex/test".into(),
+        Box::new(|_| unreachable!()),
+    );
+    app.folders.enabled = true;
+    app.threads.get_mut(&app.current).unwrap().draft = "Review".into();
+    let update = |app: &mut Sidebar, repository: &str| {
+        app.folders.update(
+            &Default::default(),
+            "/private/orchard",
+            Some(&crate::panel::Repository {
+                repository: repository.into(),
+                relative_path: String::new(),
+                label: "Orchard".into(),
+            }),
+        );
+    };
+    let menu = |app: &Sidebar| {
+        app.menu_for(
+            super::Page::Commands,
+            "draft",
+            "Copy prompt link for this repository".into(),
+        )
+    };
+    update(&mut app, "remote:unrecognized.invalid/example/orchard");
+    assert!(menu(&app).rows.items().is_empty());
+    update(&mut app, "remote:github.com/example/orchard");
+    let menu = menu(&app);
+    let row = menu.rows.items()[0].id;
+    app.menu = Some(menu);
+    update(&mut app, "remote:github.com/other/orchard");
+    let mut ui = Session::new(app, 1280., 740.);
+    ui.set_clipboard_writer(|_| panic!("copied a different repository"));
+    assert!(ui.input("command-results", Input::Open(row)));
+    assert_eq!(ui.take_focus(), Some("draft"));
+}
