@@ -567,8 +567,7 @@ fn task_host_periodically_updates_running_work_and_stops_when_hidden() {
         })
     });
     let mut ui = Session::new(
-        paired::Paired::new(|| Ok(vec![]))
-            .with_restore(move || Ok(paired::Launch::Resume(host.clone()))),
+        paired::Paired::new(|| Ok(vec![])).with_restore(move || Ok(paired::Launch::Resume(host))),
         390.,
         844.,
     );
@@ -662,8 +661,7 @@ fn task_host_resume_revalidates_role_without_confirming_pending_work() {
         })
     });
     let mut ui = Session::new(
-        paired::Paired::new(|| Ok(vec![]))
-            .with_restore(move || Ok(paired::Launch::Resume(host.clone()))),
+        paired::Paired::new(|| Ok(vec![])).with_restore(move || Ok(paired::Launch::Resume(host))),
         390.,
         844.,
     );
@@ -708,8 +706,7 @@ fn watching(perform: Perform) -> Session<paired::Paired> {
         })
     });
     let mut ui = Session::new(
-        paired::Paired::new(|| Ok(vec![]))
-            .with_restore(move || Ok(paired::Launch::Resume(host.clone()))),
+        paired::Paired::new(|| Ok(vec![])).with_restore(move || Ok(paired::Launch::Resume(host))),
         390.,
         844.,
     );
