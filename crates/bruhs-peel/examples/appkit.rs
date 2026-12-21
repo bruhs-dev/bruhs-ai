@@ -150,6 +150,9 @@ mod sharing;
 #[path = "appkit/shelves.rs"]
 mod shelves;
 #[cfg(target_os = "macos")]
+#[path = "appkit/shortcuts.rs"]
+mod shortcuts;
+#[cfg(target_os = "macos")]
 #[path = "appkit/task_scroll.rs"]
 mod task_scroll;
 #[cfg(target_os = "macos")]
@@ -236,6 +239,9 @@ fn main() -> std::io::Result<()> {
             }
             Some("--terminal-workspace") => {
                 return terminal_workspace::run(args.next().expect("capture directory").into())
+            }
+            Some("--shortcuts") => {
+                return shortcuts::run(args.next().expect("capture directory").into())
             }
             Some("--appearance") => {
                 return appearance::run(args.next().expect("capture directory").into())

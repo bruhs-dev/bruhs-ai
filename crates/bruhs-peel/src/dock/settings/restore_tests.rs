@@ -114,3 +114,145 @@ fn stale_confirmation_does_not_reset_or_write_shortcuts() {
     assert!(ui.node("keyboard-restore").is_some());
     assert!(ui.take_requests().is_empty());
 }
+
+fn edit_binding(query: &str) -> Session<super::Sidebar> {
+    let mut ui = Session::new(super::Sidebar::fixture(), 1100., 760.);
+    ui.take_requests();
+    assert!(ui.input("settings", Input::Activate));
+    assert!(ui.input("settings-keyboard", Input::Activate));
+    assert!(ui.input("keyboard-search", Input::Edit(query.into())));
+    assert!(ui.input("keyboard-search", Input::Activate));
+    ui
+}
+
+fn field<'a>(ui: &'a Session<super::Sidebar>, key: &str) -> &'a str {
+    let peel::Control::Field { value, .. } = &ui.node(key).unwrap().control else {
+        panic!("expected shortcut field")
+    };
+    value
+}
+
+#[test]
+fn keyboard_graphical_conditions_preserve_nested_negation_and_dispatch_only_matching_chords() {
+    let mut ui = edit_binding("Toggle sidebar");
+    assert!(ui.input("keyboard-add", Input::Activate));
+    assert!(ui.input("keyboard-key", Input::Edit("mod+r".into())));
+    assert!(ui.input(
+        "keyboard-when",
+        Input::Edit("isDesktop && !(composerFocus || terminalFocus)".into())
+    ));
+    assert!(
+        ui.input("keyboard-builder", Input::Activate),
+        "The shortcut editor has no condition builder"
+    );
+    assert!(ui.input("keyboard-when-variable-3", Input::Activate));
+    assert_eq!(ui.take_focus(), Some("keyboard-variable-search"));
+    assert!(ui.dismiss_dialog());
+    assert_eq!(ui.take_focus(), Some("keyboard-when-variable-3"));
+    assert!(ui.input("keyboard-when-variable-3", Input::Activate));
+    assert!(ui.input(
+        "keyboard-variable-search",
+        Input::Edit("turnRunning".into())
+    ));
+    assert!(ui.input("keyboard-variable-search", Input::Activate));
+    assert_eq!(
+        field(&ui, "keyboard-when"),
+        "isDesktop && !(turnRunning || terminalFocus)"
+    );
+    assert!(ui.input("keyboard-when-operator-2", Input::Activate));
+    assert_eq!(
+        field(&ui, "keyboard-when"),
+        "isDesktop && !(turnRunning && terminalFocus)"
+    );
+    assert!(ui.input("keyboard-when-remove-3", Input::Activate));
+    assert_eq!(field(&ui, "keyboard-when"), "isDesktop && !terminalFocus");
+    assert!(ui.input("keyboard-when-variable-2", Input::Activate));
+    assert!(ui.input(
+        "keyboard-variable-search",
+        Input::Edit("composerFocus".into())
+    ));
+    assert!(ui.input("keyboard-variable-search", Input::Activate));
+    assert!(ui.input("keyboard-when-negate-2", Input::Activate));
+    assert_eq!(field(&ui, "keyboard-when"), "isDesktop && composerFocus");
+    assert!(ui.dismiss_dialog());
+    assert_eq!(ui.take_focus(), Some("keyboard-builder"));
+    assert_eq!(field(&ui, "keyboard-key"), "mod+r");
+    assert!(ui.input("keyboard-save", Input::Activate));
+    assert!(ui.dismiss_dialog());
+    let custom = Shortcut::character('r', false, false);
+    assert!(!ui.shortcut(custom, Some("threads")));
+    assert!(ui.shortcut(custom, Some("draft")));
+    assert!(ui.node("threads").is_none());
+    assert!(ui.shortcut(Shortcut::character('b', false, false), Some("draft")));
+    assert!(ui.node("threads").is_some());
+}
+
+#[test]
+fn keyboard_alternate_picker_opens_the_exact_binding_and_keeps_unsaved_edits() {
+    let mut ui = edit_binding("chat.new");
+    assert!(
+        ui.input("keyboard-alternates", Input::Activate),
+        "Alternate bindings cannot be chosen directly"
+    );
+    assert_eq!(ui.take_focus(), Some("keyboard-alternate-list"));
+    assert!(ui.input("keyboard-alternate-list", Input::Down));
+    assert!(ui.input("keyboard-alternate-list", Input::Down));
+    assert!(ui.input("keyboard-alternate-list", Input::Activate));
+    assert_eq!(field(&ui, "keyboard-key"), "mod+shift+o");
+    assert!(ui.input("keyboard-key", Input::Edit("mod+r".into())));
+    assert!(!ui.input("keyboard-next", Input::Activate));
+    assert!(!ui.input("keyboard-add", Input::Activate));
+    assert_eq!(field(&ui, "keyboard-key"), "mod+r");
+    assert!(ui.input("keyboard-save", Input::Activate));
+    let keys: Vec<_> = ui
+        .model()
+        .keybindings
+        .rules()
+        .iter()
+        .filter(|r| r.command == "chat.new")
+        .map(|r| r.key.as_str())
+        .collect();
+    assert_eq!(keys, ["mod+n", "mod+shift+n", "mod+r"]);
+}
+
+#[test]
+fn keyboard_reload_preserves_an_unsaved_draft_and_rejects_a_changed_binding() {
+    use super::super::{
+        action,
+        keyboard::{Edit, KeymapDisk, KeymapJob},
+        Event,
+    };
+    let mut ui = edit_binding("Toggle sidebar");
+    assert!(ui.input("keyboard-key", Input::Edit("mod+r".into())));
+    let local = ui.model().keybindings.rules().clone();
+    let mut next = local.as_ref().clone();
+    next.reverse();
+    let reload = |ui: &mut Session<super::Sidebar>, rules| {
+        ui.dispatch(action(Event::Keyboard(Edit::Synced {
+            job: KeymapJob::Reload,
+            edits: 0,
+            local: ui.model().keybindings.rules().clone(),
+            result: Ok(KeymapDisk::Changed(rules)),
+        })));
+    };
+    reload(&mut ui, next.clone());
+    assert!(
+        ui.node("keyboard-key").is_some(),
+        "An outside keymap reload silently discarded the active draft"
+    );
+    assert_eq!(field(&ui, "keyboard-key"), "mod+r");
+    next.iter_mut()
+        .find(|r| r.command == "sidebar.toggle")
+        .unwrap()
+        .key = "mod+y".into();
+    reload(&mut ui, next.clone());
+    assert_eq!(field(&ui, "keyboard-key"), "mod+r");
+    assert!(ui.node("keyboard-stale").is_some());
+    assert!(!ui.input("keyboard-save", Input::Activate));
+    assert!(!ui.input("keyboard-remove", Input::Activate));
+    assert!(ui.input("keyboard-cancel", Input::Activate));
+    assert_eq!(*ui.model().keybindings.rules().as_ref(), next);
+    assert!(ui.dismiss_dialog());
+    assert!(!ui.shortcut(Shortcut::character('r', false, false), Some("draft")));
+    assert!(ui.shortcut(Shortcut::character('y', false, false), Some("draft")));
+}

@@ -6,6 +6,8 @@
 //! appended only when its command id is not already in the saved list, so a
 //! customized command keeps the keys the user stored.
 
+pub mod condition;
+
 use serde::{Deserialize, Serialize};
 
 /// One shortcut. `when` is absent when the rule is always eligible.

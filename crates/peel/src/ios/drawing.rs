@@ -1,5 +1,3 @@
-//! Path-based UIKit canvases. Tap gestures coexist with scrolling. Text and
-//! images remain native controls outside this painter.
 use super::{send, Event};
 use crate::{DrawEvent, DrawItem, Drawing, Key};
 use objc2::{define_class, msg_send, rc::Retained, sel, DefinedClass, MainThreadOnly};
