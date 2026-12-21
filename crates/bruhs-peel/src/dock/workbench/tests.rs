@@ -28,7 +28,7 @@ impl WorkbenchHost for Host {
         true
     }
     fn continue_chat(&self, task: NewTask) -> Result<(), String> {
-        self.tasks.lock().unwrap().push(task);
+        self.tasks.lock().expect("synthetic task log").push(task);
         if self.failed.load(Ordering::SeqCst) {
             Err("Couldn’t confirm the new task.".into())
         } else {
@@ -59,7 +59,11 @@ fn fixture(url: &str) -> (Arc<Host>, Sidebar) {
                 {"role":"assistant","content":"Four crates of plums"}
             ]}]
     });
-    let mut app = snapshot::decode(&serde_json::to_vec(&data).unwrap(), EpochMs::now()).unwrap();
+    let mut app = snapshot::decode(
+        &serde_json::to_vec(&data).expect("fixture bytes"),
+        EpochMs::now(),
+    )
+    .expect("synthetic workspace");
     app.dock.board.handoff.host = Some(host.clone());
     (host, app)
 }
@@ -73,7 +77,13 @@ fn submit(ui: &mut Session<Sidebar>) {
     assert!(!ui.input("workbench-start", Input::Activate));
     let mut requests = ui.take_requests();
     assert_eq!(requests.len(), 1);
-    assert!(ui.complete(requests.pop().unwrap().run().unwrap()));
+    assert!(ui.complete(
+        requests
+            .pop()
+            .expect("pending task")
+            .run()
+            .expect("task result")
+    ));
 }
 
 #[test]
@@ -109,6 +119,7 @@ fn continue_requires_review_and_sends_only_the_visible_transcript_once() {
     assert_eq!(tasks[0].title, "Morning report");
     assert!(tasks[0].prompt.contains("Review this harvest"));
     assert!(!tasks[0].prompt.contains("Do not include this draft"));
+    drop(tasks);
     assert!(ui.input("workbench-refresh", Input::Activate));
     assert!(matches!(
         &ui.node("workbench-page").unwrap().control,
@@ -122,7 +133,7 @@ fn continue_requires_review_and_sends_only_the_visible_transcript_once() {
 }
 
 #[test]
-fn unsigned_origins_missing_projects_and_read_only_imports_do_not_offer_chat_handoff() {
+fn invalid_origins_missing_projects_and_read_only_imports_do_not_offer_chat_handoff() {
     for url in [
         "https://other.invalid/api/workbench/ui",
         "http://name@127.0.0.1:9001/api/workbench/ui",
