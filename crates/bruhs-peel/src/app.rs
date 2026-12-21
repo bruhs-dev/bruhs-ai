@@ -129,6 +129,9 @@ impl App for Sidebar {
             if let Some(press) = self.dock.record_key(shortcut) {
                 return Some(ShortcutPress::Action(press));
             }
+            if let Some(action) = self.settings_focus_key(shortcut, focus) {
+                return Some(ShortcutPress::Action(action));
+            }
             let find = shortcut == Shortcut::character('f', false, false);
             return self.dock.settings_find(find).map(ShortcutPress::Action);
         }
@@ -172,6 +175,9 @@ impl App for Sidebar {
             return (command == "command.palette").then_some(ShortcutPress::Action(
                 Action::Navigate(navigation::Event::Close),
             ));
+        }
+        if let Some(action) = Self::workspace_focus_key(command, focus) {
+            return Some(ShortcutPress::Action(action));
         }
         if ctx.calendar_page_open {
             if let Some(action) = Self::calendar_key(command) {

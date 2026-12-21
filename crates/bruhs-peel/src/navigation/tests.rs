@@ -901,3 +901,134 @@ fn apple_palette_copy_rejects_changed_thread_and_changed_repository() {
     assert!(ui.input("command-results", Input::Open(row)));
     assert_eq!(ui.take_focus(), Some("draft"));
 }
+
+#[test]
+fn apple_palette_workspace_focus_cycles_from_the_previous_control_and_skips_hidden_areas() {
+    let mut ui = workspace();
+    let choose = |ui: &mut Session<Sidebar>, from, query: &str| {
+        assert!(ui.shortcut(primary(), Some(from)));
+        assert!(ui.input("command-query", Input::Edit(query.into())));
+        assert!(
+            ui.input("command-query", Input::Activate),
+            "missing palette action {query}"
+        );
+    };
+    assert!(ui.input("draft", Input::Edit("keep 🍊".into())));
+    choose(&mut ui, "draft", "Focus next workspace area");
+    assert_eq!(ui.take_focus(), Some("filter"));
+    choose(&mut ui, "filter", "Focus previous workspace area");
+    assert_eq!(ui.take_focus(), Some("draft"));
+    choose(&mut ui, "draft", "Toggle sidebar");
+    assert!(ui.node("filter").is_none());
+    choose(&mut ui, "draft", "Focus next workspace area");
+    assert_eq!(ui.take_focus(), Some("toggle"));
+    assert_eq!(ui.model().threads["general"].draft, "keep 🍊");
+}
+
+#[test]
+fn apple_workspace_focus_shortcut_restores_last_area_controls_and_respects_dialogs() {
+    use peel::ShortcutKey;
+    let mut ui = workspace();
+    let f6 = |shift| Shortcut {
+        key: ShortcutKey::Function(6),
+        primary: false,
+        shift,
+        alt: false,
+    };
+    assert!(
+        ui.shortcut(f6(false), Some("threads")),
+        "F6 skipped workspace focus"
+    );
+    assert_eq!(ui.take_focus(), Some("toggle"));
+    assert!(ui.shortcut(f6(true), Some("toggle")));
+    assert_eq!(ui.take_focus(), Some("threads"));
+    assert!(ui.shortcut(primary(), Some("threads")));
+    assert!(!ui.shortcut(f6(false), Some("command-query")));
+    assert!(ui.input("command-query", Input::Cancel));
+    assert_eq!(ui.take_focus(), Some("threads"));
+    assert!(ui.shortcut(Shortcut::character(',', false, false), Some("draft")));
+    assert!(ui.shortcut(f6(false), Some("settings-search")));
+    assert_eq!(ui.take_focus(), Some("settings-close"));
+    assert!(ui.shortcut(f6(true), Some("settings-close")));
+    assert_eq!(ui.take_focus(), Some("settings-search"));
+}
+
+#[test]
+fn apple_palette_report_bug_only_opens_a_release_metadata_link_on_activation() {
+    use std::sync::{Arc, Mutex};
+    let raw = br#"{"threads":[{"id":"a","title":"Private","project_name":"","messages":[]}]}"#;
+    let mut app = snapshot::decode(raw, EpochMs::now()).unwrap();
+    let opened = Arc::new(Mutex::new(Vec::new()));
+    let sink = opened.clone();
+    app.dock.about = Some(crate::dock::settings::About {
+        version: "0.1.fixture",
+        load: || unreachable!(),
+        open: Arc::new(move |url| {
+            sink.lock().unwrap().push(url.to_owned());
+            false
+        }),
+    });
+    let mut ui = Session::new(app, 1280., 740.);
+    assert!(ui.input("draft", Input::Edit("private draft".into())));
+    for event in [Input::Cancel, Input::Activate] {
+        assert!(ui.shortcut(primary(), Some("draft")));
+        assert!(ui.input("command-query", Input::Edit("Report a bug".into())));
+        assert!(
+            ui.input("command-query", event),
+            "missing report bug action"
+        );
+        assert_eq!(ui.take_focus(), Some("draft"));
+        assert!(opened.lock().unwrap().is_empty());
+    }
+    let job = ui
+        .take_requests()
+        .into_iter()
+        .find(|j| j.key() == Some("report-bug"))
+        .expect("report action");
+    assert!(ui.complete(job.run().unwrap()));
+    assert_eq!(
+        *opened.lock().unwrap(),
+        [bruhs_models::logic::app_link::bug_report_url(
+            "0.1.fixture",
+            std::env::consts::OS
+        )]
+    );
+    assert!(ui
+        .take_announcements()
+        .iter()
+        .any(|text| text.contains("browser")));
+    assert_eq!(ui.model().threads["a"].draft, "private draft");
+}
+
+#[test]
+fn apple_workspace_focus_visits_the_transcript_and_follows_saved_keybindings() {
+    use bruhs_models::logic::keybindings::{default_keybindings, Keybinding};
+    let raw = br#"{"threads":[{"id":"a","title":"One","project_name":"","messages":[
+        {"role":"assistant","content":"The reply"}
+    ]}]}"#;
+    let mut app = snapshot::decode(raw, EpochMs::now()).unwrap();
+    let mut rules = default_keybindings();
+    rules.retain(|rule| rule.command != "workspace.focusNext");
+    rules.push(Keybinding {
+        key: "mod+alt+u".into(),
+        command: "workspace.focusNext".into(),
+        when: None,
+    });
+    app.keybindings = crate::dock::keyboard::Shortcuts::new(rules);
+    let mut ui = Session::new(app, 1280., 740.);
+    let next = Shortcut::character('u', false, true);
+    assert!(ui.shortcut(next, Some("filter")));
+    assert_eq!(ui.take_focus(), Some("reply"));
+    assert!(ui.shortcut(next, Some("reply")));
+    assert_eq!(ui.take_focus(), Some("draft"));
+    let bare = Shortcut {
+        key: peel::ShortcutKey::Function(6),
+        primary: false,
+        shift: false,
+        alt: false,
+    };
+    assert!(!ui.shortcut(bare, Some("draft")));
+    assert!(ui.shortcut(primary(), Some("draft")));
+    assert!(ui.input("command-query", Input::Edit("Report a bug".into())));
+    assert!(ui.node("command-empty").is_some());
+}

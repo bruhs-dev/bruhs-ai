@@ -136,6 +136,7 @@ impl Sidebar {
             project_marks: Default::default(),
             picker: None,
             menu: None,
+            area_focus: Default::default(),
             details: None,
             layout: Default::default(),
             task_linked: Default::default(),

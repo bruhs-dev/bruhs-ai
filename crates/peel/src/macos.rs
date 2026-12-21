@@ -162,7 +162,8 @@ fn named_key(code: u16) -> Option<ShortcutKey> {
 fn shortcut(event: &NSEvent) -> Option<Shortcut> {
     let flags = event.modifierFlags();
     if event.r#type() != NSEventType::KeyDown
-        || !flags.intersects(NSEventModifierFlags::Command | NSEventModifierFlags::Option)
+        || !(flags.intersects(NSEventModifierFlags::Command | NSEventModifierFlags::Option)
+            || matches!(named_key(event.keyCode()), Some(ShortcutKey::Function(_))))
         || flags.contains(NSEventModifierFlags::Control)
     {
         return None;
@@ -298,11 +299,11 @@ define_class!(
                 && send(Event::Range(objc2::Message::retain(event))) {return;}
             if event.r#type()==NSEventType::KeyDown && event.keyCode()==53 && send(Event::CancelRange) {return;}
             if event.r#type()==NSEventType::ScrollWheel && send(Event::Wheel(objc2::Message::retain(event))) {return;}
-            if event.r#type()==NSEventType::KeyDown &&
-                self.firstResponder().as_deref().is_some_and(document::is_document) &&
-                send(Event::DocumentKey(objc2::Message::retain(event))) {return;}
-            if !event.modifierFlags().contains(NSEventModifierFlags::Command)
-                && event.modifierFlags().contains(NSEventModifierFlags::Option)
+            if event.r#type()==NSEventType::KeyDown && !event.modifierFlags().intersects(NSEventModifierFlags::Command | NSEventModifierFlags::Option)
+                && shortcut(event).is_some_and(|key|send(Event::Shortcut(key,event.keyCode(),event.isARepeat()))) {return;}
+            if event.r#type()==NSEventType::KeyDown && self.firstResponder().as_deref().is_some_and(document::is_document)
+                && send(Event::DocumentKey(objc2::Message::retain(event))) {return;}
+            if !event.modifierFlags().contains(NSEventModifierFlags::Command) && event.modifierFlags().contains(NSEventModifierFlags::Option)
                 && shortcut(event).is_some_and(|key|send(Event::Shortcut(key,event.keyCode(),event.isARepeat()))) {return;}
             if dialog_key(event).is_some_and(|key| send(Event::DialogButton(key))) {
                 return;

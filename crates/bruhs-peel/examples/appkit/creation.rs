@@ -112,6 +112,36 @@ fn advance(step: Step, directory: &Path, workspace: &Path) -> Option<Step> {
             let editor = draft(window);
             assert!(window.makeFirstResponder(Some(&editor)));
             replace(&editor, DRAFT);
+            let sidebar_focused = || {
+                control(window, "filter")
+                    .downcast::<NSTextField>()
+                    .expect("sidebar search")
+                    .currentEditor()
+                    .is_some()
+            };
+            send_key(window, "\u{f709}", 97, Mod::Function);
+            assert!(sidebar_focused(), "F6 did not focus sidebar search");
+            send_key(window, "\u{f709}", 97, Mod::Function | Mod::Shift);
+            assert!(window.firstResponder().as_deref() == Some(&*editor));
+            results(
+                window,
+                "workspace area",
+                &[
+                    "Focus next workspace area, F6",
+                    "Focus previous workspace area, Shift+F6",
+                ],
+            );
+            capture(window, directory, "workspace-focus");
+            enter(window);
+            assert!(sidebar_focused(), "Focus next lost the original responder");
+            results(
+                window,
+                "Focus previous workspace area",
+                &["Focus previous workspace area, Shift+F6"],
+            );
+            enter(window);
+            assert!(window.firstResponder().as_deref() == Some(&*editor));
+            assert_eq!(editor.string().to_string(), DRAFT);
             results(
                 window,
                 "Knowledge",

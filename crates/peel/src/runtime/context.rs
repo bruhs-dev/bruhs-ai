@@ -96,7 +96,16 @@ impl<A> Context<A> {
         self.actions.push_back(action);
     }
 
+    /// Request the first enabled control still mounted after this action.
+    /// Useful when dismissing a dialog over a responsive workspace.
+    pub fn focus_first_available(&mut self, candidates: Vec<Key>) {
+        self.focus_candidates = candidates;
+        self.focus = None;
+        self.placement = None;
+    }
+
     pub fn focus(&mut self, key: Key) {
+        self.focus_candidates.clear();
         self.focus = Some(key);
         self.placement = None;
     }
@@ -109,7 +118,7 @@ impl<A> Context<A> {
 
     /// Restore a UTF-8 range in the next committed editor value.
     pub fn focus_selection(&mut self, key: Key, selection: std::ops::Range<usize>) {
-        self.focus = Some(key);
+        self.focus(key);
         self.placement = Some(Placement::Select(selection));
     }
 
@@ -117,7 +126,7 @@ impl<A> Context<A> {
     /// resulting text in the model too. A retained host can then apply just
     /// the replacement through its native undo system.
     pub fn focus_after_edit(&mut self, key: Key, edit: crate::edit::TextEdit) {
-        self.focus = Some(key);
+        self.focus(key);
         self.placement = Some(Placement::Edit(Box::new(edit)));
     }
 

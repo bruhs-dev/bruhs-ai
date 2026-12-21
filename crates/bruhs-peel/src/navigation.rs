@@ -6,6 +6,8 @@ use bruhs_models::logic::palette::{self, PaletteActionId as Command, PALETTE_ACT
 use bruhs_models::workspace_bridge::LowercaseQuery;
 use peel::{button, column, input, label, list_box, row, Context, Dialog, Item, Key, Rect, Rows};
 
+mod focus;
+pub(crate) use focus::AreaFocus;
 mod results;
 mod servers;
 mod share;
@@ -25,10 +27,12 @@ pub(super) enum Event {
     Query(String),
     Pick(u64, bool),
     Copy(u64, Command),
+    Focus(Option<Key>, bool),
     Close,
     ServerBack,
     Scanned(Vec<(u16, Item)>),
     Browser(u64, bool),
+    BugReport(u64, bool),
 }
 
 #[derive(Clone, Copy)]
@@ -219,12 +223,15 @@ impl Sidebar {
                     | Command::NavMeetings
                     | Command::NewMeetingNote
                     | Command::Settings
+                    | Command::FocusNextArea
+                    | Command::FocusPreviousArea
                     | Command::NavUsage
                     | Command::ToggleSidebar
                     | Command::NewThread => true,
                     Command::NavKnowledge | Command::NavPeople | Command::NavLife => {
                         self.dock.library.available()
                     }
+                    Command::ReportBug => self.dock.about.is_some(),
                     Command::NavInbox => self.dock.inbox.available(),
                     Command::NewDocument | Command::NewWebClip => self.can_create_knowledge(),
                     Command::NewWhiteboard => {
@@ -401,6 +408,16 @@ impl Sidebar {
                 }
             }
             Event::Browser(key, ok) => self.browser_result(key, ok, cx),
+            Event::BugReport(owner, ok) => {
+                if !ok {
+                    let error = "Could not open the bug report in your browser.";
+                    if !self.dock.page.away() && owner == self.threads[&self.current].key {
+                        self.chat_feedback(error, cx);
+                    } else {
+                        cx.announce(error);
+                    }
+                }
+            }
             Event::Close => {
                 if let Some(menu) = self.menu.take() {
                     cx.cancel(servers::SCAN);
@@ -418,6 +435,7 @@ impl Sidebar {
                     }
                 }
             }
+            Event::Focus(key, backwards) => self.step_focus(key, backwards, cx),
             Event::Copy(owner, command) => {
                 if !self.dock.page.away() && self.threads[&self.current].key == owner {
                     self.copy_thread(command, cx);
@@ -533,6 +551,28 @@ impl Sidebar {
                     }
                     Target::Command(Command::StashPrompt) => {
                         cx.emit(Action::Prompt(prompts::Command::Stash))
+                    }
+                    Target::Command(Command::FocusNextArea) => {
+                        self.step_focus(Some(menu.restore), false, cx)
+                    }
+                    Target::Command(Command::FocusPreviousArea) => {
+                        self.step_focus(Some(menu.restore), true, cx)
+                    }
+                    Target::Command(Command::ReportBug) => {
+                        cx.focus(menu.restore);
+                        if let Some(about) = &self.dock.about {
+                            let url = bruhs_models::logic::app_link::bug_report_url(
+                                about.version,
+                                std::env::consts::OS,
+                            );
+                            let open = about.open.clone();
+                            let owner = self.threads[&self.current].key;
+                            if !cx.submit("report-bug", move || {
+                                Action::Navigate(Event::BugReport(owner, open(&url)))
+                            }) {
+                                cx.announce("Already opening the bug report.");
+                            }
+                        }
                     }
                     Target::Command(Command::NavInbox) => self.open_inbox(cx),
                     Target::Command(Command::NewDocument) => {

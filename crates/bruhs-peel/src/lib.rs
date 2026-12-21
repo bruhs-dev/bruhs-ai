@@ -104,6 +104,7 @@ struct Sidebar {
     picker: Option<projects::Picker>,
     scope: std::collections::BTreeSet<usize>,
     menu: Option<navigation::Menu>,
+    area_focus: navigation::AreaFocus,
     details: Option<details::Card>,
     layout: details::Layout,
     task_linked: std::collections::BTreeSet<String>,

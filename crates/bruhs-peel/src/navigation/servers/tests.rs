@@ -185,3 +185,18 @@ fn palette_servers_failed_browser_never_retries_automatically() {
     assert!(ui.input("command-query", Input::Cancel));
     assert_eq!(ui.take_focus(), Some("draft"));
 }
+
+#[test]
+fn apple_palette_workspace_focus_skips_a_closed_panel_and_reuses_its_selected_field() {
+    let (mut ui, service) = window();
+    choose(&mut ui, "toggle preview", "draft");
+    assert_eq!(ui.take_focus(), Some("preview-url"));
+    choose(&mut ui, "Focus next workspace area", "preview-url");
+    assert_eq!(ui.take_focus(), Some("filter"));
+    choose(&mut ui, "Focus previous workspace area", "filter");
+    assert_eq!(ui.take_focus(), Some("preview-url"));
+    choose(&mut ui, "toggle preview", "preview-url");
+    choose(&mut ui, "Focus previous workspace area", "filter");
+    assert_eq!(ui.take_focus(), Some("draft"));
+    assert!(service.0.lock().unwrap().is_empty());
+}

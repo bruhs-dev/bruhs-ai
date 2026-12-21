@@ -70,6 +70,7 @@ impl<M: App> Session<M> {
         let focus = key.and_then(|key| self.node(key)).map(ShortcutFocus::from);
         let vertical = matches!(shortcut.key, ShortcutKey::Up | ShortcutKey::Down);
         if !shortcut.primary
+            && !matches!(shortcut.key, ShortcutKey::Function(_))
             && (!shortcut.alt || !vertical && key.is_some() && focus.is_none_or(|f| f.accepts_text))
         {
             return None;
