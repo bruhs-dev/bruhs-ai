@@ -58,10 +58,11 @@ pub(crate) enum Part {
 
 #[derive(Clone, Copy, PartialEq, Default)]
 pub(crate) enum Display {
-    #[default]
+    #[cfg_attr(target_os = "macos", default)]
+    Json,
+    #[cfg_attr(not(target_os = "macos"), default)]
     Body,
     Headers,
-    Json,
 }
 
 #[derive(Clone, Copy)]
@@ -204,6 +205,7 @@ impl Client {
         cx.focus(match tab {
             Tab::Request => "api-url",
             Tab::Response if self.display != Display::Json => "api-response",
+            Tab::Response if self.rows.items().is_empty() => "api-response-body",
             Tab::Saved if self.rows.items().is_empty() => "api-collection",
             Tab::Approvals if self.rows.items().is_empty() => "api-poll",
             _ => LIST,
@@ -289,14 +291,17 @@ impl Client {
         }
         let rows = Rows::new(items).expect("unique project API rows");
         self.rows = if self.tab == Tab::Response {
-            rows.with_tooltips().with_cells(32, |item, theme| {
-                peel::label("api-json-row", item.label.as_ref())
-                    .control_style(peel::ControlStyle {
-                        text: theme.body,
-                        ..Default::default()
-                    })
-                    .padding_xy(10, 6)
-            })
+            rows.with_tooltips().with_cells(
+                if cfg!(target_os = "macos") { 28 } else { 32 },
+                |item, theme| {
+                    peel::label("api-json-row", item.label.as_ref())
+                        .control_style(peel::ControlStyle {
+                            text: theme.body,
+                            ..Default::default()
+                        })
+                        .padding_xy(10, 6)
+                },
+            )
         } else {
             super::file::data_rows(rows)
         };
@@ -353,7 +358,9 @@ impl Client {
     fn display(&mut self, response: ApiResponse, cx: &mut Context<Action>) {
         self.response = Some(response);
         self.expanded = BTreeSet::from([String::new()]);
-        self.display = Display::Body;
+        if !cfg!(target_os = "macos") {
+            self.display = Display::Body;
+        }
         self.navigate(Tab::Response, cx);
     }
     fn proposals(&mut self, list: Vec<ApiProposal>) -> Result<(), String> {
@@ -475,7 +482,16 @@ impl Client {
             }
             Edit::Display(display) if self.response.is_some() => {
                 self.display = display;
-                self.navigate(Tab::Response, cx);
+                if cfg!(target_os = "macos") && self.tab == Tab::Response {
+                    self.rebuild();
+                    cx.focus(match display {
+                        Display::Json => "api-json",
+                        Display::Body => "api-response-body",
+                        Display::Headers => "api-response-headers",
+                    });
+                } else {
+                    self.navigate(Tab::Response, cx);
+                }
             }
             Edit::Select(key) => return self.select(key, cx),
             Edit::Poll => return Some(Command::Proposals),

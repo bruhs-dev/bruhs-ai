@@ -22,7 +22,7 @@ use std::{
 
 const DRAFT: &str = "Orchard report";
 #[derive(Clone)]
-struct Fake;
+struct Fake(PathBuf);
 impl bruhs_peel::chat::WorkspaceTrustHost for Fake {
     fn inspect(&self, path: &Path) -> WorkspaceTrustStatus {
         WorkspaceTrustStatus {
@@ -71,7 +71,35 @@ impl Backend for Fake {
             destination: "https://orchard.invalid/fruit".into(),
             state: ApiProposalState::Pending,
         }];
+        assert_eq!(
+            self.0.canonicalize().expect("fixture directory"),
+            Path::new(project)
+                .canonicalize()
+                .expect("project directory")
+        );
+        let store = self.0.join("fixture-api.json");
         Ok(match request {
+            Command::Load if store.exists() => Reply::Loaded(
+                serde_json::from_slice(&fs::read(&store).expect("read collection"))
+                    .expect("load snapshot"),
+                proposals,
+            ),
+            Command::Save(change) => {
+                assert_eq!(change.project_path, project);
+                assert_eq!(change.expected_revision, None);
+                assert_eq!(change.collection.requests.len(), 1);
+                assert_eq!(change.collection.requests[0].body, BODY);
+                let snapshot = ApiCollectionSnapshot {
+                    collection: change.collection,
+                    revision: Some("fixture revision".into()),
+                };
+                fs::write(
+                    &store,
+                    serde_json::to_vec(&snapshot).expect("encode collection"),
+                )
+                .expect("save fixture");
+                Reply::Saved(snapshot)
+            }
             Command::Load => Reply::Loaded(
                 ApiCollectionSnapshot {
                     collection,
@@ -122,7 +150,10 @@ enum Step {
     Chat,
     Request,
     Response,
+    Headers,
     Draft,
+    Saved,
+    Reloaded,
     Approvals,
 }
 const BODY: &str = r#"{"orchard":"North field"}"#;
@@ -132,8 +163,10 @@ fn advance(step: Step, directory: &Path) -> Option<Step> {
     let ready = match step {
         Step::Chat => "draft",
         Step::Request => "api-send",
-        Step::Response => "api-response",
-        Step::Draft => "api-notice",
+        Step::Response => "api-json",
+        Step::Headers => "api-response",
+        Step::Draft | Step::Saved => "api-notice",
+        Step::Reloaded => "api-send",
         Step::Approvals => "api-list",
     };
     if find_control(window, ready).is_none() || find_control(window, "api-loading").is_some() {
@@ -195,16 +228,40 @@ fn advance(step: Step, directory: &Path) -> Option<Step> {
             Some(Step::Response)
         }
         Step::Response => {
-            assert!(text("api-response").string().to_string().contains("Gala"));
-            capture(window, directory, "response");
-            press(window, "api-json");
             let table = list();
+            assert_eq!(table.numberOfRows(), 2);
+            assert!(window.firstResponder().as_deref() == Some(&*table));
+            capture(window, directory, "response");
             assert!(row_name(&table, 1).contains("fruit"));
             assert!(window.makeFirstResponder(Some(&table)));
             send_key(window, "\u{f701}", 125, Mod::empty());
             enter(window);
             assert!((0..list().numberOfRows()).any(|i| row_name(&list(), i).contains("Gala")));
             capture(window, directory, "json");
+            let tab = control(window, "api-json");
+            assert!(window.makeFirstResponder(Some(&tab)));
+            send_key(window, "\u{f703}", 124, Mod::Function);
+            assert!(
+                window.firstResponder().as_deref() == Some(&*control(window, "api-response-body"))
+            );
+            assert!(text("api-response").string().to_string().contains("Gala"));
+            capture(window, directory, "body");
+            send_key(window, "\u{f703}", 124, Mod::Function);
+            assert!(
+                window.firstResponder().as_deref()
+                    == Some(&*control(window, "api-response-headers"))
+            );
+            press(window, "api-request");
+            press(window, "api-send");
+            press(window, "api-confirm");
+            Some(Step::Headers)
+        }
+        Step::Headers => {
+            assert!(text("api-response")
+                .string()
+                .to_string()
+                .contains("application/json"));
+            capture(window, directory, "headers");
             press(window, "api-attach");
             assert!(text("api-review-text")
                 .string()
@@ -224,6 +281,36 @@ fn advance(step: Step, directory: &Path) -> Option<Step> {
                 "{message}"
             );
             capture(window, directory, "draft");
+            press(window, "api-request");
+            press(window, "api-save");
+            assert!(text("api-review-text")
+                .string()
+                .to_string()
+                .contains("Harvest"));
+            capture(window, directory, "save");
+            press(window, "api-confirm");
+            Some(Step::Saved)
+        }
+        Step::Saved => {
+            press(window, "api-new");
+            press(window, "api-body");
+            assert_eq!(text("api-content").string().to_string(), "");
+            press(window, "api-refresh");
+            Some(Step::Reloaded)
+        }
+        Step::Reloaded => {
+            press(window, "api-new");
+            press(window, "api-collection");
+            let table = list();
+            assert_eq!(table.numberOfRows(), 1);
+            assert!(row_name(&table, 0).contains("Harvest"));
+            assert!(window.makeFirstResponder(Some(&table)));
+            capture(window, directory, "saved");
+            enter(window);
+            press(window, "api-body");
+            assert_eq!(text("api-content").string().to_string(), BODY);
+            assert!(draft(window).string().to_string().contains("Gala"));
+            capture(window, directory, "reopened");
             press(window, "api-approvals");
             Some(Step::Approvals)
         }
@@ -269,8 +356,8 @@ pub(super) fn run(directory: PathBuf) -> std::io::Result<()> {
     fs::create_dir_all(&directory)?;
     let services = DesktopServices::from(FileStore::new(|_, _| unreachable!(), |_| false))
         .with_desktop_workspace(root.path().join("desktop.json"))
-        .with_panel(Fake)
-        .with_workspace_trust(Fake);
+        .with_panel(Fake(project.clone()))
+        .with_workspace_trust(Fake(project.clone()));
     let model = desktop_with_files(
         None,
         Some(&project),

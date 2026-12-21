@@ -40,6 +40,87 @@ fn area(
         ..appearance::outline(&theme, theme.surface)
     })
 }
+fn response_info(response: &ApiResponse) -> View<Action> {
+    use peel::Rgb;
+    let theme = appearance::theme();
+    let colors = appearance::prose().palette;
+    let badge = |key, value: String, ink, fill| {
+        let mut text = appearance::small_label();
+        text.foreground = Some(ink);
+        let width = appearance::small_action_width(&value, text.size).saturating_add(12);
+        label(key, value)
+            .control_style(ControlStyle {
+                text,
+                centered: true,
+                ..Default::default()
+            })
+            .width(width)
+            .background(fill)
+            .corner_radius(4)
+    };
+    let (ink, tint, opacity) = if response.status < 400 {
+        (
+            appearance::fruit(0x7fcc6e, 0x245521),
+            appearance::fruit(0x3f9931, 0x287124),
+            36,
+        )
+    } else {
+        (
+            appearance::danger_text(),
+            appearance::fruit(0xdf3f37, 0xa92e37),
+            41,
+        )
+    };
+    let neutral = Rgb::from_hex(colors.text[3]);
+    let mut parts = vec![row([
+        badge(
+            "api-response-status",
+            format!("HTTP {}", response.status),
+            ink,
+            appearance::overlay(theme.window, tint, opacity),
+        ),
+        badge(
+            "api-response-time",
+            format!("{} ms", response.elapsed_ms),
+            neutral,
+            theme.surface,
+        ),
+        badge(
+            "api-response-size",
+            format!("{} bytes", response.size_bytes),
+            neutral,
+            theme.surface,
+        ),
+        spacer(),
+    ])
+    .gap(6)
+    .height(22)];
+    if response.redacted {
+        parts.push(
+            row([
+                badge(
+                    "api-response-redacted",
+                    "Credentials redacted".into(),
+                    Rgb::from_hex(colors.accent[3]),
+                    appearance::overlay(theme.window, Rgb::from_hex(colors.accent[5]), 41),
+                ),
+                spacer(),
+            ])
+            .height(22),
+        );
+    }
+    parts.push(
+        note(
+            "api-response-hint",
+            "Response from the last send. HTML is displayed as text.",
+        )
+        .height(38),
+    );
+    column(parts)
+        .gap(5)
+        .height(if response.redacted { 92 } else { 65 })
+}
+
 fn review_document(text: &str) -> View<Action> {
     let mut data = TextBuffer::default();
     data.push(text);
@@ -162,33 +243,50 @@ impl Client {
         let Some(response) = &self.response else {
             return;
         };
-        parts.push(
-            note(
-                "api-response-status",
-                format!(
-                    "HTTP {} · {} ms · {} bytes{}",
-                    response.status,
-                    response.elapsed_ms,
-                    response.size_bytes,
-                    if response.redacted {
-                        " · Redacted"
-                    } else {
-                        ""
-                    }
-                ),
-            )
-            .height(38),
-        );
-        let tab = |k, title, d| mark(control(k, title, Edit::Display(d)), self.display == d);
-        parts.push(
-            row([
-                tab("api-response-body", "Body", Display::Body),
-                tab("api-response-headers", "Headers", Display::Headers),
-                tab("api-json", "JSON", Display::Json),
-            ])
-            .height(30)
-            .gap(6),
-        );
+        if cfg!(target_os = "macos") {
+            parts.push(response_info(response));
+            let tabs = appearance::controls().segmented_fit(
+                "api-response-tabs",
+                appearance::theme().window,
+                [
+                    ("api-json", "JSON tree", Display::Json),
+                    ("api-response-body", "Body", Display::Body),
+                    ("api-response-headers", "Headers", Display::Headers),
+                ]
+                .map(|(key, title, mode)| {
+                    (key, title, edit(Edit::Display(mode)), self.display == mode)
+                }),
+            );
+            parts.push(row([tabs, spacer()]).height(32));
+        } else {
+            let tab = |k, title, d| mark(control(k, title, Edit::Display(d)), self.display == d);
+            parts.push(
+                note(
+                    "api-response-status",
+                    format!(
+                        "HTTP {} · {} ms · {} bytes{}",
+                        response.status,
+                        response.elapsed_ms,
+                        response.size_bytes,
+                        if response.redacted {
+                            " · Redacted"
+                        } else {
+                            ""
+                        }
+                    ),
+                )
+                .height(38),
+            );
+            parts.push(
+                row([
+                    tab("api-response-body", "Body", Display::Body),
+                    tab("api-response-headers", "Headers", Display::Headers),
+                    tab("api-json", "JSON", Display::Json),
+                ])
+                .height(30)
+                .gap(6),
+            );
+        }
         if self.display == Display::Json {
             if !self.rows.items().is_empty() {
                 parts.push(self.list("JSON response"));
@@ -198,11 +296,21 @@ impl Client {
         } else if let Some(text) = &self.detail {
             parts.push(document("api-response", "API response", text.clone()));
         }
-        parts.push(
-            control("api-attach", "Add response to draft", Edit::Attach)
-                .height(34)
-                .enabled(write),
-        );
+        let attach = if cfg!(target_os = "macos") {
+            appearance::controls()
+                .small_button(
+                    "api-attach",
+                    "Add response to draft",
+                    None,
+                    edit(Edit::Attach),
+                    bruhs_ui::controls::ButtonStyle::Outline,
+                    appearance::theme().window,
+                )
+                .height(28)
+        } else {
+            control("api-attach", "Add response to draft", Edit::Attach).height(34)
+        };
+        parts.push(attach.enabled(write));
     }
     pub(in crate::panel) fn view(&self, write: bool) -> View<Action> {
         let mut parts = vec![row([
