@@ -102,6 +102,7 @@ pub(crate) struct Boards {
     notice: String,
     seat: Option<Seat>,
     prompt: Option<prompt::Prompt>,
+    inline_files: bool,
     pending_import: Option<PortableBoard>,
     fault: Option<String>,
 }
@@ -132,7 +133,19 @@ impl Boards {
     pub(crate) fn editing(&self) -> bool {
         self.prompt.is_some()
     }
+    fn file_panel(&self) -> Option<&prompt::Prompt> {
+        self.prompt
+            .as_ref()
+            .filter(|p| !self.blocked && self.inline_files && p.is_files())
+    }
+    pub(crate) fn cancel_files(&self) -> Option<Action> {
+        self.file_panel()
+            .map(|_| edit(Command::Prompt(prompt::Change::Cancel)))
+    }
     pub(super) fn dialog(&self, bounds: Rect) -> Option<Dialog<Action>> {
+        if self.file_panel().is_some() {
+            return None;
+        }
         let p = self.prompt.as_ref()?;
         let area = if p.in_panel() {
             shell::panel_bounds(bounds, self.show_rail)
@@ -153,6 +166,8 @@ impl Boards {
             return;
         }
         let size = controls::size(self, bounds);
+        self.inline_files =
+            cfg!(target_os = "macos") && self.seat.is_some() && size.0 >= 300. && size.1 >= 168.;
         let Some(seat) = self.seat.as_mut() else {
             return;
         };
@@ -258,6 +273,26 @@ impl Sidebar {
     pub(super) fn board_event(&mut self, Edit(command): Edit, cx: &mut Context<Action>) {
         let visible = self.dock.page == Page::Boards && !self.dock.boards.blocked;
         let focus = visible && (!self.dock.open() || self.dock.boards.editing());
+        if visible
+            && !self.dock.overlay_open()
+            && self.dock.boards.file_panel().is_some()
+            && !matches!(
+                command,
+                Command::Prompt(_)
+                    | Command::Folder(_)
+                    | Command::Saved(..)
+                    | Command::Finished(_)
+                    | Command::Selected(..)
+                    | Command::WebOpened(_)
+                    | Command::Follow(_)
+            )
+        {
+            self.dock.boards.prompt = None;
+            if matches!(command, Command::Files | Command::Draw(_)) {
+                self.dock.boards.focus(cx);
+                return;
+            }
+        }
         if matches!(command, Command::Index) {
             if self.dock.page == Page::Knowledge
                 && !self.dock.open()

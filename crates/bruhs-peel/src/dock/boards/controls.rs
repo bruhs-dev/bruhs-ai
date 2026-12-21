@@ -287,6 +287,17 @@ fn canvas(boards: &Boards, seat: &Seat, bounds: Rect) -> View<Action> {
         theme.surface
     };
     let mut content = vec![header.height(layout.header).background(chrome)];
+    let mut canvas_height = seat.size.1;
+    let mut footer_height = layout.footer;
+    if let Some(files) = boards.file_panel() {
+        if layout.footer == 64 && canvas_height < 325. && boards.notice.is_empty() {
+            footer_height -= 12;
+            canvas_height += 12.;
+        }
+        let (panel, height) = files.files_panel(bounds.width, canvas_height);
+        content.push(panel);
+        canvas_height -= f64::from(height);
+    }
     if !layout.desktop && layout.toolbar > 0 {
         let tools = BoardTool::ALL.chunks(layout.columns).map(|tools| {
             row(tools
@@ -349,7 +360,9 @@ fn canvas(boards: &Boards, seat: &Seat, bounds: Rect) -> View<Action> {
         "Control K"
     };
     let description = format!("Whiteboard canvas. {}. {status}. {privacy}. {tool}. {zoom}. {selection}. Tab selects the next shape. {shortcut} opens commands.",doc.title);
-    content.push(
+    content.push(if boards.file_panel().is_some() && canvas_height < 28. {
+        spacer()
+    } else {
         drawing(
             SURFACE,
             description,
@@ -366,8 +379,8 @@ fn canvas(boards: &Boards, seat: &Seat, bounds: Rect) -> View<Action> {
                 Some(edit(Command::Draw(event)))
             },
         )
-        .drawing_font(theme.body.font),
-    );
+        .drawing_font(theme.body.font)
+    });
     let linked = editor
         .selection
         .iter()
@@ -428,7 +441,12 @@ fn canvas(boards: &Boards, seat: &Seat, bounds: Rect) -> View<Action> {
         }
         row(footer).gap(6).center_items().padding_xy(10, 0)
     };
-    content.push(footer.height(layout.footer).background(chrome));
+    let footer = if footer_height < layout.footer {
+        footer.padding_xy(8, 2)
+    } else {
+        footer
+    };
+    content.push(footer.height(footer_height).background(chrome));
     column(content).gap(0).background(theme.window)
 }
 

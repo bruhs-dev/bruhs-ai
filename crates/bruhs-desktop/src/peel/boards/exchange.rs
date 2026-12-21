@@ -238,3 +238,69 @@ fn external_writer_limits_desktop_to_read_only_and_refresh_sees_core_edits() {
     assert_eq!(saved.title, "Updated in Peel");
     assert_eq!(saved.revision, doc.revision + 1);
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn board_files_export_every_format_and_preserve_existing_paths() {
+    let project = tempdir().unwrap();
+    let data = tempdir().unwrap();
+    let directory = data.path().join("whiteboards");
+    let core = BoardStore::open(directory.clone()).unwrap();
+    let mut ui = desktop(project.path(), &directory);
+    assert!(ui.input("board-new", Input::Activate));
+    finish(&mut ui);
+    rectangle(&mut ui);
+    assert!(ui.draw_input(CANVAS, DrawEvent::Release { x: 184., y: 112. }));
+    finish(&mut ui);
+    let folder = project.path().canonicalize().unwrap();
+    let initial = core.list(folder.to_str().unwrap()).unwrap();
+    let saved = core.load(&initial[0].id).unwrap();
+    assert_eq!(saved.shapes.len(), 1);
+    for (command, name, signature) in [
+        ("Export portable JSON", "whiteboard.bruhs-board.json", "{"),
+        ("Export SVG", "whiteboard.svg", "<svg"),
+        ("Export Mermaid", "whiteboard.mmd", "flowchart LR"),
+        ("Export PNG", "whiteboard.png", ""),
+    ] {
+        let path = data.path().join(name);
+        for stage in 0..3 {
+            assert!(ui.input("board-file", Input::Activate));
+            assert!(ui.input("board-command-search", Input::Edit(command.into())));
+            assert!(ui.input("board-command-search", Input::Activate));
+            let chooser = ui.take_file_prompt().expect("local export destination");
+            assert_eq!(chooser.suggested_name.as_deref(), Some(name));
+            if stage == 0 {
+                assert!(ui.complete(chooser.finish(Ok(Vec::new())).unwrap()));
+                idle(&mut ui);
+                assert!(!path.exists());
+                assert_eq!(ui.take_focus(), Some(CANVAS));
+                continue;
+            }
+            if stage == 2 {
+                std::fs::write(&path, b"previous export").unwrap();
+            }
+            assert!(ui.complete(chooser.finish(Ok(vec![path.clone()])).unwrap()));
+            finish(&mut ui);
+            let bytes = std::fs::read(&path).unwrap();
+            let notice = ui.node("board-notice").unwrap().control.name();
+            if stage == 2 {
+                assert_eq!(bytes.as_slice(), b"previous export");
+                assert_ne!(notice, "Board exported.");
+            } else {
+                assert_eq!(notice, "Board exported.");
+                if name.ends_with(".png") {
+                    assert!(bytes.starts_with(b"\x89PNG\r\n\x1a\n"));
+                } else {
+                    assert!(bytes.starts_with(signature.as_bytes()));
+                }
+                if name.ends_with(".json") {
+                    let copy: super::PortableBoard = serde_json::from_slice(&bytes).unwrap();
+                    assert_eq!(copy.board, saved);
+                }
+            }
+            assert_eq!(ui.take_focus(), Some(CANVAS));
+        }
+    }
+    assert_eq!(core.load(&saved.id).unwrap(), saved);
+    assert_eq!(core.list(folder.to_str().unwrap()).unwrap().len(), 1);
+}

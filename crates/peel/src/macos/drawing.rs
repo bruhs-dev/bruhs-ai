@@ -84,9 +84,12 @@ define_class!(
                     if surface.paint(self,data){return;}
                     gpu.take();
                 }
+                NSGraphicsContext::saveGraphicsState_class();
+                NSBezierPath::clipRect(self.bounds());
                 color(data.background).setFill();
                 NSBezierPath::fillRect(self.bounds());
                 for item in data.items.iter(){ self.render(item); }
+                NSGraphicsContext::restoreGraphicsState_class();
             }
         }
     }

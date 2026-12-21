@@ -1341,3 +1341,116 @@ fn apple_canvas_toolbar_and_commands_cross_the_sidebar_breakpoints() {
         assert_eq!(ui.take_focus(), Some(SURFACE));
     }
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn apple_file_panel_reflows_with_filtered_board_actions() {
+    let (mut ui, _) = open();
+    let surface = ui.node(SURFACE).unwrap().bounds;
+    press(&mut ui, "board-file");
+    assert!(
+        ui.node("board-file").is_some(),
+        "Board files must retain the board header"
+    );
+    assert_eq!(ui.take_focus(), Some("board-command-search"));
+    assert!(ui.dialog_bounds().is_none());
+    let list = ui.node("board-commands").unwrap().bounds;
+    assert_eq!(list.x, surface.x + 12.);
+    assert_eq!(list.width, surface.width - 24.);
+    assert_eq!(list.height, 196.);
+    let expanded = ui.node(SURFACE).unwrap().bounds;
+    assert_eq!(expanded.y, surface.y + 325.);
+    assert!(ui.input("board-command-search", Input::Edit("export".into())));
+    let exports = ui.node("board-commands").unwrap().bounds;
+    assert_eq!(exports.height, 112.);
+    assert_eq!(ui.node(SURFACE).unwrap().bounds.y, expanded.y - 84.);
+    assert!(ui.input("board-commands", Input::Cancel));
+    assert_eq!(ui.take_focus(), Some(SURFACE));
+    assert_eq!(ui.node(SURFACE).unwrap().bounds, surface);
+    let (mut ui, store) = open();
+    store.0.lock().unwrap().refuse_save = false;
+    ui.resize(610., 570.);
+    draw(&mut ui, 32.);
+    finish(&mut ui);
+    let tools = ui.node("board-select").unwrap().bounds;
+    press(&mut ui, "board-file");
+    assert_eq!(ui.node("board-select").unwrap().bounds.y, tools.y + 325.);
+    assert!(ui.node(SURFACE).is_none());
+    let state = ui.node("board-status").unwrap().bounds;
+    let hint = ui.node("board-hint-next").unwrap().bounds;
+    let create = ui.node("board-hint-create").unwrap().bounds;
+    assert!(state.y + state.height <= hint.y);
+    assert!(hint.y + hint.height <= create.y);
+    assert!(create.y + create.height <= 570.);
+    press(&mut ui, "board-dialog-cancel");
+    assert_eq!(ui.take_focus(), Some(SURFACE));
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn apple_file_menus_reject_delayed_copy_from_another_opening() {
+    let (mut ui, store) = open();
+    let original = document(&ui).clone();
+    press(&mut ui, "board-file");
+    let peel::Control::List { rows, activate, .. } = &ui.node("board-commands").unwrap().control
+    else {
+        panic!()
+    };
+    let row = rows
+        .items()
+        .iter()
+        .find(|r| r.label.as_ref() == Op::SaveCopy.label())
+        .unwrap();
+    let stale = activate(row.id);
+    press(&mut ui, "board-dialog-cancel");
+    press(&mut ui, "board-file");
+    ui.dispatch(stale);
+    assert!(
+        ui.node("board-command-search").is_some(),
+        "A dismissed File menu must not start another copy"
+    );
+    assert!(ui.take_requests().into_iter().all(|j| j.delay().is_some()));
+    assert!(ui.input(
+        "board-command-search",
+        Input::Edit(Op::SaveCopy.label().into())
+    ));
+    press(&mut ui, "board-command-search");
+    finish(&mut ui);
+    assert_ne!(document(&ui).id, original.id);
+    assert!(!document(&ui).agent_read);
+    assert_eq!(store.0.lock().unwrap().boards[&original.id].board, original);
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn apple_file_menu_keeps_keyboard_access_when_panel_has_no_room() {
+    let (mut ui, _) = open();
+    let original = document(&ui).clone();
+    ui.resize(610., 570.);
+    press(&mut ui, "board-file");
+    assert!(ui.input("board-command-search", Input::Edit("export".into())));
+    ui.dispatch(edit(Command::Folder(folders::Change::Choose)));
+    assert!(ui.take_file_prompt().is_none());
+    assert!(ui.node("board-command-search").is_some());
+    ui.resize(320., 238.);
+    assert!(ui.dialog_bounds().is_some());
+    assert!(ui.input("board-command-search", Input::Down));
+    press(&mut ui, "board-command-search");
+    let chooser = ui.take_file_prompt().unwrap();
+    assert_eq!(
+        chooser.suggested_name.as_deref(),
+        Some("whiteboard.bruhs-board.json")
+    );
+    assert!(ui.complete(chooser.finish(Ok(Vec::new())).unwrap()));
+    assert_eq!(ui.take_focus(), Some(SURFACE));
+    ui.resize(610., 570.);
+    press(&mut ui, "board-file");
+    press(&mut ui, "board-file");
+    assert_eq!(ui.take_focus(), Some(SURFACE));
+    press(&mut ui, "board-file");
+    press(&mut ui, "board-tools");
+    assert!(ui.dialog_bounds().is_some());
+    assert!(ui.dismiss_dialog());
+    assert_eq!(ui.take_focus(), Some(SURFACE));
+    assert_eq!(document(&ui), &original);
+}

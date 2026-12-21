@@ -88,6 +88,11 @@ impl App for Sidebar {
     }
 
     fn cancel(&self, focus: Key) -> Option<Action> {
+        if self.dock.page == dock::Page::Boards && !self.dock.overlay_open() {
+            if let Some(cancel) = self.dock.boards.cancel_files() {
+                return Some(cancel);
+            }
+        }
         if self.dock.open() {
             #[cfg(target_os = "macos")]
             if let Some(back) = self.dock.profile_escape() {

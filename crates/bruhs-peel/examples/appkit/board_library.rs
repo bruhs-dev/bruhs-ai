@@ -267,6 +267,30 @@ fn check_label(w: &NSWindow, key: &str, expected: &str) {
         "{key} clipped: {required} pt in {available} pt"
     );
 }
+fn check_footer(directory: &Path) {
+    use objc2_app_kit::NSBitmapImageRep;
+    use objc2_foundation::NSData;
+    let read = |name: &str| {
+        let bytes = fs::read(directory.join(format!("{name}-wide.png"))).expect("saved board");
+        NSBitmapImageRep::imageRepWithData(&NSData::with_bytes(&bytes)).expect("board pixels")
+    };
+    let before = read("selected");
+    let after = read("files");
+    let (width, height) = (before.pixelsWide(), before.pixelsHigh());
+    assert_eq!((after.pixelsWide(), after.pixelsHigh()), (width, height));
+    let scale = height / 900;
+    assert!(scale > 0);
+    for y in (height - 32 * scale..height).step_by(4) {
+        for x in (0..width).step_by(4) {
+            assert_eq!(
+                before.colorAtX_y(x, y).expect("hint pixel"),
+                after.colorAtX_y(x, y).expect("File hint pixel"),
+                "Board drawing covered the keyboard hints at {x}, {y}"
+            );
+        }
+    }
+}
+
 impl Scene {
     fn pair(&self, w: &NSWindow, name: &str) {
         capture(w, &self.directory, &format!("{name}-wide"));
@@ -320,12 +344,73 @@ impl Scene {
             send_key(w, "\u{1b}", 53, Mod::empty());
             focused(w, "board-surface");
         }
+        let menu = || {
+            control(w, "board-commands")
+                .downcast::<NSTableView>()
+                .expect("file actions")
+        };
+        let field = || {
+            control(w, "board-command-search")
+                .downcast::<NSTextField>()
+                .expect("file search")
+        };
         press(w, "board-file");
+        check_label(w, "board-title", TITLES[1]);
+        let search = field();
+        assert!(search.currentEditor().is_some());
+        let all = menu();
+        assert_eq!(all.numberOfRows(), 7);
+        assert_eq!(all.rowHeight(), 28.);
+        assert_eq!(
+            NSAccessibility::accessibilityLabel(&*search)
+                .expect("File search label")
+                .to_string(),
+            "Search commands"
+        );
+        let width = search.bounds().size.width + 22.;
+        assert!(
+            (all.bounds().size.width - width).abs() <= 1.,
+            "File actions {:?} vs {width}",
+            all.bounds().size
+        );
+        assert!((control(w, "board-dialog-cancel").bounds().size.width - width).abs() <= 1.);
+        for (i, name) in (0..).zip([
+            "Import board",
+            "Import Mermaid",
+            "Export Mermaid",
+            "Export portable JSON",
+            "Export SVG",
+            "Export PNG",
+            "Save a copy",
+        ]) {
+            let actual = row_name(&all, i);
+            assert!(actual.contains(name), "File row {i}: {actual} vs {name}");
+        }
         snap("files");
-        let search = control(w, "board-command-search")
-            .downcast::<NSTextField>()
-            .expect("file menu");
-        super::native::search(&search, "Import Mermaid");
+        if size == "wide" {
+            check_footer(&self.directory);
+        }
+        check_label(w, "board-hint-next", "Tab: next shape");
+        check_label(w, "board-hint-create", "R then Enter: create");
+        super::native::search(&search, "Export");
+        let exports = menu();
+        assert_eq!(exports.numberOfRows(), 4);
+        send_key(w, "\u{f701}", 125, Mod::empty());
+        assert_eq!(exports.selectedRow(), 1);
+        assert!(row_name(&exports, 1).contains("Export portable JSON"));
+        snap("exports");
+        send_key(w, "\u{1b}", 53, Mod::empty());
+        focused(w, "board-surface");
+        press(w, "board-file");
+        super::native::search(&field(), "no matching action");
+        assert!(find_control(w, "board-commands").is_none());
+        check_label(w, "board-command-empty", "No matching commands");
+        press(w, "board-dialog-cancel");
+        focused(w, "board-surface");
+        press(w, "board-file");
+        super::native::search(&field(), "Import Mermaid");
+        assert_eq!(menu().numberOfRows(), 1);
+        assert!(row_name(&menu(), 0).contains("Import Mermaid"));
         enter(w);
         let editor = control(w, "board-dialog-editor")
             .downcast::<NSTextView>()

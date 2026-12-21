@@ -8,6 +8,7 @@ use peel::{
 };
 use std::sync::atomic::{AtomicU64, Ordering};
 
+mod file_panel;
 #[cfg(test)]
 mod tests;
 
@@ -70,6 +71,7 @@ impl Scope {
 enum Mode {
     Commands {
         scope: Scope,
+        first: u64,
         read_only: bool,
         rows: Rows,
     },
@@ -93,8 +95,8 @@ pub(super) struct Prompt {
     pub(super) preview: Option<Box<super::preview::Preview>>,
 }
 
-fn entries() -> impl Iterator<Item = (u64, BoardCommand)> {
-    (1..).zip(BoardCommand::all())
+fn entries(first: u64) -> impl Iterator<Item = (u64, BoardCommand)> {
+    (first..).zip(BoardCommand::all())
 }
 
 pub(super) fn available(command: BoardCommand, read_only: bool) -> bool {
@@ -111,10 +113,10 @@ pub(super) fn available(command: BoardCommand, read_only: bool) -> bool {
     }
 }
 
-fn choices(query: &str, read_only: bool, scope: Scope) -> Rows {
+fn choices(query: &str, first: u64, read_only: bool, scope: Scope) -> Rows {
     let query = query.trim().to_lowercase();
-    Rows::new(
-        entries()
+    let rows = Rows::new(
+        entries(first)
             .filter(|(_, command)| {
                 scope.contains(*command)
                     && available(*command, read_only)
@@ -129,7 +131,12 @@ fn choices(query: &str, read_only: bool, scope: Scope) -> Rows {
                 }
             }),
     )
-    .expect("unique board commands")
+    .expect("unique board commands");
+    if cfg!(target_os = "macos") && matches!(scope, Scope::Files) {
+        file_panel::actions(rows)
+    } else {
+        rows
+    }
 }
 
 fn snapshot(message: &str) -> TextSnapshot {
@@ -159,11 +166,15 @@ impl Prompt {
         Self::menu(false, Scope::Catalog)
     }
     fn menu(read_only: bool, scope: Scope) -> Self {
+        static NEXT: AtomicU64 = AtomicU64::new(1);
+        let count = u64::try_from(BoardCommand::all().count()).expect("board command count");
+        let first = NEXT.fetch_add(count, Ordering::Relaxed);
         Self::new(
             Mode::Commands {
                 read_only,
                 scope,
-                rows: choices("", read_only, scope),
+                first,
+                rows: choices("", first, read_only, scope),
             },
             String::new(),
         )
@@ -227,17 +238,18 @@ impl Prompt {
                     read_only,
                     rows,
                     scope,
+                    first,
                 },
                 Change::Query(value),
             ) => {
-                *rows = choices(&value, *read_only, *scope);
+                *rows = choices(&value, *first, *read_only, *scope);
                 self.value = value;
                 self.error = None;
                 if let Some(first) = rows.items().first() {
                     cx.select(LIST, first.id);
                 }
             }
-            (Mode::Commands { rows, .. }, event @ (Change::Pick(_) | Change::Submit)) => {
+            (Mode::Commands { rows, first, .. }, event @ (Change::Pick(_) | Change::Submit)) => {
                 let id = if let Change::Pick(id) = event {
                     id
                 } else if let Some(first) = rows.items().first() {
@@ -248,7 +260,7 @@ impl Prompt {
                 if rows.position(id).is_none() {
                     return ResultKind::Stay;
                 }
-                if let Some((_, command)) = entries().find(|(key, _)| *key == id) {
+                if let Some((_, command)) = entries(*first).find(|(key, _)| *key == id) {
                     return ResultKind::Run(command);
                 }
             }
