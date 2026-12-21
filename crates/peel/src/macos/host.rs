@@ -621,8 +621,6 @@ impl<M: App> Host<M> {
 
     fn sync_areas(&mut self) {
         let areas = self.ui.scroll_areas();
-        self.areas
-            .retain(|key, _| areas.iter().any(|area| area.key == *key));
         let height = self.content.bounds().size.height;
         for area in areas {
             let view = self.areas.entry(area.key).or_insert_with(|| {
@@ -866,19 +864,23 @@ impl<M: App> Host<M> {
             );
             if let Widget::Editor(editor) = &control.widget {
                 editor.pass_file_drops(self.ui.in_drop_zone(node.key));
-                if reparented
-                    && node.scroll.is_some()
-                    && super::editor::reveal_below(control.responder()) > 0
-                    && control.focused(self.window.firstResponder().as_deref())
-                {
-                    area::reveal(control.responder());
-                }
+            }
+            if reparented
+                && node.scroll.is_some()
+                && (matches!(control.widget, Widget::Button(_))
+                    || super::editor::reveal_below(control.responder()) > 0)
+                && control.focused(self.window.firstResponder().as_deref())
+            {
+                area::reveal(control.responder());
             }
             #[cfg(feature = "reference-appkit")]
             if restore {
                 self.window.makeFirstResponder(Some(control.responder()));
             }
         }
+        let areas = self.ui.scroll_areas();
+        self.areas
+            .retain(|key, _| areas.iter().any(|area| area.key == *key));
         self.sync_groups();
         super::reveal_field::restore(carried, &self.mounted, &self.window);
         let keys = self.key_views();

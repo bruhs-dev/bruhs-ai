@@ -272,6 +272,7 @@ pub enum Control<A> {
         cursor: Option<fn(usize) -> A>,
         arrows: Option<Box<[A; 2]>>,
         submit: Option<A>,
+        blur: Option<Box<A>>,
     },
     Field {
         enabled: bool,

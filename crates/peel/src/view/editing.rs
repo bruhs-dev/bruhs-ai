@@ -139,8 +139,10 @@ impl<A> View<A> {
     /// Report focus loss separately from Return so a commit need not
     /// steal focus back from the control the user clicked.
     pub fn on_blur(mut self, action: A) -> Self {
-        let Kind::Leaf(_, Control::Field { blur, .. }) = &mut self.kind else {
-            panic!("on_blur requires an input")
+        let Kind::Leaf(_, Control::Field { blur, .. } | Control::Editor { blur, .. }) =
+            &mut self.kind
+        else {
+            panic!("on_blur requires an input or editor")
         };
         *blur = Some(Box::new(action));
         self

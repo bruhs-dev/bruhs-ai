@@ -283,6 +283,7 @@ pub fn editor<A>(
             cursor: None,
             arrows: None,
             submit: None,
+            blur: None,
         },
     ))
 }

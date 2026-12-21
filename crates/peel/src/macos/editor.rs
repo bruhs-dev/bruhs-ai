@@ -92,6 +92,22 @@ define_class!(
     struct EditorText;
 
     impl EditorText {
+        #[unsafe(method(resignFirstResponder))]
+        fn resign_first_responder(&self) -> bool {
+            let marked = self.hasMarkedText();
+            // SAFETY: Forward this main-thread responder callback to NSTextView.
+            let resigned: bool = unsafe { msg_send![super(self), resignFirstResponder] };
+            if resigned && !marked {
+                if let Some(delegate) = self.delegate() {
+                    let object: &objc2::runtime::AnyObject = (*delegate).as_ref();
+                    if let Some(editor) = object.downcast_ref::<Delegate>() {
+                        send(Event::Input(editor.ivars().key, Input::Blur));
+                    }
+                }
+            }
+            resigned
+        }
+
         #[unsafe(method(drawViewBackgroundInRect:))]
         fn background(&self, rect: NSRect) {
             // SAFETY: Forward this NSTextView drawing callback to its superclass.

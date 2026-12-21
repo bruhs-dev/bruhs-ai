@@ -527,6 +527,9 @@ impl<M: App> Session<M> {
             | (
                 Control::Field {
                     blur: Some(action), ..
+                }
+                | Control::Editor {
+                    blur: Some(action), ..
                 },
                 Input::Blur,
             ) => action.as_ref().clone(),

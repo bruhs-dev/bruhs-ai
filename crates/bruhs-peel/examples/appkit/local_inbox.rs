@@ -52,6 +52,7 @@ fn advance(step: usize, dir: &Path, path: &Path) -> Option<usize> {
         "draft",
         "local-from",
         "local-reply",
+        "local-search",
         "local-empty",
         "local-neighbours",
         "people-profile",
@@ -145,22 +146,62 @@ fn advance(step: usize, dir: &Path, path: &Path) -> Option<usize> {
             );
             capture("short");
             w.setContentSize(NSSize::new(1280., 900.));
+            assert!(
+                w.firstResponder().as_deref() == Some(&*editor),
+                "Resize lost the reply focus"
+            );
+            assert!(disk()["inbox_conversations"][0]["messages"][1].is_null());
             type_field(w, "local-search", "greenhouse");
+        }
+        3 => {
+            let saved = disk();
+            let messages = saved["inbox_conversations"][0]["messages"]
+                .as_array()
+                .expect("messages");
+            if messages.len() == 1 {
+                assert!(find_control(w, "local-error").is_none());
+                return Some(step);
+            }
+            assert_eq!(messages.len(), 2);
+            assert_eq!(messages[1]["send_state"], "draft");
+            assert_eq!(messages[1]["body"], REPLY);
+            assert!(messages[1]["external_id"].is_null());
+            let search = control(w, "local-search")
+                .downcast::<NSTextField>()
+                .expect("active search field");
+            assert!(search.currentEditor().is_some());
+            assert_eq!(search.stringValue().to_string(), "greenhouse");
+            capture("autosaved");
+            println!("AppKit saved the local draft on blur and left focus in conversation search");
+            let log = control(w, "local-log");
+            assert!(w.makeFirstResponder(Some(&log)));
+            for (width, height) in [(760., 380.), (1280., 900.)] {
+                w.setContentSize(NSSize::new(width, height));
+                assert!(
+                    w.firstResponder().as_deref() == Some(&*log),
+                    "Resize lost the focused log action at {width}×{height}"
+                );
+                let region = log.convertRect_toView(log.bounds(), None);
+                assert!(
+                    region.origin.y >= 0. && region.origin.y + region.size.height <= height,
+                    "Focused log action is clipped at {width}×{height} {region:?}"
+                );
+            }
+            println!(
+                "AppKit preserved local Inbox reply and log action focus in both resize directions"
+            );
             let unread = control(w, "local-unread");
             assert!(w.makeFirstResponder(Some(&unread)));
             send_key(w, " ", 49, objc2_app_kit::NSEventModifierFlags::empty());
         }
-        3 => {
+        4 => {
             let editor = control(w, "local-reply")
                 .downcast::<NSTextView>()
                 .expect("retained reply");
             assert_eq!(editor.string().to_string(), REPLY);
             assert_eq!(
-                disk()["inbox_conversations"][0]["messages"]
-                    .as_array()
-                    .expect("messages")
-                    .len(),
-                1
+                disk()["inbox_conversations"][0]["messages"][1]["send_state"],
+                "draft"
             );
             capture("unread");
             press(w, "local-empty-clear");
@@ -172,7 +213,7 @@ fn advance(step: usize, dir: &Path, path: &Path) -> Option<usize> {
             press(w, "local-empty-all");
             type_field(w, "local-search", "greenhouse");
         }
-        4 => {
+        5 => {
             assert!(find_control(w, "local-accounts").is_some());
             assert_eq!(
                 control(w, "local-search")
@@ -182,7 +223,7 @@ fn advance(step: usize, dir: &Path, path: &Path) -> Option<usize> {
                     .to_string(),
                 "greenhouse"
             );
-            println!("AppKit local Inbox kept search, accounts and the unsaved reply across keyboard and pointer filtering");
+            println!("AppKit local Inbox kept search, accounts and the saved reply across keyboard and pointer filtering");
             let open = control(w, "local-open-person")
                 .downcast::<objc2_app_kit::NSButton>()
                 .expect("open linked person");
@@ -195,7 +236,7 @@ fn advance(step: usize, dir: &Path, path: &Path) -> Option<usize> {
             assert!(w.makeFirstResponder(Some(&open)));
             send_key(w, " ", 49, objc2_app_kit::NSEventModifierFlags::empty());
         }
-        5 => {
+        6 => {
             let profile = control(w, "people-profile")
                 .downcast::<NSTextView>()
                 .expect("linked profile");
@@ -214,7 +255,7 @@ fn advance(step: usize, dir: &Path, path: &Path) -> Option<usize> {
                 objc2_app_kit::NSEventModifierFlags::empty(),
             );
         }
-        6 => {
+        7 => {
             let editor = control(w, "local-reply")
                 .downcast::<NSTextView>()
                 .expect("restored draft");
@@ -224,7 +265,7 @@ fn advance(step: usize, dir: &Path, path: &Path) -> Option<usize> {
             println!("AppKit linked conversation opened People and restored the saved reply and keyboard focus");
             press(w, "local-back");
         }
-        7 => {
+        8 => {
             let saved = disk();
             let msg = &saved["inbox_conversations"][0]["messages"][1];
             assert_eq!(msg["body"], REPLY);
@@ -233,10 +274,10 @@ fn advance(step: usize, dir: &Path, path: &Path) -> Option<usize> {
             assert!(shortcut(w, "f", 3, true));
             type_field(w, "search-query", "greenhouse");
         }
-        8 => {
+        9 => {
             enter(w);
         }
-        9 => {
+        10 => {
             let editor = control(w, "local-reply")
                 .downcast::<NSTextView>()
                 .expect("saved reply");
@@ -244,7 +285,7 @@ fn advance(step: usize, dir: &Path, path: &Path) -> Option<usize> {
             assert!(w.firstResponder().as_deref() == Some(&*editor));
             assert!(shortcut(w, "\r", 36, false));
         }
-        10 => {
+        11 => {
             let disk = disk();
             let row = &disk["inbox_conversations"][0];
             assert_eq!(
@@ -284,7 +325,7 @@ fn advance(step: usize, dir: &Path, path: &Path) -> Option<usize> {
             println!("AppKit retained the focused draft in a short window and native message selection through resize");
             press(w, "local-back");
         }
-        11 => {
+        12 => {
             press(w, "local-chat");
             assert_eq!(draft(w).string().to_string(), "Keep this chat draft");
             return None;

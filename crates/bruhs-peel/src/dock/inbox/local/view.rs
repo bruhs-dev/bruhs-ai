@@ -234,10 +234,10 @@ impl Local {
                 },
             )
             .height(24),
-            if self.selected.is_none() && self.import.is_none() && self.pending.is_none() {
+            if self.selected.is_none() && self.import.is_none() && !self.busy() {
                 self.accounts_view()
             } else if self.current().is_some()
-                && self.pending.is_none()
+                && !self.busy()
                 && self.menu == Menu::None
                 && !self.loading
                 && !self.failed
@@ -491,6 +491,7 @@ impl Local {
                 editor(REPLY, "Reply draft", self.generation, &self.reply, |s| {
                     command(Command::Reply(s))
                 })
+                .on_blur(command(Command::Blur(self.generation)))
                 .height(editor_height)
                 .control_style(ControlStyle {
                     editor_reveal_below: if short { controls_height } else { 0 },
@@ -569,7 +570,7 @@ impl Sidebar {
                 0.
             };
         let narrow = width < 600.;
-        let busy = local.pending.is_some();
+        let busy = local.busy();
         const LIST_WIDTH: u16 = 292;
         let split = bounds.width >= browse::SPLIT_WIDTH
             && local.current().is_some()

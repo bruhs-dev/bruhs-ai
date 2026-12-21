@@ -6,6 +6,7 @@ use bruhs_models::{
 use std::path::PathBuf;
 use store::{Catalog, Change, Submission};
 
+mod autosave;
 mod messages;
 mod profile;
 pub(in crate::dock) use profile::Origin;
@@ -14,6 +15,7 @@ mod store;
 mod tests;
 mod view;
 
+const BLUR: Key = "local-reply-save-on-blur";
 const LOAD: Key = "local-inbox-read";
 const SAVE: Key = "local-inbox-write";
 const WAKE: Key = "local-inbox-wake";
@@ -51,6 +53,8 @@ pub(crate) enum Command {
     Create,
     Back,
     Reply(String),
+    Blur(u64),
+    BlurSaved(u64),
     Save,
     Log,
     More,
@@ -107,6 +111,7 @@ pub(super) struct Local {
     failed: bool,
     error: Option<&'static str>,
     pending: Option<(Arc<Submission>, Next)>,
+    saving: Option<autosave::Save>,
     import: Option<Import>,
     filter: InboxFilter,
     account: Option<Account>,
@@ -529,6 +534,7 @@ impl Local {
     }
 
     fn flush(&mut self) -> Result<(), &'static str> {
+        self.flush_blur()?;
         if let Some((job, _)) = &self.pending {
             job.finish()?;
         } else if self.dirty() {
@@ -570,12 +576,9 @@ impl Sidebar {
     pub(crate) fn can_import_conversation(&self) -> bool {
         self.local_writable()
             && self.dock.inbox.composer.is_none()
-            && !self
-                .dock
-                .inbox
-                .local
-                .as_ref()
-                .is_some_and(|l| l.pending.is_some() || l.dirty() || l.import.is_some())
+            && !self.dock.inbox.local.as_ref().is_some_and(|l| {
+                l.pending.is_some() || l.saving.is_some() || l.dirty() || l.import.is_some()
+            })
     }
 
     pub(crate) fn local_reply_key(
@@ -593,7 +596,7 @@ impl Sidebar {
             if local.writable
                 && local.current().is_some()
                 && local.menu == Menu::None
-                && local.pending.is_none()
+                && !local.busy()
             {
                 return match shortcut.key {
                     peel::ShortcutKey::Enter => Some(command(Command::Log)),
@@ -619,7 +622,10 @@ impl Sidebar {
         if !self.dock.library.available()
             || self.dock.inbox.composer.is_some()
             || self.dock.inbox.local.as_ref().is_some_and(|local| {
-                local.dirty() || local.pending.is_some() || local.import.is_some()
+                local.dirty()
+                    || local.pending.is_some()
+                    || local.saving.is_some()
+                    || local.import.is_some()
             })
         {
             return Err("Finish the current Inbox edit first.".into());
@@ -645,7 +651,11 @@ impl Sidebar {
         self.compact_detail = true;
         self.dock.page = Page::Inbox;
         if let Some(local) = &mut self.dock.inbox.local {
-            if local.pending.is_some() || local.dirty() || local.import.is_some() {
+            if local.pending.is_some()
+                || local.saving.is_some()
+                || local.dirty()
+                || local.import.is_some()
+            {
                 cx.focus(if local.import.is_some() {
                     "local-from"
                 } else {
@@ -678,9 +688,13 @@ impl Sidebar {
             self.show_local(None, false, cx);
             return;
         }
-        let Some(local) = self.dock.inbox.local.as_ref() else {
+        let Some(local) = self.dock.inbox.local.as_mut() else {
             return;
         };
+        if local.intercept(&cmd, cx) {
+            return;
+        }
+        let local = self.dock.inbox.local.as_ref().expect("local view");
         match cmd {
             Command::PersonLoaded(generation, result) => {
                 self.received_profile(generation, result, cx)
