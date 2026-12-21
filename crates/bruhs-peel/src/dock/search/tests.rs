@@ -1,0 +1,217 @@
+use super::*;
+use bruhs_models::{
+    CaptureKind, CaptureRecord, FinanceAccount, Habit, InboxConversation, InboxMessage,
+    InboxSource, KnowledgeDocument, LifeContext, MeetingNote, PersonProfile, SourceClip,
+};
+use peel::{Control, Input, Session, Shortcut};
+use serde_json::json;
+use std::{fs, path::Path};
+
+fn start(path: &Path) -> Session<Sidebar> {
+    let mut app = Sidebar::fixture();
+    app.dock.library.source = Some(path.to_owned());
+    let mut ui = Session::new(app, 390., 780.);
+    ui.take_requests();
+    assert!(ui.input("apps", Input::Activate));
+    assert!(ui.input("apps-list", Input::Open(10)));
+    assert_eq!(ui.take_focus(), Some(QUERY));
+    ui
+}
+
+fn complete(ui: &mut Session<Sidebar>) {
+    let mut jobs = ui.take_requests();
+    assert_eq!(jobs.len(), 1);
+    assert!(ui.complete(jobs.pop().unwrap().run().unwrap()));
+}
+
+fn saved(path: &Path) -> Vec<u8> {
+    let mut message = InboxConversation::new(InboxSource::Import, "Roadmap", Vec::new(), 2);
+    message
+        .messages
+        .push(InboxMessage::incoming("Sam", "Team outing", 2));
+    let mut life = LifeContext::default();
+    life.finance
+        .accounts
+        .push(FinanceAccount::manual("Allowance", 9001, 1));
+    life.health.habits.push(Habit::weekly("Stretch", 3));
+    let mut linked = CaptureRecord::new(CaptureKind::Note, "Converted", 1).unwrap();
+    linked.target_id = Some("other".into());
+    let bytes = serde_json::to_vec(&json!({
+        "threads":[],
+        "credentials":"secrettoken",
+        "people_cache":{"records":[PersonProfile::new("Haskell")]},
+        "knowledge_documents":[KnowledgeDocument::new("Launch checklist","Confirm delivery",3)],
+        "source_clips":[SourceClip::new("Tutorial","https://example.invalid","Meditation",4)],
+        "inbox_conversations":[message],
+        "captures":[linked,CaptureRecord::new(CaptureKind::Note,"Laundry",1).unwrap(),CaptureRecord::new(CaptureKind::MessageDraft,"Repair estimate",1).unwrap()],
+        "life_context":life,
+        "meeting_cache":{
+            "records":{"m":{"id":"m","title":"Workshop","started_at_ms":1,"status":"ended","audio_path":"hiddenrecording","created_at":1,"updated_at":1}},
+            "transcripts":{"m":[{"id":"s","meeting_id":"m","start_ms":1,"end_ms":30,"text":"Escalation policy","confidence":0.9,"partial":false}]}
+        }
+    })).unwrap();
+    fs::write(path, &bytes).unwrap();
+    bytes
+}
+
+#[test]
+fn workspace_search_ranks_typed_local_records_and_never_reads_audio_or_unrelated_fields() {
+    let root = bruhs_os::temp::tempdir().unwrap();
+    let path = root.path().join("workspace.json");
+    let bytes = saved(&path);
+    let catalog = index::read(&path).unwrap();
+    for (query, kind) in [
+        ("Haskell", Kind::Person),
+        ("delivery", Kind::Document),
+        ("meditation", Kind::Clip),
+        ("Outing", Kind::Conversation),
+        ("workshop meeting", Kind::Meeting),
+        ("escalation", Kind::Transcript),
+        ("stretch", Kind::Health),
+        ("allowance", Kind::Finance),
+        ("Laundry", Kind::Document),
+        ("Repair", Kind::Conversation),
+    ] {
+        let hits = catalog.index.search(query, 1);
+        assert_eq!(
+            hits.first().map(|hit| hit.document.kind),
+            Some(kind),
+            "{query}"
+        );
+    }
+    for hidden in ["secrettoken", "converted", "hiddenrecording", "9001"] {
+        assert!(catalog.index.search(hidden, 1).is_empty());
+    }
+    assert_eq!(fs::read(path).unwrap(), bytes);
+}
+
+#[test]
+fn workspace_search_opens_typed_documents_clips_people_and_read_only_captures() {
+    let root = bruhs_os::temp::tempdir().unwrap();
+    let path = root.path().join("workspace.json");
+    let bytes = saved(&path);
+    for (query, key, phrase) in [
+        ("delivery", "knowledge-detail", "Confirm delivery"),
+        ("meditation", "knowledge-detail", "Meditation"),
+        ("haskell", "people-profile", "Haskell"),
+        ("laundry", "search-detail", "Laundry"),
+        ("repair", "search-detail", "Repair estimate"),
+        ("outing", "search-detail", "Team outing"),
+        ("escalation", "search-detail", "Escalation policy"),
+    ] {
+        let mut ui = start(&path);
+        assert!(ui.input(QUERY, Input::Edit(query.into())));
+        complete(&mut ui);
+        assert!(ui.input(QUERY, Input::Activate), "{query}");
+        if key != "search-detail" {
+            complete(&mut ui);
+        }
+        let Control::Document { text, .. } = &ui.node(key).unwrap().control else {
+            panic!()
+        };
+        assert!(text.text().contains(phrase), "{query}");
+        assert!(ui.node("knowledge-edit").is_none());
+        if key == "search-detail" {
+            assert!(ui.input("search-return", Input::Activate));
+            assert_eq!(ui.take_focus(), Some(QUERY));
+            assert!(ui.node(LIST).is_some());
+        }
+        assert!(ui.take_requests().is_empty());
+    }
+    assert_eq!(fs::read(path).unwrap(), bytes);
+}
+
+#[test]
+fn workspace_search_suppresses_old_results_after_exit_and_rejects_invalid_sources() {
+    let root = bruhs_os::temp::tempdir().unwrap();
+    let path = root.path().join("workspace.json");
+    saved(&path);
+    let mut ui = start(&path);
+    let stale = ui.take_requests().pop().unwrap().run().unwrap();
+    assert!(ui.input("search-chat", Input::Activate));
+    assert!(ui.shortcut(Shortcut::character('f', true, false), Some("draft")));
+    assert!(!ui.complete(stale));
+    let doc = KnowledgeDocument::new("Duplicate", "", 1);
+    let invalid = json!({"knowledge_documents":[doc,doc]}).to_string();
+    fs::write(&path, &invalid).unwrap();
+    complete(&mut ui);
+    assert!(ui.model().dock.search.failed);
+    assert!(ui.input(QUERY, Input::Edit("Duplicate".into())));
+    assert!(ui.node(LIST).is_none());
+    assert_eq!(fs::read_to_string(&path).unwrap(), invalid);
+    saved(&path);
+    assert!(ui.input("search-refresh", Input::Activate));
+    complete(&mut ui);
+    assert!(!ui.model().dock.search.failed);
+    assert!(ui.input(QUERY, Input::Edit("Laundry".into())));
+    assert!(ui.node(LIST).is_some());
+    #[cfg(unix)]
+    {
+        let link = root.path().join("symlink");
+        std::os::unix::fs::symlink(&path, &link).unwrap();
+        assert!(index::read(&link).is_err());
+    }
+    assert!(index::read(root.path()).is_err());
+}
+
+#[test]
+fn workspace_search_routes_to_live_records_with_original_edit_permissions() {
+    let bytes = serde_json::to_vec(&json!({
+        "threads":[{"id":"a","title":"Thread","project_name":"","messages":[{"role":"assistant","content":"Ignored private text","local_only":true},{"role":"assistant","content":"Visible","thinking":"Invisible thought"}]}],
+        "projects":[{"id":"p","name":"Workspace"}],
+        "work_items":[{"id":"t","title":"Task","project_id":"p","description":"External review","priority":"none","status":"todo","updated_at":1}],
+        "calendar_events":[{"id":"e","title":"Lunch","start_at":"2026-06-01T11:00:00","end_at":"2026-06-01T12:00:00","all_day":false}],
+        "google_events":[{"id":"g","title":"Invitation","attendees":[{"email":"work@example.invalid","display_name":"Camille"}],"start_at_ms":1800000000000_i64,"end_at_ms":1800003600000_i64,"all_day":false,"created_at":1,"updated_at":1}],
+        "meeting_notes":[MeetingNote::new("Meeting".into(),"Agreements".into(),1).unwrap()]
+    })).unwrap();
+    let mut app = crate::snapshot::decode(&bytes, bruhs_models::EpochMs::now()).unwrap();
+    let search = index::local(&app);
+    for query in ["private", "invisible"] {
+        assert!(search.search(query, 1).is_empty());
+    }
+    app.visible = true;
+    let mut ui = Session::new(app, 1280., 760.);
+    for (query, key) in [
+        ("workspace", "task-new"),
+        ("external review", "task-detail-title"),
+        ("agreements", "agenda-title"),
+        ("Lunch", "agenda-title"),
+        ("Camille", "agenda-cancel"),
+    ] {
+        assert!(
+            ui.shortcut(Shortcut::character('f', true, false), None),
+            "{query}"
+        );
+        assert!(ui.input(QUERY, Input::Edit(query.into())));
+        assert!(ui.input(QUERY, Input::Activate), "{query}");
+        assert_eq!(ui.take_focus(), Some(key), "{query}");
+        if key.starts_with("agenda-") {
+            assert_eq!(ui.node("agenda-save").is_none(), query == "Camille");
+            assert!(!ui.shortcut(Shortcut::character('f', true, false), Some(key)));
+            assert!(ui.input("agenda-cancel", Input::Activate));
+        }
+    }
+}
+
+#[test]
+fn workspace_search_keeps_an_open_scheduling_link_while_saved_hits_arrive() {
+    let root = bruhs_os::temp::tempdir().unwrap();
+    let path = root.path().join("workspace.json");
+    saved(&path);
+    let mut app = Sidebar::fixture();
+    app.dock.library.source = Some(path);
+    Arc::make_mut(&mut app.dock.agenda.preferences)
+        .links
+        .push(bruhs_models::SchedulingLink::new("Delivery slot", 30));
+    let mut ui = Session::new(app, 1280., 760.);
+    ui.take_requests();
+    assert!(ui.shortcut(Shortcut::character('f', true, false), Some("draft")));
+    assert!(ui.input(QUERY, Input::Edit("delivery".into())));
+    assert!(ui.input(QUERY, Input::Activate));
+    assert_eq!(ui.take_focus(), Some("search-return"));
+    complete(&mut ui);
+    assert!(ui.node("search-detail").is_some());
+    assert!(ui.input("search-return", Input::Activate));
+    assert_eq!(ui.model().dock.search.rows.items().len(), 2);
+    assert_eq!(ui.take_focus(), Some(QUERY));
+}

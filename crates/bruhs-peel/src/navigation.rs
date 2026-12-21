@@ -222,6 +222,7 @@ impl Sidebar {
             for action in palette::grouped_actions(needle) {
                 let available = match action.action {
                     Command::NavChat
+                    | Command::NavSearch
                     | Command::NavTasks
                     | Command::NewTask
                     | Command::NavCalendar
@@ -598,6 +599,7 @@ impl Sidebar {
                             }
                         }
                     }
+                    Target::Command(Command::NavSearch) => self.open_search(cx),
                     Target::Command(Command::NavInbox) => self.open_inbox(cx),
                     Target::Command(Command::NewDocument) => {
                         self.create_knowledge(Creation::Document, cx)

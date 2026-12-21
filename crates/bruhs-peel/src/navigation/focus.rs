@@ -63,6 +63,7 @@ impl Area {
             "panel-toggle" | "terminal-toggle" | "terminal-chat" | "details-toggle" => {
                 Self::Content
             }
+            _ if key.starts_with("search-filter-") => Self::Sidebar,
             "terminal" => Self::Terminal,
             _ if key.starts_with("terminal-") => Self::Terminal,
             _ if key.starts_with("detail-") => Self::Details,
@@ -78,6 +79,8 @@ impl Area {
 
     fn defaults(self, page: Workspace) -> &'static [Key] {
         match self {
+            Self::Sidebar if page == Workspace::Search => &["search-filter-all", "palette"],
+            Self::Content if page == Workspace::Search => &["search-query", "search-return"],
             Self::Sidebar => &["filter", "threads", "palette"],
             Self::Content if page == Workspace::Terminal => &["terminal-chat", "toggle", "back"],
             Self::Content if !page.away() => &["reply", "toggle", "back"],

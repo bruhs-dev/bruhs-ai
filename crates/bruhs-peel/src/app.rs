@@ -84,7 +84,7 @@ impl App for Sidebar {
             return self.dock.inbox.cancel_reader();
         }
         if self.dock.page.away() {
-            return self.library_cancel();
+            return self.search_cancel().or_else(|| self.library_cancel());
         }
         self.mention_cancel(focus)
             .or_else(|| self.slash_cancel(focus))
@@ -188,6 +188,7 @@ impl App for Sidebar {
             && !matches!(
                 command,
                 "command.palette"
+                    | "search.open"
                     | "calendar.planDay"
                     | "chat.new"
                     | "sidebar.toggle"
@@ -206,6 +207,7 @@ impl App for Sidebar {
             {
                 Some(Action::Mention(chat::mentions::Event::Start))
             }
+            "search.open" => Some(Action::Dock(dock::Event::OpenSearch)),
             "calendar.planDay" => Some(Action::Dock(dock::Event::PlanDay)),
             "settings.open" => Some(Action::Dock(dock::Event::Settings(
                 focus.unwrap_or(self.dock.page.focus()),
@@ -399,19 +401,8 @@ impl App for Sidebar {
         if compact && !self.compact_detail {
             return self.sidebar(true).padding(12);
         }
-        match self.dock.page {
-            dock::Page::Chat => {}
-            dock::Page::Terminal => return self.terminal_page(compact, bounds),
-            dock::Page::Tasks => return self.tasks_view(compact, bounds),
-            dock::Page::Life => return self.life_view(compact, bounds),
-            dock::Page::Inbox => return self.inbox_view(compact, bounds),
-            dock::Page::Boards => return self.dock.boards.view(bounds),
-            dock::Page::Knowledge | dock::Page::People => {
-                return self.library_view(compact, bounds)
-            }
-            dock::Page::Calendar | dock::Page::Meetings => {
-                return self.agenda_view(compact, bounds)
-            }
+        if let Some(view) = self.workspace_view(compact, bounds) {
+            return view;
         }
         let current = &self.threads[&self.current];
         let found = self.thread_found();
@@ -937,6 +928,7 @@ impl App for Sidebar {
                     | Action::Model(_)
                     | Action::NewThread { .. }
             );
+        let in_search = self.dock.page == dock::Page::Search;
         let in_meetings = self.dock.page == dock::Page::Meetings;
         let in_library = self.dock.page.library();
         let in_boards = self.dock.page == dock::Page::Boards;
@@ -972,6 +964,9 @@ impl App for Sidebar {
         }
         self.reconcile_widgets(cx);
         self.reconcile_pictures(cx);
+        if in_search && self.dock.page != dock::Page::Search {
+            self.dock.search.leave(cx);
+        }
         if in_boards && self.dock.page != dock::Page::Boards {
             self.dock.boards.leave(cx);
         }

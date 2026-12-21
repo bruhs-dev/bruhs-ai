@@ -33,7 +33,7 @@ struct Cache {
 }
 
 #[derive(Default)]
-struct Object<T>(T);
+pub(in crate::dock) struct Object<T>(pub(in crate::dock) T);
 
 impl<'de, T: Deserialize<'de>> Deserialize<'de> for Object<T> {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
@@ -55,7 +55,7 @@ impl<'de, T: Deserialize<'de>> Deserialize<'de> for Object<T> {
     }
 }
 
-fn workspace<T: Default + DeserializeOwned>(source: &Path) -> Result<T, ()> {
+pub(in crate::dock) fn workspace<T: Default + DeserializeOwned>(source: &Path) -> Result<T, ()> {
     state_file::reject_non_file(source).map_err(|_| ())?;
     let file = match File::open(source) {
         Ok(file) => file,
@@ -67,7 +67,10 @@ fn workspace<T: Default + DeserializeOwned>(source: &Path) -> Result<T, ()> {
         .map_err(|_| ())
 }
 
-fn records<T>(rows: Vec<Object<T>>, key: impl Fn(&T) -> &str) -> Result<Vec<T>, ()> {
+pub(in crate::dock) fn records<T>(
+    rows: Vec<Object<T>>,
+    key: impl Fn(&T) -> &str,
+) -> Result<Vec<T>, ()> {
     let mut seen = HashSet::with_capacity(rows.len());
     for Object(row) in &rows {
         let id = key(row);
@@ -118,7 +121,7 @@ struct MeetingCache {
     records: Vec<bruhs_models::Meeting>,
 }
 
-fn meeting_records<'de, D: Deserializer<'de>>(
+pub(in crate::dock) fn meeting_records<'de, D: Deserializer<'de>>(
     deserializer: D,
 ) -> Result<Vec<bruhs_models::Meeting>, D::Error> {
     struct Meetings;

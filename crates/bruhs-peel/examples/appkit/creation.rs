@@ -93,6 +93,8 @@ enum Step {
     SavedDocument,
     SavedClip,
     Board,
+    Search,
+    SearchDocument,
 }
 
 fn advance(step: Step, directory: &Path, workspace: &Path) -> Option<Step> {
@@ -103,6 +105,8 @@ fn advance(step: Step, directory: &Path, workspace: &Path) -> Option<Step> {
         Step::Document => "knowledge-title",
         Step::SavedDocument | Step::SavedClip => "knowledge-detail",
         Step::Board => "board-surface",
+        Step::Search => "search-results",
+        Step::SearchDocument => "knowledge-detail",
     };
     if find_control(window, ready).is_none() {
         return Some(step);
@@ -249,6 +253,51 @@ fn advance(step: Step, directory: &Path, workspace: &Path) -> Option<Step> {
             let editor = draft(window);
             assert!(window.firstResponder().as_deref() == Some(&*editor));
             assert_eq!(editor.string().to_string(), DRAFT);
+            results(
+                window,
+                "everything, instantly",
+                &["Search, everything, instantly"],
+            );
+            enter(window);
+            type_field(
+                window,
+                "search-query",
+                bruhs_models::search_copy::PLACEHOLDER,
+                "forecast",
+            );
+            Some(Step::Search)
+        }
+        Step::Search => {
+            let table = control(window, "search-results")
+                .downcast::<NSTableView>()
+                .expect("search results");
+            assert_eq!(table.numberOfRows(), 2);
+            assert!(row_name(&table, 0).contains(CLIP));
+            assert!(row_name(&table, 1).contains(NOTE));
+            assert_eq!(table.selectedRow(), 0);
+            send_key(window, "\u{f701}", 125, Mod::Function);
+            assert_eq!(table.selectedRow(), 1);
+            capture(window, directory, "workspace-search");
+            enter(window);
+            Some(Step::SearchDocument)
+        }
+        Step::SearchDocument => {
+            assert!(shortcut(window, "f", 3, true));
+            type_field(
+                window,
+                "search-query",
+                bruhs_models::search_copy::PLACEHOLDER,
+                "irrigation",
+            );
+            let table = control(window, "search-results")
+                .downcast::<NSTableView>()
+                .expect("task search");
+            assert!(row_name(&table, 0).contains(TASK));
+            capture(window, directory, "workspace-search-task");
+            send_key(window, "\u{1b}", 53, Mod::empty());
+            assert!(find_control(window, "search-results").is_none());
+            send_key(window, "\u{1b}", 53, Mod::empty());
+            assert_eq!(draft(window).string().to_string(), DRAFT);
             None
         }
     }

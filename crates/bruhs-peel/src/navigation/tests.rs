@@ -1104,3 +1104,46 @@ fn apple_palette_terminal_page_reuses_shells_without_exposing_the_chat_drawer() 
     assert!(ui.node("terminal").unwrap().bounds.height < 320.);
     assert!(ui.node("draft").is_some());
 }
+
+#[test]
+fn apple_palette_search_opens_a_saved_message_without_indexing_the_draft() {
+    let mut ui = workspace();
+    assert!(ui.input("draft", Input::Edit("half written".into())));
+    assert!(ui.shortcut(primary(), Some("draft")));
+    assert!(ui.input("command-query", Input::Edit("everything, instantly".into())));
+    assert!(
+        ui.input("command-query", Input::Activate),
+        "missing workspace search destination"
+    );
+    assert_eq!(ui.take_focus(), Some("search-query"));
+    assert!(ui.input("search-query", Input::Edit("half written".into())));
+    assert!(ui.node("search-empty").is_some());
+    assert!(ui.input("search-query", Input::Edit("orange CAFÉ".into())));
+    assert!(ui.input("search-filter-tasks", Input::Activate));
+    assert!(ui.node("search-empty").is_some());
+    assert!(ui.input("search-filter-chat", Input::Activate));
+    assert!(ui.input("search-query", Input::Activate));
+    assert_eq!(ui.model().current, "beta");
+    assert_eq!(ui.model().threads["general"].draft, "half written");
+    assert_eq!(ui.take_focus(), Some("draft"));
+}
+
+#[test]
+fn apple_palette_search_shortcut_clears_the_query_and_returns_to_chat() {
+    let mut ui = workspace();
+    let find = Shortcut::character('f', true, false);
+    assert!(
+        ui.shortcut(find, Some("draft")),
+        "missing global search shortcut"
+    );
+    assert_eq!(ui.take_focus(), Some("search-query"));
+    assert!(ui.input("search-query", Input::Edit("room".into())));
+    let obsolete = ui.node("search-results").unwrap().selected.unwrap();
+    assert!(ui.input("search-query", Input::Edit("Alpha".into())));
+    ui.input("search-results", Input::Open(obsolete));
+    assert_eq!(ui.model().current, "general");
+    assert!(ui.input("search-query", Input::Cancel));
+    assert!(ui.node("search-results").is_none());
+    assert!(ui.input("search-query", Input::Cancel));
+    assert_eq!(ui.take_focus(), Some("draft"));
+}

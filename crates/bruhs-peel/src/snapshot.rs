@@ -387,6 +387,20 @@ impl History {
         ))
     }
 
+    pub(super) fn search_text(&self) -> String {
+        self.messages
+            .iter()
+            .filter(|message| {
+                !message.streaming
+                    && !message.local_only
+                    && message.error.is_none()
+                    && matches!(message.role.as_str(), "user" | "assistant")
+            })
+            .map(|message| message.content.as_str())
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
     pub(super) fn matches_message(&self, mut matches: impl FnMut(&str) -> bool) -> bool {
         self.messages
             .iter()

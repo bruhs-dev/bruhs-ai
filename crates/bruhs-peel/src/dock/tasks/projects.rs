@@ -3,7 +3,7 @@ use super::*;
 #[derive(Clone, Serialize, Deserialize)]
 pub(crate) struct Project {
     pub(crate) id: String,
-    pub(super) name: String,
+    pub(in crate::dock) name: String,
 }
 
 #[derive(Clone, Copy)]
