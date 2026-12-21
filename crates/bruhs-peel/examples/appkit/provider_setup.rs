@@ -230,6 +230,14 @@ impl Scene {
             }
             11 => {
                 super::local_inbox::type_field(w, "acp-command", "/fixtures/pear-agent");
+                press(w, "acp-source-kiro");
+                assert!(find_control(w, "acp-args").is_none());
+                capture(w, &self.dir, "kiro");
+                press(w, "acp-source-command");
+                let field = control(w, "acp-command")
+                    .downcast::<objc2_app_kit::NSTextField>()
+                    .expect("restored command");
+                assert_eq!(field.stringValue().to_string(), "/fixtures/pear-agent");
                 capture(w, &self.dir, "custom-command");
                 press(w, "acp-next");
             }

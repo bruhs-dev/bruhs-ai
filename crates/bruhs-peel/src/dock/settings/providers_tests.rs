@@ -665,3 +665,36 @@ fn settings_providers_keep_literal_arguments_and_refuse_a_stale_custom_provider_
         "Changed elsewhere"
     );
 }
+
+#[test]
+fn settings_providers_kiro_preserves_command_drafts_and_inherits_the_driver_defaults() {
+    let host = Arc::new(Host::default());
+    let mut ui = open(&host);
+    run(&mut ui);
+    assert!(ui.input("acp-add-provider", Input::Activate));
+    assert!(ui.input("acp-command", Input::Edit("/fixtures/plum".into())));
+    assert!(ui.input("acp-args", Input::Edit("--keep-this".into())));
+    assert!(
+        ui.input("acp-source-kiro", Input::Activate),
+        "missing Kiro provider source"
+    );
+    assert!(ui.node("acp-args").is_none());
+    assert!(ui.input("acp-command", Input::Edit("/fixtures/kiro".into())));
+    assert!(ui.input("acp-source-command", Input::Activate));
+    let Control::Field { value, .. } = &ui.node("acp-command").unwrap().control else {
+        panic!()
+    };
+    assert_eq!(value, "/fixtures/plum");
+    assert!(ui.input("acp-source-kiro", Input::Activate));
+    assert!(ui.input("acp-next", Input::Activate));
+    assert!(ui.input("acp-name", Input::Edit("My team".into())));
+    assert!(ui.input("acp-id", Input::Edit(String::new())));
+    assert!(ui.node("acp-models").is_none());
+    assert!(ui.input("acp-save", Input::Activate));
+    run(&mut ui);
+    let saved = host.instance.lock().unwrap().clone().unwrap();
+    assert_eq!(
+        saved,
+        AcpInstance::kiro("kiro_my-team".into(), "My team".into(), "/fixtures/kiro")
+    );
+}
