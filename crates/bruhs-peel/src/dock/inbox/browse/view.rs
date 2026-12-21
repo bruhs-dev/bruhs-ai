@@ -492,7 +492,7 @@ impl Inbox {
         if let Some(local) = &self.local {
             return local.sidebar();
         }
-        self.browse.folders()
+        self.browse.folders(self.composer.as_ref())
     }
 }
 
@@ -500,9 +500,6 @@ impl Sidebar {
     pub(crate) fn inbox_view(&self, compact: bool, bounds: Rect) -> View<Action> {
         if let Some(local) = &self.dock.inbox.local {
             return self.local_inbox_view(local, compact, bounds);
-        }
-        if let Some(composer) = &self.dock.inbox.composer {
-            return composer.view(bounds.width < 530.);
         }
         let browse = &self.dock.inbox.browse;
         let sidebar = self.visible && !compact;
@@ -512,6 +509,21 @@ impl Sidebar {
             } else {
                 0.
             };
+        if let Some(composer) = &self.dock.inbox.composer {
+            let pane = column([
+                row([self.dock_back(compact), spacer()])
+                    .padding_xy(12, 0)
+                    .height(if compact { 44 } else { 42 }),
+                spacer().height(1).background(appearance::theme().surface),
+                composer.view(width, bounds.height),
+            ])
+            .gap(0);
+            return row(sidebar
+                .then(|| self.sidebar(false))
+                .into_iter()
+                .chain([pane]))
+            .gap(0);
+        }
         let narrow = width < 510.;
         let wide = bounds.width >= SPLIT_WIDTH;
         let split = wide && browse.selected.is_some();

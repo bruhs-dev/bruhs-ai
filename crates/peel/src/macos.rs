@@ -63,6 +63,7 @@ enum Event {
     Wheel(Retained<NSEvent>),
     DocumentKey(Retained<NSEvent>),
     Shortcut(Shortcut, u16, bool),
+    ControlReturn(bool),
     Paste,
     Release(ShortcutRelease),
     Character(char),
@@ -224,6 +225,10 @@ define_class!(
                 && send(Event::Range(objc2::Message::retain(event))) {return;}
             if event.r#type()==NSEventType::KeyDown && event.keyCode()==53 && send(Event::CancelRange) {return;}
             if event.r#type()==NSEventType::ScrollWheel && send(Event::Wheel(objc2::Message::retain(event))) {return;}
+            if event.r#type()==NSEventType::KeyDown && matches!(event.keyCode(),36|76)
+                && event.modifierFlags().contains(NSEventModifierFlags::Control)
+                && !event.modifierFlags().intersects(NSEventModifierFlags::Command|NSEventModifierFlags::Option|NSEventModifierFlags::Shift)
+                && send(Event::ControlReturn(event.isARepeat())) {return;}
             if event.r#type()==NSEventType::KeyDown && !event.modifierFlags().intersects(NSEventModifierFlags::Command | NSEventModifierFlags::Option)
                 && shortcut(event).is_some_and(|key|send(Event::Shortcut(key,event.keyCode(),event.isARepeat()))) {return;}
             if event.r#type()==NSEventType::KeyDown && self.firstResponder().as_deref().is_some_and(document::is_document)

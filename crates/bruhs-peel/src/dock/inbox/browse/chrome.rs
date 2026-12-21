@@ -21,7 +21,7 @@ pub(super) fn hint(key: Key, name: impl Into<peel::Caption>) -> View<Action> {
 const ACCOUNT_KEYS: [Key; 3] = ["mail-account-1", "mail-account-2", "mail-account-3"];
 
 impl Browse {
-    pub(super) fn folders(&self) -> View<Action> {
+    pub(super) fn folders(&self, composer: Option<&mail::Composer>) -> View<Action> {
         let theme = appearance::theme();
         let folders = [
             ("mail-folder-inbox", icons::INBOX),
@@ -34,7 +34,7 @@ impl Browse {
             .into_iter()
             .zip(InboxFilter::ALL)
             .map(|((key, icon), filter)| {
-                let active = self.filter == filter;
+                let active = composer.is_none() && self.filter == filter;
                 let name = filter.label();
                 button(key, name, change(Change::Filter(filter)))
                     .control_style(ControlStyle {
@@ -50,7 +50,9 @@ impl Browse {
                         }),
                         ..Default::default()
                     })
-                    .enabled(self.mailbox().is_some())
+                    .enabled(
+                        self.mailbox().is_some() && composer.is_none_or(mail::Composer::can_leave),
+                    )
                     .height(30)
             });
         column(rows.chain([spacer()])).padding(8).gap(4)

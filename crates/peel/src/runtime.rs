@@ -175,6 +175,10 @@ pub trait App: 'static {
     fn shortcut(&self, _shortcut: Shortcut, _focus: Option<Key>) -> Option<Self::Action> {
         None
     }
+    #[cfg(target_os = "macos")]
+    fn control_return(&self, _focus: Key) -> Option<Self::Action> {
+        None
+    }
     /// Override for push-to-talk or other commands that need an editor
     /// selection or a matching release after the first responder changes.
     /// The reader returns only validated UTF-8 ranges from mounted editors.

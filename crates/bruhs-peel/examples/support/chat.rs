@@ -708,13 +708,16 @@ fn saved_mail(
                     assert_eq!(reply, &target);
                     (client, None, 1)
                 }
-                draft::Operation::Review { client, local: 1 } => {
+                draft::Operation::Review {
+                    client,
+                    local: local @ (1 | 2),
+                } => {
                     let review = MailSendReview {
                         host_id: "host-a".into(),
                         mailbox_id: "box-a".into(),
                         client_id: client.clone(),
                         draft_id: "draft".into(),
-                        revision: 2,
+                        revision: local + 1,
                         connection_id: "new-connection".into(),
                         digest: "synthetic".into(),
                         from: MailAddress {
@@ -728,7 +731,7 @@ fn saved_mail(
                         mime_size_bytes: 10,
                         mime_sha256: "synthetic".into(),
                     };
-                    (client, Some(review), 2)
+                    (client, Some(review), local + 1)
                 }
                 _ => panic!("This synthetic probe only saves and previews a reply"),
             };

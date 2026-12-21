@@ -119,6 +119,10 @@ impl App for Sidebar {
         self.page_character(ch, focus)
     }
 
+    #[cfg(target_os = "macos")]
+    fn control_return(&self, focus: Key) -> Option<Action> {
+        self.mail_return(focus)
+    }
     fn shortcut_press(
         &self,
         shortcut: Shortcut,
@@ -169,6 +173,18 @@ impl App for Sidebar {
         }
         let editable = focus.is_some_and(|f| f.accepts_text);
         let focus = focus.map(|f| f.key);
+        if shortcut.primary
+            && !shortcut.shift
+            && !shortcut.alt
+            && shortcut.key == ShortcutKey::Enter
+        {
+            if let Some(action) = focus.and_then(|key| self.mail_return(key)) {
+                return Some(ShortcutPress::Hold {
+                    action,
+                    release: Box::new(|_| None),
+                });
+            }
+        }
         if let Some(action) = self.local_reply_key(shortcut, focus) {
             return Some(ShortcutPress::Action(action));
         }

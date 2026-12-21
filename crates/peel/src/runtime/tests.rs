@@ -138,3 +138,40 @@ fn anchor_fallback_never_selects_an_unrelated_row_after_switching_lists() {
         "An unrelated mailbox inherited the previous row position"
     );
 }
+
+#[cfg(all(feature = "native", target_os = "macos"))]
+#[test]
+fn control_return_requires_an_opted_in_key_and_a_new_press_outside_dialogs() {
+    struct Confirm(usize);
+    impl App for Confirm {
+        type Action = ();
+        fn view(&self) -> View<()> {
+            crate::column([
+                crate::editor("notes", "Notes", 1, "", |_| ()),
+                crate::editor("review", "Review", 2, "", |_| ()),
+            ])
+        }
+        fn control_return(&self, focus: Key) -> Option<()> {
+            (focus != "notes").then_some(())
+        }
+        fn update(&mut self, (): (), _: &mut Context<()>) {
+            self.0 += 1;
+        }
+        fn dialog(&self, bounds: Rect) -> Option<Dialog<()>> {
+            (self.0 > 0).then(|| Dialog {
+                body: crate::button("cancel", "Cancel", ()),
+                bounds,
+                dismiss: (),
+            })
+        }
+    }
+    let mut ui = Session::new(Confirm(0), 400., 300.);
+    assert!(!ui.control_return(None, false));
+    assert!(!ui.control_return(Some("absent"), false));
+    assert!(!ui.control_return(Some("notes"), false));
+    assert!(ui.control_return(Some("review"), true));
+    assert_eq!(ui.model().0, 0);
+    assert!(ui.control_return(Some("review"), false));
+    assert!(!ui.control_return(Some("cancel"), false));
+    assert_eq!(ui.model().0, 1);
+}

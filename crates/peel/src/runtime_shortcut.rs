@@ -99,6 +99,23 @@ impl<M: App> Session<M> {
         })
     }
 
+    #[cfg(all(feature = "native", target_os = "macos"))]
+    pub(crate) fn control_return(&mut self, focus: Option<Key>, repeat: bool) -> bool {
+        if self.dialog.is_some() {
+            return false;
+        }
+        let Some(action) = focus
+            .and_then(|key| self.node(key))
+            .and_then(|node| self.model.control_return(node.key))
+        else {
+            return false;
+        };
+        if !repeat && self.pressed.is_none() {
+            self.dispatch(action);
+        }
+        true
+    }
+
     /// Simulate a tap, with the caret at the end for headless editors.
     pub fn shortcut(&mut self, shortcut: Shortcut, focus: Option<Key>) -> bool {
         let selection = |key| {

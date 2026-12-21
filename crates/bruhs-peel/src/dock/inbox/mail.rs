@@ -156,6 +156,7 @@ pub(crate) enum Event {
     Retry,
     Review,
     Approve(u64),
+    CloseReview(u64),
     Status,
     Recover(Recovery, String),
     Attach(u64),
@@ -225,6 +226,20 @@ impl Composer {
             && matches!(self.pending, None | Some(Operation::Save { .. }))
             && !self.closing
             && !self.picking
+    }
+
+    pub(super) fn can_leave(&self) -> bool {
+        !self.picking && !self.closing && !self.changed && self.pending.is_none()
+    }
+
+    fn reviewable(&self) -> bool {
+        self.editable()
+            && self.pending.is_none()
+            && !self.changed
+            && self
+                .draft
+                .as_ref()
+                .is_some_and(|draft| !draft.dirty && draft.local.is_some())
     }
 
     fn submit(&mut self, service: &InboxService, cx: &mut Context<Action>) {
@@ -369,6 +384,11 @@ impl Composer {
                 cx.focus("mail-attach");
             }
             _ if self.picking => {}
+            Event::CloseReview(token)
+                if token == self.generation && self.review.is_some() && self.can_leave() =>
+            {
+                return true
+            }
             Event::Back if self.review.is_some() => {
                 self.review = None;
                 cx.focus("mail-write-body");
@@ -401,7 +421,7 @@ impl Composer {
                     0 => &mut content.to,
                     1 => &mut content.cc,
                     2 => &mut content.bcc,
-                    3 => &mut content.subject,
+                    3 if draft.reply.is_none() => &mut content.subject,
                     4 => &mut content.body,
                     _ => return false,
                 };
@@ -438,8 +458,8 @@ impl Composer {
                 self.files_change(FileChange::Remove(id), service, cx);
             }
             Event::Recover(kind, id) => self.recover(kind, id, service, cx),
-            Event::Review if self.editable() && !self.changed => {
-                let Some(draft) = self.draft.as_ref().filter(|d| !d.dirty) else {
+            Event::Review if self.reviewable() => {
+                let Some(draft) = self.draft.as_ref() else {
                     return false;
                 };
                 let Some(local) = draft.local else {
@@ -536,6 +556,39 @@ impl Composer {
             _ => {}
         }
         false
+    }
+}
+
+impl Sidebar {
+    pub(crate) fn mail_return(&self, focus: Key) -> Option<Action> {
+        if self.dock.page != Page::Inbox
+            || self.dock.open()
+            || self.menu.is_some()
+            || self.picker.is_some()
+            || self.snooze.open()
+            || self.details_modal()
+            || self.panel.choosing_editor()
+            || self
+                .dictation()
+                .is_some_and(crate::chat::Dictation::visible)
+        {
+            return None;
+        }
+        let composer = self.dock.inbox.composer.as_ref()?;
+        match focus {
+            "mail-write-to" | "mail-write-cc" | "mail-write-bcc" | "mail-write-subject"
+            | "mail-write-body" | "mail-review"
+                if composer.reviewable() =>
+            {
+                Some(action(Event::Review))
+            }
+            "mail-preview" | "mail-edit-review" | "mail-send"
+                if composer.review.is_some() && composer.pending.is_none() =>
+            {
+                Some(action(Event::Approve(composer.generation)))
+            }
+            _ => None,
+        }
     }
 }
 

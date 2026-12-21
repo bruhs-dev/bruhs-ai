@@ -396,6 +396,12 @@ impl Inbox {
     }
 
     pub(super) fn browse_event(&mut self, event: Change, cx: &mut Context<Action>) {
+        if matches!(event, Change::Filter(_)) {
+            if self.composer.as_ref().is_some_and(|c| !c.can_leave()) {
+                return;
+            }
+            self.leave_composer();
+        }
         if let Some(service) = &self.service {
             self.browse.update(event, service, cx);
         }

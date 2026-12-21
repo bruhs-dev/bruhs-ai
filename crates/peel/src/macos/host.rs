@@ -345,7 +345,11 @@ impl<M: App> Host<M> {
             }
             Event::DialogButton(key) => return self.dialog_button(key),
             Event::Release(key) => self.ui.release_shortcut(key),
-            Event::DocumentKey(_) | Event::Character(_) | Event::Shortcut(..) | Event::Paste => {
+            Event::DocumentKey(_)
+            | Event::Character(_)
+            | Event::Shortcut(..)
+            | Event::ControlReturn(_)
+            | Event::Paste => {
                 let first = self.window.firstResponder();
                 if first
                     .as_deref()
@@ -380,6 +384,7 @@ impl<M: App> Host<M> {
                         };
                         Some(editor::selection(&e.view))
                     }),
+                    Event::ControlReturn(repeat) => self.ui.control_return(focus, repeat),
                     Event::Shortcut(shortcut, code, repeat) => {
                         self.ui
                             .press_shortcut(shortcut, focus, code, repeat, |editor| {
