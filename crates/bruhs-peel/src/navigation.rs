@@ -55,6 +55,7 @@ pub(super) struct Menu {
     servers: Option<Box<servers::Picker>>,
     board_project: Option<String>,
     share: share::Targets,
+    terminal_context: (Workspace, u64, Option<usize>),
 }
 
 impl Menu {
@@ -196,6 +197,11 @@ impl Sidebar {
         self.menu.as_ref().map(|menu| menu.dialog(bounds))
     }
 
+    fn terminal_context(&self) -> (Workspace, u64, Option<usize>) {
+        let thread = &self.threads[&self.current];
+        (self.dock.page, thread.key, thread.project)
+    }
+
     fn menu_for(&self, page: Page, restore: Key, query: String) -> Menu {
         let mut rows = Vec::new();
         let mut targets = Vec::new();
@@ -240,6 +246,10 @@ impl Sidebar {
                     }
                     Command::NavWhiteboards => self.dock.boards.storage.is_some(),
                     Command::LocalServers => self.panel.available(),
+                    Command::NavTerminal | Command::NewTerminal => self.terminal.available(),
+                    Command::ToggleTerminal if self.dock.page == Workspace::Terminal => {
+                        self.terminal.available()
+                    }
                     _ if self.dock.page.away() => false,
                     Command::CopyThreadLink
                     | Command::CopyThreadMarkdown
@@ -248,8 +258,9 @@ impl Sidebar {
                     | Command::CopyPromptLinkWithContext
                     | Command::CopyPullLink
                     | Command::CopyPullNumber
+                    | Command::OpenSystemTerminal
                     | Command::OpenInEditor => share.include(self, action.action),
-                    Command::ToggleTerminal | Command::NewTerminal => self.terminal.available(),
+                    Command::ToggleTerminal => self.terminal.available(),
                     Command::TogglePanel
                     | Command::ToggleFiles
                     | Command::ToggleDiff
@@ -364,6 +375,7 @@ impl Sidebar {
             servers: None,
             board_project,
             share,
+            terminal_context: self.terminal_context(),
         }
     }
 
@@ -506,6 +518,7 @@ impl Sidebar {
                         | Command::CopyPromptLinkWithContext
                         | Command::CopyPullLink
                         | Command::CopyPullNumber
+                        | Command::OpenSystemTerminal
                         | Command::OpenInEditor),
                     ) => menu.share.run(self, command, menu.restore, cx),
                     Target::Command(Command::PinThread) => {
@@ -539,8 +552,19 @@ impl Sidebar {
                         };
                         cx.emit(Action::Panel(Event::Toggle(tool)));
                     }
+                    Target::Command(
+                        Command::ToggleTerminal | Command::NavTerminal | Command::NewTerminal,
+                    ) if menu.terminal_context != self.terminal_context()
+                        || !self.terminal.available() =>
+                    {
+                        cx.focus(menu.restore);
+                    }
                     Target::Command(Command::ToggleTerminal) => {
                         cx.emit(Action::Terminal(super::terminal::Event::Toggle))
+                    }
+                    Target::Command(Command::NavTerminal) => self.open_terminal_page(false, cx),
+                    Target::Command(Command::NewTerminal) if self.dock.page.away() => {
+                        self.open_terminal_page(true, cx)
                     }
                     Target::Command(Command::NewTerminal) => {
                         cx.emit(Action::Terminal(super::terminal::Event::New))

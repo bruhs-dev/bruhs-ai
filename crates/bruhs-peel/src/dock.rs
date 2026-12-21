@@ -85,6 +85,7 @@ pub(super) struct Dock {
 pub(crate) enum Page {
     #[default]
     Chat,
+    Terminal,
     Inbox,
     Tasks,
     Calendar,
@@ -104,6 +105,7 @@ impl Page {
     pub fn focus(self) -> Key {
         match self {
             Self::Chat => "draft",
+            Self::Terminal => "terminal",
             Self::Inbox => "mail-refresh",
             Self::Knowledge | Self::People => "library-reload",
             Self::Tasks => "task-new",
@@ -138,7 +140,7 @@ fn action(event: Event) -> Action {
 }
 
 impl Sidebar {
-    fn dock_back(&self, compact: bool) -> View<Action> {
+    pub(super) fn dock_back(&self, compact: bool) -> View<Action> {
         let back = if compact {
             button("back", "Threads", Action::Back)
         } else {
@@ -172,6 +174,7 @@ impl Sidebar {
             Page::Tasks => ("Tasks", icons::LIST_CHECKS),
             Page::Inbox => ("Inbox", icons::INBOX),
             Page::Chat => ("Chat", icons::MESSAGE_SQUARE),
+            Page::Terminal => ("Terminal", icons::TERMINAL),
             _ => ("Agenda", icons::CALENDAR),
         };
         let dock = &self.components(compact, false).dock;

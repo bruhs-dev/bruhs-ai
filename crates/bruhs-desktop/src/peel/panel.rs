@@ -182,6 +182,21 @@ impl Backend for Tools {
             .map_err(|e| e.to_string())
     }
 
+    fn supports_system_terminal(&self) -> bool {
+        cfg!(target_os = "macos")
+    }
+
+    fn open_system_terminal(&self, root: Option<&str>) -> Result<(), String> {
+        let home;
+        let path = if let Some(root) = root {
+            project_root(root)?
+        } else {
+            home = bruhs_os::home_dir().ok_or("Home directory unavailable.")?;
+            &home
+        };
+        bruhs_core::editor::open_system_terminal(path).map_err(|e| e.to_string())
+    }
+
     fn open_editor(
         &self,
         root: &str,

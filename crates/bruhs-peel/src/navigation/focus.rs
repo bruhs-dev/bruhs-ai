@@ -21,6 +21,7 @@ const CHAT: &[Area] = &[
     Area::Panel,
     Area::Terminal,
 ];
+const TERMINAL: &[Area] = &[Area::Sidebar, Area::Content, Area::Terminal];
 const PAGE: &[Area] = &[Area::Sidebar, Area::Content];
 const SETTINGS: &[Area] = &[Area::SettingsNav, Area::SettingsContent];
 
@@ -59,7 +60,9 @@ impl Area {
             "draft" | "send" | "attach" | "dictate" | "model" | "effort" | "queue" => {
                 Self::Composer
             }
-            "panel-toggle" | "terminal-toggle" | "details-toggle" => Self::Content,
+            "panel-toggle" | "terminal-toggle" | "terminal-chat" | "details-toggle" => {
+                Self::Content
+            }
             "terminal" => Self::Terminal,
             _ if key.starts_with("terminal-") => Self::Terminal,
             _ if key.starts_with("detail-") => Self::Details,
@@ -75,7 +78,8 @@ impl Area {
 
     fn defaults(self, page: Workspace) -> &'static [Key] {
         match self {
-            Self::Sidebar => &["filter", "threads"],
+            Self::Sidebar => &["filter", "threads", "palette"],
+            Self::Content if page == Workspace::Terminal => &["terminal-chat", "toggle", "back"],
             Self::Content if !page.away() => &["reply", "toggle", "back"],
             Self::Content => &["toggle", "back"],
             Self::Composer => &["draft"],
@@ -135,6 +139,8 @@ impl Sidebar {
         let page = self.dock.page;
         let regions = if settings {
             SETTINGS
+        } else if page == Workspace::Terminal {
+            TERMINAL
         } else if page.away() {
             PAGE
         } else {
@@ -154,7 +160,7 @@ impl Sidebar {
             index = (index + step) % regions.len();
             let area = regions[index];
             candidates.extend(self.area_focus.previous[area as usize]);
-            if area == Area::Content && page.away() {
+            if area == Area::Content && page.away() && page != Workspace::Terminal {
                 candidates.push(page.focus());
             }
             candidates.extend_from_slice(area.defaults(page));

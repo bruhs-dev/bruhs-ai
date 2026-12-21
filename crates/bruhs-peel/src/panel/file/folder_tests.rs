@@ -30,6 +30,16 @@ impl Backend for Editors {
         self.launches.lock().unwrap().push((root.into(), id.into()));
         Ok(editor::editor_by_id(id).unwrap().label)
     }
+    fn supports_system_terminal(&self) -> bool {
+        true
+    }
+    fn open_system_terminal(&self, root: Option<&str>) -> Result<(), String> {
+        self.launches
+            .lock()
+            .unwrap()
+            .push((root.unwrap_or("home").into(), "Terminal".into()));
+        Ok(())
+    }
     fn read(&self, _: &str, _: Read) -> Result<Page, String> {
         unreachable!()
     }
@@ -226,4 +236,97 @@ fn apple_palette_open_project_in_editor_uses_worktree_and_rechecks_trust() {
             );
         }
     }
+}
+
+#[test]
+fn apple_palette_system_terminal_rechecks_worktree_trust_without_changing_editors() {
+    for deny in [false, true] {
+        let host = Arc::new(Host::default());
+        let editors = Arc::new(Editors {
+            empty: true,
+            ..Default::default()
+        });
+        let mut app = app(&host, &editors);
+        app.threads
+            .get_mut(&app.current)
+            .unwrap()
+            .reply
+            .place_on(folder("worktree"), Some("feature".into()));
+        let mut ui = Session::new(app, 1280., 740.);
+        run(&mut ui, "folder-editors");
+        assert!(ui.input("draft", Input::Edit("keep 🍊".into())));
+        assert!(ui.shortcut(Shortcut::character('k', false, false), Some("draft")));
+        assert!(ui.input(
+            "command-query",
+            Input::Edit("Open in system Terminal".into())
+        ));
+        assert!(
+            ui.input("command-query", Input::Activate),
+            "missing system terminal action"
+        );
+        assert_eq!(ui.take_focus(), Some("draft"));
+        host.deny_project.store(deny, Ordering::Relaxed);
+        run(&mut ui, "open-checkout");
+        if deny {
+            assert!(editors.launches.lock().unwrap().is_empty());
+            assert!(ui.node("notice").unwrap().control.name().contains("Trust"));
+        } else {
+            assert_eq!(
+                *editors.launches.lock().unwrap(),
+                [(folder("worktree"), "Terminal".into())]
+            );
+        }
+        assert_eq!(ui.model().threads[&ui.model().current].draft, "keep 🍊");
+        assert_eq!(ui.model().panel.editor_id.as_deref(), Some("cursor"));
+        assert_eq!(ui.model().panel.folder_opener.as_deref(), Some("zed"));
+    }
+}
+
+#[test]
+fn apple_palette_system_terminal_uses_the_host_home_without_forwarding_saved_paths() {
+    let editors = Arc::new(Editors::default());
+    let mut app = crate::chat::build(
+        String::new(),
+        Some("/synthetic/home".into()),
+        "codex/fixture".into(),
+        Box::new(|_| unreachable!()),
+    );
+    assert!(app.threads[&app.current].project.is_none());
+    app.panel.service = Some(editors.clone());
+    let mut ui = Session::new(app, 1280., 740.);
+    assert!(ui.shortcut(Shortcut::character('k', false, false), Some("draft")));
+    assert!(ui.input(
+        "command-query",
+        Input::Edit("Open in system Terminal".into())
+    ));
+    assert!(ui.input("command-query", Input::Activate));
+    run(&mut ui, "open-checkout");
+    assert_eq!(
+        *editors.launches.lock().unwrap(),
+        [("home".into(), "Terminal".into())]
+    );
+}
+
+#[test]
+fn apple_palette_system_terminal_cancels_pending_launch_when_thread_changes() {
+    let host = Arc::new(Host::default());
+    let editors = Arc::new(Editors::default());
+    let mut ui = Session::new(app(&host, &editors), 1280., 740.);
+    assert!(ui.shortcut(Shortcut::character('k', false, false), Some("draft")));
+    assert!(ui.input(
+        "command-query",
+        Input::Edit("Open in system Terminal".into())
+    ));
+    assert!(ui.input("command-query", Input::Activate));
+    let pending = job(&mut ui, "open-checkout");
+    ui.dispatch(Action::NewThread {
+        inherit_project: true,
+    });
+    let before = ui.node("notice").map(|node| node.control.name().to_owned());
+    assert!(ui.complete(pending.run().unwrap()));
+    assert!(editors.launches.lock().unwrap().is_empty());
+    assert_eq!(
+        ui.node("notice").map(|node| node.control.name().to_owned()),
+        before
+    );
 }

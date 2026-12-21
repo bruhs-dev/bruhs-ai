@@ -113,7 +113,8 @@ fn advance(step: Step, directory: &Path, workspace: &Path) -> Option<Step> {
             assert!(window.makeFirstResponder(Some(&editor)));
             replace(&editor, DRAFT);
             let sidebar_focused = || {
-                control(window, "filter")
+                find_control(window, "filter")
+                    .expect("workspace sidebar not mounted")
                     .downcast::<NSTextField>()
                     .expect("sidebar search")
                     .currentEditor()
@@ -142,6 +143,30 @@ fn advance(step: Step, directory: &Path, workspace: &Path) -> Option<Step> {
             enter(window);
             assert!(window.firstResponder().as_deref() == Some(&*editor));
             assert_eq!(editor.string().to_string(), DRAFT);
+            results(
+                window,
+                "shells, no thread needed",
+                &["Terminal, shells, no thread needed"],
+            );
+            enter(window);
+            assert!(find_control(window, "draft").is_none());
+            let shell = control(window, "terminal")
+                .downcast::<NSTextView>()
+                .expect("terminal");
+            assert_eq!(shell.accessibilityLabel().unwrap().to_string(), "Terminal");
+            assert!(window.firstResponder().as_deref() == Some(&*shell));
+            send_key(window, "orchard", 31, Mod::empty());
+            assert_eq!(shell.string().to_string(), "orchard");
+            capture(window, directory, "terminal");
+            send_key(window, "\u{f709}", 97, Mod::Function);
+            capture(window, directory, "terminal-focus");
+            assert!(sidebar_focused(), "F6 did not leave the terminal");
+            assert_eq!(shell.string().to_string(), "orchard");
+            send_key(window, "\u{f709}", 97, Mod::Function | Mod::Shift);
+            assert!(window.firstResponder().as_deref() == Some(&*shell));
+            press(window, "terminal-chat");
+            assert_eq!(draft(window).string().to_string(), DRAFT);
+            assert!(find_control(window, "terminal").is_none());
             results(
                 window,
                 "Knowledge",
@@ -256,7 +281,7 @@ pub(super) fn run(directory: PathBuf) -> std::io::Result<()> {
         "codex/fixture".into(),
         |_| unreachable!(),
         None,
-        services,
+        crate::chat::with_tools(services),
         |_| unreachable!(),
     )?;
     peel::assume_key_window(true);

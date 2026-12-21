@@ -1032,3 +1032,75 @@ fn apple_workspace_focus_visits_the_transcript_and_follows_saved_keybindings() {
     assert!(ui.input("command-query", Input::Edit("Report a bug".into())));
     assert!(ui.node("command-empty").is_some());
 }
+
+#[test]
+fn apple_palette_terminal_page_reuses_shells_without_exposing_the_chat_drawer() {
+    use crate::terminal::{Shell, Status};
+    use std::{cell::RefCell, rc::Rc, task::Poll};
+    struct FakeShell(Rc<RefCell<Vec<peel::DocumentKey>>>);
+    impl Shell for FakeShell {
+        fn poll(&mut self, _: &mut std::task::Context<'_>) -> Poll<Result<Status, String>> {
+            Poll::Pending
+        }
+        fn input(&mut self, key: peel::DocumentKey) -> Result<(), String> {
+            self.0.borrow_mut().push(key);
+            Ok(())
+        }
+        fn resize(&mut self, _: u16, _: u16) -> Result<(), String> {
+            Ok(())
+        }
+        fn screen(&self) -> peel::TextSnapshot {
+            peel::TextBuffer::default().snapshot()
+        }
+        fn title(&self) -> String {
+            "Synthetic shell".into()
+        }
+    }
+    let mut app = Sidebar::fixture();
+    let starts = Rc::new(RefCell::new(Vec::new()));
+    let sessions = starts.clone();
+    app.terminal.launch = Some(Box::new(move |location| {
+        assert!(location.prefill.is_none() && location.script.is_none());
+        let keys = Rc::new(RefCell::new(Vec::new()));
+        sessions.borrow_mut().push(keys.clone());
+        Box::new(FakeShell(keys))
+    }));
+    let mut ui = Session::new(app, 1280., 780.);
+    let choose = |ui: &mut Session<Sidebar>, from, query: &str| {
+        assert!(ui.shortcut(primary(), Some(from)));
+        assert!(ui.input("command-query", Input::Edit(query.into())));
+        assert!(
+            ui.input("command-query", Input::Activate),
+            "missing terminal destination {query}"
+        );
+    };
+    assert!(ui.input("draft", Input::Edit("keep 🍊".into())));
+    choose(&mut ui, "draft", "Tasks");
+    choose(&mut ui, "task-new", "shells, no thread needed");
+    assert_eq!(ui.take_focus(), Some("terminal"));
+    assert!(ui.node("draft").is_none());
+    assert!(ui.node("terminal").unwrap().bounds.height > 500.);
+    assert!(ui.model().binding_context(None, false).terminal_open);
+    assert!(ui.node("task-all").is_none());
+    assert!(ui.node("filter").is_some());
+    assert!(ui.shortcut(Shortcut::character('j', false, false), Some("filter")));
+    assert_eq!(ui.take_focus(), Some("terminal"));
+    assert!(ui.input(
+        "terminal",
+        Input::DocumentKey(peel::DocumentKey::Text("local".into()))
+    ));
+    assert_eq!(starts.borrow()[0].borrow().len(), 1);
+    choose(&mut ui, "terminal", "shells, no thread needed");
+    assert_eq!(starts.borrow().len(), 1);
+    choose(&mut ui, "terminal", "New terminal");
+    assert_eq!(starts.borrow().len(), 2);
+    assert!(ui.input("apps", Input::Activate));
+    assert_eq!(ui.node("apps-list").unwrap().selected, Some(4));
+    assert!(ui.input("apps-list", Input::Open(0)));
+    assert!(ui.node("terminal").is_none());
+    assert_eq!(ui.model().threads[&ui.model().current].draft, "keep 🍊");
+    assert!(ui.input("terminal-toggle", Input::Activate));
+    assert_eq!(starts.borrow().len(), 2);
+    assert!(ui.node("terminal").unwrap().bounds.height < 320.);
+    assert!(ui.node("draft").is_some());
+}

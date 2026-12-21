@@ -284,7 +284,7 @@ impl Sidebar {
         KeyContext {
             calendar_page_open: self.calendar_keys_live(),
             is_desktop: true,
-            terminal_open: self.terminal.open,
+            terminal_open: self.terminal.open || self.dock.page == dock::Page::Terminal,
             terminal_focus: focus == Some("terminal"),
             preview_open: self.panel.preview_open(),
             preview_focus: self.panel.preview_open()

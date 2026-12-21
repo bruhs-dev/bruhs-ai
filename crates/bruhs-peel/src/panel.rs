@@ -119,6 +119,14 @@ pub trait Backend: Send + Sync + 'static {
     fn open_folder(&self, _root: &str, _id: &str) -> Result<&'static str, String> {
         Err("Opening a folder is unavailable.".into())
     }
+    /// Whether this host can open the platform's terminal application.
+    fn supports_system_terminal(&self) -> bool {
+        false
+    }
+    /// Open a verified checkout directory, or the user's home for a projectless thread.
+    fn open_system_terminal(&self, _root: Option<&str>) -> Result<(), String> {
+        Err("System Terminal is unavailable.".into())
+    }
     fn open_editor(
         &self,
         _root: &str,
