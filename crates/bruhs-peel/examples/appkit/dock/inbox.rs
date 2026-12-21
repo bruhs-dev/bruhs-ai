@@ -175,7 +175,7 @@ fn inbox_step(step: usize, captures: Option<std::path::PathBuf>) {
                         save("saved-mail.png");
                         enter(&window);
                     }
-                    _ => {
+                    5 => {
                         let body = || control(&window, "mail-body")
                             .downcast::<NSTextView>().expect("selectable mail body");
                         assert!(window.firstResponder().as_deref() == Some(&*control(&window, "mail-back")));
@@ -184,6 +184,17 @@ fn inbox_step(step: usize, captures: Option<std::path::PathBuf>) {
                         save("message.png");
                         press(&window, "mail-older");
                         assert!(body().string().to_string().ends_with("Older saved body"));
+                        press(&window, "mail-sync");
+                    }
+                    _ => {
+                        let notice = control(&window, "mail-notice")
+                            .downcast::<NSTextField>().expect("sync status");
+                        assert_eq!(notice.stringValue().to_string(), "Gmail sync finished. 2 threads updated.");
+                        let body = control(&window, "mail-body")
+                            .downcast::<NSTextView>().expect("restored reader");
+                        assert!(body.string().to_string().ends_with("Older saved body"));
+                        save("saved-after-sync.png");
+                        println!("AppKit synthetic sync preserved the selected message");
                         press(&window, "mail-back");
                         let list = control(&window, "mail-threads")
                             .downcast::<objc2_app_kit::NSTableView>().expect("restored mail list");
@@ -200,7 +211,7 @@ fn inbox_step(step: usize, captures: Option<std::path::PathBuf>) {
                 }
             })
             .is_ok();
-            if !ok || step == 5 {
+            if !ok || step == 6 {
                 std::process::exit(i32::from(!ok));
             }
             inbox_step(step + 1, captures);

@@ -7,6 +7,7 @@ use peel::TextSnapshot;
 
 #[cfg(test)]
 mod tests;
+mod triage;
 mod view;
 
 const READ: Key = "mail-read";
@@ -17,6 +18,7 @@ const REFRESH: Key = "mail-refresh";
 
 #[derive(Clone)]
 pub(crate) enum Change {
+    Manage(u64, triage::Command),
     Refresh,
     Account(u64),
     Query(String),
@@ -35,14 +37,17 @@ fn change(value: Change) -> Action {
     edit(Edit::Browse(value))
 }
 
+#[derive(Clone)]
 struct ReaderPosition {
     external: String,
-    message_id: String,
+    message_id: Option<String>,
 }
 
 #[derive(Default)]
 pub(super) struct Browse {
     snapshot: Option<Arc<MailboxesSnapshot>>,
+    preferred: Option<String>,
+    triage: triage::State,
     accounts: Rows,
     account: usize,
     query: String,
@@ -51,7 +56,7 @@ pub(super) struct Browse {
     page: Option<Arc<MailThreadsPage>>,
     rows: Rows,
     next_id: u64,
-    selected: Option<u64>,
+    selected: Option<String>,
     resume: Option<ReaderPosition>,
     thread: Option<Arc<ConnectedMailThread>>,
     index: usize,
@@ -101,22 +106,28 @@ impl Browse {
     }
 
     fn position(&self) -> Option<ReaderPosition> {
-        let thread = self.thread.as_ref()?;
+        if let Some(position) = &self.resume {
+            return Some(position.clone());
+        }
         Some(ReaderPosition {
-            external: thread.connected_mail.external_thread_id.clone(),
-            message_id: thread.conversation.messages.get(self.index)?.id.clone(),
+            external: self.selected.clone()?,
+            message_id: self
+                .thread
+                .as_ref()
+                .and_then(|thread| thread.conversation.messages.get(self.index))
+                .map(|message| message.id.clone()),
         })
     }
 
-    fn open_thread(&mut self, index: usize, service: &InboxService, cx: &mut Context<Action>) {
+    fn open_thread(&mut self, external: String, service: &InboxService, cx: &mut Context<Action>) {
         let Some(page) = &self.page else { return };
-        self.selected = Some(self.rows.items()[index].id);
+        self.selected = Some(external.clone());
         self.send(
             service,
             InboxRequest::Thread {
                 host: page.host_id.clone(),
                 mailbox: page.mailbox_id.clone(),
-                external: page.rows[index].external_id.clone(),
+                external,
             },
             cx,
         );
@@ -138,10 +149,9 @@ impl Browse {
                             .filter(|s| s.host_id == snapshot.host_id)
                             .and_then(|_| self.mailbox())
                             .and_then(|old| {
-                                snapshot
-                                    .mailboxes
-                                    .iter()
-                                    .position(|m| m.mailbox_id == old.mailbox_id)
+                                snapshot.mailboxes.iter().position(|m| {
+                                    m.mailbox_id == old.mailbox_id && m.provider == old.provider
+                                })
                             });
                         let page = current.and(self.page.as_ref()).map_or(0, |p| p.page);
                         let resume = current.and_then(|_| self.position());
@@ -152,8 +162,17 @@ impl Browse {
                         {
                             self.query.clear();
                             self.applied.clear();
+                            self.preferred = None;
+                            self.triage = self.triage.leave();
                         }
-                        self.account = current.unwrap_or_default();
+                        self.account = current
+                            .or_else(|| {
+                                self.preferred.take().and_then(|id| {
+                                    snapshot.mailboxes.iter().position(|m| m.mailbox_id == id)
+                                })
+                            })
+                            .unwrap_or_default();
+                        self.triage.received(data);
                         self.snapshot = Some(snapshot.clone());
                         self.rebuild_accounts();
                         if !snapshot.mailboxes.is_empty() {
@@ -175,14 +194,8 @@ impl Browse {
                     }) {
                         self.page = Some(page.clone());
                         self.rebuild_rows(page);
-                        if let Some(index) = self.resume.as_ref().and_then(|position| {
-                            page.rows
-                                .iter()
-                                .position(|row| row.external_id == position.external)
-                        }) {
-                            self.open_thread(index, service, cx);
-                        } else {
-                            self.resume = None;
+                        if let Some(position) = &self.resume {
+                            self.open_thread(position.external.clone(), service, cx);
                         }
                         return;
                     }
@@ -200,9 +213,8 @@ impl Browse {
                         self.index = self
                             .resume
                             .take()
-                            .and_then(|position| {
-                                messages.iter().position(|m| m.id == position.message_id)
-                            })
+                            .and_then(|position| position.message_id)
+                            .and_then(|id| messages.iter().position(|m| m.id == id))
                             .unwrap_or_else(|| messages.len().saturating_sub(1));
                         self.thread = Some(thread.clone());
                         self.show_message();
@@ -234,7 +246,11 @@ impl Browse {
     }
 
     fn update(&mut self, event: Change, service: &InboxService, cx: &mut Context<Action>) {
+        if !matches!(event, Change::Manage(..) | Change::Loaded(_)) {
+            self.dismiss_question();
+        }
         match event {
+            Change::Manage(scope, command) => self.manage(scope, command, service, cx),
             Change::Loaded(data) => self.load_result(service, &data, cx),
             Change::Refresh => {
                 self.send(service, InboxRequest::Mailboxes, cx);
@@ -251,13 +267,23 @@ impl Browse {
                 }
             }
             Change::Back => {
-                if let Some(id) = self.selected {
+                if let Some(external) = self.selected.take() {
                     cx.cancel(READ);
                     self.clear_detail();
                     self.error = None;
                     self.request = None;
-                    cx.focus(THREADS);
-                    cx.select(THREADS, id);
+                    cx.focus(if self.rows.items().is_empty() {
+                        QUERY
+                    } else {
+                        THREADS
+                    });
+                    if let Some(index) = self
+                        .page
+                        .as_ref()
+                        .and_then(|p| p.rows.iter().position(|row| row.external_id == external))
+                    {
+                        cx.select(THREADS, self.rows.items()[index].id);
+                    }
                 }
             }
             Change::Message(next) => {
@@ -305,7 +331,8 @@ impl Browse {
                 let Some(index) = self.rows.position(id) else {
                     return;
                 };
-                self.open_thread(index, service, cx);
+                let Some(page) = &self.page else { return };
+                self.open_thread(page.rows[index].external_id.clone(), service, cx);
                 cx.focus(BACK);
             }
             Change::Retry => {}
@@ -315,7 +342,7 @@ impl Browse {
 
 impl Inbox {
     pub(crate) fn cancel_reader(&self) -> Option<Action> {
-        self.browse.selected.map(|_| change(Change::Back))
+        self.browse.selected.as_ref().map(|_| change(Change::Back))
     }
 
     pub(crate) fn available(&self) -> bool {
@@ -325,7 +352,8 @@ impl Inbox {
     pub(crate) fn leave(&mut self, cx: &mut Context<Action>) {
         cx.cancel(READ);
         self.browse = Browse {
-            next_id: self.browse.next_id,
+            next_id: self.browse.next_id + 1,
+            triage: self.browse.triage.leave(),
             ..Default::default()
         };
     }

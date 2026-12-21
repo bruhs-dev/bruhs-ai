@@ -40,7 +40,7 @@ impl Browse {
             ))
         }))
         .expect("unique saved accounts");
-        self.next_id += mailboxes.len() as u64;
+        self.next_id += mailboxes.len() as u64 + 1;
     }
 
     pub(super) fn rebuild_rows(&mut self, page: &MailThreadsPage) {
@@ -349,6 +349,7 @@ impl Sidebar {
         } else {
             browse.list(narrow)
         });
+        browse.operation_controls(&mut parts, width < 780.);
         let pane = column(parts).gap(8).padding_xy(16, 6);
         row(sidebar
             .then(|| self.sidebar(false))

@@ -10,10 +10,10 @@ use std::{
     rc::Rc,
 };
 
-const NEWEST: &str = "Newest body <script>not HTML</script>";
+pub(super) const NEWEST: &str = "Newest body <script>not HTML</script>";
 const OLDER: &str = "Older saved body";
 
-fn accounts(host: &str, ids: &[&str]) -> InboxData {
+pub(super) fn accounts(host: &str, ids: &[&str]) -> InboxData {
     let mailboxes = ids
         .iter()
         .map(|id| MailboxSummary {
@@ -83,7 +83,7 @@ fn thread(mailbox: &str, external: &str) -> ConnectedMailThread {
     }
 }
 
-fn answer(request: InboxRequest) -> InboxData {
+pub(super) fn answer(request: InboxRequest) -> InboxData {
     match request {
         InboxRequest::Mailboxes => accounts("host", &["a", "b"]),
         InboxRequest::Browse {
@@ -131,7 +131,7 @@ fn answer(request: InboxRequest) -> InboxData {
     }
 }
 
-fn desktop(reply: impl Fn(InboxRequest) -> InboxData + 'static) -> Session<Sidebar> {
+pub(super) fn desktop(reply: impl Fn(InboxRequest) -> InboxData + 'static) -> Session<Sidebar> {
     let mut model = Sidebar::fixture();
     model.dock.inbox.service = Some(InboxService::new(move |request| {
         std::future::ready(reply(request))
@@ -141,7 +141,7 @@ fn desktop(reply: impl Fn(InboxRequest) -> InboxData + 'static) -> Session<Sideb
     ui
 }
 
-fn launch(ui: &mut Session<Sidebar>) {
+pub(super) fn launch(ui: &mut Session<Sidebar>) {
     assert!(ui.input("apps", Input::Activate));
     assert!(ui.input("apps-list", Input::Open(9)));
     assert_eq!(ui.take_focus(), Some(REFRESH));
@@ -150,14 +150,14 @@ fn launch(ui: &mut Session<Sidebar>) {
     ui.poll_local(|| {});
 }
 
-fn items(ui: &Session<Sidebar>, key: Key) -> &[Item] {
+pub(super) fn items(ui: &Session<Sidebar>, key: Key) -> &[Item] {
     let Control::List { rows, .. } = &ui.node(key).unwrap().control else {
         panic!("Expected {key} list")
     };
     rows.items()
 }
 
-fn body(ui: &Session<Sidebar>) -> &TextSnapshot {
+pub(super) fn body(ui: &Session<Sidebar>) -> &TextSnapshot {
     let Control::Document { text, actions, .. } = &ui.node("mail-body").unwrap().control else {
         panic!("Expected a plain-text reader")
     };
@@ -399,4 +399,53 @@ fn connected_inbox_refresh_reselects_by_external_thread_and_message_id_only_on_t
     }
     assert!(ui.node("mail-body").is_none());
     assert!(ui.node(THREADS).is_some());
+}
+
+#[test]
+fn connected_inbox_offers_sync_for_saved_and_new_accounts_without_starting_it_on_open() {
+    let mut ui = desktop(answer);
+    launch(&mut ui);
+    assert!(
+        ui.node("mail-sync").is_some(),
+        "Saved Inbox lacks explicit sync"
+    );
+    assert!(ui.node("mail-sync-outlook").is_some());
+    assert!(ui.node("mail-restart").is_some());
+    assert!(ui.node("mail-stop").is_none());
+    let mut empty = desktop(|request| {
+        assert_eq!(request, InboxRequest::Mailboxes);
+        accounts("host", &[])
+    });
+    launch(&mut empty);
+    assert!(empty.node("mail-empty").is_some());
+    assert!(empty.node("mail-sync").is_some());
+    assert!(empty.node("mail-sync-outlook").is_some());
+    assert!(empty.node("mail-restart").is_none());
+}
+
+#[test]
+fn connected_inbox_refresh_keeps_an_opening_thread_after_it_moves_off_the_page() {
+    let seen = Cell::new(false);
+    let mut ui = desktop(move |request| {
+        let mut data = answer(request);
+        if let Some(page) = &mut data.page {
+            if seen.replace(true) {
+                Arc::make_mut(page).rows.remove(0);
+            }
+        }
+        data
+    });
+    launch(&mut ui);
+    assert!(ui.input(THREADS, Input::Activate));
+    assert!(ui.input(REFRESH, Input::Activate));
+    for _ in 0..3 {
+        ui.poll_local(|| {});
+    }
+    assert!(
+        ui.node("mail-body").is_some(),
+        "Refresh lost a pending thread"
+    );
+    assert!(body(&ui).text().ends_with(NEWEST));
+    assert!(ui.input(BACK, Input::Activate));
+    assert_eq!(ui.take_focus(), Some(THREADS));
 }

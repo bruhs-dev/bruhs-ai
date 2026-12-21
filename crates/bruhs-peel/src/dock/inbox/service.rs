@@ -1,5 +1,10 @@
 use super::*;
-use bruhs_models::mail::{ConnectedMailThread, MailThreadsPage, MailboxesSnapshot};
+use bruhs_models::{
+    connections::ServiceProvider,
+    mail::{
+        ConnectedMailThread, MailSyncResult, MailSyncSchedule, MailThreadsPage, MailboxesSnapshot,
+    },
+};
 use std::{future::Future, pin::Pin};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -16,6 +21,27 @@ pub enum InboxRequest {
         host: String,
         mailbox: String,
         external: String,
+    },
+    ResolveMail {
+        provider: ServiceProvider,
+        mailbox: Option<String>,
+    },
+    SyncSaved {
+        host: String,
+        provider: ServiceProvider,
+        connection: String,
+        mailbox: Option<String>,
+        restart: bool,
+    },
+    SetAutomatic {
+        host: String,
+        provider: ServiceProvider,
+        mailbox: String,
+        automatic: bool,
+    },
+    RemoveSaved {
+        host: String,
+        mailbox: String,
     },
     List,
     ListCalendars,
@@ -53,6 +79,9 @@ pub struct InboxData {
     pub mailboxes: Option<Arc<MailboxesSnapshot>>,
     pub page: Option<Arc<MailThreadsPage>>,
     pub thread: Option<Arc<ConnectedMailThread>>,
+    pub schedules: Vec<MailSyncSchedule>,
+    pub synced: Option<MailSyncResult>,
+    pub removed: bool,
     pub apps: Option<bruhs_models::apps::AppsListing>,
     pub access_error: Option<String>,
     pub mail: Option<Vec<ServiceConnection>>,

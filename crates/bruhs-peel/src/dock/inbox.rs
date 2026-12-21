@@ -22,6 +22,7 @@ const JOB: Key = "inbox-account-request";
 #[derive(Clone)]
 pub(crate) enum Edit {
     Browse(browse::Change),
+    MailFinished(Arc<InboxData>),
     Open(Key),
     Add,
     SignIn(InboxProvider),
@@ -695,6 +696,7 @@ impl Sidebar {
         let opened = matches!(self.dock.overlay, Overlay::Inbox(_));
         let restore_focus = opened && !self.dock.settings.expanded;
         match change {
+            Edit::MailFinished(data) => inbox.mail_finished(&data, cx),
             Edit::Browse(event) if self.dock.page == Page::Inbox => inbox.browse_event(event, cx),
             Edit::Open(key) => {
                 inbox.overview.details = false;

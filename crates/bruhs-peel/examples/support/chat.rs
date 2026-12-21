@@ -560,7 +560,9 @@ pub fn inbox() -> std::io::Result<impl peel::App> {
 
 fn saved_mail(request: &bruhs_peel::chat::InboxRequest) -> Option<bruhs_peel::chat::InboxData> {
     use bruhs_models::{
-        connections::ServiceProvider::Gmail, mail::*, InboxConversation, InboxMessage, InboxSource,
+        connections::{ConnectionState, ServiceConnection, ServiceProvider::Gmail},
+        mail::*,
+        InboxConversation, InboxMessage, InboxSource,
     };
     use bruhs_peel::chat::{InboxData, InboxRequest};
     use std::sync::Arc;
@@ -585,6 +587,9 @@ fn saved_mail(request: &bruhs_peel::chat::InboxRequest) -> Option<bruhs_peel::ch
         conversation.id = format!("canonical-{id}");
         conversation.receive(InboxMessage::incoming(sender, "Older saved body", sent));
         conversation.receive(InboxMessage::incoming(sender, latest, sent + 3_600_000));
+        for (index, message) in conversation.messages.iter_mut().enumerate() {
+            message.id = format!("saved-{id}-{index}");
+        }
         let messages = conversation
             .messages
             .iter()
@@ -619,6 +624,40 @@ fn saved_mail(request: &bruhs_peel::chat::InboxRequest) -> Option<bruhs_peel::ch
         }
     };
     match request {
+        InboxRequest::ResolveMail {
+            provider: Gmail,
+            mailbox,
+        } => {
+            assert_eq!(mailbox.as_deref(), Some("box-a"));
+            data.mail = Some(vec![ServiceConnection {
+                id: Some("new-connection".into()),
+                provider: Gmail,
+                account: None,
+                configured: true,
+                scopes: vec![],
+                state: ConnectionState::Connected,
+                mailbox_id: mailbox.clone(),
+            }]);
+        }
+        InboxRequest::SyncSaved {
+            host,
+            provider: Gmail,
+            connection,
+            mailbox,
+            restart: false,
+        } => {
+            assert_eq!(host, "host-a");
+            assert_eq!(connection, "new-connection");
+            assert_eq!(mailbox.as_deref(), Some("box-a"));
+            data.synced = Some(MailSyncResult {
+                host_id: host.clone(),
+                mailbox_id: "box-a".into(),
+                revision: 2,
+                threads_updated: 2,
+                full_scan_complete: true,
+                caught_up: true,
+            });
+        }
         InboxRequest::Mailboxes => {
             data.mailboxes = Some(Arc::new(MailboxesSnapshot {
                 host_id: "host-a".into(),
