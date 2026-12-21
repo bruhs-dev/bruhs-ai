@@ -835,3 +835,24 @@ fn panel_turn_diff_light_file_name_survives_deferred_cell_layout() {
         );
     }
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn panel_turn_diff_scope_reserves_both_insets_and_the_chevron() {
+    let mut ui = diff(&Arc::new(Host::default()));
+    let source = "diff --git a/demo.rs b/demo.rs\n@@ -1 +1 @@\n-old\n+new\n";
+    ui.dispatch(Action::Panel(Event::Patch(Arc::new(
+        crate::panel::review::Patch::working(&folder("worktree"), source.into(), 1, false),
+    ))));
+    let scope = ui.node("panel-scope").unwrap();
+    assert_eq!(scope.control.name(), "Uncommitted, 1 file");
+    let label =
+        (f64::from(u16::try_from(scope.control.name().chars().count()).unwrap()) * 7.7).round();
+    assert!(
+        scope.bounds.width >= label + 9. + 9. + 12. + 4.,
+        "diff scope truncates the working-tree label at {} points",
+        scope.bounds.width
+    );
+    assert!(ui.input("panel-scope", Input::Activate));
+    assert!(ui.node("panel-scopes").is_some());
+}
