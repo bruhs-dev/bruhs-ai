@@ -336,6 +336,7 @@ fn read_only_snapshot_and_duplicate_records_do_not_offer_edits() {
 fn linked_task_review_uses_the_destination_model_and_keeps_the_agent_unchanged() {
     let host = Arc::new(Host::default());
     let mut saved = fixture();
+    saved.subscriptions[0].task_checkout = TaskCheckout::Project;
     let id = saved.subscriptions[0].id.clone();
     let agent = saved.agents[0].clone();
     let model = WriterCatalog::saved_model_metadata().models[1].id.clone();
@@ -354,6 +355,8 @@ fn linked_task_review_uses_the_destination_model_and_keeps_the_agent_unchanged()
     press(&mut ui, "automation-edit");
     finish(&mut ui);
     assert!(!ui.input("automation-model", Input::Activate));
+    assert!(ui.node("automation-checkout-worktree").is_none());
+    assert!(ui.node("automation-workspace-fixed").is_some());
     change(
         &mut ui,
         "automation-prompt",
@@ -694,4 +697,58 @@ fn apple_scheduled_task_preserves_legacy_seconds_and_exact_once_instants() {
         };
         assert_eq!(task.source.kind, kind);
     }
+}
+
+#[test]
+fn apple_scheduled_task_reviews_and_restores_the_chosen_workspace() {
+    let host = Arc::new(Host::default());
+    let mut ui = open(&host);
+    start(&mut ui);
+    let review = doc(&ui, "automation-review-detail");
+    assert!(
+        review.contains("Dedicated worktree") && review.contains("main (prefer remote)"),
+        "Scheduled task lacks a dedicated worktree by default"
+    );
+    assert!(ui.dismiss_dialog());
+    change(&mut ui, "automation-base", "bad..branch");
+    press(&mut ui, "automation-review");
+    assert!(ui.node("automation-form-error").is_some());
+    change(&mut ui, "automation-base", "release");
+    press(&mut ui, "automation-prefer-remote");
+    press(&mut ui, "automation-checkout-project");
+    press(&mut ui, "automation-review");
+    assert!(doc(&ui, "automation-review-detail").contains("Shared project folder"));
+    assert!(ui.dismiss_dialog());
+    press(&mut ui, "automation-checkout-existing");
+    change(&mut ui, "automation-path", "/synthetic/untrusted");
+    press(&mut ui, "automation-review");
+    assert!(doc(&ui, "automation-review-detail")
+        .contains("Registered checkout at /synthetic/untrusted"));
+    press(&mut ui, "automation-confirm");
+    finish(&mut ui);
+    assert_eq!(host.sent.load(Ordering::SeqCst), 0);
+    assert!(ui
+        .node("automation-form-error")
+        .unwrap()
+        .control
+        .name()
+        .contains("not trusted"));
+    assert!(ui.dismiss_dialog());
+    press(&mut ui, "automation-checkout-worktree");
+    press(&mut ui, "automation-review");
+    assert!(doc(&ui, "automation-review-detail").contains("release (use local)"));
+    press(&mut ui, "automation-confirm");
+    finish(&mut ui);
+    assert_eq!(
+        host.snapshot().unwrap().subscriptions[0].task_checkout,
+        TaskCheckout::Worktree {
+            base_branch: "release".into(),
+            start_from_remote: false
+        }
+    );
+    press(&mut ui, "automation-edit");
+    finish(&mut ui);
+    press(&mut ui, "automation-review");
+    assert!(doc(&ui, "automation-review-detail").contains("release (use local)"));
+    assert_eq!(host.sent.load(Ordering::SeqCst), 1);
 }

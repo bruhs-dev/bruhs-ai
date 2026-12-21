@@ -7,6 +7,7 @@ pub use service::AutomationHost;
 #[cfg(target_os = "macos")]
 pub use service::{ComputerFeed, FeedConnector, ScreenUpdate};
 use service::{Data, Intent};
+mod checkout;
 mod editor;
 use editor::{Editor, Field, Timing};
 mod record;
@@ -43,6 +44,7 @@ pub(crate) enum Edit {
     Field(Field, String),
     Timing(Timing),
     Day(u8),
+    Workspace(checkout::Change),
     NextModel,
     Review,
     Confirm,
@@ -279,6 +281,7 @@ impl Automations {
                     cx.focus("automation-time");
                 }
             }
+            Edit::Workspace(action) => form.change_workspace(action),
             Edit::NextModel => form.next_model(),
             Edit::Review => match form.build() {
                 Ok(plan) => {

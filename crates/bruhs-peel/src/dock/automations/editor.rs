@@ -26,6 +26,7 @@ pub(super) struct Editor {
     pub locked: bool,
     pub title: String,
     pub prompt: String,
+    pub workspace: Option<checkout::Workspace>,
     pub timing: Timing,
     pub interval: String,
     pub once: String,
@@ -79,7 +80,10 @@ fn blank(project: String, model: String) -> AutomationSetup {
         webhook_dedupe: Default::default(),
         task_title: None,
         task_conversation: TaskConversation::NewThread,
-        task_checkout: TaskCheckout::Project,
+        task_checkout: TaskCheckout::Worktree {
+            base_branch: "main".into(),
+            start_from_remote: true,
+        },
         on_busy: Default::default(),
     };
     AutomationSetup {
@@ -143,6 +147,9 @@ impl Editor {
             id,
             new,
             locked,
+            workspace: (!original.subscription.task_conversation.is_agent()
+                && service::destination(snapshot, &original).is_none())
+            .then(|| checkout::Workspace::new(&original.subscription.task_checkout)),
             title: original.title().to_owned(),
             prompt: if locked {
                 original.subscription.instructions.clone()
@@ -283,6 +290,9 @@ impl Editor {
             task.agent.instructions.clone_from(&self.prompt);
         }
         task.source.kind = self.kind()?;
+        if let Some(workspace) = &self.workspace {
+            task.subscription.task_checkout = workspace.build()?;
+        }
         task.subscription.task_title = Some(title);
         Ok(Intent::Save(Box::new(task)))
     }

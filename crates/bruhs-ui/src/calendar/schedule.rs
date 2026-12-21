@@ -1,10 +1,30 @@
 //! Conversion between editable schedules and the saved event source.
 
 use bruhs_models::{
-    reactive::{calendar_shape_error, SourceKind},
+    reactive::{calendar_shape_error, SourceKind, TaskCheckout},
     EpochMs,
 };
 use bruhs_time::{DateTime, Timestamp};
+
+pub const PROJECT: &str = "Shared project folder";
+pub const DEDICATED: &str = "Dedicated worktree";
+pub fn workspace_summary(checkout: &TaskCheckout) -> String {
+    match checkout {
+        TaskCheckout::Project => PROJECT.into(),
+        TaskCheckout::Existing { path } => format!("Registered checkout at {path}"),
+        TaskCheckout::Worktree {
+            base_branch,
+            start_from_remote,
+        } => {
+            let source = if *start_from_remote {
+                "prefer remote"
+            } else {
+                "use local"
+            };
+            format!("{DEDICATED} · new branches start from {base_branch} ({source})")
+        }
+    }
+}
 
 /// Largest interval that can be converted to and from whole milliseconds via f64.
 pub const MAX_EXACT_MS: u64 = (1 << 53) - 1;

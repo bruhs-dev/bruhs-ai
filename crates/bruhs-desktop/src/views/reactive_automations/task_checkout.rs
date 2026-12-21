@@ -4,8 +4,7 @@ use bruhs_ui::dropdown::{dropdown, DropdownGroup, DropdownOption, Listbox};
 
 pub(super) const WORKSPACE: &str = "Task workspace";
 const REMOTE: &str = "Prefer remote for new branches";
-const PROJECT: &str = "Shared project folder";
-const DEDICATED: &str = "Dedicated worktree";
+use bruhs_ui::calendar::schedule::{DEDICATED, PROJECT};
 const OPTIONS: [(&str, &str, &str); 3] = [
     (
         "worktree",
@@ -20,23 +19,7 @@ const OPTIONS: [(&str, &str, &str); 3] = [
     ),
 ];
 
-pub(super) fn workspace_summary(checkout: &TaskCheckout) -> String {
-    match checkout {
-        TaskCheckout::Project => PROJECT.into(),
-        TaskCheckout::Existing { path } => format!("Registered checkout at {path}"),
-        TaskCheckout::Worktree {
-            base_branch,
-            start_from_remote,
-        } => {
-            let source = if *start_from_remote {
-                "prefer remote"
-            } else {
-                "use local"
-            };
-            format!("{DEDICATED} · new branches start from {base_branch} ({source})")
-        }
-    }
-}
+pub(super) use bruhs_ui::calendar::schedule::workspace_summary;
 
 pub(super) struct CheckoutEditor {
     selected: &'static str,

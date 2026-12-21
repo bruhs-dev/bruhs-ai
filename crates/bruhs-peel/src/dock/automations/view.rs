@@ -45,7 +45,7 @@ pub(super) fn rows(items: Vec<Item>) -> Rows {
         })
 }
 
-fn note(key: Key, value: impl Into<String>) -> View<Action> {
+pub(super) fn note(key: Key, value: impl Into<String>) -> View<Action> {
     label(key, value.into()).control_style(ControlStyle {
         text: appearance::theme().secondary,
         wrap_label: true,
@@ -412,6 +412,7 @@ impl Editor {
             )
             .height(32),
         );
+        self.workspace_fields(&mut children);
         children
     }
 }
@@ -421,8 +422,17 @@ impl Automations {
         let form = self.editor.as_ref()?;
         let snapshot = self.data.remote.as_ref()?;
         let theme = appearance::theme();
-        let width = (bounds.width - 24.).clamp(0., 560.);
-        let height = (bounds.height - 24.).clamp(0., if form.discard { 185. } else { 560. });
+        let width = (bounds.width - 24.).clamp(0., if form.discard { 560. } else { 680. });
+        let height = (bounds.height - 24.).clamp(
+            0.,
+            if form.discard {
+                185.
+            } else if form.plan.is_some() {
+                560.
+            } else {
+                720.
+            },
+        );
         let mut children = Vec::new();
         let (cancel, submit, key, event, enabled) = if form.discard {
             children.push(heading("automation-dialog-title", "Discard changes?").height(32));
@@ -465,12 +475,12 @@ impl Automations {
             (back, confirm, "automation-confirm", Edit::Confirm, true)
         } else {
             children = form.fields();
-            if cfg!(target_os = "macos") && height < 540. {
+            if cfg!(target_os = "macos") && height < 660. {
                 let content = children.split_off(1);
                 children.push(
                     column(content)
                         .gap(9)
-                        .scroll_y("automation-fields", 365)
+                        .scroll_y("automation-fields", 485)
                         .scroll_label("Schedule details"),
                 );
             }

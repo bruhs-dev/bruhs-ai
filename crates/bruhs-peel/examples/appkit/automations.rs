@@ -7,7 +7,7 @@ use super::{
 };
 use bruhs_models::{
     delivery::writer_catalog::WriterCatalog,
-    reactive::{ReactiveCommand, ReactiveRun, ReactiveSnapshot},
+    reactive::{ReactiveCommand, ReactiveRun, ReactiveSnapshot, TaskCheckout},
 };
 use bruhs_peel::{
     chat::{desktop_with_files, DesktopServices, FileStore},
@@ -83,6 +83,13 @@ impl AutomationHost for Host {
         };
         assert!(!automation.enabled() && !automation.subscription.auto_run);
         assert_eq!(automation.title(), NAME);
+        assert_eq!(
+            automation.subscription.task_checkout,
+            TaskCheckout::Worktree {
+                base_branch: "release".into(),
+                start_from_remote: false
+            }
+        );
         assert_eq!(automation.agent.instructions, PROMPT);
         assert!(self.trusted(&automation.agent.project_path));
         assert!(saved.subscriptions.is_empty());
@@ -188,7 +195,7 @@ fn advance(step: Step, directory: &Path, host: &Host) -> Option<Step> {
                 .expect("Friday");
             assert_eq!(
                 NSAccessibility::accessibilityLabel(&*friday)
-                    .unwrap()
+                    .expect("accessible Friday label")
                     .to_string(),
                 "Friday"
             );
@@ -199,6 +206,29 @@ fn advance(step: Step, directory: &Path, host: &Host) -> Option<Step> {
             );
             send_key(window, " ", 49, Mod::empty());
             capture(window, directory, "editor");
+            let base = control(window, "automation-base");
+            assert!(window.makeFirstResponder(Some(&base)));
+            type_field(window, "automation-base", "Base branch", "bad..name");
+            press(window, "automation-review");
+            control(window, "automation-form-error");
+            assert!(window.makeFirstResponder(Some(&base)));
+            type_field(window, "automation-base", "Base branch", "release");
+            let remote = control(window, "automation-prefer-remote");
+            assert!(window.makeFirstResponder(Some(&remote)));
+            send_key(window, " ", 49, Mod::empty());
+            press(window, "automation-checkout-existing");
+            let path = control(window, "automation-path");
+            assert!(window.makeFirstResponder(Some(&path)));
+            type_field(
+                window,
+                "automation-path",
+                "Checkout path",
+                "/synthetic/registered",
+            );
+            capture(window, directory, "checkout");
+            press(window, "automation-checkout-project");
+            control(window, "automation-shared");
+            press(window, "automation-checkout-worktree");
             press(window, "automation-review");
             let detail = control(window, "automation-review-detail")
                 .downcast::<NSTextView>()
@@ -211,6 +241,7 @@ fn advance(step: Step, directory: &Path, host: &Host) -> Option<Step> {
                 .string()
                 .to_string()
                 .contains("Mon, Tue, Wed, Thu, Fri, Sat at 08:15, 16:45"));
+            assert!(detail.string().to_string().contains("release (use local)"));
             capture(window, directory, "review");
             escape();
             let field = control(window, "automation-prompt")

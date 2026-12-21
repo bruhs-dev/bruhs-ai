@@ -145,18 +145,10 @@ pub(super) fn task(
                 dest.title.as_str()
             }),
     );
-    let checkout = match &task.subscription.task_checkout {
-        TaskCheckout::Project => "Project folder".to_owned(),
-        TaskCheckout::Existing { path } => path.clone(),
-        TaskCheckout::Worktree {
-            base_branch,
-            start_from_remote,
-        } => format!(
-            "Worktree from {base_branch}{}",
-            if *start_from_remote { " (remote)" } else { "" }
-        ),
-    };
-    detail.section("Checkout", &checkout);
+    detail.section(
+        "Task workspace",
+        &bruhs_ui::calendar::schedule::workspace_summary(&task.subscription.task_checkout),
+    );
     if !review {
         if let Some(next) = snapshot
             .next_run_by_source
