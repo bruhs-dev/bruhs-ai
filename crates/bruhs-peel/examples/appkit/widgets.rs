@@ -8,7 +8,13 @@ use objc2_app_kit::NSWindow;
 use objc2_foundation::{NSSize, NSString};
 use objc2_web_kit::WKWebView;
 use serde_json::json;
-use std::{path::PathBuf, sync::OnceLock};
+use std::{
+    path::PathBuf,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        OnceLock,
+    },
+};
 
 const HTML: &str = r#"<label>Count <input id="count" type="number"></label>
 <script>
@@ -18,9 +24,17 @@ bruhs.ready.then(async saved => {
     image.src = "data:image/svg+xml," + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16"><rect width="16" height="16" fill="green"/></svg>');
     await image.decode();
     document.body.prepend(image);
-    const count = saved.count + 1;
-    document.getElementById('count').value = count;
-    bruhs.setState({count});
+    const field = document.getElementById('count');
+    if (saved == null) {
+        bruhs.setState({reset: field.value === ''});
+    } else if (saved.count === 7) {
+        bruhs.setState({restored: field.value});
+    } else {
+        const count = saved.count + 1;
+        field.value = count;
+        bruhs.setState({count});
+        field.value = 74;
+    }
 });
 </script>
 "#;
@@ -35,6 +49,9 @@ const CHECK_SHELL: &str = r#"{
 }"#;
 
 static SAVED: OnceLock<String> = OnceLock::new();
+
+static RELOADED: AtomicBool = AtomicBool::new(false);
+static RESET: AtomicBool = AtomicBool::new(false);
 
 struct Host;
 
@@ -51,6 +68,11 @@ impl bruhs_peel::WidgetHost for Host {
     }
 
     fn save(&self, key: &str, state: &WidgetState) -> Result<(), String> {
+        if state.custom == json!({"restored": "74"}) {
+            RELOADED.store(true, Ordering::Release);
+        } else if state.custom == json!({"reset": true}) {
+            RESET.store(true, Ordering::Release);
+        }
         if state.custom == json!({"count": 7})
             && state
                 .fields
@@ -215,6 +237,25 @@ fn expansion(step: usize, retained: usize, height: f64, expanded: bool) {
         press_text(&window, "reply", "Fullscreen · Counter");
         return after(0, move |step| full_screen(step, retained, 0));
     }
+    press_text(&window, "reply", "Reload · Counter");
+    after(0, move |step| check_values(step, false));
+}
+
+fn check_values(step: usize, reset: bool) {
+    let window = test_window();
+    let flag = if reset { &RESET } else { &RELOADED };
+    if !flag.load(Ordering::Acquire) || mounted(&window).is_none() {
+        assert!(
+            step < 360,
+            "Counter lost the final edit on reload or its reset failed (reset={reset})"
+        );
+        return after(step, move |step| check_values(step, reset));
+    }
+    if !reset {
+        press_text(&window, "reply", "Reset saved values · Counter");
+        return after(0, move |step| check_values(step, true));
+    }
+    println!("AppKit reloaded the last field edit and then cleared saved and live widget values");
     press_text(&window, "reply", "Close widget · Counter");
     after(0, closed);
 }

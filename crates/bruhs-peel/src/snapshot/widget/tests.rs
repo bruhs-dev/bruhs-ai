@@ -332,3 +332,58 @@ fn accepting_an_expanded_proposal_closes_the_dialog_and_focuses_the_composer() {
     assert_eq!(ui.take_focus(), Some("draft"));
     assert_eq!(ui.model().threads["one"].draft, "Text");
 }
+
+#[test]
+fn widget_reload_keeps_the_live_frame_until_its_last_edit_arrives() {
+    let (mut ui, storage) = session();
+    press(&mut ui, "Open widget · Counter");
+    finish(&mut ui, LOAD);
+    let old = opened(&ui).id;
+    packet(&mut ui, json!({"type":"ready"}));
+    press(&mut ui, "Reload · Counter");
+    assert_eq!(
+        opened(&ui).id,
+        old,
+        "reload dropped the live frame before capturing its edits"
+    );
+    assert!(ui.take_requests().is_empty());
+    let _ = action(&ui, "Reload now · Counter");
+    packet(&mut ui, json!({"type":"resize","height":480}));
+    assert_eq!(opened(&ui).id, old);
+    packet(
+        &mut ui,
+        json!({"type":"state","state":{"custom":"last edit"}}),
+    );
+    let mut work = ui.take_requests();
+    for key in [LOAD, SAVE] {
+        let i = work
+            .iter()
+            .position(|task| task.key() == Some(key))
+            .expect("save and reload");
+        assert!(ui.complete(work.remove(i).run().expect("complete task")));
+    }
+    assert_ne!(opened(&ui).id, old);
+    assert_eq!(page(&ui).state.custom, json!("last edit"));
+    assert_eq!(storage.saves.lock().expect("saves").len(), 1);
+    assert!(!ui.input("reply", Input::Widget(old, "{}".into())));
+    packet(&mut ui, json!({"type":"ready"}));
+    press(&mut ui, "Reload · Counter");
+    packet(
+        &mut ui,
+        json!({"type":"state","state":{"custom":"last edit"}}),
+    );
+    finish(&mut ui, LOAD);
+    assert_eq!(page(&ui).state.custom, json!("last edit"));
+    packet(&mut ui, json!({"type":"ready"}));
+    press(&mut ui, "Reload · Counter");
+    press(&mut ui, "Reload now · Counter");
+    finish(&mut ui, LOAD);
+    assert_eq!(page(&ui).state.custom, json!("last edit"));
+    packet(&mut ui, json!({"type":"ready"}));
+    press(&mut ui, "Reload · Counter");
+    let before_reset = opened(&ui).id;
+    press(&mut ui, "Reset saved values · Counter");
+    finish(&mut ui, LOAD);
+    assert_eq!(page(&ui).state, WidgetState::default());
+    assert!(!ui.input("reply", Input::Widget(before_reset, "{}".into())));
+}

@@ -258,6 +258,11 @@ impl Previews {
                     }
                 }
             }
+            if anchor.request_state {
+                if let Surface::Widget(page) = &player.surface {
+                    page.request_state();
+                }
+            }
             mounted.push(player);
         }
         *self.0.borrow_mut() = mounted;
