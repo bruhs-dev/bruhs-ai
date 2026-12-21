@@ -138,6 +138,7 @@ impl detail::Detail {
             );
         }
         if controls.more {
+            body.push(self.remove_button());
             body.push(action(
                 "meeting-check",
                 "Check server requests",

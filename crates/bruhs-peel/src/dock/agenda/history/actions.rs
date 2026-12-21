@@ -6,6 +6,7 @@ use bruhs_models::{
     LocalFocusObservation, MeetingStatus, SummaryGenerationRequest,
 };
 
+mod deletion;
 pub(super) mod store;
 mod view;
 pub(super) const INSPECT: Key = "meeting-inspect";
@@ -17,6 +18,7 @@ const FOCUS_ERROR: &str = "Saved app context couldn’t be read. Reopen this mee
 #[derive(Default)]
 pub(super) struct State {
     session: Arc<()>,
+    removal: Option<Arc<()>>,
     pub(super) more: bool,
     pub(super) busy: bool,
     context: Option<Result<Arc<[LocalFocusObservation]>, ()>>,
@@ -46,6 +48,7 @@ pub(crate) struct Edit {
 #[derive(Clone)]
 enum Event {
     Click(Intent),
+    Remove(deletion::Step),
     Preview(Result<Arc<detail::Recording>, ()>),
     Read(Result<Arc<[LocalFocusObservation]>, ()>),
     Completed(Arc<Outcome>),
@@ -173,8 +176,13 @@ impl Sidebar {
             }
             return;
         }
+        if let Event::Remove(step) = ticket.event.clone() {
+            self.remove_meeting(ticket, step, can_write, modal, cx);
+            return;
+        }
         let state = &mut detail.services;
         match &ticket.event {
+            Event::Remove(_) => {}
             Event::Preview(transcript) => {
                 let Ok(recording) = transcript else {
                     state.context = Some(Err(()));

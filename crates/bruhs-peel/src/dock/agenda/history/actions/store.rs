@@ -1,9 +1,11 @@
 use super::*;
+mod deletion;
 use crate::dock::{
     library::load::{meeting_records, workspace, Object},
     workspace_edit::{commit, encode, object, Fields},
 };
 use bruhs_os::state_file::{reject_non_file, SaveError};
+pub(super) use deletion::remove;
 use serde::{Deserialize, Deserializer};
 use serde_json::value::RawValue;
 

@@ -10,6 +10,9 @@ pub struct Failure {
 }
 
 pub trait Host: Send + Sync {
+    fn delete_recording(&self, _: &Meeting) -> Result<(), &'static str> {
+        Err("This server does not support verified meeting deletion.")
+    }
     fn local_focus(&self, meeting: &Meeting) -> Result<Vec<LocalFocusObservation>, &'static str>;
     fn chat(&self, meeting: &Meeting) -> Result<Meeting, &'static str>;
     fn pending(&self, meeting: &Meeting) -> Result<Option<SummaryGenerationRequest>, &'static str>;

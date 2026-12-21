@@ -369,9 +369,10 @@ impl MeetingRecords for InMemoryMeetingStore {
         })
     }
 
-    fn delete_meeting_and_observations<'a>(
+    fn delete_matching_meeting<'a>(
         &'a self,
         id: &'a bruhs_models::ids::MeetingId,
+        expected: Option<crate::meetings::MeetingDeletion>,
     ) -> BoxFuture<'a, MeetingStoreResult<Option<usize>>> {
         Box::pin(async move {
             let id = id.as_str();
@@ -380,8 +381,11 @@ impl MeetingRecords for InMemoryMeetingStore {
             // locks before publishing any change so cancellation is safe.
             let mut merged = self.merged_people.write().await;
             let mut meetings = self.meetings.write().await;
-            if !meetings.contains_key(id) {
+            let Some(current) = meetings.get(id) else {
                 return Ok(None);
+            };
+            if let Some(expected) = expected {
+                expected.verify(current, generation::pending(&generations, id).is_some())?;
             }
             let mut jobs = self.link_jobs.write().await;
             let mut removals = self.removals.write().await;
@@ -1272,16 +1276,8 @@ impl SummaryGenerationStore for InMemoryMeetingStore {
         meeting_id: &'a str,
     ) -> BoxFuture<'a, MeetingStoreResult<Option<bruhs_models::SummaryGenerationReceipt>>> {
         Box::pin(async move {
-            Ok(self
-                .generations
-                .read()
-                .await
-                .values()
-                .find(|receipt| {
-                    receipt.request.meeting_id == meeting_id
-                        && matches!(receipt.state, bruhs_models::SummaryGenerationState::Pending)
-                })
-                .cloned())
+            let generations = self.generations.read().await;
+            Ok(generation::pending(&generations, meeting_id).cloned())
         })
     }
 

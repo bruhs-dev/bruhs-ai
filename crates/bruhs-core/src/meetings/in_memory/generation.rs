@@ -106,3 +106,13 @@ impl InMemoryMeetingStore {
         Ok(meeting)
     }
 }
+
+pub(super) fn pending<'a>(
+    generations: &'a std::collections::HashMap<String, bruhs_models::SummaryGenerationReceipt>,
+    id: &str,
+) -> Option<&'a bruhs_models::SummaryGenerationReceipt> {
+    generations.values().find(|r| {
+        r.request.meeting_id == id
+            && matches!(r.state, bruhs_models::SummaryGenerationState::Pending)
+    })
+}

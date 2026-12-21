@@ -30,6 +30,18 @@ impl Owner {
     }
 }
 impl Host for Owner {
+    fn delete_recording(&self, m: &Meeting) -> Result<(), &'static str> {
+        self.record(m, "delete");
+        if self.fail.load(Ordering::SeqCst) {
+            return Err("Delete refused.");
+        }
+        if self.replace.load(Ordering::SeqCst) {
+            let mut changed = read(&self.path);
+            changed["meeting_cache"]["records"]["april"]["started_at_ms"] = json!(777);
+            fs::write(&self.path, changed.to_string()).unwrap();
+        }
+        Ok(())
+    }
     fn local_focus(&self, m: &Meeting) -> Result<Vec<LocalFocusObservation>, &'static str> {
         self.record(m, "focus");
         Ok((1..=12)
@@ -595,4 +607,121 @@ fn meeting_owner_return_to_summary_finds_a_new_decision_generated_during_transcr
         ui.node("meeting-decision-sources").is_some(),
         "A completed summary lost its timestamp while reading the transcript"
     );
+}
+
+#[test]
+fn meeting_owner_delete_requires_confirmation_and_escape_restores_the_recording() {
+    let dir = bruhs_os::temp::tempdir().unwrap();
+    let owner = Arc::new(setup(dir.path()));
+    let mut ui = open_detail(dir.path(), &owner, &Sent::default());
+    let before = read(&owner.path);
+    let calls = owner.calls();
+    assert!(ui.node("meeting-delete").is_none());
+    press(&mut ui, "meeting-more");
+    assert!(
+        ui.input("meeting-delete", Input::Activate),
+        "More actions omitted Delete meeting"
+    );
+    assert_eq!(ui.take_focus(), Some("meeting-delete-cancel"));
+    assert!(ui.node("meeting-delete-confirm").is_some());
+    assert!(!ui.input("meeting-generate", Input::Activate));
+    assert!(ui.take_requests().is_empty());
+    assert!(ui.input("meeting-delete-cancel", Input::Cancel));
+    assert!(ui.node("meeting-delete-confirm").is_none());
+    assert_eq!(ui.take_focus(), Some("meeting-delete"));
+    assert_eq!(owner.calls(), calls);
+    assert_eq!(read(&owner.path), before);
+}
+
+#[test]
+fn meeting_owner_delete_refusal_preserves_the_workspace_then_success_cleans_only_derived_records() {
+    let dir = bruhs_os::temp::tempdir().unwrap();
+    let owner = Arc::new(setup(dir.path()));
+    let mut data = read(&owner.path);
+    let cache = &mut data["meeting_cache"];
+    cache["transcripts"] = json!({"april":[],"may":[]});
+    cache["fragments"] = json!({"april":[],"may":[]});
+    data["meeting_folders"][0]["items"] =
+        json!([{"kind":"meeting","id":"april"},{"kind":"meeting","id":"may","extra":123}]);
+    data["meeting_folders"][0]["future"] = json!(true);
+    data["meeting_notes"] = json!([{"id":"note","title":"Stay","body":"Keep","recording_id":"april","created_at":1,"updated_at":1}]);
+    data["work_items"] = json!([{"id":"task","title":"Keep task","status":"todo","priority":"low","updated_at":1,"source":{"kind":"meeting","meeting_id":"april","title":"Planning"}}]);
+    data["people_cache"] = json!({"records":[{"id":"aa","future":42,"observations":[{"at_meeting_id":"april","text":"gone"},{"at_meeting_id":"may","text":"keep","future":42}]}]});
+    fs::write(&owner.path, data.to_string()).unwrap();
+    let mut ui = open_detail(dir.path(), &owner, &Sent::default());
+    let before = read(&owner.path);
+    owner.fail.store(true, Ordering::SeqCst);
+    press(&mut ui, "meeting-more");
+    press(&mut ui, "meeting-delete");
+    press(&mut ui, "meeting-delete-confirm");
+    assert!(!ui.input("meeting-delete-confirm", Input::Activate));
+    step(&mut ui);
+    assert_eq!(ui.take_focus(), Some("meeting-delete"));
+    assert_eq!(before, read(&owner.path));
+    assert!(ui.node("meeting-summary").is_some());
+    owner.fail.store(false, Ordering::SeqCst);
+    ui.resize(390., 490.);
+    press(&mut ui, "meeting-delete");
+    press(&mut ui, "meeting-delete-confirm");
+    step(&mut ui);
+    for _ in 0..4 {
+        for job in ui.take_requests() {
+            assert!(ui.complete(job.run().unwrap()));
+        }
+    }
+    assert_eq!(ui.take_focus(), Some("meeting-history"));
+    let Control::List { rows, .. } = &ui.node("meeting-history").unwrap().control else {
+        panic!()
+    };
+    assert_eq!(rows.items().len(), 1);
+    assert!(ui.node("meeting-summary").is_none());
+    let saved = read(&owner.path);
+    for slot in ["records", "transcripts", "fragments"] {
+        assert!(saved["meeting_cache"][slot].get("april").is_none());
+        assert_eq!(
+            saved["meeting_cache"][slot]["may"],
+            before["meeting_cache"][slot]["may"]
+        );
+    }
+    for slot in ["meeting_notes", "work_items"] {
+        assert_eq!(saved[slot], before[slot]);
+    }
+    assert_eq!(
+        saved["people_cache"]["records"][0]["observations"],
+        json!([{"at_meeting_id":"may","text":"keep","future":42}])
+    );
+    assert_eq!(saved["people_cache"]["records"][0]["future"], 42);
+    assert_eq!(saved["meeting_cache"]["future"], "untouched");
+    assert_eq!(saved["meeting_folders"][0]["future"], true);
+    assert_eq!(
+        saved["meeting_folders"][0]["items"],
+        json!([{"kind":"meeting","id":"may","extra":123}])
+    );
+    assert_eq!(owner.calls(), ["focus", "delete", "delete"]);
+}
+
+#[test]
+fn meeting_owner_delete_refuses_replacement_before_dispatch_or_during_commit() {
+    for after in [false, true] {
+        let dir = bruhs_os::temp::tempdir().unwrap();
+        let owner = Arc::new(setup(dir.path()));
+        let mut ui = open_detail(dir.path(), &owner, &Sent::default());
+        press(&mut ui, "meeting-more");
+        press(&mut ui, "meeting-delete");
+        if after {
+            owner.replace.store(true, Ordering::SeqCst);
+        } else {
+            let mut changed = read(&owner.path);
+            changed["meeting_cache"]["records"]["april"]["started_at_ms"] = json!(777);
+            fs::write(&owner.path, changed.to_string()).unwrap();
+        }
+        press(&mut ui, "meeting-delete-confirm");
+        step(&mut ui);
+        assert_eq!(ui.take_focus(), Some("meeting-delete"));
+        assert_eq!(owner.calls().len(), if after { 2 } else { 1 });
+        assert_eq!(
+            read(&owner.path)["meeting_cache"]["records"]["april"]["started_at_ms"],
+            777
+        );
+    }
 }

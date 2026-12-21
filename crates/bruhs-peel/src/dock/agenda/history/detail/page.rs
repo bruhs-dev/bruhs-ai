@@ -10,7 +10,7 @@ impl Agenda {
                 .history
                 .summary
                 .as_ref()
-                .is_some_and(|d| d.panel.is_some())
+                .is_some_and(|d| d.panel.is_some() || d.confirming_delete())
     }
 
     pub(in crate::dock::agenda) fn blocks_detail_action(

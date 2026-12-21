@@ -34,6 +34,31 @@ mod transcript_tests;
 
 pub use error::{MeetingStoreError, MeetingStoreResult};
 
+#[derive(Clone, Copy, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MeetingDeletion {
+    pub started_at_ms: f64,
+    pub created_at: i64,
+    pub updated_at: i64,
+}
+impl MeetingDeletion {
+    pub const CONFIRMED: &'static str = "x-bruhs-matching-meeting-deleted";
+    fn verify(self, record: &Meeting, pending: bool) -> MeetingStoreResult<()> {
+        if !self.started_at_ms.is_finite()
+            || record.started_at_ms != self.started_at_ms
+            || record.created_at != self.created_at
+            || record.updated_at != self.updated_at
+            || record.status == MeetingStatus::Live
+            || pending
+        {
+            return Err(MeetingStoreError::Conflict(
+                "The meeting has changed or is in use.".into(),
+            ));
+        }
+        Ok(())
+    }
+}
+
 fn validate_segment(value: &TranscriptSegment) -> MeetingStoreResult<()> {
     valid_chunk_id(&value.id)?;
     if !value.confidence.is_finite()
@@ -202,6 +227,13 @@ pub trait MeetingRecords: Send + Sync {
     fn delete_meeting_and_observations<'a>(
         &'a self,
         id: &'a bruhs_models::ids::MeetingId,
+    ) -> BoxFuture<'a, MeetingStoreResult<Option<usize>>> {
+        self.delete_matching_meeting(id, None)
+    }
+    fn delete_matching_meeting<'a>(
+        &'a self,
+        id: &'a bruhs_models::ids::MeetingId,
+        expected: Option<MeetingDeletion>,
     ) -> BoxFuture<'a, MeetingStoreResult<Option<usize>>>;
 
     fn append_segment(&self, segment: TranscriptSegment) -> BoxFuture<'_, MeetingStoreResult<()>>;

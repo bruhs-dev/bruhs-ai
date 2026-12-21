@@ -783,3 +783,105 @@ async fn sqlite_version_five_upgrades_and_legacy_merges_undo_profiles_only() {
     let store = SqliteMeetingStore::open(&path).await.unwrap();
     assert!(store.get_person("source").await.unwrap().is_some());
 }
+
+async fn guarded_delete_contract(store: &dyn MeetingStore) {
+    let mut meeting = Meeting::new("Garden", 2345.);
+    meeting.id = "garden".into();
+    let id = meeting.id.parse().unwrap();
+    let live = store.create_meeting(meeting).await.unwrap();
+    let version = |m: &Meeting| MeetingDeletion {
+        started_at_ms: m.started_at_ms,
+        created_at: m.created_at,
+        updated_at: m.updated_at,
+    };
+    assert!(matches!(
+        store
+            .delete_matching_meeting(&id, Some(version(&live)))
+            .await,
+        Err(MeetingStoreError::Conflict(_))
+    ));
+    let m = store
+        .patch_meeting(
+            &id,
+            MeetingPatch {
+                status: Some(MeetingStatus::Ended),
+                ended_at_ms: Some(5432.),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap()
+        .unwrap();
+    let ada = contact(
+        store,
+        "ada",
+        "Ada",
+        &[],
+        vec![observation(&m.id, "Keep me")],
+    )
+    .await;
+    let before = version(&m);
+    for changed in [
+        MeetingDeletion {
+            started_at_ms: 999.,
+            ..before
+        },
+        MeetingDeletion {
+            created_at: before.created_at + 1,
+            ..before
+        },
+        MeetingDeletion {
+            updated_at: before.updated_at + 1,
+            ..before
+        },
+    ] {
+        assert!(matches!(
+            store.delete_matching_meeting(&id, Some(changed)).await,
+            Err(MeetingStoreError::Conflict(_))
+        ));
+    }
+    let job = bruhs_models::SummaryGenerationRequest::new(m.id.clone(), true, true);
+    store.begin_summary_generation(job.clone()).await.unwrap();
+    assert!(matches!(
+        store.delete_matching_meeting(&id, Some(before)).await,
+        Err(MeetingStoreError::Conflict(_))
+    ));
+    assert_eq!(store.get_person("ada").await.unwrap().as_ref(), Some(&ada));
+    assert_eq!(store.get_meeting(&m.id).await.unwrap().as_ref(), Some(&m));
+    store
+        .finish_summary_generation(&m.id, &job.request_id, GenerationOutcome::Cancelled)
+        .await
+        .unwrap();
+    assert_eq!(
+        store
+            .delete_matching_meeting(&id, Some(before))
+            .await
+            .unwrap(),
+        Some(1)
+    );
+    assert_eq!(
+        store
+            .delete_matching_meeting(&id, Some(before))
+            .await
+            .unwrap(),
+        None
+    );
+    assert!(store
+        .get_person("ada")
+        .await
+        .unwrap()
+        .unwrap()
+        .observations
+        .is_empty());
+}
+
+#[tokio::test]
+async fn memory_guarded_meeting_delete_checks_version_status_and_pending_generation() {
+    guarded_delete_contract(&InMemoryMeetingStore::new()).await;
+}
+
+#[tokio::test]
+async fn sqlite_guarded_meeting_delete_checks_version_status_and_pending_generation() {
+    let (_directory, store) = sqlite_store().await;
+    guarded_delete_contract(&store).await;
+}

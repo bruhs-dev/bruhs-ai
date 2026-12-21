@@ -378,6 +378,9 @@ impl History {
     }
     pub(super) fn dialog(&self, bounds: Rect, writable: bool) -> Option<Dialog<Action>> {
         let summary = self.summary.as_ref()?;
+        if let Some(dialog) = summary.deletion_dialog(bounds) {
+            return Some(dialog);
+        }
         if let Some(filing) = &self.filing {
             return Some(filing.dialog(bounds));
         }
@@ -462,6 +465,13 @@ impl Sidebar {
         let a = &mut self.dock.agenda;
         let now = a.planning_now().as_f64();
         if a.link.blocked() || a.link.editing() {
+            return;
+        }
+        if a.history
+            .summary
+            .as_ref()
+            .is_some_and(|d| d.confirming_delete())
+        {
             return;
         }
         if let Command::File(change) = cmd {

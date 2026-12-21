@@ -199,3 +199,48 @@ async fn meeting_owner_cancellation_and_restart_validate_exact_receipt_without_g
         }
     }
 }
+
+#[tokio::test]
+async fn meeting_owner_delete_never_downgrades_to_an_unconditional_request() {
+    let before = sample();
+    for (status, marker) in [
+        (404, false),
+        (409, false),
+        (204, false),
+        (200, true),
+        (204, true),
+    ] {
+        let (mock, client) = fixture(&before, None).await;
+        let mut response = ResponseTemplate::new(status);
+        if marker {
+            response =
+                response.insert_header(bruhs_core::meetings::MeetingDeletion::CONFIRMED, "1");
+        }
+        Mock::given(method("DELETE"))
+            .and(path("/api/meetings/visit/matching"))
+            .respond_with(response)
+            .expect(1)
+            .mount(&mock)
+            .await;
+        let result = remove(&client, &before).await;
+        assert_eq!(result.is_ok(), status == 204 && marker);
+        let calls = mock.received_requests().await.unwrap();
+        assert_eq!(calls.len(), 2);
+        assert_eq!(
+            calls[1].body_json::<Value>().unwrap(),
+            json!({"created_at":before.created_at,"updated_at":before.updated_at,"started_at_ms":before.started_at_ms})
+        );
+    }
+    for field in ["live", "version", "identity", "text"] {
+        let mut changed = before.clone();
+        match field {
+            "live" => changed.status = MeetingStatus::Live,
+            "version" => changed.updated_at += 1,
+            "identity" => changed.started_at_ms += 1.,
+            _ => changed.title = "Another recording".into(),
+        }
+        let (mock, client) = fixture(&changed, None).await;
+        assert!(remove(&client, &before).await.is_err());
+        assert_eq!(mock.received_requests().await.unwrap().len(), 1);
+    }
+}

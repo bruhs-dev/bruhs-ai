@@ -25,6 +25,12 @@ use std::sync::atomic::{AtomicBool, Ordering};
 struct Fixture(AtomicBool);
 
 impl Host for Fixture {
+    fn delete_recording(&self, m: &Meeting) -> Result<(), &'static str> {
+        assert_eq!(m.id, "walk");
+        assert_eq!(m.started_at_ms, 1_797_447_600_000.);
+        assert!(m.audio_path.is_none());
+        Ok(())
+    }
     fn local_focus(&self, m: &Meeting) -> Result<Vec<LocalFocusObservation>, &'static str> {
         Ok(if m.id == "other" {
             vec![LocalFocusObservation {
@@ -129,6 +135,13 @@ impl Scene {
             "meeting-transcript",
             "meeting-decision-sources",
             "draft",
+            "meeting-history",
+            "meeting-linked-tasks",
+            "meeting-delete",
+            "meeting-delete-cancel",
+            "meeting-delete",
+            "meeting-delete-confirm",
+            "meeting-history",
         ];
         if find_control(w, ready[step]).is_none() {
             return Some(step);
@@ -460,6 +473,58 @@ impl Scene {
                     "The selected sidebar row did not show the meeting title"
                 );
                 snap("meeting-chat");
+                command("Meetings");
+            }
+            35 => choose("meeting-history", 1),
+            36 => {
+                snap("delete-original");
+                press(w, "meeting-more");
+            }
+            37 => press(w, "meeting-delete"),
+            38 => {
+                let cancel = control(w, "meeting-delete-cancel");
+                assert!(w.firstResponder().as_deref() == Some(&*cancel));
+                assert_eq!(
+                    cancel
+                        .accessibilityLabel()
+                        .expect("Cancel label")
+                        .to_string(),
+                    "Cancel deletion"
+                );
+                assert_eq!(
+                    control(w, "meeting-delete-confirm")
+                        .accessibilityLabel()
+                        .expect("Confirm label")
+                        .to_string(),
+                    "Delete meeting"
+                );
+                snap("delete-confirm");
+                send_key(w, "\u{1b}", 53, NSEventModifierFlags::empty());
+            }
+            39 => {
+                assert!(w.firstResponder().as_deref() == Some(&*control(w, "meeting-delete")));
+                assert!(find_control(w, "meeting-delete-confirm").is_none());
+                send_key(w, " ", 49, NSEventModifierFlags::empty());
+            }
+            40 => press(w, "meeting-delete-confirm"),
+            41 => {
+                let list = table("meeting-history");
+                assert_eq!(list.numberOfRows(), 1);
+                assert!(w.firstResponder().as_deref() == Some(&*list));
+                let data: serde_json::Value = serde_json::from_slice(
+                    &fs::read(self.root.path().join("desktop.json")).expect("workspace"),
+                )
+                .expect("saved data");
+                assert!(data["meeting_cache"]["records"].get("walk").is_none());
+                assert_eq!(
+                    data["meeting_cache"]["records"]["other"]["thread_id"],
+                    "irrigation"
+                );
+                assert_eq!(data["work_items"][0]["source"]["meeting_id"], "walk");
+                let folders: Vec<bruhs_models::MeetingFolder> =
+                    serde_json::from_value(data["meeting_folders"].clone()).expect("saved folders");
+                assert!(folders[0].items.is_empty());
+                snap("deleted");
                 return None;
             }
             _ => unreachable!(),

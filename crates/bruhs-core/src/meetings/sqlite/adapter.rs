@@ -265,9 +265,10 @@ impl MeetingRecords for SqliteMeetingStore {
         })
     }
 
-    fn delete_meeting_and_observations<'a>(
+    fn delete_matching_meeting<'a>(
         &'a self,
         id: &'a bruhs_models::ids::MeetingId,
+        expected: Option<crate::meetings::MeetingDeletion>,
     ) -> BoxFuture<'a, MeetingStoreResult<Option<usize>>> {
         Box::pin(async move {
             let id = id.as_str();
@@ -276,8 +277,11 @@ impl MeetingRecords for SqliteMeetingStore {
                 write(connection, |tx| {
                     // PEOPLE-14: the observations derived from a meeting leave
                     // with it, in the same commit. An unknown id changes nothing.
-                    if records::meeting(tx, &id)?.is_none() {
+                    let Some(current) = records::meeting(tx, &id)? else {
                         return Ok(None);
+                    };
+                    if let Some(expected) = expected {
+                        expected.verify(&current, generation::pending(tx, &id)?.is_some())?;
                     }
                     let dropped =
                         contacts::clean_contact_history(tx, MeetingCleanup::DeleteMeeting(&id))?;

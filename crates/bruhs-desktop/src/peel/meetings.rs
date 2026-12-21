@@ -22,6 +22,9 @@ fn owner() -> Result<ServerClient, &'static str> {
 }
 
 impl meeting_actions::Host for Host {
+    fn delete_recording(&self, meeting: &Meeting) -> Result<(), &'static str> {
+        self.0.block_on(remove(&owner()?, meeting))
+    }
     fn local_focus(&self, meeting: &Meeting) -> Result<Vec<LocalFocusObservation>, &'static str> {
         let client = owner()?;
         self.0.block_on(async {
@@ -85,6 +88,40 @@ async fn verified(
         return Err(CHANGED);
     }
     Ok(current)
+}
+
+async fn remove(client: &ServerClient, meeting: &Meeting) -> Result<(), &'static str> {
+    use bruhs_core::meetings::MeetingDeletion;
+    const REFUSED: &str =
+        "The server could not confirm deletion. Refresh the meeting before trying again.";
+    let mut url = client.local_owner_base().map_err(|_| FAILED)?;
+    verified(client, meeting, true).await?;
+    url.path_segments_mut()
+        .map_err(|_| FAILED)?
+        .pop_if_empty()
+        .extend(["api", "meetings", &meeting.id, "matching"]);
+    let response = client
+        .local_owner_http()
+        .await
+        .map_err(|_| FAILED)?
+        .delete(url)
+        .json(&MeetingDeletion {
+            started_at_ms: meeting.started_at_ms,
+            created_at: meeting.created_at,
+            updated_at: meeting.updated_at,
+        })
+        .send()
+        .await
+        .map_err(|_| REFUSED)?;
+    if response.status() != reqwest::StatusCode::NO_CONTENT
+        || response
+            .headers()
+            .get(MeetingDeletion::CONFIRMED)
+            .is_none_or(|marker| marker != "1")
+    {
+        return Err(REFUSED);
+    }
+    Ok(())
 }
 
 async fn chat(client: &ServerClient, before: &Meeting) -> Result<Meeting, &'static str> {
