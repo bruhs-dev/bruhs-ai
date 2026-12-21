@@ -398,6 +398,7 @@ fn creation_media_appends_only_to_the_current_local_draft() {
     let state = fake.0.lock().unwrap();
     assert!(state.drafts.is_empty());
     assert!(state.commands.as_ref().unwrap().is_empty());
+    drop(state);
 }
 
 #[test]
@@ -491,5 +492,6 @@ fn creation_picked_text_stays_private_until_revalidation() {
         let state = fake.0.lock().unwrap();
         assert!(state.drafts.is_empty());
         assert!(state.commands.as_ref().unwrap().is_empty());
+        drop(state);
     }
 }
