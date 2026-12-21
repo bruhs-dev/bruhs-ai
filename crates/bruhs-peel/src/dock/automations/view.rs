@@ -172,21 +172,16 @@ impl Sidebar {
             ));
         } else {
             if writable {
-                let project = self.threads[&self.current].reply.project_path();
-                let available = std::path::Path::new(project).is_absolute();
+                let project = project_folder(&self.threads[&self.current]);
                 children.push(
                     row([
                         note(
                             "automation-project",
-                            if available {
-                                project
-                            } else {
-                                "Choose a project in Chat to create a task."
-                            },
+                            project.unwrap_or("Choose a project in Chat to create a task."),
                         ),
                         button("automation-new", "New task", edit(Edit::New))
                             .width(104)
-                            .enabled(available)
+                            .enabled(project.is_some())
                             .background(appearance::theme().selection)
                             .corner_radius(7),
                     ])

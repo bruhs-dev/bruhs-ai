@@ -83,12 +83,13 @@ impl AutomationHost for Host {
 
 fn ui(host: &Arc<Host>, readonly: bool) -> Session<Sidebar> {
     let mut model = Sidebar::fixture();
-    model
-        .threads
-        .get_mut(&model.current)
-        .unwrap()
-        .reply
-        .set_project_path(Some(PROJECT.into()));
+    let thread = model.threads.get_mut(&model.current).unwrap();
+    thread.project = Some(model.projects.len());
+    model.projects.push(crate::projects::Project {
+        name: "Orchard".into(),
+        path: PROJECT.into(),
+    });
+    thread.reply.set_project_path(Some(PROJECT.into()));
     model.dock.automations.host = Some(host.clone());
     if readonly {
         model.dock.library.source = Some(bruhs_os::temp::tempdir().unwrap().path().join("empty"));
@@ -379,5 +380,30 @@ fn untrusted_project_explanation_survives_typing_and_stale_model_checks() {
         .name()
         .contains("trusted"));
     assert!(!ui.input("automation-review", Input::Activate));
+    assert_eq!(host.sent.load(Ordering::SeqCst), 0);
+}
+
+#[test]
+fn general_chat_home_is_not_a_scheduled_project_even_when_it_has_an_absolute_path() {
+    let host = Arc::new(Host::default());
+    let mut model = crate::chat::build(
+        String::new(),
+        Some(PROJECT.into()),
+        "codex/fixture".into(),
+        Box::new(|_| unreachable!()),
+    );
+    assert!(model.threads[&model.current].project.is_none());
+    model.dock.automations.host = Some(host.clone());
+    let mut ui = Session::new(model, 1200., 800.);
+    ui.take_requests();
+    assert!(ui.shortcut(Shortcut::character(',', false, false), Some("draft")));
+    press(&mut ui, "settings-scheduled");
+    finish(&mut ui);
+    assert!(
+        !ui.input("automation-new", Input::Activate),
+        "general chat offered a task in the home directory"
+    );
+    assert!(ui.node("automation-title").is_none());
+    assert!(ui.take_requests().is_empty());
     assert_eq!(host.sent.load(Ordering::SeqCst), 0);
 }

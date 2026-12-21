@@ -2,6 +2,12 @@ use super::{ServerClient, ServerError};
 use bruhs_models::coordination::{CoordinationCommand, CoordinationSnapshot};
 
 impl ServerClient {
+    /// Return the application page only for a usable local owner endpoint.
+    pub fn workbench_app_url(&self) -> Option<reqwest::Url> {
+        self.http.as_ref().ok()?;
+        self.local_owner_base().ok()?.join("api/workbench/ui").ok()
+    }
+
     /// Read only retained handoff summaries and board cards, never full transcripts.
     pub async fn latest_work_item_run(
         &self,

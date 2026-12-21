@@ -22,6 +22,7 @@ impl Targets {
         let thread = &app.threads[&app.current];
         self.owner = thread.key;
         match command {
+            Command::ContinueInWorkbench => app.can_continue_workbench(),
             Command::CopyThreadLink => app.can_link_thread(),
             Command::CopyThreadMarkdown => true,
             Command::CopyPromptLink => !thread.draft.trim().is_empty(),
@@ -72,6 +73,7 @@ impl Targets {
                     }));
                 }
             }
+            Command::ContinueInWorkbench => app.review_workbench(restore, cx),
             Command::OpenSystemTerminal => {
                 if self
                     .terminal_generation

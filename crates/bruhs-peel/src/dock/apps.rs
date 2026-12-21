@@ -7,6 +7,7 @@ fn destinations(
     boards: bool,
     inbox: bool,
     automations: bool,
+    workbench: bool,
 ) -> impl Iterator<Item = (u64, &'static str, Page)> {
     [
         (0, "Chat", Page::Chat),
@@ -23,6 +24,7 @@ fn destinations(
     .chain(terminal.then_some((4, "Terminal", Page::Terminal)))
     .chain([(10, "Search", Page::Search)])
     .chain(automations.then_some((11, "Agent workflows", Page::Automations)))
+    .chain(workbench.then_some((12, "Workbench", Page::Workbench)))
 }
 
 impl Sidebar {
@@ -36,6 +38,7 @@ impl Sidebar {
             self.dock.boards.storage.is_some(),
             self.inbox_available(),
             self.automations_available(),
+            self.workbench_available(),
         )
         .find(|(_, _, target)| *target == self.dock.page)
         .expect("current workspace page")
@@ -47,6 +50,7 @@ impl Sidebar {
                 self.dock.boards.storage.is_some(),
                 self.inbox_available(),
                 self.automations_available(),
+                self.workbench_available(),
             )
             .map(|(id, name, _)| {
                 let item = Item::new(id, name);
@@ -116,6 +120,7 @@ impl Sidebar {
             self.dock.boards.storage.is_some(),
             self.inbox_available(),
             self.automations_available(),
+            self.workbench_available(),
         )
         .find(|(key, _, _)| *key == id) else {
             return;
@@ -123,6 +128,7 @@ impl Sidebar {
         self.dock.overlay = Overlay::Closed;
         match destination {
             page @ (Page::Knowledge | Page::People) => self.open_library(page, cx),
+            Page::Workbench => self.open_workbench(cx),
             Page::Automations => self.open_automations(false, cx),
             Page::Search => self.open_search(cx),
             Page::Boards => self.open_boards(cx),

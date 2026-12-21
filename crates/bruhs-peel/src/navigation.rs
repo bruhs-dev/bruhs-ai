@@ -248,6 +248,7 @@ impl Sidebar {
                     | Command::NewTask
                     | Command::NavCalendar
                     | Command::PlanDay
+                    | Command::SmartScheduling
                     | Command::NavMeetings
                     | Command::NewMeetingNote
                     | Command::Settings
@@ -259,6 +260,7 @@ impl Sidebar {
                     Command::NavKnowledge | Command::NavPeople | Command::NavLife => {
                         self.dock.library.available()
                     }
+                    Command::NavWorkbench => self.workbench_available(),
                     Command::NavAutomations => self.automations_available(),
                     Command::ReportBug => self.dock.about.is_some(),
                     Command::Capture => self.can_capture(),
@@ -284,6 +286,7 @@ impl Sidebar {
                     | Command::CopyPromptLinkWithContext
                     | Command::CopyPullLink
                     | Command::CopyPullNumber
+                    | Command::ContinueInWorkbench
                     | Command::OpenSystemTerminal
                     | Command::OpenInEditor => share.include(self, action.action),
                     Command::ToggleTerminal => self.terminal.available(),
@@ -557,6 +560,7 @@ impl Sidebar {
                         | Command::CopyPromptLinkWithContext
                         | Command::CopyPullLink
                         | Command::CopyPullNumber
+                        | Command::ContinueInWorkbench
                         | Command::OpenSystemTerminal
                         | Command::OpenInEditor),
                     ) => menu.share.run(self, command, menu.restore, cx),
@@ -637,6 +641,7 @@ impl Sidebar {
                             }
                         }
                     }
+                    Target::Command(Command::NavWorkbench) => self.open_workbench(cx),
                     Target::Command(Command::NavAutomations) => self.open_automations(false, cx),
                     Target::Command(Command::NavSearch) => self.open_search(cx),
                     Target::Command(Command::Capture) => {
@@ -673,6 +678,7 @@ impl Sidebar {
                     Target::Command(Command::NavWhiteboards) => self.open_boards(cx),
                     Target::Command(Command::NavTasks) => self.show_tasks(cx),
                     Target::Command(Command::NavCalendar) => self.show_agenda(false, false, cx),
+                    Target::Command(Command::SmartScheduling) => self.show_scheduling(cx),
                     Target::Command(Command::PlanDay) => self.plan_my_day(cx),
                     Target::Command(Command::NavMeetings) => self.show_agenda(true, false, cx),
                     Target::Command(Command::NewMeetingNote) => self.show_agenda(true, true, cx),

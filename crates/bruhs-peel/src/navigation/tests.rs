@@ -1376,3 +1376,50 @@ fn apple_agent_workflows_palette_reads_saved_steps_and_audit_without_starting_a_
     assert!(ui.take_requests().is_empty());
     assert_eq!(std::fs::read(path).unwrap(), bytes);
 }
+
+#[test]
+fn apple_smart_scheduling_opens_planning_at_both_widths_without_changing_focus_rules() {
+    for (width, height) in [(1280., 860.), (390., 740.)] {
+        let mut ui = workspace();
+        assert!(ui.input("draft", Input::Edit("Keep this draft".into())));
+        ui.resize(width, height);
+        let focus = if ui.node("draft").is_some() {
+            "draft"
+        } else {
+            "palette"
+        };
+        assert!(ui.shortcut(primary(), Some(focus)));
+        assert!(ui.input("command-query", Input::Edit("Smart scheduling".into())));
+        assert!(
+            ui.input("command-query", Input::Activate),
+            "missing Smart scheduling destination"
+        );
+        assert_eq!(ui.take_focus(), Some("toggle-focus-protection"));
+        assert_eq!(ui.node("calendar-drawer-close").is_some(), width < 600.);
+        assert!(ui.node("calendar-hours").is_some(), "missing availability");
+        assert!(ui.node("toggle-focus-protection").is_some());
+        let saved = ui
+            .node("toggle-focus-protection")
+            .unwrap()
+            .control
+            .name()
+            .to_owned();
+        assert!(ui.input("toggle-focus-protection", Input::Activate));
+        assert_ne!(
+            ui.node("toggle-focus-protection").unwrap().control.name(),
+            saved
+        );
+        assert!(ui.input("toggle-focus-protection", Input::Activate));
+        assert_eq!(
+            ui.node("toggle-focus-protection").unwrap().control.name(),
+            saved
+        );
+        if width < 600. {
+            assert!(ui.dismiss_dialog());
+        }
+        assert_eq!(
+            ui.model().threads[&ui.model().current].draft,
+            "Keep this draft"
+        );
+    }
+}

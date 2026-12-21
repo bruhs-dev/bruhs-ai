@@ -402,6 +402,9 @@ impl Sidebar {
                     return;
                 }
                 let thread = &self.threads[&self.current];
+                if matches!(event, Edit::New) && project_folder(thread).is_none() {
+                    return;
+                }
                 page.sequence += 1;
                 let id = page.sequence;
                 let mut form = Editor::new(

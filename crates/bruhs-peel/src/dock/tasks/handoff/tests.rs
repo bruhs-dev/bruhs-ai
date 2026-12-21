@@ -14,6 +14,10 @@ struct Fake {
 }
 
 impl WorkbenchHost for Fake {
+    fn app_url(&self) -> Option<url::Url> {
+        Some(url::Url::parse("http://127.0.0.1:39117/api/workbench/ui").unwrap())
+    }
+
     fn prepare(&self, request: &WorkItemHandoffRequest) -> Result<WorkItemHandoff, String> {
         self.prepared.lock().unwrap().push(request.clone());
         if let Some(error) = &self.fail {
@@ -383,4 +387,30 @@ fn the_handoff_keeps_its_place_while_its_task_stays_selected() {
         fit(&ui) > measured,
         "a new height measures the longer section"
     );
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn apple_workbench_palette_uses_the_app_session_without_launching_the_browser() {
+    let host = Arc::new(Fake::default());
+    let mut ui = window(Some(host.clone()));
+    assert!(ui.input("draft", Input::Edit("retain work".into())));
+    assert!(ui.shortcut(peel::Shortcut::character('k', false, false), Some("draft")));
+    assert!(ui.input(
+        "command-query",
+        Input::Edit("agents, delivery, verification".into())
+    ));
+    assert!(
+        ui.input("command-query", Input::Activate),
+        "missing embedded Workbench destination"
+    );
+    let Control::WebView { url, session, .. } = &ui.node("workbench-page").unwrap().control else {
+        panic!("expected WebKit")
+    };
+    assert!(url.starts_with("http://127.0.0.1:39117/api/workbench/ui"));
+    assert!(session.options().profile.is_none());
+    assert!(host.opened.lock().unwrap().is_empty());
+    assert!(ui.input("workbench-chat", Input::Activate));
+    assert_eq!(ui.take_focus(), Some("draft"));
+    assert_eq!(ui.model().threads[&ui.model().current].draft, "retain work");
 }

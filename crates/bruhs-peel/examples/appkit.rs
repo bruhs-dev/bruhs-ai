@@ -31,6 +31,9 @@ mod creation;
 #[path = "appkit/dock.rs"]
 mod dock;
 #[cfg(target_os = "macos")]
+#[path = "appkit/embedded.rs"]
+mod embedded;
+#[cfg(target_os = "macos")]
 #[path = "appkit/fields.rs"]
 mod fields;
 #[cfg(target_os = "macos")]
@@ -170,6 +173,9 @@ fn main() -> std::io::Result<()> {
             }
             Some("--capture") => {
                 return capture::run(args.next().expect("capture directory").into())
+            }
+            Some("--workbench") => {
+                return embedded::run(args.next().expect("capture directory").into())
             }
             Some("--automations") => {
                 return automations::run(args.next().expect("capture directory").into())

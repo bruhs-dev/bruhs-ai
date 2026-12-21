@@ -41,6 +41,18 @@ pub trait WorkbenchHost: Send + Sync {
     fn latest_run(&self, item_id: &str) -> Result<Option<(ThreadId, String)>, String>;
     /// Show a prepared handoff or a run in Workbench.
     fn open(&self, id: &ThreadId) -> Result<(), String>;
+    /// Local application page for an embedded Workbench. Return a cached URL without doing I/O.
+    fn app_url(&self) -> Option<url::Url> {
+        None
+    }
+    /// Whether this host can start a reviewed conversation in Workbench.
+    fn can_continue(&self) -> bool {
+        false
+    }
+    /// Start the reviewed task in a trusted project. This runs on a worker.
+    fn continue_chat(&self, _task: bruhs_models::coordination::NewTask) -> Result<(), String> {
+        Err("This Workbench cannot continue local conversations.".into())
+    }
 }
 
 impl crate::chat::DesktopServices {
