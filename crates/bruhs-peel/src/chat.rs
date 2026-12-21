@@ -392,6 +392,7 @@ pub fn desktop_with_files(
     sidebar.dock.library.source = services.desktop_history;
     sidebar.dock.library.writable = services.edit_library;
     sidebar.dock.library.people_host = services.people_host;
+    sidebar.dock.library.meeting_host = services.meeting_host;
     sidebar.dock.library.speaker_host = services.speaker_host;
     sidebar.dock.library.storage = services.knowledge_storage;
     sidebar.terminal.launch = services.terminal;

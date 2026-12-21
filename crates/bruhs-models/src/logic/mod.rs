@@ -28,6 +28,7 @@ pub mod keybindings;
 pub mod knowledge_library;
 pub mod layout;
 pub mod link_scheme;
+pub mod meeting_actions;
 pub mod menu;
 pub mod mobile_directory;
 pub mod mobile_reply;

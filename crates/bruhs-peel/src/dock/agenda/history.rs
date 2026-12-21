@@ -1,8 +1,9 @@
 use super::*;
-use bruhs_models::{planning_copy, Meeting, MeetingSummary};
+use bruhs_models::{planning_copy, Meeting};
 use peel::{document, TextBuffer, TextSnapshot};
 use std::{collections::HashMap, path::Path};
 
+mod actions;
 mod detail;
 mod filing;
 mod speakers;
@@ -39,6 +40,7 @@ impl Section {
 
 #[derive(Clone)]
 pub(crate) enum Command {
+    Service(actions::Edit),
     Show(Section),
     File(filing::Change),
     Loaded(Result<Arc<Results>, ()>),
@@ -58,12 +60,14 @@ fn command(cmd: Command) -> Action {
     edit(Edit::History(cmd))
 }
 
+#[derive(Clone)]
 struct Record {
-    id: String,
+    source: Arc<Meeting>,
+    checkpoint: Result<Option<actions::Checkpoint>, ()>,
     started: f64,
     ended: Option<f64>,
     title: String,
-    summary: Option<MeetingSummary>,
+
     when: String,
 }
 
@@ -81,22 +85,32 @@ impl From<Meeting> for Record {
     fn from(m: Meeting) -> Self {
         let when = recorded_at(m.started_at_ms);
         Self {
-            id: m.id,
+            checkpoint: Ok(None),
             started: m.started_at_ms,
             ended: m.ended_at_ms,
             title: if m.title.trim().is_empty() {
                 "Untitled meeting".into()
             } else {
-                m.title
+                m.title.clone()
             },
-            summary: m.summary,
+            source: Arc::new(m),
             when,
         }
     }
 }
 
+impl std::ops::Deref for Record {
+    type Target = Meeting;
+    fn deref(&self) -> &Meeting {
+        &self.source
+    }
+}
+
 impl Record {
     fn document(&self) -> TextSnapshot {
+        self.summary_text(false)
+    }
+    fn summary_text(&self, title_only: bool) -> TextSnapshot {
         let theme = appearance::theme();
         let mut text = TextBuffer::default();
         text.push_styled(
@@ -108,6 +122,9 @@ impl Record {
         );
         text.push("\n");
         text.push_styled(&self.metadata(), theme.secondary);
+        if title_only {
+            return text.snapshot();
+        }
         text.push_styled(
             "\n\nSummary",
             peel::TextStyle {
@@ -191,18 +208,18 @@ fn read_filtered(
             }
         }
         Section::All => {
-            let mut meetings = library::meetings(path)?;
+            let (mut meetings, actions) = actions::store::read(path)?;
             meetings.sort_by(|a, b| b.started_at_ms.total_cmp(&a.started_at_ms));
             for m in meetings
                 .into_iter()
                 .filter(|m| ids.is_none_or(|ids| ids.contains(&m.id)))
             {
-                let entry = Arc::new(Record::from(m));
+                let entry = actions.record(m);
                 add(&entry.title, &entry.when, Link::Meeting(Arc::clone(&entry)));
             }
         }
         Section::Decisions => {
-            let meetings = library::meetings(path)?;
+            let (meetings, actions) = actions::store::read(path)?;
             let decisions = bruhs_models::recent_decisions(&meetings, now);
             let recent: HashSet<_> = decisions
                 .iter()
@@ -211,7 +228,7 @@ fn read_filtered(
             let records: HashMap<_, _> = meetings
                 .into_iter()
                 .filter(|m| recent.contains(m.id.as_str()))
-                .map(|m| (m.id.clone(), Arc::new(Record::from(m))))
+                .map(|m| (m.id.clone(), actions.record(m)))
                 .collect();
             for item in decisions {
                 let entry = records.get(&item.meeting_id).ok_or(())?;
@@ -243,6 +260,7 @@ impl History {
             self.filing = None;
             cx.cancel(READ);
             cx.cancel(detail::LOAD);
+            cx.cancel(actions::INSPECT);
             self.pending = None;
             self.result = None;
             self.summary = None;
@@ -400,6 +418,10 @@ impl Sidebar {
         }
     }
     pub(super) fn edit_history(&mut self, cmd: Command, cx: &mut Context<Action>) {
+        if let Command::Service(event) = cmd {
+            self.meeting_service(event, cx);
+            return;
+        }
         let modal = self.dock.open();
         let allowed = self.local_writable()
             && self.workspace_copy.is_none()
@@ -425,7 +447,13 @@ impl Sidebar {
         }
         if let Some(detail) = &mut h.summary {
             if let Command::Speaker(edit) = cmd {
+                if detail.services.busy {
+                    return;
+                }
+                let before = detail.record.clone();
                 detail.edit_speaker(edit, service, cx);
+                let after = detail.record.clone();
+                h.replace_meeting(&before, &after);
                 return;
             }
             if detail.panel.is_some() {
@@ -444,6 +472,7 @@ impl Sidebar {
             Command::Task(key) if a.form.is_none() => self.follow_meeting_task(key, cx),
             Command::Close if h.summary.is_some() => {
                 cx.cancel(detail::LOAD);
+                cx.cancel(actions::INSPECT);
                 if a.form.is_some() {
                     h.summary = None;
                     cx.focus("note-recording");
@@ -510,6 +539,9 @@ impl Sidebar {
                         } else {
                             cx.focus("meeting-summary");
                         }
+                        if allowed {
+                            detail.inspect_saved(library, cx);
+                        }
                         h.summary = Some(detail);
                         return;
                     }
@@ -532,8 +564,12 @@ impl Sidebar {
                         }
                     }
                     Link::Meeting(record) => {
-                        h.summary =
-                            Some(h.with_tasks(Arc::clone(record), id, &self.dock.board.items));
+                        let mut detail =
+                            h.with_tasks(Arc::clone(record), id, &self.dock.board.items);
+                        if allowed {
+                            detail.inspect_saved(library, cx);
+                        }
+                        h.summary = Some(detail);
                         cx.focus("meeting-summary");
                     }
                 }

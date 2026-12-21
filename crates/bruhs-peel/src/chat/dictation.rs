@@ -107,6 +107,7 @@ pub struct DesktopServices {
     pub(super) desktop_history: Option<std::path::PathBuf>,
     pub(super) live_store: Option<std::path::PathBuf>,
     pub(super) edit_library: bool,
+    pub(super) meeting_host: Option<Arc<dyn crate::meeting_actions::Host>>,
     pub(super) speaker_host: Option<Arc<dyn crate::SpeakerHost>>,
     pub(super) people_host: Option<std::sync::Arc<dyn crate::PeopleHost>>,
     pub(super) knowledge_storage: Option<std::sync::Arc<dyn crate::KnowledgeStorage>>,
@@ -226,6 +227,7 @@ impl DesktopServices {
             desktop_history: None,
             live_store: None,
             edit_library: false,
+            meeting_host: None,
             speaker_host: None,
             people_host: None,
             knowledge_storage: None,
@@ -292,6 +294,15 @@ impl DesktopServices {
     #[must_use]
     pub fn with_live_store(mut self, path: std::path::PathBuf) -> Self {
         self.live_store = Some(path);
+        self
+    }
+
+    #[must_use]
+    pub fn with_meeting_actions(
+        mut self,
+        host: impl crate::meeting_actions::Host + 'static,
+    ) -> Self {
+        self.meeting_host = Some(Arc::new(host));
         self
     }
 
@@ -448,6 +459,7 @@ impl From<FileStore> for DesktopServices {
             desktop_history: None,
             live_store: None,
             edit_library: false,
+            meeting_host: None,
             speaker_host: None,
             people_host: None,
             knowledge_storage: None,

@@ -59,6 +59,7 @@ fn edit(event: Edit) -> Action {
 pub(crate) struct Library {
     pub(crate) source: Option<PathBuf>,
     pub(crate) writable: bool,
+    pub(crate) meeting_host: Option<Arc<dyn crate::meeting_actions::Host>>,
     pub(crate) speaker_host: Option<Arc<dyn crate::SpeakerHost>>,
     pub(crate) people_host: Option<Arc<dyn PeopleHost>>,
     pub(crate) storage: Option<Arc<dyn KnowledgeStorage>>,
@@ -120,6 +121,7 @@ impl Library {
             source: self.source.take(),
             writable: self.writable,
             storage: self.storage.take(),
+            meeting_host: self.meeting_host.take(),
             speaker_host: self.speaker_host.take(),
             people_host: self.people_host.take(),
             editor_id: self.editor_id,

@@ -63,7 +63,8 @@ impl Sidebar {
         } else {
             bounds.width
         };
-        let wide = width >= 820.;
+        let can_write = self.meeting_controls(&detail.record);
+        let wide = width >= if can_write { 940. } else { 820. };
         let mut toolbar = Vec::new();
         if wide {
             toolbar.push(self.dock_back(compact));
@@ -101,6 +102,7 @@ impl Sidebar {
                 .enabled(!detail.showing || detail.transcript.is_some()),
             );
             if detail.showing
+                && !detail.services.busy
                 && detail.speakers_enabled
                 && matches!(&detail.transcript,Some(Ok(text)) if text.editable)
             {
@@ -111,6 +113,32 @@ impl Sidebar {
                     command(Command::Speaker(speakers::Edit::Open)),
                     92,
                 ));
+            }
+        }
+        if can_write {
+            if self.allows_general_chat() {
+                actions.push(
+                    ghost(
+                        "meeting-chat",
+                        "Chat",
+                        Some(icons::MESSAGE_SQUARE),
+                        detail.click(actions::Intent::Chat),
+                        82,
+                    )
+                    .enabled(!detail.services.busy && detail.record.checkpoint == Ok(None)),
+                );
+            }
+            if detail.record.checkpoint == Ok(None) && !detail.services.has_foreign() {
+                actions.push(
+                    ghost(
+                        "meeting-more",
+                        "More",
+                        Some(icons::ELLIPSIS),
+                        detail.click(actions::Intent::More),
+                        84,
+                    )
+                    .enabled(!detail.services.busy),
+                );
             }
         }
         let sections = || {
@@ -139,11 +167,6 @@ impl Sidebar {
         if narrow && !actions.is_empty() {
             toolbar.push(actions.remove(0));
         }
-        let extra = if narrow && actions.len() > 1 {
-            actions.pop()
-        } else {
-            None
-        };
         if wide {
             toolbar.append(&mut actions);
         }
@@ -158,7 +181,16 @@ impl Sidebar {
                 secondary.extend(sections());
             }
             secondary.push(spacer());
-            secondary.extend(actions);
+            let count = if width < 350. {
+                0
+            } else if narrow {
+                1
+            } else if width < 600. {
+                2
+            } else {
+                actions.len()
+            };
+            secondary.extend(actions.drain(..count.min(actions.len())));
             page.push(
                 row(secondary)
                     .padding_xy(10, 0)
@@ -166,9 +198,24 @@ impl Sidebar {
                     .gap(2)
                     .center_items(),
             );
-        }
-        if let Some(extra) = extra {
-            page.push(row([spacer(), extra]).height(30));
+            while !actions.is_empty() {
+                let mut extra = vec![spacer()];
+                let count = if width < 350. {
+                    2
+                } else if width < 470. {
+                    3
+                } else {
+                    4
+                };
+                extra.extend(actions.drain(..count.min(actions.len())));
+                page.push(
+                    row(extra)
+                        .padding_xy(10, 0)
+                        .height(32)
+                        .gap(2)
+                        .center_items(),
+                );
+            }
         }
         let theme = appearance::theme();
         page.push(spacer().height(1).background(appearance::overlay(
@@ -176,7 +223,13 @@ impl Sidebar {
             theme.heading.foreground.unwrap_or(theme.surface),
             10,
         )));
-        let body = detail.main_section(narrow, bounds.height);
+        let extract = self
+            .dock
+            .meetings
+            .prefs
+            .as_ref()
+            .is_some_and(|p| p.personality.extract_observations);
+        let body = detail.main_section(narrow, bounds.height, can_write, extract);
         if width >= 780. {
             page.push(row([spacer(), body.width(760), spacer()]).gap(0));
         } else {
@@ -214,8 +267,12 @@ fn ghost(
                 foreground: theme.heading.foreground,
                 ..theme.body
             },
-            accessibility_label: (key == "meeting-new-linked-note")
-                .then(|| "New linked note".into()),
+            accessibility_label: match key {
+                "meeting-new-linked-note" => Some("New linked note".into()),
+                "meeting-chat" => Some("Chat with this meeting".into()),
+                "meeting-more" => Some("More meeting actions".into()),
+                _ => None,
+            },
             svg: icon.map(|path| appearance::icon(path, "").bytes),
             svg_size: Some(14),
             svg_spacing: 6,
@@ -247,22 +304,48 @@ impl Record {
 }
 
 impl Detail {
-    fn main_section(&self, narrow: bool, height: f64) -> View<Action> {
+    fn main_section(
+        &self,
+        narrow: bool,
+        height: f64,
+        can_write: bool,
+        extract: bool,
+    ) -> View<Action> {
         let theme = appearance::theme();
         let mut body = Vec::new();
         if self.showing {
             self.transcript_section(narrow, &mut body);
         } else {
-            let summary_height = if self.record.summary.is_some() {
-                (height * 0.45).clamp(172., 370.).to_u16_saturating()
+            let card = can_write
+                && self.record.summary.is_none()
+                && !self.services.busy
+                && self.record.checkpoint == Ok(None)
+                && !self.services.has_foreign();
+            let summary_height = if card {
+                54
+            } else if self.record.summary.is_some() {
+                let maximum = (height * 0.45).clamp(196., 370.).to_u16_saturating();
+                if self.summary.byte_len() > 2048 {
+                    maximum
+                } else {
+                    let width = if narrow { 250. } else { 560. };
+                    let lines = self.summary.text().lines().fold(0u16, |n, line| {
+                        n.saturating_add(appearance::wrapped_lines(line, width, 8.))
+                    });
+                    (32u16.saturating_add(lines.saturating_mul(19))).clamp(174, maximum)
+                }
             } else {
-                170
+                132
             };
             body.push(
                 document(
                     "meeting-summary",
                     "Saved meeting summary",
-                    self.summary.clone(),
+                    if card {
+                        self.record.summary_text(true)
+                    } else {
+                        self.summary.clone()
+                    },
                 )
                 .control_style(ControlStyle {
                     fill: Some(theme.window),
@@ -272,24 +355,23 @@ impl Detail {
                 })
                 .height(summary_height),
             );
+            self.summary_controls(can_write, extract, narrow, &mut body);
             if let Some(list) = self.tasks.view() {
                 body.push(list);
             }
-            body.push(
-                heading("meeting-transcript-title", "Transcript")
-                    .control_style(ControlStyle {
-                        text: TextStyle {
-                            size: 18,
-                            ..theme.heading
-                        },
-                        ..Default::default()
-                    })
-                    .height(28),
-            );
-            body.push(
+            let heading = heading("meeting-transcript-title", "Transcript")
+                .control_style(ControlStyle {
+                    text: TextStyle {
+                        size: 18,
+                        ..theme.heading
+                    },
+                    ..Default::default()
+                })
+                .height(28);
+            let open = |title| {
                 button(
                     "meeting-open-transcript",
-                    "Read and search the saved transcript",
+                    title,
                     command(Command::ShowTranscript),
                 )
                 .control_style(ControlStyle {
@@ -303,8 +385,34 @@ impl Detail {
                     ..appearance::outline(&theme, theme.surface)
                 })
                 .corner_radius(8)
-                .height(40),
-            );
+            };
+            if let Some(preview) = self.preview.as_ref().filter(|p| p.height > 0) {
+                let search = open("Read and search").width(152).height(30);
+                body.push(row([heading, search]).height(32).gap(4).center_items());
+                body.push(
+                    document(
+                        "meeting-transcript-preview",
+                        "Saved transcript preview",
+                        preview.body.clone(),
+                    )
+                    .height(preview.height),
+                );
+            } else {
+                body.push(heading);
+                let title = if self.preview.is_some() {
+                    if narrow {
+                        "No saved transcript yet."
+                    } else {
+                        "No transcript has been saved for this meeting yet."
+                    }
+                } else if narrow {
+                    "Read and search transcript"
+                } else {
+                    "Read and search the saved transcript"
+                };
+                body.push(open(title).height(40));
+            }
+            self.app_context(narrow, &mut body);
             body.push(spacer());
         }
         let content = column(body).padding_xy(16, 16).gap(12);

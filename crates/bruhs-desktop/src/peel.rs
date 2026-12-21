@@ -64,6 +64,12 @@ mod logging;
 mod maintenance;
 #[path = "peel/media.rs"]
 mod media;
+#[cfg(target_os = "macos")]
+#[path = "views/meetings_hub/meeting_actions/transport.rs"]
+mod meeting_transport;
+#[cfg(target_os = "macos")]
+#[path = "peel/meetings.rs"]
+mod meetings;
 #[path = "peel/move_in.rs"]
 mod move_in;
 #[path = "peel/panel.rs"]
@@ -434,6 +440,7 @@ fn desktop_with_preferences(
     #[cfg(target_os = "macos")]
     {
         services = services.with_speakers(speakers::Host(runtime.clone()));
+        services = services.with_meeting_actions(meetings::Host(runtime.clone()));
     }
     services = services.with_automations(automations::Host(runtime.clone()));
     services = services.with_task_threads(task_threads::Host {

@@ -30,7 +30,7 @@ pub(crate) struct Recording {
     pub(super) segments: Arc<[TranscriptSegment]>,
 }
 
-fn load(path: &Path, id: &str, started: f64) -> Result<Arc<Recording>, ()> {
+pub(super) fn load(path: &Path, id: &str, started: f64) -> Result<Arc<Recording>, ()> {
     let cache = workspace::<Workspace>(path)?.meeting_cache.0;
     let meeting = cache
         .records
@@ -66,6 +66,61 @@ fn speaker_color(slot: bruhs_models::ColorIndex) -> peel::Rgb {
             _ => appearance::fruit(bruhs_ui::tokens::DURIAN_300_DARK, 0x705009),
         },
         Unknown => peel::Rgb::from_hex(appearance::prose().palette.text[2]),
+    }
+}
+
+struct Preview {
+    body: TextSnapshot,
+    height: u16,
+}
+
+impl Recording {
+    fn preview(&self) -> Preview {
+        let theme = appearance::theme();
+        let mut body = TextBuffer::default();
+        let mut remaining = 1200;
+        let mut lines = 0u16;
+        for (index, segment) in self.segments.iter().take(6).enumerate() {
+            if index > 0 {
+                body.push("\n");
+            }
+            if index == 0 || self.segments[index - 1].speaker_id != segment.speaker_id {
+                let speaker = bruhs_models::SpeakerIdentity::resolve(
+                    segment.speaker_id.as_deref(),
+                    &self.meeting.speakers,
+                );
+                let name = speaker.display.chars().take(72).collect::<String>();
+                body.push_styled(
+                    &name,
+                    peel::TextStyle {
+                        font: appearance::medium(),
+                        foreground: Some(speaker_color(speaker.color_index)),
+                        ..theme.body
+                    },
+                );
+                body.push("\n");
+                lines += 1;
+            }
+            body.push_styled(&format!("{}  ", segment.time_label()), theme.secondary);
+            let excerpt = segment.text.chars().take(remaining).collect::<String>();
+            lines += appearance::wrapped_lines(&excerpt, 530., 8.);
+            body.push(&excerpt);
+            remaining -= excerpt.chars().count();
+            if remaining == 0 || index == 5 {
+                if index + 1 < self.segments.len() || excerpt.len() < segment.text.len() {
+                    body.push("…");
+                }
+                break;
+            }
+        }
+        Preview {
+            body: body.snapshot(),
+            height: if lines == 0 {
+                0
+            } else {
+                (24 + lines * 19).clamp(84, 188)
+            },
+        }
     }
 }
 
@@ -143,9 +198,11 @@ pub(in crate::dock::agenda) struct Detail {
     pub(super) record: Arc<Record>,
     pub(super) row: u64,
     summary: TextSnapshot,
+    pub(super) services: actions::State,
     pub(super) saved: bool,
     pub(super) showing: bool,
     pub(super) tasks: tasks::LinkedTasks,
+    preview: Option<Preview>,
     transcript: Option<Result<Transcript, ()>>,
     pub(super) query: String,
     hits: Vec<TextHit>,
@@ -158,17 +215,34 @@ impl Detail {
     pub(super) fn new(record: Arc<Record>, row: u64) -> Self {
         Self {
             summary: record.document(),
+            services: Default::default(),
             saved: false,
             record,
             row,
             showing: false,
             tasks: Default::default(),
             transcript: None,
+            preview: None,
             query: String::new(),
             hits: vec![],
             current: 0,
             speakers_enabled: false,
             panel: None,
+        }
+    }
+    pub(super) fn set_record(&mut self, record: Arc<Record>) {
+        if let Some(Ok(transcript)) = &mut self.transcript {
+            transcript.recording = Arc::new(Recording {
+                meeting: record.source.clone(),
+                segments: transcript.recording.segments.clone(),
+            });
+        }
+        self.record = record;
+        self.summary = self.record.document();
+    }
+    pub(super) fn preview_saved(&mut self, recording: &Recording) {
+        if self.transcript.is_none() && !self.showing {
+            self.preview = Some(recording.preview());
         }
     }
     pub(super) fn show(&mut self, path: &Path, cx: &mut Context<Action>) {
@@ -211,6 +285,7 @@ impl Detail {
             }
             Command::Transcript(result) if self.showing && self.transcript.is_none() => {
                 let ok = result.is_ok();
+                self.preview = result.as_ref().ok().map(|r| r.preview());
                 self.transcript =
                     Some(result.map(|segments| Transcript::render(&self.record, segments)));
                 self.find();
@@ -258,10 +333,14 @@ impl Detail {
             speakers::Outcome::Stay => return,
             speakers::Outcome::Close => {}
             speakers::Outcome::Updated(meeting) => {
+                let mut record = (*self.record).clone();
+                record.source = meeting.clone();
+                self.record = Arc::new(record);
                 let data = Arc::new(Recording {
                     meeting,
                     segments: text.recording.segments.clone(),
                 });
+                self.preview = Some(data.preview());
                 self.transcript = Some(Ok(Transcript::render(&self.record, data)));
                 let current = self.current;
                 self.find();

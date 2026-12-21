@@ -14,6 +14,75 @@ use std::{
     time::{Duration, Instant},
 };
 
+use bruhs_models::{
+    logic::meeting_actions::{Action, Checkpoint},
+    LocalFocus, LocalFocusObservation, Meeting, SummaryGenerationRequest,
+};
+use bruhs_peel::meeting_actions::{Failure, Host};
+use std::sync::atomic::{AtomicBool, Ordering};
+
+#[derive(Default)]
+struct Fixture(AtomicBool);
+
+impl Host for Fixture {
+    fn local_focus(&self, m: &Meeting) -> Result<Vec<LocalFocusObservation>, &'static str> {
+        Ok(if m.id == "other" {
+            vec![LocalFocusObservation {
+                id: "one".into(),
+                meeting_id: m.id.clone(),
+                observed_at_ms: 1_797_534_000_010,
+                focus: LocalFocus::Available {
+                    app_name: "Orchard Maps".into(),
+                    bundle_id: None,
+                },
+            }]
+        } else {
+            vec![]
+        })
+    }
+    fn chat(&self, m: &Meeting) -> Result<Meeting, &'static str> {
+        assert_eq!(m.id, "other");
+        let mut saved = m.clone();
+        saved.thread_id = Some("irrigation".into());
+        saved.updated_at += 1;
+        Ok(saved)
+    }
+    fn pending(&self, _: &Meeting) -> Result<Option<SummaryGenerationRequest>, &'static str> {
+        Ok(None)
+    }
+    fn perform(
+        &self,
+        m: &Meeting,
+        action: Action,
+        checkpoint: &Checkpoint,
+        _: Option<String>,
+    ) -> Result<Meeting, Failure> {
+        assert_eq!(m.id, "other");
+        assert_eq!(
+            checkpoint
+                .generation
+                .as_ref()
+                .expect("generation")
+                .meeting_id,
+            m.id
+        );
+        let mut saved = m.clone();
+        if matches!(action, Action::Generate { .. }) {
+            if !self.0.swap(true, Ordering::SeqCst) {
+                return Err(Failure {
+                    message: "The summary request was interrupted.",
+                    expected: None,
+                });
+            }
+            saved.summary=Some(serde_json::from_value(serde_json::json!({"tldr":"The south field is ready for planting.","decisions":["Continue watering on Fridays."],"action_items":[],"topics":[]})).expect("summary"));
+            saved.updated_at += 1;
+        } else {
+            assert_eq!(action, Action::CancelGeneration);
+        }
+        Ok(saved)
+    }
+}
+
 struct Scene {
     root: bruhs_os::temp::TempDir,
     dir: PathBuf,
@@ -48,6 +117,15 @@ impl Scene {
             "task-reveal",
             "task-list",
             "task-body",
+            "draft",
+            "meeting-history",
+            "meeting-focus-history",
+            "meeting-transcript",
+            "meeting-summary",
+            "meeting-check",
+            "meeting-unresolved",
+            "meeting-generate",
+            "meeting-summary",
             "draft",
         ];
         if find_control(w, ready[step]).is_none() {
@@ -254,6 +332,101 @@ impl Scene {
             }
             23 => {
                 assert_eq!(draft(w).string().to_string(), "Keep this draft");
+                command("Meetings");
+            }
+            24 => {
+                assert_eq!(table("meeting-history").numberOfRows(), 2);
+                choose("meeting-history", 0);
+            }
+            25 => {
+                let text = |key| {
+                    control(w, key)
+                        .downcast::<NSTextView>()
+                        .expect("meeting document")
+                        .string()
+                        .to_string()
+                };
+                assert!(text("meeting-focus-history").contains("Orchard Maps"));
+                assert!(text("meeting-transcript-preview").contains("South field"));
+                let chat = control(w, "meeting-chat");
+                assert_eq!(
+                    chat.accessibilityLabel().expect("chat label").to_string(),
+                    "Chat with this meeting"
+                );
+                snap("app-context");
+                press(w, "meeting-open-transcript");
+            }
+            26 => {
+                let transcript = control(w, "meeting-transcript")
+                    .downcast::<NSTextView>()
+                    .expect("saved transcript");
+                assert!(transcript.string().to_string().contains("South field"));
+                snap("transcript");
+                press(w, "meeting-summary-tab");
+            }
+            27 => press(w, "meeting-more"),
+            28 => {
+                assert!(w.firstResponder().as_deref() == Some(&*control(w, "meeting-check")));
+                snap("actions");
+                press(w, "meeting-generate");
+            }
+            29 => {
+                snap("interrupted");
+                press(w, "meeting-cancel-generation");
+            }
+            30 => press(w, "meeting-generate"),
+            31 => {
+                let summary = control(w, "meeting-summary")
+                    .downcast::<NSTextView>()
+                    .expect("saved summary");
+                if !summary
+                    .string()
+                    .to_string()
+                    .contains("Continue watering on Fridays.")
+                {
+                    return Some(step);
+                }
+                assert!(w.firstResponder().as_deref() == Some(&*summary));
+                snap("latest");
+                press(w, "meeting-chat");
+            }
+            32 => {
+                let editor = draft(w);
+                assert!(editor.string().to_string().is_empty());
+                assert!(w.firstResponder().as_deref() == Some(&*editor));
+                let data: serde_json::Value = serde_json::from_slice(
+                    &fs::read(self.root.path().join("desktop.json")).expect("read workspace"),
+                )
+                .expect("workspace JSON");
+                assert_eq!(data["meeting_actions"], serde_json::json!({}));
+                assert_eq!(
+                    data["meeting_cache"]["records"]["other"]["thread_id"],
+                    "irrigation"
+                );
+                assert_eq!(
+                    data["meeting_cache"]["records"]["other"]["summary"]["tldr"],
+                    "The south field is ready for planting."
+                );
+                let threads = table("threads");
+                let selected = threads.selectedRow();
+                assert!(
+                    selected >= 0,
+                    "The meeting Chat was hidden by the original project"
+                );
+                let cell = threads
+                    .viewAtColumn_row_makeIfNecessary(0, selected, true)
+                    .expect("selected thread");
+                assert!(
+                    cell.subviews().to_vec().iter().any(|view| {
+                        view.downcast_ref::<objc2_app_kit::NSTextField>()
+                            .is_some_and(|label| {
+                                !label.isHidden()
+                                    && label.stringValue().to_string() == "Irrigation review"
+                            })
+                    }),
+                    "The selected sidebar row did not show the meeting title"
+                );
+                snap("meeting-chat");
                 return None;
             }
             _ => unreachable!(),
@@ -300,7 +473,7 @@ pub(super) fn run(dir: PathBuf) -> std::io::Result<()> {
             "meeting_cache":{"records":{
                 "other":{"id":"other","title":"Irrigation review","started_at_ms":1797534000000_u64,"ended_at_ms":1797535800000_u64,"status":"ended","created_at":2,"updated_at":2},
                 "walk":{"id":"walk","title":"Irrigation review","started_at_ms":1797447600000_u64,"ended_at_ms":1797449400000_u64,"status":"ended","created_at":1,"updated_at":1}
-            }},
+            },"transcripts":{"other":[{"id":"south","meeting_id":"other","speaker_id":"me","start_ms":1000,"end_ms":2300,"text":"South field — ready for planting.","confidence":0.98,"partial":false}]}},
             "work_items":[
                 {"id":"visit","title":"Inspect the irrigation lines","project_id":"garden","status":"todo",
                  "source":{"kind":"meeting","meeting_id":"walk","title":"Before rename"},
@@ -312,6 +485,7 @@ pub(super) fn run(dir: PathBuf) -> std::io::Result<()> {
         }))?,
     )?;
     let services = DesktopServices::from(FileStore::new(|_, _| unreachable!(), |_| false))
+        .with_meeting_actions(Fixture::default())
         .with_desktop_workspace(path.clone())
         .with_live_store(path);
     let model = desktop_with_files(

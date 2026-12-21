@@ -1,5 +1,6 @@
 //! Desktop views with explicit offline and provider-backed entry points. Snapshot loading requires an explicit path.
 pub mod chat;
+pub mod meeting_actions;
 mod speakers;
 pub use speakers::{SpeakerChange, SpeakerHost, SpeakerReview};
 pub mod panel;

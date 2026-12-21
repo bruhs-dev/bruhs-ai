@@ -687,3 +687,79 @@ fn saved_meeting_detail_canceling_new_folder_validation_ignores_late_results() {
     );
     assert_eq!(saved["meeting_cache"], before["meeting_cache"]);
 }
+
+#[test]
+fn saved_meeting_actions_keep_the_verified_transcript_readable_from_summary() {
+    let dir = bruhs_os::temp::tempdir().unwrap();
+    let path = fixture(dir.path());
+    setup_recordings(&path);
+    let mut data = read(&path);
+    data["meeting_cache"]["transcripts"] = json!({"april":[
+        {"id":"later","meeting_id":"april","start_ms":300,"end_ms":320,"text":"Provisional","confidence":0.8,"partial":true},
+        {"id":"opening","meeting_id":"april","start_ms":100,"end_ms":200,"text":"Check irrigation 🍊","confidence":0.9,"partial":false}
+    ]});
+    fs::write(&path, data.to_string()).unwrap();
+    let mut ui = saved_meetings(dir.path(), &path, false);
+    press(&mut ui, "meeting-open-transcript");
+    step(&mut ui);
+    press(&mut ui, "meeting-summary-tab");
+    assert!(
+        ui.node("meeting-transcript-preview").is_some(),
+        "Returning to Summary hid the verified transcript"
+    );
+    let Control::Document { text, .. } = &ui.node("meeting-transcript-preview").unwrap().control
+    else {
+        panic!()
+    };
+    assert!(text.text().contains("Check irrigation 🍊"));
+    assert!(!text.text().contains("Provisional"));
+    assert_eq!(ui.take_focus(), Some("meeting-summary"));
+    press(&mut ui, "meeting-open-transcript");
+    assert_eq!(ui.take_focus(), Some("meeting-find"));
+    assert!(ui.take_requests().is_empty());
+}
+
+#[test]
+fn saved_meeting_actions_show_unresolved_intent_after_restart_without_running_it() {
+    let dir = bruhs_os::temp::tempdir().unwrap();
+    let path = fixture(dir.path());
+    setup_recordings(&path);
+    let mut data = read(&path);
+    let request = bruhs_models::SummaryGenerationRequest::new("april".into(), false, false);
+    data["meeting_actions"] = json!({"april":{"token":request.request_id,"minimum_version":1,"expected":null,"generation":request}});
+    fs::write(&path, data.to_string()).unwrap();
+    for _ in 0..2 {
+        let mut ui = saved_meetings(dir.path(), &path, true);
+        assert!(
+            ui.node("meeting-unresolved").is_some(),
+            "Saved meeting request disappeared on restart"
+        );
+        assert!(ui.node("meeting-generate").is_none());
+        assert!(ui.take_requests().is_empty());
+        press(&mut ui, "meeting-summary-close");
+        press(&mut ui, "meeting-all");
+        step(&mut ui);
+        press(&mut ui, "meeting-history");
+        assert!(ui.node("meeting-unresolved").is_none());
+        assert!(ui.take_requests().is_empty());
+        drop(ui);
+        assert_eq!(read(&path)["meeting_actions"], data["meeting_actions"]);
+    }
+}
+
+#[test]
+fn saved_meeting_actions_never_offer_sampling_for_a_saved_recording() {
+    let dir = bruhs_os::temp::tempdir().unwrap();
+    let path = fixture(dir.path());
+    setup_recordings(&path);
+    let mut ui = saved_meetings(dir.path(), &path, true);
+    assert!(
+        ui.node("meeting-local-focus").is_some(),
+        "Saved meeting omitted local app context privacy status"
+    );
+    assert!(ui.node("meeting-local-focus-toggle").is_none());
+    assert!(ui.take_requests().is_empty());
+}
+
+#[path = "meeting_actions.rs"]
+mod actions;
