@@ -90,23 +90,6 @@ impl ShortcutKey {
     }
 }
 
-impl Shortcut {
-    /// Construct a primary shortcut, normalizing shifted letters and brackets.
-    pub fn character(ch: char, shift: bool, alt: bool) -> Self {
-        let key = match ch {
-            '{' if shift => '[',
-            '}' if shift => ']',
-            _ => ch.to_ascii_lowercase(),
-        };
-        Self {
-            primary: true,
-            key: ShortcutKey::Character(key),
-            shift,
-            alt,
-        }
-    }
-}
-
 /// A single transient surface in window coordinates. While presented, only
 /// its controls receive input. Desktop hosts retain the covered editors.
 pub struct Dialog<A> {
@@ -135,6 +118,12 @@ pub trait App: 'static {
     /// Present an ongoing activity in a compact window on supported hosts.
     fn compact_panel(&self) -> Option<CompactPanel> {
         None
+    }
+    /// Scale the macOS window content while keeping the native frame in points.
+    /// The host lays out the app at the inverse scale. Invalid values use 100%.
+    #[cfg(target_os = "macos")]
+    fn window_zoom(&self) -> f64 {
+        1.
     }
     /// Opt into integrated window controls. Read once at window creation.
     fn title_bar(&self) -> Option<TitleBar> {

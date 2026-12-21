@@ -864,3 +864,137 @@ fn settings_contrast_repaints_the_window_and_survives_width_changes_and_restart(
     save(&mut ui);
     assert_eq!(read(&path)["appearance"]["contrast"], 100);
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn settings_zoom_shortcuts_resume_saved_scale_without_changing_the_draft_or_browser() {
+    let dir = bruhs_os::temp::tempdir().unwrap();
+    let path = fixture(dir.path());
+    let mut data = read(&path);
+    data["zoom"] = json!(1.25);
+    data["browser_preferences"] = json!({"zoom_percent": 120, "future": true});
+    data["appearance"] = json!({"scheme":"dark","contrast":105});
+    fs::write(&path, serde_json::to_vec(&data).unwrap()).unwrap();
+    let mut ui = window(dir.path(), &path).unwrap();
+    let press = |ui: &mut Session<Sidebar>, key| {
+        ui.shortcut(peel::Shortcut::character(key, false, false), Some("draft"))
+    };
+    assert!(ui.input("draft", Input::Edit("Keep my selection".into())));
+    assert!(
+        press(&mut ui, '='),
+        "Command = should zoom the Mac workspace"
+    );
+    assert!(press(&mut ui, ','));
+    assert_eq!(ui.node("zoom-value").unwrap().control.name(), "150%");
+    assert!(ui.input("zoom-less", Input::Activate));
+    assert!(ui.input("settings-search", Input::Edit("zoom".into())));
+    assert!(ui.input("settings-search", Input::Activate));
+    assert_eq!(ui.take_focus(), Some("zoom-more"));
+    assert!(ui.input("zoom-more", Input::Activate));
+    assert_eq!(ui.node("zoom-value").unwrap().control.name(), "150%");
+    assert!(ui.input("settings-close", Input::Activate));
+    save(&mut ui);
+    drop(ui);
+    let saved = read(&path);
+    assert_eq!(saved["zoom"], 1.5);
+    assert_eq!(saved["browser_preferences"], data["browser_preferences"]);
+    assert_eq!(saved["appearance"], data["appearance"]);
+    let mut ui = window(dir.path(), &path).unwrap();
+    assert_eq!(
+        ui.model().threads[&ui.model().current].draft,
+        "Keep my selection"
+    );
+    assert!(press(&mut ui, '-'));
+    assert!(press(&mut ui, ','));
+    assert_eq!(ui.node("zoom-value").unwrap().control.name(), "125%");
+    assert!(ui.input("zoom-reset", Input::Activate));
+    assert_eq!(ui.take_focus(), Some("zoom-more"));
+    assert_eq!(ui.node("zoom-value").unwrap().control.name(), "100%");
+    assert!(ui.node("zoom-reset").is_none());
+    assert!(ui.input("settings-close", Input::Activate));
+    assert!(press(&mut ui, '+'));
+    assert!(press(&mut ui, '0'));
+    save(&mut ui);
+    assert!(read(&path)["zoom"].is_null());
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn settings_zoom_keeps_invalid_workspace_data_readable_and_scales_only_the_working_copy() {
+    use peel::App;
+    let dir = bruhs_os::temp::tempdir().unwrap();
+    let path = dir.path().join("original.json");
+    let copy = dir.path().join("copy.json");
+    let mut data = json!({"threads":[{"id":"a","title":"One","project_name":"","messages":[]}],"browser_preferences":{"zoom_percent": 120}});
+    for invalid in [json!(0.01), json!(4.0), json!("invalid"), json!(null)] {
+        data["zoom"] = invalid;
+        let bytes = serde_json::to_vec(&data).unwrap();
+        let sidebar = crate::snapshot::decode(&bytes, bruhs_models::EpochMs::now()).unwrap();
+        assert_eq!(sidebar.window_zoom(), 1.);
+    }
+    data["zoom"] = json!(1.2);
+    fs::write(&path, serde_json::to_vec(&data).unwrap()).unwrap();
+    let mut ui = Session::new(
+        crate::workspace_copy::create_copy(&path, &copy).unwrap(),
+        1152.,
+        814.,
+    );
+    assert!(ui.shortcut(peel::Shortcut::character(',', false, false), Some("draft")));
+    assert_eq!(ui.node("zoom-value").unwrap().control.name(), "120%");
+    assert!(ui.input("zoom-more", Input::Activate));
+    assert_eq!(ui.model().window_zoom(), 1.25);
+    for (key, limit) in [("zoom-more", "300%"), ("zoom-less", "67%")] {
+        for _ in 0..16 {
+            if !ui.input(key, Input::Activate) {
+                break;
+            }
+        }
+        assert_eq!(ui.node("zoom-value").unwrap().control.name(), limit);
+        assert!(matches!(
+            &ui.node(key).unwrap().control,
+            peel::Control::Button { enabled: false, .. }
+        ));
+    }
+    assert!(ui.input("zoom-reset", Input::Activate));
+    assert!(ui.input("zoom-more", Input::Activate));
+    assert!(ui.input("zoom-more", Input::Activate));
+    drop(ui);
+    assert_eq!(read(&path), data);
+    assert_eq!(read(&copy)["zoom"], 1.25);
+    assert_eq!(
+        read(&copy)["browser_preferences"],
+        data["browser_preferences"]
+    );
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn settings_zoom_reflow_keeps_the_active_snapshot_editor_across_the_sidebar_breakpoint() {
+    use peel::App;
+    let data =
+        json!({"threads":[{"id":"a","title":"One","project_name":"","messages":[]}],"zoom":1.75});
+    let app = crate::snapshot::decode(
+        &serde_json::to_vec(&data).unwrap(),
+        bruhs_models::EpochMs::now(),
+    )
+    .unwrap();
+    let mut ui = Session::new(app, 1152. / 1.75, 814. / 1.75);
+    assert!(ui.input("draft", Input::Edit("Keep me".into())));
+    assert!(ui.shortcut(peel::Shortcut::character('=', false, false), Some("draft")));
+    let zoom = ui.model().window_zoom();
+    ui.resize(1152. / zoom, 814. / zoom);
+    assert!(
+        ui.node("draft").is_some(),
+        "zoom switched from the draft to the thread list"
+    );
+    assert_eq!(ui.model().threads["a"].draft, "Keep me");
+    assert!(ui.shortcut(peel::Shortcut::character(',', false, false), Some("draft")));
+    for key in [
+        "settings-notifications",
+        "settings-restore-device",
+        "settings-restore-device-confirm",
+    ] {
+        assert!(ui.input(key, Input::Activate), "{key}");
+    }
+    assert_eq!(ui.model().window_zoom(), 1.);
+}

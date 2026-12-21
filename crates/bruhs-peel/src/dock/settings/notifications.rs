@@ -149,6 +149,10 @@ pub(super) fn prompt(bounds: Rect, names: &[&str]) -> Dialog<Action> {
 impl Sidebar {
     pub(super) fn device_changes(&self) -> Vec<&'static str> {
         let mut names = changed(self.alerts.prefs, self.layout.width);
+        #[cfg(target_os = "macos")]
+        if !bruhs_ui::zoom::is_default(self.zoom()) {
+            names.push("Zoom");
+        }
         if cfg!(target_os = "macos") && self.layout.themes.customized() {
             names.push("Theme");
         }
@@ -218,6 +222,8 @@ impl Sidebar {
                 Change::Confirm => {
                     page.restoring = false;
                     self.layout.width = ChatWidth::default();
+                    #[cfg(target_os = "macos")]
+                    self.reset_zoom(cx);
                     if let Some(copy) = &mut self.workspace_copy {
                         copy.save_width(ChatWidth::default(), cx);
                     }

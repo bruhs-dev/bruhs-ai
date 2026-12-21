@@ -206,6 +206,9 @@ mod workbench;
 #[cfg(target_os = "macos")]
 #[path = "appkit/workspace.rs"]
 mod workspace;
+#[cfg(target_os = "macos")]
+#[path = "appkit/zoom.rs"]
+mod zoom;
 
 #[cfg(not(target_os = "macos"))]
 fn main() {
@@ -273,6 +276,7 @@ fn main() -> std::io::Result<()> {
             Some("--shortcuts") => {
                 return shortcuts::run(args.next().expect("capture directory").into())
             }
+            Some("--zoom") => return zoom::run(args.next().expect("capture directory").into()),
             Some("--appearance") => {
                 return appearance::run(args.next().expect("capture directory").into())
             }

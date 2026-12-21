@@ -52,6 +52,8 @@ pub(super) enum Event {
     Runtimes(settings::providers::Change),
     Keyboard(keyboard::Edit),
     Width(ChatWidth),
+    #[cfg(target_os = "macos")]
+    Zoom(settings::zoom::Change),
     Usage(Key),
     Report(usage::Edit),
     Inbox(inbox::Edit),
@@ -455,6 +457,8 @@ impl Sidebar {
             Event::Voice(edit) => self.voice_event(edit, cx),
             Event::Runtimes(change) => self.runtime_event(change, cx),
             Event::Keyboard(edit) => self.keyboard_event(edit, cx),
+            #[cfg(target_os = "macos")]
+            Event::Zoom(change) => self.change_zoom(change, cx),
             Event::Width(width) => {
                 self.layout.width = width;
                 if let Some(copy) = &mut self.workspace_copy {

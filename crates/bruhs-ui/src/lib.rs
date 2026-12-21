@@ -93,7 +93,6 @@ pub mod tokens;
 pub mod tooltip;
 #[cfg(feature = "gpui")]
 pub mod touch;
-#[cfg(feature = "gpui")]
 pub mod zoom;
 
 #[cfg(feature = "gpui")]

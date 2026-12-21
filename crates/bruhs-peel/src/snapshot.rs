@@ -71,6 +71,7 @@ struct Workspace {
     #[serde(default)]
     google_events: Vec<bruhs_models::CalendarEvent>,
     chat_width: Option<super::details::ChatWidth>,
+    zoom: Option<serde_json::Value>,
     terminal_drawer_height: Option<serde_json::Value>,
     health_interval: Option<u32>,
     #[serde(default)]
@@ -666,6 +667,7 @@ pub(super) fn decode_selecting(
         meeting_folders,
         google_events,
         chat_width,
+        zoom,
         terminal_drawer_height,
         thread_notifications,
         dictation_prefs,
@@ -877,6 +879,7 @@ pub(super) fn decode_selecting(
     }
     sidebar.dock.agenda.load_provider(google_events);
     sidebar.layout.width = chat_width.unwrap_or_default();
+    sidebar.layout.zoom = zoom.and_then(|value| f32::deserialize(value).ok());
     sidebar
         .terminal
         .restore_height(terminal_drawer_height.and_then(|v| v.as_f64()));

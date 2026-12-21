@@ -24,6 +24,8 @@ pub(crate) mod trusted;
 pub(crate) mod vault;
 pub(crate) mod voice;
 mod wrapping;
+#[cfg(target_os = "macos")]
+pub(crate) mod zoom;
 use super::*;
 use bruhs_models::logic::settings_search;
 use peel::{input, Rgb, TextStyle};
@@ -83,6 +85,7 @@ const WORKTREES: u64 = 15;
 const TRUSTED: u64 = 16;
 const WORD_WRAP: u64 = 17;
 const CONTRAST: u64 = 34;
+const ZOOM: u64 = 35;
 const BROWSER: u64 = 18;
 pub(super) const DEVICES: u64 = 29;
 const SCHEDULED: u64 = 19;
@@ -206,7 +209,7 @@ impl Offered {
             SCHEDULED => self.scheduled,
             LABS | MAINTENANCE => self.maintenance,
             MEETINGS => self.meetings,
-            VAULT | ENVIRONMENTS | BACKUP | BROWSER | THEME | TYPEFACES | CONTRAST => {
+            VAULT | ENVIRONMENTS | BACKUP | BROWSER | THEME | TYPEFACES | CONTRAST | ZOOM => {
                 cfg!(target_os = "macos")
             }
             SHARING => self.phone || self.trusted,
@@ -370,6 +373,7 @@ impl Settings {
             (APPEARANCE, "Appearance", "Appearance", "display"),
             (TYPEFACES,"Interface font","Appearance","font fonts separate shared code prompt terminal typeface typography"),
             (THEME,"Color scheme","Appearance","system light dark theme themes custom palette editor background accent pandan blueberry persimmon mangosteen"),
+            (ZOOM, "Zoom", "Appearance", "window zoom actual size scale"),
             (CONTRAST, "Contrast", "Appearance", "interface colors"),
             (WORD_WRAP, "Word wrap", "Appearance", "code diffs previews line wrapping"),
             (
@@ -828,7 +832,7 @@ impl Sidebar {
                         self.dock.diagnostics.start(cx);
                         cx.focus("settings-diagnostics");
                     }
-                    APPEARANCE | CHAT_WIDTH | WORD_WRAP | THEME | TYPEFACES | CONTRAST => {
+                    APPEARANCE | CHAT_WIDTH | WORD_WRAP | THEME | TYPEFACES | CONTRAST | ZOOM => {
                         if inbox {
                             self.dock.inbox.back(cx);
                         }
@@ -840,6 +844,9 @@ impl Sidebar {
                             cx.focus("settings-font-interface");
                         } else if id == THEME {
                             cx.focus("theme-scheme");
+                        } else if id == ZOOM {
+                            #[cfg(target_os = "macos")]
+                            cx.focus(self.zoom_key());
                         } else if id == CONTRAST {
                             cx.focus("contrast-value");
                         } else if id == WORD_WRAP {

@@ -201,3 +201,20 @@ impl<M: App> Session<M> {
         true
     }
 }
+
+impl Shortcut {
+    /// Construct a primary shortcut, normalizing shifted letters and brackets.
+    pub fn character(ch: char, shift: bool, alt: bool) -> Self {
+        let key = match ch {
+            '{' if shift => '[',
+            '}' if shift => ']',
+            _ => ch.to_ascii_lowercase(),
+        };
+        Self {
+            primary: true,
+            key: ShortcutKey::Character(key),
+            shift,
+            alt,
+        }
+    }
+}

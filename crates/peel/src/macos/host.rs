@@ -1,6 +1,7 @@
 mod appearance;
 mod focus;
 mod presentation;
+pub(super) mod zoom;
 use super::mounted::{framed_field, is_image};
 use super::*;
 pub(super) use appearance::apply_theme;
@@ -39,6 +40,7 @@ pub(super) struct Host<M: App> {
     #[cfg(feature = "reference-appkit")]
     pub(super) drawn: Option<drawn::Buttons>,
     pub(super) ui: Session<M>,
+    pub(super) zoom: f64,
 }
 
 impl<M: App> Host<M> {
@@ -434,17 +436,7 @@ impl<M: App> Host<M> {
                 return self.event(Event::Resize);
             }
             Event::Resize => {
-                let size = self.content.bounds().size;
-                if let Some(bar) = self.content.ivars().bar {
-                    chrome::layout(&self.window, bar);
-                }
-                self.ui.resize_window(
-                    size.width,
-                    size.height,
-                    self.window
-                        .styleMask()
-                        .contains(NSWindowStyleMask::FullScreen),
-                );
+                self.sync_window_size(true);
                 true
             }
             Event::Active(active) => {
@@ -666,6 +658,7 @@ impl<M: App> Host<M> {
                 send(Event::Local);
             });
         });
+        self.sync_window_size(false);
         self.sync_theme();
         self.compact
             .sync(&self.window, self.ui.model().compact_panel(), self.theme);

@@ -848,7 +848,9 @@ pub(super) fn run<M: App>(title: &str, width: u16, height: u16, model: M) -> io:
     transfer::accept_files(&content);
     pointer::track(&content);
     content.setWantsLayer(true);
-    let mut ui = Session::create(model, size.width, size.height, Some(Vec::new()), bar);
+    let zoom = host::zoom::factor(&model);
+    let logical = host::zoom::scale(&content, zoom);
+    let mut ui = Session::create(model, logical.width, logical.height, Some(Vec::new()), bar);
     ui.set_clipboard_reader(transfer::read_text);
     ui.set_clipboard_writer(|value| transfer::copy_text(&NSPasteboard::generalPasteboard(), value));
     ui.set_transfer_reader(transfer::read);
@@ -867,6 +869,7 @@ pub(super) fn run<M: App>(title: &str, width: u16, height: u16, model: M) -> io:
         covered: None,
         presentation: Default::default(),
         row_opener: None,
+        zoom,
         theme,
         window: window.clone(),
         content,
@@ -888,7 +891,7 @@ pub(super) fn run<M: App>(title: &str, width: u16, height: u16, model: M) -> io:
         window.makeKeyAndOrderFront(None);
     }
     if let Some(bar) = bar {
-        chrome::layout(&window, bar);
+        chrome::layout(&window, bar, zoom);
     }
     if !assumed_key() {
         app.activate();

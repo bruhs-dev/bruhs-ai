@@ -17,6 +17,11 @@ impl App for Sidebar {
         })
     }
 
+    #[cfg(target_os = "macos")]
+    fn window_zoom(&self) -> f64 {
+        f64::from(self.zoom())
+    }
+
     fn set_title_bar_inset(&mut self, leading: u16) {
         self.title_inset = leading;
     }
@@ -149,6 +154,10 @@ impl App for Sidebar {
             if let Some(action) = self.usage_shortcut(shortcut, focus) {
                 return Some(ShortcutPress::Action(action));
             }
+            #[cfg(target_os = "macos")]
+            if let Some(change) = self.settings_zoom_shortcut(shortcut) {
+                return Some(ShortcutPress::Action(change));
+            }
             let find = shortcut == Shortcut::character('f', false, false);
             return self.dock.settings_find(find).map(ShortcutPress::Action);
         }
@@ -178,7 +187,10 @@ impl App for Sidebar {
                 .map(ShortcutPress::Action);
         }
         if command.is_none() && self.menu.is_none() {
-            return self.script_shortcut(shortcut).map(ShortcutPress::Action);
+            let command = self.script_shortcut(shortcut);
+            #[cfg(target_os = "macos")]
+            let command = command.or_else(|| Self::zoom_shortcut(shortcut));
+            return command.map(ShortcutPress::Action);
         }
         let command = command?;
         if self.menu.is_some() {
@@ -197,6 +209,15 @@ impl App for Sidebar {
     }
 
     fn prepare_view(&mut self, bounds: Rect) {
+        #[cfg(target_os = "macos")]
+        if self.title_inset > 0 {
+            use bruhs_models::num::ToIntSaturating;
+            if let Some(bar) = self.title_bar() {
+                self.title_inset = (f32::from(bar.leading) / self.zoom())
+                    .ceil()
+                    .to_u16_saturating();
+            }
+        }
         self.prepare_inbox(bounds);
         let _appearance = self.appearance.enter();
         if self.dock.page == dock::Page::Boards {
@@ -483,6 +504,10 @@ impl App for Sidebar {
             .as_ref()
             .is_some_and(|live| live.needs_answer(current.key));
         let offline = self.live.is_none() && self.workspace_copy.is_none();
+        #[cfg(target_os = "macos")]
+        let enlarged = self.zoom() > 1.;
+        #[cfg(not(target_os = "macos"))]
+        let enlarged = false;
         let card = self.live.as_ref().is_none_or(|live| live.alert(current));
         let banner = setup.or_else(|| {
             if let Some(feedback) = self
@@ -494,7 +519,9 @@ impl App for Sidebar {
                 return Some(feedback);
             }
             let notice = notice?;
-            Some(if answering || !card {
+            Some(if offline && enlarged && content_width < 540. {
+                notice.height(24)
+            } else if answering || !card {
                 notice.height(20)
             } else if offline {
                 notice_card(
@@ -671,7 +698,7 @@ impl App for Sidebar {
         let can_step = self.thread_rows().next().is_some();
         let narrow = pane_width < 790.;
         let small = pane_width < 400.;
-        let icon_group = cfg!(target_os = "macos") && !compact;
+        let icon_group = cfg!(target_os = "macos") && (!compact || enlarged);
         let height = if compact { 44 } else { 32 };
         let details = button(
             "details-toggle",

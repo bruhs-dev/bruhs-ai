@@ -42,6 +42,7 @@ SCENES = {
     "notifications": "AppKit Notifications passed",
     "terminal-workspace": "AppKit Terminal workspace passed",
     "appearance": "AppKit Appearance settings passed",
+    "zoom": "AppKit workspace zoom passed",
     "usage-limits": "AppKit Usage limits passed",
     "diagnostics": "AppKit Diagnostics passed",
     "shortcuts": "AppKit Shortcuts passed",
@@ -193,7 +194,7 @@ def main():
             if options.scene in ("workspace", "composer-files", "transcript"):
                 args.append(marker.split()[-1])
                 renderer.extend(["--env", f"HOME={root}", "--env", f"CFFIXED_USER_HOME={root}"])
-            if background_library or options.scene in ("workspace", "composer-files", "transcript", "task-details", "workbench", "notes", "people", "plugins", "devices", "api", "database", "crew", "project-settings", "provider-setup", "automations", "creation", "inbox", "inbox-split", "knowledge", "capture", "local-inbox", "thread-import", "move-in", "prediction", "maintenance", "notifications", "terminal-workspace", "shortcuts", "diagnostics", "usage-limits", "appearance", "vault", "environments", "backup", "meetings", "meeting-dock", "meeting-speakers"):
+            if background_library or options.scene in ("workspace", "composer-files", "transcript", "task-details", "workbench", "notes", "people", "plugins", "devices", "api", "database", "crew", "project-settings", "provider-setup", "automations", "creation", "inbox", "inbox-split", "knowledge", "capture", "local-inbox", "thread-import", "move-in", "prediction", "maintenance", "notifications", "terminal-workspace", "shortcuts", "diagnostics", "usage-limits", "appearance", "zoom", "vault", "environments", "backup", "meetings", "meeting-dock", "meeting-speakers"):
                 renderer.extend(["-g", "--env", "PEEL_CAPTURE_BACKGROUND=1"])
             subprocess.run(["open", "-nW", *renderer, "--stdout", stdout, "--stderr", stderr,
                             app, "--args", action, *args], check=True, timeout=60 if options.dock or options.scene == "dock" else 30)

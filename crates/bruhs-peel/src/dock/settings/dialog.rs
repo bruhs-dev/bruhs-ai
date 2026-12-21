@@ -62,7 +62,8 @@ impl Sidebar {
                         themes::sized(
                             column([
                                 self.contrast_settings(width),
-                                widths,
+                                #[cfg(target_os = "macos")]
+                                self.zoom_settings(width),
                                 self.wrap_settings(width),
                             ])
                             .padding(12)
@@ -73,6 +74,10 @@ impl Sidebar {
                     ])
                     .gap(8),
                     self.font_settings(width),
+                    column([widths])
+                        .padding(12)
+                        .background(theme.surface)
+                        .corner_radius(10),
                 ]
                 .map(themes::sized),
             )
