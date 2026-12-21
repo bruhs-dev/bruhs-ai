@@ -258,6 +258,10 @@ impl Scene {
             "usage-chart",
             "usage-interval",
             "usage-inspect",
+            "usage-ranked-models",
+            "usage-model-report",
+            "usage-ranked-models",
+            "usage-time-report",
         ][step];
         if find_control(w, key).is_none() {
             return Some(step);
@@ -506,7 +510,25 @@ impl Scene {
                 assert!(text.contains("Claude Code Unpriced"), "{text}");
                 capture(w, &self.dir, "cost");
                 press(w, "usage-tokens");
+                return Some(37);
+            }
+            37 => select(key),
+            38 => {
+                capture(w, &self.dir, "ranked-detail");
+                send_key(w, "\u{1b}", 53, Mod::empty());
+            }
+            39 => {
+                let table = control(w, key)
+                    .downcast::<NSTableView>()
+                    .expect("usage models");
+                assert!(table.selectedRow() >= 0);
+                press(w, "usage-by-time");
+            }
+            40 => {
+                capture(w, &self.dir, "by-day");
+                press(w, "usage-by-model");
                 w.setContentSize(objc2_foundation::NSSize::new(410., 570.));
+                return Some(36);
             }
             36 => {
                 press(w, key);

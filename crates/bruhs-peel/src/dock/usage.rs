@@ -236,7 +236,7 @@ impl Usage {
             button(key, name, edit(Edit::Period(value))).enabled(self.period != value)
         };
         let periods = row([
-            period("usage-day", "Past 24h", Period::Last24h),
+            period("usage-day", "Past 24h", Period::Last24h).width(94),
             period("usage-week", "7d", Period::Days(7)),
             period("usage-month", "30d", Period::Days(30)),
             period("usage-quarter", "90d", Period::Days(90)),

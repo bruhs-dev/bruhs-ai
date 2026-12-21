@@ -153,18 +153,33 @@ fn usage_chart_inspects_provider_prices_and_never_fabricates_unpriced_samples() 
         ui.node("usage-chart").is_some(),
         "usage dashboard omitted the provider timeline"
     );
+    let snapshot = |ui: &Session<Sidebar>| match &ui.node("usage-chart").unwrap().control {
+        Control::Canvas {
+            drawing: Some(layer),
+            ..
+        } => layer.drawing.clone(),
+        _ => panic!("usage chart has no drawing"),
+    };
+    let original = snapshot(&ui);
+    for i in 0..100 {
+        ui.resize(1280. + f64::from(i % 2), 900.);
+        assert!(original.same_snapshot(&snapshot(&ui)));
+    }
     let last = peel::DrawEvent::Key {
         key: "left".into(),
         primary: false,
         shift: false,
     };
     assert!(ui.draw_input("usage-chart", last));
+    let selected = snapshot(&ui);
+    assert!(!original.same_snapshot(&selected));
     let value = ui.node("usage-interval").unwrap().control.name();
     assert!(
         value.contains("Codex") && value.contains("451 tokens"),
         "{value}"
     );
     assert!(ui.input("usage-cost", Input::Activate));
+    assert!(!selected.same_snapshot(&snapshot(&ui)));
     let value = ui.node("usage-interval").unwrap().control.name();
     assert!(
         value.contains("Unpriced") && !value.contains("$0.00"),
@@ -181,4 +196,62 @@ fn usage_chart_inspects_provider_prices_and_never_fabricates_unpriced_samples() 
         .control
         .name()
         .contains("Unpriced"));
+}
+
+#[test]
+fn usage_dashboard_opens_ranked_models_and_keeps_time_rows_provider_specific() {
+    let mut model = Sidebar::fixture();
+    model.dock.usage.load = Some(Arc::new(|_| {
+        let mut data = UsageDashboardReport::default();
+        let total = UsageTotal {
+            input: 428,
+            output: 23,
+            turns: 1,
+            unpriced_turns: 1,
+            ..Default::default()
+        };
+        let day =
+            bruhs_ui::calendar::wall_clock_from_instant(crate::EpochMs::now().as_millis(), |_| 0)
+                .unwrap()
+                .date()
+                .to_string();
+        data.report.by_model.insert("Orchard".into(), total.clone());
+        data.report.by_day.insert(day.clone(), total.clone());
+        data.report
+            .breakdown
+            .by_day_provider
+            .entry(day)
+            .or_default()
+            .insert("codex".into(), total);
+        Ok(data)
+    }));
+    let mut ui = Session::with_scroll_areas(model, 1280., 900.);
+    assert!(ui.input("usage", Input::Activate));
+    for req in pending(&mut ui) {
+        assert!(ui.complete(req.run().unwrap()));
+    }
+
+    assert!(
+        ui.node("usage-ranked-models").is_some(),
+        "wide Usage omitted the interactive model table"
+    );
+    let Control::List { rows, .. } = &ui.node("usage-ranked-models").unwrap().control else {
+        panic!()
+    };
+    let id = rows.items()[0].id;
+    assert!(rows.items()[0].label.contains("Orchard"));
+    assert!(ui.input("usage-ranked-models", Input::Open(id)));
+    assert!(body(&ui, "usage-model-report").contains("Codex"));
+    assert!(ui.dismiss_dialog());
+    assert_eq!(ui.take_focus(), Some("usage-ranked-models"));
+    assert!(ui.input("usage-cost", Input::Activate));
+    ui.input("usage-ranked-models", Input::Open(id));
+    assert!(ui.node("usage-model-report").is_none());
+    assert!(ui.input("usage-by-time", Input::Activate));
+    let text = body(&ui, "usage-time-report");
+    assert!(
+        text.contains("Codex") && text.contains("Unpriced") && text.contains("451"),
+        "{text}"
+    );
+    assert!(pending(&mut ui).is_empty());
 }

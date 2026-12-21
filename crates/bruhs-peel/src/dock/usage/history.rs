@@ -1,5 +1,6 @@
 use super::*;
 mod chart;
+mod table;
 use bruhs_models::{
     agent_extensions::{UsageTotal, THIS_COMPUTER},
     logic::usage_dashboard::{
@@ -29,6 +30,7 @@ pub(super) struct History {
     next: u64,
     breakdown: Breakdown,
     chart: chart::Chart,
+    table: table::Table,
 }
 
 #[derive(Clone)]
@@ -39,6 +41,7 @@ pub(crate) enum Change {
     By(Breakdown),
     Models,
     Inspect(u64),
+    Ranked(u64),
     Point(f64),
     Step(bool),
     Back,
@@ -59,7 +62,7 @@ impl crate::chat::DesktopServices {
 }
 impl History {
     pub(super) fn nested(&self) -> bool {
-        self.chooser.is_some() || self.models.is_some()
+        self.chooser.is_some() || self.models.is_some() || self.detail.is_some()
     }
     pub(super) fn dismiss(&self) -> Action {
         send(Change::Back)
@@ -68,6 +71,7 @@ impl History {
         self.local = None;
         self.linked = None;
         self.chart = Default::default();
+        self.table = Default::default();
     }
     pub(super) fn close(&mut self, cx: &mut Context<Action>) {
         cx.cancel(LINKED);
@@ -345,6 +349,10 @@ impl Usage {
         let Some(data) = &self.data else {
             return;
         };
+        if self.history.chart.visible() {
+            self.history.table =
+                table::Table::new(data, self.metric(), self.period, &mut self.history.next);
+        }
         let mut text = TextBuffer::default();
         let total = summary(&data.report);
         let theme = appearance::theme();
@@ -437,8 +445,21 @@ impl Usage {
                 self.history.models = Some(Rows::new(items).expect("distinct usage models"));
                 cx.focus(MODELS);
             }
-            Change::Inspect(id) if self.history.models.is_some() => {
-                let Some((_, key)) = self.history.model_keys.iter().find(|(k, _)| *k == id) else {
+            Change::Ranked(id) | Change::Inspect(id) if !self.refreshing => {
+                let candidates = match e {
+                    Change::Ranked(_)
+                        if !self.history.nested() && self.history.breakdown == Breakdown::Model =>
+                    {
+                        &self.history.table.keys
+                    }
+                    Change::Inspect(_)
+                        if self.history.models.is_some() && self.history.detail.is_none() =>
+                    {
+                        &self.history.model_keys
+                    }
+                    _ => return,
+                };
+                let Some((_, key)) = candidates.iter().find(|(k, _)| *k == id) else {
                     return;
                 };
                 let Some(data) = &self.data else {
@@ -476,8 +497,13 @@ impl Usage {
             }
             Change::Back => {
                 if let Some((id, _)) = self.history.detail.take() {
-                    cx.select(MODELS, id);
-                    cx.focus(MODELS);
+                    let key = if self.history.models.is_some() {
+                        MODELS
+                    } else {
+                        table::LIST
+                    };
+                    cx.select(key, id);
+                    cx.focus(key);
                 } else if self.history.models.take().is_some() {
                     cx.focus("usage-inspect");
                 } else if self.history.chooser.take().is_some() {

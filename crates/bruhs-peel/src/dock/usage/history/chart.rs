@@ -44,6 +44,9 @@ fn styled(key: Key, title: impl Into<String>, text: TextStyle) -> View<Action> {
     })
 }
 impl Chart {
+    pub(super) fn visible(&self) -> bool {
+        !self.data.series.is_empty()
+    }
     pub(super) fn new(report: &UsageDashboardReport, period: Period) -> Self {
         let mut chart = Self::default();
         let breakdown = &report.report.breakdown;
@@ -170,8 +173,8 @@ impl Chart {
             tick("usage-chart-base", value(0.)),
         ])
         .gap(0)
-        .width(78);
-        let width = width.saturating_sub(86).max(1);
+        .width(57);
+        let width = width.saturating_sub(65).max(1);
         self.width.set(width);
         let state = Keyframe {
             colors,
@@ -221,9 +224,20 @@ impl Chart {
         };
         let count = self.data.labels.len();
         column([
+            styled(
+                "usage-chart-title",
+                match (hourly, cost) {
+                    (true, true) => "Hourly estimated cost",
+                    (false, true) => "Daily estimated cost",
+                    (true, false) => "Hourly processed tokens",
+                    (false, false) => "Daily processed tokens",
+                },
+                colors.theme.body,
+            )
+            .height(22),
             row([y, canvas]).gap(8).height(HEIGHT),
             row([
-                spacer().width(86),
+                spacer().width(65),
                 tick("usage-axis-first", axis(0)).width(63),
                 spacer(),
                 tick("usage-axis-mid", axis(count / 2)).width(63),
@@ -232,13 +246,20 @@ impl Chart {
             ])
             .gap(0)
             .height(20),
-            label("usage-interval", interval)
-                .control_style(ControlStyle {
-                    text: colors.muted,
-                    wrap_label: true,
-                    ..Default::default()
-                })
-                .height(52),
+            label(
+                "usage-interval",
+                if self.selected.is_none() {
+                    String::new()
+                } else {
+                    interval
+                },
+            )
+            .control_style(ControlStyle {
+                text: colors.muted,
+                wrap_label: true,
+                ..Default::default()
+            })
+            .height(if self.selected.is_some() { 42 } else { 1 }),
         ])
         .gap(4)
     }
@@ -285,6 +306,17 @@ impl Chart {
             )
             .height(22),
         ];
+        if let (Some(first), Some(last)) = (self.data.labels.first(), self.data.labels.last()) {
+            items.insert(
+                3,
+                styled(
+                    "usage-range",
+                    format!("{first} – {last} (UTC)"),
+                    colors.muted,
+                )
+                .height(22),
+            );
+        }
         let keys = [
             ("plot-name-a", "plot-amount-a"),
             ("plot-name-b", "plot-amount-b"),
@@ -294,7 +326,18 @@ impl Chart {
             ("plot-name-f", "plot-amount-f"),
             ("plot-name-g", "plot-amount-g"),
         ];
-        for ((name, value), entry) in keys.into_iter().zip(&self.data.series) {
+        let mut sorted = self.data.series.iter().collect::<Vec<_>>();
+        sorted.sort_by(|a, b| {
+            if cost {
+                b.total
+                    .priced_subtotal()
+                    .unwrap_or(-1.)
+                    .total_cmp(&a.total.priced_subtotal().unwrap_or(-1.))
+            } else {
+                processed(&b.total).cmp(&processed(&a.total))
+            }
+        });
+        for ((name, value), entry) in keys.into_iter().zip(sorted) {
             items.push(
                 row([
                     spacer()
@@ -308,7 +351,7 @@ impl Chart {
                 .center_items(),
             );
         }
-        column(items).gap(5).width(264)
+        column(items).gap(5).width(240)
     }
 }
 
@@ -325,7 +368,7 @@ impl Usage {
             return None;
         }
         let data = self.data.as_ref()?;
-        let text = self.rendered.as_ref()?;
+
         let theme = appearance::theme();
         let width = (bounds.width - 40.).min(1240.);
         let height = (bounds.height - 84.).min(808.);
@@ -369,7 +412,7 @@ impl Usage {
         let overview = chart.summary(colors, self.cost);
         let plot = chart.plot(
             colors,
-            inner.saturating_sub(288),
+            inner.saturating_sub(264),
             self.cost,
             self.period == Period::Last24h,
         );
@@ -381,15 +424,50 @@ impl Usage {
         if let Some(error) = &self.error {
             body.push(label("usage-error", error.clone()).height(38));
         }
+        let mut notices = data.notices.clone();
+        notices.extend(
+            data.local_unpriced_models
+                .iter()
+                .map(|model| format!("No pricing available for {model}.")),
+        );
+        if !notices.is_empty() {
+            let notice = notices.join("   ·   ");
+            let lines = appearance::wrapped_lines(&notice, f64::from(inner), 9.);
+            if lines > 3 {
+                let mut text = TextBuffer::default();
+                text.push(&notice);
+                body.push(
+                    document(
+                        "usage-notice",
+                        "Usage notices",
+                        text.snapshot().start_at_top(true),
+                    )
+                    .height(75),
+                );
+            } else {
+                body.push(
+                    label("usage-notice", notice)
+                        .control_style(ControlStyle {
+                            text: theme.secondary,
+                            wrap_label: true,
+                            ..Default::default()
+                        })
+                        .height(21 * lines),
+                );
+            }
+        }
         body.push(row([overview, plot]).gap(24).height(h));
-        body.push(self.history.controls(
-            self.period == Period::Last24h,
-            !self.refreshing && !data.report.by_model.is_empty(),
-        ));
-        body.push(document("usage-body", "Usage breakdown", text.clone()));
+        body.push(table::totals(&chart.data.total, data, inner, self.cost));
+        body.push(
+            self.history
+                .table
+                .view(self.history.breakdown, self.period == Period::Last24h),
+        );
         let content = column(body)
-            .gap(14)
-            .padding_xy(((width - f64::from(inner)) / 2.).to_u16_saturating(), 24);
+            .gap(18)
+            .padding_xy(((width - f64::from(inner)) / 2.).to_u16_saturating(), 24)
+            .scroll_y_fit("usage-history-scroll")
+            .scroll_label("Usage history");
         let close = button("usage-close", "Close", action(Event::Close)).width(70);
         let top = if width >= 1150. {
             row([toolbar, refresh.width(110).height(32), close.height(32)])
