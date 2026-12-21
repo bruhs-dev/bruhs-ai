@@ -53,3 +53,74 @@ fn dense_phone_patch_displays_the_original_headers_text_and_line_endings() {
         }
     }
 }
+
+#[test]
+fn phone_diff_page_reaches_only_available_actions_with_room_to_read() {
+    use peel::{Control, Session};
+    struct Preview(Changes, bool);
+    impl App for Preview {
+        type Action = Action;
+        fn view(&self) -> View<Action> {
+            self.view_for(Rect::default())
+        }
+        fn view_for(&self, bounds: Rect) -> View<Action> {
+            self.0.view_for(ThemeMode::Light, bounds, self.1)
+        }
+        fn update(&mut self, _: Action, _: &mut Context<Action>) {}
+    }
+    let page = |phone: bool, previous: bool, next: bool| {
+        let view = Changes {
+            page: Some(MobileTextPage {
+                offset: if previous { 14 } else { 0 },
+                revision: "guide".into(),
+                text: "-apple\n+cherry".into(),
+                next_offset: next.then_some(28),
+                source_truncated: !next,
+            }),
+            previous: if previous { vec![0] } else { vec![] },
+            failed: next,
+            ..Default::default()
+        };
+        Session::with_scroll_areas(Preview(view, phone), 320., 238.)
+    };
+    for (previous, next) in [(false, true), (true, true), (true, false)] {
+        let mut ui = page(true, previous, next);
+        let [area] = ui.scroll_areas() else {
+            panic!("compact phone diff squeezes the patch instead of scrolling");
+        };
+        assert_eq!(ui.node("back").unwrap().scroll, None);
+        assert!(ui.node("diff").unwrap().bounds.height >= 88.);
+        for (key, present) in [("previous", previous), ("next", next), ("reload", next)] {
+            assert_eq!(ui.node(key).is_some(), present);
+            if let Some(node) = ui.node(key) {
+                assert_eq!(node.scroll, Some(area.key));
+                assert!(node.bounds.height >= 44.);
+                assert!(node.bounds.width >= 270.);
+                assert!(matches!(
+                    node.control,
+                    Control::Button { enabled: true, .. }
+                ));
+            }
+        }
+        if next {
+            assert!(ui.node("diff-error").is_some());
+        } else {
+            assert_eq!(
+                ui.node("truncated").unwrap().control.name(),
+                "Open on your computer to see the rest."
+            );
+        }
+        ui.resize(390., 844.);
+        assert!(
+            ui.scroll_areas().is_empty(),
+            "full-height diff mounted an unnecessary scroll area"
+        );
+        assert_eq!(ui.node("copy-diff").unwrap().scroll, None);
+    }
+    let desktop = page(false, false, true);
+    assert!(matches!(
+        desktop.node("previous").unwrap().control,
+        Control::Button { enabled: false, .. }
+    ));
+    assert!(desktop.scroll_areas().is_empty());
+}

@@ -275,6 +275,34 @@ impl Changes {
             ),
         };
         let command = |id, title, event| button(id, title, Action::Changes(event)).height(44);
+        let theme = crate::appearance::theme_for(mode);
+        let available = (bounds.width.min(760.) - 32.).max(1.);
+        let action = |key, title: &'static str, event| {
+            let control = command(key, title, event);
+            if !phone {
+                return control;
+            }
+            let mut style = crate::appearance::outline(&theme, theme.window);
+            let size = phone::display(14);
+            style.text.size = size;
+            style.wrap_label = true;
+            let lines = conversation::review_lines(title, available - 24., size, 4);
+            control
+                .height((phone::display(20) * lines + 16).max(44))
+                .control_style(style)
+        };
+        let notice = |keys, message: &'static str, failed| {
+            let size = phone::display(13);
+            let lines = conversation::review_lines(message, available - 50., size, 12);
+            conversation::notice(
+                theme,
+                message,
+                failed,
+                keys,
+                size,
+                (lines * phone::display(20) + 18).max(40),
+            )
+        };
         let mut views = if phone {
             Vec::new()
         } else {
@@ -285,11 +313,28 @@ impl Changes {
             .height(44)]
         };
         if self.failed {
-            views.push(label(error_key, error).height(44));
-            views.push(command("reload", "Reload", Change::Reload));
+            views.push(if phone {
+                notice(("diff-error-icon", error_key), error, true)
+            } else {
+                label(error_key, error).height(44)
+            });
+            views.push(action("reload", "Reload", Change::Reload));
         }
         if self.pending.is_some() {
-            views.push(label("diff-loading", loading).height(32));
+            let indicator = label("diff-loading", loading);
+            views.push(if phone {
+                indicator
+                    .height(phone::display(24))
+                    .control_style(ControlStyle {
+                        text: TextStyle {
+                            size: phone::display(13),
+                            ..theme.secondary
+                        },
+                        ..Default::default()
+                    })
+            } else {
+                indicator.height(32)
+            });
         }
         if let Some(page) = &self.page {
             if !matches!(self.source, TextSource::Diff) {
@@ -335,29 +380,57 @@ impl Changes {
                     );
                 }
                 views.push(row(toolbar).height(height).center_items());
-                let body = document("diff", "Changes", patch);
+                let packed = if phone
+                    && (page.next_offset.is_some()
+                        || !self.previous.is_empty()
+                        || page.source_truncated)
+                {
+                    short_patch_height(&patch, available)
+                } else {
+                    None
+                };
+                let mut body = document("diff", "Changes", patch);
+                if let Some(h) = packed {
+                    body = body.height(h);
+                }
                 views.push(if phone {
-                    body.control_style(ControlStyle {
-                        text_padding: Some(if dense(&page.text) {
-                            let padding = phone::display(12);
-                            (padding, padding)
-                        } else {
-                            (5, 4)
-                        }),
-                        fit_document: true,
-                        radius: 12,
-                        fill: Some(crate::appearance::theme_for(mode).surface),
-                        ..Default::default()
-                    })
+                    body.flex_basis(phone::display(96))
+                        .control_style(ControlStyle {
+                            text_padding: Some(if dense(&page.text) {
+                                let padding = phone::display(12);
+                                (padding, padding)
+                            } else {
+                                (5, 4)
+                            }),
+                            fit_document: true,
+                            radius: 12,
+                            fill: Some(crate::appearance::theme_for(mode).surface),
+                            ..Default::default()
+                        })
                 } else {
                     body
                 });
                 if page.source_truncated {
-                    views.push(label("truncated", "Diff truncated by the computer.").height(36));
+                    views.push(if phone {
+                        notice(
+                            ("truncated-icon", "truncated"),
+                            "Open on your computer to see the rest.",
+                            false,
+                        )
+                    } else {
+                        label("truncated", "Diff truncated by the computer.").height(36)
+                    });
                 }
             }
             let idle = self.pending.is_none();
-            if page.next_offset.is_some() || !self.previous.is_empty() {
+            if phone {
+                if page.next_offset.is_some() {
+                    views.push(action("next", "Next page", Change::Next).enabled(idle));
+                }
+                if !self.previous.is_empty() {
+                    views.push(action("previous", "Previous page", Change::Previous).enabled(idle));
+                }
+            } else if page.next_offset.is_some() || !self.previous.is_empty() {
                 views.push(
                     row([
                         command("previous", "Previous page", Change::Previous)
@@ -402,15 +475,60 @@ impl Changes {
         .padding_xy(14, 4)
         .height(height + 8);
         let center = |pane: View<Action>| row([spacer(), pane.width(760), spacer()]).gap(0);
+        let content = content.gap(12).padding(16);
+        let content = if content.natural_height() + f64::from(height + 9) > bounds.height {
+            content.scroll_y_fit("changes-scroll").scroll_label(title)
+        } else {
+            content
+        };
         column([
             center(header).height(height + 8),
             spacer()
                 .height(1)
                 .background(Rgb::from_hex(p.palette.surface[2])),
-            center(content.gap(12).padding(16)),
+            center(content),
         ])
         .gap(0)
     }
+}
+
+fn short_patch_height(patch: &TextSnapshot, width: f64) -> Option<u16> {
+    use bruhs_models::num::ToIntSaturating;
+    let scale = phone::text_scale().max(1.);
+    let scaled = |n: u16| (f64::from(n) * scale).ceil().to_u16_saturating();
+    if patch.byte_len() > 1024 {
+        return None;
+    }
+    let source = patch.text();
+    let runs = patch.runs();
+    let mut height = 8u16;
+    let mut offset = 0;
+    for (i, line) in source.split_inclusive('\n').enumerate() {
+        if i >= 8 {
+            return None;
+        }
+        let run = runs.get(runs.partition_point(|r| r.bytes.end <= offset))?;
+        let paragraph = run.paragraph?;
+        offset += line.len();
+        let content = if paragraph.marker_gap.is_some() {
+            line.split_once('\t')?.1
+        } else {
+            line
+        };
+        if !content.is_ascii() || content.contains('\t') {
+            return None;
+        }
+        let advance =
+            crate::appearance::small_action_width(content.trim_end(), scaled(run.style.size));
+        let insets = paragraph.inset + paragraph.end_inset + 10;
+        if f64::from(advance.saturating_add(insets)) > width {
+            return None;
+        }
+        height = height
+            .checked_add(scaled(paragraph.line_height))?
+            .checked_add(paragraph.before + paragraph.after)?;
+    }
+    Some(height.max(88))
 }
 
 fn dense(text: &str) -> bool {

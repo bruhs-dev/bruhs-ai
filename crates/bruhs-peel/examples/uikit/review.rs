@@ -108,6 +108,30 @@ fn open(root: &UIView, key: &str, next: u8) {
         button.isEnabled() && button.isAccessibilityElement(root.mtm()),
         "{key}"
     );
+    if let Some(parent) = button.superview() {
+        if let Some(pane) = parent.downcast_ref::<UIScrollView>() {
+            pane.scrollRectToVisible_animated(button.frame(), false);
+        }
+    }
+    if matches!(key, "previous" | "next" | "reload") {
+        let frame = button.bounds().size;
+        assert!(frame.width >= 270. && frame.height >= 44.);
+        let caption = button.titleLabel().expect("page action");
+        let face = caption.font().expect("button font");
+        // SAFETY: UIKit owns the font and this callback runs on the main thread.
+        let size = unsafe { face.pointSize() };
+        println!(
+            "REVIEW_BUTTON {key} font={size} width={} height={}",
+            frame.width, frame.height
+        );
+        assert!(
+            size >= if peel::ios_text_scale() >= 2. {
+                27.
+            } else {
+                14.
+            }
+        );
+    }
     let center = button.center();
     let hit = button
         .superview()
@@ -154,6 +178,32 @@ fn spoken(root: &UIView, key: &str) -> String {
         .to_string()
 }
 
+fn verify_notice(root: &UIView, key: &str, expected: &str) {
+    let label = control(root, key)
+        .expect("notice")
+        .downcast::<UILabel>()
+        .expect("label");
+    assert_eq!(spoken(root, key), expected);
+    let size = label.bounds().size;
+    let mut limit = size;
+    limit.height = 10000.;
+    let needed = label.sizeThatFits(limit);
+    assert!(
+        needed.height <= size.height + 1.,
+        "{key} clipped, needs {needed:?} in {size:?}"
+    );
+    let face = label.font().expect("notice font");
+    // SAFETY: The label retains the font on the UIKit thread.
+    let font = unsafe { face.pointSize() };
+    assert!(
+        font >= if peel::ios_text_scale() >= 2. {
+            25.
+        } else {
+            13.
+        }
+    );
+}
+
 pub(super) fn check(root: &UIView) -> Option<&'static str> {
     let stage = STEP.get();
     if matches!(stage, 0 | 14) {
@@ -173,11 +223,20 @@ pub(super) fn check(root: &UIView) -> Option<&'static str> {
             .expect("diff");
         let text = patch.text().to_string();
         assert!(!text.contains("STALE"));
+        patch.layoutIfNeeded();
+        let actual = patch.bounds().size.height;
+        let needed = patch.contentSize().height;
+        assert!(
+            actual + 1. >= needed,
+            "incomplete short patch {actual} needs {needed}"
+        );
         assert_eq!(spoken(root, "back"), "Back");
         assert_eq!(spoken(root, "copy-diff"), "Copy diff page");
         match stage {
             2 | 4 => {
                 assert!(text.contains("cherry"));
+                assert!(control(root, "previous").is_none());
+                assert_eq!(spoken(root, "next"), "Next page");
                 assert_eq!(spoken(root, "diff-added"), "2 added");
                 assert_eq!(spoken(root, "diff-removed"), "1 removed");
                 if stage == 2 {
@@ -190,7 +249,9 @@ pub(super) fn check(root: &UIView) -> Option<&'static str> {
             }
             3 => {
                 assert!(text.contains("peach"));
-                assert!(control(root, "truncated").is_some());
+                assert!(control(root, "next").is_none());
+                assert_eq!(spoken(root, "previous"), "Previous page");
+                verify_notice(root, "truncated", "Open on your computer to see the rest.");
                 elapsed("second");
                 if hold_at("second") {
                     return None;
@@ -200,6 +261,12 @@ pub(super) fn check(root: &UIView) -> Option<&'static str> {
             5 => {
                 assert!(text.contains("cherry"));
                 control(root, "diff-error")?;
+                verify_notice(
+                    root,
+                    "diff-error",
+                    "Changes unavailable. Reload the current diff.",
+                );
+                assert_eq!(spoken(root, "reload"), "Reload");
                 elapsed("rejected");
                 if hold_at("rejected") {
                     return None;
@@ -208,6 +275,8 @@ pub(super) fn check(root: &UIView) -> Option<&'static str> {
             }
             _ => {
                 assert!(text.contains("lime"));
+                assert!(control(root, "next").is_none());
+                assert!(control(root, "previous").is_none());
                 assert!(control(root, "diff-error").is_none());
                 elapsed("current");
                 open(root, "back", stage + 1);
