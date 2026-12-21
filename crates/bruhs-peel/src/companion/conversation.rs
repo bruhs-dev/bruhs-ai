@@ -105,6 +105,10 @@ pub(super) fn notice(
         .height(height)
 }
 
+pub(super) fn pin_notice(_phone: bool, _mode: ThemeMode, _bounds: Rect) -> View<Action> {
+    label("pin-error", "Couldn’t update the pin.").height(32)
+}
+
 fn composer_notice(
     phone: bool,
     mode: ThemeMode,

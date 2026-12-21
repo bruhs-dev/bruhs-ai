@@ -464,7 +464,11 @@ impl App for Inbox {
             }
             let mut detail = self.thread_header(thread, bounds);
             if self.pin_failed {
-                detail.push(label("pin-error", "Couldn’t update the pin.").height(32));
+                detail.push(conversation::pin_notice(
+                    self.phone_layout(),
+                    self.mode,
+                    bounds,
+                ));
             }
             let history_index = detail.len();
             if let Some(history) = &self.history {
