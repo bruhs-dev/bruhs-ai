@@ -6,6 +6,8 @@ use bruhs_models::{
 use peel::{document, input, TextBuffer, TextSnapshot, TextStyle};
 use std::collections::HashMap;
 
+mod related;
+
 #[cfg(test)]
 mod tests;
 
@@ -19,6 +21,7 @@ pub(crate) enum Edit {
     Filter(Kind),
     Page(Kind, usize),
     Open(u64),
+    Related(related::Event),
     Back,
 }
 
@@ -106,6 +109,8 @@ pub(super) struct State {
     targets: Vec<Target>,
     next: u64,
     detail: Option<Detail>,
+    related: Option<related::Panel>,
+    trail: Vec<related::Origin>,
 }
 
 enum Record<'a> {
@@ -166,6 +171,7 @@ impl State {
             .iter()
             .position(|target| target.kind == kind && target.id == id)
         {
+            self.leave_related();
             self.open(index, cx);
             return self.detail.is_some();
         }
@@ -183,6 +189,7 @@ impl State {
         if !present {
             return false;
         }
+        self.leave_related();
         self.saved(content, kind, id.to_owned(), cx);
         self.detail.is_some()
     }
@@ -195,7 +202,14 @@ impl State {
         cx: &mut Context<Action>,
     ) {
         let target = Target { kind, id };
-        if self.kind != Kind::All && self.kind != kind {
+        if self.detail.as_ref().is_none_or(|d| d.target != target) {
+            self.leave_related();
+        }
+        self.select_saved(content, target, cx);
+    }
+
+    fn select_saved(&mut self, content: Arc<Content>, target: Target, cx: &mut Context<Action>) {
+        if self.kind != Kind::All && self.kind != target.kind {
             self.kind = Kind::All;
         }
         self.select_content(content.clone(), Some(target.clone()), cx);
@@ -206,8 +220,14 @@ impl State {
     }
 
     pub(super) fn load(&mut self, content: Arc<Content>, cx: &mut Context<Action>) {
+        let panel = self.related.take();
         let selected = self.detail.take().map(|d| d.target);
         self.select_content(content, selected, cx);
+        if self.detail.is_none() {
+            self.return_to_origin(cx);
+        } else if let Some(panel) = panel {
+            self.show_related(panel.tab, panel.query, cx);
+        }
     }
 
     fn select_content(
@@ -245,6 +265,7 @@ impl State {
             return;
         };
         self.detail = None;
+        self.related = None;
         self.targets.clear();
         let mut items = Vec::new();
         for (kind, section, index) in [
@@ -306,6 +327,7 @@ impl State {
         };
         match edit {
             Edit::Query(query) => {
+                self.trail.clear();
                 self.query = query;
                 self.documents.page = 0;
                 self.sources.page = 0;
@@ -318,6 +340,7 @@ impl State {
                 }
             }
             Edit::Filter(kind) => {
+                self.leave_related();
                 if self.kind != kind {
                     self.kind = kind;
                     self.refresh();
@@ -339,6 +362,7 @@ impl State {
                     return;
                 }
                 section.page = page;
+                self.leave_related();
                 self.refresh();
                 if let Some(index) = self.targets.iter().position(|target| target.kind == kind) {
                     if let Some(item) = self.rows.as_ref().and_then(|rows| rows.items().get(index))
@@ -350,11 +374,17 @@ impl State {
             }
             Edit::Open(id) => {
                 if let Some(index) = self.rows.as_ref().and_then(|rows| rows.position(id)) {
+                    self.leave_related();
                     self.open(index, cx);
                 }
             }
+            Edit::Related(event) => self.related_event(event, cx),
             Edit::Back => {
-                if let Some(detail) = self.detail.take() {
+                if self.related.take().is_some() {
+                    cx.focus(DETAIL);
+                } else if !self.trail.is_empty() {
+                    self.return_to_origin(cx);
+                } else if let Some(detail) = self.detail.take() {
                     cx.select(LIST, detail.row);
                     cx.focus(LIST);
                 }
@@ -364,10 +394,8 @@ impl State {
 
     fn filters(&self, sidebar: bool) -> [View<Action>; 3] {
         let theme = appearance::theme();
-        let (docs, sources) = match self.data.as_deref() {
-            Some(Content::Knowledge(data)) => (data.documents.len(), data.sources.len()),
-            _ => (0, 0),
-        };
+        let docs = self.documents.matches.len();
+        let sources = self.sources.matches.len();
         Kind::ALL.map(|kind| {
             let (key, icon, count) = match kind {
                 Kind::All => ("knowledge-all", icons::BOOK_OPEN, docs + sources),
@@ -381,6 +409,7 @@ impl State {
             };
             let control = button(key, title, change(Edit::Filter(kind)))
                 .height(32)
+                .radio_group("knowledge-kind-filter", kind == self.kind)
                 .control_style(ControlStyle {
                     text: if sidebar {
                         theme.body
@@ -409,11 +438,13 @@ impl State {
     }
 
     fn browse(&self, with_sidebar: bool, writable: bool) -> View<Action> {
-        let mut views = vec![input(SEARCH, "Search knowledge", &self.query, |text| {
-            change(Edit::Query(text))
-        })
-        .navigates(LIST)
-        .height(34)];
+        let mut views = vec![
+            input(SEARCH, "Search knowledge or #tag", &self.query, |text| {
+                change(Edit::Query(text))
+            })
+            .navigates(LIST)
+            .height(34),
+        ];
         if writable {
             views.push(
                 row([
@@ -426,6 +457,25 @@ impl State {
         }
         if !with_sidebar {
             views.push(row(self.filters(false)).gap(4).height(32));
+        }
+        if !self.query.trim().is_empty() {
+            let count =
+                |n: usize, noun: &str| format!("{n} {noun}{}", if n == 1 { "" } else { "s" });
+            let documents = count(self.documents.matches.len(), "document");
+            let sources = count(self.sources.matches.len(), "source");
+            let total = match self.kind {
+                Kind::All => format!("{documents} · {sources}"),
+                Kind::Documents => documents,
+                Kind::Sources => sources,
+            };
+            views.push(
+                label("knowledge-match-count", total)
+                    .height(20)
+                    .control_style(ControlStyle {
+                        text: appearance::small_label(),
+                        ..Default::default()
+                    }),
+            );
         }
         if let Some(rows) = self.rows.as_ref().filter(|rows| !rows.items().is_empty()) {
             let list = list_box(LIST, "Knowledge results", rows.clone(), |id| {
@@ -478,6 +528,9 @@ impl State {
         let Some(selected) = &self.detail else {
             return self.browse(with_sidebar, writable);
         };
+        if let Some(panel) = &self.related {
+            return self.split(width, with_sidebar, writable, panel.view());
+        }
         let tools = writable && selected.target.kind == Kind::Documents;
         let header = row([
             button("knowledge-back", "Back", change(Edit::Back)).width(72),
@@ -489,6 +542,7 @@ impl State {
                     "Source"
                 },
             ),
+            related::button_for(selected.target.kind),
         ]
         .into_iter()
         .chain(
@@ -543,6 +597,16 @@ impl State {
             document(DETAIL, "Knowledge details", selected.text.clone()),
         ]))
         .gap(6);
+        self.split(width, with_sidebar, writable, reader)
+    }
+
+    fn split(
+        &self,
+        width: f64,
+        with_sidebar: bool,
+        writable: bool,
+        reader: View<Action>,
+    ) -> View<Action> {
         if width >= 660. {
             row([self.browse(with_sidebar, writable).width(320), reader]).gap(16)
         } else {

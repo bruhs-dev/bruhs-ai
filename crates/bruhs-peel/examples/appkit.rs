@@ -61,6 +61,9 @@ mod fields;
 #[path = "appkit/folders.rs"]
 mod folders;
 #[cfg(target_os = "macos")]
+#[path = "appkit/knowledge.rs"]
+mod knowledge;
+#[cfg(target_os = "macos")]
 #[path = "appkit/library.rs"]
 mod library;
 #[cfg(target_os = "macos")]
@@ -292,6 +295,9 @@ fn main() -> std::io::Result<()> {
             Some("--preview") => return preview::run(true),
             Some("--preview-window") => return preview::run(false),
             Some("--meeting-history") => return library::run(library::Probe::Meetings),
+            Some("--knowledge") => {
+                return knowledge::run(args.next().expect("capture directory").into())
+            }
             Some("--library") => return library::run(library::Probe::Read),
             Some("--library-write") => return library::run(library::Probe::Write),
             Some("--licenses") => return library::run(library::Probe::Licenses),

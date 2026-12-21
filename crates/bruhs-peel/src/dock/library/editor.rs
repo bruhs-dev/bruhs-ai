@@ -448,7 +448,28 @@ impl Editor {
             ),
         };
         let theme = appearance::theme();
-        let mut views = vec![heading("knowledge-edit-title", title).height(26), body];
+        let title = heading("knowledge-edit-title", title);
+        let title = if let Form::Note(note) = &self.form {
+            use bruhs_models::logic::knowledge_library::document_copy;
+            let status = if self.creating || note.dirty() {
+                document_copy::UNSAVED
+            } else {
+                document_copy::SAVED
+            };
+            row([
+                title,
+                label("knowledge-save-line", status)
+                    .control_style(ControlStyle {
+                        text: appearance::small_label(),
+                        ..Default::default()
+                    })
+                    .width(119),
+            ])
+            .center_items()
+        } else {
+            title
+        };
+        let mut views = vec![title.height(26), body];
         if let Some(error) = self.error {
             views.push(label("knowledge-edit-error", error).height(32));
         }

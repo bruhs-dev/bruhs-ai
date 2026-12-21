@@ -1,0 +1,274 @@
+use super::{
+    creation::{capture, replace, type_field},
+    mac::{
+        control, draft, enter, find_control, press, schedule_driver, send_key, shortcut,
+        test_window,
+    },
+};
+use bruhs_models::{
+    KnowledgeCitation, KnowledgeDocument, KnowledgeLink, KnowledgeLinkKind, SourceClip,
+};
+use bruhs_os::state_file::{acquire_lock, StateLock};
+use bruhs_peel::chat::{desktop_with_files, DesktopServices, FileStore};
+use dispatch2::{DispatchQueue, DispatchTime};
+use objc2_app_kit::{
+    NSAccessibility, NSEventModifierFlags as Mod, NSTableView, NSTextField, NSTextView,
+};
+use objc2_foundation::NSSize;
+use std::{
+    fs,
+    path::PathBuf,
+    time::{Duration, Instant},
+};
+
+const DRAFT: &str = "Review the frost plan";
+const ORIGINAL: &str = "Graft branches in early spring.";
+const REVISED: &str = "Graft branches in early spring. 🍊";
+
+fn row_name(table: &NSTableView, row: isize) -> String {
+    let cell = table
+        .viewAtColumn_row_makeIfNecessary(0, row, true)
+        .expect("row");
+    if let Some(name) = cell.accessibilityLabel() {
+        return name.to_string();
+    }
+    let title = cell
+        .subviews()
+        .to_vec()
+        .into_iter()
+        .filter_map(|view| view.downcast::<NSTextField>().ok())
+        .find(|field| field.isAccessibilityElement() && !field.isHidden())
+        .expect("visible accessible title");
+    title.stringValue().to_string()
+}
+
+struct Scene {
+    root: bruhs_os::temp::TempDir,
+    directory: PathBuf,
+    deadline: Instant,
+    lock: Option<StateLock>,
+}
+
+impl Scene {
+    fn advance(&mut self, step: usize) -> Option<usize> {
+        let window = test_window();
+        let w = &*window;
+        let ready = [
+            "draft",
+            "knowledge-search",
+            "knowledge-detail",
+            "knowledge-related-search",
+            "knowledge-detail",
+            "knowledge-save-line",
+            "knowledge-edit-error",
+            "knowledge-detail",
+            "knowledge-detail",
+            "knowledge-related-search",
+            "knowledge-detail",
+            "draft",
+        ];
+        if find_control(w, ready[step]).is_none() {
+            return Some(step);
+        }
+        let check_detail = |expected: &str| {
+            let view = control(w, "knowledge-detail")
+                .downcast::<NSTextView>()
+                .expect("reader");
+            assert!(
+                w.firstResponder().as_deref() == Some(&*view),
+                "Reader did not have keyboard focus"
+            );
+            assert!(
+                view.string().to_string().contains(expected),
+                "Wrong detail: {}",
+                view.string()
+            );
+        };
+        let field = |key: &str| {
+            control(w, key)
+                .downcast::<NSTextField>()
+                .expect("field")
+                .stringValue()
+                .to_string()
+        };
+        let capture = |name| capture(w, &self.directory, name);
+        let path = self.root.path().join("desktop.json");
+        match step {
+            0 => {
+                let chat = draft(w);
+                assert!(w.makeFirstResponder(Some(&chat)));
+                replace(&chat, DRAFT);
+                super::library::navigate(w, "Knowledge");
+            }
+            1 => {
+                type_field(w, "knowledge-search", "Search knowledge or #tag", "#Spring");
+                assert_eq!(field("knowledge-match-count"), "1 document · 0 sources");
+                enter(w);
+            }
+            2 => {
+                check_detail("Orchard plan");
+                press(w, "knowledge-backlinks");
+            }
+            3 => {
+                let list = control(w, "knowledge-related")
+                    .downcast::<NSTableView>()
+                    .expect("backlinks");
+                assert_eq!(list.numberOfRows(), 2);
+                assert!(row_name(&list, 0).contains("Citrus"));
+                capture("backlinks");
+                type_field(w, "knowledge-related-search", "Filter by title", "citrus");
+                assert_eq!(list.numberOfRows(), 1);
+                enter(w);
+            }
+            4 => {
+                check_detail(ORIGINAL);
+                press(w, "knowledge-edit");
+            }
+            5 => {
+                assert_eq!(field("knowledge-save-line"), "Saved locally");
+                enter(w);
+                let body = control(w, "knowledge-body")
+                    .downcast::<NSTextView>()
+                    .expect("editor");
+                assert!(w.firstResponder().as_deref() == Some(&*body));
+                replace(&body, REVISED);
+                assert_eq!(field("knowledge-save-line"), "Unsaved changes");
+                self.lock = Some(acquire_lock(&path).expect("lock synthetic workspace"));
+                assert!(shortcut(w, "s", 1, false));
+            }
+            6 => {
+                drop(self.lock.take());
+                assert!(field("knowledge-edit-error").contains("busy"));
+                assert_eq!(
+                    control(w, "knowledge-body")
+                        .downcast::<NSTextView>()
+                        .expect("retained editor")
+                        .string()
+                        .to_string(),
+                    REVISED
+                );
+                capture("retry");
+                assert!(shortcut(w, "s", 1, false));
+            }
+            7 => {
+                check_detail(REVISED);
+                let saved: serde_json::Value =
+                    serde_json::from_slice(&fs::read(&path).expect("saved workspace"))
+                        .expect("saved JSON");
+                let doc = &saved["knowledge_documents"][1];
+                assert_eq!(doc["body_markdown"], REVISED);
+                assert_eq!(doc["versions"][0]["body_markdown"], ORIGINAL);
+                assert_eq!(doc["versions"].as_array().expect("history").len(), 1);
+                send_key(w, "\u{1b}", 53, Mod::empty());
+            }
+            8 => {
+                check_detail("Orchard plan");
+                assert_eq!(field("knowledge-search"), "#Spring");
+                capture("returned");
+                press(w, "knowledge-backlinks");
+                press(w, "knowledge-linked-sources");
+                w.setContentSize(NSSize::new(540., 640.));
+            }
+            9 => {
+                let list = control(w, "knowledge-related")
+                    .downcast::<NSTableView>()
+                    .expect("citations");
+                assert_eq!(list.numberOfRows(), 1);
+                assert!(row_name(&list, 0).contains("Weather"));
+                assert!(w.makeFirstResponder(Some(&list)));
+                send_key(w, "\u{f729}", 115, Mod::Function);
+                enter(w);
+            }
+            10 => {
+                check_detail("Mild overnight");
+                capture("source");
+                press(w, "knowledge-back");
+                check_detail("Orchard plan");
+                press(w, "library-chat");
+            }
+            11 => {
+                assert_eq!(draft(w).string().to_string(), DRAFT);
+                return None;
+            }
+            _ => unreachable!(),
+        }
+        Some(step + 1)
+    }
+
+    fn drive(mut self, step: usize) {
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            assert!(
+                Instant::now() < self.deadline,
+                "Knowledge stalled at {step}"
+            );
+            self.advance(step)
+        }));
+        if let Ok(Some(next)) = result {
+            DispatchQueue::main()
+                .after(
+                    DispatchTime::try_from(Duration::from_millis(45)).expect("wait"),
+                    move || self.drive(next),
+                )
+                .expect("schedule");
+            return;
+        }
+        drop(self);
+        if result.is_ok() {
+            println!("AppKit Knowledge backlinks passed");
+        }
+        std::process::exit(i32::from(result.is_err()));
+    }
+}
+
+pub(super) fn run(directory: PathBuf) -> std::io::Result<()> {
+    let root = bruhs_os::temp::tempdir()?;
+    let path = root.path().join("desktop.json");
+    let source = SourceClip::new("Weather", "https://forecast.invalid", "Mild overnight", 4);
+    let mut plan = KnowledgeDocument::new("Orchard plan", "Check the forecast before planting.", 8);
+    plan.tags = vec!["spring".into()];
+    plan.citations.push(KnowledgeCitation {
+        clip_id: source.id.clone(),
+        locator: "March".into(),
+        note: String::new(),
+    });
+    let linked = |title, body| {
+        let mut doc = KnowledgeDocument::new(title, body, 5);
+        doc.links.push(KnowledgeLink {
+            kind: KnowledgeLinkKind::Document,
+            target_id: plan.id.clone(),
+            label: plan.title.clone(),
+        });
+        doc
+    };
+    let mut citrus = linked("Citrus trees", ORIGINAL);
+    citrus.id.clone_from(&source.id);
+    let herbs = linked("Herb garden", "Sow parsley under cover.");
+    fs::write(
+        &path,
+        serde_json::to_vec(
+            &serde_json::json!({"threads":[],"knowledge_documents":[plan,citrus,herbs],"source_clips":[source]}),
+        )?,
+    )?;
+    let services = DesktopServices::from(FileStore::new(|_, _| unreachable!(), |_| false))
+        .with_desktop_workspace(path);
+    let model = desktop_with_files(
+        Some(root.path()),
+        Some(root.path()),
+        "codex/fixture".into(),
+        |_| unreachable!(),
+        None,
+        services,
+        |_| unreachable!(),
+    )?;
+    peel::assume_key_window(true);
+    schedule_driver(false, move || {
+        Scene {
+            root,
+            directory,
+            deadline: Instant::now() + Duration::from_secs(14),
+            lock: None,
+        }
+        .drive(0)
+    });
+    peel::run("Peel checks", 1140, 730, model)
+}
