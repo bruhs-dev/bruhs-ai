@@ -180,6 +180,8 @@ fn agenda_switches_dates_saves_notes_and_restores_chat() {
     assert!(ui.node("agenda-list").is_none());
     assert!(ui.node("calendar-day-header-0").is_some());
     assert!(ui.input("calendar-prev", Input::Activate));
+    #[cfg(target_os = "macos")]
+    assert!(ui.input("calendar-grid-events", Input::Activate));
     assert!(ui.input("agenda-list", Input::Activate));
     assert!(ui.node("event-end").is_some());
     assert!(ui.input("agenda-title", Input::Cancel));
