@@ -41,7 +41,7 @@ fn markdown_blocks_and_inline_styles() {
             .as_ref(),
         "https://x.dev"
     );
-    let Block::CodeBlock { language, code } = &doc.blocks[2] else {
+    let Block::CodeBlock { language, code, .. } = &doc.blocks[2] else {
         panic!()
     };
     assert_eq!(language.as_deref(), Some("rust"));
@@ -120,4 +120,26 @@ fn html_subset() {
         panic!()
     };
     assert_eq!(code.text, "a < b");
+}
+
+#[test]
+fn partial_code_uses_the_markdown_body_boundary() {
+    for (source, expected) in [
+        ("```\nfoo", true),
+        ("```js\r\nlet x = '🍊';\r\n", true),
+        ("~~~~rs\nx\n~~~", true),
+        ("```js\nx\n~~~", true),
+        ("```\nx\n``` trailing text", true),
+        ("```\nx\n    ```", true),
+        ("~~~~rs\nx\n~~~~~", false),
+        ("```\nx\n ```   \n", false),
+        ("    indented code", false),
+        ("```\nx\n```\n\nMore", false),
+    ] {
+        let doc = parse_markdown(source);
+        let Block::CodeBlock { partial, .. } = doc.blocks[0] else {
+            panic!("expected code in {source:?}")
+        };
+        assert_eq!(partial, expected, "{source:?}");
+    }
 }

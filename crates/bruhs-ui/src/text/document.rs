@@ -87,6 +87,8 @@ pub enum Block {
     CodeBlock {
         language: Option<Arc<str>>,
         code: Inline,
+        /// The input ended inside a nonempty Markdown fence.
+        partial: bool,
     },
     List {
         /// The first number of an ordered list.
@@ -139,8 +141,15 @@ struct Builder {
     styles: Vec<InlineStyle>,
     segments: Vec<String>,
     pads: Vec<Vec<Range<usize>>>,
-    code: Option<(Option<Arc<str>>, String)>,
+    code: Option<PendingCode>,
     table: Option<TableBuilder>,
+}
+
+struct PendingCode {
+    language: Option<Arc<str>>,
+    text: String,
+    fenced: bool,
+    partial: bool,
 }
 
 enum Container {
@@ -180,8 +189,8 @@ impl Builder {
     }
 
     fn text(&mut self, text: &str) {
-        if let Some((_, code)) = self.code.as_mut() {
-            code.push_str(text);
+        if let Some(code) = self.code.as_mut() {
+            code.text.push_str(text);
             return;
         }
         let style = self.style();
@@ -235,6 +244,7 @@ impl Builder {
             }
             Tag::CodeBlock(kind) => {
                 self.flush_paragraph();
+                let fenced = matches!(kind, CodeBlockKind::Fenced(_));
                 let language = match kind {
                     CodeBlockKind::Fenced(info) => info
                         .split_whitespace()
@@ -243,7 +253,12 @@ impl Builder {
                         .map(Arc::from),
                     CodeBlockKind::Indented => None,
                 };
-                self.code = Some((language, String::new()));
+                self.code = Some(PendingCode {
+                    language,
+                    text: String::new(),
+                    fenced,
+                    partial: false,
+                });
             }
             Tag::List(start) => {
                 self.flush_paragraph();
@@ -321,14 +336,24 @@ impl Builder {
                 }
             }
             TagEnd::CodeBlock => {
-                if let Some((language, mut code)) = self.code.take() {
+                if let Some(PendingCode {
+                    language,
+                    text: mut code,
+                    partial,
+                    ..
+                }) = self.code.take()
+                {
                     if code.ends_with('\n') {
                         code.pop();
                     }
                     let mut inline = Inline::default();
                     inline.push(&code, &InlineStyle::default());
                     let code = self.numbered(inline);
-                    self.push_block(Block::CodeBlock { language, code });
+                    self.push_block(Block::CodeBlock {
+                        language,
+                        code,
+                        partial,
+                    });
                 }
             }
             TagEnd::List(_) => {
@@ -464,7 +489,12 @@ pub fn parse_markdown(source: &str) -> Document {
     let options =
         Options::ENABLE_TABLES | Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TASKLISTS;
     let mut builder = Builder::default();
-    for event in Parser::new_ext(source, options) {
+    for (event, range) in Parser::new_ext(source, options).into_offset_iter() {
+        if range.end == source.len() && matches!(event, Event::Text(_)) {
+            if let Some(code) = &mut builder.code {
+                code.partial = code.fenced;
+            }
+        }
         builder.event(event);
     }
     let doc = builder.finish();

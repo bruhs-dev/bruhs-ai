@@ -475,7 +475,7 @@ fn render_blocks(
                         ))
                         .into_any_element()
                 }
-                Block::CodeBlock { language, code } => {
+                Block::CodeBlock { language, code, .. } => {
                     let refinement = frame.style.code_block.clone();
                     let code_color = refinement.text.color;
                     let code_family = refinement.text.font_family.clone();

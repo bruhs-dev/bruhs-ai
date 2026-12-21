@@ -528,6 +528,15 @@ impl Document {
         let anchors = actions.iter().map(|a| (a.id(), a.utf16.clone()));
         let relink = (!links.is_empty() || !actions.is_empty())
             && (delta.is_none() || !links.iter().cloned().eq(anchors.clone()));
+        if unchanged
+            && !resize
+            && shown
+                .as_ref()
+                .is_some_and(|old| old.final_snippets_before != next.final_snippets_before)
+        {
+            snippets::set(&self.view, next, self.overlay);
+            *shown = Some(next.clone());
+        }
         if unchanged && !resize && !relink {
             self.reveal(next, style, false);
             return None;

@@ -326,3 +326,36 @@ fn reply_snippet_keeps_each_fenced_body_during_streaming_and_completion() {
     assert_eq!(bodies(&partial), [("Rust", "let x = ".into())]);
     assert!(!finished.text().contains("Copy Rust"));
 }
+
+#[test]
+fn reply_snippet_distinguishes_a_partial_copy_from_the_same_finished_code() {
+    use crate::chat::Event;
+    let mut history = History::default();
+    history.begin("Examples".into(), Vec::new());
+    let blocks = |snapshot: &peel::TextSnapshot| {
+        let mut items = Vec::new();
+        snapshot.visit_snippets(0..snapshot.utf16_len(), |_, item| items.push(item));
+        items
+    };
+    history.apply(Event::Text(
+        "```rs\nlet x = 1;\n```\n\n~~~~js\nconst fruit = '🍊';".into(),
+    ));
+    let partial = history.snapshot(None).clone();
+    let before = blocks(&partial);
+    assert_eq!(before.len(), 2);
+    history.apply(Event::Text("\n~~~~".into()));
+    let closed = history.snapshot(None).clone();
+    let after = blocks(&closed);
+    assert_eq!(partial.text(), closed.text());
+    assert_eq!(before[1].utf16, after[1].utf16);
+    assert!(before[0] == after[0]);
+    assert!(
+        before[1] != after[1],
+        "a closing fence did not update the partial copy action"
+    );
+    history.apply(Event::Text("\n\nMore text".into()));
+    assert!(blocks(history.snapshot(None)) == after);
+    history.finish(false, None);
+    assert!(blocks(history.snapshot(None)) == after);
+    assert!(blocks(&partial) == before);
+}

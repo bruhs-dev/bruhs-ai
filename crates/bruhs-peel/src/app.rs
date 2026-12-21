@@ -530,7 +530,7 @@ impl App for Sidebar {
         let (draft, menu_height) = self.mention_view(draft, draft_height, compact);
         let reply = current
             .reply
-            .snapshot(self.panel.available().then_some(current.key));
+            .transcript_snapshot(self.panel.available().then_some(current.key));
         let progress = self
             .live
             .as_ref()
@@ -624,7 +624,7 @@ impl App for Sidebar {
                     } else {
                         "Saved conversation"
                     },
-                    reply.clone(),
+                    reply,
                 )
                 .text_actions(current.reply.actions())
                 .hover_reveals(current.reply.reveals())

@@ -50,10 +50,9 @@ fn step(index: usize) {
             NSTextInputClient::doCommandBySelector(&*editor, sel!(insertNewline:));
         }
         let before = "Before.\n\n".repeat(20);
-        let after = "After.\n\n".repeat(20);
         let items = "42, ".repeat(52);
         send(Event::Text(format!(
-            "{before}First example\n\n```rust\n{code}\n```\n\nSecond example\n\n```js\n{JS}\nconst fruits = [{items}];\n```\n\n{after}"
+            "{before}First example\n\n```rust\n{code}\n```\n\nSecond example\n\n```js\n{JS}\nconst fruits = [{items}];"
         )));
         return;
     }
@@ -97,7 +96,7 @@ fn step(index: usize) {
         assert!(window.makeFirstResponder(Some(&view)));
         view.setSelectedRange(selection);
         view.scrollRangeToVisible(selection);
-        view.scrollPoint(NSPoint::new(0., first().y - 80.));
+        view.scrollPoint(NSPoint::new(0., first().y - 380.));
         content.displayIfNeeded();
     }
     let capture = |name: &str| {
@@ -109,12 +108,12 @@ fn step(index: usize) {
             );
         }
     };
-    let check = || {
+    let check_at = |offset: f64| {
         check_expression(&view, &value);
         assert_eq!(view.selectedRange(), selection);
         assert!(window.firstResponder().as_deref() == Some(&*view));
         assert!(
-            (first().y - view.visibleRect().origin.y - 80.).abs() < 2.,
+            (first().y - view.visibleRect().origin.y - offset).abs() < 2.,
             "anchor changed at {index} {:?} {:?}",
             first(),
             view.visibleRect()
@@ -122,6 +121,57 @@ fn step(index: usize) {
         assert_eq!(view.string().to_string(), value);
     };
     let button = |id| control(&window, id).downcast::<NSButton>().expect("button");
+    if index == 1 {
+        let label = |id| {
+            button(id)
+                .accessibilityLabel()
+                .expect("snippet action label")
+                .to_string()
+        };
+        assert_eq!(label("copy-snippet-0"), "Copy Rust code");
+        assert_eq!(label("copy-snippet-1"), "Copy JavaScript code so far");
+        capture("partial");
+        let board = NSPasteboard::pasteboardWithUniqueName();
+        let copy = button("copy-snippet-1");
+        // SAFETY: The synthetic button accepts a private pasteboard and the standard click selector.
+        unsafe {
+            let _: () = objc2::msg_send![&copy,peelUseTestBoard:&*board];
+            copy.performClick(None);
+            assert_eq!(
+                board
+                    .stringForType(NSPasteboardTypeString)
+                    .expect("partial JavaScript on private pasteboard")
+                    .to_string(),
+                format!("{JS}\nconst fruits = [{}];", "42, ".repeat(52))
+            );
+        }
+        assert_eq!(label("copy-snippet-1"), "Copied JavaScript code so far");
+        board.clearContents();
+        check_at(380.);
+        send(Event::Text("\n```".into()));
+        return;
+    }
+
+    assert_eq!(
+        button("copy-snippet-1")
+            .accessibilityLabel()
+            .expect("finished JavaScript action label")
+            .to_string(),
+        "Copy JavaScript code"
+    );
+    if index == 2 {
+        check_at(380.);
+        capture("closed");
+        send(Event::Text(format!("\n\n{}", "After.\n\n".repeat(20))));
+        return;
+    }
+    if index == 3 {
+        check_at(380.);
+        view.scrollPoint(NSPoint::new(0., first().y - 80.));
+        content.displayIfNeeded();
+    }
+    let check = || check_at(80.);
+    let index = index - 2;
     let action = button("wrap-snippet-0");
     let title = || {
         action
@@ -185,7 +235,9 @@ fn step(index: usize) {
                 (status_y() - status_before - shift).abs() < 2.,
                 "footer left behind"
             );
-            send(Event::Text("More text after the examples.".into()));
+            send(Event::Text(
+                "More text after the examples.\n\n```py\nprint(42)".into(),
+            ));
         }
         2 => {
             assert_wrapped();
@@ -228,6 +280,21 @@ fn step(index: usize) {
             let track = control(&window, &format!("scroll-snippet-{start}"));
             assert!(track.accessibilityPerformDecrement());
             assert!(first().x > 0.);
+            let python = value[..value.find("print(42)").expect("last snippet")]
+                .encode_utf16()
+                .count();
+            view.scrollRangeToVisible(NSRange::new(python, 1));
+            view.scrollPoint(NSPoint::new(0., point(python).y - 80.));
+            capture("unterminated");
+            content.displayIfNeeded();
+            assert_eq!(
+                button("copy-snippet-2")
+                    .accessibilityLabel()
+                    .expect("Python copy")
+                    .to_string(),
+                "Copy Python code",
+                "the reply ended without a closing fence"
+            );
             println!("AppKit reply wrap passed");
             std::process::exit(0);
         }

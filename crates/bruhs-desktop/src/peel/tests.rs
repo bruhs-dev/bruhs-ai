@@ -1626,15 +1626,14 @@ fn project_panel(home: &Path, runtime: &tokio::runtime::Runtime, app: Arc<AppSta
         matches!(&ui.node("draft").expect("draft").control,Control::Editor{value,..} if value=="kept 🍊")
     );
     assert!(
-        ui.take_requests().is_empty(),
+        take_work(&mut ui).is_empty(),
         "panel activity scheduled an unrelated save"
     );
     fs::create_dir(home.join("other")).expect("second project");
     fs::write(home.join("other/other.txt"), "new root").expect("second source");
     assert!(ui.input("panel-toggle", Input::Activate));
     assert!(ui.input("panel-files", Input::Activate));
-    let old = ui
-        .take_requests()
+    let old = take_work(&mut ui)
         .pop()
         .expect("pending project read")
         .run()

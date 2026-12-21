@@ -135,7 +135,7 @@ pub fn editor_spans(source: &str, body: TextStyle, accent: TextStyle, fonts: Pro
     let inline = map.fences.len() <= super::super::code_fence::MAX_INLINE_HEADERS;
     if let Some(layout) = fonts.layout {
         let mut code = layout.code;
-        if inline && background != panel {
+        if inline {
             code.syntax = code.syntax.map(|ink| {
                 peel::Rgb::from_hex(color(ink).contrasting(color(background), 4.5).to_hex())
             });

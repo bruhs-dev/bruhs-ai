@@ -35,7 +35,17 @@ impl Prose {
     /// Append literal source without parsing Markdown fences or links inside it.
     pub fn append_code_block(&self, out: &mut TextBuffer, language: Option<&str>, text: &str) {
         if let Some(layout) = &self.layout {
-            self.code_panel(out, layout, language, text, self.body, 0);
+            self.code_panel(
+                out,
+                layout,
+                super::layout::CodeSource {
+                    language,
+                    text,
+                    partial: false,
+                },
+                self.body,
+                0,
+            );
         } else {
             self.plain_code(out, text, self.body);
         }

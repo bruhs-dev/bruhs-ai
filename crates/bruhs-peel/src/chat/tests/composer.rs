@@ -1139,6 +1139,11 @@ fn composer_language_places_a_control_on_each_fence() {
     assert_eq!(draft(&ui), source);
 }
 
+fn draft_token(ink: peel::Rgb, background: peel::Rgb) -> peel::Rgb {
+    let color = |peel::Rgb(r, g, b)| bruhs_models::theme::color::Rgb::from_rgba8([r, g, b, 255]);
+    peel::Rgb::from_hex(color(ink).contrasting(color(background), 4.5).to_hex())
+}
+
 #[test]
 fn composer_syntax_follows_the_language() {
     let (mut ui, _) = window();
@@ -1171,7 +1176,10 @@ fn composer_syntax_follows_the_language() {
             .find(|s| s.range.contains(&start))
             .expect("draft skipped syntax highlighting");
         assert_eq!(&source[token.range.clone()], text);
-        assert_eq!(token.style.foreground, Some(syntax[index]));
+        assert_eq!(
+            token.style.foreground,
+            Some(draft_token(syntax[index], layout.headers[0].background))
+        );
     }
     assert_eq!(
         style.text.foreground,
@@ -1377,7 +1385,7 @@ fn embedded_expressions_match_in_drafts_and_partial_replies() {
                 .unwrap();
             assert_eq!(
                 span.style.foreground,
-                Some(syntax[index]),
+                Some(draft_token(syntax[index], layout.headers[0].background)),
                 "composer lost {token}"
             );
             let start = text.find(token).unwrap();

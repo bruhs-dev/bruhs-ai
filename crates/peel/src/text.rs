@@ -263,7 +263,7 @@ impl Storage {
         self.text.push_str(&source.text[start..fragment.end]);
         self.utf16 = units + fragment.units;
         self.copy_links(&source, offset, fragment.units, units);
-        self.copy_snippets(&source, offset, fragment.units, units);
+        self.copy_snippets(&source, offset, fragment, units);
         let first_media = source.media.partition_point(|a| a.utf16.start < offset);
         self.media.extend(
             source.media[first_media..]
@@ -404,6 +404,7 @@ impl TextBuffer {
             end: data.len(),
             units: data.utf16 + data.pending.as_ref().map_or(0, |p| p.units),
             run_count: data.runs.len() + data.pending.as_ref().map_or(0, |p| p.run_count),
+            final_snippets_before: 0,
             from_start: false,
             numbers: None,
         }
@@ -416,6 +417,7 @@ pub struct TextSnapshot {
     end: usize,
     units: usize,
     run_count: usize,
+    pub(crate) final_snippets_before: usize,
     from_start: bool,
     numbers: Option<Rc<LineNumbers>>,
 }

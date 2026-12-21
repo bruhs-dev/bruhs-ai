@@ -112,6 +112,12 @@ impl CodePanel {
     }
 }
 
+pub(super) struct CodeSource<'a> {
+    pub language: Option<&'a str>,
+    pub text: &'a str,
+    pub partial: bool,
+}
+
 impl Prose {
     pub(super) fn separate(&self, out: &mut TextBuffer, before: &Block, after: &Block) {
         let Some(layout) = self.layout else {
@@ -181,9 +187,21 @@ impl Prose {
                     },
                 );
             }
-            Block::CodeBlock { language, code } => {
-                self.code_panel(out, layout, language.as_deref(), &code.text, base, indent)
-            }
+            Block::CodeBlock {
+                language,
+                code,
+                partial,
+            } => self.code_panel(
+                out,
+                layout,
+                CodeSource {
+                    language: language.as_deref(),
+                    text: &code.text,
+                    partial: *partial,
+                },
+                base,
+                indent,
+            ),
             Block::List { start, items } => {
                 let marker = TextStyle {
                     foreground: Some(layout.marker),
@@ -292,8 +310,11 @@ impl Prose {
         &self,
         out: &mut TextBuffer,
         layout: &Layout,
-        language: Option<&str>,
-        text: &str,
+        CodeSource {
+            language,
+            text,
+            partial,
+        }: CodeSource<'_>,
         base: TextStyle,
         indent: u16,
     ) {
@@ -323,8 +344,9 @@ impl Prose {
         if let Some(language) = syntax.filter(|l| !l.id.is_empty()) {
             highlight_code(language.id, text, 0, &mut tokens);
         }
-        out.push_snippet_with_wrap(
+        out.push_snippet_with_status(
             panel.wrap,
+            partial,
             syntax.map_or("Code", |l| l.label),
             text,
             plain,

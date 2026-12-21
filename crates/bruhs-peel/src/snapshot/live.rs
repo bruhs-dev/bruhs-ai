@@ -127,6 +127,14 @@ impl History {
         }
     }
 
+    pub(crate) fn transcript_snapshot(&self, owner: Option<u64>) -> peel::TextSnapshot {
+        let text = self.snapshot(owner);
+        let finalized = self
+            .live_turn()
+            .map_or_else(|| text.utf16_len(), |_| self.tail.get());
+        text.clone().with_final_snippets_before(finalized)
+    }
+
     pub(crate) fn live_turn(&self) -> Option<(Option<i64>, bool)> {
         let message = self.messages.last().filter(|m| m.streaming)?;
         Some((

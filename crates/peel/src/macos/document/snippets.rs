@@ -21,6 +21,7 @@ struct Header {
     language: Retained<NSAttributedString>,
     toggle: Retained<NSButton>,
     wrapped: Cell<Option<bool>>,
+    copy_width: f64,
     copy: Retained<NSAttributedString>,
     copied: Retained<NSAttributedString>,
     until: Cell<Option<Instant>>,
@@ -106,12 +107,24 @@ fn title(value: &str, style: TextStyle) -> Retained<NSAttributedString> {
 impl CopyButton {
     fn create(view: &NSTextView, block: Snippet, index: usize) -> Retained<Self> {
         let style = block.style;
+        let copy = title(if block.partial { "Copy so far" } else { "Copy" }, style);
+        let copied = title(
+            if block.partial {
+                "Copied so far"
+            } else {
+                "Copied"
+            },
+            style,
+        );
         let object = Self::alloc(view.mtm()).set_ivars(Header {
+            copy_width: (copy.size().width.ceil() + 30.)
+                .max(copied.size().width.ceil() + 12.)
+                .max(68.),
             language: title(block.label, style),
             toggle: NSButton::new(view.mtm()),
             wrapped: Cell::new(None),
-            copy: title("Copy", style),
-            copied: title("Copied", style),
+            copy,
+            copied,
             block,
             until: Cell::new(None),
             #[cfg(feature = "test-support")]
@@ -166,7 +179,7 @@ impl CopyButton {
             button.setToolTip(Some(&name));
         }
         let width = 62.;
-        let right = frame.origin.x + frame.size.width - 68.;
+        let right = frame.origin.x + frame.size.width - header.copy_width;
         let visible = right - frame.origin.x >= width;
         if button.isHidden() == visible {
             button.setHidden(!visible)
@@ -187,11 +200,14 @@ impl CopyButton {
         } else {
             "Copy"
         };
-        let name = if label == "Code" {
+        let mut name = if label == "Code" {
             format!("{verb} code")
         } else {
             format!("{verb} {label} code")
         };
+        if self.ivars().block.partial {
+            name.push_str(" so far");
+        }
         let name = NSString::from_str(&name);
         self.setTitle(&name);
         self.setAccessibilityLabel(Some(&name));
@@ -241,7 +257,7 @@ impl CopyButton {
                 back.stroke();
             }
         }
-        if size.width > header.language.size().width + 144. {
+        if size.width > header.language.size().width + header.copy_width + 76. {
             header.language.drawInRect(NSRect::new(
                 NSPoint::new(6., y),
                 NSSize::new(x - 16., height),

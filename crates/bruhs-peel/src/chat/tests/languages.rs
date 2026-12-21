@@ -528,3 +528,71 @@ fn composer_language_headers_preserve_source_and_bound_controls() {
     assert!(ui.input("draft", Input::Edit(many)));
     assert!(ui.node("draft-language").is_some());
 }
+
+#[test]
+fn draft_code_tokens_stay_readable_on_their_actual_panel() {
+    let (mut ui, _) = window();
+    let source = "```rs\nfn greet(name: String) { let n = 42; println!(\"🍊\"); } // café\n```";
+    assert!(ui.input("draft", Input::Edit(source.into())));
+    let peel::Control::Editor {
+        style: Some(style),
+        presentation: Some(paint),
+        ..
+    } = &ui.node("draft").unwrap().control
+    else {
+        unreachable!()
+    };
+    let layout = (paint.render)(source, style, paint.accent);
+    let color = |peel::Rgb(r, g, b)| bruhs_models::theme::color::Rgb::from_rgba8([r, g, b, 255]);
+    let panel = color(layout.headers[0].background);
+    for token in ["fn", "greet", "String", "42", "\"🍊\"", "// café"] {
+        let start = source.find(token).unwrap();
+        let span = layout
+            .spans
+            .iter()
+            .find(|s| s.range.contains(&start))
+            .unwrap();
+        let ink = color(span.style.foreground.unwrap());
+        let ratio = ink.contrast(panel);
+        assert!(
+            ratio >= 4.5,
+            "draft code contrast is below 4.5 for {token}: {ratio}"
+        );
+    }
+}
+
+#[test]
+fn reply_snippet_finishes_even_when_the_last_fence_is_missing() {
+    let (mut ui, log) = window();
+    let snippets = |text: &peel::TextSnapshot| {
+        let mut flags = vec![];
+        text.visit_snippets(0..text.utf16_len(), |_, item| {
+            assert_eq!(
+                text.snippet_at(item.utf16.start).unwrap().partial,
+                item.partial
+            );
+            flags.push(item.partial);
+        });
+        flags
+    };
+    for i in 0..2 {
+        send(&mut ui, "question");
+        log.borrow()[i]
+            .borrow_mut()
+            .send(Event::Text("```rs\nlet n = 42;".into()));
+        ui.poll_local(|| {});
+        let open = reply(&ui);
+        let mut expected = vec![false; i];
+        expected.push(true);
+        assert_eq!(snippets(&open), expected);
+        log.borrow()[i].borrow_mut().send(Event::Done);
+        ui.poll_local(|| {});
+        let closed = reply(&ui);
+        assert_eq!(
+            snippets(&closed),
+            vec![false; i + 1],
+            "completed reply still offers a partial copy"
+        );
+        assert_eq!(snippets(&open), expected);
+    }
+}

@@ -8,6 +8,8 @@ pub struct Snippet {
     pub utf16: Range<usize>,
     pub label: &'static str,
     pub wrap: bool,
+    /// The source is incomplete. Copy still uses the exact current range.
+    pub partial: bool,
     pub style: TextStyle,
     pub inset: u16,
     pub end_inset: u16,
@@ -16,9 +18,10 @@ pub struct Snippet {
 impl Snippet {
     pub const HEADER_HEIGHT: u16 = 30;
 
-    fn shifted(&self, by: usize) -> Self {
+    fn shifted(&self, by: usize, final_before: usize) -> Self {
         Self {
             utf16: self.utf16.start + by..self.utf16.end + by,
+            partial: self.partial && self.utf16.start >= final_before,
             ..self.clone()
         }
     }
@@ -32,9 +35,18 @@ impl Storage {
             .take_while(move |s| s.utf16.end <= end)
     }
 
-    pub(super) fn copy_snippets(&mut self, source: &Self, start: usize, end: usize, by: usize) {
-        self.snippets
-            .extend(source.snippets_in(start, end).map(|s| s.shifted(by)));
+    pub(super) fn copy_snippets(
+        &mut self,
+        source: &Self,
+        start: usize,
+        fragment: &TextSnapshot,
+        by: usize,
+    ) {
+        self.snippets.extend(
+            source
+                .snippets_in(start, fragment.units)
+                .map(|s| s.shifted(by, fragment.final_snippets_before)),
+        );
     }
 }
 
@@ -55,6 +67,19 @@ impl TextBuffer {
     pub fn push_snippet_with_wrap(
         &mut self,
         wrap: bool,
+        label: &'static str,
+        text: &str,
+        plain: TextStyle,
+        spans: impl IntoIterator<Item = (Range<usize>, TextStyle)>,
+    ) {
+        self.push_snippet_with_status(wrap, false, label, text, plain, spans);
+    }
+
+    /// Append literal text with an explicit completion state for copy feedback.
+    pub fn push_snippet_with_status(
+        &mut self,
+        wrap: bool,
+        partial: bool,
         label: &'static str,
         text: &str,
         plain: TextStyle,
@@ -105,6 +130,7 @@ impl TextBuffer {
             utf16: start..end,
             label,
             wrap,
+            partial,
             style: plain,
             inset: column.inset,
             end_inset: column.end_inset,
@@ -113,6 +139,14 @@ impl TextBuffer {
 }
 
 impl TextSnapshot {
+    /// Treat snippets starting before this UTF-16 offset as complete, even
+    /// when their source ended early. Earlier snapshots keep their labels.
+    #[must_use]
+    pub fn with_final_snippets_before(mut self, offset: usize) -> Self {
+        self.final_snippets_before = offset.min(self.units);
+        self
+    }
+
     /// Visit blocks starting in a UTF-16 interval. Indices count from the
     /// document start even when only a window of its stream is visible.
     pub fn visit_snippets(&self, range: Range<usize>, mut visit: impl FnMut(usize, Snippet)) {
@@ -121,6 +155,7 @@ impl TextSnapshot {
                        base: usize,
                        offset: usize,
                        end: usize,
+                       final_before: usize,
                        visit: &mut dyn FnMut(usize, Snippet)| {
             let first = storage
                 .snippets
@@ -129,15 +164,35 @@ impl TextSnapshot {
                 if item.utf16.end > end || item.utf16.start + offset >= range.end {
                     break;
                 }
-                visit(base + index, item.shifted(offset));
+                visit(base + index, item.shifted(offset, final_before));
             }
         };
-        collect(&data, 0, 0, self.units, &mut visit);
+        collect(
+            &data,
+            0,
+            0,
+            self.units,
+            self.final_snippets_before,
+            &mut visit,
+        );
         if let Some(pending) = data.pending.as_ref().filter(|_| self.units > data.utf16) {
             let tail = pending.data.borrow();
             let end = pending.units.min(self.units - data.utf16);
-            collect(&tail, data.snippets.len(), data.utf16, end, &mut visit);
+            collect(
+                &tail,
+                data.snippets.len(),
+                data.utf16,
+                end,
+                self.pending_final_before(pending, data.utf16),
+                &mut visit,
+            );
         }
+    }
+
+    fn pending_final_before(&self, pending: &Self, offset: usize) -> usize {
+        pending
+            .final_snippets_before
+            .max(self.final_snippets_before.saturating_sub(offset))
     }
 
     /// Find a block containing this UTF-16 position, including a block that
@@ -147,14 +202,15 @@ impl TextSnapshot {
             return None;
         }
         let data = self.data.borrow();
-        let lookup = |storage: &Storage, offset: usize, end: usize| {
+        let lookup = |storage: &Storage, offset: usize, end: usize, final_before: usize| {
             let local = at - offset;
             let past = storage.snippets.partition_point(|s| s.utf16.start <= local);
             let block = storage.snippets.get(past.checked_sub(1)?)?;
-            (block.utf16.contains(&local) && block.utf16.end <= end).then(|| block.shifted(offset))
+            (block.utf16.contains(&local) && block.utf16.end <= end)
+                .then(|| block.shifted(offset, final_before))
         };
         if at < data.utf16 {
-            return lookup(&data, 0, self.units);
+            return lookup(&data, 0, self.units, self.final_snippets_before);
         }
         let pending = data.pending.as_ref()?;
         let storage = pending.data.borrow();
@@ -162,6 +218,7 @@ impl TextSnapshot {
             &storage,
             data.utf16,
             pending.units.min(self.units - data.utf16),
+            self.pending_final_before(pending, data.utf16),
         )
     }
 

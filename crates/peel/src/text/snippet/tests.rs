@@ -109,3 +109,38 @@ fn reply_wrap_lookup_tracks_unicode_and_a_growing_tail() {
     assert_eq!(after.snippet_at(16).unwrap().utf16, 15..18);
     assert!(!after.snippet_at(16).unwrap().wrap);
 }
+
+#[test]
+fn reply_snippet_finalization_survives_pending_and_materialized_fragments() {
+    let mut source = TextBuffer::default();
+    for token in ["🍊", "x"] {
+        source.push_snippet_with_status(true, true, "Code", token, TextStyle::default(), []);
+        source.push("\n");
+    }
+    let statuses = |text: &TextSnapshot| {
+        let mut found = vec![];
+        text.visit_snippets(0..text.utf16_len(), |_, block| {
+            assert_eq!(
+                block.partial,
+                text.snippet_at(block.utf16.start).unwrap().partial
+            );
+            found.push(block.partial);
+        });
+        found
+    };
+    let original = source.snapshot();
+    let first_done = original.clone().with_final_snippets_before(3);
+    let mut doc = TextBuffer::default();
+    doc.push("🪴\n");
+    doc.push_snapshot(&first_done);
+    let frozen = doc.snapshot();
+    assert_eq!(statuses(&frozen), [false, true]);
+    assert_eq!(
+        statuses(&doc.snapshot().with_final_snippets_before(7)),
+        [false, false]
+    );
+    doc.push("Done");
+    assert_eq!(statuses(&doc.snapshot()), [false, true]);
+    assert_eq!(statuses(&original), [true, true]);
+    assert_eq!(statuses(&frozen), [false, true]);
+}
