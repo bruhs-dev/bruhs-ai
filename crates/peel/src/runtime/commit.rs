@@ -92,7 +92,7 @@ impl<M: App> Session<M> {
                     });
                     let explicit = choice.map(|&(id, _)| id);
                     let retained = current.and_then(|node| node.retained);
-                    let visible = |id: &u64| rows.position(*id).is_some();
+                    let visible = |id: &u64| rows.selectable(*id);
                     if let Some(id) = preview.filter(visible) {
                         let overridden = same_rows && current.is_some_and(|old| {
                             matches!(&old.control, Control::List { preview: Some(previous), .. } if *previous == id)
@@ -117,7 +117,7 @@ impl<M: App> Session<M> {
                             .or(retained)
                             .filter(visible)
                             .or_else(|| initial.filter(visible))
-                            .or_else(|| rows.items().first().filter(|_| *auto_select).map(|row| row.id))
+                            .or_else(|| auto_select.then(|| rows.first_selectable()).flatten())
                     }
                 } else {
                     None

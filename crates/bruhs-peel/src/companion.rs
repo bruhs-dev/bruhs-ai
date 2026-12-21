@@ -580,9 +580,13 @@ impl App for Inbox {
                     return;
                 }
                 let group = &self.groups[&key];
-                if !self.collapsed.remove(group) {
+                let status = if self.collapsed.remove(group) {
+                    "Expanded"
+                } else {
                     self.collapsed.insert(group.clone());
-                }
+                    "Collapsed"
+                };
+                cx.announce(&format!("{}, {status}", group.1));
             }
             Action::SwitchThread(key) => {
                 let Some(current) = self.opened else { return };

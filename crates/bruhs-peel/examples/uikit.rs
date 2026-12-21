@@ -136,6 +136,10 @@ fn main() -> std::io::Result<()> {
 mod diff;
 
 #[cfg(target_os = "ios")]
+#[path = "uikit/projects.rs"]
+mod projects;
+
+#[cfg(target_os = "ios")]
 #[path = "uikit/sidebar.rs"]
 mod sidebar;
 
@@ -290,6 +294,9 @@ mod ios {
             .iter()
             .filter_map(|v| v.downcast_ref::<UIImageView>())
             .any(|v| v.image().is_some()));
+        if std::env::args().any(|arg| arg == "--companion") {
+            super::projects::check(root);
+        }
         press(root, "filter");
         press(root, "active");
         assert!(control(root, "working").is_none());

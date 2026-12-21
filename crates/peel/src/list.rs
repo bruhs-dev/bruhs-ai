@@ -93,6 +93,8 @@ pub struct Item {
     pub actions: Option<Arc<[RowAction]>>,
     /// Whether this section header is open. See [`Item::disclosure`].
     pub disclosure: Option<bool>,
+    /// A non-interactive section label. See [`Item::heading`].
+    pub heading: bool,
     /// A status dot drawn in place of the trailing note. See [`Item::status`].
     pub status: Option<crate::Rgb>,
     /// Whether the status dot breathes. See [`Item::pulsing`].
@@ -127,6 +129,7 @@ impl Item {
             disabled_commands: None,
             actions: None,
             disclosure: None,
+            heading: false,
             status: None,
             status_pulse: false,
         }
@@ -143,6 +146,7 @@ impl Item {
     /// list's [`DisclosureStyle`] where they support one and expose it as a
     /// button with its expanded state. Search never matches it.
     pub fn disclosure(mut self, open: bool) -> Self {
+        self.heading = false;
         self.disclosure = Some(open);
         self
     }
@@ -414,6 +418,7 @@ struct Data {
     detailed: bool,
     checkable: bool,
     disclosures: bool,
+    headers: bool,
     tooltips: bool,
     hover_delay: Option<std::time::Duration>,
 }
@@ -571,9 +576,11 @@ impl Rows {
         let mut detailed = false;
         let mut checkable = false;
         let mut disclosures = false;
+        let mut headers = false;
         for (index, item) in items.iter_mut().enumerate() {
-            if item.is_disclosure() {
-                disclosures = true;
+            if item.is_header() {
+                headers = true;
+                disclosures |= item.is_disclosure();
                 item.checked = None;
                 item.commands = None;
                 item.actions = None;
@@ -593,6 +600,7 @@ impl Rows {
                 detailed,
                 checkable,
                 disclosures,
+                headers,
                 tooltips: false,
                 hover_delay: None,
             }),
@@ -616,16 +624,6 @@ impl Rows {
     /// The header style set by [`Rows::with_disclosure_style`].
     pub fn disclosure_style(&self) -> Option<DisclosureStyle> {
         self.disclosure_style.as_deref().copied()
-    }
-
-    /// Whether any row is a section header made by [`Item::disclosure`].
-    pub fn has_disclosures(&self) -> bool {
-        self.data.disclosures
-    }
-
-    /// The section header at `index`, if that row is one: its open state.
-    pub fn disclosure_at(&self, index: usize) -> Option<bool> {
-        self.items().get(index)?.disclosure
     }
 
     /// Reveal row actions on hover with this style. See [`RowActions`].

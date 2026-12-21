@@ -518,10 +518,7 @@ impl<M: App> Session<M> {
                 let (id, desired) = match input {
                     Input::Check(id, desired) => (id, Some(desired)),
                     _ => {
-                        let Some(id) = node
-                            .selected
-                            .or_else(|| rows.items().first().map(|row| row.id))
-                        else {
+                        let Some(id) = node.selected.or_else(|| rows.first_selectable()) else {
                             return false;
                         };
                         (id, None)
@@ -651,10 +648,7 @@ impl<M: App> Session<M> {
                 },
                 event,
             ) => {
-                let Some(selected) = node
-                    .selected
-                    .or_else(|| rows.items().first().map(|row| row.id))
-                else {
+                let Some(selected) = node.selected.or_else(|| rows.first_selectable()) else {
                     return false;
                 };
                 let Some(index) = rows.position(selected) else {
@@ -663,15 +657,15 @@ impl<M: App> Session<M> {
                 let id = match event {
                     Input::Activate | Input::Extend => selected,
                     Input::Select(id) | Input::Open(id) | Input::ExtendOpen(id)
-                        if rows.position(id).is_some() =>
+                        if rows.selectable(id) =>
                     {
                         id
                     }
                     Input::Down if node.selected.is_none() => selected,
-                    Input::Up | Input::Down if rows.has_disclosures() => {
+                    Input::Up | Input::Down if rows.has_headers() => {
                         rows.step_past_headers(index, matches!(event, Input::Up))
                     }
-                    Input::Home | Input::End if rows.has_disclosures() => {
+                    Input::Home | Input::End if rows.has_headers() => {
                         match rows.edge_row(matches!(event, Input::End)) {
                             Some(id) => id,
                             None => return false,

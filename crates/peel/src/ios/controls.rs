@@ -6,7 +6,7 @@ use super::{
 use crate::{Control, Input, Key, Node, Role, Rows, TextSnapshot, Theme};
 use objc2::{
     define_class, msg_send, rc::Retained, runtime::ProtocolObject, sel, DefinedClass,
-    MainThreadOnly,
+    MainThreadOnly, Message,
 };
 use objc2_core_foundation::{CGPoint, CGRect, CGSize};
 use objc2_foundation::{MainThreadMarker, NSIndexPath, NSObject, NSObjectProtocol, NSString};
@@ -140,21 +140,26 @@ define_class!(
         fn height(&self,table:&UITableView,path:&NSIndexPath) -> f64 {
             if let Ok(index) = usize::try_from(path.row()) {
                 let rows = self.ivars().rows.borrow();
-                if rows.disclosure_at(index).is_some() {
-                    return rows.disclosure_style().map_or(44., |style| f64::from(style.row_height()));
-                }
                 if self.ivars().theme.get().is_some() {
                     if let Some(height) = rows.cell_height_at(index) {
                         return f64::from(height);
                     }
                 }
+                if rows.disclosure_at(index).is_some() {
+                    return rows.disclosure_style().map_or(44., |style| f64::from(style.row_height()));
+                }
             }
             table.rowHeight()
         }
+        #[unsafe(method_id(tableView:willSelectRowAtIndexPath:))]
+        fn will_select(&self,_:&UITableView,path:&NSIndexPath) -> Option<Retained<NSIndexPath>> {
+            self.selectable_id(path).map(|_| path.retain())
+        }
         #[unsafe(method(tableView:didSelectRowAtIndexPath:))]
         fn select(&self,_:&UITableView,path:&NSIndexPath) {
-            let id=usize::try_from(path.row()).ok().and_then(|n|self.ivars().rows.borrow().items().get(n).map(|r|r.id));
-            if let Some(id)=id {send(Event::Input(self.ivars().key,Input::Open(id)));}
+            if let Some(id) = self.selectable_id(path) {
+                send(Event::Input(self.ivars().key, Input::Open(id)));
+            }
         }
     }
     impl Target {
@@ -206,6 +211,13 @@ define_class!(
 );
 
 impl Target {
+    fn selectable_id(&self, path: &NSIndexPath) -> Option<u64> {
+        let index = usize::try_from(path.row()).ok()?;
+        let rows = self.ivars().rows.borrow();
+        let item = rows.items().get(index)?;
+        (!item.heading).then_some(item.id)
+    }
+
     fn render_header(
         &self,
         table: &UITableView,
@@ -224,7 +236,6 @@ impl Target {
                 )
             });
         let content = cell.defaultContentConfiguration();
-        let open = item.disclosure.unwrap_or(false);
         content.setText(Some(&NSString::from_str(&item.primary_text())));
         let text = style.map_or(theme.secondary, |style| style.label);
         content.textProperties().setFont(&font(text));
@@ -235,31 +246,13 @@ impl Target {
         cell.setSelectionStyle(UITableViewCellSelectionStyle::None);
         cell.setAccessoryView(None);
         cell.setContentConfiguration(Some(ProtocolObject::from_ref(&*content)));
-        cell.setAccessibilityLabel(Some(&NSString::from_str(&item.label)), self.mtm());
-        cell.setAccessibilityValue(
-            Some(&NSString::from_str(if open {
-                "Expanded"
-            } else {
-                "Collapsed"
-            })),
-            self.mtm(),
-        );
-        // SAFETY: UIKit declares this process-lifetime accessibility trait.
-        cell.setAccessibilityTraits(unsafe { UIAccessibilityTraitButton }, self.mtm());
+        super::cells::accessibility(&cell, item);
         cell
     }
 
     fn render_cell(&self, table: &UITableView, path: &NSIndexPath) -> Retained<UITableViewCell> {
         if let (Some(theme), Ok(index)) = (self.ivars().theme.get(), usize::try_from(path.row())) {
             let rows = self.ivars().rows.borrow();
-            if rows.disclosure_at(index).is_some() {
-                return self.render_header(
-                    table,
-                    &rows.items()[index],
-                    rows.disclosure_style(),
-                    theme,
-                );
-            }
             if let (Some(layout), Some(height)) =
                 (rows.cell(index, theme), rows.cell_height_at(index))
             {
@@ -270,6 +263,14 @@ impl Target {
                     theme,
                     height,
                     self.ivars().shows_selection.get(),
+                );
+            }
+            if rows.items().get(index).is_some_and(crate::Item::is_header) {
+                return self.render_header(
+                    table,
+                    &rows.items()[index],
+                    rows.disclosure_style(),
+                    theme,
                 );
             }
         }
@@ -632,16 +633,7 @@ impl Mounted {
             // SAFETY: UIKit's trait constants live for the process.
             let (button, selected) =
                 unsafe { (UIAccessibilityTraitButton, UIAccessibilityTraitSelected) };
-            if v.respondsToSelector(sel!(setAccessibilityExpandedStatus:)) {
-                let status = match node.control.expanded() {
-                    Some(true) => UIAccessibilityExpandedStatus::Expanded,
-                    Some(false) => UIAccessibilityExpandedStatus::Collapsed,
-                    None => UIAccessibilityExpandedStatus::Unsupported,
-                };
-                if v.accessibilityExpandedStatus(v.mtm()) != status {
-                    v.setAccessibilityExpandedStatus(status, v.mtm());
-                }
-            }
+            super::cells::set_expansion(v, node.control.expanded());
             let traits = v.accessibilityTraits(v.mtm());
             let next = match node.control.toggled() {
                 Some(true) => button | selected,
