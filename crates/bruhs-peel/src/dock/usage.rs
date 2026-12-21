@@ -1,5 +1,6 @@
 mod history;
 mod limits;
+mod sources;
 use super::*;
 use bruhs_models::{
     agent::AgentProvider,
@@ -11,6 +12,7 @@ use bruhs_models::{
 };
 pub use limits::LimitHost;
 use peel::{document, TextBuffer, TextSnapshot};
+pub use sources::{HubEdit, UsageKey, UsageSources};
 use std::sync::Arc;
 
 pub(crate) const READ: &str = "usage-load";
@@ -31,6 +33,7 @@ impl Default for Period {
 #[derive(Clone)]
 pub(crate) enum Edit {
     Limits(limits::Change),
+    Sources(sources::Change),
     History(history::Change),
     Period(Period),
     Providers(bool),
@@ -43,6 +46,7 @@ pub(crate) enum Edit {
 #[derive(Default)]
 pub(crate) struct Usage {
     pub load: Option<Load>,
+    sources: Box<sources::Sources>,
     period: Period,
     providers: Option<u8>,
     filters: Option<Rows>,
@@ -74,6 +78,7 @@ impl Dock {
     pub(crate) fn usage_keys_live(&self) -> bool {
         matches!(self.overlay, Overlay::Usage(_))
             && self.usage.load.is_some()
+            && !self.usage.sources.open
             && self.usage.filters.is_none()
             && !self.usage.limits.nested()
             && !self.usage.history.nested()
@@ -98,6 +103,9 @@ impl Dock {
 
 impl Usage {
     pub(super) fn dismiss(&self) -> Action {
+        if self.sources.open {
+            return self.sources.dismiss();
+        }
         if self.history.nested() {
             return self.history.dismiss();
         }
@@ -163,6 +171,7 @@ impl Usage {
 
     pub fn update(&mut self, event: Edit, cx: &mut Context<Action>) {
         match event {
+            Edit::Sources(e) => return self.source_event(e, cx),
             Edit::History(e) => return self.history_event(e, cx),
             Edit::Limits(change) => return self.limits.update(change, cx),
             Edit::Metric(metric) if self.limits.active => {
@@ -223,6 +232,9 @@ impl Usage {
     }
 
     pub fn view(&self, width: f64) -> View<Action> {
+        if self.sources.open {
+            return self.sources.page();
+        }
         if self.limits.active {
             return self.limits.view(width);
         }

@@ -5,9 +5,35 @@ use std::sync::Mutex;
 
 struct Fixture {
     id: Uuid,
-    calls: Mutex<Vec<String>>,
+    calls: Arc<Mutex<Vec<String>>>,
 }
 impl LimitHost for Fixture {
+    fn sources(&self) -> Result<UsageSources, String> {
+        let calls = self.calls.clone();
+        Ok(UsageSources {
+            hubs: vec![("Orchard".into(), "https://orchard.invalid".into())],
+            sources: vec![("fixture".into(), "Test vault".into())],
+            valid_url: |v| v == "https://new.invalid",
+            valid_reference: |v| v == "op://vault/item/key",
+            apply: Arc::new(move |edit| {
+                let event = match edit {
+                    HubEdit::Remove(0) => "remove",
+                    HubEdit::Save {
+                        url,
+                        key: UsageKey::Device(token),
+                        ..
+                    } if url == "https://new.invalid" && token.expose() == "canary" => "device",
+                    HubEdit::Save {
+                        key: UsageKey::Reference { source, reference },
+                        ..
+                    } if source == "fixture" && reference == "op://vault/item/key" => "reference",
+                    _ => return Err("Unexpected source".into()),
+                };
+                calls.lock().unwrap().push(event.into());
+                Ok(())
+            }),
+        })
+    }
     fn read(
         &self,
         env: Option<&str>,
@@ -80,7 +106,7 @@ impl LimitHost for Fixture {
 fn open() -> (Session<Sidebar>, Arc<Fixture>) {
     let host = Arc::new(Fixture {
         id: Uuid::new_v4(),
-        calls: Mutex::default(),
+        calls: Arc::default(),
     });
     let mut model = Sidebar::fixture();
     model.dock.usage.attach_limits(Some(host.clone()));
@@ -235,7 +261,7 @@ fn usage_limits_wide_view_groups_accounts_and_preserves_disclosure_focus() {
     let mut model = Sidebar::fixture();
     let host = Arc::new(Fixture {
         id: Uuid::new_v4(),
-        calls: Mutex::default(),
+        calls: Arc::default(),
     });
     model.dock.usage.attach_limits(Some(host.clone()));
     model.dock.usage.load = Some(Arc::new(|_| Ok(Default::default())));
@@ -275,4 +301,100 @@ fn usage_limits_wide_view_groups_accounts_and_preserves_disclosure_focus() {
     ui.resize(410., 560.);
     assert!(ui.node(LIST).is_some());
     assert!(ui.node("usage-account-0").is_none());
+}
+
+#[test]
+fn usage_sources_open_from_limits_and_restore_the_active_history_period() {
+    let (mut ui, _) = open();
+    assert!(
+        ui.input("usage-sources", Input::Activate),
+        "subscription limits omitted Sources"
+    );
+    finish(&mut ui);
+    assert_eq!(ui.take_focus(), Some("usage-hub-add"));
+    assert!(ui.dismiss_dialog());
+    assert_eq!(ui.take_focus(), Some("usage-sources"));
+    assert!(ui.input("usage-tokens", Input::Activate));
+    finish(&mut ui);
+    assert!(ui.input("usage-day", Input::Activate));
+    finish(&mut ui);
+    assert!(ui.input("usage-sources", Input::Activate));
+    finish(&mut ui);
+    assert!(ui.input("usage-hub-add", Input::Activate));
+    assert_eq!(ui.take_focus(), Some("usage-hub-url"));
+    assert!(ui.input(
+        "usage-hub-key",
+        Input::Secret("test management value".into())
+    ));
+    assert!(!ui.input("usage-hub-save", Input::Activate));
+    assert!(ui.dismiss_dialog());
+    assert_eq!(ui.take_focus(), Some("usage-hub-add"));
+    assert!(ui.dismiss_dialog());
+    assert_eq!(ui.take_focus(), Some("usage-sources"));
+    assert!(ui.node("usage-body").is_some());
+    assert!(!ui.input("usage-day", Input::Activate));
+    assert!(ui.take_requests().is_empty());
+}
+
+#[test]
+fn usage_source_writes_are_scoped_masked_and_require_current_confirmation() {
+    let (mut ui, host) = open();
+    let press =
+        |ui: &mut Session<Sidebar>, key: Key| assert!(ui.input(key, Input::Activate), "{key}");
+    press(&mut ui, "usage-sources");
+    finish(&mut ui);
+    let id = items(&ui, "usage-hubs")[0].id;
+    assert!(ui.input("usage-hubs", Input::Open(id)));
+    assert_eq!(ui.take_focus(), Some("usage-hub-cancel"));
+    assert!(ui.dismiss_dialog());
+    assert!(ui.take_requests().is_empty());
+    press(&mut ui, "usage-hub-refresh");
+    finish(&mut ui);
+    ui.input("usage-hubs", Input::Open(id));
+    assert!(ui.node("usage-hub-remove").is_none());
+    for mode in ["reference", "device"] {
+        press(&mut ui, "usage-hub-add");
+        assert!(ui.input("usage-hub-key", Input::Secret("canary".into())));
+        assert!(ui.input(
+            "usage-hub-url",
+            Input::Edit("https://name@fixture.invalid".into())
+        ));
+        assert!(!ui.input("usage-hub-save", Input::Activate));
+        assert!(ui.input("usage-hub-url", Input::Edit("https://new.invalid".into())));
+        for node in ui.nodes() {
+            assert!(!node.control.name().contains("canary"));
+            if let Control::Field { value, .. } = &node.control {
+                assert!(!value.contains("canary"));
+            }
+        }
+        if mode == "reference" {
+            press(&mut ui, "usage-hub-source");
+            let choice = items(&ui, "usage-hub-choices")[1].id;
+            assert!(ui.input("usage-hub-choices", Input::Open(choice)));
+            assert!(ui.node("usage-hub-key").is_none());
+            assert!(!ui.input("usage-hub-save", Input::Activate));
+            assert!(ui.input(
+                "usage-hub-reference",
+                Input::Edit("op://vault/item/key".into())
+            ));
+        }
+        press(&mut ui, "usage-hub-save");
+        assert!(!ui.input("usage-close", Input::Activate));
+        assert!(!ui.input("usage-hub-save", Input::Activate));
+        finish(&mut ui);
+        finish(&mut ui);
+        assert_eq!(host.calls.lock().unwrap().last().unwrap(), mode);
+    }
+    let id = items(&ui, "usage-hubs")[0].id;
+    assert!(ui.input("usage-hubs", Input::Open(id)));
+    press(&mut ui, "usage-hub-remove");
+    assert!(!ui.input("usage-hub-remove", Input::Activate));
+    finish(&mut ui);
+    finish(&mut ui);
+    assert!(ui.dismiss_dialog());
+    finish(&mut ui);
+    assert_eq!(
+        host.calls.lock().unwrap().as_slice(),
+        ["None None", "reference", "device", "remove", "None None"]
+    );
 }

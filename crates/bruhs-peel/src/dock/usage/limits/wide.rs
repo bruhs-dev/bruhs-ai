@@ -151,7 +151,12 @@ impl Pool {
 impl Usage {
     pub(in crate::dock) fn wide_dialog(&self, bounds: Rect) -> Option<Dialog<Action>> {
         let limits = &self.limits;
-        if !limits.active || limits.nested() || bounds.width < 960. || bounds.height < 340. {
+        if self.sources.open
+            || !limits.active
+            || limits.nested()
+            || bounds.width < 960.
+            || bounds.height < 340.
+        {
             return None;
         }
         let data = limits.data.as_ref()?;
@@ -179,7 +184,7 @@ impl Usage {
             env.width(170),
             provider.width(152),
             spacer(),
-            limits.tabs(None).width(222),
+            limits.tabs(None).width(310),
             button(
                 "usage-refresh",
                 if limits.loading {

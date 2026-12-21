@@ -1,5 +1,5 @@
 use super::{
-    creation::capture,
+    creation::{capture, type_field},
     mac::{control, enter, find_control, press, schedule_driver, send_key, test_window},
 };
 use bruhs_models::{
@@ -10,9 +10,11 @@ use bruhs_models::{
     },
     EpochMs, Uuid,
 };
-use bruhs_peel::chat::{desktop_with_files, DesktopServices, FileStore, LimitHost};
+use bruhs_peel::chat::{
+    desktop_with_files, DesktopServices, FileStore, HubEdit, LimitHost, UsageKey, UsageSources,
+};
 use dispatch2::{DispatchQueue, DispatchTime};
-use objc2_app_kit::{NSEventModifierFlags as Mod, NSTableView, NSTextView};
+use objc2_app_kit::{NSEventModifierFlags as Mod, NSSecureTextField, NSTableView, NSTextView};
 use std::{
     fs, io,
     path::{Path, PathBuf},
@@ -28,6 +30,30 @@ struct Fixture {
     calls: Arc<Mutex<Vec<String>>>,
 }
 impl LimitHost for Fixture {
+    fn sources(&self) -> Result<UsageSources, String> {
+        let calls = self.calls.clone();
+        Ok(UsageSources {
+            hubs: vec![("Orchard".into(), "https://orchard.invalid".into())],
+            sources: vec![("fixture".into(), "Test vault".into())],
+            valid_url: |v| v == "https://new.invalid",
+            valid_reference: |v| v == "op://vault/item/key",
+            apply: Arc::new(move |edit| {
+                let event = match edit {
+                    HubEdit::Remove(0) => "remove",
+                    HubEdit::Save {
+                        url,
+                        key: UsageKey::Device(token),
+                        ..
+                    } if url == "https://new.invalid" && token.expose() == "fixture-value" => {
+                        "device"
+                    }
+                    _ => return Err("Unexpected source".into()),
+                };
+                calls.lock().expect("activity").push(event.into());
+                Ok(())
+            }),
+        })
+    }
     fn read(
         &self,
         env: Option<&str>,
@@ -179,6 +205,16 @@ impl Scene {
             "usage-environment-list",
             "usage-environments-done",
             "usage-body",
+            "usage-limit-accounts",
+            "usage-hubs",
+            "usage-hub-url",
+            "usage-hub-key",
+            "usage-hub-save",
+            "usage-hubs",
+            "usage-hub-cancel",
+            "usage-hubs",
+            "usage-hub-remove",
+            "usage-hubs",
             "usage-limit-accounts",
         ][step];
         if find_control(w, key).is_none() {
@@ -343,7 +379,62 @@ impl Scene {
                 capture(w, &self.dir, "linked");
                 send_key(w, "l", 37, Mod::empty());
             }
-            21 => return None,
+            21 => press(w, "usage-sources"),
+            22 => {
+                capture(w, &self.dir, "sources");
+                press(w, "usage-hub-add");
+            }
+            23 => type_field(w, key, "Hub URL", "https://new.invalid"),
+            24 => {
+                let field = control(w, key)
+                    .downcast::<NSSecureTextField>()
+                    .expect("native masked hub key");
+                assert!(w.makeFirstResponder(Some(&field)));
+                type_field(w, key, "Management key", "fixture-value");
+            }
+            25 => {
+                capture(w, &self.dir, "add-hub");
+                press(w, key);
+            }
+            26 => {
+                assert_eq!(
+                    self.calls
+                        .lock()
+                        .expect("activity")
+                        .last()
+                        .expect("saved hub"),
+                    "device"
+                );
+                select(key);
+            }
+            27 => {
+                capture(w, &self.dir, "remove-hub");
+                send_key(w, "\u{1b}", 53, Mod::empty());
+            }
+            28 => {
+                assert_eq!(
+                    self.calls
+                        .lock()
+                        .expect("activity")
+                        .last()
+                        .expect("saved hub"),
+                    "device"
+                );
+                select(key);
+            }
+            29 => press(w, key),
+            30 => {
+                assert_eq!(
+                    self.calls
+                        .lock()
+                        .expect("activity")
+                        .last()
+                        .expect("removed hub"),
+                    "remove"
+                );
+                press(w, "usage-hub-back");
+            }
+            31 => return None,
             _ => unreachable!(),
         }
         Some(step + 1)

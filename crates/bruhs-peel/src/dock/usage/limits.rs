@@ -8,6 +8,8 @@ mod wide;
 
 /// The desktop usage service owns provider credentials and single-use credit offers.
 pub trait LimitHost: Send + Sync {
+    /// Load the configured hubs and key sources for the current user.
+    fn sources(&self) -> Result<UsageSources, String>;
     /// Read one consistent set of subscription windows for the selected filters.
     fn read(
         &self,
@@ -29,7 +31,7 @@ impl crate::chat::DesktopServices {
     }
 }
 
-const LOAD: Key = "usage-limits-load";
+pub(super) const LOAD: Key = "usage-limits-load";
 const LIST: Key = "usage-limit-accounts";
 const FILTER: Key = "usage-limit-filter";
 const DETAIL: Key = "usage-limit-detail";
@@ -83,7 +85,7 @@ fn now() -> i64 {
 }
 #[derive(Default)]
 pub(super) struct Limits {
-    host: Option<Arc<dyn LimitHost>>,
+    pub(super) host: Option<Arc<dyn LimitHost>>,
     pub(super) active: bool,
     loading: bool,
     pending: bool,
@@ -111,9 +113,10 @@ impl Usage {
     }
 
     pub(in crate::dock) fn can_close(&self) -> bool {
-        !self.limits.pending
+        !self.limits.pending && !self.sources.saving
     }
     pub(in crate::dock) fn close(&mut self, cx: &mut Context<Action>) {
+        self.sources.close(cx);
         self.history.close(cx);
         cx.cancel(READ);
         self.refreshing = false;
@@ -123,6 +126,13 @@ impl Usage {
     }
 }
 impl Limits {
+    pub(super) fn invalidate(&mut self) {
+        self.cards = Default::default();
+        self.data = None;
+        self.loading = false;
+        self.message = None;
+        self.error = None;
+    }
     pub(super) fn available(&self) -> bool {
         self.host.is_some()
     }
@@ -147,6 +157,7 @@ impl Limits {
                 cost == Some(false),
             ),
             tab("usage-limits", "Limits", send(Change::Open), cost.is_none()),
+            sources::button_view(),
         ])
         .height(34)
     }

@@ -7,7 +7,7 @@ use bruhs_models::{
     },
 };
 
-const LINKED: Key = "usage-linked-history";
+pub(super) const LINKED: Key = "usage-linked-history";
 const ENVIRONMENTS: Key = "usage-environment-list";
 const MODELS: Key = "usage-model-list";
 
