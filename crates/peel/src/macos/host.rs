@@ -649,12 +649,6 @@ impl<M: App> Host<M> {
         self.content.ivars().reading.replace(reading);
     }
 
-    fn report_scroll_offsets(&mut self) {
-        for (key, area) in &self.areas {
-            self.ui.set_scroll_offset(key, area.offset());
-        }
-    }
-
     pub(super) fn sync(&mut self, initial: bool) {
         self.ui.poll_frame(|| {
             dispatch2::DispatchQueue::main().exec_async(|| {
@@ -676,6 +670,11 @@ impl<M: App> Host<M> {
         }
         self.row_opener = None;
         self.sync_preview();
+        self.sync_controls();
+        self.sync_requests(initial);
+    }
+
+    fn sync_controls(&mut self) {
         let mtm = self.window.mtm();
         self.sync_areas();
         let fills_changed = self.sync_fills();
@@ -895,6 +894,9 @@ impl<M: App> Host<M> {
                 editor.link_header_keys();
             }
         }
+    }
+
+    fn sync_requests(&mut self, initial: bool) {
         let request = self.ui.take_editor_selection();
         let focus = request.as_ref().map(|(key, _)| *key).or_else(|| {
             if !initial {

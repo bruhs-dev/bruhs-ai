@@ -87,9 +87,20 @@ pub(super) fn inset_button_title(
     trailing: u16,
     ink: Option<&NSColor>,
 ) {
+    button_title(button, leading, trailing, ink, None);
+}
+
+pub(super) fn button_title(
+    button: &objc2_app_kit::NSButton,
+    leading: u16,
+    trailing: u16,
+    ink: Option<&NSColor>,
+    subtitle: Option<&(String, TextStyle)>,
+) {
     use objc2::AnyThread;
     use objc2_app_kit::{
-        NSForegroundColorAttributeName, NSMutableParagraphStyle, NSParagraphStyleAttributeName,
+        NSFontAttributeName, NSForegroundColorAttributeName, NSMutableParagraphStyle,
+        NSParagraphStyleAttributeName,
     };
     use objc2_foundation::{NSMutableAttributedString, NSRange};
     let title = NSMutableAttributedString::initWithAttributedString(
@@ -107,6 +118,21 @@ pub(super) fn inset_button_title(
         if let Some(ink) = ink {
             title.addAttribute_value_range(NSForegroundColorAttributeName, ink, range);
         }
+    }
+    if let Some((caption, text)) = subtitle {
+        let line = objc2_foundation::NSString::from_str(&format!("\n{caption}"));
+        let detail =
+            NSMutableAttributedString::initWithString(NSMutableAttributedString::alloc(), &line);
+        let range = NSRange::new(0, detail.length());
+        // SAFETY: Font, paragraph and ink use their matching attributes over the copied line.
+        unsafe {
+            detail.addAttribute_value_range(NSFontAttributeName, &font(*text), range);
+            detail.addAttribute_value_range(NSParagraphStyleAttributeName, &paragraph, range);
+            if let Some(ink) = text.foreground {
+                detail.addAttribute_value_range(NSForegroundColorAttributeName, &color(ink), range);
+            }
+        }
+        title.appendAttributedString(&detail);
     }
     button.setAttributedTitle(&title);
 }

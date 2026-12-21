@@ -291,6 +291,16 @@ impl App for Sidebar {
             })
     }
 
+    fn dialog_anchor(&mut self) -> Option<peel::ButtonBinding> {
+        if self.dock.page != dock::Page::Calendar {
+            return None;
+        }
+        self.dock.agenda.card_anchor()
+    }
+    fn reanchor_dialog(&mut self, opener: Option<(Key, Rect)>) {
+        self.dock.agenda.reanchor_card(opener);
+    }
+
     fn dialog_full_screen(&self) -> bool {
         self.widget_full_screen()
     }

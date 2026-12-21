@@ -1,6 +1,13 @@
 use super::{App, Key, Session};
 
 impl<M: App> Session<M> {
+    #[cfg(all(feature = "native", target_os = "macos"))]
+    pub(crate) fn restore_dialog_focus(&mut self, key: Key) {
+        if self.context.focus.is_none() && self.dialog.is_some() && self.node(key).is_some() {
+            self.context.focus(key);
+        }
+    }
+
     /// Record the control that holds keyboard focus, or None when no Peel
     /// control does. Hosts call this whenever the native first responder
     /// changes. Returns true when a [`crate::View::focus_background`] fill

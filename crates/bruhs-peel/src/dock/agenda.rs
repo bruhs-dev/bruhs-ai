@@ -57,7 +57,8 @@ pub(crate) enum Edit {
     MoreOptions,
     Search(String),
     Open(u64),
-    Block(u64, Key),
+    Block(u64, Key, peel::ButtonBinding),
+    GridList(Key),
     Card(u64, card::Command),
     New,
     Title(String),
@@ -71,25 +72,6 @@ pub(crate) enum Edit {
     Confirm,
     Cancel,
 }
-impl Sidebar {
-    pub(crate) fn calendar_keys_live(&self) -> bool {
-        self.dock.page == Page::Calendar && !self.dock.agenda.links.visiting()
-    }
-
-    pub(crate) fn calendar_key(command: &str) -> Option<Action> {
-        Some(edit(match command {
-            "calendar.today" => Edit::Today,
-            "calendar.next" => Edit::Shift(1),
-            "calendar.previous" => Edit::Shift(-1),
-            "calendar.view.day" => Edit::Mode(Mode::Day),
-            "calendar.view.week" => Edit::Mode(Mode::Week),
-            "calendar.view.month" => Edit::Mode(Mode::Month),
-            "calendar.newEvent" => Edit::New,
-            _ => return None,
-        }))
-    }
-}
-
 fn edit(e: Edit) -> Action {
     action(Event::Agenda(e))
 }
@@ -119,6 +101,8 @@ pub(crate) struct Agenda {
     reveal_hour: Option<u32>,
     grid_binding: peel::ButtonBinding,
     blocks: Arc<time_grid::Schedule>,
+    grid_list: Option<Key>,
+    grid_return: Option<Key>,
     browsing: Option<Date>,
     pub(crate) rail_hidden: bool,
     pub(crate) drawer: bool,
@@ -159,6 +143,8 @@ impl Default for Agenda {
             reveal_hour: None,
             grid_binding: Default::default(),
             blocks: Arc::default(),
+            grid_list: None,
+            grid_return: None,
             browsing: None,
             rail_hidden: false,
             drawer: false,
@@ -303,7 +289,11 @@ enum Form {
 
 impl Agenda {
     pub fn editing(&self) -> bool {
-        self.form.is_some() || self.drawer || self.folder_open() || self.meeting_modal()
+        self.grid_list.is_some()
+            || self.form.is_some()
+            || self.drawer
+            || self.folder_open()
+            || self.meeting_modal()
     }
     pub(crate) fn leave_history(&mut self, cx: &mut Context<Action>) {
         self.link.clear(cx);
@@ -482,7 +472,7 @@ impl Agenda {
             row.id = id;
         }
         self.rows = Rows::new(rows).expect("unique agenda keys");
-        self.rebuild_blocks(meetings);
+        self.rebuild_blocks(meetings, items);
     }
 
     fn retime(
@@ -583,6 +573,9 @@ impl Sidebar {
         }
         let meetings = self.dock.page == Page::Meetings;
         let a = &mut self.dock.agenda;
+        if a.grid_list.is_some() || matches!(cmd, Edit::GridList(_)) {
+            return self.grid_command(cmd, cx);
+        }
         if let Edit::Link(command) = cmd {
             if meetings {
                 self.note_link(command, cx);
@@ -693,8 +686,8 @@ impl Sidebar {
                 return;
             }
             Edit::Open(key) => return self.open_agenda_row(key, None, meetings, cx),
-            Edit::Block(key, origin) if !meetings && !a.drawer => {
-                return self.open_agenda_row(key, Some(origin), false, cx);
+            Edit::Block(key, origin, binding) if !meetings && !a.drawer => {
+                return self.open_agenda_row(key, Some((origin, binding)), false, cx);
             }
             Edit::Browse(delta) => {
                 let month = cal::shift_month(a.browsing.unwrap_or(a.anchor), delta);

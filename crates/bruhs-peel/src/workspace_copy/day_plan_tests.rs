@@ -395,3 +395,170 @@ fn agenda_card_opens_the_linked_focus_task_without_mutating_the_plan() {
     );
     assert_eq!(saved(dir.path()), planned);
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn agenda_time_grid_includes_provider_origin_and_time_in_the_button_label() {
+    let dir = bruhs_os::temp::tempdir().unwrap();
+    let mut ui = fixture(dir.path());
+    assert!(ui.input("day-plan-cancel", Input::Activate));
+    let block = ui
+        .nodes()
+        .iter()
+        .find(|n| n.key.starts_with("block-") && n.control.name() == "Meeting")
+        .unwrap();
+    let name = block.control.accessibility_label().unwrap();
+    assert!(
+        name.contains("Open Google event Meeting, read only"),
+        "The time grid omitted the provider permission from its accessible name"
+    );
+    assert!(name.contains("09:00") && name.contains("10:00"));
+}
+#[cfg(target_os = "macos")]
+#[test]
+fn agenda_time_grid_exposes_every_record_without_a_redundant_timed_strip() {
+    use bruhs_ui::calendar as cal;
+    let dir = bruhs_os::temp::tempdir().unwrap();
+    let root = dir.path();
+    let day = cal::now().date();
+    let at = |hour| {
+        cal::instant_from_wall_clock(cal::at_hour(day, hour), cal::local_offset_minutes_east)
+    };
+    let snapshot = json!({
+        "threads":[{"id":"a","title":"A","project_name":"","messages":[]}],
+        "calendar_events":[
+            {"id":"early","title":"Early route","start_at":format!("{day}T01:00:00"),"end_at":format!("{day}T01:45:00"),"all_day":false},
+            {"id":"local","title":"Midday visit","start_at":format!("{day}T11:00:00"),"end_at":format!("{day}T12:00:00"),"all_day":false}
+        ],
+        "google_events":[{"id":"guest","title":"Invitation","start_at_ms":at(21),"end_at_ms":at(22),"all_day":false,"created_at":0,"updated_at":0,"source":"google"}]
+    });
+    let original = root.join("original");
+    fs::write(&original, snapshot.to_string()).unwrap();
+    let mut model = create_copy(&original, &root.join("copy")).unwrap();
+    model.dock.agenda.test_now = EpochMs::new(at(10)).ok();
+    let mut ui = Session::new(model, 1280., 700.);
+    assert!(ui.input("apps", Input::Activate));
+    assert!(ui.input("apps-list", Input::Open(2)));
+    assert!(ui.input("calendar-day", Input::Activate));
+    assert!(
+        ui.node("agenda-list").is_none(),
+        "Timed events were duplicated in the strip beneath the time grid"
+    );
+    assert_eq!(
+        ui.node("calendar-grid-events")
+            .unwrap()
+            .control
+            .accessibility_label(),
+        Some("Events and tasks")
+    );
+    assert!(ui.input("calendar-grid-events", Input::Activate));
+    assert_eq!(ui.take_focus(), Some("agenda-list"));
+    let peel::Control::List { rows, .. } = &ui.node("agenda-list").unwrap().control else {
+        panic!("agenda list")
+    };
+    assert_eq!(
+        rows.items()
+            .iter()
+            .map(|r| r.label.as_ref())
+            .collect::<Vec<_>>(),
+        ["Early route", "Midday visit", "Invitation"]
+    );
+    let invitation = rows.items()[2].id;
+    assert!(ui.input("agenda-list", Input::Open(invitation)));
+    assert!(ui.node("agenda-details").is_some());
+    assert!(ui.node("agenda-delete").is_none());
+    assert!(ui.input("agenda-cancel", Input::Activate));
+    assert_eq!(ui.take_focus(), Some("calendar-grid-events"));
+    assert_eq!(saved(root), snapshot);
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn agenda_day_grid_exposes_all_day_and_due_task_before_hour_slots() {
+    use bruhs_ui::calendar as cal;
+    let dir = bruhs_os::temp::tempdir().unwrap();
+    let root = dir.path();
+    let day = cal::now().date();
+    let end = day + cal::Span::days(1);
+    let snapshot = json!({
+        "threads":[{"id":"a","title":"A","project_name":"","messages":[]}],
+        "work_items":[{"id":"due","title":"Confirm delivery","status":"todo","priority":"medium","updated_at":0,"due_date":day.to_string()}],
+        "calendar_events":[{"id":"farm","title":"Orchard visit","start_at":format!("{day}T00:00:00"),"end_at":format!("{end}T00:00:00"),"all_day":true}]
+    });
+    let original = root.join("original");
+    fs::write(&original, snapshot.to_string()).unwrap();
+    let mut ui = Session::new(
+        create_copy(&original, &root.join("copy")).unwrap(),
+        1280.,
+        740.,
+    );
+    assert!(ui.input("apps", Input::Activate));
+    assert!(ui.input("apps-list", Input::Open(2)));
+    assert!(ui.input("calendar-day", Input::Activate));
+    let all = ui
+        .node("calendar-all-day-label")
+        .expect("All-day events and due tasks lacked a row above the hours");
+    assert!(all.bounds.y >= ui.node("calendar-day-header-0").unwrap().bounds.y);
+    let event = ui.node("all-day-0-0").unwrap();
+    assert_eq!(event.control.name(), "Orchard visit");
+    assert!(ui.input("all-day-0-0", Input::Activate));
+    assert!(ui
+        .node("calendar-card-when")
+        .unwrap()
+        .control
+        .name()
+        .contains("all day"));
+    assert!(ui.input("calendar-card-edit", Input::Activate));
+    assert!(ui.input("agenda-cancel", Input::Activate));
+    assert!(ui.input("all-day-0-1", Input::Activate));
+    assert!(
+        matches!(&ui.node("task-detail-title").unwrap().control,peel::Control::Field{value,..} if value=="Confirm delivery")
+    );
+    assert_eq!(saved(root), snapshot);
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn agenda_week_card_reanchors_to_its_own_event_on_resize_and_reopen() {
+    let dir = bruhs_os::temp::tempdir().unwrap();
+    let mut ui = fixture(dir.path());
+    assert!(ui.input("day-plan-cancel", Input::Activate));
+    assert!(ui.input("calendar-week", Input::Activate));
+    let find = |ui: &Session<Sidebar>| {
+        ui.nodes()
+            .iter()
+            .find(|n| n.key.starts_with("block-") && n.control.name() == "Meeting")
+            .expect("provider event")
+            .key
+    };
+    assert!(ui.input(find(&ui), Input::Activate));
+    ui.resize(780., 540.);
+    let compact = ui.dialog_bounds().unwrap();
+    assert_eq!(
+        ui.node("calendar-card-title").unwrap().control.name(),
+        "Meeting"
+    );
+    assert!(ui.dismiss_dialog());
+    assert_eq!(ui.take_focus(), Some(find(&ui)));
+    assert!(ui.input(find(&ui), Input::Activate));
+    assert_eq!(
+        compact,
+        ui.dialog_bounds().unwrap(),
+        "A resized preview kept the obsolete grid coordinates"
+    );
+
+    assert!(ui.dismiss_dialog());
+    ui.resize(1280., 900.);
+    assert!(ui.input("calendar-day", Input::Activate));
+    assert!(ui.input(find(&ui), Input::Activate));
+    let wide = ui.dialog_bounds().unwrap();
+    ui.resize(390., 650.);
+    assert_eq!(
+        ui.node("calendar-card-title").unwrap().control.name(),
+        "Meeting"
+    );
+    ui.resize(1280., 900.);
+    assert_eq!(wide, ui.dialog_bounds().unwrap());
+    assert!(ui.dismiss_dialog());
+    assert_eq!(ui.take_focus(), Some(find(&ui)));
+}

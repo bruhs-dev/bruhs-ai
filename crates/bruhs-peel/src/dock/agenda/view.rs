@@ -865,7 +865,12 @@ impl Sidebar {
         let mut rail_list = None;
         if let Some(history) = a.history.folder_history(&mut content, empty) {
             content.push(history);
-        } else if let Some(first) = a.rows.items().first() {
+        } else if let Some(first) = a
+            .rows
+            .items()
+            .first()
+            .filter(|_| !timed || !cfg!(target_os = "macos"))
+        {
             let list = list_box(
                 "agenda-list",
                 if meetings {

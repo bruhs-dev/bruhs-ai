@@ -2,7 +2,16 @@ use super::*;
 use bruhs_models::num::ToIntSaturating;
 use peel::{Rgb, TextStyle};
 
-fn when(start: DateTime, end: DateTime) -> String {
+fn when(start: DateTime, end: DateTime, all_day: bool) -> String {
+    if all_day {
+        let last = end - Span::seconds(1);
+        let first = start.format("%a, %b %-d");
+        return if start.date() == last.date() {
+            format!("{first}, all day")
+        } else {
+            format!("{first} to {}, all day", last.format("%a, %b %-d"))
+        };
+    }
     let fmt = bruhs_ui::clock_format::pattern();
     if start.date() == end.date() {
         format!(
@@ -45,7 +54,7 @@ fn text(key: Key, s: &str, size: u16, shade: usize, width: u16) -> View<Action> 
         .height(lines.clamp(1, 8) * line)
 }
 
-fn color(token: Option<&str>) -> Rgb {
+pub(in crate::dock::agenda) fn color(token: Option<&str>) -> Rgb {
     let p = appearance::prose().palette;
     match token {
         Some("persimmon") => Rgb::from_hex(p.accent[3]),
@@ -157,7 +166,13 @@ impl Preview {
         let inner = (width - 39.).max(1.).to_u16_saturating();
         let mut fields = vec![
             text("calendar-card-title", &event.title, 14, 0, inner),
-            text("calendar-card-when", &when(start, end), 12, 2, inner),
+            text(
+                "calendar-card-when",
+                &when(start, end, event.all_day),
+                12,
+                2,
+                inner,
+            ),
             text("calendar-card-source", source, 12, 4, inner),
         ];
         if let Some(notes) = event
@@ -209,6 +224,10 @@ impl Preview {
             area.x = x.clamp(8., (bounds.width - area.width - 8.).max(8.));
             area.y = (rect.y + if day { 8. } else { 0. })
                 .clamp(8., (bounds.height - area.height - 8.).max(8.));
+        }
+        if self.anchor.is_none() {
+            area.x = (bounds.width - area.width) * 0.5;
+            area.y = (bounds.height - area.height) * 0.5;
         }
         let separator = Rgb::from_hex(appearance::prose().palette.surface[2]);
         Dialog {

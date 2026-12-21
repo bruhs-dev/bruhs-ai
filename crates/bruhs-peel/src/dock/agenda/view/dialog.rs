@@ -18,6 +18,9 @@ impl Agenda {
         if self.folder_open() {
             return self.folder_dialog(bounds);
         }
+        if self.grid_list.is_some() {
+            return Some(self.grid_dialog(bounds));
+        }
         if self.drawer {
             let width = 264_f64.min(bounds.width);
             let close = edit(Edit::Drawer(false));

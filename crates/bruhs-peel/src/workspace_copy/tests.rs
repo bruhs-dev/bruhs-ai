@@ -790,6 +790,8 @@ fn agenda_copy_keeps_links_precise_raw_values_and_read_only_invitations() {
     assert!(ui.input("apps", Input::Activate));
     assert!(ui.input("apps-list", Input::Open(2)));
     assert!(ui.input("calendar-day", Input::Activate));
+    #[cfg(target_os = "macos")]
+    assert!(ui.input("calendar-grid-events", Input::Activate));
     let peel::Control::List { rows, .. } = &ui.node("agenda-list").unwrap().control else {
         panic!()
     };
@@ -801,9 +803,13 @@ fn agenda_copy_keeps_links_precise_raw_values_and_read_only_invitations() {
     assert!(ui.node("agenda-save").is_none());
     assert!(ui.node("agenda-delete").is_none());
     assert!(ui.input("agenda-cancel", Input::Activate));
+    #[cfg(target_os = "macos")]
+    assert!(ui.input("calendar-grid-events", Input::Activate));
     assert!(ui.input("agenda-list", Input::Open(id("Before"))));
     assert!(ui.input("agenda-title", Input::Edit("After".into())));
     assert!(ui.input("agenda-save", Input::Activate));
+    #[cfg(target_os = "macos")]
+    assert!(ui.input("calendar-grid-events", Input::Activate));
     assert!(!ui.input("agenda-list", Input::Open(id("Before"))));
     assert!(ui.input("agenda-list", Input::Activate));
     assert!(ui.node("task-body").is_some());

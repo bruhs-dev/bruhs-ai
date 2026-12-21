@@ -245,6 +245,9 @@ pub struct ControlStyle {
     pub leading: bool,
     /// Pin the title to the other end of a button with a trailing icon.
     pub leading_caption: Option<String>,
+    /// A second line inside a leading AppKit button's attributed title.
+    /// Include this information in the accessible label as well.
+    pub button_subtitle: Option<(String, TextStyle)>,
     /// A secondary caption, such as a count, drawn by AppKit and UIKit at the trailing
     /// edge of a button inside its horizontal text padding. It is decorative:
     /// name the button with an accessibility label that includes it.

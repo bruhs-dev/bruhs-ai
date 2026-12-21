@@ -288,6 +288,15 @@ pub trait App: 'static {
     fn dialog_row(&self) -> Option<(Key, u64)> {
         None
     }
+    /// Opt a button popover into reflow of its covered view on window resize.
+    /// Return the unique binding of its opener, preparing it for reveal if needed.
+    fn dialog_anchor(&mut self) -> Option<crate::ButtonBinding> {
+        None
+    }
+
+    /// Update a popover from its opener in the new layout, or detach it if absent.
+    fn reanchor_dialog(&mut self, _opener: Option<(Key, Rect)>) {}
+
     fn view(&self) -> View<Self::Action>;
     /// Override for responsive layouts. Bounds exclude platform insets.
     fn view_for(&self, _bounds: Rect) -> View<Self::Action> {
@@ -927,22 +936,8 @@ impl<M: App> Session<M> {
     /// Apply size and presentation changes together, including transitions
     /// between equal-sized windowed and full-screen content areas.
     pub fn resize_window(&mut self, width: f64, height: f64, full_screen: bool) {
-        let bounds = Rect {
-            width: width.max(0.),
-            height: height.max(0.),
-            ..Rect::default()
-        };
-        let transition = full_screen != self.full_screen;
-        self.full_screen = full_screen;
-        if transition {
-            if let Some(bar) = self.title_bar {
-                self.model
-                    .set_title_bar_inset(if full_screen { 0 } else { bar.leading });
-            }
-        }
-        if bounds != self.bounds || (transition && self.title_bar.is_some()) {
-            self.bounds = bounds;
-            self.commit();
+        if let Some(anchor) = self.begin_resize(width, height, full_screen) {
+            self.finish_resize(&anchor);
         }
     }
 

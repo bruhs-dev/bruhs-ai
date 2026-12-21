@@ -27,7 +27,7 @@ fn check(dir: PathBuf) {
             .find(|key| {
                 find_control(w, key)
                     .and_then(|button| button.downcast::<NSButton>().ok())
-                    .is_some_and(|button| button.title().to_string() == name)
+                    .is_some_and(|button| button.title().to_string().lines().next() == Some(name))
             })
             .unwrap_or_else(|| panic!("Missing time block {name}"))
     };
@@ -51,8 +51,21 @@ fn check(dir: PathBuf) {
     press(w, "mini-cell-16");
     press(w, "calendar-week");
     press(w, "toggle");
+    check_grid(w, &dir);
     let local = block("Orchard review");
-    press(w, &local);
+    assert!(label(&local).starts_with("Open event Orchard review,"));
+    let button = control(w, &local)
+        .downcast::<NSButton>()
+        .expect("scheduled event");
+    let caption = button.title().to_string();
+    assert_eq!(caption.lines().count(), 2);
+    assert!(caption.contains("9:00"));
+    assert!(button
+        .subviews()
+        .iter()
+        .all(|v| !v.isAccessibilityElement()));
+    snap("week");
+    over_caption(w, &local, 0.);
     assert!(focused("calendar-card-edit"));
     assert_eq!(label("calendar-card-edit"), "Edit event");
     assert_eq!(field("calendar-card-title"), "Orchard review");
@@ -74,6 +87,7 @@ fn check(dir: PathBuf) {
     escape();
     assert!(focused(&local));
     let invite = block("Field trip");
+    assert!(label(&invite).starts_with("Open Google event Field trip, read only,"));
     press(w, &invite);
     assert_eq!(field("calendar-card-source"), "Google Calendar, read only");
     assert!(find_control(w, "calendar-card-delete").is_none());
@@ -106,8 +120,34 @@ fn check(dir: PathBuf) {
             "clipped {key}: {frame:?}"
         );
     }
+    assert_eq!(field("calendar-card-title"), "Focus: Order seedlings");
+    assert!(focused("calendar-card-edit"));
     snap("compact");
+    let frame = |key| {
+        let v = control(w, key);
+        v.convertRect_toView(v.bounds(), None)
+    };
+    let resized = frame("calendar-card-edit");
+    escape();
+    let small = block("Focus: Order seedlings");
+    assert!(focused(&small));
+    let target = frame(&small);
+    assert!((target.origin.y - frame("hour-13").origin.y).abs() < 32.);
+    snap("compact-dismissed");
+    press(w, &small);
+    assert_eq!(resized, frame("calendar-card-edit"));
+    assert_eq!(field("calendar-card-title"), "Focus: Order seedlings");
+    snap("compact-reopened");
     w.setContentSize(NSSize::new(1280., 900.));
+    escape();
+    let focus = block("Focus: Order seedlings");
+    assert!(focused(&focus));
+    let y = frame(&local).origin.y;
+    over_caption(w, &local, 40.);
+    assert_eq!(frame(&local).origin.y, y - 40.);
+    over_caption(w, &local, -40.);
+    assert_eq!(frame(&local).origin.y, y);
+    press(w, &focus);
     press(w, "calendar-card-open-task");
     control(w, "task-body");
     assert_eq!(field("task-detail-title"), "Order seedlings");
@@ -128,11 +168,13 @@ pub(super) fn run(dir: PathBuf) -> std::io::Result<()> {
         serde_json::to_vec(&json!({
             "threads":[],
             "calendar_events":[
+                {"id":"all-day","title":"Planting day","start_at":"2026-05-19T00:00:00","end_at":"2026-05-20T00:00:00","all_day":true,"color":"pandan"},
+                {"id":"early","title":"Early route","start_at":"2026-05-19T01:00:00","end_at":"2026-05-19T01:45:00","all_day":false,"color":"durian"},
                 {"id":"local","title":"Orchard review","notes":"Review spring planting plans.","start_at":"2026-05-12T09:00:00","end_at":"2026-05-12T10:00:00","all_day":false,"color":"persimmon"},
                 {"id":"focus","title":"Focus: Order seedlings","notes":"Prepare the variety list.","start_at":"2026-05-12T13:00:00","end_at":"2026-05-12T14:00:00","all_day":false,"color":"persimmon"}
             ],
             "google_events":[{"id":"invite","title":"Field trip","notes":"Meet at the west gate.","source":"google","created_at":0,"updated_at":0,"all_day":false,"color":"persimmon","start_at_ms":at(11),"end_at_ms":at(12)}],
-            "work_items":[{"id":"seed","title":"Order seedlings","status":"todo","priority":"medium","updated_at":1,"planning":{"time_block_event_ids":["focus"]}}]
+            "work_items":[{"id":"due","title":"Review delivery","status":"todo","priority":"medium","updated_at":1,"due_date":"2026-05-19","planning":{"time_block_event_ids":["early"]}},{"id":"seed","title":"Order seedlings","status":"todo","priority":"medium","updated_at":1,"planning":{"time_block_event_ids":["focus"]}}]
         }))?,
     )?;
     let services = DesktopServices::from(FileStore::new(|_, _| unreachable!(), |_| false))
@@ -153,4 +195,85 @@ pub(super) fn run(dir: PathBuf) -> std::io::Result<()> {
         std::process::exit(i32::from(result.is_err()));
     });
     peel::run("Peel checks", 1280, 900, model)
+}
+
+fn over_caption(w: &objc2_app_kit::NSWindow, key: &str, drag: f64) {
+    use objc2_app_kit::{NSEvent, NSEventType};
+    use objc2_foundation::NSPoint;
+    let button = control(w, key);
+    let frame = button.convertRect_toView(button.bounds(), None);
+    let mouse = |kind, dy| {
+        let pt = NSPoint::new(frame.origin.x + 14., frame.origin.y + 12. - dy);
+        let event=NSEvent::mouseEventWithType_location_modifierFlags_timestamp_windowNumber_context_eventNumber_clickCount_pressure(
+            kind,pt,NSEventModifierFlags::empty(),0.,w.windowNumber(),None,1,1,1.
+        ).expect("grid event");
+        w.sendEvent(&event);
+    };
+    mouse(NSEventType::LeftMouseDown, 0.);
+    if drag != 0. {
+        mouse(NSEventType::LeftMouseDragged, drag);
+    }
+    mouse(NSEventType::LeftMouseUp, drag);
+}
+fn check_grid(w: &objc2_app_kit::NSWindow, dir: &std::path::Path) {
+    use objc2_app_kit::NSTableView;
+    let escape = || send_key(w, "\u{1b}", 53, NSEventModifierFlags::empty());
+    let focused = |key| w.firstResponder().as_deref() == Some(&*control(w, key));
+    let label = |key| {
+        let button = control(w, key)
+            .downcast::<NSButton>()
+            .expect("grid control");
+        NSAccessibility::accessibilityLabel(&*button)
+            .expect("grid control name")
+            .to_string()
+    };
+    assert!(find_control(w, "agenda-list").is_none());
+    assert_eq!(label("calendar-grid-events"), "Events and tasks");
+    press(w, "calendar-next");
+    control(w, "calendar-all-day-label");
+    assert!(find_control(w, "block-0-0").is_none());
+    assert!(label("all-day-2-0").contains("Planting day"));
+    assert!(label("all-day-2-1").contains("Review delivery"));
+    capture(w, dir, "all-day");
+    press(w, "all-day-2-0");
+    control(w, "calendar-card-edit");
+    capture(w, dir, "all-day-event");
+    escape();
+    assert!(focused("all-day-2-0"));
+    let events = control(w, "calendar-grid-events");
+    assert!(w.makeFirstResponder(Some(&events)));
+    send_key(w, " ", 49, NSEventModifierFlags::empty());
+    let list = control(w, "agenda-list")
+        .downcast::<NSTableView>()
+        .expect("agenda list");
+    assert!(w.firstResponder().as_deref() == Some(&*list));
+    capture(w, dir, "list");
+    let names = (0..list.numberOfRows())
+        .map(|i| super::creation::row_name(&list, i))
+        .collect::<Vec<_>>();
+    let early = names
+        .iter()
+        .position(|item| item.contains("Early route"))
+        .expect("offscreen event");
+    assert_eq!(list.selectedRow(), 0);
+    assert!(names[early].contains("2026-05-19"));
+    for _ in 0..early {
+        send_key(w, "\u{f701}", 125, NSEventModifierFlags::Function);
+    }
+    assert_eq!(usize::try_from(list.selectedRow()).ok(), Some(early));
+    enter(w);
+    assert_eq!(
+        control(w, "agenda-title")
+            .downcast::<NSTextField>()
+            .expect("editor")
+            .stringValue()
+            .to_string(),
+        "Early route"
+    );
+    press(w, "agenda-cancel");
+    assert!(focused("calendar-grid-events"));
+    press(w, "calendar-grid-events");
+    escape();
+    assert!(focused("calendar-grid-events"));
+    press(w, "calendar-prev");
 }

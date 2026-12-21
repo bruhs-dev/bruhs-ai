@@ -858,14 +858,12 @@ fn check(folder: Option<&std::path::Path>) {
     window.setContentSize(objc2_foundation::NSSize::new(1280., 900.));
     control(&window, "calendar-day-header-0");
     assert!(find_control(&window, "calendar-day-date").is_none());
-    assert_eq!(
-        control(&window, "block-0-0")
-            .downcast::<objc2_app_kit::NSButton>()
-            .expect("restored event")
-            .title()
-            .to_string(),
-        "Focus: Write the brief"
-    );
+    assert!(control(&window, "block-0-0")
+        .downcast::<objc2_app_kit::NSButton>()
+        .expect("restored event")
+        .title()
+        .to_string()
+        .starts_with("Focus: Write the brief\n"));
     println!("AppKit narrow Day agenda and wider time grid passed");
     let day = control(&window, "calendar-day");
     assert!(window.makeFirstResponder(Some(&day)));

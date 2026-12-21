@@ -114,6 +114,13 @@ impl Agenda {
         self.link.clear(cx);
         if returning {
             self.history.restore_focus(cx);
+        } else if let Some(key) = self.grid_return.take() {
+            cx.focus_first_available(vec![
+                key,
+                "calendar-grid-events",
+                "agenda-list",
+                "agenda-new",
+            ]);
         } else if let Some(origin) = origin {
             cx.focus_first_available(vec![origin, "agenda-new"]);
         } else {

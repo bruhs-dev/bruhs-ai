@@ -3,6 +3,7 @@ use super::*;
 #[cfg(all(test, target_os = "macos"))]
 mod tests;
 mod view;
+pub(super) use view::color;
 
 const LINK: &str = "calendar-event-provider";
 
@@ -18,6 +19,7 @@ pub(crate) enum Command {
 pub(super) struct Preview {
     pub(super) origin: Key,
     anchor: Option<Rect>,
+    binding: peel::ButtonBinding,
     event: Appointment,
     provider: bool,
     raw: Option<CalendarEvent>,
@@ -96,6 +98,55 @@ impl EventForm {
 }
 
 impl Agenda {
+    pub(super) fn day_opener(&self) -> Option<(u64, peel::ButtonBinding)> {
+        if self.mode != Mode::Day {
+            return None;
+        }
+        let Form::Event(f) = self.form.as_ref()? else {
+            return None;
+        };
+        let card = f.preview()?;
+        if !card.current(self) {
+            return None;
+        }
+        let index = self.targets.iter().position(|t| match *t {
+            Target::Event(i) => !card.provider && self.events[i].id == card.event.id,
+            Target::Provider(i) => card.provider && self.provider[i].id == card.event.id,
+            _ => false,
+        })?;
+        Some((self.rows.items()[index].id, card.binding.clone()))
+    }
+
+    pub(crate) fn card_anchor(&mut self) -> Option<peel::ButtonBinding> {
+        if self.confirm {
+            return None;
+        }
+        let Form::Event(f) = self.form.as_ref()? else {
+            return None;
+        };
+        let card = f.preview()?;
+        if !card.event.all_day {
+            self.reveal_hour = self.blocks.segment_hour(&card.binding);
+        }
+        Some(card.binding.clone())
+    }
+
+    pub(crate) fn reanchor_card(&mut self, opener: Option<(Key, Rect)>) {
+        if let Some(Form::Event(f)) = &mut self.form {
+            if let Some(card) = f.card.as_deref_mut() {
+                card.anchor = opener.map(|(_, rect)| rect);
+                card.origin = opener.map_or(
+                    if self.narrow && self.mode == Mode::Day {
+                        "agenda-list"
+                    } else {
+                        "calendar-grid-events"
+                    },
+                    |(key, _)| key,
+                );
+            }
+        }
+    }
+
     pub(crate) fn event_card_open(&self) -> bool {
         !self.confirm && matches!(&self.form,Some(Form::Event(f)) if f.preview().is_some())
     }
@@ -105,7 +156,7 @@ impl Sidebar {
     pub(super) fn open_agenda_row(
         &mut self,
         key: u64,
-        origin: Option<Key>,
+        origin: Option<(Key, peel::ButtonBinding)>,
         meetings: bool,
         cx: &mut Context<Action>,
     ) {
@@ -129,7 +180,7 @@ impl Sidebar {
             }
         };
         let Some(mut form) = form else { return };
-        if let (Some(origin), Form::Event(f)) =
+        if let (Some((origin, binding)), Form::Event(f)) =
             (origin.filter(|_| cfg!(target_os = "macos")), &mut form)
         {
             let (raw, task) = if f.read_only {
@@ -143,6 +194,7 @@ impl Sidebar {
             f.card = Some(Box::new(Preview {
                 origin,
                 anchor: cx.button_anchor(),
+                binding,
                 event: f.event.clone(),
                 provider: f.read_only,
                 raw,

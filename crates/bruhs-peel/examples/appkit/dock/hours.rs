@@ -138,7 +138,10 @@ pub(super) fn check_hour(window: &objc2_app_kit::NSWindow) {
     let block = control(window, "block-0-0")
         .downcast::<objc2_app_kit::NSButton>()
         .expect("dropped block");
-    assert_eq!(block.title().to_string(), "Focus: Write the brief");
+    assert_eq!(
+        block.title().to_string().lines().next(),
+        Some("Focus: Write the brief")
+    );
     let rect = || {
         let block = control(window, "block-0-0");
         block.convertRect_toView(block.bounds(), None)
