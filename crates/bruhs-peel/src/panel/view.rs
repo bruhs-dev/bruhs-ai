@@ -551,7 +551,7 @@ impl Panel {
         );
     }
 
-    fn project(&self) -> View<Action> {
+    pub(super) fn project(&self) -> View<Action> {
         if cfg!(target_os = "macos") && self.active == Tool::Diff && self.width >= 496 {
             return self.wide_diff();
         }
@@ -762,6 +762,7 @@ impl Sidebar {
                 .terminal
                 .panel(bounds, f64::from(p.width))
                 .unwrap_or_else(spacer),
+            Tool::Files => self.files_and_data(),
             Tool::Tasks => p.task_list(),
             Tool::Pull => p.pull.as_ref().expect("opened review").view(p.width),
             Tool::Preview => p.preview.view(p.width),
@@ -803,6 +804,9 @@ impl Sidebar {
     }
 
     pub(crate) fn panel_overlay(&self, bounds: Rect) -> Option<Dialog<Action>> {
+        if let Some(dialog) = self.panel.database.dialog(bounds) {
+            return Some(dialog);
+        }
         if let Some(dialog) = self.panel.editor_dialog(bounds) {
             return Some(dialog);
         }

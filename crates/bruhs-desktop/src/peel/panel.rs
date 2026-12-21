@@ -1,3 +1,5 @@
+#[path = "panel/database.rs"]
+mod database;
 use super::{AppState, Arc, Handle, Path};
 use bruhs_peel::panel::{Backend, Entry, Image, Page, Read, Snapshot, Task};
 use std::{future::Future, pin::Pin};
@@ -90,6 +92,16 @@ fn review(pull: bruhs_core::PullRef) -> bruhs_peel::chat::PullRequest {
 }
 
 impl Backend for Tools {
+    fn supports_databases(&self) -> bool {
+        true
+    }
+    fn database(
+        &self,
+        project: &str,
+        request: bruhs_peel::panel::database::Command,
+    ) -> Result<bruhs_peel::panel::database::Reply, String> {
+        database::run(self, project, request)
+    }
     fn project_icon(&self, root: &str) -> Option<Vec<u8>> {
         bruhs_core::files::project_icon_png(project_root(root).ok()?)
     }

@@ -31,6 +31,9 @@ mod creation;
 #[path = "appkit/crew.rs"]
 mod crew;
 #[cfg(target_os = "macos")]
+#[path = "appkit/database.rs"]
+mod database;
+#[cfg(target_os = "macos")]
 #[path = "appkit/dock.rs"]
 mod dock;
 #[cfg(target_os = "macos")]
@@ -191,6 +194,9 @@ fn main() -> std::io::Result<()> {
             }
             Some("--workbench") => {
                 return embedded::run(args.next().expect("capture directory").into())
+            }
+            Some("--database") => {
+                return database::run(args.next().expect("capture directory").into())
             }
             Some("--crew") => return crew::run(args.next().expect("capture directory").into()),
             Some("--automations") => {

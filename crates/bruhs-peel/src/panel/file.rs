@@ -1,4 +1,6 @@
 #[cfg(test)]
+mod database_tests;
+#[cfg(test)]
 mod folder_tests;
 #[cfg(test)]
 mod script_tests;
