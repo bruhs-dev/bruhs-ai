@@ -21,7 +21,7 @@ pub(crate) struct Desktop {
     sidebar_selection: Option<Rgb>,
     fields: FieldRoles,
     composer: FieldColors,
-    wrap_code: bool,
+    pub(crate) wrap_code: Option<bool>,
     pub(crate) detail_rows: crate::details::Preferences,
     pub(crate) effort_bars: Option<EffortIndicator>,
 }
@@ -107,7 +107,7 @@ impl Desktop {
             sidebar_label: color(Role::SidebarLabel, rail).map(Rgb::from_hex),
             sidebar_selection: color(Role::SidebarSelection, rail).map(Rgb::from_hex),
             fields,
-            wrap_code: false,
+            wrap_code: None,
             detail_rows: Default::default(),
             effort_bars: None,
             composer: fields.resolve(&palette, mode, draft, palette.text[0], Some(ring)),
@@ -156,8 +156,7 @@ impl Desktop {
         self.with_code_wrap(
             saved
                 .and_then(|v| v.get("wrap"))
-                .and_then(serde_json::Value::as_bool)
-                == Some(true),
+                .and_then(serde_json::Value::as_bool),
         )
     }
 
@@ -166,7 +165,7 @@ impl Desktop {
         self
     }
 
-    fn with_code_wrap(mut self, enabled: bool) -> Self {
+    pub(crate) fn with_code_wrap(mut self, enabled: Option<bool>) -> Self {
         self.wrap_code = enabled;
         self
     }
@@ -479,7 +478,7 @@ pub fn transcript() -> Prose {
             chip_padding: 8,
             marker: Rgb::from_hex(palette.text[4]),
             chip: overlay(Rgb::from_hex(palette.surface[0]), ink, 5),
-            code: code_panel(palette, dark, colors.wrap_code),
+            code: code_panel(palette, dark, colors.wrap_code.unwrap_or(false)),
         }),
         ..base
     }

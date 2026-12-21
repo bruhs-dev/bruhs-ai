@@ -33,6 +33,7 @@ impl Panel {
                 .and_then(serde_json::Value::as_bool)
                 .unwrap_or(false)
         };
+        self.unwrapped = appearance::Desktop::current().wrap_code == Some(false);
         self.blue_orange = enabled("blue_orange");
         self.hide_whitespace = enabled("hide_whitespace");
         self.collapsed = enabled("collapsed");
