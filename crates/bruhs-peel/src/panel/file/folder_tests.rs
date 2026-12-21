@@ -387,3 +387,26 @@ fn apple_project_data_focus_returns_to_the_last_panel_control() {
         assert_eq!(ui.take_focus(), Some(key));
     }
 }
+
+#[test]
+#[cfg(target_os = "macos")]
+fn apple_device_settings_loads_access_without_scanning_or_granting() {
+    let host = Arc::new(Host::default());
+    let mut ui = Session::new(model(&host), 1260., 780.);
+    run(&mut ui, "worktree-repo-defaults");
+    assert!(ui.input("draft", Input::Edit("Orchard notes".into())));
+    assert!(ui.shortcut(Shortcut::character(',', false, false), Some("draft")));
+    assert!(
+        ui.input("settings-devices", Input::Activate),
+        "missing Devices settings"
+    );
+    run(&mut ui, "settings-device-read");
+    assert!(ui.node("settings-agent-device-access").is_some());
+    assert!(!ui.input("device-settings-scan", Input::Activate));
+    assert!(ui.node("device-list").is_none());
+    assert!(ui.dismiss_dialog());
+    assert_eq!(
+        ui.model().threads[&ui.model().current].draft,
+        "Orchard notes"
+    );
+}

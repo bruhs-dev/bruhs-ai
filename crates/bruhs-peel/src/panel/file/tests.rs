@@ -261,6 +261,7 @@ pub(super) fn model(host: &Arc<Host>) -> Sidebar {
         Box::new(|_| Box::new(Done)),
     );
     app.panel.service = Some(host.clone());
+    app.dock.devices = Some(host.clone());
     app.trust.host = Some(host.clone());
     app.live.as_mut().unwrap().places.host = Some(host.clone());
     app
@@ -943,4 +944,29 @@ fn apple_database_project_mode_switches_without_losing_folder_or_chat_draft() {
         "Orchard report"
     );
     assert!(ui.node("panel-files-list").is_some());
+}
+
+use bruhs_models::{
+    environment_parity::{SimlockPoolSnapshot, SimlockProbeResult},
+    local_tools::{DeviceCommand, DeviceInventory, GrantRequest, LocalToolsSnapshot},
+};
+impl chat::devices::Host for Host {
+    fn tools(&self) -> Result<LocalToolsSnapshot, String> {
+        Ok(LocalToolsSnapshot::default())
+    }
+    fn set_grant(&self, _: GrantRequest, _: Option<&str>) -> Result<(), String> {
+        unreachable!()
+    }
+    fn inventory(&self, _: &str) -> Result<DeviceInventory, String> {
+        unreachable!()
+    }
+    fn power(&self, _: DeviceCommand) -> Result<(), String> {
+        unreachable!()
+    }
+    fn pool(&self) -> Result<SimlockPoolSnapshot, String> {
+        Ok(SimlockPoolSnapshot::default())
+    }
+    fn remote(&self, _: chat::devices::Remote) -> Result<Option<SimlockProbeResult>, String> {
+        unreachable!()
+    }
 }

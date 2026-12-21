@@ -155,3 +155,73 @@ async fn relay_and_simlock_http_routes_work_end_to_end() {
 
     server.abort();
 }
+
+#[tokio::test]
+async fn apple_devices_reads_the_simlock_pool_only_for_the_local_owner() {
+    use std::sync::Arc;
+    let directory = bruhs_os::temp::tempdir().unwrap();
+    let pool = SimlockPool::open(directory.path().join("simlock.json"))
+        .await
+        .unwrap();
+    let spec = SimlockHostSpec {
+        label: "Orchard".into(),
+        origin: "https://orchard.invalid".into(),
+        ..Default::default()
+    };
+    let snapshot = pool.upsert_host(spec, now_ms()).await.unwrap();
+    let config =
+        crate::config::Config::from_settings(crate::config::Settings { port: Some("0") }).unwrap();
+    let headers = config.access.owner_headers();
+    let app = crate::router(crate::config::ServerState {
+        app: Arc::new(
+            bruhs_core::AppState::builder()
+                .secret_store(bruhs_core::secrets::SecretStore::in_memory())
+                .connections(bruhs_core::connections::Connections::in_memory())
+                .build(),
+        ),
+        config: Arc::new(config),
+        updates: bruhs_core::updates::UpdateChecker::new(bruhs_core::updates::BuildInfo::new(
+            "", "", "unused",
+        )),
+    })
+    .layer(Extension(pool));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!(
+        "http://{}/api/local-tools/devices/policy",
+        listener.local_addr().unwrap()
+    );
+    let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let client = bruhs_core::http_client::builder()
+        .no_proxy()
+        .build()
+        .unwrap();
+    let owner = client
+        .get(&url)
+        .headers(headers.clone())
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(
+        owner.status(),
+        StatusCode::OK,
+        "missing owner device snapshot"
+    );
+    assert_eq!(owner.headers()["cache-control"], "no-store");
+    assert_eq!(owner.json::<SimlockPoolSnapshot>().await.unwrap(), snapshot);
+    for denied in [
+        client.get(&url),
+        client
+            .get(&url)
+            .headers(headers.clone())
+            .header("origin", "http://localhost:3000"),
+        client
+            .get(&url)
+            .headers(headers)
+            .header("x-bruhs-verification-browser", "1"),
+    ] {
+        let reply = denied.send().await.unwrap();
+        assert_eq!(reply.status(), StatusCode::FORBIDDEN);
+        assert!(!reply.text().await.unwrap().contains("Orchard"));
+    }
+    server.abort();
+}

@@ -63,6 +63,23 @@ pub async fn relay_flush_webhooks(
     }))
 }
 
+pub(crate) fn simlock_policy() -> axum::routing::MethodRouter<crate::config::ServerState> {
+    axum::routing::get(simlock_snapshot).put(simlock_set_policy)
+}
+
+async fn simlock_snapshot(
+    axum::extract::State(config): axum::extract::State<std::sync::Arc<crate::config::Config>>,
+    headers: axum::http::HeaderMap,
+    Extension(pool): Extension<SimlockPool>,
+) -> Result<Json<SimlockPoolSnapshot>, AppError> {
+    if !config.access.owner_request(&headers) {
+        return Err(AppError::Forbidden(
+            "Read Simlock details from the local desktop app.".into(),
+        ));
+    }
+    Ok(Json(pool.snapshot(now_ms()).await))
+}
+
 pub async fn simlock_set_policy(
     Extension(pool): Extension<SimlockPool>,
     Json(update): Json<DevicePolicyUpdate>,

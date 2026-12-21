@@ -599,7 +599,7 @@ fn router_with_capture_daemon(
         )
         .route(
             "/api/local-tools/devices/policy",
-            put(routes::environment_parity::simlock_set_policy),
+            routes::environment_parity::simlock_policy(),
         )
         .route(
             "/api/local-tools/devices/simlock/hosts",

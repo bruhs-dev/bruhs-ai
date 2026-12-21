@@ -31,6 +31,9 @@ mod boards;
 mod code;
 #[path = "peel/composer.rs"]
 mod composer;
+#[cfg(target_os = "macos")]
+#[path = "peel/devices.rs"]
+mod devices;
 #[path = "peel/dictation.rs"]
 mod dictation;
 mod editors;
@@ -359,7 +362,9 @@ fn desktop_with_preferences(
     .with_about(about::service(runtime.clone()));
     #[cfg(target_os = "macos")]
     {
-        services = services.with_maintenance(maintenance::Host(runtime.clone()));
+        services = services
+            .with_maintenance(maintenance::Host(runtime.clone()))
+            .with_devices(devices::Host(runtime.clone()));
         services = recording::Host::install(services, runtime.clone());
     }
     if let Some(voice) = voice {

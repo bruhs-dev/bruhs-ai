@@ -113,6 +113,7 @@ impl Settings {
                     && self.labs.is_none()
                     && self.maintenance.is_none()
                     && self.meetings.is_none()
+                    && self.devices.is_none()
                     && self.browser.is_none()
                     && !self.providers
                     && self.code.is_none(),
@@ -140,6 +141,15 @@ impl Settings {
                     icons::GLOBE,
                     BROWSER,
                     self.browser.is_some(),
+                ));
+            }
+            if Offered::of(dock).has(DEVICES) {
+                content.push(link(
+                    "settings-devices",
+                    "Devices",
+                    icons::MONITOR,
+                    DEVICES,
+                    self.devices.is_some(),
                 ));
             }
             if Offered::of(dock).has(MEETINGS) {

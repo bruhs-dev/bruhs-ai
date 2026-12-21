@@ -37,6 +37,9 @@ mod crew;
 #[path = "appkit/database.rs"]
 mod database;
 #[cfg(target_os = "macos")]
+#[path = "appkit/devices.rs"]
+mod devices;
+#[cfg(target_os = "macos")]
 #[path = "appkit/dock.rs"]
 mod dock;
 #[cfg(target_os = "macos")]
@@ -205,6 +208,9 @@ fn main() -> std::io::Result<()> {
                 return embedded::run(args.next().expect("capture directory").into())
             }
             Some("--api") => return api::run(args.next().expect("capture directory").into()),
+            Some("--devices") => {
+                return devices::run(args.next().expect("capture directory").into())
+            }
             Some("--database") => {
                 return database::run(args.next().expect("capture directory").into())
             }
