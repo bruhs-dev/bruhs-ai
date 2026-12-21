@@ -79,6 +79,7 @@ impl History {
         tasks: &[Arc<Task>],
     ) -> detail::Detail {
         let mut detail = detail::Detail::new(record, row);
+        detail.saved = true;
         detail.tasks.items = tasks
             .iter()
             .filter(|task| {

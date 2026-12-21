@@ -4,6 +4,7 @@ use peel::{document, TextBuffer, TextSnapshot};
 use std::{collections::HashMap, path::Path};
 
 mod detail;
+mod filing;
 mod speakers;
 mod tasks;
 
@@ -39,6 +40,7 @@ impl Section {
 #[derive(Clone)]
 pub(crate) enum Command {
     Show(Section),
+    File(filing::Change),
     Loaded(Result<Arc<Results>, ()>),
     Open(u64),
     Task(u64),
@@ -59,6 +61,7 @@ fn command(cmd: Command) -> Action {
 struct Record {
     id: String,
     started: f64,
+    ended: Option<f64>,
     title: String,
     summary: Option<MeetingSummary>,
     when: String,
@@ -80,6 +83,7 @@ impl From<Meeting> for Record {
         Self {
             id: m.id,
             started: m.started_at_ms,
+            ended: m.ended_at_ms,
             title: if m.title.trim().is_empty() {
                 "Untitled meeting".into()
             } else {
@@ -95,9 +99,22 @@ impl Record {
     fn document(&self) -> TextSnapshot {
         let theme = appearance::theme();
         let mut text = TextBuffer::default();
-        text.push_styled(&self.title, theme.heading);
+        text.push_styled(
+            &self.title,
+            peel::TextStyle {
+                size: 20,
+                ..theme.heading
+            },
+        );
         text.push("\n");
-        text.push_styled(&self.when, theme.secondary);
+        text.push_styled(&self.metadata(), theme.secondary);
+        text.push_styled(
+            "\n\nSummary",
+            peel::TextStyle {
+                size: 18,
+                ..theme.heading
+            },
+        );
         if let Some(summary) = &self.summary {
             text.push("\n\n");
             text.push(&summary.tldr);
@@ -135,17 +152,29 @@ impl Record {
     }
 }
 
+#[derive(Clone)]
 enum Link {
     Person(String),
     Meeting(Arc<Record>),
 }
 
+#[derive(Clone)]
 pub(crate) struct Results {
     rows: Rows,
     links: Vec<Link>,
 }
 
 fn read(path: &Path, section: Section, now: f64, first: u64) -> Result<Arc<Results>, ()> {
+    read_filtered(path, section, now, first, None)
+}
+
+fn read_filtered(
+    path: &Path,
+    section: Section,
+    now: f64,
+    first: u64,
+    ids: Option<&HashSet<String>>,
+) -> Result<Arc<Results>, ()> {
     let mut rows = Vec::new();
     let mut links = Vec::new();
     let mut add = |name: &str, detail: &str, link| {
@@ -164,7 +193,10 @@ fn read(path: &Path, section: Section, now: f64, first: u64) -> Result<Arc<Resul
         Section::All => {
             let mut meetings = library::meetings(path)?;
             meetings.sort_by(|a, b| b.started_at_ms.total_cmp(&a.started_at_ms));
-            for m in meetings {
+            for m in meetings
+                .into_iter()
+                .filter(|m| ids.is_none_or(|ids| ids.contains(&m.id)))
+            {
                 let entry = Arc::new(Record::from(m));
                 add(&entry.title, &entry.when, Link::Meeting(Arc::clone(&entry)));
             }
@@ -196,6 +228,8 @@ fn read(path: &Path, section: Section, now: f64, first: u64) -> Result<Arc<Resul
 #[derive(Default)]
 pub(super) struct History {
     pub section: Option<Section>,
+    in_folder: bool,
+    filing: Option<filing::Filing>,
     result: Option<Result<Arc<Results>, ()>>,
     next: u64,
     pub summary: Option<detail::Detail>,
@@ -204,7 +238,9 @@ pub(super) struct History {
 
 impl History {
     pub(super) fn clear(&mut self, cx: &mut Context<Action>) {
-        if self.section.take().is_some() {
+        if self.section.take().is_some() || self.in_folder {
+            self.in_folder = false;
+            self.filing = None;
             cx.cancel(READ);
             cx.cancel(detail::LOAD);
             self.pending = None;
@@ -319,6 +355,12 @@ impl History {
     }
     pub(super) fn dialog(&self, bounds: Rect, writable: bool) -> Option<Dialog<Action>> {
         let summary = self.summary.as_ref()?;
+        if let Some(filing) = &self.filing {
+            return Some(filing.dialog(bounds));
+        }
+        if summary.saved && summary.panel.is_none() {
+            return None;
+        }
         let dismiss = command(Command::Close);
         let width = (bounds.width - 24.).clamp(0., 760.);
         let height = (bounds.height - 24.).clamp(0., 640.);
@@ -373,7 +415,14 @@ impl Sidebar {
         if a.link.blocked() || a.link.editing() {
             return;
         }
+        if let Command::File(change) = cmd {
+            self.file_meeting(change, cx);
+            return;
+        }
         let h = &mut a.history;
+        if h.filing.is_some() {
+            return;
+        }
         if let Some(detail) = &mut h.summary {
             if let Command::Speaker(edit) = cmd {
                 detail.edit_speaker(edit, service, cx);
@@ -387,6 +436,9 @@ impl Sidebar {
             }
             detail.speakers_enabled = service.is_some();
         }
+        if matches!(cmd, Command::Show(_)) && !modal {
+            h.clear(cx);
+        }
         match cmd {
             Command::TaskPage(forward) if a.form.is_none() => h.page_tasks(forward, cx),
             Command::Task(key) if a.form.is_none() => self.follow_meeting_task(key, cx),
@@ -398,9 +450,8 @@ impl Sidebar {
                     return;
                 }
                 if let Some(detail) = h.summary.take() {
-                    cx.select(LIST, detail.row);
+                    h.close_row(detail.row, a.folders.compact, cx);
                 }
-                cx.focus(LIST);
             }
             Command::ShowTranscript if h.summary.is_some() => {
                 if let (Some(detail), Some(path)) = (&mut h.summary, &self.dock.library.source) {
@@ -429,7 +480,9 @@ impl Sidebar {
                 });
                 cx.focus(section.info().0);
             }
-            Command::Loaded(result) if h.section.is_some() && h.result.is_none() => {
+            Command::Loaded(result)
+                if (h.section.is_some() || h.in_folder) && h.result.is_none() =>
+            {
                 let count = result.as_ref().map_or(0, |r| r.links.len());
                 h.next += count as u64;
                 h.result = Some(result);
@@ -462,7 +515,7 @@ impl Sidebar {
                     }
                     cx.announce("This meeting is no longer available.");
                 }
-                if !modal {
+                if !modal && !h.in_folder {
                     cx.focus(if count > 0 { LIST } else { RELOAD });
                 }
             }

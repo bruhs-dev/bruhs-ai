@@ -73,20 +73,7 @@ impl State {
         self.sequence = self.sequence.wrapping_add(1);
         let sequence = self.sequence;
         cx.latest(READ, move || {
-            let match_record = || {
-                bruhs_models::ids::validate_id(&id).ok()?;
-                let mut meetings = library::meetings(&path)
-                    .ok()?
-                    .into_iter()
-                    .filter(|m| m.id == id);
-                let meeting = meetings.next()?;
-                if meetings.next().is_some() || started.is_some_and(|t| t != meeting.started_at_ms)
-                {
-                    return None;
-                }
-                Some(Arc::new(meeting))
-            };
-            action(Command::Loaded(sequence, match_record()))
+            action(Command::Loaded(sequence, recording(&path, &id, started)))
         });
         if purpose != Purpose::Check {
             cx.focus(CANCEL);
@@ -387,4 +374,19 @@ impl Sidebar {
             _ => {}
         }
     }
+}
+
+pub(super) fn recording(
+    path: &std::path::Path,
+    id: &str,
+    started: Option<f64>,
+) -> Option<Arc<Meeting>> {
+    bruhs_models::ids::validate_id(id).ok()?;
+    let meeting = library::meetings(path)
+        .ok()?
+        .into_iter()
+        .find(|m| m.id == id)?;
+    started
+        .is_none_or(|t| t == meeting.started_at_ms)
+        .then(|| Arc::new(meeting))
 }

@@ -462,3 +462,228 @@ fn linked_note_unlink_in_a_workspace_copy_leaves_the_original_untouched() {
     assert_eq!(saved["other"], original["other"]);
     assert_eq!(read(&source), original);
 }
+
+#[test]
+fn saved_meeting_detail_is_a_page_and_escape_restores_the_exact_history_row() {
+    let dir = bruhs_os::temp::tempdir().unwrap();
+    let path = fixture(dir.path());
+    setup_recordings(&path);
+    let mut ui = saved_meetings(dir.path(), &path, true);
+    ui.resize(1280., 900.);
+    assert!(
+        !ui.model().dock.open(),
+        "Opening a saved meeting still blocked navigation with a modal"
+    );
+    assert_eq!(ui.take_focus(), Some("meeting-summary"));
+    assert!(ui.node("meeting-history").is_none());
+    assert!(ui.node("meeting-all").is_some());
+    assert!(ui.node("meeting-linked-tasks").is_none());
+    let panel = ui.node("meeting-summary").unwrap();
+    assert!(panel.bounds.width > 640.);
+    assert!(panel.bounds.y < 220.);
+    press(&mut ui, "meeting-folder-new");
+    press(&mut ui, "meeting-folder-cancel");
+    assert_eq!(ui.take_focus(), Some("meeting-folder-new"));
+    assert!(
+        ui.node("meeting-summary").is_some(),
+        "Canceling folder creation dismissed the saved meeting"
+    );
+    ui.resize(390., 540.);
+    assert!(ui.node("meeting-summary-close").is_some());
+    assert!(ui.input("meeting-summary", Input::Cancel));
+    assert_eq!(ui.take_focus(), Some("meeting-history"));
+    let history = ui.node("meeting-history").unwrap();
+    let Control::List { rows, .. } = &history.control else {
+        panic!()
+    };
+    assert_eq!(history.selected, Some(rows.items()[1].id));
+}
+
+#[test]
+fn saved_meeting_detail_routes_the_agenda_sidebar_without_losing_the_saved_recording() {
+    let dir = bruhs_os::temp::tempdir().unwrap();
+    let path = fixture(dir.path());
+    setup_recordings(&path);
+    let mut ui = saved_meetings(dir.path(), &path, false);
+    ui.resize(1280., 900.);
+    assert!(ui.node("meeting-new-linked-note").is_none());
+    let before = read(&path);
+    assert!(
+        ui.input("meeting-notes", Input::Activate),
+        "Meeting detail blocked the Notes sidebar destination"
+    );
+    assert!(ui.node("meeting-summary").is_none());
+    assert!(ui.node("meeting-history").is_none());
+    press(&mut ui, "meeting-all");
+    step(&mut ui);
+    assert!(ui.node("meeting-history").is_some());
+    assert_eq!(before["meeting_cache"], read(&path)["meeting_cache"]);
+}
+
+#[test]
+fn saved_meeting_detail_files_the_recording_and_reopens_it_from_its_folder() {
+    let dir = bruhs_os::temp::tempdir().unwrap();
+    let path = fixture(dir.path());
+    setup_recordings(&path);
+    let before = read(&path);
+    let mut ui = saved_meetings(dir.path(), &path, true);
+    assert!(
+        ui.input("meeting-file", Input::Activate),
+        "No folder action on a saved recording"
+    );
+    let Control::List { rows, .. } = &ui.node("meeting-file-options").unwrap().control else {
+        panic!()
+    };
+    assert_eq!(rows.items()[0].checked, Some(false));
+    press(&mut ui, "meeting-file-options");
+    step(&mut ui);
+    save(&mut ui);
+    let saved = read(&path);
+    assert_eq!(
+        saved["meeting_folders"][0]["items"],
+        json!([{"kind":"meeting","id":"april"}])
+    );
+    assert_eq!(saved["meeting_cache"], before["meeting_cache"]);
+    assert_eq!(saved["meeting_notes"], before["meeting_notes"]);
+    drop(ui);
+    let mut ui = saved_meetings(dir.path(), &path, true);
+    press(&mut ui, "meeting-folders");
+    step(&mut ui);
+    let Control::List { rows, .. } = &ui.node("meeting-history").unwrap().control else {
+        panic!()
+    };
+    assert_eq!(rows.items().len(), 1);
+    press(&mut ui, "meeting-history");
+    press(&mut ui, "meeting-file");
+    let Control::List { rows, .. } = &ui.node("meeting-file-options").unwrap().control else {
+        panic!()
+    };
+    assert_eq!(rows.items()[0].checked, Some(true));
+    press(&mut ui, "meeting-file-options");
+    step(&mut ui);
+    save(&mut ui);
+    assert_eq!(read(&path)["meeting_folders"], before["meeting_folders"]);
+    press(&mut ui, "meeting-summary-close");
+    assert!(ui.node("meeting-history").is_none());
+}
+
+#[test]
+fn saved_meeting_detail_refuses_to_file_a_replacement_with_the_same_id() {
+    let dir = bruhs_os::temp::tempdir().unwrap();
+    let path = fixture(dir.path());
+    setup_recordings(&path);
+    let mut ui = saved_meetings(dir.path(), &path, true);
+    assert!(
+        ui.input("meeting-file", Input::Activate),
+        "No recording identity guard before filing"
+    );
+    let mut replacement = read(&path);
+    replacement["meeting_cache"]["records"]["april"]["started_at_ms"] = json!(100);
+    fs::write(&path, replacement.to_string()).unwrap();
+    press(&mut ui, "meeting-file-options");
+    step(&mut ui);
+    assert!(ui.node("meeting-summary").is_some());
+    assert!(ui.take_requests().is_empty());
+    assert_eq!(read(&path), replacement);
+    assert!(ui.model().dock.agenda.meeting_folders[0].items.is_empty());
+}
+
+#[test]
+fn saved_meeting_detail_removing_the_last_note_from_a_folder_persists_after_restart() {
+    let dir = bruhs_os::temp::tempdir().unwrap();
+    let path = fixture(dir.path());
+    setup_recordings(&path);
+    let mut data = read(&path);
+    let mut note =
+        bruhs_models::MeetingNote::new("Plan".into(), "Keep this note".into(), 1).unwrap();
+    note.recording_id = Some("april".into());
+    data["meeting_notes"] = json!([note]);
+    data["meeting_folders"][0]["items"] = json!([{"kind":"note","id":note.id}]);
+    data["meeting_folders"][0]["future"] = json!("preserved");
+    fs::write(&path, data.to_string()).unwrap();
+    let mut ui = saved_meetings(dir.path(), &path, true);
+    edit_saved(&mut ui);
+    let Control::List { rows, .. } = &ui.node("note-folders").unwrap().control else {
+        panic!()
+    };
+    assert_eq!(rows.items()[0].checked, Some(true));
+    assert!(ui.input("note-folders", Input::Open(rows.items()[0].id)));
+    press(&mut ui, "agenda-save");
+    save(&mut ui);
+    assert!(ui.model().dock.agenda.meeting_folders[0].items.is_empty());
+    drop(ui);
+    let reopened = window(dir.path(), &path).unwrap();
+    assert!(
+        reopened.model().dock.agenda.meeting_folders[0]
+            .items
+            .is_empty(),
+        "The last removed meeting folder member came back on restart"
+    );
+    let after = read(&path);
+    assert_eq!(after["meeting_folders"][0]["future"], "preserved");
+    assert_eq!(after["meeting_notes"][0]["recording_id"], "april");
+    assert_eq!(after["meeting_cache"], data["meeting_cache"]);
+}
+
+#[test]
+fn saved_meeting_detail_folder_edits_never_replace_concurrent_membership_changes() {
+    let before = json!([{"id":"folder","name":"Garden","items":[{"kind":"note","id":"same"}]}]);
+    let after = json!([{"id":"folder","name":"Garden","items":[{"kind":"note","id":"same"},{"kind":"meeting","id":"same"}]}]);
+    let model = |value| {
+        let mut model = view::View::default();
+        model.root.insert("meeting_folders".into(), value);
+        model
+    };
+    let base = model(before.clone());
+    let next = model(after);
+    let doc = |items| json!({"threads":[],"meeting_folders":items}).to_string();
+    let mut future = before.clone();
+    future[0]["items"][0]["extra"] = json!("kept");
+    let merged = diff::apply(&doc(future), &base, &next).unwrap();
+    let data: Value = serde_json::from_str(&merged).unwrap();
+    let items = &data["meeting_folders"][0]["items"];
+    assert_eq!(
+        items[0]["extra"], "kept",
+        "Filing a recording erased metadata on a same-ID note"
+    );
+    assert_eq!(items[1]["kind"], "meeting");
+    let mut changed = before;
+    changed[0]["items"][0]["id"] = json!("another-note");
+    assert!(
+        diff::apply(&doc(changed), &base, &next).is_err(),
+        "Concurrent folder changes were overwritten"
+    );
+}
+
+#[test]
+fn saved_meeting_detail_canceling_new_folder_validation_ignores_late_results() {
+    let dir = bruhs_os::temp::tempdir().unwrap();
+    let path = fixture(dir.path());
+    setup_recordings(&path);
+    let mut ui = saved_meetings(dir.path(), &path, true);
+    let before = read(&path);
+    assert!(
+        ui.input("meeting-file", Input::Activate),
+        "Cannot create a folder from a recording"
+    );
+    assert!(ui.input("meeting-file-name", Input::Edit("  Plan  ".into())));
+    press(&mut ui, "meeting-file-create");
+    let late = ui.take_requests().pop().unwrap().run().unwrap();
+    assert!(ui.input("meeting-file-cancel", Input::Cancel));
+    assert_eq!(ui.take_focus(), Some("meeting-file"));
+    assert!(!ui.complete(late));
+    assert!(ui.take_requests().is_empty());
+    assert_eq!(before, read(&path));
+    press(&mut ui, "meeting-file");
+    assert!(ui.input("meeting-file-name", Input::Edit("  Plan  ".into())));
+    press(&mut ui, "meeting-file-create");
+    step(&mut ui);
+    save(&mut ui);
+    let saved = read(&path);
+    assert_eq!(saved["meeting_folders"][1]["name"], "Plan");
+    assert_eq!(
+        saved["meeting_folders"][1]["items"],
+        json!([{"kind":"meeting","id":"april"}])
+    );
+    assert_eq!(saved["meeting_cache"], before["meeting_cache"]);
+}

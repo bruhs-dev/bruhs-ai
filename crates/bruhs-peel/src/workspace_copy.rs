@@ -17,7 +17,7 @@ use std::{
 
 mod agenda;
 mod creation;
-mod folders;
+pub(crate) mod folders;
 mod sidebar;
 
 /// Create a private, independent working copy. Existing paths are refused,

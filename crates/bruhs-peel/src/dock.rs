@@ -214,7 +214,10 @@ impl Sidebar {
             Page::Inbox => self.inbox_view(compact, bounds),
             Page::Boards => self.dock.boards.view(bounds),
             Page::Knowledge | Page::People => self.library_view(compact, bounds),
-            Page::Calendar | Page::Meetings => self.agenda_view(compact, bounds),
+            Page::Meetings => self
+                .saved_meeting_page(compact, bounds)
+                .unwrap_or_else(|| self.agenda_view(compact, bounds)),
+            Page::Calendar => self.agenda_view(compact, bounds),
         })
     }
 
@@ -416,6 +419,7 @@ impl Sidebar {
             Page::Crew => self.dock.crew.cancel(),
             Page::Automations => self.dock.automations.cancel(),
             Page::Search => self.search_cancel(),
+            Page::Meetings => self.cancel_saved_meeting(),
             _ => self.library_cancel(),
         }
     }

@@ -914,7 +914,7 @@ impl Sidebar {
             content.push(a.grid(expand, main_width));
         }
         let mut rail_list = None;
-        if let Some(history) = a.history.view() {
+        if let Some(history) = a.history.folder_history(&mut content, empty) {
             content.push(history);
         } else if let Some(first) = a.rows.items().first() {
             let list = list_box(

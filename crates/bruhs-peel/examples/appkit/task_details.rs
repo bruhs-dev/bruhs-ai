@@ -1,10 +1,13 @@
 use super::{
     creation::{capture, replace, type_field},
-    mac::{control, draft, enter, find_control, press, schedule_driver, shortcut, test_window},
+    mac::{
+        control, draft, enter, find_control, press, schedule_driver, send_key, shortcut,
+        test_window,
+    },
 };
 use bruhs_peel::chat::{desktop_with_files, DesktopServices, FileStore};
 use dispatch2::{DispatchQueue, DispatchTime};
-use objc2_app_kit::{NSAccessibility, NSButton, NSTableView, NSTextView};
+use objc2_app_kit::{NSAccessibility, NSButton, NSEventModifierFlags, NSTableView, NSTextView};
 use std::{
     fs,
     path::PathBuf,
@@ -26,6 +29,12 @@ impl Scene {
             "task-projects",
             "task-list",
             "task-source-meeting",
+            "meeting-linked-tasks",
+            "meeting-file-options",
+            "meeting-folders",
+            "meeting-history",
+            "meeting-summary",
+            "meeting-history",
             "meeting-linked-tasks",
             "task-change-project",
             "task-project-options",
@@ -112,20 +121,56 @@ impl Scene {
             4 => {
                 let tasks = table("meeting-linked-tasks");
                 assert_eq!(tasks.numberOfRows(), 1);
+                let summary = control(w, "meeting-summary")
+                    .downcast::<NSTextView>()
+                    .expect("saved recording");
+                assert!(w.firstResponder().as_deref() == Some(&*summary));
+                assert!(summary.string().to_string().contains("30m 0s"));
+                assert!(find_control(w, "meeting-history").is_none());
+                control(w, "meeting-notes");
                 snap("meeting");
-                choose("meeting-linked-tasks", 0);
+                press(w, "meeting-file");
             }
             5 => {
+                assert_eq!(table("meeting-file-options").numberOfRows(), 1);
+                snap("file");
+                choose("meeting-file-options", 0);
+            }
+            6 => {
+                if find_control(w, "meeting-file-cancel").is_some() {
+                    return Some(step);
+                }
+                choose("meeting-folders", 0);
+            }
+            7 => {
+                assert_eq!(table("meeting-history").numberOfRows(), 1);
+                snap("folder");
+                choose("meeting-history", 0);
+            }
+            8 => {
+                control(w, "meeting-linked-tasks");
+                send_key(w, "\u{1b}", 53, NSEventModifierFlags::empty());
+            }
+            9 => {
+                let history = table("meeting-history");
+                assert_eq!(history.selectedRow(), 0);
+                assert!(w.firstResponder().as_deref() == Some(&*history));
+                enter(w);
+            }
+            10 => {
+                choose("meeting-linked-tasks", 0);
+            }
+            11 => {
                 assert_eq!(body().string().to_string(), "Visit the north field.");
                 snap("original");
                 press(w, "task-change-project");
             }
-            6 => choose("task-project-options", 2),
-            7 => {
+            12 => choose("task-project-options", 2),
+            13 => {
                 control(w, "task-empty");
                 reveal("Show this task in the list", "Check for leaks.", "moved");
             }
-            8 => {
+            14 => {
                 let list = table("task-list");
                 assert_eq!(list.selectedRow(), 0);
                 assert_eq!(list.numberOfRows(), 2);
@@ -134,12 +179,12 @@ impl Scene {
                 press(w, "task-mode-board");
                 press(w, "task-hide");
             }
-            9 => {
+            15 => {
                 assert_eq!(table("board-todo").numberOfRows(), 2);
                 snap("board");
                 press(w, "task-done");
             }
-            10 => {
+            16 => {
                 assert!(find_control(w, "board-done").is_none());
                 assert_eq!(body().string().to_string(), "Check for leaks.");
                 reveal(
@@ -148,7 +193,7 @@ impl Scene {
                     "completed",
                 );
             }
-            11 => {
+            17 => {
                 let done = table("board-done");
                 assert_eq!(done.selectedRow(), 0);
                 assert_eq!(table("board-todo").numberOfRows(), 2);
@@ -157,23 +202,23 @@ impl Scene {
                 snap("both");
                 press(w, "task-cancel");
             }
-            12 => {
+            18 => {
                 snap("canceled");
                 press(w, "task-delete");
             }
-            13 => {
+            19 => {
                 snap("confirmation");
                 press(w, "remove-cancel");
             }
-            14 => press(w, "task-reveal"),
-            15 => {
+            20 => press(w, "task-reveal"),
+            21 => {
                 assert_eq!(table("task-list").selectedRow(), 0);
                 assert_eq!(table("task-list").numberOfRows(), 3);
                 assert_eq!(body().string().to_string(), "All lines checked.");
                 snap("list");
                 choose("task-list", 2);
             }
-            16 => {
+            22 => {
                 assert_eq!(body().string().to_string(), "Check for leaks.");
                 let data: serde_json::Value = serde_json::from_slice(
                     &fs::read(self.root.path().join("desktop.json")).expect("read workspace"),
@@ -186,6 +231,10 @@ impl Scene {
                 assert_eq!(items.as_array().expect("work items").len(), 3);
                 assert_eq!(items[0]["description"], "All lines checked.");
                 assert_eq!(items[0]["planning"]["future"], "kept");
+                assert_eq!(
+                    data["meeting_folders"][0]["items"],
+                    serde_json::json!([{"kind":"meeting","id":"walk"}])
+                );
                 assert_eq!(items[0]["source"]["meeting_id"], "walk");
                 assert_eq!(items[0]["source"]["title"], "Before rename");
                 assert_eq!(items[2]["source"], items[0]["source"]);
@@ -203,7 +252,7 @@ impl Scene {
                 snap("next");
                 command("Threads");
             }
-            17 => {
+            23 => {
                 assert_eq!(draft(w).string().to_string(), "Keep this draft");
                 return None;
             }
@@ -247,6 +296,7 @@ pub(super) fn run(dir: PathBuf) -> std::io::Result<()> {
         &path,
         serde_json::to_vec(&serde_json::json!({
             "threads":[],"projects":[{"id":"garden","name":"Orchard"},{"id":"team","name":"Crew"}],
+            "meeting_folders":[{"id":"orchard","name":"Orchard"}],
             "meeting_cache":{"records":{
                 "other":{"id":"other","title":"Irrigation review","started_at_ms":1797534000000_u64,"ended_at_ms":1797535800000_u64,"status":"ended","created_at":2,"updated_at":2},
                 "walk":{"id":"walk","title":"Irrigation review","started_at_ms":1797447600000_u64,"ended_at_ms":1797449400000_u64,"status":"ended","created_at":1,"updated_at":1}

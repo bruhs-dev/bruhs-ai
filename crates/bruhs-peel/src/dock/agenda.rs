@@ -297,7 +297,7 @@ enum Form {
 
 impl Agenda {
     pub fn editing(&self) -> bool {
-        self.form.is_some() || self.drawer || self.folder_open() || self.history.summary.is_some()
+        self.form.is_some() || self.drawer || self.folder_open() || self.meeting_modal()
     }
     pub(crate) fn leave_history(&mut self, cx: &mut Context<Action>) {
         self.link.clear(cx);
@@ -589,7 +589,7 @@ impl Sidebar {
             }
             return;
         }
-        if (a.history.summary.is_some() && !a.link.editing()) || a.link.blocked() {
+        if a.blocks_detail_action(&cmd, cx) {
             return;
         }
         if a.history.section.is_some() && matches!(cmd, Edit::Search(_) | Edit::Open(_)) {

@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, HashMap};
 
 type Fields = BTreeMap<String, Box<RawValue>>;
 
-pub(super) fn encode(
+pub(crate) fn encode(
     original: Option<&RawValue>,
     folders: &[MeetingFolder],
 ) -> serde_json::Result<Vec<u8>> {

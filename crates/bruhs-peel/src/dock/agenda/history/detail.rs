@@ -1,4 +1,5 @@
 use super::*;
+mod page;
 use bruhs_models::{
     logic::find::{cycle, search_texts, TextHit},
     TranscriptSegment,
@@ -142,6 +143,7 @@ pub(in crate::dock::agenda) struct Detail {
     pub(super) record: Arc<Record>,
     pub(super) row: u64,
     summary: TextSnapshot,
+    pub(super) saved: bool,
     pub(super) showing: bool,
     pub(super) tasks: tasks::LinkedTasks,
     transcript: Option<Result<Transcript, ()>>,
@@ -156,6 +158,7 @@ impl Detail {
     pub(super) fn new(record: Arc<Record>, row: u64) -> Self {
         Self {
             summary: record.document(),
+            saved: false,
             record,
             row,
             showing: false,
@@ -337,55 +340,56 @@ impl Detail {
                 body.push(list);
             }
         } else {
-            match &self.transcript {
-                None => body.push(label("meeting-transcript-loading", "Reading transcript…")),
-                Some(Err(())) => body.push(label(
-                    "meeting-transcript-error",
-                    "Couldn’t read this transcript. Select Transcript to retry.",
-                )),
-                Some(Ok(text)) => {
-                    let field = peel::input(FIND, "Find in transcript", &self.query, |value| {
-                        command(Command::Find(value))
-                    })
-                    .on_submit(command(Command::Step(true)))
-                    .on_arrows(command(Command::Step(false)), command(Command::Step(true)));
-                    let steps = row([
-                        label("meeting-find-count", self.count()).width(92),
-                        button(
-                            "meeting-find-previous",
-                            "Previous",
-                            command(Command::Step(false)),
-                        )
-                        .width(76)
-                        .enabled(!self.hits.is_empty()),
-                        button("meeting-find-next", "Next", command(Command::Step(true)))
-                            .width(54)
-                            .enabled(!self.hits.is_empty()),
-                    ])
-                    .gap(4)
-                    .height(30);
-                    if compact {
-                        body.extend([field.height(30), steps]);
-                    } else {
-                        body.push(row([field, steps.width(230)]).gap(8).height(30));
-                    }
-                    body.push(
-                        document(BODY, "Saved meeting transcript", text.snapshot.clone())
-                            .control_style(ControlStyle {
-                                search_match: self
-                                    .hits
-                                    .get(self.current)
-                                    .map(|hit| hit.start..hit.end),
-                                ..Default::default()
-                            }),
-                    );
-                }
-            }
+            self.transcript_section(compact, &mut body);
         }
         column(body)
             .padding(if compact { 8 } else { 16 })
             .gap(8)
             .background(appearance::theme().surface)
             .corner_radius(12)
+    }
+
+    fn transcript_section(&self, compact: bool, body: &mut Vec<View<Action>>) {
+        match &self.transcript {
+            None => body.push(label("meeting-transcript-loading", "Reading transcript…")),
+            Some(Err(())) => body.push(label(
+                "meeting-transcript-error",
+                "Couldn’t read this transcript. Select Transcript to retry.",
+            )),
+            Some(Ok(text)) => {
+                let field = peel::input(FIND, "Find in transcript", &self.query, |value| {
+                    command(Command::Find(value))
+                })
+                .on_submit(command(Command::Step(true)))
+                .on_arrows(command(Command::Step(false)), command(Command::Step(true)));
+                let steps = row([
+                    label("meeting-find-count", self.count()).width(92),
+                    button(
+                        "meeting-find-previous",
+                        "Previous",
+                        command(Command::Step(false)),
+                    )
+                    .width(76)
+                    .enabled(!self.hits.is_empty()),
+                    button("meeting-find-next", "Next", command(Command::Step(true)))
+                        .width(54)
+                        .enabled(!self.hits.is_empty()),
+                ])
+                .gap(4)
+                .height(30);
+                if compact {
+                    body.extend([field.height(30), steps]);
+                } else {
+                    body.push(row([field, steps.width(230)]).gap(8).height(30));
+                }
+                body.push(
+                    document(BODY, "Saved meeting transcript", text.snapshot.clone())
+                        .control_style(ControlStyle {
+                            search_match: self.hits.get(self.current).map(|hit| hit.start..hit.end),
+                            ..Default::default()
+                        }),
+                );
+            }
+        }
     }
 }
