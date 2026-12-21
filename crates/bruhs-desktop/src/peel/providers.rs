@@ -69,6 +69,32 @@ impl RuntimeHost for Host {
         bruhs_core::agent_extensions::instances::edit(before, after)
     }
 
+    fn supports_device_values(&self) -> bool {
+        cfg!(target_os = "macos")
+    }
+
+    fn edit_instance_with_values(
+        &self,
+        before: Option<&AcpInstance>,
+        after: Option<&AcpInstance>,
+        values: std::collections::BTreeMap<bruhs_models::Uuid, peel::SecretText>,
+    ) -> io::Result<()> {
+        if values.is_empty() {
+            return self.edit_instance(before, after);
+        }
+        if !self.supports_device_values() {
+            return Err(io::ErrorKind::Unsupported.into());
+        }
+        bruhs_core::agent_extensions::instances::edit_with_values(
+            before,
+            after,
+            values
+                .into_iter()
+                .map(|(id, value)| (id, value.into_unprotected().into()))
+                .collect(),
+        )
+    }
+
     fn inventory(&self) -> RuntimeInventory {
         let Ok(prefs) = ProviderAvailability::load() else {
             return RuntimeInventory::default();

@@ -1,5 +1,18 @@
+mod environment;
+mod modes;
 use super::*;
 use bruhs_ui::controls::ButtonStyle;
+
+fn hint(key: Key, message: &str) -> View<Action> {
+    label(key, message).height(46).control_style(ControlStyle {
+        wrap_label: true,
+        text: TextStyle {
+            foreground: Some(Rgb::from_hex(appearance::prose().palette.text[1])),
+            ..appearance::theme().body
+        },
+        ..Default::default()
+    })
+}
 
 /// The settings and most recent local check for one configured ACP instance.
 #[derive(Clone)]
@@ -19,6 +32,7 @@ const ADD: Key = "acp-add-provider";
 const LIST: Key = "acp-providers";
 const COMMAND: Key = "acp-command";
 const ERROR: Key = "acp-error";
+const DETAIL_ROW: u16 = 70;
 
 #[derive(Default)]
 pub(super) struct Catalog {
@@ -41,6 +55,8 @@ pub(crate) enum Event {
     Toggle(u64, bool),
     Command(String),
     Args(String),
+    Variable(environment::Edit),
+    Mapping(modes::Mapping),
     Name(String),
     Id(String),
     Color(String),
@@ -77,7 +93,11 @@ impl Catalog {
             for row in rows {
                 let key = old
                     .iter()
-                    .find(|(_, r)| r.instance == row.instance)
+                    .find(|(_, r)| {
+                        r.instance == row.instance
+                            && r.instance.environment.as_slice()
+                                == row.instance.environment.as_slice()
+                    })
                     .map_or_else(|| self.ticket(), |(id, _)| *id);
                 self.entries.push((key, row.clone()));
             }
@@ -91,7 +111,7 @@ impl Catalog {
             );
         }
     }
-    pub(super) fn append(&self, page: &mut Vec<View<Action>>) {
+    pub(super) fn append(&self, page: &mut Vec<View<Action>>, editable: bool) {
         if let Some(message) = self.error {
             page.push(
                 label("acp-catalog-error", message)
@@ -105,6 +125,10 @@ impl Catalog {
         if self.entries.is_empty() {
             return;
         }
+        if !editable {
+            page.push(label("acp-readonly", "Custom providers are read-only.").height(30));
+            return;
+        }
         let rows = Rows::new(self.entries.iter().map(|(key, row)| {
             let config = &row.instance;
             let state = row.status.map_or("Not checked", RuntimeState::label);
@@ -115,7 +139,7 @@ impl Catalog {
         }))
         .expect("distinct provider row keys");
         page.push(label("acp-heading", "Custom providers").height(26));
-        let height = u16::try_from(self.entries.len().min(5)).unwrap_or(5) * 56;
+        let height = u16::try_from(self.entries.len().min(5)).unwrap_or(5) * DETAIL_ROW;
         page.push(
             list_box(
                 LIST,
@@ -142,6 +166,9 @@ pub(in crate::dock::settings) struct Editor {
     original: Option<AcpInstance>,
     step: Step,
     draft: AcpInstance,
+    device_values: bool,
+    variables: environment::Variables,
+    show_modes: bool,
     args: String,
     models: String,
     color: String,
@@ -150,7 +177,7 @@ pub(in crate::dock::settings) struct Editor {
 }
 
 impl Editor {
-    fn new(session: u64, original: Option<AcpInstance>) -> Self {
+    fn new(session: u64, original: Option<AcpInstance>, device_values: bool) -> Self {
         let draft = original.clone().unwrap_or_else(|| AcpInstance {
             driver: None,
             id: String::new(),
@@ -171,6 +198,9 @@ impl Editor {
             other: None,
             original,
             step: Step::Command,
+            device_values,
+            variables: Default::default(),
+            show_modes: false,
             args: draft.args.join("\n"),
             models: draft.models.join("\n"),
             color: draft.accent_color.clone().unwrap_or_default(),
@@ -180,7 +210,7 @@ impl Editor {
         }
     }
     pub(in crate::dock::settings) fn back(&self) -> Action {
-        action(if self.step == Step::Command {
+        action(if self.step == Step::Command && !self.variables.editing() {
             Event::Cancel
         } else {
             Event::Back
@@ -198,6 +228,7 @@ impl Editor {
             let mut initial = Self::new(
                 session,
                 Some(AcpInstance::kiro("kiro".into(), "Kiro".into(), "")),
+                self.device_values,
             );
             initial.original = None;
             Box::new(initial)
@@ -270,6 +301,9 @@ impl Editor {
         {
             next.registry = None;
         }
+        if !self.kiro() {
+            modes::normalize(&mut next);
+        }
         next.validate()?;
         Ok(next)
     }
@@ -279,9 +313,10 @@ impl Editor {
         name: &str,
         text: &str,
         edit: fn(String) -> Action,
-        wide: bool,
+        inline: bool,
     ) -> View<Action> {
-        let area = if wide {
+        let multiline = matches!(key, "acp-args" | "acp-models");
+        let area = if multiline {
             peel::editor(key, name, self.session, text, edit).height(84)
         } else {
             input(key, name, text, edit).height(34)
@@ -294,27 +329,44 @@ impl Editor {
             accessibility_label: Some(name.to_owned()),
             ..Default::default()
         });
-        column([
-            label(
-                match key {
-                    COMMAND => "acp-command-label",
-                    "acp-args" => "acp-args-label",
-                    "acp-name" => "acp-name-label",
-                    "acp-color" => "acp-color-label",
-                    "acp-id" => "acp-id-label",
-                    _ => "acp-models-label",
-                },
-                name,
-            )
-            .height(20),
-            area,
-        ])
-        .gap(4)
-        .height(if wide { 108 } else { 58 })
+        let title = label(
+            match key {
+                COMMAND => "acp-command-label",
+                "acp-args" => "acp-args-label",
+                "acp-name" => "acp-name-label",
+                "acp-color" => "acp-color-label",
+                "acp-id" => "acp-id-label",
+                "acp-variable-name" => "acp-variable-name-label",
+                "acp-variable-value" => "acp-variable-value-label",
+                "acp-default" => "acp-default-label",
+                "acp-plan" => "acp-plan-label",
+                "acp-accept-edits" => "acp-accept-edits-label",
+                "acp-bypass" => "acp-bypass-label",
+                "acp-mode-option" => "acp-mode-option-label",
+                "acp-model-option" => "acp-model-option-label",
+                _ => "acp-models-label",
+            },
+            name,
+        )
+        .height(20);
+        if inline {
+            row([title, area.width(270)])
+                .gap(16)
+                .center_items()
+                .height(if multiline { 84 } else { 34 })
+        } else {
+            column([title, area])
+                .gap(4)
+                .height(if multiline { 108 } else { 58 })
+        }
     }
-    pub(in crate::dock::settings) fn view(&self) -> View<Action> {
+    pub(in crate::dock::settings) fn view(&self, width: f64) -> View<Action> {
+        let inline = width >= 620.;
         if self.busy {
             return label("acp-write", "Saving provider settings…").height(32);
+        }
+        if let Some(form) = self.variable_form() {
+            return form;
         }
         let mut items = vec![label(
             "acp-title",
@@ -325,6 +377,42 @@ impl Editor {
             },
         )
         .height(30)];
+        if self.original.is_none() {
+            let theme = appearance::theme();
+            let palette = appearance::prose().palette;
+            let step = |key, text: &str, active| {
+                let ink = Rgb::from_hex(palette.text[if active { 0 } else { 1 }]);
+                let fill = if active {
+                    bruhs_ui::controls::overlay(theme.window, Rgb::from_hex(palette.accent[4]), 18)
+                } else {
+                    theme.window
+                };
+                label(key, text)
+                    .control_style(ControlStyle {
+                        text: TextStyle {
+                            foreground: Some(ink),
+                            ..theme.body
+                        },
+                        text_padding: Some((10, 5)),
+                        ..Default::default()
+                    })
+                    .background(fill)
+                    .corner_radius(6)
+                    .height(32)
+            };
+            items.push(
+                row([
+                    step("acp-progress", "1   Provider", self.step == Step::Command),
+                    step(
+                        "acp-progress-identity",
+                        "2   Identity",
+                        self.step == Step::Details,
+                    ),
+                ])
+                .gap(4)
+                .height(32),
+            );
+        }
         let mut buttons = vec![
             small("acp-cancel", "Cancel", Event::Cancel, ButtonStyle::Ghost).enabled(!self.busy),
         ];
@@ -342,7 +430,7 @@ impl Editor {
                             title,
                             Event::Source(kiro),
                             if self.kiro() == kiro {
-                                ButtonStyle::Outline
+                                ButtonStyle::Soft
                             } else {
                                 ButtonStyle::Ghost
                             },
@@ -351,7 +439,7 @@ impl Editor {
                     };
                     items.push(
                         row([
-                            choice("acp-source-command", "Command", false),
+                            choice("acp-source-command", "Local ACP command", false),
                             choice("acp-source-kiro", "Kiro", true),
                         ])
                         .height(32)
@@ -367,7 +455,7 @@ impl Editor {
                     },
                     &self.draft.command,
                     |v| action(Event::Command(v)),
-                    false,
+                    inline,
                 ));
                 if self.draft.driver.is_none() {
                     items.push(self.field(
@@ -375,11 +463,17 @@ impl Editor {
                         "Arguments, one per line",
                         &self.args,
                         |v| action(Event::Args(v)),
-                        true,
+                        inline,
                     ));
                 }
-                items.push(label("acp-trust","Only use a program you trust. Enabled providers can run during status checks.").height(46).control_style(ControlStyle{wrap_label:true,..Default::default()}));
-                buttons.push(small("acp-next", "Next", Event::Next, ButtonStyle::Outline));
+                if !self.kiro() || self.original.is_some() {
+                    self.environment(&mut items);
+                }
+                items.push(hint(
+                    "acp-trust",
+                    "Only use a program you trust. Enabled providers can run during status checks.",
+                ));
+                buttons.push(small("acp-next", "Next", Event::Next, ButtonStyle::Primary));
             }
             Step::Details => {
                 items.push(self.field(
@@ -387,7 +481,7 @@ impl Editor {
                     "Display name",
                     &self.draft.name,
                     |v| action(Event::Name(v)),
-                    false,
+                    inline,
                 ));
                 if self.original.is_none() {
                     items.push(self.field(
@@ -395,7 +489,7 @@ impl Editor {
                         "Provider ID",
                         &self.draft.id,
                         |v| action(Event::Id(v)),
-                        false,
+                        inline,
                     ));
                 } else {
                     items.push(
@@ -408,7 +502,7 @@ impl Editor {
                         "Model IDs, one per line",
                         &self.models,
                         |v| action(Event::Models(v)),
-                        true,
+                        inline,
                     ));
                 }
                 items.push(self.field(
@@ -416,8 +510,13 @@ impl Editor {
                     "Accent color (optional #RRGGBB)",
                     &self.color,
                     |v| action(Event::Color(v)),
-                    false,
+                    inline,
                 ));
+                if !self.kiro() {
+                    self.selectors(&mut items, inline);
+                } else if self.original.is_none() {
+                    self.environment(&mut items);
+                }
                 if self.original.is_some() {
                     buttons.push(
                         small("acp-remove", "Remove…", Event::Remove, ButtonStyle::Ghost)
@@ -427,9 +526,13 @@ impl Editor {
                 buttons.push(
                     small(
                         "acp-save",
-                        if self.busy { "Saving…" } else { "Save" },
+                        if self.original.is_none() {
+                            "Add instance"
+                        } else {
+                            "Save"
+                        },
                         Event::Submit(self.session, false),
-                        ButtonStyle::Outline,
+                        ButtonStyle::Primary,
                     )
                     .enabled(!self.busy),
                 );
@@ -471,12 +574,21 @@ impl Editor {
             );
         }
         items.push(row(buttons).gap(8).height(32));
-        column(items).gap(12).padding(10)
+        let expanded = inline && self.step == Step::Details && self.show_modes;
+        column(items).gap(if expanded { 6 } else { 12 }).padding(10)
     }
 }
 
 impl Sidebar {
+    pub(in crate::dock::settings) fn may_edit_custom_providers(&self) -> bool {
+        !self
+            .live
+            .as_ref()
+            .is_some_and(|live| live.read_only_store())
+            && (!self.dock.library.available() || self.dock.library.writable)
+    }
     pub(super) fn custom_provider(&mut self, event: Event, cx: &mut Context<Action>) {
+        let editable = self.may_edit_custom_providers();
         let visible = matches!(self.dock.overlay, Overlay::Settings(_))
             && self.dock.settings.providers
             && self.dock.roles.choosing.is_none();
@@ -517,8 +629,30 @@ impl Sidebar {
         if !visible || catalog.saving.is_some() {
             return;
         }
+        let vault = self.dock.vault.host.clone();
+        if (!catalog.available || r.read_error.is_some() || !editable)
+            && !matches!(event, Event::Cancel | Event::Back)
+        {
+            if let Some(e) = editor {
+                e.error = Some(
+                    "Provider settings are unavailable. Reopen the editor after refreshing.".into(),
+                );
+            }
+            return;
+        }
+        let mut staged = environment::Staged::default();
         let (ticket, before, after) = if let Some(e) = editor {
             if e.busy {
+                return;
+            }
+            if let Event::Variable(edit) = event {
+                e.variable(edit, catalog, host.supports_device_values(), vault, cx);
+                return;
+            }
+            if e.variables.editing() {
+                if matches!(event, Event::Cancel | Event::Back) {
+                    e.variables.close(false, cx);
+                }
                 return;
             }
             e.error = None;
@@ -531,7 +665,15 @@ impl Sidebar {
                 Event::Command(v) if e.step == Step::Command => e.draft.command = v,
                 Event::Args(v) if e.step == Step::Command && e.draft.driver.is_none() => e.args = v,
                 Event::Id(v) if e.step == Step::Details && e.original.is_none() => e.draft.id = v,
-                Event::Name(v) if e.step == Step::Details => e.draft.name = v,
+                Event::Name(v) if e.step == Step::Details => {
+                    let follow = e.original.is_none()
+                        && (e.draft.id.trim().is_empty() || e.draft.id == e.suggested_id());
+                    e.draft.name = v;
+                    if follow {
+                        e.draft.id = e.suggested_id();
+                    }
+                }
+                Event::Mapping(mapping) => e.map_access(mapping, cx),
                 Event::Models(v)
                     if e.step == Step::Details && (!e.kiro() || e.original.is_some()) =>
                 {
@@ -579,6 +721,9 @@ impl Sidebar {
                 _ => return,
             }
             let Some(after) = write else { return };
+            if after.is_some() {
+                staged = e.variables.staged.clone();
+            }
             e.busy = true;
             (e.session, e.original.clone(), after)
         } else {
@@ -604,7 +749,10 @@ impl Sidebar {
                 next.enabled = enabled;
                 (session, original, Some(next))
             } else {
-                *editor = Some(Box::new(Editor::new(session, original)));
+                let mut opened = Editor::new(session, original, host.supports_device_values());
+                opened.variables =
+                    environment::Variables::new(opened.draft.environment.len(), catalog);
+                *editor = Some(Box::new(opened));
                 cx.focus(COMMAND);
                 return;
             }
@@ -616,8 +764,13 @@ impl Sidebar {
         catalog.saving = Some(ticket);
         catalog.error = None;
         cx.latest("acp-save-instance", move || {
+            if !staged.current(&vault) {
+                let error =
+                    "The 1Password account changed or is unavailable. Review the variable again.";
+                return action(Event::Done(ticket, Err(error)));
+            }
             let result = host
-                .edit_instance(before.as_ref(), after.as_ref())
+                .edit_instance_with_values(before.as_ref(), after.as_ref(), staged.values)
                 .map_err(|_| {
                     "Could not save this provider. Check the ID and refresh before retrying."
                 });
