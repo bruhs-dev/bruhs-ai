@@ -9,7 +9,7 @@ pub(super) struct Review {
 }
 
 impl Review {
-    fn new(title: &'static str, body: String, command: ReactiveCommand) -> Self {
+    pub(super) fn new(title: &'static str, body: String, command: ReactiveCommand) -> Self {
         let mut text = TextBuffer::default();
         text.push(&body);
         Self {
@@ -152,6 +152,9 @@ impl Crew {
             settings.name = draft.name;
             settings.instructions = draft.instructions;
             settings.model = draft.model;
+            if clamp_level(settings.access.level, &settings.model) != settings.access.level {
+                return Err("Switch to Read only in Access before choosing this model.");
+            }
             let state = self.bruh().ok_or("This bruh was removed.")?;
             let agent = self.agent().ok_or("This bruh was removed.")?;
             let changed = settings_commands(agent, state, &settings)
@@ -177,9 +180,42 @@ impl Crew {
             command,
         ))
     }
+    pub(super) fn deletable(&self) -> Option<&Room> {
+        let form = self.form.as_ref()?;
+        if !form.room || form.new || form.dirty || !rooms_ready(self.snapshot.protocol) {
+            return None;
+        }
+        let room = self.room()?;
+        self.snapshot
+            .rooms
+            .iter()
+            .find(|r| r.room.id == form.id && r.room.id == room.id && r.working.is_empty())
+            .map(|r| &r.room)
+    }
     fn review_action(&self, intent: Intent) -> Result<Review, &'static str> {
         use ReactiveCommand::*;
         let unavailable = "This action is no longer available.";
+        if let Intent::Permission(choice) = intent {
+            return self.permission_review(choice);
+        }
+        if matches!(intent, Intent::DeleteRoom) {
+            let room = self.deletable().ok_or(unavailable)?;
+            let draft = if self.draft().is_empty() {
+                ""
+            } else {
+                "\nThis also discards your unsent draft."
+            };
+            return Ok(Review::new(
+                DELETE_ROOM,
+                format!(
+                    "{}\nRoom ID   ·   {}\n\n{DELETE_ROOM_CONFIRM}{draft}",
+                    room.name, room.id
+                ),
+                DeleteRoom {
+                    id: room.id.clone(),
+                },
+            ));
+        }
         if matches!(intent, Intent::Save) {
             return self.save_review();
         }
@@ -204,7 +240,19 @@ impl Crew {
             let recipients = service::addressed(room, self.draft(), &self.snapshot);
             let names = recipients
                 .iter()
-                .map(|id| author_name(id, &self.snapshot.bruhs))
+                .map(|id| {
+                    let name = author_name(id, &self.snapshot.bruhs);
+                    if self
+                        .snapshot
+                        .bruhs
+                        .iter()
+                        .any(|b| b.agent_id != *id && b.name.eq_ignore_ascii_case(&name))
+                    {
+                        format!("{name} (@{id})")
+                    } else {
+                        name
+                    }
+                })
                 .collect::<Vec<_>>();
             let note = if names.is_empty() {
                 "No bruh will be asked to reply.".to_string()
@@ -330,6 +378,7 @@ impl Crew {
         self.dialog_error = None;
         match self.review_action(intent) {
             Ok(review) => {
+                self.review_id += 1;
                 self.review = Some(review);
                 cx.focus("crew-cancel");
             }
@@ -359,6 +408,10 @@ impl Crew {
             Ok(snapshot) => {
                 use ReactiveCommand::*;
                 match review.command {
+                    DeleteRoom { id } => {
+                        self.drafts.remove(&Target::Room(id));
+                        self.selected = None;
+                    }
                     CreateRoom { room } => {
                         self.tab = Tab::Chat;
                         self.selected = Some(Target::Room(room.id));
@@ -403,14 +456,18 @@ impl Crew {
         if self.review.is_some() {
             match event {
                 Edit::Cancel => {
-                    self.review = None;
-                    if self.form.is_some() {
+                    let deleting = self.review.take().is_some_and(|review| {
+                        matches!(review.command, ReactiveCommand::DeleteRoom { .. })
+                    });
+                    if deleting {
+                        cx.focus("crew-delete-room");
+                    } else if self.form.is_some() {
                         cx.focus("crew-name");
                     } else {
                         self.close(cx);
                     }
                 }
-                Edit::Confirm => {
+                Edit::Confirm(id) if id == self.review_id => {
                     let Some(review) = self.review.as_ref() else {
                         return;
                     };
@@ -450,7 +507,7 @@ impl Crew {
             Edit::Cancel => self.close(cx),
             Edit::Discard if form.discarding => self.close(cx),
             _ if form.discarding => {}
-            Edit::Review(Intent::Save) => self.prepare(Intent::Save, cx),
+            Edit::Review(intent @ (Intent::Save | Intent::DeleteRoom)) => self.prepare(intent, cx),
             _ => {
                 match event {
                     Edit::Name(name) => form.fields.name = name,

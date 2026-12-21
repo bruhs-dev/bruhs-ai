@@ -8,7 +8,9 @@ use bruhs_models::{
 use peel::{document, TextBuffer, TextSnapshot};
 use std::{collections::HashMap, sync::Arc};
 
+mod access;
 mod form;
+mod mentions;
 mod record;
 mod service;
 mod view;
@@ -34,6 +36,7 @@ pub(crate) enum Tab {
     Chat,
     Memory,
     Requests,
+    Access,
 }
 
 #[derive(Clone, Copy)]
@@ -43,6 +46,8 @@ pub(crate) enum Intent {
     Stop,
     StopAll,
     Save,
+    Permission(access::Choice),
+    DeleteRoom,
 }
 
 #[derive(Clone)]
@@ -54,7 +59,10 @@ pub(crate) enum Edit {
     History(Target, Result<Arc<History>, String>),
     Tab(Tab),
     Next,
-    Draft(String),
+    Draft(String, Option<usize>),
+    MoveMention(bool),
+    Mention(u64),
+    HideMentions,
     Review(Intent),
     New(bool),
     Modify,
@@ -66,7 +74,7 @@ pub(crate) enum Edit {
     Lead,
     Cancel,
     Discard,
-    Confirm,
+    Confirm(u64),
     Saved(u64, Result<Arc<ReactiveSnapshot>, String>),
 }
 
@@ -96,6 +104,8 @@ pub(crate) struct Crew {
     refresh_needed: bool,
     form: Option<Form>,
     review: Option<Review>,
+    review_id: u64,
+    mentions: mentions::Mentions,
     saving: bool,
     dialog_error: Option<String>,
 }
@@ -105,6 +115,9 @@ impl Crew {
         self.review.is_some() || self.form.is_some()
     }
     pub(super) fn cancel(&self) -> Option<Action> {
+        if self.mentions.visible() {
+            return Some(edit(Edit::HideMentions));
+        }
         (self.tab != Tab::Chat).then(|| edit(Edit::Tab(Tab::Chat)))
     }
     fn writable(&self) -> bool {
@@ -145,11 +158,12 @@ impl Crew {
         match self.tab {
             Tab::Requests => self.question().and_then(|id| self.answers.get(id)),
             Tab::Chat => self.selected.as_ref().and_then(|t| self.drafts.get(t)),
-            Tab::Memory => None,
+            Tab::Memory | Tab::Access => None,
         }
         .map_or("", String::as_str)
     }
     fn load(&mut self, host: Arc<dyn AutomationHost>, cx: &mut Context<Action>) {
+        self.mentions.clear();
         cx.cancel(HISTORY);
         self.fetching = false;
         self.loading = true;
@@ -187,6 +201,7 @@ impl Crew {
         self.open_history(host, cx);
     }
     fn open_history(&mut self, host: Arc<dyn AutomationHost>, cx: &mut Context<Action>) {
+        self.mentions.clear();
         cx.cancel(HISTORY);
         self.rev += 1;
         self.error = None;
@@ -217,6 +232,7 @@ impl Crew {
     fn focus(&self, cx: &mut Context<Action>) {
         cx.focus(match self.tab {
             Tab::Memory => "crew-memory",
+            Tab::Access => "crew-access",
             Tab::Requests => "crew-requests",
             Tab::Chat if self.selected.is_none() => "crew-new-bruh",
             Tab::Chat if self.writable() && self.block().is_none() => WRITE,
@@ -337,7 +353,7 @@ impl Sidebar {
                 page.switch(page.tab, (page.index + 1) % page.count(), cx)
             }
             _ if !writable => {}
-            Edit::Draft(value) => {
+            Edit::Draft(value, caret) => {
                 if let Some(question) = page.question() {
                     page.answers.insert(question.to_owned(), value);
                 } else if let Some(target) = page
@@ -346,8 +362,14 @@ impl Sidebar {
                     .filter(|_| page.tab == Tab::Chat && page.block().is_none())
                 {
                     page.drafts.insert(target, value);
+                    page.suggest(caret);
                 }
             }
+            Edit::MoveMention(down) => page.mentions.move_by(down, cx),
+            Edit::Mention(id) if page.tab == Tab::Chat && page.block().is_none() => {
+                page.mention(id, cx)
+            }
+            Edit::HideMentions if page.mentions.visible() => page.mentions.clear(),
             Edit::Review(intent) => page.prepare(intent, cx),
             Edit::New(room) => page.begin(room, true, project, host, cx),
             Edit::Modify if page.selected.is_some() => {

@@ -41,12 +41,15 @@ fn fixture() -> ReactiveSnapshot {
             id: id.into(),
             name: name.into(),
             instructions: job.into(),
-            model: "codex/fixture".into(),
+            model: bruhs_models::agent::AgentProvider::Claude
+                .default_model()
+                .expect("Claude model")
+                .into(),
             project_path: String::new(),
             enabled: true,
             memory: "Talk to the orchard manager before setting dates.".into(),
         });
-        s.bruhs.push(serde_json::from_value(serde_json::json!({"agent_id":id,"name":name,"look":{},"access":{},"status":"asleep"})).expect("synthetic bruh"));
+        s.bruhs.push(serde_json::from_value(serde_json::json!({"agent_id":id,"name":name,"look":{},"access":{"level":"ask"},"status":"asleep"})).expect("synthetic bruh"));
     }
     s.rooms.push(serde_json::from_value(serde_json::json!({"room":{"id":"orchard","name":"Harvest","members":["ada","sol"],"lead":"ada"}})).expect("synthetic room"));
     s.proposals.push(serde_json::from_value(serde_json::json!({"id":"field-note","created_at":1,"status":"pending","change":{"type":"set_memory","agent_id":"ada","memory":"Check the weather before harvesting."}})).expect("synthetic proposal"));
@@ -147,6 +150,30 @@ fn advance(step: Step, directory: &Path, _: &Host) -> Option<Step> {
             press(window, "crew-approve");
             capture(window, directory, "decision");
             esc();
+            press(window, "crew-access");
+            assert!(field("crew-transcript")
+                .string()
+                .to_string()
+                .contains("Ask first"));
+            capture(window, directory, "access");
+            press(window, "crew-full");
+            assert!(field("crew-review-text")
+                .string()
+                .to_string()
+                .contains("Full access"));
+            assert!(window.firstResponder().as_deref() == Some(&*control(window, "crew-cancel")));
+            capture(window, directory, "access-review");
+            esc();
+            assert!(window.firstResponder().as_deref() == Some(&*control(window, "crew-access")));
+            press(window, "crew-computer");
+            assert!(field("crew-review-text")
+                .string()
+                .to_string()
+                .contains("Computer · On"));
+            capture(window, directory, "computer-review");
+            esc();
+            press(window, "crew-conversation");
+            assert_eq!(field("crew-write").string().to_string(), MESSAGE);
             assert!(window.makeFirstResponder(Some(&list)));
             for _ in 0..2 {
                 send_key(window, "\u{f701}", 125, Mod::empty());
@@ -159,6 +186,18 @@ fn advance(step: Step, directory: &Path, _: &Host) -> Option<Step> {
             assert!(transcript.contains("scheduled for Friday"), "{transcript}");
             let editor = field("crew-write");
             assert!(window.makeFirstResponder(Some(&editor)));
+            replace(&editor, "@");
+            let mentions = control(window, "crew-mentions")
+                .downcast::<NSTableView>()
+                .expect("room members");
+            assert!(row_name(&mentions, 1).contains("Sol"));
+            capture(window, directory, "mentions");
+            send_key(window, "\u{f701}", 125, Mod::empty());
+            assert!(window.firstResponder().as_deref() == Some(&*editor));
+            enter(window);
+            let editor = field("crew-write");
+            assert_eq!(editor.string().to_string(), "@Sol ");
+            assert!(window.firstResponder().as_deref() == Some(&*editor));
             replace(&editor, "@Sol Please check the forecast.");
             capture(window, directory, "room");
             press(window, "crew-send");
@@ -167,7 +206,21 @@ fn advance(step: Step, directory: &Path, _: &Host) -> Option<Step> {
             esc();
             press(window, "crew-edit");
             capture(window, directory, "room-settings");
+            press(window, "crew-delete-room");
+            assert!(field("crew-review-text")
+                .string()
+                .to_string()
+                .contains("unsent draft"));
+            capture(window, directory, "delete-room");
             esc();
+            assert!(
+                window.firstResponder().as_deref() == Some(&*control(window, "crew-delete-room"))
+            );
+            esc();
+            assert_eq!(
+                field("crew-write").string().to_string(),
+                "@Sol Please check the forecast."
+            );
             press(window, "crew-chat");
             assert_eq!(draft(window).string().to_string(), DRAFT);
             None

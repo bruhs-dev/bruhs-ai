@@ -1,5 +1,5 @@
 use super::*;
-use bruhs_models::ids::validate_id;
+use bruhs_models::{agent::AgentProvider, ids::validate_id};
 use std::{collections::HashSet, path::Path};
 
 #[derive(Clone, Default)]
@@ -160,6 +160,36 @@ pub(super) fn commit(
             check(&agent.id, true)?;
             identity(agent)?;
         }
+        SetBruh {
+            agent_id,
+            look,
+            access,
+            effort,
+        } => {
+            let old = current_settings(&now, agent_id).ok_or(STALE)?;
+            if old.look != *look
+                || old.effort != *effort
+                || old.access == *access
+                || level_unavailable(access.level, AgentProvider::for_model(&old.model)).is_some()
+                || access.can_deliver && access.level != AccessLevel::Full
+            {
+                return Err(STALE.into());
+            }
+            check(agent_id, raises_access(&old.access, access))?;
+        }
+        SetComputer { agent_id, on } => {
+            let old = current_settings(&now, agent_id).ok_or(STALE)?;
+            if old.computer == *on
+                || computer_switch_off(
+                    old.access.level,
+                    AgentProvider::for_model(&old.model),
+                    Some(now.protocol),
+                )
+            {
+                return Err(STALE.into());
+            }
+            check(agent_id, *on)?;
+        }
         Chat { agent_id, .. } | ResumeBruh { agent_id } => check(agent_id, true)?,
         StopBruh { agent_id } => check(agent_id, false)?,
         StopAll if old.bruhs == now.bruhs && old.agents == now.agents => {}
@@ -211,6 +241,15 @@ pub(super) fn commit(
                 check(id, false)?;
             }
         }
+        DeleteRoom { id } if rooms_ready(now.protocol) => {
+            let room = old.rooms.iter().find(|r| r.room.id == *id).ok_or(STALE)?;
+            if !room.working.is_empty() || !now.rooms.contains(room) {
+                return Err(STALE.into());
+            }
+            for member in &room.room.members {
+                check(member, false)?;
+            }
+        }
         PostRoom { room_id, text } if rooms_ready(now.protocol) => {
             let room = old
                 .rooms
@@ -227,5 +266,23 @@ pub(super) fn commit(
         }
         _ => return Err(STALE.into()),
     }
-    checked(host.change(command)?)
+    let result = checked(host.change(command.clone())?)?;
+    let confirmed = match command {
+        DeleteRoom { id } => !result.rooms.iter().any(|r| r.room.id == id),
+        SetBruh {
+            agent_id, access, ..
+        } => result
+            .bruhs
+            .iter()
+            .any(|b| b.agent_id == agent_id && b.access == access),
+        SetComputer { agent_id, on } => result
+            .bruhs
+            .iter()
+            .any(|b| b.agent_id == agent_id && b.computer == on),
+        _ => true,
+    };
+    if !confirmed {
+        return Err("Couldn’t verify this change. Refresh before trying again.".into());
+    }
+    Ok(result)
 }

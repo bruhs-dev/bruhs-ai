@@ -89,35 +89,42 @@ impl AutomationHost for Host {
     }
 
     fn change(&self, command: ReactiveCommand) -> Result<ReactiveSnapshot, String> {
-        if !matches!(
-            command,
-            ReactiveCommand::SaveScheduledTask {
-                signing_secret: None,
-                destination: None,
-                ..
-            } | ReactiveCommand::SetAutomationEnabled { .. }
-                | ReactiveCommand::Chat { .. }
-                | ReactiveCommand::StopBruh { .. }
-                | ReactiveCommand::ResumeBruh { .. }
-                | ReactiveCommand::StopAll
-                | ReactiveCommand::Apply {
-                    change: bruhs_models::reactive::ReactiveChange::SaveAgent { .. }
-                }
-                | ReactiveCommand::CreateRoom { .. }
-                | ReactiveCommand::UpdateRoom { .. }
-                | ReactiveCommand::PostRoom { .. }
-                | ReactiveCommand::DecideProposal { .. }
-                | ReactiveCommand::DecideApproval { .. }
-                | ReactiveCommand::ApproveRun { .. }
-                | ReactiveCommand::CancelRun { .. }
-                | ReactiveCommand::AnswerOutbox { .. }
-                | ReactiveCommand::DismissOutbox { .. }
-        ) && !matches!(&command, ReactiveCommand::CreateBruh { access, .. } if *access == bruhs_models::crew::BruhAccess::default()
-        ) {
+        if !supported(&command) {
             return Err("Unsupported automation change.".into());
         }
         self.0
             .block_on(owner()?.reactive_command(&command))
             .map_err(|_| "Couldn’t confirm the change. Refresh before trying again.".into())
     }
+}
+
+fn supported(command: &ReactiveCommand) -> bool {
+    matches!(
+        command,
+        ReactiveCommand::SaveScheduledTask {
+            signing_secret: None,
+            destination: None,
+            ..
+        } | ReactiveCommand::SetAutomationEnabled { .. }
+            | ReactiveCommand::Chat { .. }
+            | ReactiveCommand::StopBruh { .. }
+            | ReactiveCommand::ResumeBruh { .. }
+            | ReactiveCommand::StopAll
+            | ReactiveCommand::SetBruh { .. }
+            | ReactiveCommand::SetComputer { .. }
+            | ReactiveCommand::DeleteRoom { .. }
+            | ReactiveCommand::Apply {
+                change: bruhs_models::reactive::ReactiveChange::SaveAgent { .. }
+            }
+            | ReactiveCommand::CreateRoom { .. }
+            | ReactiveCommand::UpdateRoom { .. }
+            | ReactiveCommand::PostRoom { .. }
+            | ReactiveCommand::DecideProposal { .. }
+            | ReactiveCommand::DecideApproval { .. }
+            | ReactiveCommand::ApproveRun { .. }
+            | ReactiveCommand::CancelRun { .. }
+            | ReactiveCommand::AnswerOutbox { .. }
+            | ReactiveCommand::DismissOutbox { .. }
+    ) || matches!(command, ReactiveCommand::CreateBruh { access, .. } if *access == bruhs_models::crew::BruhAccess::default()
+    )
 }
