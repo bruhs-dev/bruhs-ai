@@ -7,6 +7,21 @@ use std::{collections::HashSet, path::Path};
 
 /// Access to the owner's background service. All calls run off the UI thread.
 pub trait AutomationHost: Send + Sync {
+    #[cfg(target_os = "macos")]
+    fn notification_zone(&self) -> String {
+        "UTC".into()
+    }
+    #[cfg(target_os = "macos")]
+    fn notification_preferences(
+        &self,
+        edit: Option<NotificationSettings>,
+    ) -> Result<NotificationSettings, String> {
+        let snapshot = match edit {
+            None => self.snapshot()?,
+            Some(settings) => self.change(ReactiveCommand::SetNotificationSettings { settings })?,
+        };
+        Ok(snapshot.notification_settings)
+    }
     /// Load the current agents, sources, subscriptions and recent run receipts.
     fn snapshot(&self) -> Result<ReactiveSnapshot, String>;
     /// Load a page of run history for a saved agent.

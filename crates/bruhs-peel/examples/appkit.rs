@@ -81,6 +81,9 @@ mod move_in;
 #[cfg(target_os = "macos")]
 #[path = "appkit/native.rs"]
 mod native;
+#[cfg(target_os = "macos")]
+#[path = "appkit/notifications.rs"]
+mod notifications;
 #[path = "appkit/picker.rs"]
 mod picker;
 #[cfg(target_os = "macos")]
@@ -206,6 +209,9 @@ fn main() -> std::io::Result<()> {
             }
             Some("--maintenance") => {
                 return maintenance::run(args.next().expect("capture directory").into())
+            }
+            Some("--notifications") => {
+                return notifications::run(args.next().expect("capture directory").into())
             }
             Some("--vault") => return vault::run(args.next().expect("capture directory").into()),
             Some("--environments") => {

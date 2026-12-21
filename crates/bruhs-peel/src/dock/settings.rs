@@ -11,7 +11,7 @@ mod licenses;
 pub(crate) mod maintenance;
 pub(crate) mod meetings;
 mod navigation;
-mod notifications;
+pub(super) mod notifications;
 pub mod plugins;
 pub(crate) mod providers;
 mod restore;
@@ -528,6 +528,10 @@ impl Sidebar {
         if let Edit::Roles(event) = change {
             return self.roles_edit(event, cx);
         }
+        #[cfg(target_os = "macos")]
+        if let Edit::Notifications(notifications::Change::Agents(event)) = change {
+            return self.agent_notifications(event, cx);
+        }
         let (origin, inbox) = match self.dock.overlay {
             Overlay::Settings(key) | Overlay::Archived(key) | Overlay::Keyboard(key) => {
                 (key, false)
@@ -746,12 +750,17 @@ impl Sidebar {
                         if inbox {
                             self.dock.inbox.back(cx);
                         }
-                        *settings = Settings {
-                            notifications: Some(notifications::Page::default()),
-                            ..Default::default()
-                        };
-                        self.dock.overlay = Overlay::Settings(origin);
-                        cx.focus(notifications::LINK);
+                        #[cfg(target_os = "macos")]
+                        self.open_notifications(origin, cx);
+                        #[cfg(not(target_os = "macos"))]
+                        {
+                            *settings = Settings {
+                                notifications: Some(notifications::Page::default()),
+                                ..Default::default()
+                            };
+                            self.dock.overlay = Overlay::Settings(origin);
+                            cx.focus(notifications::LINK);
+                        }
                     }
                     VOICE => {
                         if inbox {

@@ -275,7 +275,11 @@ impl Sidebar {
             } else if settings.diagnostics {
                 self.dock.diagnostics.view()
             } else if let Some(page) = alerts {
-                self.notifications_page(page)
+                #[cfg(target_os = "macos")]
+                {
+                    lifted = Some(("settings-notifications-scroll", "Notifications"));
+                }
+                self.notifications_page(page, page_width)
             } else if voice_page {
                 self.voice_page()
             } else if settings.providers {

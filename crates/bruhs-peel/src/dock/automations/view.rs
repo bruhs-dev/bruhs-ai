@@ -122,6 +122,10 @@ impl Sidebar {
                 children.push(row(tabs.drain(..2.min(tabs.len()))).height(32).gap(6));
             }
         }
+        #[cfg(target_os = "macos")]
+        if page.host.is_some() && page.active.is_none() {
+            children.push(crate::dock::settings::notifications::agents::shortcut());
+        }
         let writable = page.tab == Tab::Scheduled
             && page.data.remote.is_some()
             && self.can_change_automations();

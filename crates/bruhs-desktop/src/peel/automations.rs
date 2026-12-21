@@ -43,7 +43,40 @@ fn private_work(db: &Path, id: &str, project: &Path) -> bool {
 #[path = "automations/tests.rs"]
 mod tests;
 
+#[cfg(target_os = "macos")]
+async fn notification_preferences(
+    client: &ServerClient,
+    edit: Option<bruhs_models::reactive::NotificationSettings>,
+) -> Result<bruhs_models::reactive::NotificationSettings, String> {
+    let snapshot = match edit {
+        None => client.reactive_snapshot().await,
+        Some(settings) => {
+            client
+                .reactive_command(&ReactiveCommand::SetNotificationSettings { settings })
+                .await
+        }
+    }
+    .map_err(|_| "Could not access notification preferences.")?;
+    Ok(snapshot.notification_settings)
+}
 impl AutomationHost for Host {
+    #[cfg(target_os = "macos")]
+    fn notification_zone(&self) -> String {
+        bruhs_core::reactive::clock::local_zone_name()
+    }
+    #[cfg(target_os = "macos")]
+    fn notification_preferences(
+        &self,
+        edit: Option<bruhs_models::reactive::NotificationSettings>,
+    ) -> Result<bruhs_models::reactive::NotificationSettings, String> {
+        let client = owner()?
+            .local_owner_client()
+            .map_err(|_| "A local owner service is required.")?;
+        if client.owner_token().is_none() {
+            return Err("A local owner service is required.".into());
+        }
+        self.0.block_on(notification_preferences(&client, edit))
+    }
     fn snapshot(&self) -> Result<ReactiveSnapshot, String> {
         self.0.block_on(owner()?.reactive_snapshot()).map_err(|_| {
             "Couldn’t load schedules. Check the background service and refresh.".into()
