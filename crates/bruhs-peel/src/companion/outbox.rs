@@ -172,6 +172,14 @@ impl Inbox {
         self.can_submit(scope) && (scope != MobileScope::LinkedDrafts || self.can_queue())
     }
 
+    pub(super) fn can_change_model(&self) -> bool {
+        self.can_queue()
+            && self
+                .outbox
+                .as_ref()
+                .is_none_or(|q| !q.offline && q.state.pending.is_none() && q.state.next().is_none())
+    }
+
     fn can_submit(&self, scope: MobileScope) -> bool {
         self.foreground
             && self.pages.connection.as_ref().is_some_and(|c| {

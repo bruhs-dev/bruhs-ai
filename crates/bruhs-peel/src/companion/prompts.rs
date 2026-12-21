@@ -249,27 +249,7 @@ impl Inbox {
         } else {
             "Saved prompts"
         };
-        let h = (conversation::review_lines(title, room - 48., text.size, 3) * display(20)).max(44);
-        let mut items = vec![row([
-            heading("panel-title", title)
-                .height(h)
-                .control_style(ControlStyle {
-                    text: TextStyle {
-                        size: text.size,
-                        ..theme.heading
-                    },
-                    ..Default::default()
-                }),
-            self.icon_action(
-                "close-panel",
-                "Close panel",
-                asset!("x"),
-                Action::Prompts(Edit::Close),
-            ),
-        ])
-        .gap(4)
-        .height(h)
-        .center_items()];
+        let mut items = Vec::new();
         let action = |key, title: &str, edit, active: bool| {
             let mut style = crate::appearance::outline(&theme, theme.surface);
             style.text = text;
@@ -417,6 +397,43 @@ impl Inbox {
                     }),
             );
         }
+        Some(self.phone_tray(bounds, title, Action::Prompts(Edit::Close), items))
+    }
+
+    pub(super) fn phone_tray(
+        &self,
+        bounds: Rect,
+        title: &'static str,
+        close: Action,
+        mut items: Vec<View<Action>>,
+    ) -> View<Action> {
+        let (heading_key, close_key, panel_key) = match close {
+            Action::Command(_) => ("models-heading", "close-models", "model-panel"),
+            _ => ("panel-title", "close-panel", "prompt-panel"),
+        };
+        let theme = crate::appearance::theme_for(self.mode);
+        let ink = theme.heading.foreground.unwrap_or(theme.window);
+        let room = (bounds.width.min(760.) - 42.).max(1.);
+        let h =
+            (conversation::review_lines(title, room - 48., display(14), 3) * display(20)).max(44);
+        items.insert(
+            0,
+            row([
+                heading(heading_key, title)
+                    .height(h)
+                    .control_style(ControlStyle {
+                        text: TextStyle {
+                            size: display(14),
+                            ..theme.heading
+                        },
+                        ..Default::default()
+                    }),
+                self.icon_action(close_key, "Close panel", asset!("x"), close),
+            ])
+            .gap(4)
+            .height(h)
+            .center_items(),
+        );
         let content = column(items)
             .gap(4)
             .padding(8)
@@ -426,11 +443,9 @@ impl Inbox {
             .padding(1)
             .corner_radius(14)
             .background(crate::appearance::overlay(theme.surface, ink, 8));
-        Some(
-            column([panel])
-                .padding_xy(12, 4)
-                .scroll_y_fit("prompt-panel")
-                .scroll_label("Thread options"),
-        )
+        column([panel])
+            .padding_xy(12, 4)
+            .scroll_y_fit(panel_key)
+            .scroll_label(title)
     }
 }

@@ -297,3 +297,167 @@ fn phone_live_approval_marks_allow_unavailable_when_only_denial_remains() {
     );
     assert!(ui.take_requests().is_empty());
 }
+
+#[test]
+fn phone_thread_models_cancel_results_on_background_and_do_not_reopen() {
+    use crate::companion::pages::{Data, Request};
+    let mut model = inbox(true, "keep this draft");
+    let c = model.pages.connection.as_mut().unwrap();
+    c.submit = Some(Arc::new(|_| panic!("no model changes")));
+    c.read = Arc::new(|request| {
+        assert!(matches!(request,Request::ThreadModels(ref id) if id=="test"));
+        Ok(Data::Models(vec![]))
+    });
+    let mut ui = Session::with_scroll_areas(Paired::with_test_inbox(model), 390., 844.);
+    assert!(ui.input("thread-model", Input::Activate));
+    let result = ui.take_requests().pop().unwrap().run().unwrap();
+    ui.set_active(false);
+    assert!(
+        !ui.complete(result),
+        "background accepted stale thread models"
+    );
+    ui.set_active(true);
+    assert!(ui.node("models-heading").is_none());
+    assert!(ui.node("thread-model").unwrap().control.is_enabled());
+    assert!(ui.take_requests().is_empty());
+}
+
+#[test]
+fn phone_thread_models_reject_a_choice_after_the_live_model_changes() {
+    use crate::companion::pages::Data;
+    use bruhs_models::{agent::AgentProvider, runtime_models::ModelChoice};
+    let mut model = inbox(true, "draft");
+    let Some(History::Ready(current)) = &model.history else {
+        unreachable!()
+    };
+    let mut initial = current.source().clone();
+    initial.model = "first".into();
+    let mut next = initial.clone();
+    next.model = "changed-on-host".into();
+    let c = model.pages.connection.as_mut().unwrap();
+    c.submit = Some(Arc::new(|_| panic!("stale choice sent")));
+    c.read = Arc::new(|_| {
+        Ok(Data::Models(vec![ModelChoice {
+            id: "other".into(),
+            label: "Other".into(),
+            provider: AgentProvider::Codex,
+        }]))
+    });
+    attach(&mut model, vec![Ok(next)]);
+    let mut ui = Session::with_scroll_areas(Paired::with_test_inbox(model), 390., 844.);
+    ui.dispatch(Action::Read(0, None, Some(Arc::new(initial))));
+    assert!(ui.input("thread-model", Input::Activate));
+    let result = ui.take_requests().pop().unwrap().run().unwrap();
+    assert!(ui.complete(result));
+    assert!(ui.node("thread-models").is_some());
+    ui.poll_local(|| {});
+    ui.input("thread-models", Input::Open(0));
+    assert!(
+        ui.take_requests().is_empty(),
+        "stale picker overwrote a live model change"
+    );
+    assert!(ui.node("thread-models").is_none());
+    assert!(ui.node("thread-model").is_some());
+}
+
+#[test]
+fn phone_thread_models_offer_retry_after_a_failed_lookup() {
+    use crate::companion::pages::Data;
+    let mut model = inbox(true, "local text");
+    let c = model.pages.connection.as_mut().unwrap();
+    c.submit = Some(Arc::new(|_| panic!("retry sent a command")));
+    let calls = AtomicUsize::new(0);
+    c.read = Arc::new(move |_| match calls.fetch_add(1, Ordering::SeqCst) {
+        0 => Err(Failure::Unavailable),
+        1 => Ok(Data::Models(vec![])),
+        _ => panic!("unexpected model read"),
+    });
+    let mut ui = Session::with_scroll_areas(Paired::with_test_inbox(model), 390., 844.);
+    assert!(ui.input("thread-model", Input::Activate));
+    let result = ui.take_requests().pop().unwrap().run().unwrap();
+    assert!(ui.complete(result));
+    assert!(
+        ui.input("retry-models", Input::Activate),
+        "failed thread model lookup lost its retry action"
+    );
+    let result = ui.take_requests().pop().unwrap().run().unwrap();
+    assert!(ui.complete(result));
+    assert!(ui.node("no-models").is_some());
+    assert!(ui.node("retry-models").is_some());
+    assert!(ui.input("back", Input::Activate));
+    assert!(ui.node("thread-model").is_some());
+    assert!(ui.take_requests().is_empty());
+}
+
+#[test]
+fn phone_thread_models_reject_row_actions_after_reopening() {
+    use crate::companion::{commands::Command, pages::Data};
+    use bruhs_models::{agent::AgentProvider, runtime_models::ModelChoice};
+    let mut model = inbox(true, "existing text");
+    let c = model.pages.connection.as_mut().unwrap();
+    c.submit = Some(Arc::new(|_| panic!("stale choice submitted")));
+    let calls = AtomicUsize::new(0);
+    c.read = Arc::new(move |_| {
+        let label = if calls.fetch_add(1, Ordering::SeqCst) == 0 {
+            "First"
+        } else {
+            "Second"
+        };
+        Ok(Data::Models(vec![ModelChoice {
+            id: label.into(),
+            label: label.into(),
+            provider: AgentProvider::Codex,
+        }]))
+    });
+    let mut ui = Session::with_scroll_areas(Paired::with_test_inbox(model), 390., 844.);
+    let open = |ui: &mut Session<Paired>| {
+        assert!(ui.input("thread-model", Input::Activate));
+        let result = ui.take_requests().pop().unwrap().run().unwrap();
+        assert!(ui.complete(result));
+        let Control::List { rows, .. } = &ui.node("thread-models").unwrap().control else {
+            unreachable!()
+        };
+        rows.items()[0].id
+    };
+    let stale = open(&mut ui);
+    assert!(ui.input("back", Input::Activate));
+    let current = open(&mut ui);
+    ui.dispatch(Action::Command(Command::Pick(stale)));
+    assert!(
+        ui.take_requests().is_empty(),
+        "a stale model row selected a different model after reopening"
+    );
+    assert_ne!(stale, current);
+    assert!(ui.input("back", Input::Activate));
+}
+
+#[test]
+fn phone_thread_models_explicit_cancellation_and_denied_access_never_submit() {
+    use crate::companion::commands::Command;
+    for denied in ["revoked", "expired", "read", "prompt", "inactive"] {
+        let mut model = inbox(true, "local");
+        let c = model.pages.connection.as_mut().unwrap();
+        c.submit = Some(Arc::new(|_| panic!("unexpected model command")));
+        match denied {
+            "revoked" => c.device.revoked = true,
+            "expired" => c.device.expires_at_ms = 0,
+            "read" => {
+                c.device.scopes.remove(&MobileScope::Read);
+            }
+            "prompt" => {
+                c.device.scopes.remove(&MobileScope::Prompt);
+            }
+            _ => {}
+        }
+        let mut ui = Session::with_scroll_areas(Paired::with_test_inbox(model), 390., 844.);
+        ui.set_active(denied != "inactive");
+        ui.dispatch(Action::Command(Command::Models));
+        assert!(
+            ui.take_requests().is_empty(),
+            "model lookup ignored {denied} access"
+        );
+        ui.dispatch(Action::Command(Command::Cancel));
+        assert!(ui.node("models-heading").is_none());
+        assert!(ui.take_requests().is_empty());
+    }
+}

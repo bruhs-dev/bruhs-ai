@@ -3,6 +3,7 @@
 use super::*;
 use bruhs_models::{mobile::*, runtime_models::ModelChoice};
 use outbox::SendState;
+mod models;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Outcome {
@@ -32,7 +33,7 @@ pub(super) struct Commands {
     pending: Option<Arc<MobileAction>>,
     pub(super) terminal: Option<Arc<()>>,
     pub(super) file: Option<u64>,
-    models: Option<Vec<ModelChoice>>,
+    models: Option<models::Picker>,
     pub(super) loading: bool,
     pub notice: Option<&'static str>,
     pub review: bool,
@@ -47,6 +48,7 @@ impl Commands {
     }
 
     pub fn cancel_loading(&mut self, cx: &mut Context<Action>) {
+        self.models = None;
         if self.loading {
             self.loading = false;
             cx.cancel("thread-models");
@@ -58,30 +60,6 @@ impl Commands {
             || self.file.is_some()
             || self.delivery.is_some()
             || self.terminal.is_some()
-    }
-
-    pub fn selection(&self) -> Option<View<Action>> {
-        let choices = self.models.as_ref()?;
-        let rows = Rows::new(
-            (0u64..)
-                .zip(choices)
-                .map(|(id, m)| Item::new(id, format!("Use {}, {}", m.label, m.provider.label()))),
-        )
-        .expect("model indices");
-        Some(
-            column([
-                button("back", "Back", Action::Command(Command::Cancel)).height(44),
-                heading("models-heading", "Thread model"),
-                if choices.is_empty() {
-                    label("no-models", "No models available for this project.")
-                } else {
-                    list_box("thread-models", "Models", rows, |id| {
-                        Action::Command(Command::Pick(id))
-                    })
-                },
-            ])
-            .padding(16),
-        )
     }
 }
 
@@ -150,6 +128,15 @@ impl Inbox {
                     self.reload_outbox(reason == paired::Failure::Unavailable, cx);
                 }
             }
+            return;
+        }
+        if matches!(cmd, Command::Cancel) {
+            self.commands.cancel_loading(cx);
+            cx.focus("thread-model");
+            return;
+        }
+        if let Command::Choices(values) = cmd {
+            self.finish_models(values, cx);
             return;
         }
         if self.capture.active() {
@@ -222,61 +209,34 @@ impl Inbox {
                 }
             }
             Command::Models => {
-                if thread.state != MobileThreadState::Idle {
-                    return;
-                }
-                let id = thread.id.clone();
-                let read = c.read.clone();
-                self.commands.loading = true;
-                self.commands.notice = None;
-                cx.latest("thread-models", move || {
-                    match read(pages::Request::ThreadModels(id)) {
-                        Ok(pages::Data::Models(values)) => {
-                            Action::Command(Command::Choices(Some(Arc::new(values))))
-                        }
-                        Err(paired::Failure::Access) => {
-                            Action::Connection(paired::Event::Failed(paired::Failure::Access))
-                        }
-                        _ => Action::Command(Command::Choices(None)),
-                    }
-                });
+                self.start_models(cx);
                 return;
             }
-            Command::Choices(values) => {
-                self.commands.loading = false;
-                if values.is_none() {
-                    self.commands.notice = Some("Couldn’t load models.");
-                }
-                self.commands.models = values.map(Arc::unwrap_or_clone);
-                return;
-            }
-            Command::Cancel => {
-                self.commands.models = None;
-                return;
-            }
+            Command::Cancel | Command::Choices(_) => return,
             Command::Pick(key) => {
-                if thread.state != MobileThreadState::Idle {
-                    return;
-                }
                 let Some(model) = self
                     .commands
                     .models
                     .as_ref()
-                    .and_then(|m| usize::try_from(key).ok().and_then(|i| m.get(i)))
-                    .cloned()
+                    .and_then(|picker| picker.choice(key, snapshot.source()))
                 else {
                     return;
                 };
+                if !self.can_change_model() {
+                    self.commands.cancel_loading(cx);
+                    return;
+                }
                 let expected_model = snapshot.model().to_owned();
                 let thread_id = thread.id.clone();
-                self.commands.models = None;
-                if model.id == expected_model {
+                self.commands.cancel_loading(cx);
+                cx.focus("thread-model");
+                if model == expected_model {
                     return;
                 }
                 MobileAction::SetModel {
                     thread_id,
                     expected_model,
-                    model: model.id,
+                    model,
                 }
             }
             Command::Submitted(..) => return,
@@ -287,6 +247,7 @@ impl Inbox {
             let result = post((*work).clone());
             Action::Command(Command::Submitted(work, result))
         }) {
+            self.commands.cancel_loading(cx);
             self.commands.notice = None;
             cx.cancel("history");
             self.follow(cx);

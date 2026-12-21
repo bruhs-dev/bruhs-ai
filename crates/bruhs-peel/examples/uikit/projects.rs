@@ -5,6 +5,8 @@ mod answers;
 pub(crate) mod connections;
 #[path = "keys.rs"]
 mod keys;
+#[path = "models.rs"]
+mod models;
 #[path = "preferences.rs"]
 pub(crate) mod preferences;
 #[path = "search.rs"]

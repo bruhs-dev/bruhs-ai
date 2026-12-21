@@ -282,6 +282,7 @@ impl Inbox {
             }
         } else {
             self.pages.close_review();
+            self.commands.cancel_loading(cx);
             self.cancel_terminal(cx);
             if let Some(changes) = &mut self.changes {
                 changes.suspend(cx);

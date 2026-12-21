@@ -19,6 +19,7 @@ pub(crate) fn enabled() -> bool {
         || super::tasks::mode().is_some()
         || super::answers::mode().is_some()
         || super::terminal::mode().is_some()
+        || super::models::mode().is_some()
 }
 
 fn hosts() -> Vec<Computer> {
@@ -55,6 +56,9 @@ pub(crate) fn app() -> Paired {
     }
     if let Some(mode) = super::terminal::mode() {
         return super::terminal::app(mode);
+    }
+    if let Some(mode) = super::models::mode() {
+        return super::models::app(mode);
     }
     if let Some(mode) = super::tasks::mode() {
         return super::tasks::app(mode);
@@ -123,6 +127,9 @@ pub(crate) fn check(root: &UIView) -> Option<&'static str> {
     }
     if let Some(mode) = super::terminal::mode() {
         return super::terminal::check(root, mode);
+    }
+    if let Some(mode) = super::models::mode() {
+        return super::models::check(root, mode);
     }
     if let Some(mode) = super::tasks::mode() {
         return super::tasks::check(root, mode);

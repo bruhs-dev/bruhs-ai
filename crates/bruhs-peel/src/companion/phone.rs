@@ -306,6 +306,7 @@ impl Inbox {
         }];
         if writable {
             let (model, name) = self.composer_model();
+            let picker = self.commands.models_open();
             let model_width =
                 u16::try_from(name.chars().count().min(18)).expect("bounded title") * 8 + 36;
             let model_size = scaled(p.body.size).min(18);
@@ -327,26 +328,39 @@ impl Inbox {
             actions_width += model_width + 4;
             actions.push(
                 row([
-                    button("thread-model", &name, Action::Command(Command::Models))
-                        .width(model_width)
-                        .height(44)
-                        .enabled(ready && thread.state == MobileThreadState::Idle)
-                        .control_style(ControlStyle {
-                            text: TextStyle {
-                                size: model_size,
-                                ..p.body
-                            },
-                            image: provider_mark(model),
-                            icon_only: model_width < fallback_width,
-                            accessibility_label: Some(format!("Thread model, {name}")),
-                            radius: 22,
-                            fill: Some(overlay(
+                    button(
+                        "thread-model",
+                        &name,
+                        Action::Command(if picker {
+                            Command::Cancel
+                        } else {
+                            Command::Models
+                        }),
+                    )
+                    .expanded(picker)
+                    .width(model_width)
+                    .height(44)
+                    .enabled(ready || picker)
+                    .control_style(ControlStyle {
+                        text: TextStyle {
+                            size: model_size,
+                            ..p.body
+                        },
+                        image: provider_mark(model),
+                        icon_only: model_width < fallback_width,
+                        accessibility_label: Some(format!("Thread model, {name}")),
+                        radius: 22,
+                        fill: Some(if picker {
+                            theme.selection
+                        } else {
+                            overlay(
                                 theme.surface,
                                 Rgb::from_hex(p.palette.text[0]),
                                 if theme.dark { 5 } else { 4 },
-                            )),
-                            ..Default::default()
+                            )
                         }),
+                        ..Default::default()
+                    }),
                     spacer(),
                 ])
                 .gap(0)

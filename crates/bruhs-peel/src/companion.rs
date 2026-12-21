@@ -290,7 +290,9 @@ impl Inbox {
             self.history = Some(History::Loading);
         }
         self.stop_follow(cx);
-        self.commands.cancel_loading(cx);
+        if self.commands.loading {
+            self.commands.cancel_loading(cx);
+        }
         self.reading = true;
         self.pending_page = before;
         self.earlier_failed = false;
@@ -304,7 +306,13 @@ impl Inbox {
         });
     }
 
-    fn apply_snapshot(&mut self, key: u64, snapshot: Arc<MobileThreadSnapshot>) {
+    fn apply_snapshot(
+        &mut self,
+        key: u64,
+        snapshot: Arc<MobileThreadSnapshot>,
+        cx: &mut Context<Action>,
+    ) {
+        self.commands.revalidate_models(&snapshot, cx);
         let thread = &mut self.threads[usize::try_from(key).expect("valid catalog index")];
         let changed = *thread != snapshot.thread;
         if changed {
@@ -428,12 +436,12 @@ impl App for Inbox {
             return view;
         }
         if !self.phone_layout() {
-            if let Some(view) = self.prompts_view(bounds) {
+            if let Some(view) = self
+                .model_picker(bounds)
+                .or_else(|| self.prompts_view(bounds))
+            {
                 return view;
             }
-        }
-        if let Some(view) = self.commands.selection() {
-            return view;
         }
         if let Some(changes) = &self.changes {
             return changes.view(self.mode, bounds);
@@ -521,7 +529,10 @@ impl App for Inbox {
             let composer_start = detail.len();
             self.composer(thread, &mut detail, bounds);
             if self.phone_layout() {
-                if let Some(panel) = self.prompts_view(bounds) {
+                if let Some(panel) = self
+                    .model_picker(bounds)
+                    .or_else(|| self.prompts_view(bounds))
+                {
                     use bruhs_models::num::ToIntSaturating;
                     let room =
                         bounds.height - detail.iter().map(View::natural_height).sum::<f64>() - 52.;
@@ -746,6 +757,7 @@ impl App for Inbox {
                 return;
             }
             Action::Refresh => {
+                self.commands.cancel_loading(cx);
                 self.prompts = Default::default();
                 self.load(None, cx);
                 return;
@@ -778,6 +790,7 @@ impl App for Inbox {
                     return;
                 }
                 let Some(snapshot) = result else {
+                    self.commands.cancel_loading(cx);
                     if let Some(History::Ready(page)) =
                         self.history.as_mut().filter(|_| unavailable)
                     {
@@ -808,7 +821,7 @@ impl App for Inbox {
                     }
                     self.deliver_next(cx);
                 }
-                self.apply_snapshot(key, snapshot);
+                self.apply_snapshot(key, snapshot, cx);
                 self.follow(cx);
                 return;
             }
