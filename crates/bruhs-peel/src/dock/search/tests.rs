@@ -135,14 +135,14 @@ fn workspace_search_suppresses_old_results_after_exit_and_rejects_invalid_source
     let invalid = json!({"knowledge_documents":[doc,doc]}).to_string();
     fs::write(&path, &invalid).unwrap();
     complete(&mut ui);
-    assert!(ui.model().dock.search.failed);
+    assert!(ui.model().dock.search.pool.failed);
     assert!(ui.input(QUERY, Input::Edit("Duplicate".into())));
     assert!(ui.node(LIST).is_none());
     assert_eq!(fs::read_to_string(&path).unwrap(), invalid);
     saved(&path);
     assert!(ui.input("search-refresh", Input::Activate));
     complete(&mut ui);
-    assert!(!ui.model().dock.search.failed);
+    assert!(!ui.model().dock.search.pool.failed);
     assert!(ui.input(QUERY, Input::Edit("Laundry".into())));
     assert!(ui.node(LIST).is_some());
     #[cfg(unix)]
@@ -165,7 +165,7 @@ fn workspace_search_routes_to_live_records_with_original_edit_permissions() {
         "meeting_notes":[MeetingNote::new("Meeting".into(),"Agreements".into(),1).unwrap()]
     })).unwrap();
     let mut app = crate::snapshot::decode(&bytes, bruhs_models::EpochMs::now()).unwrap();
-    let search = index::local(&app);
+    let search = pool::Projection::new(&app).build();
     for query in ["private", "invisible"] {
         assert!(search.search(query, 1).is_empty());
     }
@@ -214,4 +214,68 @@ fn workspace_search_keeps_an_open_scheduling_link_while_saved_hits_arrive() {
     assert!(ui.input("search-return", Input::Activate));
     assert_eq!(ui.model().dock.search.rows.items().len(), 2);
     assert_eq!(ui.take_focus(), Some(QUERY));
+}
+
+#[test]
+#[ignore = "manual large synthetic workspace timings"]
+fn workspace_search_latency() {
+    use std::time::Instant;
+    let threads = (0..400).map(|n| {
+        let messages = (0..16).map(|m| {
+            let body = if n == 211 && m == 15 {
+                "orchard-sentinel".into()
+            } else {
+                "The route crosses scenic terrain and small villages. ".repeat(40)
+            };
+            json!({"role":"assistant","content":body})
+        }).collect::<Vec<_>>();
+        json!({"id":format!("thread{n}"),"title":format!("Report {n}"),"project_name":"","messages":messages})
+    }).collect::<Vec<_>>();
+    let bytes = serde_json::to_vec(&json!({"threads":threads})).unwrap();
+    let app = crate::snapshot::decode(&bytes, bruhs_models::EpochMs::now()).unwrap();
+    let mut ui = Session::new(app, 1280., 780.);
+    ui.take_requests();
+    for (key, query, results) in [
+        (Shortcut::character('f', true, false), QUERY, LIST),
+        (
+            Shortcut::character('k', false, false),
+            "command-query",
+            "command-results",
+        ),
+    ] {
+        for _ in 0..3 {
+            let now = Instant::now();
+            assert!(ui.shortcut(key, Some("draft")));
+            let opening = now.elapsed();
+            let mut peak = std::time::Duration::ZERO;
+            for text in ["orchard", "orchard-sentinel"] {
+                let start = Instant::now();
+                assert!(ui.input(query, Input::Edit(text.into())));
+                peak = peak.max(start.elapsed());
+                loop {
+                    let requests = ui.take_requests();
+                    if requests.is_empty() {
+                        break;
+                    }
+                    for job in requests {
+                        if let Some(result) = job.run() {
+                            let start = Instant::now();
+                            ui.complete(result);
+                            peak = peak.max(start.elapsed());
+                        }
+                    }
+                }
+                assert!(ui.node(results).is_some());
+            }
+            eprintln!(
+                "{query}, {} bytes: open {opening:?}, max UI update {peak:?}, total {:?}",
+                bytes.len(),
+                now.elapsed()
+            );
+            assert!(ui.input(query, Input::Cancel));
+            if query == QUERY {
+                assert!(ui.input(query, Input::Cancel));
+            }
+        }
+    }
 }

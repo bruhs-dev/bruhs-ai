@@ -3,8 +3,11 @@ use bruhs_models::{SearchHit, SearchIndex, SearchKind as Kind};
 use peel::{TextBuffer, TextSnapshot};
 use std::sync::Arc;
 mod index;
+mod pool;
+pub(crate) use pool::Pool;
 mod view;
 
+const RANK: Key = "workspace-search-rank";
 const READ: Key = "workspace-search-read";
 const QUERY: Key = "search-query";
 const LIST: Key = "search-results";
@@ -56,7 +59,8 @@ impl Filter {
 #[derive(Clone)]
 pub(crate) enum Edit {
     Refresh,
-    Loaded(Result<Arc<index::Catalog>, ()>),
+    Loaded(Pool),
+    Ranked(Arc<[SearchHit]>),
     Query(String),
     Filter(Filter),
     Open(u64),
@@ -71,12 +75,10 @@ fn edit(event: Edit) -> Action {
 pub(crate) struct Search {
     query: String,
     filter: Filter,
-    local: SearchIndex,
-    saved: Arc<index::Catalog>,
-    loading: bool,
-    failed: bool,
+    pool: Pool,
+    pending: bool,
     first: u64,
-    hits: Vec<SearchHit>,
+    hits: Arc<[SearchHit]>,
     rows: Rows,
     detail: Option<(Arc<bruhs_models::SearchDocument>, TextSnapshot)>,
 }
@@ -84,6 +86,7 @@ pub(crate) struct Search {
 impl Search {
     pub(crate) fn leave(&mut self, cx: &mut Context<Action>) {
         cx.cancel(READ);
+        cx.cancel(RANK);
         *self = Self {
             first: self.first + LIMIT as u64,
             ..Self::default()
@@ -91,22 +94,27 @@ impl Search {
     }
 
     fn visible(&self) -> impl Iterator<Item = &SearchHit> {
-        self.hits.iter().filter(|hit| self.filter.includes(hit))
+        self.hits
+            .iter()
+            .filter(|hit| self.filter.includes(hit))
+            .take(LIMIT)
     }
     fn rank(&mut self, cx: &mut Context<Action>) {
-        self.hits = self.local.search(&self.query, LIMIT);
-        self.hits
-            .extend(self.saved.index.search(&self.query, LIMIT));
-        self.hits
-            .sort_by_key(|hit| std::cmp::Reverse((hit.score, hit.document.updated_at_ms)));
-        self.hits.truncate(LIMIT);
+        let results = self.pool.query(
+            &self.query,
+            usize::MAX,
+            RANK,
+            |hits| edit(Edit::Ranked(hits)),
+            cx,
+        );
+        self.pending = results.is_none();
+        self.hits = results.unwrap_or_default();
         self.select_first(cx);
     }
     fn select_first(&mut self, cx: &mut Context<Action>) {
         self.first += LIMIT as u64;
         self.rows = self.results();
-        self.detail = None;
-        if !self.rows.items().is_empty() {
+        if self.detail.is_none() && !self.rows.items().is_empty() {
             cx.select(LIST, self.first);
         }
     }
@@ -124,19 +132,11 @@ impl Sidebar {
         self.dock.agenda.drawer = false;
         self.compact_detail = true;
         self.dock.page = Page::Search;
-        let path = self.dock.library.source.clone();
-        let local = index::local(self);
+        let pool = Pool::start(self, READ, |pool| edit(Edit::Loaded(pool)), cx);
         let search = &mut self.dock.search;
-        search.local = local;
-        search.saved = Arc::default();
-        search.loading = path.is_some();
-        search.failed = false;
+        search.pool = pool;
+        search.detail = None;
         search.rank(cx);
-        if let Some(path) = path {
-            cx.latest(READ, move || {
-                edit(Edit::Loaded(index::read(&path).map(Arc::new)))
-            });
-        }
         cx.focus(QUERY);
     }
 
@@ -145,29 +145,32 @@ impl Sidebar {
     }
 
     pub(super) fn search_event(&mut self, cmd: Edit, cx: &mut Context<Action>) {
-        if self.dock.page != Page::Search || (self.dock.open() && !matches!(cmd, Edit::Loaded(_))) {
+        if self.dock.page != Page::Search
+            || (self.dock.open() && !matches!(cmd, Edit::Loaded(_) | Edit::Ranked(_)))
+        {
             return;
         }
         let search = &mut self.dock.search;
         match cmd {
             Edit::Refresh => self.open_search(cx),
-            Edit::Loaded(result) if search.loading => {
-                search.loading = false;
-                match result {
-                    Ok(data) => search.saved = data,
-                    Err(()) => search.failed = true,
-                }
-                let detail = search.detail.take();
+            Edit::Loaded(pool) if search.pool.loading => {
+                search.pool = pool;
                 search.rank(cx);
-                search.detail = detail;
             }
-            Edit::Loaded(_) => {}
+            Edit::Ranked(hits) if search.pending => {
+                search.hits = hits;
+                search.pending = false;
+                search.select_first(cx);
+            }
+            Edit::Loaded(_) | Edit::Ranked(_) => {}
             Edit::Query(query) => {
                 search.query = query;
+                search.detail = None;
                 search.rank(cx);
             }
             Edit::Filter(filter) => {
                 search.filter = filter;
+                search.detail = None;
                 search.select_first(cx);
                 cx.focus(QUERY);
             }
@@ -184,9 +187,18 @@ impl Sidebar {
                 let Some(hit) = search.visible().nth(i).cloned() else {
                     return;
                 };
-                if let Err(error) = self.open_hit(hit, cx) {
-                    cx.announce(&error);
-                    cx.focus(QUERY);
+                let captured = search.pool.captured(&hit.document.id);
+                let doc = hit.document.clone();
+                match self.open_record_hit(hit, captured, cx) {
+                    Ok(Some(detail)) => {
+                        self.dock.search.detail = Some((doc, detail));
+                        cx.focus("search-return");
+                    }
+                    Ok(None) => {}
+                    Err(error) => {
+                        cx.announce(&error);
+                        cx.focus(QUERY);
+                    }
                 }
             }
             Edit::Cancel => {
@@ -208,7 +220,12 @@ impl Sidebar {
             }
         }
     }
-    fn open_hit(&mut self, hit: SearchHit, cx: &mut Context<Action>) -> Result<(), String> {
+    pub(crate) fn open_record_hit(
+        &mut self,
+        hit: SearchHit,
+        captured: bool,
+        cx: &mut Context<Action>,
+    ) -> Result<Option<TextSnapshot>, String> {
         let doc = hit.document;
         let id = &doc.id;
         match doc.kind {
@@ -220,22 +237,18 @@ impl Sidebar {
                     .ok_or("This thread is no longer available.")?;
                 self.activate_thread(thread, cx);
             }
-            Kind::Task => return self.open_task_record(id, cx),
-            Kind::Project => return self.open_project_record(id, cx),
-            Kind::Event => return self.open_event_record(id, cx),
-            Kind::MeetingNote => return self.open_meeting_record(id, cx),
-            Kind::Document if !self.dock.search.saved.captured_notes.contains(id) => {
-                return self.open_library_record(Page::Knowledge, id, cx)
-            }
-            Kind::Clip => {
-                return self.open_saved_record(
-                    Page::Knowledge,
-                    bruhs_models::models::ui::KnowledgeKindFilter::Sources,
-                    id,
-                    cx,
-                )
-            }
-            Kind::Person => return self.open_library_record(Page::People, id, cx),
+            Kind::Task => self.open_task_record(id, cx)?,
+            Kind::Project => self.open_project_record(id, cx)?,
+            Kind::Event => self.open_event_record(id, cx)?,
+            Kind::MeetingNote => self.open_meeting_record(id, cx)?,
+            Kind::Document if !captured => self.open_library_record(Page::Knowledge, id, cx)?,
+            Kind::Clip => self.open_saved_record(
+                Page::Knowledge,
+                bruhs_models::models::ui::KnowledgeKindFilter::Sources,
+                id,
+                cx,
+            )?,
+            Kind::Person => self.open_library_record(Page::People, id, cx)?,
             _ => {
                 let mut text = TextBuffer::default();
                 let theme = appearance::theme();
@@ -244,11 +257,10 @@ impl Sidebar {
                 text.push_styled(&doc.subtitle, theme.secondary);
                 text.push("\n\n");
                 text.push(&doc.body);
-                self.dock.search.detail = Some((doc, text.snapshot()));
-                cx.focus("search-return");
+                return Ok(Some(text.snapshot()));
             }
         }
-        Ok(())
+        Ok(None)
     }
 }
 

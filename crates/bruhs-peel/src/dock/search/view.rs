@@ -136,7 +136,7 @@ impl Sidebar {
             heading("search-title", "Search"),
             button("search-refresh", "Refresh", edit(Edit::Refresh))
                 .width(72)
-                .enabled(!search.loading),
+                .enabled(!search.pool.loading),
             button("search-chat", "Chat", action(Event::Chat)).width(48),
         ])
         .height(if compact { 44 } else { 32 })
@@ -157,15 +157,15 @@ impl Sidebar {
                     .gap(4)
             }));
         }
-        let status = if search.failed {
+        let status = if search.pool.failed {
             "Couldn’t read saved records. Refresh to retry.".to_owned()
-        } else if search.loading {
+        } else if search.pool.loading || search.pending {
             "Searching the saved workspace…".to_owned()
         } else if search.query.trim().is_empty() {
             search_copy::HINT.to_owned()
         } else {
             let count = search.rows.items().len();
-            let total = search.local.len() + search.saved.index.len();
+            let total = search.pool.len();
             format!(
                 "{count} result{} · {total} records indexed",
                 if count == 1 { "" } else { "s" }
@@ -185,7 +185,7 @@ impl Sidebar {
                 .push(button("search-return", "Back to results", edit(Edit::Cancel)).height(30));
             children.push(document("search-detail", "Saved record", detail.clone()));
         } else if search.rows.items().is_empty() {
-            if !search.query.trim().is_empty() && !search.loading {
+            if !search.query.trim().is_empty() && !search.pool.loading && !search.pending {
                 children.push(label("search-empty", "No matching records").height(32));
             }
             children.push(spacer());

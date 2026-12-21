@@ -36,7 +36,7 @@ pub(crate) struct Task {
     #[serde(default)]
     pub(crate) planning: WorkItemPlanning,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    source: Option<WorkItemSource>,
+    pub(super) source: Option<WorkItemSource>,
     #[serde(deserialize_with = "bruhs_models::time::deserialize_legacy")]
     pub updated_at: EpochMs,
 }
@@ -450,7 +450,7 @@ impl Board {
         }
         column(body).gap(2)
     }
-    fn refresh(&mut self) {
+    pub(super) fn refresh(&mut self) {
         let today = bruhs_ui::calendar::now().date().to_string();
         let mut counts = Counts::default();
         let query = self.filter.trim().to_lowercase();

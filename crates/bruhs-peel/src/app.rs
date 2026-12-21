@@ -189,6 +189,7 @@ impl App for Sidebar {
                 command,
                 "command.palette"
                     | "search.open"
+                    | "capture.open"
                     | "calendar.planDay"
                     | "chat.new"
                     | "sidebar.toggle"
@@ -208,6 +209,7 @@ impl App for Sidebar {
                 Some(Action::Mention(chat::mentions::Event::Start))
             }
             "search.open" => Some(Action::Dock(dock::Event::OpenSearch)),
+            "capture.open" if self.can_capture() => Some(self.capture_shortcut(focus)),
             "calendar.planDay" => Some(Action::Dock(dock::Event::PlanDay)),
             "settings.open" => Some(Action::Dock(dock::Event::Settings(
                 focus.unwrap_or(self.dock.page.focus()),

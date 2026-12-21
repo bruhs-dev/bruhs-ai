@@ -8,10 +8,11 @@ mod keys;
 use keys::Keys;
 mod apps;
 pub(crate) mod boards;
+mod capture;
 pub(crate) mod inbox;
 pub(crate) mod library;
 mod life;
-mod search;
+pub(crate) mod search;
 mod workspace_edit;
 pub(crate) use agenda::DayPlanReceipt;
 pub(crate) mod keyboard;
@@ -25,6 +26,7 @@ pub(crate) use usage::Load;
 pub(super) enum Event {
     Apps,
     OpenSearch,
+    Capture(capture::Edit),
     Search(search::Edit),
     Chat,
     Pick(u64),
@@ -60,6 +62,8 @@ enum Overlay {
 
 #[derive(Default)]
 pub(super) struct Dock {
+    capture: Option<capture::Form>,
+    capture_id: u64,
     pub(crate) search: search::Search,
     pub(crate) library: library::Library,
     pub(crate) life: life::Life,
@@ -128,6 +132,7 @@ impl Dock {
 
     pub fn open(&self) -> bool {
         self.overlay != Overlay::Closed
+            || self.capture.is_some()
             || self.agenda.editing()
             || self.board.editing()
             || self.library.editing()
@@ -267,13 +272,16 @@ impl Sidebar {
         let theme = appearance::theme();
         let (title, body, width, height) = match self.dock.overlay {
             Overlay::Closed => {
+                if let Some(form) = &self.dock.capture {
+                    return Some(form.dialog(bounds));
+                }
                 return self
                     .dock
                     .board
                     .dialog(bounds)
                     .or_else(|| self.dock.agenda.dialog(bounds))
                     .or_else(|| self.dock.library.dialog(bounds))
-                    .or_else(|| self.dock.boards.dialog(bounds))
+                    .or_else(|| self.dock.boards.dialog(bounds));
             }
             Overlay::Apps => return Some(self.app_picker(bounds)),
             Overlay::Settings(_)
@@ -318,6 +326,7 @@ impl Sidebar {
         let archived = self.dock.archived();
         match event {
             Event::OpenSearch => self.open_search(cx),
+            Event::Capture(edit) => self.capture_event(edit, cx),
             Event::Search(edit) => self.search_event(edit, cx),
             Event::Apps => {
                 self.dock.overlay = Overlay::Apps;

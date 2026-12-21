@@ -503,3 +503,33 @@ fn apple_palette_create_knowledge_drops_obsolete_requests_and_respects_an_open_d
     assert!(ui.dialog_bounds().is_none());
     assert!(!path.exists());
 }
+
+#[test]
+fn global_capture_shortcut_saves_a_linked_backlog_task_without_touching_chat() {
+    let root = bruhs_os::temp::tempdir().unwrap();
+    let path = root.path().join("workspace.json");
+    std::fs::write(&path, br#"{"threads":[]}"#).unwrap();
+    let mut app = Sidebar::fixture();
+    app.dock.library.source = Some(path.clone());
+    app.dock.library.writable = true;
+    let mut ui = Session::new(app, 920., 720.);
+    ui.take_requests();
+    assert!(ui.input("draft", Input::Edit("keep this".into())));
+    assert!(
+        ui.shortcut(peel::Shortcut::character(' ', true, false), Some("draft")),
+        "Global Capture is missing from the writable workspace"
+    );
+    assert_eq!(ui.take_focus(), Some("capture-text"));
+    assert!(ui.input("capture-text", Input::Edit("Check logs\nFirst pass".into())));
+    assert!(ui.input("capture-save", Input::Activate));
+    finish(&mut ui);
+    assert_eq!(ui.take_focus(), Some("draft"));
+    assert_eq!(ui.model().threads[&ui.model().current].draft, "keep this");
+    let disk: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    let task = &ui.model().dock.board.items[0];
+    assert_eq!(task.status, "backlog");
+    assert_eq!(task.title, "Check logs");
+    assert_eq!(task.description.as_deref(), Some("First pass"));
+    assert_eq!(disk["captures"][0]["target_id"], task.id);
+    assert_eq!(disk["work_items"][0]["id"], task.id);
+}

@@ -21,26 +21,8 @@ fn join(parts: impl IntoIterator<Item = String>) -> String {
         .join("\n")
 }
 
-pub(super) fn local(app: &Sidebar) -> SearchIndex {
+pub(super) fn records_in_memory(app: &Sidebar) -> Vec<Record> {
     let mut docs = Vec::new();
-    for id in app.active_ids() {
-        let thread = &app.threads[id];
-        docs.push(Record::new(
-            id,
-            Kind::Thread,
-            &thread.title,
-            app.project_name(thread),
-            join([
-                thread.reply.branch().unwrap_or_default().to_owned(),
-                thread
-                    .project
-                    .map(|p| app.projects[p].path.clone())
-                    .unwrap_or_default(),
-                thread.reply.search_text(),
-            ]),
-            thread.updated_at_ms,
-        ));
-    }
     let projects = app.dock.board.saved_projects();
     let names: HashMap<_, _> = projects.iter().map(|p| (&p.id, &p.name)).collect();
     let mut counts = HashMap::new();
@@ -139,7 +121,7 @@ pub(super) fn local(app: &Sidebar) -> SearchIndex {
         ));
     }
     docs.extend(agenda.notes.iter().map(Record::from));
-    SearchIndex::new(docs)
+    docs
 }
 
 #[derive(Default, Deserialize)]
@@ -172,6 +154,7 @@ struct Saved {
 pub(crate) struct Catalog {
     pub(super) index: SearchIndex,
     pub(super) captured_notes: HashSet<String>,
+    pub(super) large: bool,
 }
 
 pub(super) fn read(path: &Path) -> Result<Catalog, ()> {
@@ -267,6 +250,7 @@ pub(super) fn read(path: &Path) -> Result<Catalog, ()> {
     life::validate_records(&saved.life_context.0).map_err(|_| ())?;
     life_records(&mut docs, saved.life_context.0);
     Ok(Catalog {
+        large: super::pool::large(&docs, 0),
         index: SearchIndex::new(docs),
         captured_notes,
     })
