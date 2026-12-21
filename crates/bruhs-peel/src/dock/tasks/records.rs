@@ -185,3 +185,108 @@ fn task_list_retains_its_columns_when_empty_and_switches_to_board() {
     assert!(ui.input("task-empty-new", Input::Activate));
     assert!(ui.node("task-title").is_some());
 }
+
+#[test]
+fn recurring_completion_keeps_the_original_task_editable_outside_the_board() {
+    let mut ui = visit(|app, cx| {
+        let task = Arc::make_mut(&mut Arc::make_mut(&mut app.dock.board.items)[1]);
+        task.status = Status::Todo.as_str().into();
+        task.due_date = Some("2026-12-18".into());
+        task.planning.recurrence = Some(bruhs_models::RecurrenceRule::Weekdays);
+        task.planning.time_block_event_ids.push("keep".into());
+        app.open_task_record("two", cx).unwrap();
+    });
+    assert!(ui.input("task-hide", Input::Activate));
+    assert!(ui.input("task-done", Input::Activate));
+    assert!(
+        ui.node("task-body").is_some(),
+        "completing a hidden recurring task lost the original editor"
+    );
+    assert_eq!(text(&ui, "task-body"), "Task two");
+    assert!(ui.node("board-done").is_none());
+    assert_eq!(ui.node("board-todo").unwrap().selected, None);
+    assert!(ui.input("task-body", Input::Edit("Completed report".into())));
+    assert!(ui.input("task-mode-list", Input::Activate));
+    assert_eq!(text(&ui, "task-body"), "Completed report");
+    let items = &ui.model().0.dock.board.items;
+    assert_eq!(items.len(), 3);
+    assert_eq!(items[1].description.as_deref(), Some("Completed report"));
+    assert_eq!(items[1].planning.time_block_event_ids, ["keep"]);
+    assert_ne!(items[2].id, items[1].id);
+    assert_eq!(items[2].description.as_deref(), Some("Task two"));
+    assert_eq!(items[2].status(), Status::Todo);
+    assert_eq!(items[2].due_date.as_deref(), Some("2026-12-21"));
+    assert!(items[2].planning.time_block_event_ids.is_empty());
+    assert!(ui.input("task-reveal", Input::Activate));
+    assert_eq!(ui.take_focus(), Some("task-list"));
+    assert_eq!(ui.node("task-list").unwrap().selected, Some(1));
+    assert!(ui.node("task-reveal").is_none());
+}
+
+#[test]
+fn filtered_task_survives_neighbor_removal_and_is_closed_by_its_own_deletion() {
+    let mut ui = visit(|app, cx| {
+        app.open_task_record("two", cx).unwrap();
+    });
+    assert!(ui.input("task-search", Input::Edit("Task one".into())));
+    assert_eq!(text(&ui, "task-body"), "Task two");
+    assert!(ui.node("task-reveal").is_some());
+    assert!(!ui.input("board-done", Input::Open(1)));
+    ui.dispatch(edit(Edit::Drop(1, Status::Todo)));
+    assert_eq!(ui.model().0.dock.board.items[1].status(), Status::Done);
+    ui.dispatch(edit(Edit::Remove(Remove::Task(0))));
+    assert!(ui.input("remove-confirm", Input::Activate));
+    assert_eq!(text(&ui, "task-body"), "Task two");
+    assert!(ui.input("task-progress", Input::Activate));
+    assert!(ui.input("task-reveal", Input::Activate));
+    assert_eq!(ui.node("board-progress").unwrap().selected, Some(1));
+    assert!(ui.input("task-hide", Input::Activate));
+    assert!(ui.input("task-done", Input::Activate));
+    assert!(ui.input("task-delete", Input::Activate));
+    assert!(ui.input("remove-cancel", Input::Activate));
+    assert_eq!(text(&ui, "task-body"), "Task two");
+    assert!(ui.input("task-delete", Input::Activate));
+    assert!(ui.input("remove-confirm", Input::Activate));
+    assert!(ui.node("task-body").is_none());
+    assert!(ui.node("task-reveal").is_none());
+    assert!(ui.model().0.dock.board.items.is_empty());
+    assert_eq!(ui.take_focus(), Some("task-new"));
+}
+
+#[test]
+fn task_board_reserves_card_width_beside_the_open_editor() {
+    let mut ui = visit(|app, cx| {
+        let task = Arc::make_mut(&mut Arc::make_mut(&mut app.dock.board.items)[0]);
+        task.status = Status::Todo.as_str().into();
+        app.open_task_record("two", cx).unwrap();
+    });
+    ui.resize(1280., 820.);
+    let todo = ui.node("board-todo").unwrap().bounds;
+    let done = ui.node("board-done").unwrap().bounds;
+    assert!(
+        todo.width + 16. >= 190. && done.width + 16. >= 190.,
+        "the open editor squeezed cards below the task board minimum"
+    );
+    assert!(done.y >= todo.y + todo.height);
+    assert!(ui.input("board-todo", Input::Open(0)));
+    assert_eq!(text(&ui, "task-body"), "Task one");
+    ui.resize(1640., 820.);
+    let todo = ui.node("board-todo").unwrap().bounds;
+    let done = ui.node("board-done").unwrap().bounds;
+    assert_eq!(todo.y, done.y);
+    assert!(done.x >= todo.x + todo.width);
+    assert_eq!(ui.node("board-todo").unwrap().selected, Some(0));
+}
+
+#[test]
+fn task_reveal_brings_a_canceled_task_into_the_short_window_list() {
+    let mut ui = visit(|app, cx| app.open_task_record("two", cx).unwrap());
+    ui.resize(390., 520.);
+    assert!(ui.input("task-cancel", Input::Activate));
+    assert!(ui.node("task-list").is_none());
+    assert!(ui.input("task-reveal", Input::Activate));
+    assert_eq!(ui.take_focus(), Some("task-list"));
+    assert_eq!(ui.node("task-list").unwrap().selected, Some(1));
+    assert!(ui.input("task-list", Input::Open(1)));
+    assert_eq!(text(&ui, "task-body"), "Task two");
+}

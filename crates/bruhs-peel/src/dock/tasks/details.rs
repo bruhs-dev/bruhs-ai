@@ -20,6 +20,55 @@ fn change(value: Change) -> Action {
 }
 
 impl Sidebar {
+    pub(super) fn reveal_open_task(&mut self, key: u64, cx: &mut Context<Action>) {
+        let board = &mut self.dock.board;
+        if board.selected != Some(key) || board.visible_in(key).is_some() || board.editing() {
+            return;
+        }
+        let Some(index) = board.keys.index(key) else {
+            return;
+        };
+        let task = &board.items[index];
+        let status = task.status();
+        if board.projects.selected.is_some() && board.projects.selected != task.project_id {
+            board.projects.selected = task
+                .project_id
+                .clone()
+                .filter(|id| board.projects.name(Some(id)).is_some());
+            if let Some(copy) = &mut self.workspace_copy {
+                copy.save_task_project(
+                    board.projects.selected.clone(),
+                    board.folder_for(board.projects.selected.as_deref()),
+                    cx,
+                );
+            }
+        }
+        board.filter.clear();
+        board.view = Filter::All;
+        if status.is_completed() {
+            board.hide_done = false;
+        }
+        let list = board.columns.is_some() && !Status::board_columns().contains(&status);
+        if list {
+            board.set_mode(TaskViewMode::List);
+            if let Some(copy) = &mut self.workspace_copy {
+                copy.save_task_mode(TaskViewMode::List, cx);
+            }
+        } else {
+            board.refresh();
+        }
+        if let Some(target) = board.visible_in(key) {
+            if board.detail_only {
+                board.selected = None;
+            }
+            cx.select(target, key);
+            cx.focus(target);
+        }
+        if list {
+            self.schedule_checkpoint(cx, false);
+        }
+    }
+
     pub(super) fn change_task(&mut self, change: Change, cx: &mut Context<Action>) {
         let b = &mut self.dock.board;
         let Some(key) = b.selected else { return };
@@ -63,11 +112,12 @@ impl Sidebar {
         let b = &mut self.dock.board;
         if matches!(change, Change::Close) {
             b.menu = None;
+            let target = b.target();
             b.selected = None;
             cx.focus(if b.rows.items().is_empty() {
                 "task-new"
             } else {
-                b.target()
+                target
             });
             return;
         }
@@ -110,7 +160,6 @@ impl Sidebar {
         Arc::make_mut(&mut Arc::make_mut(&mut b.items)[i]).updated_at = EpochMs::now();
         if refresh {
             b.refresh();
-            b.selected = Some(key);
         }
         if let Some(copy) = &mut self.workspace_copy {
             copy.save_tasks(i, b.items.len(), &b.items, cx);
@@ -128,6 +177,25 @@ pub(super) fn replace<T: PartialEq>(field: &mut T, next: T) -> bool {
 }
 
 impl Board {
+    pub(super) fn reveal_button(&self, key: u64, status: Status) -> View<Action> {
+        if self.visible_in(key).is_some() {
+            return spacer().width(0);
+        }
+        let (title, label) = if self.columns.is_some() && Status::board_columns().contains(&status)
+        {
+            ("Show on board", "Show this task on the board")
+        } else {
+            ("Show in list", "Show this task in the list")
+        };
+        button("task-reveal", title, edit(Edit::Reveal(key)))
+            .width(112)
+            .height(28)
+            .control_style(ControlStyle {
+                text: appearance::small_action(),
+                accessibility_label: Some(label.into()),
+                ..Default::default()
+            })
+    }
     pub(super) fn details(&self, key: u64, width: f64) -> View<Action> {
         let task = &self.items[self.keys.index(key).expect("loaded task index")];
         let theme = appearance::theme();
@@ -182,6 +250,7 @@ impl Board {
                     },
                     ..Default::default()
                 }),
+                self.reveal_button(key, status),
                 button("task-detail-close", "Close", change(Change::Close))
                     .width(60)
                     .height(28)

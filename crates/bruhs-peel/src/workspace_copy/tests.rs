@@ -745,8 +745,11 @@ fn agenda_rail_and_task_filters_keep_identity_and_exclude_completed_or_scheduled
     assert!(ui.node("task-body").is_some());
     assert!(ui.input("task-overdue", Input::Activate));
     assert_eq!(rows(&ui, "task-list"), [1]);
-    assert!(ui.node("task-body").is_none());
+    assert_eq!(ui.node("task-list").unwrap().selected, None);
+    assert!(ui.node("task-reveal").is_some());
     assert!(ui.input("task-waiting", Input::Activate));
+    assert_eq!(ui.node("task-list").unwrap().selected, Some(2));
+    assert!(ui.node("task-reveal").is_none());
     assert_eq!(rows(&ui, "task-list"), [2]);
     assert!(ui.input("task-list", Input::Check(2, true)));
     assert!(ui.node("task-empty").is_some());
@@ -851,6 +854,9 @@ fn dock_copy_preserves_unknown_task_fields_and_coalesces_recurrence() {
     assert!(ui.input("task-progress", Input::Activate));
     assert!(ui.input("task-search", Input::Edit("not there".into())));
     assert!(ui.node("task-empty").is_some());
+    assert!(ui.node("task-body").is_some());
+    assert!(ui.node("task-reveal").is_some());
+    assert!(ui.input("task-detail-close", Input::Activate));
     assert!(ui.node("task-body").is_none());
     finish(&mut ui);
     finish(&mut ui);

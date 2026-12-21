@@ -153,6 +153,9 @@ mod shelves;
 #[path = "appkit/shortcuts.rs"]
 mod shortcuts;
 #[cfg(target_os = "macos")]
+#[path = "appkit/task_details.rs"]
+mod task_details;
+#[cfg(target_os = "macos")]
 #[path = "appkit/task_scroll.rs"]
 mod task_scroll;
 #[cfg(target_os = "macos")]
@@ -298,6 +301,9 @@ fn main() -> std::io::Result<()> {
                 return creation::run(args.next().expect("capture directory").into())
             }
             Some("--dock") => return dock::run(args.next().map(Into::into)),
+            Some("--task-details") => {
+                return task_details::run(args.next().expect("capture directory").into())
+            }
             Some("--task-scroll") => {
                 return task_scroll::run(args.next().expect("capture directory").into())
             }

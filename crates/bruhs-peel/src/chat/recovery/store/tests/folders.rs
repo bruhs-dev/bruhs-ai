@@ -763,3 +763,70 @@ fn settings_projects_preserve_other_checkout_metadata_when_naming_grouping_and_e
     assert_eq!(saved["project_actions"]["/alpha"], json!([]));
     assert_eq!(saved["project_actions"][""], data["project_actions"][""]);
 }
+
+#[test]
+fn project_reassignment_retains_the_original_task_and_reopens_both_occurrences() {
+    let dir = bruhs_os::temp::tempdir().unwrap();
+    let path = fixture(dir.path());
+    let mut data = read(&path);
+    data["task_view_mode"] = json!("list");
+    data["projects"] = json!([{"id":"field","name":"Orchard"},{"id":"team","name":"Crew"}]);
+    data["work_items"] = json!([
+        {"id":"original","title":"Inspect fruit","description":"Original","project_id":"field","status":"todo",
+         "priority":"urgent","updated_at":15,"custom":"keep","due_date":"2026-12-18",
+         "planning":{"recurrence":"weekdays","future":987,"dependency_ids":["other"],"time_block_event_ids":["visit"]}},
+        {"id":"other","title":"Inspect fruit","description":"Other","project_id":"team","status":"todo",
+         "priority":"low","updated_at":22}
+    ]);
+    fs::write(&path, serde_json::to_vec(&data).unwrap()).unwrap();
+    let mut ui = window(dir.path(), &path).unwrap();
+    let tasks = |ui: &mut Session<Sidebar>| {
+        assert!(ui.input("apps", Input::Activate));
+        assert!(ui.input("apps-list", Input::Open(1)));
+    };
+    tasks(&mut ui);
+    assert!(ui.input("task-projects", Input::Open(0)));
+    assert!(ui.input("task-list", Input::Open(0)));
+    assert!(ui.input("task-change-project", Input::Activate));
+    assert!(ui.input("task-project-options", Input::Open(2)));
+    assert!(ui.node("task-empty").is_some());
+    assert!(
+        ui.node("task-body").is_some(),
+        "moving the open task to another project closed its editor"
+    );
+    assert!(ui.input("task-body", Input::Edit("Review on site".into())));
+    assert!(ui.input("task-done", Input::Activate));
+    assert!(ui.input("task-body", Input::Edit("Visit complete".into())));
+    assert!(ui.input("task-mode-board", Input::Activate));
+    assert!(ui.input("task-reveal", Input::Activate));
+    assert_eq!(ui.take_focus(), Some("board-done"));
+    assert_eq!(ui.node("board-done").unwrap().selected, Some(0));
+    save(&mut ui);
+    drop(ui);
+    let stored = read(&path);
+    let items = stored["work_items"].as_array().unwrap();
+    assert_eq!(items.len(), 3);
+    assert_eq!(items[0]["custom"], "keep");
+    assert_eq!(items[0]["planning"], data["work_items"][0]["planning"]);
+    assert_eq!(items[0]["project_id"], "team");
+    assert_eq!(items[0]["status"], "done");
+    assert_eq!(items[1], data["work_items"][1]);
+    assert_eq!(items[2]["project_id"], "team");
+    assert_eq!(items[2]["due_date"], "2026-12-21");
+    assert_eq!(items[2]["planning"]["dependency_ids"], json!(["other"]));
+    assert_eq!(items[2]["planning"]["time_block_event_ids"], json!([]));
+    let mut ui = window(dir.path(), &path).unwrap();
+    tasks(&mut ui);
+    assert!(ui.node("task-body").is_none());
+    for (column, key, description) in [
+        ("board-todo", 2, "Review on site"),
+        ("board-todo", 1, "Other"),
+        ("board-done", 0, "Visit complete"),
+    ] {
+        assert!(ui.input(column, Input::Open(key)));
+        let Control::Editor { value, .. } = &ui.node("task-body").unwrap().control else {
+            panic!("missing task editor")
+        };
+        assert_eq!(value, description);
+    }
+}
