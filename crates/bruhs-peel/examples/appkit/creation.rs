@@ -334,7 +334,7 @@ fn advance(step: Step, directory: &Path, workspace: &Path) -> Option<Step> {
             .into_iter()
             .enumerate()
             {
-                let name = row_name(&table, isize::try_from(i).unwrap());
+                let name = row_name(&table, isize::try_from(i).expect("native row index"));
                 assert!(name.contains(label), "expected {label} in {name}");
             }
             assert_eq!(table.selectedRow(), 0);

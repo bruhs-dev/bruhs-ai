@@ -43,10 +43,14 @@ fn advance(directory: &Path, workspace: &Path, index: usize) -> Option<usize> {
         assert_eq!(chat.string().to_string(), CHAT);
         assert!(window.firstResponder().as_deref() == Some(&*chat));
         let disk: serde_json::Value =
-            serde_json::from_slice(&fs::read(workspace).unwrap()).unwrap();
+            serde_json::from_slice(&fs::read(workspace).expect("saved workspace"))
+                .expect("valid capture fixture");
         let (kind, table) = DESTINATIONS[index - 1];
         let capture = &disk["captures"][0];
-        assert_eq!(disk["captures"].as_array().unwrap().len(), index);
+        assert_eq!(
+            disk["captures"].as_array().expect("capture list").len(),
+            index
+        );
         let target = if kind == "contact" {
             &disk[table]["records"][0]
         } else {
@@ -93,7 +97,7 @@ fn drive(root: bruhs_os::temp::TempDir, directory: PathBuf, index: usize, deadli
     if let Ok(Some(next)) = result {
         DispatchQueue::main()
             .after(
-                DispatchTime::try_from(Duration::from_millis(80)).unwrap(),
+                DispatchTime::try_from(Duration::from_millis(80)).expect("fixture delay"),
                 move || drive(root, directory, next, deadline),
             )
             .expect("schedule capture check");
