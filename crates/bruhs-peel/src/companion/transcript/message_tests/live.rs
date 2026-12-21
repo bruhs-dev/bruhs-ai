@@ -256,3 +256,44 @@ fn phone_live_thread_foreground_restarts_the_feed_after_a_network_change() {
     ui.set_active(false);
     assert_eq!(open.load(Ordering::SeqCst), 0);
 }
+
+#[test]
+fn phone_live_approval_marks_allow_unavailable_when_only_denial_remains() {
+    let (mut model, mut initial) = fixture();
+    let connection = model.pages.connection.as_mut().unwrap();
+    connection.device.scopes.insert(MobileScope::Approve);
+    connection.submit = Some(Arc::new(|_| panic!("unexpected submission")));
+    initial.permission = Some(bruhs_models::mobile::MobilePermission {
+        request_id: "edit".into(),
+        turn_generation: 4,
+        review_hash: "guide".into(),
+        tool: "Edit".into(),
+        input: "guide.md".into(),
+        can_allow: true,
+    });
+    let mut restricted = initial.clone();
+    restricted.permission.as_mut().unwrap().can_allow = false;
+    attach(&mut model, vec![Ok(restricted)]);
+    let mut ui = Session::with_scroll_areas(Paired::with_test_inbox(model), 390., 844.);
+    ui.dispatch(Action::Read(0, None, Some(Arc::new(initial))));
+    let ink = |ui: &Session<Paired>, key| {
+        let Control::Button {
+            style: Some(style), ..
+        } = &ui.node(key).unwrap().control
+        else {
+            panic!("expected a styled decision")
+        };
+        style.text.foreground
+    };
+    assert!(ui.node("allow").unwrap().control.is_enabled());
+    assert_eq!(ink(&ui, "allow"), ink(&ui, "deny"));
+    ui.poll_local(|| {});
+    assert!(!ui.input("allow", Input::Activate));
+    assert!(ui.node("deny").unwrap().control.is_enabled());
+    assert_ne!(
+        ink(&ui, "allow"),
+        ink(&ui, "deny"),
+        "disabled Allow looked like an enabled decision"
+    );
+    assert!(ui.take_requests().is_empty());
+}

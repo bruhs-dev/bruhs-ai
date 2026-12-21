@@ -98,6 +98,65 @@ pub(super) fn app(mode: &'static str) -> Paired {
     Paired::new(move || Ok(vec![laptop()])).with_restore(move || Ok(Launch::Resume(laptop())))
 }
 
+fn reveal_decisions(root: &UIView, input: &UITextView, mode: &str) {
+    let panel = input
+        .superview()
+        .expect("review content")
+        .downcast::<UIScrollView>()
+        .expect("review scroll");
+    let viewport = panel.convertRect_toView(panel.bounds(), Some(root));
+    let bottom = viewport.origin.y + viewport.size.height;
+    let composer = editor(root, "message");
+    let editor_top = composer
+        .convertRect_toView(composer.bounds(), Some(root))
+        .origin
+        .y;
+    assert!(bottom <= editor_top, "composer covers review");
+    let before = panel.contentOffset().y;
+    let mut last = input.frame();
+    last.origin.y += input.contentSize().height - 44.;
+    last.size.height = 44.;
+    panel.scrollRectToVisible_animated(last, false);
+    let text = panel.convertRect_toView(last, Some(root));
+    assert!(
+        text.origin.y >= viewport.origin.y - 1. && text.origin.y + 44. <= bottom + 1.,
+        "bottom of tool input unreachable"
+    );
+    let mut target = button(root, "deny").frame();
+    target.size.height += 20.;
+    panel.scrollRectToVisible_animated(target, false);
+    let text = panel.convertRect_toView(last, Some(root));
+    assert!(
+        text.origin.y >= viewport.origin.y - 1. && text.origin.y + 44. <= bottom + 1.,
+        "decision buttons separated from tool input"
+    );
+    for key in ["allow", "deny"] {
+        let view = button(root, key);
+        let frame = view.convertRect_toView(view.bounds(), Some(root));
+        assert!(
+            frame.origin.y >= viewport.origin.y - 1.
+                && frame.origin.y + frame.size.height <= bottom + 1.,
+            "decision hidden: {key}"
+        );
+        assert!(
+            frame.origin.x >= viewport.origin.x - 1.
+                && frame.origin.x + frame.size.width
+                    <= viewport.origin.x + viewport.size.width + 1.
+        );
+        if view.isEnabled() {
+            let mut point = frame.origin;
+            point.x += frame.size.width / 2.;
+            point.y += frame.size.height / 2.;
+            assert_eq!(
+                root.hitTest_withEvent(point, None).as_deref(),
+                Some(view.as_ref()),
+                "unreachable {key}"
+            );
+        }
+        println!("ANSWER_REVEAL {mode} {key} enabled={} scroll={before}->{} text_end={} button={}..{} viewport_end={bottom} editor={editor_top}",view.isEnabled(),panel.contentOffset().y,text.origin.y+44.,frame.origin.y,frame.origin.y+frame.size.height);
+    }
+}
+
 pub(super) fn check(root: &UIView, mode: &'static str) -> Option<&'static str> {
     if control(root, "history").is_none() {
         if let Some(list) = control(root, "results") {
@@ -117,6 +176,7 @@ pub(super) fn check(root: &UIView, mode: &'static str) -> Option<&'static str> {
     #[derive(Clone, Copy)]
     enum Stage {
         Review,
+        Decisions,
         First,
         Second,
         Keyboard(Instant),
@@ -189,6 +249,15 @@ pub(super) fn check(root: &UIView, mode: &'static str) -> Option<&'static str> {
                 } else {
                     assert_eq!(button(root, "allow").isEnabled(), mode != "approval-deny");
                     assert!(button(root, "deny").isEnabled());
+                    assert_eq!(
+                        button(root, "allow").currentTitleColor()
+                            == button(root, "deny").currentTitleColor(),
+                        mode != "approval-deny",
+                        "disabled decision tint"
+                    );
+                    reveal_decisions(root, &body, mode);
+                    STAGE.set(Stage::Decisions);
+                    return None;
                 }
                 return Some(mode);
             }
@@ -203,6 +272,17 @@ pub(super) fn check(root: &UIView, mode: &'static str) -> Option<&'static str> {
             }
             activate(root, "option-0");
             Stage::First
+        }
+        Stage::Decisions => {
+            let marker = if mode == "approval-deny" {
+                "approval-deny-end"
+            } else {
+                "approval-end"
+            };
+            if hold("ANSWER_READY", "--capture-review-end", marker) {
+                return None;
+            }
+            return Some(mode);
         }
         Stage::First => {
             selected("option-0", true);

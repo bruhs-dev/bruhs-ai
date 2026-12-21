@@ -79,6 +79,13 @@ impl Inbox {
                     && !self.commands.review
                     && !self.capture.active()
                     && self.can_decide(page, &action);
+                let mut style = crate::appearance::outline(&theme, theme.surface);
+                style.text.size = display(14);
+                if !enabled {
+                    let muted = |color| crate::appearance::overlay(theme.surface, color, 55);
+                    style.text.foreground = style.text.foreground.map(muted);
+                    style.border = style.border.map(muted);
+                }
                 button(
                     key,
                     title,
@@ -87,13 +94,7 @@ impl Inbox {
                 .button_binding(&review.binding)
                 .enabled(enabled)
                 .height(control_height)
-                .control_style(ControlStyle {
-                    text: TextStyle {
-                        size: display(14),
-                        ..theme.body
-                    },
-                    ..crate::appearance::outline(&theme, theme.surface)
-                })
+                .control_style(style)
             };
             row([
                 choose("allow", "Allow", MobileDecision::Allow),
