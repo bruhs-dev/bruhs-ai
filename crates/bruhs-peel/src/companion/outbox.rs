@@ -107,6 +107,10 @@ impl Outbox {
         Ok(())
     }
 
+    pub(super) fn accepts_draft_link(&self) -> bool {
+        !self.open && !self.offline && self.state.pending.is_none() && self.state.next().is_none()
+    }
+
     pub(super) fn set_offline(&mut self, offline: bool) {
         self.offline = offline;
         if offline {

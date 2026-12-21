@@ -1,5 +1,7 @@
 //! Computer selection and optional pairing. Credentials stay behind callbacks.
+mod linked;
 mod management;
+pub use linked::{Link, SaveLink};
 mod reconnect;
 pub(super) use management::{display_name, Page as ManagementPage};
 pub mod relay;
@@ -135,6 +137,7 @@ type Restore = Box<dyn FnOnce() -> Result<Launch, Failure> + Send>;
 
 #[derive(Clone)]
 pub struct Catalog {
+    save_link: Option<SaveLink>,
     management: Option<Box<ManagementPage>>,
     origin: Option<String>,
     outbox: Option<super::outbox::Outbox>,
@@ -146,6 +149,10 @@ pub struct Catalog {
 }
 
 impl Catalog {
+    pub fn set_link_writer(&mut self, writer: SaveLink) {
+        self.save_link = Some(writer);
+    }
+
     pub fn set_thread_watch(&mut self, watch: super::live::Watch) {
         self.watch = Some(watch);
     }
@@ -216,6 +223,7 @@ impl Catalog {
         Self {
             threads,
             management: None,
+            save_link: None,
             origin: None,
             outbox: None,
             pins,
@@ -228,6 +236,7 @@ impl Catalog {
 
 #[derive(Clone)]
 pub enum Event {
+    Linked(Link),
     OpenRelay,
     Relay(relay::Edit),
     Manage,
@@ -263,6 +272,8 @@ pub struct Paired {
     next_host: u64,
     next_retry: u64,
     recover_saved: bool,
+    link: Option<Box<linked::Review>>,
+    save_link: Option<SaveLink>,
     relay: Option<relay::Read>,
     foreground: bool,
     list: Arc<dyn Fn() -> Result<Vec<Computer>, Failure> + Send + Sync>,
@@ -320,6 +331,8 @@ impl Paired {
             next_host: 0,
             next_retry: 0,
             recover_saved: cfg!(target_os = "ios"),
+            link: None,
+            save_link: None,
             screen: Screen::Start,
             relay: None,
             present: None,
@@ -389,6 +402,8 @@ impl Paired {
     }
 
     fn reset(&mut self, cx: &mut Context<Action>) {
+        self.clear_link(cx);
+        self.save_link = None;
         cx.cancel("outbox");
         if let Screen::Open(inbox) = &mut self.screen {
             inbox.cancel_terminal(cx);
@@ -438,6 +453,12 @@ impl App for Paired {
     }
 
     fn open_url(&self, url: &str) -> Option<Action> {
+        if self.link.is_some() {
+            return None;
+        }
+        if !url.starts_with("bruhs://pair") {
+            return self.prompt_link(url);
+        }
         if !matches!(
             url.split('?').next(),
             Some("bruhs://pair" | "bruhs://pair/")
@@ -463,7 +484,10 @@ impl App for Paired {
             }
         }
         self.foreground = active;
-        let active = active && self.incoming.is_none();
+        if !active {
+            self.pause_link(cx);
+        }
+        let active = active && self.incoming.is_none() && self.link.is_none();
         if !active {
             self.pause_connect(cx);
         }
@@ -481,7 +505,7 @@ impl App for Paired {
     }
 
     fn bottom_safe_area_limit(&self) -> Option<u16> {
-        if self.incoming.is_some() {
+        if self.incoming.is_some() || self.link.is_some() {
             return None;
         }
         if let Screen::Open(inbox) = &self.screen {
@@ -518,6 +542,9 @@ impl App for Paired {
     }
 
     fn view_for(&self, bounds: peel::Rect) -> View<Action> {
+        if let (Screen::Open(inbox), Some(review)) = (&self.screen, &self.link) {
+            return review.view(inbox, self.foreground, self.mode, bounds);
+        }
         if let Some(page) = &self.incoming {
             return self.setup_view(page, bounds);
         }
@@ -581,6 +608,17 @@ impl App for Paired {
     }
 
     fn update(&mut self, action: Action, cx: &mut Context<Action>) {
+        if self.link.is_some()
+            && matches!(self.screen, Screen::Open(_))
+            && !matches!(
+                action,
+                Action::Connection(
+                    Event::Linked(_) | Event::Failed(_) | Event::Disconnect | Event::List
+                )
+            )
+        {
+            return;
+        }
         let Action::Connection(event) = action else {
             if let Screen::Open(inbox) = &mut self.screen {
                 inbox.update(action, cx);
@@ -626,6 +664,7 @@ impl App for Paired {
             return;
         }
         match event {
+            Event::Linked(event) => self.link_action(event, cx),
             Event::OpenRelay => {
                 if self.foreground && matches!(self.screen, Screen::Setup(setup::Page::Advanced)) {
                     if let Some(read) = &self.relay {
@@ -675,6 +714,9 @@ impl App for Paired {
             Event::Setup(event) => self.setup_action(event, cx),
             Event::Disconnect => self.reset(cx),
             Event::Resume(host) => {
+                if host.task {
+                    self.clear_link(cx);
+                }
                 if matches!(self.screen, Screen::Loading) {
                     self.connect(&host, false, cx);
                 }
@@ -703,6 +745,7 @@ impl App for Paired {
                 });
             }
             Event::Found(hosts) => {
+                self.clear_link(cx);
                 let rows = Rows::new(hosts.iter().map(|host| {
                     let key = self.next_host;
                     self.next_host = self.next_host.wrapping_add(1);
@@ -726,6 +769,7 @@ impl App for Paired {
             }
             Event::Connected(catalog) => {
                 let Catalog {
+                    save_link,
                     management,
                     origin,
                     threads,
@@ -743,20 +787,24 @@ impl App for Paired {
                     inbox.pages.management = management;
                     inbox.pages.origin = origin;
                     inbox.pages.connection = connection;
-                    inbox.foreground = self.foreground;
                     inbox.outbox = outbox;
+                    self.save_link = save_link;
+                    self.attach_link(&inbox);
+                    inbox.foreground = self.foreground && self.link.is_none();
                     if let Some(queue) = &mut inbox.outbox {
-                        queue.activate(self.foreground);
+                        queue.activate(inbox.foreground);
                         inbox.deliver_next(cx);
                     }
                     inbox.refresh();
                     inbox.read_only = true;
                     self.screen = Screen::Open(Box::new(inbox));
                 } else {
+                    self.clear_link(cx);
                     self.screen = Screen::Error(Failure::Unavailable);
                 }
             }
             Event::Failed(reason) => {
+                self.clear_link(cx);
                 if let Screen::Waiting(page) = &mut self.screen {
                     if reason == Failure::Unavailable {
                         page.failed(cx);

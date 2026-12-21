@@ -45,6 +45,10 @@ impl Waiting {
         }
     }
 
+    pub(super) fn connecting(&self) -> bool {
+        matches!(self.state, State::Connecting)
+    }
+
     pub(super) fn can_retry(&self, key: u64) -> bool {
         self.key == key && matches!(self.state, State::Offline)
     }

@@ -5,6 +5,8 @@ mod answers;
 pub(crate) mod connections;
 #[path = "keys.rs"]
 mod keys;
+#[path = "linked.rs"]
+mod linked;
 #[path = "models.rs"]
 mod models;
 #[path = "outbox.rs"]

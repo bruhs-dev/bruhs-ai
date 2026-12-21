@@ -1,0 +1,151 @@
+use super::*;
+use crate::{
+    appearance::{prose_for, theme_for},
+    companion::{conversation::review_lines, phone::display},
+};
+use bruhs_models::num::ToIntSaturating;
+use peel::{document, row, spacer, ControlStyle, Raster, Rect, Rgb, TextBuffer, TextStyle};
+
+impl Review {
+    pub(in crate::companion::paired) fn view(
+        &self,
+        inbox: &Inbox,
+        active: bool,
+        mode: ThemeMode,
+        bounds: Rect,
+    ) -> View<Action> {
+        let theme = theme_for(mode);
+        let p = prose_for(mode);
+        let width = (bounds.width.min(760.) - 32.).max(1.);
+        let title = "Review linked draft";
+        let size = display(18).min(32);
+        let height = (review_lines(title, width - 36., size, 3) * (size + 8)).max(52);
+        let header = row([
+            spacer().width(10),
+            inbox
+                .icon_action(
+                    "dismiss-link",
+                    "Back",
+                    asset!("chevron-left"),
+                    action(Link::Dismiss(self.offer.key)),
+                )
+                .enabled(true),
+            heading("link-heading", title)
+                .height(height)
+                .control_style(ControlStyle {
+                    text: TextStyle {
+                        size,
+                        font: p.strong,
+                        ..theme.heading
+                    },
+                    wrap_label: true,
+                    ..Default::default()
+                }),
+        ])
+        .gap(6)
+        .height(height)
+        .center_items();
+        let body = TextStyle {
+            size: display(14),
+            ..theme.body
+        };
+        let description = |key, text: &str| {
+            let lines = review_lines(text, width, body.size, 11);
+            if lines > 10 {
+                let mut content = TextBuffer::default();
+                content.push_styled(text, theme.body);
+                document(
+                    key,
+                    if key == "linked-text" {
+                        "Linked text"
+                    } else {
+                        "Destination"
+                    },
+                    content.snapshot().start_at_top(true),
+                )
+                .height((bounds.height * 0.32).to_u16_saturating().clamp(140, 320))
+            } else {
+                label(key, text)
+                    .height(display(21) * lines)
+                    .control_style(ControlStyle {
+                        text: body,
+                        wrap_label: true,
+                        ..Default::default()
+                    })
+            }
+        };
+        let mut parts = vec![description("linked-text", &self.offer.prompt.text)];
+        if self.offer.prompt.removed_hidden_characters {
+            parts.push(description(
+                "link-warning",
+                "Hidden characters were removed.",
+            ));
+        }
+        if let Some(connection) = &inbox.pages.connection {
+            parts.push(description(
+                "linked-host",
+                inbox
+                    .pages
+                    .origin
+                    .as_deref()
+                    .unwrap_or_else(|| display_name(&connection.host)),
+            ));
+        }
+        if let Some(thread) = inbox.threads.iter().find(|t| t.id == self.offer.thread) {
+            parts.push(description(
+                "linked-thread",
+                &format!("{} · {}", display_name(&thread.title), thread.id),
+            ));
+        }
+        if let Some(error) = self.error {
+            parts.push(description("link-error", error));
+        }
+        let title = if self.loading {
+            "Opening…"
+        } else if self.expected.is_empty() {
+            "Open draft"
+        } else {
+            "Append to saved draft"
+        };
+        let ready = active
+            && !self.loading
+            && self
+                .offer
+                .destination(inbox)
+                .is_some_and(|(_, current)| current == self.expected);
+        let lines = review_lines(title, width - 26., body.size, 5);
+        parts.push(
+            button(
+                "open-linked-draft",
+                title,
+                action(Link::Open(self.offer.key)),
+            )
+            .enabled(ready)
+            .height((display(21) * lines + 16).max(44))
+            .control_style(ControlStyle {
+                text: TextStyle {
+                    foreground: Some(Rgb::from_hex(p.palette.surface[0])),
+                    ..body
+                },
+                radius: 8,
+                wrap_label: true,
+                fill: Some(Rgb::from_hex(p.palette.accent[4])),
+                ..Default::default()
+            }),
+        );
+        let page = column([
+            header,
+            spacer()
+                .height(1)
+                .background(Rgb::from_hex(p.palette.surface[2])),
+            column(parts)
+                .gap(12)
+                .padding(16)
+                .scroll_y_fit("link-review")
+                .scroll_label("Review linked draft"),
+        ])
+        .gap(0)
+        .width(760);
+        row([spacer(), page, spacer()]).gap(0)
+    }
+}

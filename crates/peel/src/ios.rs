@@ -46,6 +46,11 @@ thread_local! {
     static WINDOW: RefCell<Option<Retained<UIWindow>>> = const { RefCell::new(None) };
     static HANDLER: RefCell<Option<Handler>> = const { RefCell::new(None) };
 }
+#[cfg(feature = "test-support")]
+pub(super) fn open_test_url(url: &str) -> bool {
+    send(Event::OpenUrl(url.to_owned()))
+}
+
 fn open_urls(urls: &NSSet<UIOpenURLContext>) {
     for context in urls.iter() {
         if let Some(url) = context.URL().absoluteString() {

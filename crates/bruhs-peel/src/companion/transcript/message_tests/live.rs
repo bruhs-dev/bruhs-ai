@@ -629,3 +629,181 @@ fn phone_outbox_short_window_keeps_the_review_and_delivery_controls_reachable() 
     }
     assert!(ui.take_requests().is_empty());
 }
+
+#[test]
+fn phone_thread_link_requires_review_and_appends_once_after_authorized_read() {
+    use std::sync::Mutex;
+    let mut model = inbox(true, "Keep this draft");
+    let Some(History::Ready(page)) = &model.history else {
+        unreachable!()
+    };
+    let snapshot = page.source().clone();
+    let saved = Arc::new(Mutex::new(Vec::new()));
+    let writes = saved.clone();
+    let connection = model.pages.connection.as_mut().unwrap();
+    connection.submit = Some(Arc::new(|_| panic!("a draft must not submit")));
+    connection.drafts.as_mut().unwrap().save = Arc::new(move |thread, text| {
+        assert_eq!(thread, "test");
+        writes.lock().unwrap().push(text.to_owned());
+        Ok(())
+    });
+    model.reader = Some(Arc::new(move |id, before| {
+        assert_eq!(id, "test");
+        assert_eq!(before, None);
+        Ok(snapshot.clone())
+    }));
+    let mut ui = Session::with_scroll_areas(Paired::with_test_inbox(model), 390., 844.);
+    let link = "bruhs://thread/test?prompt=Review+the+caf%C3%A9%20%E2%80%8B%F0%9F%8D%8A";
+    assert!(
+        ui.open_url(link),
+        "existing thread prompt did not open for review"
+    );
+    assert!(ui.node("link-warning").is_some());
+    assert!(ui.take_requests().is_empty());
+    assert!(saved.lock().unwrap().is_empty());
+    let Control::Button { action, .. } = &ui.node("open-linked-draft").unwrap().control else {
+        unreachable!()
+    };
+    let stale = action.clone();
+    assert!(ui.input("dismiss-link", Input::Activate));
+    let Control::Editor { value, .. } = &ui.node("message").unwrap().control else {
+        unreachable!()
+    };
+    assert_eq!(value, "Keep this draft");
+    assert!(ui.open_url(link));
+    ui.dispatch(stale);
+    assert!(ui.take_requests().is_empty());
+    assert!(ui.input("open-linked-draft", Input::Activate));
+    assert!(!ui.input("open-linked-draft", Input::Activate));
+    let mut reads = ui.take_requests();
+    assert_eq!(reads.len(), 1);
+    let result = reads.pop().unwrap().run().unwrap();
+    assert!(saved.lock().unwrap().is_empty());
+    assert!(ui.complete(result));
+    assert_eq!(
+        *saved.lock().unwrap(),
+        ["Keep this draft\nReview the café 🍊"]
+    );
+    let Control::Editor { value, .. } = &ui.node("message").unwrap().control else {
+        unreachable!()
+    };
+    assert_eq!(value, "Keep this draft\nReview the café 🍊");
+    assert!(ui.take_requests().is_empty());
+}
+
+#[test]
+fn phone_thread_link_during_restore_cannot_be_replayed_on_a_different_computer() {
+    use crate::companion::paired::{Catalog, Computer, Event, Launch};
+    let laptop = |origin: &str| {
+        Computer::new("Laptop".into(), || {
+            let mut model = inbox(true, "Saved text");
+            let Some(History::Ready(page)) = &model.history else {
+                unreachable!()
+            };
+            let page = page.source().clone();
+            let mut connection = model.pages.connection.take().unwrap();
+            connection.submit = Some(Arc::new(|_| panic!("no submission")));
+            connection.drafts.as_mut().unwrap().save = Arc::new(|_, _| panic!("wrong draft"));
+            Ok(Catalog::new(
+                vec![page.thread.clone()],
+                Default::default(),
+                move |_, _| Ok(page.clone()),
+            )
+            .with_connection(connection))
+        })
+        .with_origin(origin)
+    };
+    let app = Paired::new(move || Ok(vec![laptop("https://second.invalid")]))
+        .with_restore(move || Ok(Launch::Resume(laptop("https://first.invalid"))));
+    let mut ui = Session::with_scroll_areas(app, 390., 844.);
+    let link = "https://bruhs.ai/prompt#thread/test?prompt=Read+the+notes";
+    assert!(
+        ui.open_url(link),
+        "thread link lost during saved host restore"
+    );
+    for _ in 0..2 {
+        let ready = ui.take_requests().pop().unwrap().run().unwrap();
+        assert!(ui.complete(ready));
+    }
+    let Control::Button { action, .. } = &ui.node("open-linked-draft").unwrap().control else {
+        unreachable!()
+    };
+    let stale = action.clone();
+    assert!(ui.input("open-linked-draft", Input::Activate));
+    let late = ui.take_requests().pop().unwrap().run().unwrap();
+    assert!(ui.input("dismiss-link", Input::Activate));
+    ui.dispatch(Action::Connection(Event::List));
+    let list = ui.take_requests().pop().unwrap().run().unwrap();
+    assert!(ui.complete(list));
+    assert!(ui.input("hosts", Input::Open(0)));
+    let ready = ui.take_requests().pop().unwrap().run().unwrap();
+    assert!(ui.complete(ready));
+    assert!(ui.node("open-linked-draft").is_none());
+    assert!(ui.open_url(link));
+    assert!(!ui.complete(late));
+    ui.dispatch(stale);
+    assert!(ui.take_requests().is_empty());
+    assert!(ui.node("open-linked-draft").is_some());
+}
+
+#[test]
+fn phone_thread_link_refuses_invalid_or_untrusted_targets_without_leaving_the_composer() {
+    for access in ["allowed", "read-only", "expired", "revoked"] {
+        let mut model = inbox(access != "read-only", "Keep");
+        model.reader = Some(Arc::new(|_, _| panic!("unapproved read")));
+        let connection = model.pages.connection.as_mut().unwrap();
+        connection.submit = Some(Arc::new(|_| panic!("no sends")));
+        connection.drafts.as_mut().unwrap().save = Arc::new(|_, _| panic!("no writes"));
+        if access == "expired" {
+            connection.device.expires_at_ms = 0;
+        }
+        connection.device.revoked = access == "revoked";
+        let mut ui = Session::with_scroll_areas(Paired::with_test_inbox(model), 390., 844.);
+        for link in [
+            "bruhs://thread/test?prompt",
+            "bruhs://thread/test?prompt=%E2%80%8B",
+            "bruhs://thread/test?prompt=one&prompt=two",
+            "bruhs://thread/test?prompt=valid&host=other.invalid",
+            "bruhs://thread/test?prompt=bad%",
+            "bruhs://thread/test?prompt=%ff",
+            "bruhs://thread/../test?prompt=valid",
+            "bruhs://thread/unknown?prompt=valid",
+            "https://wrong.invalid/prompt#thread/test?prompt=valid",
+        ] {
+            assert!(!ui.open_url(link), "unexpectedly accepted {link}");
+        }
+        if access != "allowed" {
+            assert!(!ui.open_url("bruhs://thread/test?prompt=valid"));
+        }
+        assert!(ui.take_requests().is_empty());
+        assert!(ui.node("link-heading").is_none());
+    }
+}
+
+#[test]
+fn phone_thread_link_interrupted_confirmation_preserves_the_draft_and_requires_another_tap() {
+    let mut model = inbox(true, "Keep");
+    let Some(History::Ready(page)) = &model.history else {
+        unreachable!()
+    };
+    let snapshot = page.source().clone();
+    model.reader = Some(Arc::new(move |_, _| Ok(snapshot.clone())));
+    let connection = model.pages.connection.as_mut().unwrap();
+    connection.submit = Some(Arc::new(|_| panic!("no sends")));
+    connection.drafts.as_mut().unwrap().save = Arc::new(|_, _| panic!("interrupted save"));
+    let mut ui = Session::with_scroll_areas(Paired::with_test_inbox(model), 320., 320.);
+    assert!(ui.open_url("bruhs://thread/test?prompt=Proposed"));
+    assert!(ui.input("open-linked-draft", Input::Activate));
+    let stale = ui.take_requests().pop().unwrap().run().unwrap();
+    ui.set_active(false);
+    assert!(!ui.input("open-linked-draft", Input::Activate));
+    ui.set_active(true);
+    assert!(!ui.complete(stale));
+    assert!(ui.take_requests().is_empty());
+    assert!(ui.node("link-error").is_some());
+    assert!(ui.input("dismiss-link", Input::Activate));
+    let Control::Editor { value, .. } = &ui.node("message").unwrap().control else {
+        unreachable!()
+    };
+    assert_eq!(value, "Keep");
+}

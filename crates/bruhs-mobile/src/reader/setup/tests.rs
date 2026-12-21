@@ -571,3 +571,50 @@ fn saved_desktop_reconnect_requires_the_current_vault_selection() {
     local.0.lock().unwrap().locked = true;
     assert_eq!(validate_selection(&vault, &first), Err(Denied::Storage));
 }
+
+#[test]
+fn thread_link_write_preserves_an_edit_made_during_review_and_rejects_a_host_switch() {
+    use crate::service::save_link;
+    use bruhs_mobile_client::host::Authority;
+    use bruhs_peel::companion::paired::Failure as Denied;
+    let mut vault = Vault::new(Local::default(), DEVELOPMENT);
+    let first = Host {
+        id: Uuid::from_u128(1),
+        name: "Laptop".into(),
+        origin: "https://one.invalid".into(),
+        authority: Authority::Desktop,
+        token: "synthetic".into(),
+        expires_at_ms: None,
+        pin: None,
+        addresses: vec![],
+        peer: None,
+    };
+    let second = Host {
+        id: Uuid::from_u128(2),
+        origin: "https://two.invalid".into(),
+        ..first.clone()
+    };
+    vault.save_host(&first).unwrap();
+    vault.save_host(&second).unwrap();
+    vault.remember_host(&first).unwrap();
+    let mut drafts = vault.drafts(&first).unwrap();
+    drafts.insert("target".into(), "newer".into());
+    drafts.insert("other".into(), "unchanged".into());
+    vault.save_drafts(&first, &drafts).unwrap();
+    assert_eq!(
+        save_link(&mut vault, &first, "target", "old", "old\nAdded"),
+        Err(Denied::Storage)
+    );
+    assert_eq!(vault.drafts(&first).unwrap(), drafts);
+    vault.remember_host(&second).unwrap();
+    assert_eq!(
+        save_link(&mut vault, &first, "target", "newer", "newer\nAdded"),
+        Err(Denied::Access)
+    );
+    assert_eq!(vault.drafts(&first).unwrap(), drafts);
+    assert!(vault.drafts(&second).unwrap().is_empty());
+    vault.remember_host(&first).unwrap();
+    save_link(&mut vault, &first, "target", "newer", "newer\nAdded").unwrap();
+    drafts.insert("target".into(), "newer\nAdded".into());
+    assert_eq!(vault.drafts(&first).unwrap(), drafts);
+}

@@ -70,6 +70,10 @@ def check_controls(uid, bundle, device, layout):
         ("saved-offline", ["--saved-offline"]),
         ("saved-cancel", ["--saved-cancel"]),
         ("saved-denied", ["--saved-denied"]),
+        ("thread-link", ["--thread-link"]),
+        ("append-link", ["--append-link"]),
+        ("denied-link", ["--denied-link"]),
+        ("replaced-link", ["--replaced-link"]),
         ("task-live", ["--task-live"]),
         ("task-board", ["--task-board"]),
         ("task-guest", ["--task-guest"]),
@@ -119,6 +123,8 @@ def check_controls(uid, bundle, device, layout):
         simctl("ui", uid, "content_size", "accessibility-extra-large")
         check_flows(uid, device, [
             ("saved-offline", ["--saved-offline"]),
+            ("thread-link", ["--thread-link"]),
+            ("append-link", ["--append-link"]),
             ("task-board", ["--task-board"]),
             ("task-guest", ["--task-guest"]),
             ("task-pending", ["--task-pending"]),
