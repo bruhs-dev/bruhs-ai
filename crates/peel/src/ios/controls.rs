@@ -829,6 +829,7 @@ impl Mounted {
                 Widget::Document(v, shown, buttons),
                 Control::Document {
                     text,
+                    header_height,
                     style,
                     actions,
                     reveals,
@@ -848,7 +849,14 @@ impl Mounted {
                     .first()
                     .and_then(|r| r.paragraph)
                     .map_or(0, |paragraph| paragraph.before);
-                padding(v, style.as_deref(), !actions.is_empty(), before);
+                let old_top = v.textContainerInset().top;
+                padding(
+                    v,
+                    style.as_deref(),
+                    !actions.is_empty(),
+                    before.saturating_add(*header_height),
+                );
+                let shifted = old_top != v.textContainerInset().top;
                 let changed = shown.borrow().as_ref().is_none_or(|old| {
                     text.appended_since(old).is_none()
                         || old.utf16_len() != text.utf16_len()
@@ -871,7 +879,7 @@ impl Mounted {
                     &self.target,
                     actions,
                     text,
-                    changed || resized || restyle,
+                    changed || resized || restyle || shifted,
                 );
                 self.target
                     .sync_jump(v, style.as_ref().and_then(|s| s.scroll_to_end), restyle);

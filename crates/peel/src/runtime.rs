@@ -336,7 +336,7 @@ pub enum Input {
 
 pub struct Node<A> {
     pub scroll: Option<Key>,
-    /// The owner of a scrolling list header or document footer. Bounds
+    /// The owner of a scrolling header or footer. Bounds
     /// are relative to the owner's top left in window coordinates.
     pub header_of: Option<Key>,
     /// The innermost accessibility group around this node, if any.

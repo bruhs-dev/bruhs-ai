@@ -379,42 +379,45 @@ impl App for Inbox {
                 detail.push(label("pin-error", "Couldn’t update the pin.").height(32));
             }
             if let Some(history) = &self.history {
-                if matches!(history, History::Ready(page) if page.cursor().is_some()) {
-                    let name = if self.earlier_failed {
-                        "Retry earlier messages"
-                    } else {
-                        "Earlier messages"
-                    };
-                    let theme = crate::appearance::theme_for(self.mode);
-                    let earlier = button("earlier", name, Action::Earlier)
-                        .height(44)
-                        .control_style(crate::appearance::outline(&theme, theme.window))
-                        .enabled(!self.reading && !self.commands.busy());
-                    if self.phone_layout() {
-                        detail.push(spacer().height(16));
-                        detail.push(
-                            row([spacer().width(16), earlier, spacer().width(16)])
-                                .gap(0)
-                                .height(44),
-                        );
-                    } else {
-                        detail.push(earlier);
-                    }
-                }
+                let earlier = matches!(history, History::Ready(page) if page.cursor().is_some())
+                    .then(|| {
+                        let name = if self.earlier_failed {
+                            "Retry earlier messages"
+                        } else {
+                            "Earlier messages"
+                        };
+                        let theme = crate::appearance::theme_for(self.mode);
+                        button("earlier", name, Action::Earlier)
+                            .height(44)
+                            .control_style(crate::appearance::outline(&theme, theme.window))
+                            .enabled(!self.reading && !self.commands.busy())
+                    });
                 detail.push(match history {
                     History::Loading => label("loading", "Loading messages…"),
                     History::Unavailable => label("unavailable", "Messages unavailable."),
                     History::Ready(page)
                         if self.pages.connection.is_some()
                             && page.source().messages.is_empty()
+                            && earlier.is_none()
                             && thread.state == bruhs_models::mobile::MobileThreadState::Idle =>
                     {
                         self.empty_thread(page.model())
                     }
-                    History::Ready(text) if self.phone_layout() => {
-                        row([spacer().width(11), text.interactive(), spacer().width(11)]).gap(0)
+                    History::Ready(text) => {
+                        let mut history = text.interactive();
+                        if let Some(earlier) = earlier {
+                            let button = row([spacer().width(5), earlier, spacer().width(5)])
+                                .gap(0)
+                                .height(44);
+                            let header = column([spacer().height(16), button]).gap(0);
+                            history = history.scroll_header(header, 60);
+                        }
+                        if self.phone_layout() {
+                            row([spacer().width(11), history, spacer().width(11)]).gap(0)
+                        } else {
+                            history
+                        }
                     }
-                    History::Ready(text) => text.interactive(),
                 });
             }
             if let Some(History::Ready(page)) = &self.history {

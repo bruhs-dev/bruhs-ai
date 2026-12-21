@@ -159,7 +159,7 @@ define_class!(
 struct Host<M: App> {
     ui: Session<M>,
     mounted: HashMap<Key, Mounted>,
-    fills: Vec<(Option<Key>, Retained<UIView>)>,
+    fills: Vec<(Retained<UIView>, Retained<UIView>)>,
     scrolls: HashMap<Key, Retained<UIScrollView>>,
     bounds: Option<CGRect>,
 }
@@ -298,39 +298,6 @@ impl<M: App> Host<M> {
                 view.setContentSize(size);
             }
         }
-        let container = |key: Option<Key>| -> (&UIView, CGPoint) {
-            match key {
-                Some(k) => (&self.scrolls[k], CGPoint::new(0., 0.)),
-                None => (&root, bounds.origin),
-            }
-        };
-        let retained = self
-            .fills
-            .iter()
-            .zip(self.ui.backgrounds())
-            .take_while(|((parent, _), fill)| *parent == fill.scroll)
-            .count();
-        for (_, old) in self.fills.drain(retained..) {
-            old.removeFromSuperview();
-        }
-        for (index, fill) in self.ui.backgrounds().iter().enumerate() {
-            let (parent, origin) = container(fill.scroll);
-            if index == self.fills.len() {
-                let view = UIView::new(mtm);
-                view.setUserInteractionEnabled(false);
-                let slot = self
-                    .fills
-                    .iter()
-                    .filter(|(key, _)| *key == fill.scroll)
-                    .count();
-                parent.insertSubview_atIndex(
-                    &view,
-                    isize::try_from(slot).expect("background count fits NSInteger"),
-                );
-                self.fills.push((fill.scroll, view));
-            }
-            place_background(&self.fills[index].1, fill, origin);
-        }
         self.mounted.retain(|key, mounted| {
             let keep = self
                 .ui
@@ -342,11 +309,52 @@ impl<M: App> Host<M> {
             keep
         });
         for node in self.ui.nodes() {
-            let (parent, origin) = container(node.scroll);
-            let control = self
-                .mounted
+            self.mounted
                 .entry(node.key)
                 .or_insert_with(|| Mounted::new(mtm, node.key, &node.control));
+        }
+        let container = |key: Option<Key>, owner: Option<Key>| -> (&UIView, CGPoint) {
+            if let Some(owner) = owner {
+                let frame = self.ui.node(owner).expect("document header owner").bounds;
+                return (self.mounted[owner].view(), CGPoint::new(-frame.x, -frame.y));
+            }
+            match key {
+                Some(k) => (&self.scrolls[k], CGPoint::new(0., 0.)),
+                None => (&root, bounds.origin),
+            }
+        };
+        let retained = self
+            .fills
+            .iter()
+            .zip(self.ui.backgrounds())
+            .take_while(|((parent, _), fill)| {
+                std::ptr::eq(&**parent, container(fill.scroll, fill.header_of).0)
+            })
+            .count();
+        for (_, old) in self.fills.drain(retained..) {
+            old.removeFromSuperview();
+        }
+        for (index, fill) in self.ui.backgrounds().iter().enumerate() {
+            let (parent, origin) = container(fill.scroll, fill.header_of);
+            if index == self.fills.len() {
+                let view = UIView::new(mtm);
+                view.setUserInteractionEnabled(false);
+                let slot = self
+                    .fills
+                    .iter()
+                    .filter(|(current, _)| std::ptr::eq(&**current, parent))
+                    .count();
+                parent.insertSubview_atIndex(
+                    &view,
+                    isize::try_from(slot).expect("background count fits NSInteger"),
+                );
+                self.fills.push((objc2::Message::retain(parent), view));
+            }
+            place_background(&self.fills[index].1, fill, origin);
+        }
+        for node in self.ui.nodes() {
+            let (parent, origin) = container(node.scroll, node.header_of);
+            let control = &self.mounted[node.key];
             let view = control.view();
             if view
                 .superview()

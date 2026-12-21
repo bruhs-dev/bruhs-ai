@@ -62,6 +62,8 @@ fn main() -> std::io::Result<()> {
         let app = Paired::new(|| {
             Ok(vec![Computer::new("Test laptop".into(), || {
                 let reads = std::sync::atomic::AtomicUsize::new(0);
+                let follow = std::env::args().any(|arg| arg == "--follow");
+                let fail_once = std::sync::atomic::AtomicBool::new(follow);
                 let mut threads = catalog::threads();
                 threads[4].title = "Review the navigation changes".into();
                 let catalog = Catalog::new(
@@ -75,6 +77,9 @@ fn main() -> std::io::Result<()> {
                             .ok_or(Failure::Unavailable)?;
                         if let Some(index) = before {
                             assert_eq!(index, 1);
+                            if fail_once.swap(false, std::sync::atomic::Ordering::Relaxed) {
+                                return Err(Failure::Unavailable);
+                            }
                             page.messages.truncate(1);
                             let prompt = &mut page.messages[0];
                             prompt.text = "Earlier question 👩🏽‍💻\n".repeat(120);
@@ -89,6 +94,10 @@ fn main() -> std::io::Result<()> {
                             reply.full_bytes = reply.text.len();
                             let tail = page.messages.last_mut().expect("fixture reply");
                             let step = reads.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                            if follow {
+                                tail.text.push_str(&"\nA longer reply".repeat(80));
+                                tail.full_bytes = tail.text.len();
+                            }
                             tail.streaming = step == 0;
                             if step > 0 {
                                 tail.text.push_str("\n\nFinished 🍊");
@@ -514,15 +523,51 @@ mod ios {
             .downcast::<UIButton>()
             .expect("button");
         if std::env::args().any(|arg| arg == "--paired") {
-            if control(root, "earlier").is_some() {
+            assert!(
+                control(root, "earlier").is_none(),
+                "pagination is pinned outside the transcript"
+            );
+            if let Some(earlier) = control(&history, "earlier") {
+                let earlier = earlier.downcast::<UIButton>().expect("history button");
+                assert_eq!(earlier.bounds().size.height, 44.);
+                assert!(!text.contains("Earlier messages"));
+                assert!(!text.contains("Earlier question"));
                 if refresh.isEnabled() {
-                    if !check_snippet(&history, &text) {
-                        return false;
+                    let follow = std::env::args().any(|arg| arg == "--follow");
+                    thread_local! {static TRIED: std::cell::Cell<bool> = const {std::cell::Cell::new(false)};}
+                    let retry = TRIED.get();
+                    assert_eq!(
+                        earlier
+                            .currentTitle()
+                            .expect("pagination title")
+                            .to_string(),
+                        if retry {
+                            "Retry earlier messages"
+                        } else {
+                            "Earlier messages"
+                        }
+                    );
+                    if follow && !retry {
+                        assert!(history.contentOffset().y > earlier.frame().origin.y + 44.);
                     }
-                    check_list(&history, &text);
-                    assert!(!text.contains("Earlier question"));
-                    press(root, "earlier");
+                    if !retry {
+                        if !check_snippet(&history, &text) {
+                            return false;
+                        }
+                        check_list(&history, &text);
+                    }
+                    if retry {
+                        assert!(follow && history.contentOffset().y.abs() <= 1.);
+                    }
+                    history.setContentOffset(Default::default());
+                    let hit = history
+                        .hitTest_withEvent(earlier.center(), None)
+                        .expect("history hit");
+                    assert_eq!(&*hit, earlier.as_ref() as &UIView);
+                    TRIED.set(true);
+                    press(&history, "earlier");
                     assert!(!refresh.isEnabled());
+                    assert!(!earlier.isEnabled());
                 }
                 return false;
             }

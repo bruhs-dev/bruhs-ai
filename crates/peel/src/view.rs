@@ -218,6 +218,7 @@ pub enum Control<A> {
         change: fn(DividerEvent) -> A,
     },
     Document {
+        header_height: u16,
         footer_height: u16,
         style: Option<Box<ControlStyle>>,
         name: String,
@@ -552,8 +553,14 @@ pub struct View<A> {
     drop_list: Option<Key>,
     radius: u16,
     square: SquareEdges,
-    band: Option<(Box<View<A>>, bool)>,
+    header: Option<Box<Band<A>>>,
+    footer: Option<Box<Band<A>>>,
     group: Option<Box<(Key, access::AccessGroup)>>,
+}
+
+struct Band<A> {
+    view: View<A>,
+    scrolls: bool,
 }
 
 enum Kind<A> {
@@ -634,34 +641,6 @@ impl<A> View<A> {
             && r.shown.start <= r.shown.end
             && r.shown.end <= len));
         *reveals = value;
-        self
-    }
-
-    /// Show `header` in a band of `height` points above the first row. On
-    /// AppKit the header scrolls with the rows: the list reserves the band
-    /// above its first row and mounts the header's controls and fills in
-    /// it. Other hosts keep the band fixed above the list, which takes the
-    /// remaining height. Either way the header precedes the list in
-    /// keyboard order.
-    ///
-    /// # Panics
-    /// Unless this is a list with variable cells.
-    pub fn scroll_header(self, header: View<A>, height: u16) -> Self {
-        self.header_band(header, height, SCROLLING_HEADERS)
-    }
-
-    pub(crate) fn header_band(mut self, header: View<A>, height: u16, scrolls: bool) -> Self {
-        let Kind::Leaf(_, Control::List { rows, .. }) = &mut self.kind else {
-            panic!("scroll_header requires a list")
-        };
-        assert!(
-            rows.has_variable_cells(),
-            "scroll_header needs variable cells"
-        );
-        if scrolls {
-            *rows = rows.clone().with_leading(height);
-        }
-        self.band = Some((Box::new(header.height(height)), scrolls));
         self
     }
 

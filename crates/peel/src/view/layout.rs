@@ -1,5 +1,5 @@
 use super::{
-    scrollbar, Background, Control, Key, Kind, Placement, Rect, ScrollArea, View, WheelTarget,
+    scrollbar, Background, Band, Control, Key, Kind, Placement, Rect, ScrollArea, View, WheelTarget,
 };
 impl<A> View<A> {
     /// Height that lays out a column without scaling its children: vertical
@@ -32,6 +32,45 @@ impl<A> View<A> {
             + padding
     }
 
+    /// Place controls before a list or document in keyboard order, outside
+    /// the selectable text. The header scrolls with AppKit list rows and
+    /// UIKit documents. Other hosts reserve a fixed band above the viewport.
+    ///
+    /// # Panics
+    /// Requires a document or a list with variable cells.
+    pub fn scroll_header(self, header: View<A>, height: u16) -> Self {
+        let scrolls = match &self.kind {
+            Kind::Leaf(_, Control::Document { .. }) => {
+                cfg!(all(feature = "native", target_os = "ios"))
+            }
+            _ => super::SCROLLING_HEADERS,
+        };
+        self.header_band(header, height, scrolls)
+    }
+
+    pub(crate) fn header_band(mut self, header: View<A>, height: u16, scrolls: bool) -> Self {
+        match &mut self.kind {
+            Kind::Leaf(_, Control::Document { header_height, .. }) => {
+                *header_height = if scrolls { height } else { 0 };
+            }
+            Kind::Leaf(_, Control::List { rows, .. }) => {
+                assert!(
+                    rows.has_variable_cells(),
+                    "scroll_header needs variable cells"
+                );
+                if scrolls {
+                    *rows = rows.clone().with_leading(height);
+                }
+            }
+            _ => panic!("scroll_header requires a list or document"),
+        }
+        self.header = Some(Box::new(Band {
+            view: header.height(height),
+            scrolls,
+        }));
+        self
+    }
+
     /// Attach controls below the document, outside its selectable text.
     /// On AppKit they scroll with the last line. Other hosts reserve a
     /// fixed band below the text viewport.
@@ -44,7 +83,10 @@ impl<A> View<A> {
             panic!("scroll_footer requires a document")
         };
         *footer_height = if scrolls { height } else { 0 };
-        self.band = Some((Box::new(footer.height(height)), scrolls));
+        self.footer = Some(Box::new(Band {
+            view: footer.height(height),
+            scrolls,
+        }));
         self
     }
 
@@ -175,31 +217,11 @@ impl<A> View<A> {
         else {
             if let Kind::Leaf(key, control) = self.kind {
                 let mut area = area;
-                if let Some((header, scrolls)) = self.band {
-                    if matches!(&control, Control::Document { .. }) {
-                        let height = header.height.unwrap_or_default().min(area.height);
-                        if !scrolls {
-                            area.height -= height;
-                        }
-                        emit(key, control, area, parent);
-                        let y = if scrolls {
-                            area.y
-                        } else {
-                            area.y + area.height
-                        };
-                        header.place(
-                            Rect { y, height, ..area },
-                            backgrounds,
-                            areas,
-                            Placement {
-                                header_of: scrolls.then_some(key),
-                                ..parent
-                            },
-                            targets,
-                            emit,
-                        );
-                        return;
-                    }
+                if let Some(header) = self.header {
+                    let Band {
+                        view: header,
+                        scrolls,
+                    } = *header;
                     let height = header.height.unwrap_or_default().min(area.height);
                     header.place(
                         Rect { height, ..area },
@@ -219,6 +241,34 @@ impl<A> View<A> {
                             ..area
                         };
                     }
+                }
+                if let Some(footer) = self.footer {
+                    let Band {
+                        view: footer,
+                        scrolls,
+                    } = *footer;
+                    let height = footer.height.unwrap_or_default().min(area.height);
+                    if !scrolls {
+                        area.height -= height;
+                    }
+                    emit(key, control, area, parent);
+                    let y = if scrolls {
+                        area.y
+                    } else {
+                        area.y + area.height
+                    };
+                    footer.place(
+                        Rect { y, height, ..area },
+                        backgrounds,
+                        areas,
+                        Placement {
+                            header_of: scrolls.then_some(key),
+                            ..parent
+                        },
+                        targets,
+                        emit,
+                    );
+                    return;
                 }
                 let hit = if matches!(control, Control::Divider { .. }) {
                     Rect {

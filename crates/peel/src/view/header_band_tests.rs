@@ -132,3 +132,59 @@ fn document_footer_keeps_status_out_of_selectable_text_and_reserves_space_on_fix
         assert_eq!((fills[0].bounds, fills[0].header_of), (band, parent));
     }
 }
+
+#[test]
+fn document_header_scrolls_before_the_text_or_reserves_a_fixed_band() {
+    for scrolls in [true, false] {
+        let outer = Rect {
+            x: 11.,
+            y: 40.,
+            width: 368.,
+            height: 260.,
+        };
+        let mut buffer = crate::TextBuffer::default();
+        buffer.push("One reply 🍊");
+        let header =
+            row([button("load", "Earlier", ()).height(44)]).background(crate::Rgb(1, 2, 3));
+        let view =
+            document("history", "Messages", buffer.snapshot()).header_band(header, 44, scrolls);
+        let mut nodes = Vec::new();
+        let mut fills = Vec::new();
+        view.place(
+            outer,
+            &mut fills,
+            None,
+            Placement::default(),
+            &mut Vec::new(),
+            &mut |key, control, bounds, parent| {
+                if let Control::Document { text, .. } = control {
+                    assert_eq!(text.text(), "One reply 🍊");
+                }
+                nodes.push((key, bounds, parent.header_of));
+            },
+        );
+        let owner = scrolls.then_some("history");
+        assert_eq!(
+            nodes[0],
+            (
+                "load",
+                Rect {
+                    height: 44.,
+                    ..outer
+                },
+                owner
+            )
+        );
+        assert_eq!((fills[0].bounds, fills[0].header_of), (nodes[0].1, owner));
+        let viewport = if scrolls {
+            outer
+        } else {
+            Rect {
+                y: 84.,
+                height: 216.,
+                ..outer
+            }
+        };
+        assert_eq!(nodes[1], ("history", viewport, None));
+    }
+}
