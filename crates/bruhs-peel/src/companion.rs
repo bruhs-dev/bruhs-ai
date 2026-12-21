@@ -384,13 +384,15 @@ impl App for Inbox {
             if self.thread_access && self.has_read_only_footer() {
                 return self.thread_access_view();
             }
-            let wide = bounds.width >= 720.;
+            let wide =
+                bounds.width >= 720. && !(self.phone_layout() && phone::inline_composer(bounds));
+            let sidebar = rows::sidebar_width(bounds.width);
             let mut bounds = bounds;
             if wide {
-                bounds.width -= f64::from(rows::SIDEBAR_WIDTH);
-                bounds.x += f64::from(rows::SIDEBAR_WIDTH);
+                bounds.width -= f64::from(sidebar);
+                bounds.x += f64::from(sidebar);
             }
-            let mut detail = self.thread_header(thread);
+            let mut detail = self.thread_header(thread, bounds);
             if self.pin_failed {
                 detail.push(label("pin-error", "Couldn’t update the pin.").height(32));
             }
@@ -452,7 +454,7 @@ impl App for Inbox {
                 }
             }
             detail.extend(self.thread_outbox(bounds));
-            self.composer(thread, &mut detail);
+            self.composer(thread, &mut detail, bounds);
             let conversation = if self.phone_layout() {
                 detail.push(spacer().height(8));
                 row([spacer(), column(detail).gap(0).width(760), spacer()]).gap(0)
@@ -460,7 +462,7 @@ impl App for Inbox {
                 column(detail).padding(16)
             };
             return if wide {
-                row([self.thread_sidebar(key), conversation]).gap(0)
+                row([self.thread_sidebar(key, sidebar), conversation]).gap(0)
             } else {
                 conversation
             };

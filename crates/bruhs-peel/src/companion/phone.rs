@@ -7,6 +7,28 @@ use bruhs_models::{
 use commands::Command;
 use outbox::SendState;
 
+fn text_scale() -> f64 {
+    #[cfg(target_os = "ios")]
+    {
+        peel::ios_text_scale()
+    }
+    #[cfg(not(target_os = "ios"))]
+    {
+        1.
+    }
+}
+
+pub(super) fn scaled(value: u16) -> u16 {
+    use bruhs_models::num::ToIntSaturating;
+    (f64::from(value) * text_scale().clamp(1., 1.8))
+        .round()
+        .to_u16_saturating()
+}
+
+pub(super) fn inline_composer(bounds: Rect) -> bool {
+    bounds.height < 280. && bounds.width >= 480.
+}
+
 pub(super) fn model_name(model: &str) -> String {
     if model.is_empty() {
         return "Bruhs".into();
@@ -119,7 +141,7 @@ impl Inbox {
             })
     }
 
-    pub(super) fn phone_header(&self, thread: &MobileThread) -> Vec<View<Action>> {
+    pub(super) fn phone_header(&self, thread: &MobileThread, bounds: Rect) -> Vec<View<Action>> {
         let p = crate::appearance::prose_for(self.mode);
         let theme = crate::appearance::theme_for(self.mode);
         let offline = self.outbox.as_ref().is_some_and(|q| q.offline);
@@ -132,32 +154,43 @@ impl Inbox {
         } else {
             &thread.project
         };
+        let inline = inline_composer(bounds);
+        let labels = [
+            heading("title", &thread.title)
+                .height(scaled(21))
+                .control_style(ControlStyle {
+                    text: TextStyle {
+                        size: scaled(p.body.size),
+                        font: p.strong,
+                        ..p.body
+                    },
+                    ..Default::default()
+                }),
+            label("status", subtitle)
+                .height(scaled(19))
+                .control_style(ControlStyle {
+                    text: TextStyle {
+                        foreground: Some(Rgb::from_hex(p.palette.text[3])),
+                        size: scaled(theme.secondary.size),
+                        ..theme.secondary
+                    },
+                    ..Default::default()
+                }),
+        ];
         let mut header = vec![
             spacer().width(10),
             self.icon_action("back", "Back", asset!("chevron-left"), Action::Back),
-            column([
-                heading("title", &thread.title)
-                    .height(21)
-                    .control_style(ControlStyle {
-                        text: TextStyle {
-                            font: p.strong,
-                            ..p.body
-                        },
-                        ..Default::default()
-                    }),
-                label("status", subtitle)
-                    .height(19)
-                    .control_style(ControlStyle {
-                        text: TextStyle {
-                            foreground: Some(Rgb::from_hex(p.palette.text[3])),
-                            ..theme.secondary
-                        },
-                        ..Default::default()
-                    }),
-            ])
-            .gap(0)
-            .padding(4),
+            if inline {
+                row(labels).gap(12).center_items()
+            } else {
+                column(labels).gap(0).padding(4)
+            },
         ];
+        let height = if inline {
+            44
+        } else {
+            8 + scaled(21) + scaled(19)
+        };
         if self
             .pages
             .connection
@@ -207,7 +240,7 @@ impl Inbox {
         header.push(spacer().width(10));
         vec![
             spacer().height(2),
-            row(header).gap(4).height(48),
+            row(header).gap(4).height(height),
             spacer().height(2),
             spacer()
                 .height(1)
@@ -220,7 +253,11 @@ impl Inbox {
         thread: &MobileThread,
         value: &str,
         writable: bool,
+        bounds: Rect,
     ) -> View<Action> {
+        use bruhs_models::num::ToIntSaturating;
+        let inline = inline_composer(bounds);
+        let font_size = (16. * text_scale()).round().to_u16_saturating();
         let p = crate::appearance::prose_for(self.mode);
         let theme = crate::appearance::theme_for(self.mode);
         let editor = editor(
@@ -231,7 +268,11 @@ impl Inbox {
             Action::Draft,
         )
         .control_style(ControlStyle {
-            text: TextStyle { size: 16, ..p.body },
+            text: TextStyle {
+                size: font_size,
+                ..p.body
+            },
+            text_padding: inline.then_some((5, 22u16.saturating_sub((font_size * 3).div_ceil(5)))),
             ..Default::default()
         });
         let ready = !self.commands.busy()
@@ -244,6 +285,7 @@ impl Inbox {
             .connection
             .as_ref()
             .is_some_and(|c| c.device_inputs.is_some());
+        let mut actions_width = 44 + 48 + 48 * u16::from(device) + 48 * u16::from(writable);
         let mut actions = vec![if device {
             self.icon_action(
                 "add-text",
@@ -260,6 +302,16 @@ impl Inbox {
             let (model, name) = self.composer_model();
             let model_width =
                 u16::try_from(name.chars().count().min(18)).expect("bounded title") * 8 + 36;
+            let model_size = scaled(p.body.size).min(18);
+            let preferred = if model_size > p.body.size {
+                crate::appearance::small_action_width(&name, model_size) + 36
+            } else {
+                model_width
+            };
+            let reserved = actions_width + 42 + if inline { 144 } else { 0 };
+            let available = bounds.width.to_u16_saturating().saturating_sub(reserved);
+            let model_width = preferred.min(available.max(44));
+            actions_width += model_width + 4;
             actions.push(
                 row([
                     button("thread-model", &name, Action::Command(Command::Models))
@@ -267,7 +319,10 @@ impl Inbox {
                         .height(44)
                         .enabled(ready && thread.state == MobileThreadState::Idle)
                         .control_style(ControlStyle {
-                            text: p.body,
+                            text: TextStyle {
+                                size: model_size,
+                                ..p.body
+                            },
                             image: provider_mark(model),
                             accessibility_label: Some(format!("Thread model, {name}")),
                             radius: 22,
@@ -342,11 +397,17 @@ impl Inbox {
                     }),
             );
         }
-        let body = column([editor, row(actions).gap(4).height(44)])
-            .gap(0)
-            .padding(6)
-            .background(theme.surface)
-            .corner_radius(23);
+        let actions = row(actions).gap(4).height(44);
+        let body = if inline {
+            row([editor, actions.width(actions_width)])
+                .center_items()
+                .gap(4)
+        } else {
+            column([editor, actions]).gap(0)
+        }
+        .padding(6)
+        .background(theme.surface)
+        .corner_radius(23);
         let ring = if theme.dark {
             Rgb(255, 255, 255)
         } else {
@@ -356,9 +417,21 @@ impl Inbox {
             .padding(1)
             .background(overlay(theme.surface, ring, 15))
             .corner_radius(24);
+        let lines = if font_size > 20 && bounds.height >= 480. {
+            2
+        } else {
+            1
+        };
+        let extra = (font_size * 11).div_ceil(8) * lines;
+        let height = if inline {
+            let room = bounds.height.to_u16_saturating().saturating_sub(101);
+            (14 + (font_size * 6).div_ceil(5)).min(room).max(58)
+        } else {
+            96 + extra.saturating_sub(22)
+        };
         row([spacer().width(12), body, spacer().width(12)])
             .gap(0)
-            .height(96)
+            .height(height)
     }
 }
 

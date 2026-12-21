@@ -1,4 +1,4 @@
-use super::*;
+use super::{phone::scaled, *};
 use bruhs_models::{
     agent::AgentProvider,
     logic::{
@@ -39,7 +39,10 @@ enum Cell {
     Thread(Thread),
 }
 
-pub(super) const SIDEBAR_WIDTH: u16 = 252;
+pub(super) fn sidebar_width(width: f64) -> u16 {
+    use bruhs_models::num::ToIntSaturating;
+    scaled(252).min(width.to_u16_saturating().saturating_sub(420).max(252))
+}
 
 fn sidebar_lines(item: &Item) -> u8 {
     if item.label.chars().nth(18).is_some() {
@@ -50,7 +53,7 @@ fn sidebar_lines(item: &Item) -> u8 {
 }
 
 impl Inbox {
-    pub(super) fn thread_sidebar(&self, key: u64) -> View<Action> {
+    pub(super) fn thread_sidebar(&self, key: u64, width: u16) -> View<Action> {
         let rows = self.sidebar.get_or_init(|| {
             self.snapshot_for(
                 vec![bruhs_models::logic::mobile_directory::Section {
@@ -65,11 +68,11 @@ impl Inbox {
         let p = crate::appearance::prose_for(self.mode);
         column([
             heading("thread-sidebar-title", "Threads")
-                .height(24)
+                .height(scaled(24))
                 .control_style(ControlStyle {
                     text: TextStyle {
                         font: p.heading,
-                        size: 15,
+                        size: scaled(15),
                         foreground: Some(Rgb::from_hex(p.palette.text[0])),
                         ..p.body
                     },
@@ -85,7 +88,7 @@ impl Inbox {
         ])
         .gap(0)
         .padding(16)
-        .width(SIDEBAR_WIDTH)
+        .width(width)
     }
 
     pub(super) fn snapshot(
@@ -252,7 +255,7 @@ impl Inbox {
 
 fn group_row(title: &str, count: usize, order: u8, expanded: Option<bool>, p: &Prose) -> View<()> {
     let muted = TextStyle {
-        size: 12,
+        size: scaled(12),
         foreground: Some(Rgb::from_hex(p.palette.text[3])),
         ..p.body
     };
@@ -266,13 +269,14 @@ fn group_row(title: &str, count: usize, order: u8, expanded: Option<bool>, p: &P
         icon("folder", image, muted, 16),
         label("group", title).control_style(ControlStyle {
             text: TextStyle {
+                size: scaled(p.body.size),
                 font: p.strong,
                 ..p.body
             },
             ..Default::default()
         }),
         label("count", &count)
-            .width(crate::appearance::small_action_width(&count, 12))
+            .width(crate::appearance::small_action_width(&count, muted.size))
             .control_style(ControlStyle {
                 text: muted,
                 ..Default::default()
@@ -325,7 +329,7 @@ impl Thread {
         let red = color(0xf8a09c, 0x8f2930);
         let colors = [Rgb::from_hex(p.palette.accent[3]), green, blue, gold, red];
         let muted = TextStyle {
-            size: 12,
+            size: scaled(12),
             foreground: Some(Rgb::from_hex(p.palette.text[3])),
             ..p.body
         };
@@ -410,11 +414,11 @@ impl Thread {
             }),
         );
         let title = label("title", item.label.as_ref())
-            .height(20 * u16::from(lines))
+            .height(scaled(20) * u16::from(lines))
             .control_style(ControlStyle {
                 cell_lines: Some(lines),
                 text: TextStyle {
-                    size: 15,
+                    size: scaled(15),
                     font: p.strong,
                     foreground: Some(Rgb::from_hex(p.palette.text[0])),
                     ..p.body
@@ -456,8 +460,15 @@ impl Thread {
             }
         };
         let active = self.context.is_none() && !matches!(self.status, Status::Idle | Status::Done);
-        let height = if active { 21 } else { 17 };
-        let mut line = vec![row(detail).gap(8), spacer().width(8)];
+        let height = scaled(if active { 21 } else { 17 });
+        let stacked = scaled(20) >= 25;
+        let mut details = Vec::new();
+        let mut line = if stacked {
+            details.push(row(detail).gap(8).height(scaled(17)));
+            Vec::new()
+        } else {
+            vec![row(detail).gap(8), spacer().width(8)]
+        };
         if let Some(icon_image) = badge {
             line.push(icon(
                 "status-icon",
@@ -470,7 +481,11 @@ impl Thread {
             ));
             line.push(spacer().width(if active { 5 } else { 4 }));
         }
-        let size = if active { p.body.size } else { muted.size };
+        let size = if active {
+            scaled(p.body.size)
+        } else {
+            muted.size
+        };
         let width = crate::appearance::small_action_width(&message, size);
         let foreground = if self.status == Status::Done {
             muted.foreground
@@ -491,13 +506,15 @@ impl Thread {
                     ..Default::default()
                 }),
         );
-        let main = column([
-            spacer(),
-            title,
-            spacer().height(4),
-            row(line).gap(0).height(height),
-            spacer(),
-        ])
+        if stacked {
+            line.push(spacer());
+        }
+        let main = column(
+            [spacer(), title, spacer().height(4)]
+                .into_iter()
+                .chain(details)
+                .chain([row(line).gap(0).height(height), spacer()]),
+        )
         .gap(0);
         let body = if let Some(mark) = mark {
             row([mark, main]).gap(12)

@@ -18,6 +18,8 @@ use std::{
 
 #[path = "recovery.rs"]
 mod recovery;
+#[path = "sizing.rs"]
+mod sizing;
 
 const SELECTION: &str = "Café 👩🏽‍💻";
 const FRAMES: [&str; 3] = [
@@ -36,10 +38,13 @@ thread_local! {
 }
 
 pub(super) fn enabled() -> bool {
-    std::env::args().any(|arg| arg == "--live" || arg == "--recovery")
+    std::env::args().any(|arg| matches!(arg.as_str(), "--live" | "--recovery" | "--sizing"))
 }
 
 pub(super) fn catalog() -> Catalog {
+    if sizing::enabled() {
+        return sizing::catalog();
+    }
     if recovery::enabled() {
         return recovery::catalog();
     }
@@ -113,6 +118,9 @@ struct Probe {
 }
 
 pub(super) fn check(root: &UIView) -> Option<&'static str> {
+    if sizing::enabled() {
+        return sizing::check(root);
+    }
     if recovery::enabled() {
         return recovery::check(root);
     }

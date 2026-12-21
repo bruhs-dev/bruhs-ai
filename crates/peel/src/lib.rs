@@ -81,6 +81,12 @@ pub use web::{WebAppearance, WebOptions, WebSession};
 mod ios;
 
 #[cfg(all(target_os = "ios", feature = "native"))]
+/// UIKit's current Dynamic Type multiplier on the window thread.
+pub fn ios_text_scale() -> f64 {
+    ios::text_scale()
+}
+
+#[cfg(all(target_os = "ios", feature = "native"))]
 /// Write a user-selected text fragment to the system pasteboard on the UI thread.
 pub fn copy_text(text: &str) {
     objc2_foundation::MainThreadMarker::new().expect("copy from a UI action");
