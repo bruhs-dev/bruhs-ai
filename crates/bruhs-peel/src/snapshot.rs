@@ -577,6 +577,7 @@ pub(crate) fn toggle_row<M: peel::App<Action = super::Action>>(
 pub(super) use changes::CardAction;
 mod changes;
 mod live;
+mod prediction;
 
 /// Open only the specified copy. Local edits and new threads live in memory.
 pub fn open_snapshot(path: &Path) -> io::Result<impl App> {

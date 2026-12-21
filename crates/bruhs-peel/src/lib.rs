@@ -190,6 +190,7 @@ enum Action {
     Clear,
     Open(u64),
     Snooze(snooze::Event),
+    Prediction(Box<chat::prediction::Change>),
     Draft(String),
     Step(isize),
     ToggleSidebar,
@@ -477,6 +478,7 @@ impl Sidebar {
                 self.new_thread(inherit_project, cx);
                 return;
             }
+            Action::Prediction(event) => return self.apply_prediction(*event, cx),
             Action::Draft(value) => {
                 let end = value.len();
                 return self.edit_draft(value, Some(end), cx);

@@ -26,6 +26,7 @@ impl Default for Flags {
 pub(crate) struct State {
     pub(crate) flags: Option<Flags>,
     pub(crate) suggestions: Option<bool>,
+    pub(crate) suggestion_model: Option<String>,
     reuse: Option<bool>,
     busy: bool,
     error: Option<String>,
@@ -146,6 +147,7 @@ impl Sidebar {
                     return;
                 };
                 *on = !*on;
+                self.dismiss_prediction(cx);
             }
             Change::Hosts if labs.flags.is_some() => {
                 self.dock.simlock_hosts = !self.dock.simlock_hosts

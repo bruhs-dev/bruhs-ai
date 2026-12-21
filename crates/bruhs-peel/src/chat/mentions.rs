@@ -128,6 +128,7 @@ impl Sidebar {
         };
         thread.chips = retarget(&thread.chips, &thread.draft, &value);
         thread.draft = value;
+        self.prediction_edited(cx);
         self.slash_edited();
         if self.live.is_none() {
             return;

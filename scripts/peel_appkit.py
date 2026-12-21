@@ -26,6 +26,7 @@ SCENES = {
     "creation": "AppKit palette creation passed",
     "capture": "AppKit global capture passed",
     "move-in": "AppKit Move in passed",
+    "prediction": "AppKit next prompt passed",
     "maintenance": "AppKit Maintenance settings passed",
     "backup": "AppKit Backup settings passed",
     "meetings": "AppKit Meetings settings passed",
@@ -160,7 +161,7 @@ def main():
                     renderer.extend(["--env", "BRUHS_REPLY_SAMPLES=0", "--env", f"PEEL_REPLY_CAPTURE={folder}"])
                 else:
                     args = [str(folder)]
-            if options.scene in ("workbench", "devices", "api", "database", "crew", "automations", "creation", "inbox", "capture", "local-inbox", "thread-import", "move-in", "maintenance", "backup", "meetings"):
+            if options.scene in ("workbench", "devices", "api", "database", "crew", "automations", "creation", "inbox", "capture", "local-inbox", "thread-import", "move-in", "prediction", "maintenance", "backup", "meetings"):
                 renderer.extend(["-g", "--env", "PEEL_CAPTURE_BACKGROUND=1"])
             subprocess.run(["open", "-nW", *renderer, "--stdout", stdout, "--stderr", stderr,
                             app, "--args", action, *args], check=True, timeout=60 if options.dock or options.scene == "dock" else 30)

@@ -231,6 +231,9 @@ pub struct ControlStyle {
     /// Center an indicator on a titleless button with an accessibility label.
     /// Bars share the button's hit target, focus, and hover surface.
     pub level_bars: Option<LevelBars>,
+    /// Full proposed editor text. AppKit previews the remaining suffix at the end
+    /// of an exact prefix, outside the text storage, until Tab accepts it.
+    pub editor_completion: Option<String>,
     pub accessibility_label: Option<String>,
     pub leading: bool,
     /// Pin the title to the other end of a button with a trailing icon.

@@ -83,11 +83,7 @@ impl App for Sidebar {
         if self.dock.page.away() {
             return self.workspace_cancel();
         }
-        self.mention_cancel(focus)
-            .or_else(|| self.slash_cancel(focus))
-            .or_else(|| self.queue_cancel(focus))
-            .or_else(|| self.placement_cancel(focus))
-            .or_else(|| self.panel.cancel_find(focus))
+        self.cancel_chat_input(focus)
     }
 
     fn dialog_key(&self, ch: char, _: Option<Key>) -> Option<Action> {
@@ -434,6 +430,7 @@ impl App for Sidebar {
             radius: radius - 1,
             fill: Some(surface),
             placeholder: Some(composer.placeholder),
+            editor_completion: self.prompt_completion(),
             caret: Some(composer.caret),
             selection: Some(composer.selection),
             text: prompt_style,

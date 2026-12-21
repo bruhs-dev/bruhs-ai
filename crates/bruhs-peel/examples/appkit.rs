@@ -81,6 +81,9 @@ mod native;
 #[path = "appkit/picker.rs"]
 mod picker;
 #[cfg(target_os = "macos")]
+#[path = "appkit/prediction.rs"]
+mod prediction;
+#[cfg(target_os = "macos")]
 #[path = "appkit/preview.rs"]
 mod preview;
 #[cfg(target_os = "macos")]
@@ -189,6 +192,9 @@ fn main() -> std::io::Result<()> {
                 )
             }
             Some("--fields") => return fields::run(args.next().expect("capture directory").into()),
+            Some("--prediction") => {
+                return prediction::run(args.next().expect("capture directory").into())
+            }
             Some("--maintenance") => {
                 return maintenance::run(args.next().expect("capture directory").into())
             }

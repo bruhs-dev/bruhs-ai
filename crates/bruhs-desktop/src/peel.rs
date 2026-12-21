@@ -367,9 +367,17 @@ fn desktop_with_preferences(
     .with_about(about::service(runtime.clone()));
     #[cfg(target_os = "macos")]
     {
+        let suggestions = runtime.clone();
         services = services
             .with_maintenance(maintenance::Host(runtime.clone()))
-            .with_devices(devices::Host(runtime.clone()));
+            .with_devices(devices::Host(runtime.clone()))
+            .with_prompt_suggestions(move |request, project| {
+                suggestions
+                    .block_on(bruhs_core::prompt_suggestion::suggest_in_project(
+                        request, project,
+                    ))
+                    .ok()
+            });
         services = recording::Host::install(services, runtime.clone())
             .with_backup(backup::Host(runtime.clone()));
     }
