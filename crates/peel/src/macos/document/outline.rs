@@ -6,6 +6,7 @@ pub(super) struct Outline {
     key: usize,
     first: usize,
     last: usize,
+    after: u16,
     ink: Rgb,
 }
 
@@ -23,12 +24,13 @@ pub(super) fn update(view: &NSTextView, style: Option<&ControlStyle>, units: usi
     let next = style
         .filter(|style| style.search_match.is_some())
         .and_then(|style| style.search_outline.as_ref())
-        .filter(|(range, _)| !range.is_empty() && range.end <= units)
-        .map(|(range, ink)| Outline {
+        .filter(|item| !item.range.is_empty() && item.range.end <= units)
+        .map(|item| Outline {
             key,
-            first: range.start,
-            last: range.end - 1,
-            ink: *ink,
+            first: item.range.start,
+            last: item.range.end - 1,
+            after: item.after,
+            ink: item.ink,
         });
     let changed = OUTLINES.with_borrow_mut(|all| {
         let old = all.iter().position(|item| item.key == key);
@@ -57,19 +59,14 @@ pub(super) fn draw(view: &NSTextView, item: Outline) {
         return;
     }
     // SAFETY: The document is drawing its own attached text system on the main thread.
-    let (Some(layout), Some(container)) = (unsafe { (view.layoutManager(), view.textContainer()) })
-    else {
+    let Some(layout) = (unsafe { view.layoutManager() }) else {
         return;
     };
-    let line = |at| {
-        let glyph = layout.glyphIndexForCharacterAtIndex(at);
-        layout.boundingRectForGlyphRange_inTextContainer(NSRange::new(glyph, 1), &container)
-    };
-    let first = line(item.first);
-    let last = line(item.last);
+    let first = flow::line(&layout, item.first);
+    let last = flow::line(&layout, item.last);
     let y = view.textContainerOrigin().y;
     let top = (first.origin.y + y).floor().max(0.);
-    let bottom = (last.origin.y + last.size.height + y)
+    let bottom = (last.origin.y + last.size.height + y + f64::from(item.after))
         .ceil()
         .min(view.bounds().size.height);
     let width = view.bounds().size.width;

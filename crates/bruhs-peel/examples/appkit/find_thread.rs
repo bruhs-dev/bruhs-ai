@@ -20,7 +20,7 @@ fn check_outline(window: &objc2_app_kit::NSWindow, open: bool) {
     let height = image.pixelsHigh();
     let pad = 6;
     for left in [0, width - pad] {
-        let lines = (0..height)
+        let edge: Vec<_> = (0..height)
             .filter(|y| {
                 (left..left + pad).any(|x| {
                     image.colorAtX_y(x, *y).is_some_and(|c| {
@@ -28,12 +28,20 @@ fn check_outline(window: &objc2_app_kit::NSWindow, open: bool) {
                     })
                 })
             })
-            .count();
-        assert_eq!(
-            lines > 16,
-            open,
-            "Incomplete Find outline at {left}, found {lines} pixels"
-        );
+            .collect();
+        if open {
+            let pixels =
+                edge.last().expect("last edge pixel") - edge.first().expect("first edge pixel") + 1;
+            use bruhs_models::num::ToFloatLossy;
+            let points = pixels.to_f64_lossy() * bounds.size.height / height.to_f64_lossy();
+            println!("Matched message edge {left} measured {points:.1} pt");
+            assert!(
+                (99.0..=109.0).contains(&points),
+                "Find outline does not cover the message footer"
+            );
+        } else {
+            assert!(edge.is_empty(), "Find outline remained after dismissal");
+        }
     }
 }
 

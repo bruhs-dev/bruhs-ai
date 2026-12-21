@@ -163,9 +163,9 @@ fn reflow(view: &NSTextView, container: &Columns, block: &Snippet, choice: Choic
     view.setNeedsDisplay(true);
 }
 
-fn line(layout: &NSLayoutManager, index: usize) -> NSRect {
+pub(super) fn line(layout: &NSLayoutManager, index: usize) -> NSRect {
     let glyph = layout.glyphIndexForCharacterAtIndex(index);
-    // SAFETY: The caller supplies a character from a displayed snippet. No effective range is requested.
+    // SAFETY: The caller supplies a character in the displayed document. No effective range is requested.
     unsafe { layout.lineFragmentRectForGlyphAtIndex_effectiveRange(glyph, std::ptr::null_mut()) }
 }
 

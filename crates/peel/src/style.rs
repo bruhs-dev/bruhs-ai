@@ -171,6 +171,17 @@ impl LevelBars {
     }
 }
 
+/// A search result block, including space reserved below its text.
+#[cfg(target_os = "macos")]
+#[derive(Clone, PartialEq)]
+pub struct SearchOutline {
+    /// UTF-16 offsets in the displayed document.
+    pub range: std::ops::Range<usize>,
+    pub ink: Rgb,
+    /// Bottom padding in points.
+    pub after: u16,
+}
+
 /// Native presentation hints for UIKit. Desktop hosts support centered labels.
 /// AppKit also supports editor padding, corner radius and border.
 #[derive(Clone, Default, PartialEq)]
@@ -192,7 +203,7 @@ pub struct ControlStyle {
     /// Outline this UTF-16 block in AppKit while revealing a search match.
     /// Keeps the user's text selection intact.
     #[cfg(target_os = "macos")]
-    pub search_outline: Option<(std::ops::Range<usize>, Rgb)>,
+    pub search_outline: Option<SearchOutline>,
     /// Line height on UIKit labels and AppKit plain labels, whose glyphs sit
     /// centered in each line, and minimum numbered row height on AppKit.
     /// AppKit editors apply this height to every line, including soft wraps.

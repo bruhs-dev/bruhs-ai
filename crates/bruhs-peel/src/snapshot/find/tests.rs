@@ -217,7 +217,8 @@ fn find_frames_the_whole_unicode_message_without_neighboring_turns() {
         let Control::Document { text, style, .. } = &ui.node("reply")?.control else {
             return None;
         };
-        let (range, _) = style.as_ref()?.search_outline.as_ref()?;
+        let outline = style.as_ref()?.search_outline.as_ref()?;
+        let range = &outline.range;
         let units = text.text().encode_utf16().collect::<Vec<_>>();
         Some(String::from_utf16(&units[range.clone()]).unwrap())
     };

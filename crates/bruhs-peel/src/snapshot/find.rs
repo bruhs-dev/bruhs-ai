@@ -232,18 +232,29 @@ impl Sidebar {
     }
 
     #[cfg(target_os = "macos")]
-    pub(crate) fn find_outline(&self, found: Option<&Found>) -> Option<(Range<usize>, peel::Rgb)> {
+    pub(crate) fn find_outline(&self, found: Option<&Found>) -> Option<peel::SearchOutline> {
         let history = &self.threads[&self.current].reply;
         let hits = &found?.0;
         let current = history.find.as_deref()?.index.checked_rem(hits.len())?;
         let index: usize = hits[current].source_id.parse().ok()?;
         let placed = history.starts.borrow();
         let turn = placed.get(index)?;
-        (turn.start < turn.end).then(|| {
-            (
-                turn.start..turn.end,
-                peel::Rgb::from_hex(appearance::prose().palette.accent[3]),
-            )
+        let message = history.messages.get(index)?;
+        let compact_gap = message.has_meta()
+            && history
+                .messages
+                .get(index + 1)
+                .is_some_and(|next| Role::parse_lossy(&next.role) != Role::User);
+        (turn.start < turn.end).then(|| peel::SearchOutline {
+            range: turn.start..turn.end,
+            ink: peel::Rgb::from_hex(appearance::prose().palette.accent[3]),
+            after: if compact_gap {
+                0
+            } else if message.has_meta() {
+                22
+            } else {
+                16
+            },
         })
     }
 
