@@ -41,6 +41,7 @@ fn view<A>(kind: Kind<A>) -> View<A> {
         padding: (0., 0.),
         background: None,
         background_inset: 0,
+        meter: None,
         state_fill: StateColors::default(),
         drop_list: None,
         radius: 0,

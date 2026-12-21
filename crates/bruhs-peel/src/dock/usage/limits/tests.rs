@@ -229,3 +229,50 @@ fn usage_limits_card_preserves_label_contrast_in_both_appearances() {
         assert!(card.node("limit-left").unwrap().bounds.width >= 80.);
     }
 }
+
+#[test]
+fn usage_limits_wide_view_groups_accounts_and_preserves_disclosure_focus() {
+    let mut model = Sidebar::fixture();
+    let host = Arc::new(Fixture {
+        id: Uuid::new_v4(),
+        calls: Mutex::default(),
+    });
+    model.dock.usage.attach_limits(Some(host.clone()));
+    model.dock.usage.load = Some(Arc::new(|_| Ok(Default::default())));
+    let mut ui = Session::with_scroll_areas(model, 1280., 900.);
+    ui.take_requests();
+    assert!(ui.input("usage", Input::Activate));
+    finish(&mut ui);
+    assert!(
+        ui.node("usage-pool-total-0").is_some(),
+        "wide view omitted the shared pool summary"
+    );
+    assert!(ui.node("usage-pool-total-1").is_none());
+    let first = ui.node("usage-account-0").unwrap();
+    let second = ui.node("usage-account-1").unwrap();
+    assert!(first.bounds.x + first.bounds.width <= second.bounds.x);
+    for (button, remaining) in [(first, 20.), (second, 80.)] {
+        let name = button.control.accessibility_label().unwrap();
+        assert!(!name.contains('@'));
+        assert!(name.contains(&format!("{remaining}%")));
+        assert!(ui
+            .backgrounds()
+            .iter()
+            .any(|bg| bg.bounds.x == button.bounds.x
+                && bg.bounds.y == button.bounds.y
+                && (bg.bounds.width - button.bounds.width * remaining / 100.).abs() < 0.1));
+    }
+    assert!(ui.input("usage-account-0", Input::Activate));
+    assert!(!text(&ui).contains('@'));
+    assert!(ui.dismiss_dialog());
+    assert_eq!(ui.take_focus(), Some("usage-account-0"));
+    assert!(ui.input("usage-manage-0", Input::Activate));
+    finish(&mut ui);
+    assert_eq!(
+        host.calls.lock().unwrap().last().unwrap(),
+        "https://fixture.invalid/usage"
+    );
+    ui.resize(410., 560.);
+    assert!(ui.node(LIST).is_some());
+    assert!(ui.node("usage-account-0").is_none());
+}

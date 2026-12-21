@@ -17,6 +17,7 @@ pub(super) enum Target {
 #[derive(Default)]
 pub(super) struct Cards {
     rows: Rows,
+    pub(super) dashboard: wide::Dashboard,
     pub(super) targets: BTreeMap<u64, Target>,
     descriptions: BTreeMap<u64, String>,
     pub(super) status: Option<String>,
@@ -137,7 +138,7 @@ pub(super) fn build(report: &UsageLimitSnapshot, now: i64, id: &mut u64) -> Card
             };
             let pooled = pool.members.len() > 1;
             let left = percent(pool.left);
-            let mut description = format!("\n\n{title} · {left}% left");
+            let mut description = String::new();
             if let Some(text) = pool.description {
                 description.push_str(&format!("\n{text}"));
             }
@@ -162,6 +163,14 @@ pub(super) fn build(report: &UsageLimitSnapshot, now: i64, id: &mut u64) -> Card
                         .push_str("\nAccounts count equally because plan sizes aren’t published.");
                 }
             }
+            let mut card = wide::Pool {
+                provider: provider.to_owned(),
+                title: title.to_owned(),
+                total: format!("{left}% left"),
+                summary: description.trim_start().to_owned(),
+                members: Vec::new(),
+            };
+            let description = format!("\n\n{title} · {left}% left{description}");
             for &position in &built.order {
                 let Some(member) = pool.members.get(&position) else {
                     continue;
@@ -174,6 +183,13 @@ pub(super) fn build(report: &UsageLimitSnapshot, now: i64, id: &mut u64) -> Card
                     || "No reset time".into(),
                     |at| format!("Resets {}", quota_countdown(at, now)),
                 );
+                card.members.push(wide::Segment {
+                    id: *id,
+                    name: short_name(account).to_owned(),
+                    left: u8::try_from(account_left).unwrap_or(100),
+                    reset: reset.clone(),
+                    credits: account.credits,
+                });
                 let mut details = description.clone();
                 if pooled {
                     details.push_str(&format!("\nThis account · {account_left}% left"));
@@ -199,6 +215,7 @@ pub(super) fn build(report: &UsageLimitSnapshot, now: i64, id: &mut u64) -> Card
                 out.targets.insert(*id, Target::Account(index));
                 out.descriptions.insert(*id, details);
             }
+            out.dashboard.pools.push(card);
         }
         for ((index, account), shown) in group.into_iter().zip(seen) {
             if !shown {
@@ -232,6 +249,9 @@ pub(super) fn build(report: &UsageLimitSnapshot, now: i64, id: &mut u64) -> Card
             Item::new(*id, format!("{} · Manage usage ↗", page.label))
                 .detail(page.sources.join(", ")),
         );
+        out.dashboard
+            .pages
+            .push((*id, page.label.clone(), page.sources.join(", ")));
         out.targets.insert(*id, Target::Link(url.to_string()));
     }
     for notice in &report.notices {

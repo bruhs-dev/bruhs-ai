@@ -159,13 +159,13 @@ impl Scene {
         let w = &*window;
         let key = [
             "usage",
-            "usage-limit-accounts",
+            "usage-account-0",
             "usage-limit-email",
             "usage-limit-review",
             "usage-limit-cancel",
             "usage-limit-review",
             "usage-limit-confirm",
-            "usage-limit-accounts",
+            "usage-account-0",
             "usage-limit-accounts",
             "usage-limit-filter",
             "usage-limit-accounts",
@@ -203,7 +203,7 @@ impl Scene {
             0 => press(w, key),
             1 => {
                 capture(w, &self.dir, "accounts");
-                select(key);
+                press(w, key);
             }
             2 => {
                 assert!(!read().contains('@'));

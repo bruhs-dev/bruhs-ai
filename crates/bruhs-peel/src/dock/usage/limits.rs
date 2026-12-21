@@ -4,6 +4,7 @@ use bruhs_models::{
     Uuid,
 };
 mod cards;
+mod wide;
 
 /// The desktop usage service owns provider credentials and single-use credit offers.
 pub trait LimitHost: Send + Sync {
@@ -59,6 +60,7 @@ pub(crate) enum Change {
     Refresh,
     Loaded(Result<Arc<UsageLimitSnapshot>, String>),
     Select(u64),
+    Account(u64, Key),
     Back,
     Filter(Filter),
     Choose(u64),
@@ -97,6 +99,7 @@ pub(super) struct Limits {
     data: Option<Arc<UsageLimitSnapshot>>,
     cards: cards::Cards,
     selected: Option<(u64, usize)>,
+    origin: Option<Key>,
     message: Option<String>,
     error: Option<String>,
 }
@@ -149,6 +152,7 @@ impl Limits {
     }
     fn leave(&mut self) {
         self.selected = None;
+        self.origin = None;
         self.revealed = false;
         self.confirming = false;
         self.filter = None;
@@ -290,13 +294,21 @@ impl Limits {
                     cx.focus(filter.key());
                 } else if let Some((id, _)) = self.selected.take() {
                     self.revealed = false;
-                    cx.select(LIST, id);
-                    cx.focus(LIST);
+                    if let Some(key) = self.origin.take() {
+                        cx.focus(key);
+                    } else {
+                        cx.select(LIST, id);
+                        cx.focus(LIST);
+                    }
                 }
             }
-            Change::Select(id) if !self.nested() && !self.loading => {
+            Change::Select(id) | Change::Account(id, _) if !self.nested() && !self.loading => {
                 match self.cards.targets.get(&id) {
                     Some(cards::Target::Account(index)) => {
+                        self.origin = match e {
+                            Change::Account(_, key) => Some(key),
+                            _ => None,
+                        };
                         self.selected = Some((id, *index));
                         self.revealed = false;
                         cx.focus("usage-limit-back");
@@ -438,6 +450,9 @@ impl Limits {
                 button("usage-limit-back", "Back", self.back()).height(34),
             ]);
         }
+        self.compact(width)
+    }
+    fn selectors(&self) -> [View<Action>; 2] {
         let selector = |filter: Filter, value: &Option<String>| {
             let title = value.as_deref().unwrap_or(filter.all());
             button(filter.key(), title.to_owned(), send(Change::Filter(filter))).accessibility(
@@ -450,11 +465,14 @@ impl Limits {
                 ),
             )
         };
-        let mut body = vec![self.tabs(None)];
-        let filters = [
+        [
             selector(Filter::Environment, &self.environment),
             selector(Filter::Provider, &self.provider),
-        ];
+        ]
+    }
+    fn compact(&self, width: f64) -> View<Action> {
+        let mut body = vec![self.tabs(None)];
+        let filters = self.selectors();
         let refresh = button(
             "usage-refresh",
             if self.loading {

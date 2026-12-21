@@ -369,7 +369,12 @@ impl Sidebar {
             | Overlay::Archived(_)
             | Overlay::Keyboard(_)
             | Overlay::Inbox(_) => return Some(self.settings_dialog(bounds)),
-            Overlay::Usage(_) => ("Usage", self.dock.usage.view(bounds.width), 720., 560.),
+            Overlay::Usage(_) => {
+                if let Some(dialog) = self.dock.usage.wide_dialog(bounds) {
+                    return Some(dialog);
+                }
+                ("Usage", self.dock.usage.view(bounds.width), 720., 560.)
+            }
         };
         let width = (bounds.width - 24.).clamp(0., width);
         let height = (bounds.height - 24.).clamp(0., height);
