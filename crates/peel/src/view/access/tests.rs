@@ -258,3 +258,42 @@ fn arrow_actions_nudge_only_enabled_fields_that_opt_in() {
     assert!(ui.input("find", Input::Activate));
     assert_eq!(ui.model().0, [1, -1, 2, 3, 4]);
 }
+
+#[test]
+fn adjustable_drawings_opt_in_and_replace_values_without_probing_the_handler() {
+    use crate::{drawing, Control, Drawing};
+    let plot = || {
+        drawing(
+            "graph",
+            "By provider",
+            Drawing {
+                background: [0; 4],
+                items: Default::default(),
+            },
+            |_| -> Option<()> { panic!("synthesized input during layout") },
+        )
+    };
+    let value = |mut view: crate::View<()>| {
+        let Some(Control::Canvas {
+            drawing: Some(layer),
+            name,
+            ..
+        }) = view.control_mut()
+        else {
+            panic!("interactive drawing");
+        };
+        assert_eq!(name, "By provider");
+        layer.adjustable_value.clone()
+    };
+    assert_eq!(value(plot()), None);
+    assert_eq!(
+        value(plot().adjustable_drawing("Mon").adjustable_drawing("Tue")).as_deref(),
+        Some("Tue")
+    );
+}
+
+#[test]
+#[should_panic(expected = "adjustable_drawing requires an interactive drawing")]
+fn ordinary_labels_cannot_claim_adjustable_drawing_actions() {
+    let _ = label::<()>("title", "Chart").adjustable_drawing("Mon");
+}

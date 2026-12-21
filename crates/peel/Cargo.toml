@@ -63,7 +63,7 @@ objc2-quartz-core = { version = "0.3", optional = true, default-features = false
 objc2-ui-kit = { version = "0.3", optional = true, default-features = false, features = [
     "objc2-core-graphics",
     "std", "objc2-core-foundation", "objc2-core-text", "objc2-quartz-core", "UIImage", "UIImageView", "NSText", "NSParagraphStyle", "NSStringDrawing", "UIContentConfiguration", "UIListContentConfiguration", "UIListContentTextProperties", "NSIndexPath_UIKitAdditions", "NSAttributedString",
-    "UIPanGestureRecognizer", "UIGestureRecognizer", "UIApplication", "UIAccessibility", "UIAccessibilityConstants", "UIAccessibilityIdentification", "UIButton",
+    "UIBezierPath", "UITapGestureRecognizer", "UIPanGestureRecognizer", "UIGestureRecognizer", "UIApplication", "UIAccessibility", "UIAccessibilityConstants", "UIAccessibilityIdentification", "UIButton",
     "UIColor", "UIControl", "UIFont", "UIFontDescriptor", "UIFontMetrics", "UIAccessibilityContainer", "UIGeometry",
     "NSLayoutAnchor", "NSLayoutConstraint", "UIKeyboardLayoutGuide", "UICommand", "UIKeyCommand", "UIMenuElement", "UITrackingLayoutGuide", "UIInterface", "UILabel", "UILayoutGuide", "UIResponder", "UIScene",
     "UIOpenURLContext", "UISceneOptions", "UISceneSession", "UIScrollView", "UITableView", "UITableViewCell",

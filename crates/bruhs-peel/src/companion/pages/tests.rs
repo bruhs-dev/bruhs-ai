@@ -416,3 +416,181 @@ fn usage_refresh_stays_disabled_while_reading_and_never_bypasses_access() {
     assert!(!ui.complete(pending));
     assert!(ui.node("usage-data").is_none());
 }
+
+#[test]
+fn usage_history_explains_partial_prices_and_missing_sources() {
+    struct UsagePhone(Inbox);
+
+    impl App for UsagePhone {
+        type Action = Action;
+        fn view(&self) -> View<Action> {
+            self.0.usage_page(Rect {
+                width: 390.,
+                height: 844.,
+                ..Default::default()
+            })
+        }
+        fn update(&mut self, action: Action, cx: &mut Context<Action>) {
+            self.0.update(action, cx);
+        }
+    }
+
+    use bruhs_models::{agent_extensions::UsageTotal, logic::usage_dashboard::Metric};
+    let mut inbox = Inbox::new(vec![], Default::default()).unwrap();
+    let mut device = phone(vec![], None)
+        .model()
+        .pages
+        .connection
+        .clone()
+        .unwrap();
+    device.device.scopes.insert(MobileScope::Usage);
+    inbox.pages.connection = Some(device);
+    inbox.pages.tab = Tab::Usage;
+    let report = &mut inbox.pages.usage;
+    assert!(report.update(usage::Edit::Metric(Metric::Cost)));
+    let total = UsageTotal {
+        turns: 4,
+        unpriced_turns: 1,
+        input: 1000,
+        cache_read: 900,
+        cache_write: 12,
+        output: 100,
+        priced_usd: Some(0.25),
+        ..Default::default()
+    };
+    report.receive(Data::History(Box::new(MobileUsageHistory {
+        series: vec![MobileUsageSeries {
+            provider: AgentProvider::Codex,
+            sessions: 2,
+            total: total.clone(),
+            points: vec![],
+        }],
+
+        total,
+        partial: true,
+        ..Default::default()
+    })));
+    let mut ui = Session::with_scroll_areas(UsagePhone(inbox), 390., 844.);
+
+    assert_eq!(ui.node("amount").unwrap().control.name(), "≥$0.25");
+    assert_eq!(
+        ui.node("pricing").map(|n| n.control.name()),
+        Some("3 of 4 turns priced"),
+        "usage history omitted partial pricing coverage"
+    );
+    assert_eq!(
+        ui.node("turns").unwrap().control.name(),
+        "4 measured turns in 2 sessions"
+    );
+    assert!(ui
+        .node("partial")
+        .unwrap()
+        .control
+        .name()
+        .contains("incomplete"));
+    assert!(ui.input("Tokens", Input::Activate));
+    assert_eq!(ui.node("amount").unwrap().control.name(), "2.0k");
+    assert!(ui.node("pricing").is_none());
+    assert!(ui.node("partial").is_some());
+    assert!(ui.take_requests().is_empty());
+}
+
+#[test]
+fn usage_history_exposes_chart_points_and_time_breakdown_without_another_read() {
+    struct UsagePhone(Inbox);
+
+    impl App for UsagePhone {
+        type Action = Action;
+        fn view(&self) -> View<Action> {
+            self.view_for(Rect {
+                width: 390.,
+                height: 844.,
+                ..Default::default()
+            })
+        }
+        fn view_for(&self, bounds: Rect) -> View<Action> {
+            self.0.usage_page(bounds)
+        }
+        fn update(&mut self, action: Action, cx: &mut Context<Action>) {
+            self.0.update(action, cx);
+        }
+    }
+
+    use bruhs_models::{agent_extensions::UsageTotal, logic::usage_dashboard::Metric};
+    let mut inbox = Inbox::new(vec![], Default::default()).unwrap();
+    let mut device = phone(vec![], None)
+        .model()
+        .pages
+        .connection
+        .clone()
+        .unwrap();
+    device.device.scopes.insert(MobileScope::Usage);
+    inbox.pages.connection = Some(device);
+    inbox.pages.tab = Tab::Usage;
+    let report = &mut inbox.pages.usage;
+    assert!(report.update(usage::Edit::Metric(Metric::Cost)));
+    let total = UsageTotal {
+        turns: 4,
+        unpriced_turns: 1,
+        input: 1000,
+        cache_read: 900,
+        cache_write: 12,
+        output: 100,
+        priced_usd: Some(0.25),
+        ..Default::default()
+    };
+    report.receive(Data::History(Box::new(MobileUsageHistory {
+        labels: vec!["Jun 1".into(), "Jun 2".into(), "Jun 3".into()],
+        series: vec![MobileUsageSeries {
+            provider: AgentProvider::Codex,
+            sessions: 2,
+            total: total.clone(),
+            points: vec![(12, Some(0.001)), (1000, None), (1000, Some(0.249))],
+        }],
+        models: vec![(AgentProvider::Codex, "Sample".into(), total.clone())],
+        total,
+        partial: true,
+        ..Default::default()
+    })));
+    let mut ui = Session::with_scroll_areas(UsagePhone(inbox), 390., 844.);
+
+    let bounds = ui
+        .node("usage-chart")
+        .expect("usage history missing interactive provider chart")
+        .bounds;
+    assert!(ui.draw_input(
+        "usage-chart",
+        DrawEvent::Press {
+            x: bounds.width / 2.,
+            y: 12.,
+            shift: false,
+            pan: false,
+            clicks: 1
+        }
+    ));
+    assert!(ui
+        .node("chart-detail")
+        .unwrap()
+        .control
+        .name()
+        .contains("Jun 2 (UTC), Codex Unpriced"));
+    assert!(ui.input("Day", Input::Activate));
+    assert_eq!(ui.node("Day").unwrap().control.toggled(), Some(true));
+    assert!(ui
+        .node("usage-entry-1")
+        .unwrap()
+        .control
+        .name()
+        .contains("Unpriced"));
+    assert!(ui.input("Tokens", Input::Activate));
+    assert!(ui
+        .node("chart-detail")
+        .unwrap()
+        .control
+        .name()
+        .contains("Jun 2 (UTC), Codex 1,000 tokens"));
+    assert!(ui.take_requests().is_empty());
+    assert!(ui.input("Past 24h", Input::Activate));
+    assert!(ui.node("usage-chart").is_none());
+    assert_eq!(ui.take_requests().len(), 1);
+}

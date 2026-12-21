@@ -21,6 +21,7 @@ struct Window {
     first: bool,
     last: bool,
     stacked: bool,
+    wrap_age: bool,
     width: u16,
     height: u16,
     segments: Vec<Segment>,
@@ -125,8 +126,14 @@ pub(super) fn windows(
             let first = index == 0;
             let last = index + 1 == pooled.len();
             let stacked = display(10) >= 15;
+            let wrap_age = age.as_ref().is_some_and(|age| {
+                small_action_width(provider, display(16))
+                    .saturating_add(33)
+                    .saturating_add(small_action_width(age, display(13)))
+                    > width
+            });
             let mut height = display(if first {
-                if stacked {
+                if wrap_age {
                     72
                 } else {
                     53
@@ -151,6 +158,7 @@ pub(super) fn windows(
                     first,
                     last,
                     stacked,
+                    wrap_age,
                     width,
                     height,
                     segments,
@@ -236,7 +244,7 @@ impl Window {
             let age = self.age.as_deref().unwrap_or("");
             let detail = caption("updated", age, muted).height(display(22));
             parts.push(spacer().height(display(13)));
-            parts.push(if self.stacked {
+            parts.push(if self.wrap_age {
                 column([title.height(display(24)), detail])
                     .gap(display(3))
                     .height(display(49))
@@ -246,7 +254,7 @@ impl Window {
                     .center_items()
                     .height(display(26))
             });
-            parts.push(spacer().height(display(if self.stacked { 10 } else { 14 })));
+            parts.push(spacer().height(display(if self.wrap_age { 10 } else { 14 })));
         } else {
             parts.push(spacer().height(1).background(divider));
             parts.push(spacer().height(display(14).saturating_sub(1)));

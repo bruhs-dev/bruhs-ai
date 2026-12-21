@@ -98,6 +98,9 @@ pub(super) fn catalog() -> Catalog {
     });
     conn.read = Arc::new(|request| match request {
         Request::Limits(None) => Ok(Data::Limits(crate::projects::usage::limits())),
+        Request::History(query) => Ok(Data::History(Box::new(
+            crate::projects::usage::load_history(query.days),
+        ))),
         Request::CheckCreation if REVOKED.load(Ordering::Acquire) => Err(Failure::Access),
         Request::CheckCreation => Ok(Data::CreationAllowed),
         Request::Projects => Ok(Data::Projects(vec![MobileProject {

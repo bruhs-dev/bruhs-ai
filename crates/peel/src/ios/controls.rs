@@ -420,6 +420,7 @@ enum Widget {
     ),
     Divider(Retained<UIView>),
     Canvas(Retained<UIView>),
+    Drawing(Retained<super::drawing::Canvas>),
     Group(Retained<UIView>),
 }
 pub(super) struct Mounted {
@@ -449,6 +450,9 @@ impl Mounted {
             (Widget::Field(_), Control::Field { .. }) => {
                 self.target.ivars().secure.get().is_some() == control.is_secure()
             }
+            (Widget::Drawing(_) | Widget::Canvas(_), Control::Canvas { drawing, .. }) => {
+                drawing.is_some() == matches!(self.widget, Widget::Drawing(_))
+            }
             _ => self.role == control.role(),
         }
     }
@@ -459,6 +463,7 @@ impl Mounted {
             Widget::Button(v, _) => v,
             Widget::Field(v) => v,
             Widget::List(v) => v,
+            Widget::Drawing(v) => v,
             Widget::Document(v, ..) | Widget::Editor(v, ..) => v,
             Widget::Divider(v) | Widget::Canvas(v) | Widget::Group(v) => v,
         }
@@ -557,6 +562,9 @@ impl Mounted {
                 view.addGestureRecognizer(&pan);
                 Widget::Divider(view)
             }
+            Control::Canvas {
+                drawing: Some(_), ..
+            } => Widget::Drawing(super::drawing::Canvas::new_view(mtm, key)),
             Control::Canvas { .. } => Widget::Canvas(UIView::new(mtm)),
             Control::Group(_) => Widget::Group(super::groups::view(mtm)),
         };
@@ -929,6 +937,14 @@ impl Mounted {
             }
             (Widget::Divider(_), Control::Divider { .. }) => {}
             (Widget::Group(_), Control::Group(_)) => {}
+            (
+                Widget::Drawing(v),
+                Control::Canvas {
+                    drawing: Some(layer),
+                    name,
+                    ..
+                },
+            ) => v.sync(&layer.drawing, name, layer.adjustable_value.as_deref()),
             (Widget::Canvas(v), Control::Canvas { scene, .. }) => {
                 v.setBackgroundColor(Some(&color(scene.background)));
                 for old in v.subviews().to_vec() {
