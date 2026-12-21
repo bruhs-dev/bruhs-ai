@@ -3,6 +3,11 @@ use bruhs_models::coordination::{CoordinationCommand, CoordinationSnapshot};
 
 impl ServerClient {
     /// Return the application page only for a usable local owner endpoint.
+    #[expect(
+        clippy::allow_attributes,
+        reason = "server_client is compiled separately for each desktop binary"
+    )]
+    #[allow(dead_code, reason = "only the Peel binary embeds Workbench")]
     pub fn workbench_app_url(&self) -> Option<reqwest::Url> {
         self.http.as_ref().ok()?;
         self.local_owner_base().ok()?.join("api/workbench/ui").ok()
