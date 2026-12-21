@@ -196,7 +196,7 @@ impl Transport for Fake {
                             name: "Weekly".into(),
                             used_percent: 24,
                             observed_at: 123,
-                            pool_left: 0,
+                            pool_left: 76,
                             pool_refill: 0,
                             pace: None,
                             account_number: 1,
@@ -656,10 +656,10 @@ fn reader_filters_limits_locally_and_cancels_work_after_tab_change() {
             panic!("expected limits");
         };
         assert_eq!(rows.items().len(), count);
-        assert_eq!(
-            rows.items().last().unwrap().label.as_ref(),
-            "Codex, Weekly, 76% left"
-        );
+        assert_eq!(rows.items()[0].label.as_ref(), "Codex, Weekly, 76% left");
+        if count == 2 {
+            assert_eq!(rows.items()[1].label.as_ref(), "Claude, Weekly, 76% left");
+        }
         assert!(ui.take_requests().is_empty());
     }
     assert!(ui.input("refresh-usage", Input::Activate));
