@@ -1,4 +1,8 @@
-use super::{control, press};
+use super::{
+    control,
+    preferences::{activate, button, spoken},
+    press,
+};
 use bruhs_peel::companion::paired::{Computer, Launch, Paired};
 use objc2::{rc::Retained, MainThreadOnly};
 use objc2_foundation::NSIndexPath;
@@ -23,7 +27,10 @@ fn hosts() -> Vec<Computer> {
             ))
         })
         .on_select(move || {
-            assert_eq!(SELECTED.swap(index, Ordering::SeqCst), 0);
+            assert_eq!(
+                SELECTED.swap(index, Ordering::SeqCst),
+                if index == 2 { 0 } else { 2 }
+            );
             Ok(())
         })
         .with_removal(origin.into(), true, |_| panic!("unexpected removal"))
@@ -78,6 +85,22 @@ fn capture(name: &str) -> bool {
     true
 }
 
+fn reveal(root: &UIView, key: &str) {
+    let view = button(root, key);
+    assert!(view.isEnabled());
+    let scroll = view
+        .superview()
+        .expect("scroll content")
+        .downcast::<UIScrollView>()
+        .expect("settings scroll");
+    scroll.scrollRectToVisible_animated(view.frame(), false);
+    let viewport = scroll.bounds();
+    assert!(
+        view.frame().origin.y + view.frame().size.height
+            <= viewport.origin.y + viewport.size.height + 1.
+    );
+}
+
 pub(crate) fn check(root: &UIView) -> Option<&'static str> {
     thread_local! {static STAGE:Cell<u8>=const{Cell::new(0)};}
     match STAGE.get() {
@@ -121,24 +144,15 @@ pub(crate) fn check(root: &UIView) -> Option<&'static str> {
         }
         1 => {
             control(root, "revoke-pairing")?;
-            if capture("manage-links") {
-                return None;
-            }
             press(root, "revoke-pairing");
         }
         2 => {
             control(root, "confirm-remove")?;
-            if capture("revoke-review") {
-                return None;
-            }
             press(root, "cancel-remove");
             press(root, "forget-connection");
         }
         3 => {
             control(root, "confirm-remove")?;
-            if capture("forget-review") {
-                return None;
-            }
             press(root, "cancel-remove");
             press(root, "manage-back");
             select(table(root, "managed-hosts")?.as_ref(), 2);
@@ -165,14 +179,80 @@ pub(crate) fn check(root: &UIView) -> Option<&'static str> {
                     .to_string(),
                 "https://work.invalid"
             );
-            press(root, "settings-host");
+            activate(root, "settings-host");
+        }
+        6 => {
+            select(table(root, "hosts")?.as_ref(), 0);
+        }
+        7 => {
+            control(root, "settings")?;
+            assert_eq!(SELECTED.load(Ordering::SeqCst), 1);
+            press(root, "settings");
+            activate(root, "sharing");
+            assert_eq!(spoken(root, "host-origin"), "https://test.invalid");
+        }
+        8 => {
+            reveal(root, "forget-connection");
+            if capture("manage-links") {
+                return None;
+            }
+            assert_eq!(spoken(root, "revoke-pairing"), "Revoke this pairing");
+            assert_eq!(spoken(root, "forget-connection"), "Forget on this phone");
+            activate(root, "revoke-pairing");
+        }
+        9 | 10 => {
+            let revoke = STAGE.get() == 9;
+            reveal(root, "cancel-remove");
+            if capture(if revoke {
+                "revoke-review"
+            } else {
+                "forget-review"
+            }) {
+                return None;
+            }
+            let hint = spoken(root, "remove-hint");
+            let label = control(root, "remove-hint")?
+                .downcast::<UILabel>()
+                .expect("removal explanation");
+            let size = label.bounds().size;
+            let mut proposal = size;
+            proposal.height = f64::MAX;
+            assert!(
+                label.sizeThatFits(proposal).height <= size.height + 1.,
+                "clipped removal hint"
+            );
+            assert!(hint.contains("drafts and queued work"));
+            assert!(hint.contains(if revoke {
+                "pair again"
+            } else {
+                "won’t change"
+            }));
+            let title = button(root, "confirm-remove")
+                .currentTitle()
+                .expect("confirmation");
+            assert_eq!(
+                title.to_string(),
+                if revoke {
+                    "Revoke access"
+                } else {
+                    "Forget connection"
+                }
+            );
+            assert!(control(root, "disconnect").is_none());
+            activate(root, "cancel-remove");
+            assert!(control(root, "confirm-remove").is_none());
+            if revoke {
+                activate(root, "forget-connection");
+            } else {
+                activate(root, "settings-host");
+            }
         }
         _ => {
             table(root, "hosts")?;
             press(root, "disconnect");
             assert!(control(root, "scan").is_some());
-            assert_eq!(SELECTED.load(Ordering::SeqCst), 2);
-            println!("CONNECTION_CHECK selected=2 removals=0");
+            assert_eq!(SELECTED.load(Ordering::SeqCst), 1);
+            println!("CONNECTION_CHECK selected=2,1 removals=0");
             return Some("connections");
         }
     }

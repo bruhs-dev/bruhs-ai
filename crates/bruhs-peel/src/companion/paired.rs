@@ -1,6 +1,6 @@
 //! Computer selection and optional pairing. Credentials stay behind callbacks.
 mod management;
-pub(super) use management::display_name;
+pub(super) use management::{display_name, Page as ManagementPage};
 pub mod relay;
 mod selection;
 mod setup;
@@ -125,6 +125,7 @@ type Restore = Box<dyn FnOnce() -> Result<Launch, Failure> + Send>;
 
 #[derive(Clone)]
 pub struct Catalog {
+    management: Option<Box<ManagementPage>>,
     origin: Option<String>,
     outbox: Option<super::outbox::Outbox>,
     threads: Vec<MobileThread>,
@@ -204,6 +205,7 @@ impl Catalog {
     ) -> Self {
         Self {
             threads,
+            management: None,
             origin: None,
             outbox: None,
             pins,
@@ -278,6 +280,7 @@ impl Inbox {
                 self.follow(cx);
             }
         } else {
+            self.pages.close_review();
             self.cancel_terminal(cx);
             if let Some(changes) = &mut self.changes {
                 changes.suspend(cx);
@@ -336,11 +339,18 @@ impl Paired {
     fn connect(&mut self, host: &Computer, cx: &mut Context<Action>) {
         let connect = host.connect.clone();
         let origin = host.origin.clone();
+        let management = if cfg!(any(test, target_os = "ios")) {
+            ManagementPage::current(host)
+        } else {
+            None
+        };
         self.screen = Screen::Loading;
         cx.latest("computers", move || {
             let mut event = connect().unwrap_or_else(Event::Failed);
             if let Event::Connected(catalog) = &mut event {
-                Arc::make_mut(catalog).origin = origin;
+                let catalog = Arc::make_mut(catalog);
+                catalog.origin = origin;
+                catalog.management = management;
             }
             Action::Connection(event)
         });
@@ -597,16 +607,21 @@ impl App for Paired {
             Event::Manage => {
                 if let Screen::Choose(hosts, _) = &self.screen {
                     if hosts.iter().any(|h| h.manage.is_some()) {
-                        self.screen = Screen::Management(management::Page::new(hosts.clone()));
+                        self.screen = Screen::Management(management::Page::new(hosts));
                         cx.focus("managed-hosts");
                     }
                 }
             }
-            Event::Management(edit) => {
-                if let Screen::Management(page) = &mut self.screen {
-                    page.update(edit, self.foreground, cx);
+            Event::Management(edit) => match &mut self.screen {
+                Screen::Management(page) => page.update(edit, self.foreground, cx),
+                Screen::Open(inbox) if self.foreground => {
+                    if let Some(page) = ManagementPage::edit_current(inbox, edit, cx) {
+                        self.reset(cx);
+                        self.screen = Screen::Management(*page);
+                    }
                 }
-            }
+                _ => {}
+            },
             Event::Tasks(edit) => {
                 if let Screen::Tasks(board) = &mut self.screen {
                     board.update(edit, cx);
@@ -660,6 +675,7 @@ impl App for Paired {
             }
             Event::Connected(catalog) => {
                 let Catalog {
+                    management,
                     origin,
                     threads,
                     outbox,
@@ -673,6 +689,7 @@ impl App for Paired {
                     inbox.system_appearance_changed(self.mode == ThemeMode::Dark);
                     inbox.reader = Some(read);
                     inbox.live.watch = watch;
+                    inbox.pages.management = management;
                     inbox.pages.origin = origin;
                     inbox.pages.connection = connection;
                     inbox.foreground = self.foreground;

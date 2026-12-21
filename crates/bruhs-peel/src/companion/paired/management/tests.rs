@@ -337,7 +337,7 @@ fn selection_fits_compact_windows_and_ignores_background_activation() {
     let rows = Rows::new([hosts[0].item(0)]).unwrap();
     assert_eq!(rows.items()[0].leading.as_deref(), Some("Task host"));
     let hosts = Arc::new(hosts);
-    let management = Page::new(hosts.clone());
+    let management = Page::new(&hosts);
     assert!(!management.targets[0].revoke);
     paired.screen = Screen::Choose(hosts, rows);
     let mut ui = Session::new(Selector(paired), 320., 220.);
@@ -356,5 +356,181 @@ fn selection_fits_compact_windows_and_ignores_background_activation() {
             );
             bottom = b.y + b.height;
         }
+    }
+}
+
+#[test]
+fn sharing_reviews_only_the_connected_pairing_and_expires_stale_confirmations() {
+    use crate::companion::pages::{Connection, Event as PageEvent, Tab};
+    use bruhs_models::{
+        mobile::{MobileDevice, MobileScope},
+        Uuid,
+    };
+
+    struct Phone(Paired);
+    impl App for Phone {
+        type Action = Action;
+        fn view_for(&self, bounds: peel::Rect) -> View<Action> {
+            if let Screen::Open(inbox) = &self.0.screen {
+                inbox.settings_page(bounds)
+            } else {
+                self.0.view_for(bounds)
+            }
+        }
+        fn view(&self) -> View<Action> {
+            self.0.view()
+        }
+        fn update(&mut self, event: Action, cx: &mut Context<Action>) {
+            self.0.update(event, cx);
+        }
+        fn activation_changed(&mut self, active: bool, cx: &mut Context<Action>) {
+            self.0.activation_changed(active, cx);
+        }
+    }
+    let make = |expired: bool| {
+        let (tx, rx) = channel();
+        let app = Paired::new(move || {
+            let host = |id: u128, address: &str| {
+                let sender = tx.clone();
+                Computer::new("Test".into(), move || {
+                    let conn = Connection {
+                        host: "Test".into(),
+                        terminal: None,
+                        device: MobileDevice {
+                            id: Uuid::from_u128(id),
+                            name: "Test phone".into(),
+                            scopes: [MobileScope::Read].into(),
+                            expires_at_ms: if expired { 0 } else { i64::MAX },
+                            last_seen_ms: None,
+                            revoked: false,
+                        },
+                        answer_files: None,
+                        open_web: None,
+                        device_inputs: None,
+                        model: None,
+                        save_model: None,
+                        save_pin: None,
+                        appearance: None,
+                        save_appearance: None,
+                        drafts: None,
+                        saved: None,
+                        submit: None,
+                        read: Arc::new(|_| panic!("unexpected read")),
+                    };
+                    Ok(Catalog::new(vec![], Default::default(), |_, _| {
+                        panic!("unexpected transcript")
+                    })
+                    .with_connection(conn))
+                })
+                .with_removal(address.into(), true, move |kind| {
+                    sender.send((id, kind)).unwrap();
+                    Ok(())
+                })
+            };
+            Ok(vec![
+                host(1, "https://one.invalid"),
+                host(2, "https://two.invalid"),
+            ])
+        });
+        let mut ui = Session::with_scroll_areas(Phone(app), 320., 240.);
+        assert!(ui.input("computers", Input::Activate));
+        for phase in 0..2 {
+            let done = ui.take_requests().pop().unwrap().run().unwrap();
+            assert!(ui.complete(done));
+            if phase == 0 {
+                assert!(ui.input("hosts", Input::Open(1)));
+            }
+        }
+        ui.dispatch(Action::Page(PageEvent::Switch(Tab::Settings)));
+        assert!(ui.input("sharing", Input::Activate));
+        (ui, rx)
+    };
+    let (mut ui, rx) = make(false);
+    assert_eq!(
+        ui.node("host-origin").unwrap().control.name(),
+        "https://two.invalid"
+    );
+    assert!(
+        ui.input("revoke-pairing", Input::Activate),
+        "sharing omitted the current pairing review"
+    );
+    assert_eq!(ui.take_focus(), Some("cancel-remove"));
+    let stale = |ui: &Session<Phone>| {
+        let Control::Button { action, .. } = &ui.node("confirm-remove").unwrap().control else {
+            unreachable!()
+        };
+        action.clone()
+    };
+    let old = stale(&ui);
+    assert!(ui.input("cancel-remove", Input::Activate));
+    assert!(ui.input("forget-connection", Input::Activate));
+    ui.dispatch(old);
+    let bg = stale(&ui);
+    ui.set_active(false);
+    ui.dispatch(bg.clone());
+    ui.set_active(true);
+    assert!(ui.node("confirm-remove").is_none());
+    assert!(ui.input("forget-connection", Input::Activate));
+    ui.dispatch(bg);
+    let prior = stale(&ui);
+    assert!(ui.input("back", Input::Activate));
+    assert!(ui.input("sharing", Input::Activate));
+    assert!(ui.input("revoke-pairing", Input::Activate));
+    ui.dispatch(prior);
+    assert!(ui.take_requests().is_empty());
+    assert!(rx.try_recv().is_err());
+    let confirm = stale(&ui);
+    ui.dispatch(confirm.clone());
+    ui.dispatch(confirm);
+    assert!(ui.node("removing").is_some());
+    let mut requests = ui.take_requests();
+    assert_eq!(requests.len(), 1);
+    assert!(ui.complete(requests.pop().unwrap().run().unwrap()));
+    assert_eq!(rx.try_recv().unwrap(), (2, Removal::Revoke));
+    assert!(rx.try_recv().is_err());
+    assert!(ui.node("loading").is_some());
+    let (mut expired, rx) = make(true);
+    assert!(expired.node("revoke-pairing").is_none());
+    assert!(expired.input("forget-connection", Input::Activate));
+    assert!(expired.input("cancel-remove", Input::Activate));
+    assert!(expired.take_requests().is_empty());
+    assert!(rx.try_recv().is_err());
+}
+
+#[test]
+fn saved_task_and_desktop_origins_reject_non_port_suffixes() {
+    for invalid in [
+        "https://test.invalid:private",
+        "https://test.invalid:65536",
+        "https://[::1",
+        "https://name:password@tasks.invalid",
+    ] {
+        let host = Computer::task_host(invalid.into(), || panic!("unexpected connection"))
+            .with_origin(invalid);
+        let item = host.item(0);
+        assert_eq!(
+            item.label.as_ref(),
+            "Saved connection",
+            "malformed task origin exposed as a display name"
+        );
+        assert!(item.detail.is_none());
+        let desktop = Computer::new("Test".into(), || panic!("unexpected connection"))
+            .with_removal(invalid.into(), true, |_| panic!("unexpected removal"));
+        assert_eq!(
+            desktop.item(1).detail.as_deref(),
+            Some("Address unavailable")
+        );
+        assert!(!desktop.manage.as_ref().unwrap().revoke);
+    }
+    for valid in [
+        "https://test.invalid:7411",
+        "https://[::1]:7411",
+        "http://127.0.0.1:4000",
+    ] {
+        let task = Computer::task_host("Tasks".into(), || panic!("unexpected connection"))
+            .with_removal(valid.into(), true, |_| panic!("unexpected removal"))
+            .with_origin("https://other.invalid");
+        assert_eq!(task.item(2).detail.as_deref(), Some(valid));
+        assert!(!task.manage.as_ref().unwrap().revoke);
     }
 }

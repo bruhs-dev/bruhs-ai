@@ -147,7 +147,8 @@ pub(super) struct Pages {
     pub connection: Option<Connection>,
     pub origin: Option<String>,
     pub appearance: Option<bool>,
-    sharing: bool,
+    pub(super) sharing: bool,
+    pub(super) management: Option<Box<paired::ManagementPage>>,
     models: Option<Vec<ModelChoice>>,
     resume_draft: bool,
     picker: Option<Picker>,
@@ -162,6 +163,12 @@ fn action(key: Key, title: impl Into<peel::Caption>, event: Event) -> View<Actio
 }
 
 impl Pages {
+    pub(super) fn close_review(&mut self) {
+        if let Some(page) = &mut self.management {
+            page.close_review();
+        }
+    }
+
     pub(super) fn creating(&self) -> bool {
         self.tab == Tab::Create && self.models.is_none() && !self.draft.choosing
     }
@@ -267,6 +274,7 @@ impl Pages {
             }
             Event::Switch(tab) => {
                 cx.cancel("page");
+                self.close_review();
                 self.sharing = false;
                 self.close_picker();
                 self.models = None;
@@ -288,6 +296,7 @@ impl Pages {
             Event::Sharing => {
                 cx.cancel("page");
                 self.loading = false;
+                self.close_review();
                 self.sharing = !self.sharing;
             }
             Event::Appearance(value) => {
