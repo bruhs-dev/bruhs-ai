@@ -1,6 +1,8 @@
 use bruhs_models::whiteboard::{BoardDocument, BoardSummary, PortableBoard};
 use std::sync::Arc;
 
+#[cfg(target_os = "macos")]
+mod agent;
 mod commands;
 mod destinations;
 mod links;
@@ -8,6 +10,16 @@ mod render;
 
 /// Local project board storage. All methods run on background workers.
 pub trait BoardStorage: Send + Sync {
+    /// Load a board without acquiring a writer or opening its assets.
+    #[cfg(target_os = "macos")]
+    fn agent_board(&self, _project: &str, _id: &str) -> Result<BoardDocument, String> {
+        Err("The whiteboard profile is unavailable.".into())
+    }
+    /// Fingerprint an existing source inside a trusted project for a proposed edit.
+    #[cfg(target_os = "macos")]
+    fn agent_source(&self, _project: &str, _path: &str) -> Result<String, String> {
+        Err("The whiteboard source is unavailable.".into())
+    }
     fn png(&self, _data: &PortableBoard) -> Result<Vec<u8>, String> {
         Err("PNG export is unavailable.".into())
     }
@@ -60,6 +72,8 @@ pub(crate) struct Edit(Command);
 
 #[derive(Clone)]
 enum Command {
+    #[cfg(target_os = "macos")]
+    Agent(agent::Change),
     New,
     Refresh,
     Open(u64),
@@ -87,6 +101,8 @@ fn edit(cmd: Command) -> Action {
 
 #[derive(Default)]
 pub(crate) struct Boards {
+    #[cfg(target_os = "macos")]
+    agent: Box<agent::State>,
     pub(crate) title_inset: u16,
     pub(crate) storage: Option<Arc<dyn BoardStorage>>,
     show_toggle: bool,
@@ -131,6 +147,10 @@ fn now() -> i64 {
 
 impl Boards {
     pub(crate) fn editing(&self) -> bool {
+        #[cfg(target_os = "macos")]
+        if self.agent.review.is_some() {
+            return true;
+        }
         self.prompt.is_some()
     }
     fn file_panel(&self) -> Option<&prompt::Prompt> {
@@ -143,6 +163,10 @@ impl Boards {
             .map(|_| edit(Command::Prompt(prompt::Change::Cancel)))
     }
     pub(super) fn dialog(&self, bounds: Rect) -> Option<Dialog<Action>> {
+        #[cfg(target_os = "macos")]
+        if let Some(review) = &self.agent.review {
+            return Some(review.dialog(self, bounds));
+        }
         if self.file_panel().is_some() {
             return None;
         }
@@ -213,6 +237,11 @@ impl Boards {
 
     pub(crate) fn leave(&mut self, cx: &mut Context<Action>) {
         self.cancel_choice(cx);
+        #[cfg(target_os = "macos")]
+        {
+            self.agent.review.take();
+            self.agent.defer_review = false;
+        }
         self.library = None;
         if let Some(seat) = &mut self.seat {
             seat.input.cancel();
@@ -273,6 +302,20 @@ impl Sidebar {
     pub(super) fn board_event(&mut self, Edit(command): Edit, cx: &mut Context<Action>) {
         let visible = self.dock.page == Page::Boards && !self.dock.boards.blocked;
         let focus = visible && (!self.dock.open() || self.dock.boards.editing());
+        #[cfg(target_os = "macos")]
+        if let Command::Agent(event) = command {
+            self.board_agent_event(event, visible && !self.dock.overlay_open(), cx);
+            return;
+        }
+        #[cfg(target_os = "macos")]
+        if self.dock.boards.agent.review.is_some()
+            && !matches!(
+                command,
+                Command::Finished(_) | Command::Saved(..) | Command::Selected(..)
+            )
+        {
+            return;
+        }
         if visible
             && !self.dock.overlay_open()
             && self.dock.boards.file_panel().is_some()

@@ -47,6 +47,22 @@ impl Preview {
         })
     }
 
+    pub(super) fn fitted(&self, size: (f64, f64)) -> peel::Drawing {
+        let mut canvas = self.canvas.borrow_mut();
+        let Canvas {
+            input,
+            images,
+            projection,
+            last,
+        } = &mut *canvas;
+        if last.as_ref().is_none_or(|(old, _)| *old != size) {
+            input.fit(size.0, size.1).expect("positive preview size");
+            *last = Some((size, projection.drawing(input, images, size.0, size.1)));
+        }
+        let (_, drawing) = last.as_ref().expect("fitted preview");
+        drawing.clone()
+    }
+
     pub(super) fn dialog(
         &self,
         bounds: Rect,
@@ -110,23 +126,11 @@ impl Preview {
         }
         let available = (bounds.height - f64::from(top) - 64.).clamp(1., 320.);
         let size = (bounds.width.max(1.), available.floor());
-        let mut canvas = self.canvas.borrow_mut();
-        let Canvas {
-            input,
-            images,
-            projection,
-            last,
-        } = &mut *canvas;
-        if last.as_ref().is_none_or(|(old, _)| *old != size) {
-            input.fit(size.0, size.1).expect("positive preview size");
-            *last = Some((size, projection.drawing(input, images, size.0, size.1)));
-        }
-        let (_, drawing) = last.as_ref().expect("fitted preview");
         content.push(
             peel::drawing(
                 "board-import-preview",
                 self.description.clone(),
-                drawing.clone(),
+                self.fitted(size),
                 |_| None,
             )
             .drawing_font(theme.body.font)

@@ -389,6 +389,12 @@ fn main() -> std::io::Result<()> {
             Some("--task-scroll") => {
                 return task_scroll::run(args.next().expect("capture directory").into())
             }
+            Some("--board-proposals" | "--board-reject") => {
+                return board_library::proposals::run(
+                    args.next().expect("capture directory").into(),
+                    option == "--board-reject",
+                )
+            }
             Some("--board-library") => {
                 return board_library::run(args.next().expect("capture directory").into())
             }

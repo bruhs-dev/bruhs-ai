@@ -11,6 +11,7 @@ mod desktop;
 mod tests;
 
 pub(super) const SELECTION_HEIGHT: u16 = 36;
+pub(super) const REVIEW_HEIGHT: u16 = 28;
 
 const GROUP: Key = "board-tool-group";
 
@@ -228,11 +229,24 @@ impl Layout {
 
 pub(super) fn size(boards: &Boards, bounds: Rect) -> (f64, f64) {
     let layout = Layout::new(bounds, boards.seat.as_ref());
+    #[cfg(target_os = "macos")]
+    let review = if layout.desktop && boards.show_review_action() {
+        REVIEW_HEIGHT
+    } else {
+        0
+    };
+    #[cfg(not(target_os = "macos"))]
+    let review = 0;
     (
         bounds.width.max(0.),
         (bounds.height
             - f64::from(
-                layout.header + layout.footer + layout.toolbar + layout.context + layout.status,
+                layout.header
+                    + layout.footer
+                    + layout.toolbar
+                    + layout.context
+                    + layout.status
+                    + review,
             ))
         .max(0.),
     )
@@ -287,6 +301,12 @@ fn canvas(boards: &Boards, seat: &Seat, bounds: Rect) -> View<Action> {
         theme.surface
     };
     let mut content = vec![header.height(layout.header).background(chrome)];
+    #[cfg(target_os = "macos")]
+    if layout.desktop && boards.show_review_action() {
+        if let Some(review) = boards.review_button() {
+            content.push(review.height(REVIEW_HEIGHT));
+        }
+    }
     let mut canvas_height = seat.size.1;
     let mut footer_height = layout.footer;
     if let Some(files) = boards.file_panel() {
@@ -445,6 +465,12 @@ fn canvas(boards: &Boards, seat: &Seat, bounds: Rect) -> View<Action> {
         footer.padding_xy(8, 2)
     } else {
         footer
+    };
+    #[cfg(target_os = "macos")]
+    let footer = if layout.desktop || !boards.show_review_action() {
+        footer
+    } else {
+        boards.review_button().unwrap_or(footer)
     };
     content.push(footer.height(footer_height).background(chrome));
     column(content).gap(0).background(theme.window)

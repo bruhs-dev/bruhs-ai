@@ -56,6 +56,10 @@ impl Sidebar {
             cx.announce("Thread messaging off");
             ThreadAccess::Off
         };
+        #[cfg(target_os = "macos")]
+        if thread.access == ThreadAccess::Off {
+            self.revoke_board_call(key);
+        }
         self.refresh();
         self.schedule_checkpoint(cx, false);
     }
@@ -115,6 +119,12 @@ impl Sidebar {
             ThreadOperation::MessageBruh { .. } => Some(ThreadReply::refused(
                 "Bruhs are not available in this window. Message a thread instead.",
             )),
+            #[cfg(target_os = "macos")]
+            ThreadOperation::Whiteboard { .. } => {
+                self.answer_board_request(key, call, cx);
+                return;
+            }
+            #[cfg(not(target_os = "macos"))]
             ThreadOperation::Whiteboard { .. } => Some(ThreadReply::refused(
                 "Whiteboard tools are not available in this window yet.",
             )),

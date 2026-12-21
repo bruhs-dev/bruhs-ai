@@ -18,6 +18,9 @@ use std::{
     time::{Duration, Instant},
 };
 
+#[path = "board_library/proposals.rs"]
+pub(super) mod proposals;
+
 const TITLES: [&str; 3] = ["Architecture", "Orchard backlog", "Release map"];
 
 #[derive(Clone)]
@@ -156,6 +159,16 @@ fn populate(board: &mut BoardDocument) {
     board.validate().expect("valid Orchard scene");
 }
 impl BoardStorage for Store {
+    fn agent_board(&self, project: &str, id: &str) -> Result<BoardDocument, String> {
+        assert_eq!(project, self.project);
+        self.boards
+            .lock()
+            .expect("boards")
+            .iter()
+            .find(|item| item.board.id == id)
+            .map(|item| item.board.clone())
+            .ok_or_else(|| "Unknown board".into())
+    }
     fn list(&self, project: &str) -> Result<Vec<BoardSummary>, String> {
         assert_eq!(project, self.project);
         Ok(self

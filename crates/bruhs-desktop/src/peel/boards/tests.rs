@@ -187,3 +187,29 @@ fn failed_opens_release_the_lease_and_missing_assets_cannot_be_saved() {
     assert!(storage.open(PROJECT, id).is_err());
     assert!(core.lease(id).is_ok());
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn board_agent_document_requires_current_sharing_and_never_acquires_a_writer() {
+    let root = tempdir().unwrap();
+    let storage = Storage(root.path().join("whiteboards"));
+    let data = board();
+    let id = &data.board.id;
+    let core = BoardStore::open(storage.0.clone()).unwrap();
+    let lease = core.lease(id).unwrap();
+    let version = lease.save(&data.board, None).unwrap();
+    assert!(storage.agent_board(PROJECT, id).is_err());
+    let mut shared = edit(&data.board, "Visible");
+    shared.agent_read = true;
+    let version = lease.save(&shared, Some(version)).unwrap();
+    assert!(storage.agent_board(OTHER, id).is_err());
+    assert!(storage.agent_board(PROJECT, "../private").is_err());
+    assert_eq!(storage.agent_board(PROJECT, id).unwrap(), shared);
+    assert_eq!(core.load(id).unwrap(), shared);
+    let mut revoked = edit(&shared, "Private");
+    revoked.agent_read = false;
+    lease.save(&revoked, Some(version)).unwrap();
+    assert!(storage.agent_board(PROJECT, id).is_err());
+    drop(lease);
+    assert!(core.lease(id).is_ok());
+}

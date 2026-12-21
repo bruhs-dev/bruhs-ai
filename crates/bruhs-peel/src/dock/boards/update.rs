@@ -16,7 +16,9 @@ impl Seat {
             } if self.input.tool == BoardTool::Select => {
                 if let Some(first) = self.pointer.take() {
                     let movement = first.height - self.size.1;
-                    if movement == f64::from(controls::SELECTION_HEIGHT)
+                    if (movement == f64::from(controls::SELECTION_HEIGHT)
+                        || movement
+                            == f64::from(controls::SELECTION_HEIGHT + controls::REVIEW_HEIGHT))
                         && editor.selection.len() == 1
                     {
                         if let Some(anchor) = first.anchor {
@@ -61,6 +63,14 @@ impl Seat {
 
 impl Boards {
     pub(super) fn update(&mut self, cmd: Command, cx: &mut Context<Action>) {
+        #[cfg(target_os = "macos")]
+        {
+            self.agent.defer_review = match &cmd {
+                Command::Draw(DrawEvent::Press { .. }) => !self.show_review_action(),
+                Command::Draw(DrawEvent::Drag { .. }) => self.agent.defer_review,
+                _ => false,
+            };
+        }
         let result = match cmd {
             Command::Prompt(change) => self.dialog_change(change, cx),
             _ if self.prompt.is_some() => return,
