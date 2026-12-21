@@ -386,7 +386,7 @@ impl Inbox {
             );
             width += button_width + 8;
         }
-        views.push(self.composer_surface(bounds, field(), actions, width));
+        views.push(self.composer_surface(bounds, &draft.text, field(), actions, width));
         if peel::ios_keyboard_visible() {
             views.push(spacer().height(8));
         }

@@ -910,3 +910,50 @@ fn phone_thread_link_slow_storage_keeps_review_responsive_until_confirmation_set
         }
     }
 }
+
+#[test]
+fn phone_composer_grows_for_wrapped_drafts_without_hiding_the_transcript() {
+    struct Composer(Inbox, String, Rect);
+    impl App for Composer {
+        type Action = Action;
+        fn view(&self) -> View<Action> {
+            peel::column([
+                peel::spacer(),
+                self.0
+                    .phone_composer(&self.0.threads[0], &self.1, true, self.2),
+            ])
+            .gap(0)
+        }
+        fn update(&mut self, _: Action, _: &mut Context<Action>) {}
+    }
+    let measure = |value: &str, height: f64| {
+        let bounds = Rect {
+            width: 390.,
+            height,
+            ..Default::default()
+        };
+        let ui = Session::new(
+            Composer(inbox(true, ""), value.to_owned(), bounds),
+            390.,
+            height,
+        );
+        let editor = ui.node("message").unwrap();
+        let send = ui.node("send").unwrap();
+        assert!(editor.bounds.y + editor.bounds.height <= send.bounds.y);
+        assert!(send.bounds.y + 44. <= height);
+        assert!(editor.bounds.y >= 120.);
+        editor.bounds.height
+    };
+    let single = measure("Hello", 430.);
+    assert_eq!(single, 38.);
+    let three = measure("First\n東京 🍊\n", 430.);
+    assert!(
+        three >= 16. + 3. * 19.,
+        "multiline draft collapsed above keyboard"
+    );
+    assert!(measure(&"word ".repeat(26), 430.) >= three);
+    let five = measure("1\n2\n3\n4\n5", 430.);
+    assert!(five > three);
+    assert_eq!(measure(&"東京\n".repeat(10_000), 430.), five);
+    assert!(measure("1\n2\n3\n4\n5", 270.) < five);
+}

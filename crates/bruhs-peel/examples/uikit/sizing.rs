@@ -77,6 +77,9 @@ enum Stage {
     Options,
     Closed,
     Quoted,
+    Edited,
+    DraftStart,
+    DraftEnd,
 }
 
 fn advance(stage: Stage) {
@@ -169,8 +172,14 @@ pub(super) fn check(root: &UIView) -> Option<&'static str> {
             stage,
             Stage::Directory | Stage::Thread | Stage::Landscape | Stage::Keyboard | Stage::Restored
         );
+    let draft = matches!(stage, Stage::DraftStart | Stage::DraftEnd);
+    let capture_draft = draft && std::env::args().any(|arg| arg == "--capture-draft");
     if since.elapsed()
-        < Duration::from_millis(if capture {
+        < Duration::from_millis(if capture_draft {
+            1800
+        } else if draft {
+            800
+        } else if capture {
             2200
         } else if matches!(stage, Stage::Landscape | Stage::Keyboard | Stage::Restored) {
             1200
@@ -185,6 +194,13 @@ pub(super) fn check(root: &UIView) -> Option<&'static str> {
     }
     let enlarged = std::env::args().any(|arg| arg == "--accessibility-size");
     if stage == Stage::Directory {
+        let style = peel::TextStyle::default();
+        assert_eq!(style.wrapped_lines("Text", 0., 4), None);
+        assert_eq!(style.wrapped_lines("", 120., 4), Some(1));
+        assert_eq!(style.wrapped_lines("Hello\n東京 🍊\n", 120., 4), Some(3));
+        assert_eq!(style.wrapped_lines("Hello\n東京 🍊\n", 120., 2), Some(2));
+        assert_eq!(style.wrapped_lines("a b c d e f g h i j", 200., 5), Some(1));
+        assert_eq!(style.wrapped_lines("a b c d e f g h i j", 15., 5), Some(5));
         let table = control(root, "results")?
             .downcast::<UITableView>()
             .expect("directory");
@@ -244,19 +260,77 @@ pub(super) fn check(root: &UIView) -> Option<&'static str> {
     let message = control(root, "message")?
         .downcast::<UITextView>()
         .expect("editor");
+    let move_caret = |position: &UITextPosition| {
+        let selection = message
+            .textRangeFromPosition_toPosition(position, position)
+            .expect("caret at a document boundary");
+        message.setSelectedTextRange(Some(&selection));
+    };
     if stage == Stage::Quoted {
         assert!(message
             .text()
             .to_string()
             .starts_with(&format!("{DRAFT}\n\n> The new guide")));
-        assert!(message.contentSize().height > message.bounds().size.height);
-        assert!(message.clipsToBounds());
         assert!(message.isFirstResponder());
-        println!(
-            "PEEL_OVERSIZE content_h={} editor_h={}",
-            message.contentSize().height,
-            message.bounds().size.height
+        move_caret(&message.endOfDocument());
+        message.insertText(&objc2_foundation::NSString::from_str(
+            "\nOne\nTwo\nThree\nFour\nFive\nSix\nTokyo 東京 🍊",
+        ));
+        advance(Stage::Edited);
+        return None;
+    }
+    if stage == Stage::Edited {
+        move_caret(&message.beginningOfDocument());
+        message.scrollRangeToVisible(NSRange::new(0, 1));
+        advance(Stage::DraftStart);
+        return None;
+    }
+    if draft {
+        let mtm = MainThreadMarker::new().expect("main thread");
+        assert!(message.isFirstResponder() && message.isScrollEnabled() && message.clipsToBounds());
+        assert!(message.isAccessibilityElement(mtm));
+        assert_eq!(
+            message
+                .accessibilityLabel(mtm)
+                .expect("editor label")
+                .to_string(),
+            "Message Bruhs"
         );
+        let text = message.text();
+        assert!(text.to_string().starts_with(DRAFT));
+        assert!(text.to_string().ends_with("Tokyo 東京 🍊"));
+        let first = stage == Stage::DraftStart;
+        let position = if first {
+            message.beginningOfDocument()
+        } else {
+            message.endOfDocument()
+        };
+        let caret = message.caretRectForPosition(&position);
+        let y = message.contentOffset().y;
+        let height = message.bounds().size.height;
+        let keyboard = root.keyboardLayoutGuide().layoutFrame().origin.y;
+        let send = control(root, "send")?.frame();
+        let bottom = send.origin.y + send.size.height;
+        println!("PEEL_OVERSIZE {stage:?} editor_h={height} content_h={} offset={y} caret_y={} caret_h={} history_h={} send_bottom={bottom} keyboard_y={keyboard}",
+            message.contentSize().height, caret.origin.y, caret.size.height, history.frame().size.height);
+        assert!(message.contentSize().height > height);
+        assert!(height > caret.size.height * 3., "draft did not grow");
+        assert!(
+            height <= caret.size.height * 5. + 24.,
+            "draft exceeded five lines"
+        );
+        assert!(caret.origin.y >= y - 1. && caret.origin.y + caret.size.height <= y + height + 1.);
+        assert!(history.frame().size.height >= 44.);
+        assert!(message.frame().origin.y + height <= send.origin.y);
+        assert!(bottom <= keyboard + 1.);
+        if first {
+            assert!(y <= message.textContainerInset().top + 1.);
+            move_caret(&message.endOfDocument());
+            message.scrollRangeToVisible(NSRange::new(text.length() - 2, 2));
+            advance(Stage::DraftEnd);
+            return None;
+        }
+        assert!(y > 0.);
         return Some(if enlarged {
             "paired-accessibility"
         } else {
