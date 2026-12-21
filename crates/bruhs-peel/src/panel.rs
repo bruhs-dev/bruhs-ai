@@ -810,6 +810,18 @@ impl Sidebar {
     }
 
     pub(super) fn panel_event(&mut self, event: Event, cx: &mut Context<Action>) {
+        if let Event::Script(command) = &event {
+            if self.editing_settings_action()
+                && !matches!(
+                    command,
+                    scripts::Command::HookVerified(..)
+                        | scripts::Command::IdleDeadline
+                        | scripts::Command::Verified(..)
+                )
+            {
+                return self.edit_settings_action(command.clone(), cx);
+            }
+        }
         let Some(service) = self.panel.service.clone() else {
             return;
         };

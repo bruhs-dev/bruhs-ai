@@ -96,6 +96,9 @@ mod prediction;
 #[path = "appkit/preview.rs"]
 mod preview;
 #[cfg(target_os = "macos")]
+#[path = "appkit/project_settings.rs"]
+mod project_settings;
+#[cfg(target_os = "macos")]
 #[path = "appkit/question.rs"]
 mod question;
 #[cfg(target_os = "macos")]
@@ -248,6 +251,9 @@ fn main() -> std::io::Result<()> {
             }
             Some("--database") => {
                 return database::run(args.next().expect("capture directory").into())
+            }
+            Some("--project-settings") => {
+                return project_settings::run(args.next().expect("capture directory").into())
             }
             Some("--crew") => return crew::run(args.next().expect("capture directory").into()),
             Some("--automations") => {

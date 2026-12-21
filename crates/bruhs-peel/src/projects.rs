@@ -254,11 +254,20 @@ impl Sidebar {
             })
     }
 
+    pub(crate) fn checkout_label<'a>(&'a self, project: &'a Project) -> &'a str {
+        self.dock
+            .board
+            .checkout_title(&project.path)
+            .unwrap_or(&project.name)
+    }
+
     pub(super) fn project_label(&self, thread: &Thread) -> &str {
         if thread.is_scratch() {
             "Scratch"
         } else {
-            self.project_name(thread)
+            thread
+                .project
+                .map_or("", |index| self.checkout_label(&self.projects[index]))
         }
     }
 

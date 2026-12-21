@@ -1037,3 +1037,25 @@ fn desktop_services_carry_each_projects_keep_checkout_choice() {
     assert_eq!(launch(vec![("/work/a".into(), false)]), 0);
     assert_eq!(launch(vec![("/work/a".into(), true)]), 1);
 }
+
+#[test]
+fn apple_settings_opens_the_selected_checkout_and_returns_to_its_directory_row() {
+    let mut model = Sidebar::fixture();
+    model.projects = vec![
+        project("Orchard", "/work/orchard"),
+        project("Orchard", "/work/west"),
+    ];
+    let mut ui = Session::new(model, 1280., 900.);
+    settings(&mut ui);
+    assert!(ui.input(PROJECTS_LINK, Input::Activate));
+    assert!(ui.input(PROJECT_LIST, Input::Open(1)));
+    assert!(
+        ui.node("project-settings-back").is_some(),
+        "missing selected checkout settings"
+    );
+    assert_eq!(label(&ui, "settings-project-folder"), "/work/west");
+    assert!(ui.node(START_FOLDER).is_none());
+    assert!(ui.dismiss_dialog());
+    assert_eq!(ui.take_focus(), Some(PROJECT_LIST));
+    assert_eq!(ui.node(PROJECT_LIST).unwrap().selected, Some(1));
+}

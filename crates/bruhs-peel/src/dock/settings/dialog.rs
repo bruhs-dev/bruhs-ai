@@ -65,6 +65,9 @@ impl Sidebar {
         let height = (bounds.height - 2. * vertical).clamp(0., 960.);
         let inbox = matches!(self.dock.overlay, Overlay::Inbox(_));
         let settings = &self.dock.settings;
+        if let Some(dialog) = self.project_settings_dialog(bounds) {
+            return dialog;
+        }
         if settings.restoring {
             return restore::prompt(bounds);
         }
@@ -123,6 +126,8 @@ impl Sidebar {
             .is_some_and(browser::Page::choosing)
         {
             edit(Edit::Browser(browser::Change::Close))
+        } else if let Some(detail) = settings.project.as_deref() {
+            detail.back()
         } else if settings.code.is_some() && self.dock.code.choosing() {
             code::change(code::Change::Dismiss)
         } else if settings.providers && self.dock.roles.choosing.is_some() {
@@ -314,6 +319,9 @@ impl Sidebar {
                 lifted = Some(("settings-browser-scroll", "Browser settings"));
                 page.view(self.panel.browser_settings(), page_width)
             } else if let Some(page) = settings.code {
+                if settings.project.is_some() {
+                    lifted = Some(("settings-checkout-scroll", "Project settings"));
+                }
                 self.code_page(page)
             } else {
                 lifted = Some(("appearance-scroll", "Appearance"));

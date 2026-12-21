@@ -34,6 +34,26 @@ pub(super) fn apply(doc: &str, base: &View, next: &View) -> Result<String, Store
     let root = Object::parse(&doc)?;
     scripts::write(&root, base, next, &mut edit)?;
     merge(Some(&base.root), &next.root, Some(&root), &mut edit)?;
+    if !Arc::ptr_eq(&base.checkouts, &next.checkouts) {
+        let before = &base.checkouts;
+        let after = &next.checkouts;
+        if before.titles != after.titles {
+            checkout_changes(
+                &before.titles,
+                &after.titles,
+                edit.merge("project_list").merge("titles"),
+            )?;
+        }
+        if before.grouping.overrides != after.grouping.overrides {
+            checkout_changes(
+                &before.grouping.overrides,
+                &after.grouping.overrides,
+                edit.merge("project_list")
+                    .merge("grouping")
+                    .merge("overrides"),
+            )?;
+        }
+    }
     if !Arc::ptr_eq(&base.pulls, &next.pulls) {
         for (id, pull) in next.pulls.iter() {
             if kept.contains(id.as_str()) && base.pulls.get(id) != Some(pull) {
@@ -74,6 +94,22 @@ pub(super) fn apply(doc: &str, base: &View, next: &View) -> Result<String, Store
         return Ok(doc);
     }
     store::edit_root(&doc, &edit)
+}
+
+fn checkout_changes<T: PartialEq + serde::Serialize>(
+    base: &HashMap<String, T>,
+    next: &HashMap<String, T>,
+    edit: &mut ObjectEdit,
+) -> Result<(), StoreError> {
+    for (key, value) in next {
+        if base.get(key) != Some(value) {
+            edit.set_value(key, value)?;
+        }
+    }
+    for key in base.keys().filter(|k| !next.contains_key(*k)) {
+        edit.remove(key);
+    }
+    Ok(())
 }
 
 fn upserts(doc: &str, before: &HashMap<&str, &Thread>, next: &View) -> Result<String, StoreError> {

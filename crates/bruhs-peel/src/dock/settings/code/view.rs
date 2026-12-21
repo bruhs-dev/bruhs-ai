@@ -3,6 +3,7 @@ use crate::dock::settings::voice::{card, section, style, tinted, Style};
 use bruhs_ui::controls::{ButtonStyle, Controls, SWITCH_WIDTH};
 use peel::{editor, input, Item, Rgb, Rows, TextStyle};
 
+mod project;
 mod roles;
 mod worktrees;
 
@@ -146,7 +147,15 @@ impl<'a> Setting<'a> {
         s: &Style,
     ) -> (View<Action>, u16) {
         let text_width = CONTENT + 2 - GAP - width;
-        let described = lines(self.description, text_width);
+        let described = if self.keys.1 == "settings-project-folder" {
+            let per_line = usize::from((text_width * 10 / CHAR_TENTHS).max(1));
+            let wrapped = self.description.chars().count().div_ceil(per_line);
+            u16::try_from(wrapped.min(32))
+                .expect("bounded folder text")
+                .max(lines(self.description, text_width).min(32))
+        } else {
+            lines(self.description, text_width)
+        };
         let text_height = self.title_line
             + if described > 0 {
                 TEXT_GAP + LINE * described
@@ -337,6 +346,9 @@ impl Sidebar {
     }
 
     fn projects_page(&self, s: &Style) -> View<Action> {
+        if let Some(detail) = self.dock.settings.project.as_deref() {
+            return self.checkout_page(detail, s);
+        }
         let rows = if self.projects.is_empty() {
             let title = "Add project";
             let width = Controls::small_width(title, false);
@@ -358,16 +370,19 @@ impl Sidebar {
             .view(Some(add), (width, SMALL), s)]
         } else {
             let rows = Rows::new((0u64..).zip(&self.projects).map(|(id, project)| {
-                Item::new(id, project.name.as_str()).detail(project.path.as_str())
+                Item::new(id, self.checkout_label(project)).detail(project.path.as_str())
             }))
-            .expect("one row per project");
+            .expect("one row per project")
+            .with_cells(PROJECT_ROW, project::project_row);
             let count = u16::try_from(self.projects.len()).unwrap_or(u16::MAX);
             let height = PROJECT_ROW.saturating_mul(count);
             vec![(
-                list_box(PROJECT_LIST, "Projects", rows, |_| change(Change::Project))
-                    .without_default_selection()
-                    .height(height)
-                    .padding_xy(0, 0),
+                list_box(PROJECT_LIST, "Projects", rows, |id| {
+                    projects::action(projects::Event::Open(id))
+                })
+                .without_default_selection()
+                .height(height)
+                .padding_xy(0, 0),
                 height,
             )]
         };

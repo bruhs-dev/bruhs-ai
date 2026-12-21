@@ -9,6 +9,7 @@ use std::{
     time::Duration,
 };
 
+pub(super) mod projects;
 mod view;
 
 pub(in crate::dock) const PROJECTS_LINK: Key = "settings-projects";
@@ -211,7 +212,7 @@ pub(crate) enum Change {
     Chosen(Result<Option<PathBuf>, String>),
     CopyFolder,
     ClearCopied,
-    Project,
+    Project(projects::Event),
 }
 
 pub(super) fn change(change: Change) -> Action {
@@ -240,6 +241,7 @@ struct Folder {
 
 #[derive(Default)]
 pub(crate) struct Code {
+    project_generation: u64,
     pub(crate) host: Option<Arc<dyn CodeHost>>,
     pub(crate) prefs: CodePreferences,
     pub(crate) saved: bool,
@@ -675,7 +677,10 @@ impl Sidebar {
         let page = self.dock.settings.code;
         match event {
             Change::AddProject => {
-                if page != Some(Page::Projects) || !self.can_choose_project() {
+                if page != Some(Page::Projects)
+                    || self.dock.settings.project.is_some()
+                    || !self.can_choose_project()
+                {
                     return;
                 }
                 self.dock.settings.leave_about(cx);
@@ -684,13 +689,15 @@ impl Sidebar {
                 cx.emit(Action::Projects);
                 cx.emit(Action::Folder(crate::projects::Event::Browse));
             }
-            Change::StartFolder(folder) => {
+            Change::StartFolder(folder)
+                if page == Some(Page::Projects) && self.dock.settings.project.is_none() =>
+            {
                 if self.dock.code.prefs.project_start_folder != folder {
                     self.dock.code.prefs.project_start_folder = folder;
                     self.save_code_preferences(cx);
                 }
             }
-            Change::Project => {}
+            Change::Project(event) => self.edit_project_settings(event, cx),
             event @ (Change::AutoPull
             | Change::Pull
             | Change::Paused

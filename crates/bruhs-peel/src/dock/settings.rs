@@ -240,6 +240,7 @@ pub(super) struct Settings {
     notifications: Option<notifications::Page>,
     pub(super) voice: bool,
     code: Option<code::Page>,
+    project: Option<Box<code::projects::Detail>>,
 }
 
 impl AboutPage {

@@ -65,6 +65,12 @@ impl CheckoutList {
 }
 
 impl Board {
+    pub(crate) fn checkout_preferences(&mut self) -> &mut CheckoutList {
+        Arc::make_mut(&mut self.projects.checkouts)
+    }
+    pub(crate) fn checkout_title(&self, path: &str) -> Option<&str> {
+        self.projects.checkouts.titles.get(path).map(String::as_str)
+    }
     pub fn checkouts(&self) -> Arc<CheckoutList> {
         self.projects.checkouts.clone()
     }
