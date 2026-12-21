@@ -200,6 +200,17 @@ pub(super) fn check(root: &UIView) -> Option<&'static str> {
     let units = USER.encode_utf16().count();
     match stage {
         Stage::Before => {
+            let model = control(root, "thread-model")?
+                .downcast::<UIButton>()
+                .expect("model");
+            model.layoutIfNeeded();
+            let preferred = model.intrinsicContentSize().width;
+            let actual = model.bounds().size.width;
+            println!("MODEL_LABEL required={preferred} actual={actual}");
+            assert!(
+                actual >= preferred,
+                "fallback provider mark clipped the model name"
+            );
             assert!(text.starts_with(USER));
             select(&history, 0, units);
             history.setContentOffset(Default::default());
