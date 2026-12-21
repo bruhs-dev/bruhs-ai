@@ -42,6 +42,7 @@ pub(crate) enum Edit {
     Models(u64, Result<Arc<Vec<String>>, String>),
     Field(Field, String),
     Timing(Timing),
+    Day(u8),
     NextModel,
     Review,
     Confirm,
@@ -196,6 +197,7 @@ impl Automations {
                     let index = snapshot.subscriptions.iter().position(|sub| sub.id == *id);
                     self.editor = None;
                     self.data = Arc::new(Data {
+                        zone: self.data.zone.clone(),
                         local: self.data.local.clone(),
                         local_loaded: self.data.local_loaded,
                         remote: Some(Arc::unwrap_or_clone(snapshot)),
@@ -263,7 +265,13 @@ impl Automations {
             }
             _ if form.plan.is_some() => {}
             Edit::Field(field, text) => form.change(field, text),
+            Edit::Day(day) if form.timing == Timing::Daily && (1..=7).contains(&day) => {
+                form.toggle_day(day)
+            }
             Edit::Timing(timing) => {
+                if timing == Timing::Once && form.instant.is_none() {
+                    form.seed_once();
+                }
                 form.dirty |= form.timing != timing;
                 form.timing = timing;
                 form.error = None;
@@ -456,6 +464,11 @@ impl Sidebar {
                     thread.reply.project_path().to_owned(),
                     thread.model.id.clone(),
                 );
+                if !matches!(form.original.source.kind, SourceKind::Calendar { .. })
+                    && !page.data.zone.is_empty()
+                {
+                    form.zone.clone_from(&page.data.zone);
+                }
                 if let Some(owner) = page.routine.as_ref().filter(|_| form.new) {
                     form.bind_routine(owner);
                 }

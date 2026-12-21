@@ -195,7 +195,13 @@ fn schedule_create_review_edit_resume_pause_and_history_are_isolated() {
     let mut ui = open(&host);
     start(&mut ui);
     let review = doc(&ui, "automation-review-detail");
-    assert!(review.contains("Orchard report") && review.contains("Every hour"));
+    assert!(review.contains("Orchard report") && review.contains("Weekdays at 09:00"));
+    assert!(ui.dismiss_dialog());
+    press(&mut ui, "automation-every");
+    change(&mut ui, "automation-time", "60");
+    press(&mut ui, "automation-review");
+    let review = doc(&ui, "automation-review-detail");
+    assert!(review.contains("Every hour"));
     assert!(review.contains("Each event waits for your review"));
     assert!(ui.dismiss_dialog());
     assert_eq!(ui.take_focus(), Some("automation-title"));
@@ -203,6 +209,8 @@ fn schedule_create_review_edit_resume_pause_and_history_are_isolated() {
     assert!(ui.node("automation-discard").is_some());
     press(&mut ui, "automation-cancel");
     press(&mut ui, "automation-daily");
+    press(&mut ui, "automation-sat");
+    press(&mut ui, "automation-sun");
     change(&mut ui, "automation-time", "25:99");
     press(&mut ui, "automation-review");
     assert!(ui.node("automation-form-error").is_some());
@@ -561,4 +569,129 @@ fn crew_routines_resume_rechecks_grants_but_allows_unread_counts_to_change() {
     *host.snapshot.lock().unwrap() = updated;
     assert!(service::commit(&host, &state, id, Intent::Toggle(true)).is_ok());
     assert_eq!(host.sent.load(Ordering::SeqCst), 1);
+}
+
+#[test]
+fn apple_scheduled_task_calendar_selects_days_and_preserves_multiple_times() {
+    let host = Arc::new(Host::default());
+    let mut ui = open(&host);
+    start(&mut ui);
+    let review = doc(&ui, "automation-review-detail");
+    assert!(
+        review.contains("Weekdays at 09:00"),
+        "Scheduled tasks should start on weekdays at 09:00, got {review}"
+    );
+    assert!(ui.dismiss_dialog());
+    for (key, source, target) in [
+        (Input::Left, "automation-tue", "automation-mon"),
+        (Input::End, "automation-mon", "automation-sun"),
+        (Input::Home, "automation-sun", "automation-mon"),
+        (Input::Right, "automation-mon", "automation-tue"),
+    ] {
+        assert!(ui.input(source, key));
+        assert_eq!(ui.take_focus(), Some(target));
+    }
+    change(&mut ui, "automation-time", "08:15, 16:45");
+    change(&mut ui, "automation-zone", "Europe/Paris");
+    press(&mut ui, "automation-sat");
+    press(&mut ui, "automation-sun");
+    press(&mut ui, "automation-review");
+    assert!(
+        doc(&ui, "automation-review-detail").contains("Every day at 08:15, 16:45 (Europe/Paris)")
+    );
+    press(&mut ui, "automation-confirm");
+    finish(&mut ui);
+    assert!(
+        matches!(&host.snapshot().unwrap().sources[0].kind,SourceKind::Calendar{weekdays,..} if weekdays.is_empty())
+    );
+    press(&mut ui, "automation-edit");
+    finish(&mut ui);
+    press(&mut ui, "automation-once");
+    press(&mut ui, "automation-daily");
+    for key in [
+        "automation-mon",
+        "automation-wed",
+        "automation-thu",
+        "automation-fri",
+        "automation-sat",
+        "automation-sun",
+        "automation-tue",
+    ] {
+        press(&mut ui, key);
+    }
+    press(&mut ui, "automation-review");
+    assert!(doc(&ui, "automation-review-detail").contains("Tue at 08:15, 16:45 (Europe/Paris)"));
+    assert_eq!(host.sent.load(Ordering::SeqCst), 1);
+}
+
+#[test]
+fn apple_scheduled_task_fractional_minutes_survive_changing_the_trigger() {
+    let host = Arc::new(Host::default());
+    let mut ui = open(&host);
+    start(&mut ui);
+    assert!(ui.dismiss_dialog());
+    press(&mut ui, "automation-every");
+    change(&mut ui, "automation-time", "0.5");
+    press(&mut ui, "automation-review");
+    assert!(ui.node("automation-form-error").is_some());
+    change(&mut ui, "automation-time", "1.25");
+    press(&mut ui, "automation-once");
+    press(&mut ui, "automation-every");
+    press(&mut ui, "automation-review");
+    assert!(
+        ui.node("automation-review-detail").is_some(),
+        "Fractional minutes were rejected"
+    );
+    assert!(doc(&ui, "automation-review-detail").contains("Every 75 seconds"));
+    press(&mut ui, "automation-confirm");
+    finish(&mut ui);
+    assert_eq!(
+        host.snapshot().unwrap().sources[0].kind,
+        SourceKind::Schedule { every_ms: 75_000 }
+    );
+}
+
+#[test]
+fn apple_scheduled_task_preserves_legacy_seconds_and_exact_once_instants() {
+    for (kind, timing, expected) in [
+        (
+            SourceKind::Schedule { every_ms: 5500 },
+            Timing::Every,
+            "5.500",
+        ),
+        (
+            SourceKind::Schedule { every_ms: 90000 },
+            Timing::Every,
+            "1.5",
+        ),
+        (
+            SourceKind::Once {
+                due_at: EpochMs::new(4_102_444_801_234).unwrap(),
+            },
+            Timing::Once,
+            "",
+        ),
+    ] {
+        let mut saved = fixture();
+        saved.sources[0].kind = kind.clone();
+        let task = service::setup(&saved, &saved.subscriptions[0].id).unwrap();
+        let mut form = Editor::new(2, &saved, Some(task), PROJECT.into(), String::new());
+        assert!(
+            form.timing == timing,
+            "Existing schedules cannot be edited in their original units"
+        );
+        if expected.is_empty() {
+            assert!(!form.schedule().is_empty())
+        } else {
+            assert_eq!(form.schedule(), expected)
+        }
+        form.models.push(form.model.clone());
+        form.timing = Timing::Daily;
+        assert_eq!(form.schedule(), "09:00");
+        form.timing = timing;
+        let Intent::Save(task) = form.build().unwrap() else {
+            panic!()
+        };
+        assert_eq!(task.source.kind, kind);
+    }
 }

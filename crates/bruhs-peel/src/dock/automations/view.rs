@@ -1,6 +1,16 @@
 use super::*;
 use peel::{document, input};
 
+const DAYS: [(Key, &str, &str); 7] = [
+    ("automation-mon", "Mo", "Monday"),
+    ("automation-tue", "Tu", "Tuesday"),
+    ("automation-wed", "We", "Wednesday"),
+    ("automation-thu", "Th", "Thursday"),
+    ("automation-fri", "Fr", "Friday"),
+    ("automation-sat", "Sa", "Saturday"),
+    ("automation-sun", "Su", "Sunday"),
+];
+
 pub(super) fn rows(items: Vec<Item>) -> Rows {
     Rows::new(items)
         .expect("unique automation rows")
@@ -308,9 +318,9 @@ impl Editor {
         ];
         let options = [
             (Timing::Keep, "automation-keep", "Keep"),
-            (Timing::Every, "automation-every", "Interval"),
-            (Timing::Daily, "automation-daily", "Daily"),
+            (Timing::Daily, "automation-daily", "At a time"),
             (Timing::Once, "automation-once", "Once"),
+            (Timing::Every, "automation-every", "Every interval"),
         ];
         children.push(
             row(options
@@ -339,9 +349,10 @@ impl Editor {
             );
         } else {
             let caption = match self.timing {
+                Timing::Every if self.seconds => "Every (seconds)",
                 Timing::Every => "Every (minutes)",
-                Timing::Daily => "At (HH:MM)",
-                _ => "UTC (YYYY-MM-DD HH:MM)",
+                Timing::Daily => "Times (HH:MM)",
+                _ => "Local (YYYY-MM-DD HH:MM)",
             };
             let mut timing = vec![
                 note("automation-time-label", caption),
@@ -350,6 +361,30 @@ impl Editor {
                 }),
             ];
             if self.timing == Timing::Daily {
+                children.push(
+                    row(DAYS
+                        .into_iter()
+                        .enumerate()
+                        .map(|(index, (key, title, label))| {
+                            let day = u8::try_from(index + 1).expect("weekday");
+                            let selected = self.weekdays.is_empty() || self.weekdays.contains(&day);
+                            let cell = button(key, title, edit(Edit::Day(day)))
+                                .control_style(ControlStyle {
+                                    accessibility_label: Some(label.into()),
+                                    ..Default::default()
+                                })
+                                .toggled(selected)
+                                .focus_group("automation-days");
+                            if selected {
+                                cell.background(theme.selection).corner_radius(7)
+                            } else {
+                                cell
+                            }
+                        }))
+                    .height(32)
+                    .gap(4)
+                    .accessibility_group("automation-weekdays", "Days"),
+                );
                 timing.push(input("automation-zone", "Time zone", &self.zone, |text| {
                     edit(Edit::Field(Field::Zone, text))
                 }));
@@ -430,6 +465,15 @@ impl Automations {
             (back, confirm, "automation-confirm", Edit::Confirm, true)
         } else {
             children = form.fields();
+            if cfg!(target_os = "macos") && height < 540. {
+                let content = children.split_off(1);
+                children.push(
+                    column(content)
+                        .gap(9)
+                        .scroll_y("automation-fields", 365)
+                        .scroll_label("Schedule details"),
+                );
+            }
             (
                 "Cancel",
                 "Review",

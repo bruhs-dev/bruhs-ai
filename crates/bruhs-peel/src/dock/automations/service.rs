@@ -117,6 +117,7 @@ struct Local {
 
 #[derive(Default)]
 pub(crate) struct Data {
+    pub(super) zone: String,
     pub(super) local: Arc<AutomationState>,
     pub(super) local_loaded: bool,
     pub(super) remote: Option<ReactiveSnapshot>,
@@ -167,6 +168,10 @@ pub(super) fn load(path: Option<&Path>, host: Option<&dyn AutomationHost>) -> Da
         }
     }
     if let Some(host) = host {
+        #[cfg(target_os = "macos")]
+        {
+            data.zone = host.notification_zone();
+        }
         match host.snapshot().and_then(validate) {
             Ok(snapshot) => data.remote = Some(snapshot),
             Err(error) => errors.push(error),

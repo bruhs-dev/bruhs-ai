@@ -14,7 +14,9 @@ use bruhs_peel::{
     AutomationHost,
 };
 use dispatch2::{DispatchQueue, DispatchTime};
-use objc2_app_kit::{NSAccessibility, NSEventModifierFlags as Mod, NSTableView, NSTextView};
+use objc2_app_kit::{
+    NSAccessibility, NSButton, NSEventModifierFlags as Mod, NSTableView, NSTextView,
+};
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -39,13 +41,37 @@ impl AutomationHost for Host {
         assert!(self.trusted(project));
         Ok(WriterCatalog::saved_model_metadata())
     }
-    fn runs(&self, _agent: &str) -> Result<Vec<ReactiveRun>, String> {
-        Ok(vec![])
+    fn runs(&self, agent: &str) -> Result<Vec<ReactiveRun>, String> {
+        let snapshot = self.snapshot()?;
+        assert_eq!(agent, snapshot.agents[0].id);
+        let run = |subscription: &str, result: &str| {
+            serde_json::from_value(serde_json::json!({
+                "id":subscription,"agent_id":agent,"subscription_id":subscription,
+                "status":"completed","thread_id":"synthetic-thread","prompt":"private input",
+                "created_at":1000,"updated_at":2000,"not_before":1000,"result":result
+            }))
+            .expect("fixture run")
+        };
+        Ok(vec![
+            run(&snapshot.subscriptions[0].id, "The orchard is ready."),
+            run("other", "private sibling result"),
+        ])
     }
     fn snapshot(&self) -> Result<ReactiveSnapshot, String> {
         Ok(self.saved.lock().expect("synthetic store lock").clone())
     }
     fn change(&self, command: ReactiveCommand) -> Result<ReactiveSnapshot, String> {
+        let mut saved = self.saved.lock().expect("synthetic store lock");
+        if let ReactiveCommand::SetAutomationEnabled { id, enabled } = command {
+            assert_eq!(id, saved.subscriptions[0].id);
+            assert_ne!(saved.subscriptions[0].enabled, enabled);
+            saved.subscriptions[0].enabled = enabled;
+            if enabled {
+                saved.agents[0].enabled = true;
+                saved.sources[0].enabled = true;
+            }
+            return Ok(saved.clone());
+        }
         let ReactiveCommand::SaveScheduledTask {
             automation,
             enabled: false,
@@ -59,7 +85,6 @@ impl AutomationHost for Host {
         assert_eq!(automation.title(), NAME);
         assert_eq!(automation.agent.instructions, PROMPT);
         assert!(self.trusted(&automation.agent.project_path));
-        let mut saved = self.saved.lock().expect("synthetic store lock");
         assert!(saved.subscriptions.is_empty());
         saved.agents.push(automation.agent);
         saved.sources.push(automation.source);
@@ -75,6 +100,10 @@ enum Step {
     List,
     Editor,
     Detail,
+    Running,
+    History,
+    Paused,
+    Reopened,
 }
 
 fn advance(step: Step, directory: &Path, host: &Host) -> Option<Step> {
@@ -85,12 +114,23 @@ fn advance(step: Step, directory: &Path, host: &Host) -> Option<Step> {
         Step::Workflows => "automation-empty",
         Step::List => "automation-new",
         Step::Editor => "automation-model",
-        Step::Detail => "automation-toggle",
+        Step::Detail | Step::Running | Step::Paused => "automation-toggle",
+        Step::History => "automation-detail",
+        Step::Reopened => "automation-list",
     };
-    if find_control(window, ready).is_none() {
+    if find_control(window, ready).is_none() || find_control(window, "automation-loading").is_some()
+    {
         return Some(step);
     }
     let escape = || send_key(window, "\u{1b}", 53, Mod::empty());
+    let title = |key| {
+        control(window, key)
+            .downcast::<NSButton>()
+            .expect("action")
+            .title()
+            .to_string()
+    };
+    let enabled = || host.snapshot().expect("saved state").subscriptions[0].enabled;
     match step {
         Step::Chat => {
             let chat = draft(window);
@@ -133,7 +173,31 @@ fn advance(step: Step, directory: &Path, host: &Host) -> Option<Step> {
             );
             assert!(window.makeFirstResponder(Some(&field)));
             replace(&field, PROMPT);
+            press(window, "automation-every");
+            type_field(window, "automation-time", "Every (minutes)", "1.25");
+            press(window, "automation-once");
+            press(window, "automation-every");
+            let interval = control(window, "automation-time")
+                .downcast::<objc2_app_kit::NSTextField>()
+                .expect("interval");
+            assert_eq!(interval.stringValue().to_string(), "1.25");
             press(window, "automation-daily");
+            type_field(window, "automation-time", "Times (HH:MM)", "08:15, 16:45");
+            let friday = control(window, "automation-fri")
+                .downcast::<NSButton>()
+                .expect("Friday");
+            assert_eq!(
+                NSAccessibility::accessibilityLabel(&*friday)
+                    .unwrap()
+                    .to_string(),
+                "Friday"
+            );
+            assert!(window.makeFirstResponder(Some(&friday)));
+            send_key(window, "\u{f703}", 124, Mod::empty());
+            assert!(
+                window.firstResponder().as_deref() == Some(&*control(window, "automation-sat"))
+            );
+            send_key(window, " ", 49, Mod::empty());
             capture(window, directory, "editor");
             press(window, "automation-review");
             let detail = control(window, "automation-review-detail")
@@ -143,6 +207,10 @@ fn advance(step: Step, directory: &Path, host: &Host) -> Option<Step> {
                 .string()
                 .to_string()
                 .contains("Each event waits for your review"));
+            assert!(detail
+                .string()
+                .to_string()
+                .contains("Mon, Tue, Wed, Thu, Fri, Sat at 08:15, 16:45"));
             capture(window, directory, "review");
             escape();
             let field = control(window, "automation-prompt")
@@ -174,7 +242,66 @@ fn advance(step: Step, directory: &Path, host: &Host) -> Option<Step> {
             assert_eq!(list.selectedRow(), 0);
             capture(window, directory, "list");
             enter(window);
-            assert!(find_control(window, "automation-toggle").is_some());
+            assert_eq!(title("automation-toggle"), "Resume");
+            press(window, "automation-toggle");
+            assert_eq!(title("automation-confirm"), "Resume");
+            capture(window, directory, "resume");
+            escape();
+            assert!(!enabled());
+            press(window, "automation-toggle");
+            press(window, "automation-confirm");
+            Some(Step::Running)
+        }
+        Step::Running => {
+            assert!(enabled());
+            assert_eq!(title("automation-toggle"), "Pause");
+            capture(window, directory, "running");
+            press(window, "automation-history");
+            Some(Step::History)
+        }
+        Step::History => {
+            let detail = control(window, "automation-detail")
+                .downcast::<NSTextView>()
+                .expect("history");
+            assert_eq!(
+                NSAccessibility::accessibilityLabel(&*detail)
+                    .expect("history label")
+                    .to_string(),
+                "History"
+            );
+            let text = detail.string().to_string();
+            assert!(
+                text.contains("The orchard is ready.") && !text.contains("private"),
+                "{text}"
+            );
+            assert_eq!(title("automation-history"), "Details");
+            assert!(find_control(window, "automation-toggle").is_none());
+            capture(window, directory, "history");
+            press(window, "automation-history");
+            press(window, "automation-toggle");
+            assert_eq!(title("automation-confirm"), "Pause");
+            capture(window, directory, "pause");
+            assert!(enabled());
+            press(window, "automation-confirm");
+            Some(Step::Paused)
+        }
+        Step::Paused => {
+            assert!(!enabled());
+            assert_eq!(title("automation-toggle"), "Resume");
+            press(window, "automation-chat");
+            assert_eq!(draft(window).string().to_string(), DRAFT);
+            assert!(shortcut(window, ",", 43, false));
+            press(window, "settings-scheduled");
+            Some(Step::Reopened)
+        }
+        Step::Reopened => {
+            let rows = control(window, "automation-list")
+                .downcast::<NSTableView>()
+                .expect("reopened tasks");
+            assert_eq!(rows.numberOfRows(), 1);
+            let row = row_name(&rows, 0);
+            assert!(row.contains(NAME) && row.contains("Paused"), "{row}");
+            capture(window, directory, "settings-reopened");
             press(window, "automation-chat");
             assert_eq!(draft(window).string().to_string(), DRAFT);
             None

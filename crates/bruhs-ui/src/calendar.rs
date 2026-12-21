@@ -1,4 +1,5 @@
 //! Local event records, civil dates and wall-clock conversions shared by desktop renderers.
+pub mod schedule;
 pub use bruhs_time::{Date, DateTime, Span};
 use bruhs_time::{Time, Zoned};
 use serde::{Deserialize, Serialize};

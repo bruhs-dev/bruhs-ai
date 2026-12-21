@@ -933,7 +933,8 @@ impl<A> View<A> {
         self
     }
 
-    /// Group buttons for vertical keyboard navigation in view order.
+    /// Group buttons for keyboard navigation in view order.
+    /// Left and Right move focus between adjacent buttons on the same row.
     /// Up, Down, Home and End move focus without activating a button.
     /// Disabled and collapsed buttons are skipped. The ends do not wrap.
     pub fn focus_group(mut self, group: Key) -> Self {
