@@ -795,3 +795,101 @@ fn settings_providers_configure_native_acp_selectors_and_follow_the_edited_name(
     assert_eq!(saved.mode_config_id.as_deref(), Some("agent-mode"));
     assert_eq!(saved.model_config_id.as_deref(), Some("model-name"));
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn settings_providers_keep_the_editor_centered_and_its_footer_visible_while_scrolling() {
+    let host = Arc::new(Host::default());
+    let mut model = Sidebar::fixture();
+    model.dock.runtimes.host = Some(host.clone());
+    let mut ui = Session::with_scroll_areas(model, 1100., 820.);
+    assert!(ui.shortcut(Shortcut::character(',', false, false), Some("draft")));
+    assert!(ui.input(LINK, Input::Activate));
+    run(&mut ui);
+    assert!(ui.input("acp-add-provider", Input::Activate));
+    let rect = ui.dialog_bounds().expect("provider dialog");
+    assert_eq!(
+        rect.width, 768.,
+        "Provider editing needs its own centered dialog"
+    );
+    assert_eq!(rect.x, 166.);
+    assert!(ui.node("settings-providers").is_none());
+    assert!(ui.input("acp-command", Input::Edit("/fixtures/pear".into())));
+    assert!(ui.input("acp-add-variable", Input::Activate));
+    assert!(ui.node("acp-title").is_some());
+    assert!(ui.node("acp-variable-name").is_some());
+    assert_eq!(ui.node("acp-variable-done").unwrap().scroll, None);
+    assert!(ui.dismiss_dialog());
+    assert_eq!(ui.take_focus(), Some("acp-add-variable"));
+    assert!(ui.input("acp-next", Input::Activate));
+    assert!(ui.input("acp-modes", Input::Activate));
+    ui.resize(610., 570.);
+    let compact = ui.dialog_bounds().unwrap();
+    assert_eq!(compact.width, 578.);
+    assert!(compact.height <= 530.);
+    assert_eq!(ui.node("acp-save").unwrap().scroll, None);
+    assert_eq!(ui.node("acp-title").unwrap().scroll, None);
+    assert_eq!(
+        ui.node("acp-model-option").unwrap().scroll,
+        Some("custom-provider-scroll")
+    );
+    assert!(ui.input("acp-cancel", Input::Activate));
+    assert_eq!(ui.take_focus(), Some("acp-add-provider"));
+    assert!(host.instance.lock().unwrap().is_none());
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn settings_providers_edit_registry_overrides_without_detaching_the_managed_launcher() {
+    use bruhs_models::agent_extensions::{RegistryDefaults, RegistryOrigin};
+    let host = Arc::new(Host::default());
+    let mut ui = open(&host);
+    run(&mut ui);
+    assert!(ui.input("acp-add-provider", Input::Activate));
+    assert!(ui.input("acp-command", Input::Edit("/fixture/managed".into())));
+    assert!(ui.input("acp-next", Input::Activate));
+    assert!(ui.input("acp-save", Input::Activate));
+    run(&mut ui);
+    run(&mut ui);
+    let mut instance = host.instance.lock().unwrap().clone().unwrap();
+    let mut origin = RegistryOrigin {
+        agent_id: "orchard.pear".into(),
+        version: "1.3.8".into(),
+        distribution: "Binary".into(),
+        executable_override: None,
+        auth_method_id: Some("token".into()),
+        defaults: Some(RegistryDefaults {
+            args: vec!["--native".into()],
+            environment: Default::default(),
+        }),
+    };
+    instance.registry = Some(origin.clone());
+    *host.instance.lock().unwrap() = Some(instance.clone());
+    assert!(ui.input("provider-health-check", Input::Activate));
+    run(&mut ui);
+    let Control::List { rows, .. } = &ui.node("acp-providers").unwrap().control else {
+        panic!()
+    };
+    let id = rows.items()[0].id;
+    assert!(ui.input("acp-providers", Input::Open(id)));
+    assert!(
+        ui.node("acp-registry-origin").is_some(),
+        "Registry instances must identify the managed launch command"
+    );
+    assert!(ui.node("acp-command").is_none());
+    assert!(ui.input("acp-registry-executable", Input::Edit(" --unsafe".into())));
+    assert!(ui.input("acp-next", Input::Activate));
+    assert!(ui.node("acp-error").is_some());
+    assert!(ui.input(
+        "acp-registry-executable",
+        Input::Edit(" /fixture/other ".into())
+    ));
+    assert!(ui.input("acp-registry-auth-method", Input::Edit("   ".into())));
+    assert!(ui.input("acp-next", Input::Activate));
+    assert!(ui.input("acp-save", Input::Activate));
+    run(&mut ui);
+    origin.executable_override = Some("/fixture/other".into());
+    origin.auth_method_id = None;
+    instance.registry = Some(origin);
+    assert_eq!(host.instance.lock().unwrap().as_ref(), Some(&instance));
+}

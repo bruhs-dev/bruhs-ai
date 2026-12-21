@@ -109,6 +109,13 @@ impl Sidebar {
         let height = (bounds.height - 2. * vertical).clamp(0., 960.);
         let inbox = matches!(self.dock.overlay, Overlay::Inbox(_));
         let settings = &self.dock.settings;
+        if let Some(editor) = settings
+            .custom_provider
+            .as_ref()
+            .filter(|_| settings.providers && matches!(self.dock.overlay, Overlay::Settings(_)))
+        {
+            return editor.dialog(bounds);
+        }
         if let Some(dialog) = self.project_settings_dialog(bounds) {
             return dialog;
         }
@@ -181,8 +188,6 @@ impl Sidebar {
             detail.back()
         } else if settings.code.is_some() && self.dock.code.choosing() {
             code::change(code::Change::Dismiss)
-        } else if let Some(editor) = &settings.custom_provider {
-            editor.back()
         } else if settings.providers && self.dock.roles.choosing.is_some() {
             roles::change(roles::Change::Dismiss)
         } else if let Some(back) = self.dock.voice.back().filter(|_| voice_page) {

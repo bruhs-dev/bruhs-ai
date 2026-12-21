@@ -7,7 +7,7 @@ pub(super) const LINK: Key = "settings-providers";
 pub(super) const TITLE: &str = "Providers";
 pub(super) mod acp;
 mod setup;
-pub use acp::{CustomRuntime, RuntimeInventory};
+pub use acp::{CustomRuntime, RegistryAgent, RegistryCatalog, RuntimeInventory};
 use bruhs_models::agent_extensions::AcpInstance;
 const CHECK: Key = "providers-check";
 const TIMER: Key = "providers-timer";
@@ -103,6 +103,14 @@ pub trait RuntimeHost: Send + Sync {
         _before: Option<&AcpInstance>,
         _after: Option<&AcpInstance>,
     ) -> std::io::Result<()> {
+        Err(std::io::ErrorKind::Unsupported.into())
+    }
+    /// Whether this deployment can browse and prepare official ACP Registry releases.
+    fn offers_registry(&self) -> bool {
+        false
+    }
+    /// List compatible releases on a worker. Only called after an explicit Registry action.
+    fn registry(&self, _refresh: bool) -> std::io::Result<RegistryCatalog> {
         Err(std::io::ErrorKind::Unsupported.into())
     }
     /// Whether this host can store protected, device-only environment variables.

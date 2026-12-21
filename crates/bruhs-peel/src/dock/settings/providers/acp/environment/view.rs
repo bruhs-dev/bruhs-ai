@@ -51,7 +51,10 @@ impl Editor {
             );
         }
     }
-    pub(in crate::dock::settings::providers::acp) fn variable_form(&self) -> Option<View<Action>> {
+    pub(in crate::dock::settings::providers::acp) fn variable_form(
+        &self,
+        inline: bool,
+    ) -> Option<Parts> {
         let f = self.variables.form.as_ref()?;
         let old = f.index.and_then(|i| self.draft.environment.get_index(i));
         let title = if f.removing {
@@ -62,7 +65,8 @@ impl Editor {
             "Add variable"
         };
         let done = Edit::Done(f.ticket);
-        let mut items = vec![label("acp-variable-title", title).height(32)];
+        let mut items = vec![];
+        items.push(label("acp-variable-title", title).height(24));
         let mut buttons = vec![small(
             "acp-variable-cancel",
             "Cancel",
@@ -88,7 +92,7 @@ impl Editor {
                     "Variable name",
                     &f.name,
                     |s| edit(Edit::Name(s)),
-                    false,
+                    inline,
                 ));
             }
             let kind = |key, text, kind| {
@@ -145,7 +149,7 @@ impl Editor {
                         "Plain text value",
                         &f.text,
                         |s| edit(Edit::Plain(s)),
-                        false,
+                        inline,
                     ));
                     items.push(hint("acp-variable-storage","This value is visible in the provider configuration. Use Sensitive for secrets."));
                 }
@@ -168,7 +172,7 @@ impl Editor {
                 "acp-variable-done",
                 if f.removing { "Remove" } else { "Done" },
                 Event::Variable(done),
-                ButtonStyle::Outline,
+                ButtonStyle::Primary,
             )
             .enabled(
                 f.removing
@@ -180,8 +184,7 @@ impl Editor {
                         }),
             ),
         );
-        items.push(row(buttons).gap(8).height(32));
-        Some(column(items).gap(12).padding(10))
+        Some((items, buttons))
     }
 }
 

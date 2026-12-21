@@ -1,4 +1,8 @@
+mod dialog;
 mod environment;
+mod registry;
+pub use registry::{RegistryAgent, RegistryCatalog};
+type Parts = (Vec<View<Action>>, Vec<View<Action>>);
 mod modes;
 use super::*;
 use bruhs_ui::controls::ButtonStyle;
@@ -50,6 +54,7 @@ fn action(event: Event) -> Action {
 #[derive(Clone)]
 pub(crate) enum Event {
     New,
+    Registry(registry::Choice),
     Source(bool),
     Edit(u64),
     Toggle(u64, bool),
@@ -166,6 +171,9 @@ pub(in crate::dock::settings) struct Editor {
     original: Option<AcpInstance>,
     step: Step,
     draft: AcpInstance,
+    registry_enabled: bool,
+    picker: Option<Box<registry::Picker>>,
+    manual: Option<Box<Editor>>,
     device_values: bool,
     variables: environment::Variables,
     show_modes: bool,
@@ -198,6 +206,9 @@ impl Editor {
             other: None,
             original,
             step: Step::Command,
+            registry_enabled: false,
+            picker: None,
+            manual: None,
             device_values,
             variables: Default::default(),
             show_modes: false,
@@ -210,11 +221,17 @@ impl Editor {
         }
     }
     pub(in crate::dock::settings) fn back(&self) -> Action {
-        action(if self.step == Step::Command && !self.variables.editing() {
-            Event::Cancel
-        } else {
-            Event::Back
-        })
+        action(
+            if self.step == Step::Command
+                && !self.variables.editing()
+                && self.manual.is_none()
+                && self.picker.is_none()
+            {
+                Event::Cancel
+            } else {
+                Event::Back
+            },
+        )
     }
     fn kiro(&self) -> bool {
         self.draft.driver == Some(bruhs_models::agent_extensions::AcpDriver::Kiro)
@@ -235,18 +252,17 @@ impl Editor {
         });
         std::mem::swap(self, &mut other);
         self.session = session;
+        self.registry_enabled = other.registry_enabled;
         self.other = Some(other);
     }
 
     fn suggested_id(&self) -> String {
-        let id = self
-            .draft
-            .name
-            .split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
-            .filter(|part| !part.is_empty())
-            .collect::<Vec<_>>()
-            .join("-")
-            .to_ascii_lowercase();
+        let id = registry::suggested(
+            self.draft
+                .registry
+                .as_ref()
+                .map_or(&self.draft.name, |o| &o.agent_id),
+        );
         if !self.kiro() {
             id
         } else if id == "kiro" || id.is_empty() {
@@ -258,6 +274,9 @@ impl Editor {
     fn details(&mut self) -> Result<(), String> {
         if self.kiro() && self.draft.command.trim().is_empty() {
             self.draft.command = "kiro-cli".into();
+        }
+        if let Some(origin) = &mut self.draft.registry {
+            Self::normalize_origin(origin)?;
         }
         let path = self.draft.command.trim();
         if path.is_empty() || path.starts_with('-') || path.chars().any(char::is_control) {
@@ -283,7 +302,9 @@ impl Editor {
         if self.original.is_none() && next.id.is_empty() {
             next.id = self.suggested_id();
         }
-        next.command = next.command.trim().to_owned();
+        if next.registry.is_none() {
+            next.command = next.command.trim().to_owned();
+        }
         next.accent_color = (!self.color.trim().is_empty()).then(|| self.color.trim().to_owned());
         if self.args != next.args.join("\n") {
             next.args = self.args.lines().map(String::from).collect();
@@ -322,12 +343,8 @@ impl Editor {
             input(key, name, text, edit).height(34)
         };
         let area = area.control_style(ControlStyle {
-            fill: Some(appearance::theme().surface),
-            text: appearance::theme().body,
-            radius: 7,
-            text_padding: Some((10, 6)),
             accessibility_label: Some(name.to_owned()),
-            ..Default::default()
+            ..appearance::field_style(multiline, Some(appearance::floating()))
         });
         let title = label(
             match key {
@@ -336,6 +353,8 @@ impl Editor {
                 "acp-name" => "acp-name-label",
                 "acp-color" => "acp-color-label",
                 "acp-id" => "acp-id-label",
+                "acp-registry-executable" => "acp-registry-executable-label",
+                "acp-registry-auth-method" => "acp-registry-auth-label",
                 "acp-variable-name" => "acp-variable-name-label",
                 "acp-variable-value" => "acp-variable-value-label",
                 "acp-default" => "acp-default-label",
@@ -360,59 +379,23 @@ impl Editor {
                 .height(if multiline { 108 } else { 58 })
         }
     }
-    pub(in crate::dock::settings) fn view(&self, width: f64) -> View<Action> {
+    fn parts(&self, width: f64) -> Parts {
         let inline = width >= 620.;
         if self.busy {
-            return label("acp-write", "Saving provider settings…").height(32);
-        }
-        if let Some(form) = self.variable_form() {
-            return form;
-        }
-        let mut items = vec![label(
-            "acp-title",
-            match self.step {
-                Step::Remove => "Remove provider?",
-                _ if self.original.is_some() => "Edit provider",
-                _ => "Add provider",
-            },
-        )
-        .height(30)];
-        if self.original.is_none() {
-            let theme = appearance::theme();
-            let palette = appearance::prose().palette;
-            let step = |key, text: &str, active| {
-                let ink = Rgb::from_hex(palette.text[if active { 0 } else { 1 }]);
-                let fill = if active {
-                    bruhs_ui::controls::overlay(theme.window, Rgb::from_hex(palette.accent[4]), 18)
-                } else {
-                    theme.window
-                };
-                label(key, text)
-                    .control_style(ControlStyle {
-                        text: TextStyle {
-                            foreground: Some(ink),
-                            ..theme.body
-                        },
-                        text_padding: Some((10, 5)),
-                        ..Default::default()
-                    })
-                    .background(fill)
-                    .corner_radius(6)
-                    .height(32)
-            };
-            items.push(
-                row([
-                    step("acp-progress", "1   Provider", self.step == Step::Command),
-                    step(
-                        "acp-progress-identity",
-                        "2   Identity",
-                        self.step == Step::Details,
-                    ),
-                ])
-                .gap(4)
-                .height(32),
+            return (
+                vec![label("acp-write", "Saving provider settings…").height(32)],
+                vec![],
             );
         }
+        if let Some(p) = &self.picker {
+            return p.body(inline);
+        }
+        if self.step == Step::Details {
+            if let Some(form) = self.variable_form(inline) {
+                return form;
+            }
+        }
+        let mut items = Vec::new();
         let mut buttons = vec![
             small("acp-cancel", "Cancel", Event::Cancel, ButtonStyle::Ghost).enabled(!self.busy),
         ];
@@ -423,7 +406,10 @@ impl Editor {
         }
         match self.step {
             Step::Command => {
-                if self.original.is_none() {
+                if self.original.is_none()
+                    && self.draft.registry.is_none()
+                    && !self.variables.editing()
+                {
                     let choice = |key, title, kiro: bool| {
                         small(
                             key,
@@ -437,26 +423,40 @@ impl Editor {
                         )
                         .radio_group("acp-sources", self.kiro() == kiro)
                     };
-                    items.push(
-                        row([
-                            choice("acp-source-command", "Local ACP command", false),
-                            choice("acp-source-kiro", "Kiro", true),
-                        ])
-                        .height(32)
-                        .gap(8),
-                    );
+                    let mut choices = vec![
+                        choice("acp-source-command", "Local ACP command", false),
+                        choice("acp-source-kiro", "Kiro", true),
+                    ];
+                    if self.registry_enabled {
+                        choices.push(self.registry_button());
+                    }
+                    items.push(label("acp-source-title", "Provider").height(22));
+                    items.push(hint("acp-source-desc",if self.registry_enabled{"Add a local ACP command, choose Kiro, or browse available providers."}else{"Add a local ACP command or choose Kiro."}).height(if inline{22}else{38}));
+                    items.push(row(choices).height(32).gap(8));
                 }
-                items.push(self.field(
-                    COMMAND,
-                    if self.kiro() {
-                        "Kiro CLI executable"
-                    } else {
-                        "Executable"
-                    },
-                    &self.draft.command,
-                    |v| action(Event::Command(v)),
-                    inline,
-                ));
+                if let Some(origin) = &self.draft.registry {
+                    self.registry_fields(&mut items, origin, inline);
+                    if self.manual.is_some() && !self.variables.editing() {
+                        buttons.push(small(
+                            "acp-back-registry",
+                            "Back to registry",
+                            Event::Back,
+                            ButtonStyle::Ghost,
+                        ));
+                    }
+                } else {
+                    items.push(self.field(
+                        COMMAND,
+                        if self.kiro() {
+                            "Kiro CLI executable"
+                        } else {
+                            "Executable"
+                        },
+                        &self.draft.command,
+                        |v| action(Event::Command(v)),
+                        inline,
+                    ));
+                }
                 if self.draft.driver.is_none() {
                     items.push(self.field(
                         "acp-args",
@@ -465,6 +465,10 @@ impl Editor {
                         |v| action(Event::Args(v)),
                         inline,
                     ));
+                }
+                if let Some((form, actions)) = self.variable_form(inline) {
+                    items.extend(form);
+                    return (items, actions);
                 }
                 if !self.kiro() || self.original.is_some() {
                     self.environment(&mut items);
@@ -563,19 +567,7 @@ impl Editor {
                 );
             }
         }
-        if let Some(message) = &self.error {
-            items.push(
-                label(ERROR, message.as_str())
-                    .height(48)
-                    .control_style(ControlStyle {
-                        wrap_label: true,
-                        ..Default::default()
-                    }),
-            );
-        }
-        items.push(row(buttons).gap(8).height(32));
-        let expanded = inline && self.step == Step::Details && self.show_modes;
-        column(items).gap(if expanded { 6 } else { 12 }).padding(10)
+        (items, buttons)
     }
 }
 
@@ -645,12 +637,29 @@ impl Sidebar {
             if e.busy {
                 return;
             }
+            if let Event::Registry(choice) = event {
+                e.registry(choice, catalog, host, cx);
+                return;
+            }
+            if matches!(event, Event::Back)
+                && !e.variables.editing()
+                && (e.picker.is_some() || e.step == Step::Command && e.manual.is_some())
+            {
+                e.error = None;
+                e.registry_back(catalog, cx);
+                return;
+            }
+            if e.picker.is_some() && !matches!(event, Event::Cancel) {
+                return;
+            }
             if let Event::Variable(edit) = event {
                 e.variable(edit, catalog, host.supports_device_values(), vault, cx);
                 return;
             }
-            if e.variables.editing() {
-                if matches!(event, Event::Cancel | Event::Back) {
+            if e.variables.editing()
+                && !matches!(event, Event::Cancel | Event::Command(_) | Event::Args(_))
+            {
+                if matches!(event, Event::Back) {
                     e.variables.close(false, cx);
                 }
                 return;
@@ -658,11 +667,17 @@ impl Sidebar {
             e.error = None;
             let mut write = None;
             match event {
-                Event::Source(kiro) if e.step == Step::Command && e.original.is_none() => {
+                Event::Source(kiro)
+                    if e.step == Step::Command
+                        && e.original.is_none()
+                        && e.draft.registry.is_none() =>
+                {
                     e.source(kiro, catalog.ticket());
-                    cx.focus(COMMAND);
+                    cx.focus(e.command_focus());
                 }
-                Event::Command(v) if e.step == Step::Command => e.draft.command = v,
+                Event::Command(v) if e.step == Step::Command && e.draft.registry.is_none() => {
+                    e.draft.command = v
+                }
                 Event::Args(v) if e.step == Step::Command && e.draft.driver.is_none() => e.args = v,
                 Event::Id(v) if e.step == Step::Details && e.original.is_none() => e.draft.id = v,
                 Event::Name(v) if e.step == Step::Details => {
@@ -685,7 +700,7 @@ impl Sidebar {
                     Err(error) => {
                         cx.announce(&error);
                         e.error = Some(error);
-                        cx.focus(COMMAND);
+                        cx.focus(e.command_focus());
                     }
                 },
                 Event::Back if e.step == Step::Remove => {
@@ -694,9 +709,10 @@ impl Sidebar {
                 }
                 Event::Back => {
                     e.step = Step::Command;
-                    cx.focus(COMMAND);
+                    cx.focus(e.command_focus());
                 }
                 Event::Cancel => {
+                    e.cancel_registry(cx);
                     cx.focus(if e.original.is_some() { LIST } else { ADD });
                     *editor = None;
                     return;
@@ -752,8 +768,9 @@ impl Sidebar {
                 let mut opened = Editor::new(session, original, host.supports_device_values());
                 opened.variables =
                     environment::Variables::new(opened.draft.environment.len(), catalog);
+                opened.registry_enabled = host.offers_registry();
+                cx.focus(opened.command_focus());
                 *editor = Some(Box::new(opened));
-                cx.focus(COMMAND);
                 return;
             }
         };

@@ -6,8 +6,8 @@ use super::{
 use bruhs_models::{agent::AgentProvider, agent_extensions::AcpInstance};
 use bruhs_peel::{
     chat::{
-        desktop_with_files, CustomRuntime, DesktopServices, FileStore, RuntimeCheck, RuntimeHost,
-        RuntimeInventory, RuntimeState,
+        desktop_with_files, CustomRuntime, DesktopServices, FileStore, RegistryAgent,
+        RegistryCatalog, RuntimeCheck, RuntimeHost, RuntimeInventory, RuntimeState,
     },
     terminal::{Shell, Status},
 };
@@ -32,6 +32,7 @@ use std::{
 #[derive(Default)]
 struct Calls {
     attempts: AtomicUsize,
+    prepares: AtomicUsize,
     guides: AtomicUsize,
     tabs: AtomicUsize,
     custom: std::sync::Mutex<Option<AcpInstance>>,
@@ -40,7 +41,54 @@ struct Calls {
 #[derive(Default)]
 pub(super) struct Fixture(Arc<Calls>);
 
+struct Release(Arc<Calls>);
+
+impl RegistryAgent for Release {
+    fn name(&self) -> &str {
+        "Pear Agent"
+    }
+    fn description(&self) -> &str {
+        "A synthetic provider for the Orchard project."
+    }
+    fn origin(&self) -> bruhs_models::agent_extensions::RegistryOrigin {
+        use bruhs_models::agent_extensions::{RegistryDefaults, RegistryOrigin};
+        RegistryOrigin {
+            agent_id: "orchard.pear".into(),
+            version: "1.3.8".into(),
+            distribution: "Binary".into(),
+            executable_override: None,
+            auth_method_id: None,
+            defaults: Some(RegistryDefaults {
+                args: vec!["--example".into()],
+                environment: std::collections::BTreeMap::from([("COLOUR".into(), "purple".into())]),
+            }),
+        }
+    }
+    fn search_rank(&self, q: &str) -> Option<u8> {
+        self.name()
+            .to_ascii_lowercase()
+            .contains(&q.to_ascii_lowercase())
+            .then_some(0)
+    }
+    fn prepare(&self, stop: &std::sync::atomic::AtomicBool) -> io::Result<String> {
+        assert!(!stop.load(SeqCst));
+        self.0.prepares.fetch_add(1, SeqCst);
+        Ok("/fixtures/managed-pear".into())
+    }
+}
+
 impl RuntimeHost for Fixture {
+    fn offers_registry(&self) -> bool {
+        true
+    }
+    fn registry(&self, _: bool) -> io::Result<RegistryCatalog> {
+        Ok(RegistryCatalog {
+            cached: true,
+            added: HashSet::new(),
+            agents: vec![Arc::new(Release(self.0.clone()))],
+        })
+    }
+
     fn inventory(&self) -> RuntimeInventory {
         let stored = self.0.custom.lock().expect("provider data");
         RuntimeInventory {
@@ -182,6 +230,21 @@ impl Scene {
     fn variable(&self, w: &NSWindow) {
         let arrival = Instant::now();
         press(w, "acp-add-variable");
+        assert_eq!(
+            control(w, "acp-editor-close")
+                .accessibilityLabel()
+                .expect("spoken close action")
+                .to_string(),
+            "Close provider dialog"
+        );
+        assert_eq!(
+            control(w, "acp-command")
+                .downcast::<NSTextField>()
+                .expect("provider command remains visible")
+                .stringValue()
+                .to_string(),
+            "/fixtures/pear-agent"
+        );
         super::creation::type_field(w, "acp-variable-name", "Variable name", "ORCHARD_TOKEN");
         let field = control(w, "acp-variable-secret")
             .downcast::<NSTextField>()
@@ -270,6 +333,9 @@ impl Scene {
             "acp-name",
             "acp-confirm-remove",
             "acp-add-provider",
+            "acp-registry-results",
+            "acp-registry-confirm",
+            "acp-registry-executable",
         ];
         if find_control(w, ready[step]).is_none() {
             return Some(step);
@@ -422,6 +488,74 @@ impl Scene {
                 assert!(self.calls.custom.lock().expect("provider data").is_none());
                 assert_eq!(self.calls.attempts.load(SeqCst), 2);
                 assert_eq!(self.calls.tabs.load(SeqCst), 1);
+                if !enabled(ready[step]) {
+                    return Some(step);
+                }
+                w.setContentSize(objc2_foundation::NSSize::new(1280., 900.));
+                press(w, ready[step]);
+                type_field(w, "acp-command", "/fixtures/before");
+                press(w, "acp-source-registry");
+            }
+            18 => {
+                assert!(control(w, "acp-registry-query")
+                    .downcast::<NSTextField>()
+                    .expect("registry text field")
+                    .currentEditor()
+                    .is_some());
+                let started = Instant::now();
+                super::creation::type_field(w, "acp-registry-query", "Search ACP Registry", "pear");
+                println!("AppKit ACP filter registry {:?}", started.elapsed());
+                self.pair(w, "registry-search");
+                let field = control(w, "acp-registry-query");
+                assert!(w.makeFirstResponder(Some(&field)));
+                super::mac::send_key(w, "\u{f701}", 125, Mod::empty());
+                super::mac::enter(w);
+            }
+            19 => {
+                assert_eq!(self.calls.prepares.load(SeqCst), 0);
+                assert_eq!(
+                    control(w, ready[step])
+                        .accessibilityLabel()
+                        .expect("registry accessibility label")
+                        .to_string(),
+                    "Prepare release"
+                );
+                self.pair(w, "registry-review");
+                press(w, ready[step]);
+            }
+            20 => {
+                assert_eq!(self.calls.prepares.load(SeqCst), 1);
+                assert!(control(w, ready[step])
+                    .downcast::<NSTextField>()
+                    .expect("registry text field")
+                    .currentEditor()
+                    .is_some());
+                super::creation::type_field(
+                    w,
+                    ready[step],
+                    "Executable override",
+                    "/fixtures/override",
+                );
+                type_field(w, "acp-registry-auth-method", "token");
+                self.pair(w, "registry-managed");
+                press(w, "acp-back-registry");
+                press(w, "acp-registry-back");
+                assert_eq!(
+                    control(w, "acp-command")
+                        .downcast::<NSTextField>()
+                        .expect("registry text field")
+                        .stringValue()
+                        .to_string(),
+                    "/fixtures/before"
+                );
+                press(w, "acp-cancel");
+                assert!(w.firstResponder().as_deref() == Some(&*control(w, "acp-add-provider")));
+                assert!(self
+                    .calls
+                    .custom
+                    .lock()
+                    .expect("synthetic provider")
+                    .is_none());
                 return None;
             }
             _ => unreachable!(),

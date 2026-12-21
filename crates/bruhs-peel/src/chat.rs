@@ -13,7 +13,8 @@ pub use crate::dock::keyboard::{KeymapDisk, KeymapFile};
 pub use crate::dock::settings::code::{CodeHost, CodePreferences};
 pub use crate::dock::settings::diagnostics::{Process, ReceiverHost, Resources};
 pub use crate::dock::settings::providers::{
-    CustomRuntime, RuntimeCheck, RuntimeHost, RuntimeInventory, RuntimeState,
+    CustomRuntime, RegistryAgent, RegistryCatalog, RuntimeCheck, RuntimeHost, RuntimeInventory,
+    RuntimeState,
 };
 pub use crate::dock::settings::{devices, maintenance::MaintenanceHost, plugins, About, Component};
 pub use crate::dock::tasks::handoff::WorkbenchHost;
