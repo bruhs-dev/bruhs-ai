@@ -1,8 +1,8 @@
 use super::{
     connections::{hold, select},
-    control,
+    control, editor, keyboard,
     preferences::{activate, button, spoken},
-    row, visible_label,
+    row, visible_label, write, DRAFT,
 };
 use bruhs_models::{
     mobile::tasks::{Task, TaskSnapshot},
@@ -12,8 +12,7 @@ use bruhs_peel::companion::{
     paired::{Computer, Launch, Paired},
     tasks::{Connection, Outcome, Pending, Request, State},
 };
-use objc2::{rc::Retained, MainThreadOnly};
-use objc2_foundation::NSString;
+use objc2::MainThreadOnly;
 use objc2_ui_kit::*;
 use serde_json::json;
 use std::{
@@ -156,45 +155,6 @@ fn board(root: &UIView, list: &UITableView, mode: &str) {
         assert!(spoken(root, "task-pending").contains("Send message"));
         assert!(!button(root, "task-ack").isEnabled());
     }
-}
-
-const DRAFT: &str = "Review Tuesday's café visit.";
-
-fn editor(root: &UIView, key: &str) -> Retained<UITextView> {
-    control(root, key)
-        .expect("text control")
-        .downcast::<UITextView>()
-        .expect("text view")
-}
-
-fn write(root: &UIView, key: &str, label: &str) {
-    let field = editor(root, key);
-    assert_eq!(spoken(root, key), label);
-    let pane = field
-        .superview()
-        .expect("task content")
-        .downcast::<UIScrollView>()
-        .expect("task scroll");
-    pane.scrollRectToVisible_animated(field.frame(), false);
-    assert!(field.becomeFirstResponder());
-    field.insertText(&NSString::from_str(DRAFT));
-}
-
-fn keyboard(root: &UIView, key: &str) {
-    let field = editor(root, key);
-    assert!(field.isFirstResponder());
-    assert_eq!(field.text().to_string(), DRAFT);
-    let frame = field.convertRect_toView(field.bounds(), Some(root));
-    let guide = root.keyboardLayoutGuide().layoutFrame();
-    println!("TASK_EDIT {key} frame={frame:?} keyboard={guide:?}");
-    assert!(frame.size.height >= 44.);
-    if guide.size.height > 0. && guide.origin.y > 0. {
-        assert!(
-            frame.origin.y + frame.size.height <= guide.origin.y + 1.,
-            "keyboard covered {key}"
-        );
-    }
-    assert!(field.resignFirstResponder());
 }
 
 fn selected(root: &UIView, key: &str, expected: bool) {

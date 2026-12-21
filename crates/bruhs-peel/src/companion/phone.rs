@@ -7,7 +7,7 @@ use bruhs_models::{
 use commands::Command;
 use outbox::SendState;
 
-fn text_scale() -> f64 {
+pub(super) fn text_scale() -> f64 {
     #[cfg(target_os = "ios")]
     {
         peel::ios_text_scale()

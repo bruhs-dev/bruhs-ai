@@ -1,66 +1,20 @@
 use super::*;
-use crate::appearance::{outline, overlay, theme_for};
+use crate::appearance::{outline, theme_for};
 
 fn notice(theme: Theme, message: &'static str, error: bool) -> View<Action> {
-    let (icon, key, title, colors, height) = match (error, theme.dark) {
-        (true, dark) => (
-            asset!("circle-alert"),
-            "delivery-error-icon",
-            "delivery-error",
-            if dark {
-                [0xdf3f37, 0xf06b65, 0xfcc6c4]
-            } else {
-                [0xa92e37, 0xa03138, 0x742426]
-            },
-            80,
-        ),
-        (false, dark) => (
-            asset!("help-circle"),
-            "delivery-info-icon",
-            "delivery-state",
-            if dark {
-                [0x3a7fcb, 0x5b9adf, 0xbfddff]
-            } else {
-                [0x255b9d, 0x225b96, 0x20385d]
-            },
-            40,
-        ),
+    let (icon, title, height) = if error {
+        ("delivery-error-icon", "delivery-error", 80)
+    } else {
+        ("delivery-info-icon", "delivery-state", 40)
     };
-    let [fill, ink, text] = colors.map(Rgb::from_hex);
-    let background = overlay(theme.window, fill, 16);
-    let icon = label(key, "").height(16).control_style(ControlStyle {
-        image: Some(icon),
-        text: TextStyle {
-            foreground: Some(ink),
-            ..theme.body
-        },
-        ..Default::default()
-    });
-    let message = label(title, message)
-        .height(height - 18)
-        .control_style(ControlStyle {
-            text: TextStyle {
-                foreground: Some(text),
-                ..theme.body
-            },
-            ..Default::default()
-        });
-    let body = row([
-        spacer().width(4),
-        column([spacer(), icon, spacer()]).gap(0).width(16),
-        spacer().width(8),
+    conversation::notice(
+        theme,
         message,
-        spacer().width(4),
-    ])
-    .padding(8)
-    .gap(0)
-    .background(background)
-    .corner_radius(13);
-    column([body])
-        .padding(1)
-        .background(overlay(background, ink, 20))
-        .corner_radius(14)
-        .height(height)
+        error,
+        (icon, title),
+        theme.body.size,
+        height,
+    )
 }
 
 impl Inbox {

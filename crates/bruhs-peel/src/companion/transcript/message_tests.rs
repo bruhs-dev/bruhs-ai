@@ -1380,3 +1380,110 @@ fn apple_diff_copy_expires_and_keeps_the_raw_page() {
     ui.set_clipboard_writer(|_| panic!("closed diff cannot be copied"));
     ui.dispatch(copy());
 }
+
+#[test]
+fn phone_review_questions_publish_selection_without_submitting_answers() {
+    for multiple in [true, false] {
+        let mut model = inbox(true, "");
+        model.pages.connection.as_mut().unwrap().submit =
+            Some(Arc::new(|_| panic!("unexpected submission")));
+        let Some(History::Ready(page)) = &model.history else {
+            unreachable!()
+        };
+        let mut snapshot = page.source().clone();
+        let question = serde_json::json!({
+            "request_id": "guide", "turn_generation": 4, "review_hash": "choices",
+            "responding": false,
+            "questions": [{
+                "header": "Guide", "question": "Which stops?", "multiSelect": multiple,
+                "options": [{"label": "Café"}, {"label": "Museum"}]
+            }]
+        });
+        snapshot.question = Some(serde_json::from_value(question).unwrap());
+        let mut ui = Session::with_scroll_areas(model, 390., 844.);
+        ui.dispatch(Action::Read(0, None, Some(Arc::new(snapshot))));
+        assert!(ui.input("option-0", Input::Activate));
+        assert_eq!(
+            ui.node("option-0").unwrap().control.toggled(),
+            Some(true),
+            "visible answer choice had no native selected state"
+        );
+        assert_eq!(ui.node("option-0").unwrap().control.is_checkbox(), multiple);
+        assert!(ui.input("option-1", Input::Activate));
+        assert_eq!(
+            ui.node("option-0").unwrap().control.toggled(),
+            Some(multiple)
+        );
+        assert_eq!(ui.node("option-1").unwrap().control.toggled(), Some(true));
+        assert!(ui.take_requests().is_empty());
+    }
+}
+
+#[test]
+fn phone_review_question_preserves_context_while_the_keyboard_is_visible() {
+    let mut model = inbox(true, "");
+    model.pages.connection.as_mut().unwrap().submit =
+        Some(Arc::new(|_| panic!("unexpected submission")));
+    let Some(History::Ready(page)) = &model.history else {
+        unreachable!()
+    };
+    let mut snapshot = page.source().clone();
+    let question = serde_json::json!({
+        "request_id": "guide", "turn_generation": 4, "review_hash": "choices",
+        "responding": false,
+        "questions": [{
+            "header": "Guide", "question": "Which stops?", "multiSelect": true,
+            "options": [{"label": "Café"}, {"label": "Museum"}, {"label": "Garden walk"}]
+        }]
+    });
+    snapshot.question = Some(serde_json::from_value(question).unwrap());
+    let mut ui = Session::with_scroll_areas(model, 390., 410.);
+    ui.dispatch(Action::Read(0, None, Some(Arc::new(snapshot))));
+    assert!(ui.input("answer", Input::Edit("Keep my answer".into())));
+    for (width, height) in [(390., 410.), (844., 235.), (390., 844.)] {
+        ui.resize(width, height);
+        assert!(
+            ui.node("history").unwrap().bounds.height >= 44.,
+            "question form hid the conversation behind the keyboard"
+        );
+        for key in ["answer", "option-0", "submit-answers", "skip-question"] {
+            assert!(
+                ui.node(key).unwrap().bounds.height >= 44.,
+                "collapsed {key}"
+            );
+        }
+    }
+}
+
+#[test]
+fn phone_review_permission_keeps_the_input_and_decisions_reachable_in_compact_windows() {
+    let mut model = inbox(true, "");
+    let conn = model.pages.connection.as_mut().unwrap();
+    conn.submit = Some(Arc::new(|_| panic!("unexpected submission")));
+    conn.device.scopes.insert(MobileScope::Approve);
+    let Some(History::Ready(page)) = &model.history else {
+        unreachable!()
+    };
+    let mut snapshot = page.source().clone();
+    snapshot.permission = Some(bruhs_models::mobile::MobilePermission {
+        request_id: "edit".into(),
+        turn_generation: 4,
+        review_hash: "guide".into(),
+        tool: "Edit".into(),
+        input: "guide.md".into(),
+        can_allow: false,
+    });
+    let mut ui = Session::with_scroll_areas(model, 844., 235.);
+    ui.dispatch(Action::Read(0, None, Some(Arc::new(snapshot))));
+    assert!(
+        ui.node("approval-review").unwrap().bounds.height >= 44.,
+        "compact permission card hid the tool input"
+    );
+    assert!(
+        ui.node("history").unwrap().bounds.height >= 44.,
+        "compact permission card hid the conversation"
+    );
+    assert!(ui.node("deny").unwrap().bounds.height >= 44.);
+    assert!(!ui.input("allow", Input::Activate));
+    assert!(ui.take_requests().is_empty());
+}

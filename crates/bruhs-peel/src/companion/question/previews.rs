@@ -63,7 +63,7 @@ impl Form {
         theme: &Theme,
         connection: &pages::Connection,
         parts: &mut Vec<View<Action>>,
-    ) -> u16 {
+    ) {
         let entries = self.links.get_or_init(|| {
             let mut links = Links::default();
             if let Some(md) = q.markdown.get(self.index) {
@@ -76,9 +76,8 @@ impl Form {
         let rows = |items: &[(Item, String)]| {
             Rows::new(items.iter().map(|(item, _)| item.clone())).expect("unique link keys")
         };
-        let mut height = 0;
         if connection.device.scopes.contains(&MobileScope::Diff) && !entries.project.is_empty() {
-            height += self.action_rows(
+            self.action_rows(
                 theme,
                 "question-links",
                 "Project files",
@@ -88,7 +87,7 @@ impl Form {
             );
         }
         if connection.open_web.is_some() && !entries.web.is_empty() {
-            height += self.action_rows(
+            self.action_rows(
                 theme,
                 "question-web",
                 "Web links",
@@ -97,7 +96,6 @@ impl Form {
                 parts,
             );
         }
-        height
     }
 }
 

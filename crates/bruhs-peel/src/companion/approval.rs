@@ -1,4 +1,10 @@
-use super::{commands::Command, transcript::Transcript, *};
+use super::{
+    commands::Command,
+    conversation::{review_lines, review_notice},
+    phone::display,
+    transcript::Transcript,
+    *,
+};
 use bruhs_models::mobile::{MobileAction, MobileDecision, MobileScope};
 
 pub(super) struct Review {
@@ -48,12 +54,17 @@ impl Inbox {
             && page.source().matches_permission(action)
     }
 
-    pub(super) fn approval(&self, page: &Transcript) -> Option<View<Action>> {
+    pub(super) fn approval(&self, page: &Transcript, bounds: Rect) -> Option<View<Action>> {
         let request = page.source().permission.as_ref()?;
         let thread = self.opened()?;
         let connection = self.pages.connection.as_ref()?;
         let theme = crate::appearance::theme_for(self.mode);
         let review = page.review.as_ref()?;
+        let width = (bounds.width.min(760.) - 58.).max(1.);
+        let lines = review_lines(&request.tool, width, display(14), 4)
+            + review_lines(&request.input, width, display(14), 12);
+        let height = display(22) * lines + 14;
+        let control_height = display(28).max(44);
         let controls = if self.pages.allowed(MobileScope::Approve) && connection.submit.is_some() {
             let choose = |key, title, decision| {
                 let action = MobileAction::Permission {
@@ -75,36 +86,48 @@ impl Inbox {
                 )
                 .button_binding(&review.binding)
                 .enabled(enabled)
-                .height(44)
-                .control_style(crate::appearance::outline(&theme, theme.surface))
+                .height(control_height)
+                .control_style(ControlStyle {
+                    text: TextStyle {
+                        size: display(14),
+                        ..theme.body
+                    },
+                    ..crate::appearance::outline(&theme, theme.surface)
+                })
             };
             row([
                 choose("allow", "Allow", MobileDecision::Allow),
                 choose("deny", "Deny", MobileDecision::Deny),
             ])
-            .height(44)
+            .height(control_height)
         } else {
-            label(
+            review_notice(
                 "approve-on-computer",
                 "Review this request on your computer.",
+                width,
+                theme,
             )
-            .height(44)
         };
         let card = column([
             heading("approval-heading", "APPROVAL REQUESTED")
-                .height(24)
+                .height(review_lines("APPROVAL REQUESTED", width, display(11), 4) * display(20))
                 .control_style(ControlStyle {
                     text: TextStyle {
-                        size: 11,
+                        size: display(11),
                         ..theme.secondary
                     },
                     accessibility_label: Some("Approval requested".into()),
                     ..Default::default()
                 }),
-            document("approval-review", "Tool request", review.text.clone()),
+            document("approval-review", "Tool request", review.text.clone())
+                .height(height)
+                .control_style(ControlStyle {
+                    text_padding: Some((0, 0)),
+                    ..Default::default()
+                }),
             controls,
         ])
-        .gap(4)
+        .gap(12)
         .padding(12)
         .corner_radius(13)
         .background(theme.surface);
@@ -114,13 +137,17 @@ impl Inbox {
             6,
         );
         let frame = column([card]).padding(1).background(edge).corner_radius(14);
+        use bruhs_models::num::ToIntSaturating;
+        let height = frame.natural_height().to_u16_saturating();
         Some(
             column([
-                row([spacer().width(16), frame, spacer().width(16)]).gap(0),
+                row([spacer().width(16), frame, spacer().width(16)])
+                    .gap(0)
+                    .height(height),
                 spacer().height(20),
             ])
             .gap(0)
-            .height(188),
+            .height(height + 20),
         )
     }
 }

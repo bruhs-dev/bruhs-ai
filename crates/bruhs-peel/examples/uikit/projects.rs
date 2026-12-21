@@ -1,4 +1,6 @@
 use super::ios::{control, press};
+#[path = "answers.rs"]
+mod answers;
 #[path = "connections.rs"]
 pub(crate) mod connections;
 #[path = "keys.rs"]
@@ -16,6 +18,50 @@ pub(crate) mod working;
 use objc2::{rc::Retained, sel, MainThreadOnly};
 use objc2_foundation::{NSIndexPath, NSObjectProtocol, NSString};
 use objc2_ui_kit::*;
+
+const DRAFT: &str = "Review Tuesday's café visit.";
+
+fn editor(root: &UIView, key: &str) -> Retained<UITextView> {
+    control(root, key)
+        .expect("text control")
+        .downcast::<UITextView>()
+        .expect("text view")
+}
+
+fn write(root: &UIView, key: &str, label: &str) {
+    let field = editor(root, key);
+    assert_eq!(preferences::spoken(root, key), label);
+    let pane = field
+        .superview()
+        .expect("editor content")
+        .downcast::<UIScrollView>()
+        .expect("editor scroll");
+    pane.scrollRectToVisible_animated(field.frame(), false);
+    assert!(field.becomeFirstResponder());
+    field.insertText(&NSString::from_str(DRAFT));
+}
+
+fn keyboard(root: &UIView, key: &str) {
+    let field = editor(root, key);
+    assert!(field.isFirstResponder());
+    assert_eq!(field.text().to_string(), DRAFT);
+    let frame = field.convertRect_toView(field.bounds(), Some(root));
+    let guide = root.keyboardLayoutGuide().layoutFrame();
+    let marker = if key == "answer" {
+        "ANSWER_EDIT"
+    } else {
+        "TASK_EDIT"
+    };
+    println!("{marker} {key} frame={frame:?} keyboard={guide:?}");
+    assert!(frame.size.height >= 44.);
+    if guide.size.height > 0. && guide.origin.y > 0. {
+        assert!(
+            frame.origin.y + frame.size.height <= guide.origin.y + 1.,
+            "keyboard covered {key}"
+        );
+    }
+    assert!(field.resignFirstResponder());
+}
 
 fn row(table: &UITableView, index: isize) -> Retained<UITableViewCell> {
     table.layoutIfNeeded();

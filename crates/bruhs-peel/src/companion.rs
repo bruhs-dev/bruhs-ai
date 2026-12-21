@@ -440,8 +440,12 @@ impl App for Inbox {
             if self.thread_access && self.has_read_only_footer() {
                 return self.thread_access_view();
             }
-            let wide =
-                bounds.width >= 720. && !(self.phone_layout() && phone::inline_composer(bounds));
+            let wide = if self.phone_layout() {
+                bounds.width >= 720. * phone::text_scale().max(1.)
+                    && !phone::inline_composer(bounds)
+            } else {
+                bounds.width >= 720.
+            };
             let sidebar = rows::sidebar_width(bounds.width);
             let mut bounds = bounds;
             if wide {
@@ -452,6 +456,7 @@ impl App for Inbox {
             if self.pin_failed {
                 detail.push(label("pin-error", "Couldn’t update the pin.").height(32));
             }
+            let history_index = detail.len();
             if let Some(history) = &self.history {
                 let earlier = matches!(history, History::Ready(page) if page.cursor().is_some())
                     .then(|| {
@@ -505,13 +510,22 @@ impl App for Inbox {
                 if let Some(form) = self.question(page, bounds) {
                     detail.push(form);
                 }
-                if let Some(approval) = self.approval(page) {
+                if let Some(approval) = self.approval(page, bounds) {
                     detail.push(approval);
                 }
             }
+            let review_end = detail.len();
             detail.extend(self.thread_outbox(bounds));
             self.composer(thread, &mut detail, bounds);
-            let conversation = if self.phone_layout() {
+            let review = match &self.history {
+                Some(History::Ready(page)) if page.form.is_some() || page.review.is_some() => {
+                    Some(page)
+                }
+                _ => None,
+            };
+            let conversation = if let Some(page) = review {
+                self.review_layout(page, detail, history_index..review_end, bounds)
+            } else if self.phone_layout() {
                 detail.push(spacer().height(8));
                 row([spacer(), column(detail).gap(0).width(760), spacer()]).gap(0)
             } else {

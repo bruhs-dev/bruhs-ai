@@ -1,7 +1,13 @@
 //! Keep answers separate from composer drafts and bind controls to one review.
 pub mod files;
 mod previews;
-use super::{commands::Command, transcript::Transcript, *};
+use super::{
+    commands::Command,
+    conversation::{review_lines, review_notice},
+    phone::display,
+    transcript::Transcript,
+    *,
+};
 use bruhs_models::{
     logic::user_question::{validate_answers, QuestionAnswer, QuestionReply},
     mobile::{
@@ -125,9 +131,9 @@ impl Form {
         rows: Rows,
         activate: fn(u64) -> Action,
         parts: &mut Vec<View<Action>>,
-    ) -> u16 {
+    ) {
         match rows.items() {
-            [] => 0,
+            [] => {}
             [item] => {
                 parts.push(spacer().height(8));
                 parts.push(
@@ -136,16 +142,14 @@ impl Form {
                         .control_style(crate::appearance::outline(theme, theme.window))
                         .height(44),
                 );
-                60
             }
             _ => {
                 parts.push(list_box(key, label, rows, activate).height(102));
-                106
             }
         }
     }
 
-    fn body(&self, q: &MobileQuestion, theme: Theme, can_answer: bool) -> TextSnapshot {
+    fn body(&self, q: &MobileQuestion, theme: Theme, choices: bool) -> TextSnapshot {
         let item = &q.questions[self.index];
         let mut text = TextBuffer::default();
         if let Some(error) = &q.error {
@@ -172,7 +176,7 @@ impl Form {
             },
         );
         for option in &item.options {
-            if !can_answer
+            if !choices
                 || !option.description.is_empty()
                 || option.preview.is_some()
                 || option.label.chars().count() > 24
@@ -303,11 +307,14 @@ impl Inbox {
         let item = &q.questions[form.index];
         let answer = &form.answers[form.index];
         let theme = crate::appearance::theme_for(self.mode);
-        let outline = crate::appearance::outline(&theme, theme.window);
+        let mut outline = crate::appearance::outline(&theme, theme.window);
+        outline.text.size = display(14);
+        outline.wrap_label = true;
         let keys = ["option-0", "option-1", "option-2", "option-3"];
         let can_answer =
             self.question_access() && q.questions.iter().all(|i| i.options.len() <= keys.len());
-        let ready = self.question_ready() && !q.responding;
+        let choices = can_answer || (self.phone_layout() && item.options.len() <= keys.len());
+        let ready = can_answer && self.question_ready() && !q.responding;
         let mut controls = Vec::new();
         let press = |key, title: String, button_action| {
             button(
@@ -317,27 +324,26 @@ impl Inbox {
             )
             .button_binding(&form.binding)
             .enabled(ready)
-            .height(44)
+            .height(display(28).max(44))
         };
         let padding: u16 = if bounds.width < 360. { 8 } else { 16 };
-        let width = (bounds.width - f64::from(padding * 2)).max(1.);
-        let mut height: u16 = 70;
-        let mut line = 0.;
-        for ch in item.question.chars().take(512) {
-            let advance = if ch.is_ascii() { 8.5 } else { 14. };
-            if ch == '\n' || line + advance > width {
-                height += 20;
-                if height >= 110 {
-                    break;
-                }
-                line = 0.;
-            }
-            if ch != '\n' {
-                line += advance;
-            }
+        let width = (bounds.width.min(760.) - f64::from(padding * 2)).max(1.);
+        let lines = review_lines(&item.question, width, display(14), 8);
+        let header = review_lines(&item.header, width, display(theme.heading.size), 3);
+        let mut prompt_height = 20 + header * display(26) + lines * display(24);
+        if q.error.is_some()
+            || q.responding
+            || item.options.iter().any(|o| {
+                !choices
+                    || !o.description.is_empty()
+                    || o.preview.is_some()
+                    || o.label.chars().count() > 24
+            })
+        {
+            prompt_height += display(80);
         }
         for (i, option) in item.options.iter().enumerate() {
-            if can_answer {
+            if choices {
                 let selected = answer.selected.contains(&i);
                 let mark = match (item.multi_select, selected) {
                     (true, true) => "☑",
@@ -351,35 +357,42 @@ impl Inbox {
                 } else {
                     "radio button"
                 };
+                let title = format!(" {mark} {}", option.label);
+                let lines = review_lines(&title, width - 16., display(14), 12);
+                let choice = press(keys[i], title, Button::Choice(i));
+                let choice = if item.multi_select {
+                    choice.checked(selected)
+                } else {
+                    choice.toggled(selected)
+                };
                 controls.push(
-                    press(
-                        keys[i],
-                        format!(" {mark} {}", option.label),
-                        Button::Choice(i),
-                    )
-                    .control_style(ControlStyle {
-                        accessibility_label: Some(format!("{}, {role}, {status}", option.label)),
-                        leading: true,
-                        fill: selected.then_some(theme.selection),
-                        text: outline.text,
-                        radius: 8,
-                        ..Default::default()
-                    }),
+                    choice
+                        .height((lines * display(20) + 10).max(44))
+                        .control_style(ControlStyle {
+                            accessibility_label: Some(format!(
+                                "{}, {role}, {status}",
+                                option.label
+                            )),
+                            leading: true,
+                            wrap_label: true,
+                            fill: selected.then_some(theme.selection),
+                            text: outline.text,
+                            radius: 8,
+                            ..Default::default()
+                        }),
                 );
-                height += 48;
             }
         }
-        let text = form.text.get_or_init(|| form.body(q, theme, can_answer));
-        let mut parts = vec![
-            document("question", "Question", text.clone()).control_style(ControlStyle {
+        let text = form.text.get_or_init(|| form.body(q, theme, choices));
+        let mut parts = vec![document("question", "Question", text.clone())
+            .height(prompt_height)
+            .control_style(ControlStyle {
                 text_padding: Some((0, 0)),
                 ..Default::default()
-            }),
-        ];
+            })];
         parts.extend(controls);
         if can_answer && item.allow_custom && !q.responding {
             parts.push(spacer().height(8));
-            height += 12;
             let ink = if theme.dark {
                 Rgb(255, 255, 255)
             } else {
@@ -390,15 +403,15 @@ impl Inbox {
                 editor("answer", "Your answer", form.page_id, &answer.text, |s| {
                     Action::Question(Edit(Change::Text(s)))
                 })
-                .height(44)
+                .height((display(22) + 22).max(44))
                 .control_style(ControlStyle {
+                    text: outline.text,
                     fill: Some(surface),
                     text_padding: Some((11, 11)),
                     border: Some(crate::appearance::overlay(surface, ink, 10)),
                     ..crate::appearance::outline(&theme, surface)
                 }),
             );
-            height += 48;
         }
         if can_answer
             && q.can_attach
@@ -410,14 +423,13 @@ impl Inbox {
                 .as_ref()
                 .is_some_and(|c| c.answer_files.is_some())
         {
-            height += form.file_controls(&theme, ready, &mut parts);
+            form.file_controls(&theme, ready, &mut parts);
         }
         if let Some(connection) = &self.pages.connection {
-            height += form.previews(q, &theme, connection, &mut parts);
+            form.previews(q, &theme, connection, &mut parts);
         }
         if let Some(issue) = form.error {
-            parts.push(label("answer-error", issue).height(32));
-            height += 36;
+            parts.push(review_notice("answer-error", issue, width, theme));
         }
         if q.questions.len() > 1 {
             let step = |key, title: &str, index| {
@@ -443,16 +455,15 @@ impl Inbox {
                 ])
                 .height(44),
             );
-            height += 48;
         }
         if can_answer {
             let accent = Rgb::from_hex(crate::appearance::prose_for(self.mode).palette.accent[4]);
             parts.push(spacer().height(8));
-            height += 12;
             parts.push(
                 press("submit-answers", "Submit answers".into(), Button::Submit).control_style(
                     ControlStyle {
                         fill: Some(accent),
+                        wrap_label: true,
                         text: TextStyle {
                             foreground: Some(theme.window),
                             ..outline.text
@@ -467,18 +478,18 @@ impl Inbox {
                 press("skip-question", "Skip question".into(), Button::Skip).control_style(outline),
             );
             parts.push(spacer().height(16));
-            height += 128;
         } else {
-            parts.push(
-                label(
-                    "answer-on-computer",
-                    "Answer this question on your computer.",
-                )
-                .height(44),
-            );
-            height += 48;
+            parts.push(spacer().height(8));
+            parts.push(review_notice(
+                "answer-on-computer",
+                "Answer this question on your computer.",
+                width,
+                theme,
+            ));
         }
-        let content = column(parts).gap(4).scroll_y("question-form", height);
+        use bruhs_models::num::ToIntSaturating;
+        let content = column(parts).gap(4);
+        let height = content.natural_height().to_u16_saturating();
         Some(
             row([spacer().width(padding), content, spacer().width(padding)])
                 .gap(0)

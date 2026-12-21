@@ -88,12 +88,7 @@ impl Form {
         }
     }
 
-    pub(super) fn file_controls(
-        &self,
-        theme: &Theme,
-        ready: bool,
-        parts: &mut Vec<View<Action>>,
-    ) -> u16 {
+    pub(super) fn file_controls(&self, theme: &Theme, ready: bool, parts: &mut Vec<View<Action>>) {
         let pick = |key, title: &'static str, kind| {
             button(key, title, event(Event::Pick(self.page_id, kind)))
                 .enabled(ready)
@@ -124,14 +119,14 @@ impl Form {
                 }),
         )
         .expect("unique attachment IDs");
-        60 + self.action_rows(
+        self.action_rows(
             theme,
             "answer-files",
             "Attached files",
             rows,
             |id| event(Event::Remove(id)),
             parts,
-        )
+        );
     }
 }
 
