@@ -575,6 +575,7 @@ impl App for Sidebar {
                 notice_card(icons::INFO, notice, None)
             })
         });
+        let mut pane_review = false;
         let body =
             if self.prompts.is_open() {
                 column([
@@ -647,21 +648,48 @@ impl App for Sidebar {
                     );
                 }
                 body.extend(banner);
-                if let Some(live) = &self.live {
-                    body.extend(live.permission(
+                let mut review = self.live.as_ref().and_then(|live| {
+                    live.permission(
                         current.key,
                         compact,
                         self.terminal.chat_bounds(bounds).height,
-                    ));
-                    body.extend(self.secret_card(content_width, bounds.height));
-                }
-                body.extend(trust);
-                body.push(draft);
-                let body = column(body);
-                if answering {
-                    body.gap(4)
+                    )
+                });
+                let secret = self
+                    .live
+                    .as_ref()
+                    .and_then(|_| self.secret_card(content_width, bounds.height));
+                let wide = cfg!(target_os = "macos")
+                    && !answering
+                    && !compact
+                    && self.details.is_none()
+                    && secret.is_none()
+                    && trust.is_none();
+                if let Some(tool) = wide.then(|| review.take()).flatten() {
+                    pane_review = true;
+                    let inset = bruhs_models::num::ToIntSaturating::to_u16_saturating(
+                        ((pane_width - width) / 2. - 16.).max(0.),
+                    );
+                    column([
+                        column(body).padding_xy(inset, 0),
+                        tool,
+                        column([draft])
+                            .padding_xy(inset, 0)
+                            .height(draft_height + menu_height),
+                    ])
+                    .padding_xy(16, 12)
+                    .gap(8)
                 } else {
-                    body
+                    body.extend(review);
+                    body.extend(secret);
+                    body.extend(trust);
+                    body.push(draft);
+                    let body = column(body);
+                    if answering {
+                        body.gap(4)
+                    } else {
+                        body
+                    }
                 }
             };
         let find = self.find_bar(pane_width, found.as_ref());
@@ -847,13 +875,18 @@ impl App for Sidebar {
                 .height(43)
         };
         let rule = appearance::pane_border(appearance::theme().window);
+        let content = if pane_review {
+            body
+        } else {
+            self.conversation(body, gutter)
+        };
         let pane = column(
             std::iter::once(header)
                 .chain(second_row)
                 .chain(self.recording_bar())
                 .chain([spacer().height(1).background(rule)])
                 .chain(pane_find)
-                .chain([self.conversation(body, gutter)])
+                .chain([content])
                 .chain(if self.panel.side_terminal() {
                     None
                 } else {

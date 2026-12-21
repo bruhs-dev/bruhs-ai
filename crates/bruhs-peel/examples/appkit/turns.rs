@@ -5,6 +5,8 @@ use objc2_app_kit::{NSTextInputClient, NSTextView};
 use objc2_foundation::{NSRange, NSString};
 use std::task::Poll;
 
+#[path = "turns/approval.rs"]
+mod approval;
 #[path = "turns/folders.rs"]
 mod folders;
 #[path = "turns/links.rs"]
@@ -36,6 +38,7 @@ fn script(state: &str) -> Vec<Event> {
             bash("one", "cargo test -p fixture", Some("ok"), false),
             bash("two", "git status --short", None, false),
         ],
+        "approval-decisions" => approval::requests(),
         "approval" => vec![
             bash("one", "ls", Some("Cargo.toml"), false),
             Event::Permission(Permission::new(
@@ -261,6 +264,9 @@ fn settle(
     if !pending.is_empty() {
         press(&window, pending.remove(0));
         return settle(directory, state, pending, 0);
+    }
+    if state == "approval-decisions" {
+        return approval::check(directory);
     }
     if state == "branch-initial" {
         links::check_branch(&window, 1);

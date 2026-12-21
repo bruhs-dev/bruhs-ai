@@ -643,6 +643,7 @@ impl Mounted {
                     NSTextAlignment::Center
                 });
                 widget.setImage(image.as_deref());
+                widget.setImageHugsTitle(hints.as_ref().is_some_and(|s| s.centered && !s.leading));
                 widget.setImagePosition(if compact {
                     NSCellImagePosition::ImageOnly
                 } else if image.is_some() {

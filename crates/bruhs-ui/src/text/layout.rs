@@ -132,6 +132,37 @@ impl CodePanel {
         );
     }
 
+    /// Highlight selectable source in place without adding a snippet header or controls.
+    pub fn append_highlighted(
+        &self,
+        out: &mut TextBuffer,
+        language: &str,
+        text: &str,
+        plain: TextStyle,
+    ) {
+        let mut spans = Vec::new();
+        highlight_code(language, text, 0, &mut spans);
+        let mut at = 0;
+        for (range, kind) in spans {
+            if range.start < at || range.is_empty() {
+                continue;
+            }
+            let Some(token) = text.get(range.clone()) else {
+                continue;
+            };
+            out.push_styled(&text[at..range.start], plain);
+            out.push_styled(
+                token,
+                TextStyle {
+                    foreground: Some(self.token_color(kind)),
+                    ..plain
+                },
+            );
+            at = range.end;
+        }
+        out.push_styled(&text[at..], plain);
+    }
+
     pub(crate) fn token_color(&self, kind: TokenKind) -> Rgb {
         self.syntax[match kind {
             TokenKind::Comment => 0,
