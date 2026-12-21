@@ -880,7 +880,7 @@ fn panel_turn_diff_respects_saved_word_wrap_and_keeps_independent_defaults() {
             "diff ignored saved wrap {saved}"
         );
         assert_eq!(
-            crate::appearance::prose().layout.unwrap().code.wrap,
+            crate::appearance::transcript().layout.unwrap().code.wrap,
             snippets
         );
     }
