@@ -244,12 +244,13 @@ impl Inbox {
             views.push(heading("context-section", "Context window").height(36));
         }
         if !self.results.items().is_empty() {
-            views.push(list_box(
-                "results",
-                "Threads",
-                self.results.clone(),
-                Action::Open,
-            ));
+            let list = list_box("results", "Threads", self.results.clone(), Action::Open);
+            views.push(
+                match self.results.edge_row(false).filter(|_| self.search_open) {
+                    Some(first) => list.active_row(first),
+                    None => list,
+                },
+            );
         } else if working > 0 {
             views.push(spacer());
         } else {

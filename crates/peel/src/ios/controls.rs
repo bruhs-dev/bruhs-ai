@@ -15,6 +15,7 @@ use objc2_ui_kit::*;
 use std::cell::{Cell, RefCell};
 mod anchors;
 mod copy;
+mod field;
 mod jump;
 mod snippets;
 
@@ -403,7 +404,7 @@ enum Widget {
     Image(Retained<UIImageView>),
     Label(Retained<UILabel>),
     Button(Retained<UIButton>, Option<crate::ButtonBinding>),
-    Field(Retained<UITextField>),
+    Field(Retained<field::Field>),
     List(Retained<UITableView>),
     Editor(Retained<UITextView>, u64, Retained<UILabel>),
     Document(
@@ -490,7 +491,7 @@ impl Mounted {
                 Widget::Button(view, binding.clone())
             }
             Control::Field { .. } => {
-                let view = UITextField::new(mtm);
+                let view = field::Field::create(mtm, key);
                 if control.is_secure() {
                     view.setSecureTextEntry(true);
                     view.setAutocorrectionType(UITextAutocorrectionType::No);
@@ -700,7 +701,16 @@ impl Mounted {
                 v.setTitle_forState(Some(&name), UIControlState::Normal);
                 v.setEnabled(*enabled);
             }
-            (Widget::Field(v), Control::Field { value, .. }) => {
+            (
+                Widget::Field(v),
+                Control::Field {
+                    value,
+                    target,
+                    cancel,
+                    ..
+                },
+            ) => {
+                v.bind(target.is_some(), cancel.is_some());
                 v.setEnabled(node.control.is_enabled());
                 v.setPlaceholder(Some(&name));
                 if let Some(clear) = node.control.secure_clear() {

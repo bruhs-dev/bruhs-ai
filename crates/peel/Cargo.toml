@@ -65,7 +65,7 @@ objc2-ui-kit = { version = "0.3", optional = true, default-features = false, fea
     "std", "objc2-core-foundation", "objc2-core-text", "objc2-quartz-core", "UIImage", "UIImageView", "NSText", "NSParagraphStyle", "NSStringDrawing", "UIContentConfiguration", "UIListContentConfiguration", "UIListContentTextProperties", "NSIndexPath_UIKitAdditions", "NSAttributedString",
     "UIPanGestureRecognizer", "UIGestureRecognizer", "UIApplication", "UIAccessibility", "UIAccessibilityConstants", "UIAccessibilityIdentification", "UIButton",
     "UIColor", "UIControl", "UIFont", "UIFontDescriptor", "UIGeometry",
-    "NSLayoutAnchor", "NSLayoutConstraint", "UIKeyboardLayoutGuide", "UITrackingLayoutGuide", "UIInterface", "UILabel", "UILayoutGuide", "UIResponder", "UIScene",
+    "NSLayoutAnchor", "NSLayoutConstraint", "UIKeyboardLayoutGuide", "UICommand", "UIKeyCommand", "UIMenuElement", "UITrackingLayoutGuide", "UIInterface", "UILabel", "UILayoutGuide", "UIResponder", "UIScene",
     "UIOpenURLContext", "UISceneOptions", "UISceneSession", "UIScrollView", "UITableView", "UITableViewCell",
     "UITextField", "UITextInput", "UITextInputTraits", "NSTextStorage", "NSTextContainer", "UITextView", "UIView", "UIViewController", "UIWindow",
     "UIWindowScene", "UITraitCollection", "UIPasteboard",
