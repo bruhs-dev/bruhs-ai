@@ -18,6 +18,7 @@ pub(crate) fn enabled() -> bool {
     std::env::args().any(|v| v == "--connections")
         || super::tasks::mode().is_some()
         || super::answers::mode().is_some()
+        || super::terminal::mode().is_some()
 }
 
 fn hosts() -> Vec<Computer> {
@@ -51,6 +52,9 @@ fn hosts() -> Vec<Computer> {
 pub(crate) fn app() -> Paired {
     if let Some(mode) = super::answers::mode() {
         return super::answers::app(mode);
+    }
+    if let Some(mode) = super::terminal::mode() {
+        return super::terminal::app(mode);
     }
     if let Some(mode) = super::tasks::mode() {
         return super::tasks::app(mode);
@@ -116,6 +120,9 @@ fn reveal(root: &UIView, key: &str) {
 pub(crate) fn check(root: &UIView) -> Option<&'static str> {
     if let Some(mode) = super::answers::mode() {
         return super::answers::check(root, mode);
+    }
+    if let Some(mode) = super::terminal::mode() {
+        return super::terminal::check(root, mode);
     }
     if let Some(mode) = super::tasks::mode() {
         return super::tasks::check(root, mode);

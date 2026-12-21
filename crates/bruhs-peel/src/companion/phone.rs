@@ -355,12 +355,25 @@ impl Inbox {
         } else {
             actions.push(spacer());
         }
-        actions.push(self.icon_action(
-            "thread-options",
-            "Thread options",
-            asset!("ellipsis"),
-            Action::Prompts(prompts::Edit::Options),
-        ));
+        let options = self
+            .icon_action(
+                "thread-options",
+                "Thread options",
+                asset!("ellipsis"),
+                Action::Prompts(prompts::Edit::Options),
+            )
+            .expanded(self.options_open());
+        actions.push(if self.options_open() {
+            options
+                .background(overlay(
+                    theme.surface,
+                    Rgb::from_hex(p.palette.accent[4]),
+                    15,
+                ))
+                .corner_radius(22)
+        } else {
+            options
+        });
         if device {
             let (title, image) = self.capture.control();
             actions.push(

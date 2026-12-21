@@ -11,6 +11,8 @@ pub(crate) mod preferences;
 mod search;
 #[path = "tasks.rs"]
 mod tasks;
+#[path = "terminal.rs"]
+mod terminal;
 #[path = "usage.rs"]
 pub(crate) mod usage;
 #[path = "working.rs"]

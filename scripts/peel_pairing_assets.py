@@ -30,7 +30,7 @@ def main():
                  "check", "loader", "circle-alert", "message-circle-question", "folder",
                  "chevron-left", "file-diff", "ellipsis", "arrow-up", "refresh-cw", "clock", "activity", "folder-tree", "help-circle",
                  "mic", "square", "x", "paperclip", "lock-keyhole", "eye", "send", "file-plus", "sun", "moon", "server", "plus",
-                 "list-checks", "triangle-alert"):
+                 "list-checks", "triangle-alert", "bookmark", "square-terminal"):
         match = re.search(rf'"{name}\.svg"\s*=>\s*br#"(.*?)"#;', icons, re.S)
         svg = match[1] if match else (CRATES / f"bruhs-ui/assets/icons/{name}.svg").read_text()
         size = 22 if name in {"message-square", "gauge", "settings"} else 16

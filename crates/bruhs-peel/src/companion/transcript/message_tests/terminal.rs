@@ -350,3 +350,101 @@ fn terminal_pending_submission_cannot_be_discarded_by_stale_connection_events() 
         .name()
         .contains("uncertain"));
 }
+
+#[test]
+fn phone_terminal_shortcuts_leave_unsent_text_in_the_current_controller() {
+    let (tx, rx) = mpsc::channel();
+    let mut ui = open(model(
+        vec![Frame::Screen(FIRST), Frame::Screen(SECOND)],
+        Arc::new(move |action| {
+            tx.send(action).unwrap();
+            Ok(Outcome::Accepted)
+        }),
+    ));
+    let text = "Review café 🍊";
+    assert!(ui.input("terminal-input", Input::Edit(text.into())));
+    let stale = button_action(&ui, "terminal-send");
+    for (key, input) in [
+        ("terminal-tab", TerminalInput::Tab),
+        ("terminal-left", TerminalInput::Left),
+        ("terminal-enter", TerminalInput::Enter),
+    ] {
+        assert!(ui.input(key, Input::Activate));
+        finish(&mut ui);
+        assert_eq!(
+            rx.try_recv().unwrap(),
+            MobileAction::TerminalInput {
+                session: FIRST,
+                input
+            }
+        );
+        assert_eq!(draft(&ui).0, text, "terminal shortcut erased unsent text");
+        ui.dispatch(stale.clone());
+        assert!(ui.take_requests().is_empty());
+    }
+    ui.poll_local(|| {});
+    assert_eq!(draft(&ui).0, "");
+    assert!(rx.try_recv().is_err());
+}
+
+#[test]
+fn phone_terminal_keeps_output_and_explicit_keys_reachable_in_a_short_window() {
+    let model = model(
+        vec![Frame::Screen(FIRST)],
+        Arc::new(|_| panic!("unexpected input")),
+    );
+    let mut ui = Session::with_scroll_areas(Paired::with_test_inbox(model), 844., 235.);
+    assert!(ui.input("view-terminal", Input::Activate));
+    ui.poll_local(|| {});
+    for (width, height) in [(844., 235.), (280., 300.), (390., 844.)] {
+        ui.resize(width, height);
+        assert!(
+            ui.node("terminal-screen").unwrap().bounds.height >= 44.,
+            "terminal key rows hid the output"
+        );
+        for key in [
+            "terminal-input",
+            "terminal-back",
+            "terminal-backspace",
+            "terminal-send",
+            "terminal-left",
+            "terminal-down",
+            "terminal-right",
+        ] {
+            let frame = ui.node(key).unwrap().bounds;
+            assert!(
+                frame.width >= 44. && frame.height >= 44.,
+                "small {key}: {frame:?}"
+            );
+        }
+    }
+    assert!(ui.take_requests().is_empty());
+}
+
+#[test]
+fn phone_terminal_options_remain_available_without_saved_prompt_storage() {
+    let mut browser = model(
+        vec![Frame::Observer],
+        Arc::new(|_| panic!("unexpected input")),
+    );
+    browser
+        .pages
+        .connection
+        .as_mut()
+        .unwrap()
+        .device
+        .scopes
+        .insert(MobileScope::Prompt);
+    let mut ui = Session::with_scroll_areas(Paired::with_test_inbox(browser), 390., 844.);
+    ui.dispatch(Action::Prompts(crate::companion::prompts::Edit::Options));
+    assert!(
+        ui.node("panel-title").is_some(),
+        "thread options silently required saved prompt storage"
+    );
+    assert!(ui.node("saved-prompts").is_none());
+    assert!(ui.input("view-terminal", Input::Activate));
+    ui.poll_local(|| {});
+    assert!(ui.node("terminal-screen").is_some());
+    assert!(ui.node("terminal-input").is_none());
+    assert!(ui.take_requests().is_empty());
+}

@@ -408,7 +408,7 @@ impl App for Inbox {
     }
 
     fn view_for(&self, bounds: Rect) -> View<Action> {
-        if let Some(view) = self.terminal_view() {
+        if let Some(view) = self.terminal_view(bounds) {
             return view;
         }
         if let Some(view) = self.queue_view() {
@@ -427,8 +427,10 @@ impl App for Inbox {
             }
             return view;
         }
-        if let Some(view) = self.prompts_view() {
-            return view;
+        if !self.phone_layout() {
+            if let Some(view) = self.prompts_view(bounds) {
+                return view;
+            }
         }
         if let Some(view) = self.commands.selection() {
             return view;
@@ -516,7 +518,20 @@ impl App for Inbox {
             }
             let review_end = detail.len();
             detail.extend(self.thread_outbox(bounds));
+            let composer_start = detail.len();
             self.composer(thread, &mut detail, bounds);
+            if self.phone_layout() {
+                if let Some(panel) = self.prompts_view(bounds) {
+                    use bruhs_models::num::ToIntSaturating;
+                    let room =
+                        bounds.height - detail.iter().map(View::natural_height).sum::<f64>() - 52.;
+                    if room < 100. {
+                        return panel;
+                    }
+                    let height = panel.natural_height().min(room).to_u16_saturating();
+                    detail.insert(composer_start, panel.height(height));
+                }
+            }
             let review = match &self.history {
                 Some(History::Ready(page)) if page.form.is_some() || page.review.is_some() => {
                     Some(page)
