@@ -209,3 +209,152 @@ fn management_uncertain_delivery_requires_a_new_list_and_review() {
         assert!(rx.try_recv().is_err());
     }
 }
+
+#[test]
+fn selection_redacts_untrusted_names_and_distinguishes_duplicate_computers() {
+    let (mut ui, rx) = open(Ok(()));
+    assert!(ui.input("manage-back", Input::Activate));
+    finish(&mut ui);
+    let Control::List { rows, .. } = &ui.node("hosts").unwrap().control else {
+        unreachable!()
+    };
+    let choices = rows.items();
+    assert_eq!(
+        choices[3].label.as_ref(),
+        "Saved connection",
+        "host chooser exposed an untrusted name"
+    );
+    assert_eq!(choices[3].detail.as_deref(), Some("Address unavailable"));
+    assert_eq!(
+        choices[1].detail.as_deref(),
+        Some("https://studio.invalid:1234")
+    );
+    assert_eq!(choices[2].detail.as_deref(), Some("https://tasks.invalid"));
+    assert!(ui.take_requests().is_empty());
+    assert!(rx.try_recv().is_err());
+
+    let duplicate = Paired::new(|| {
+        Ok(["https://first.invalid", "https://second.invalid"]
+            .map(|origin| {
+                Computer::new("Studio".into(), || panic!("no selection")).with_removal(
+                    origin.into(),
+                    true,
+                    |_| panic!("no removal"),
+                )
+            })
+            .to_vec())
+    });
+    let mut ui = Session::new(duplicate, 320., 260.);
+    assert!(ui.input("computers", Input::Activate));
+    finish(&mut ui);
+    let Control::List { rows, .. } = &ui.node("hosts").unwrap().control else {
+        unreachable!()
+    };
+    assert_eq!(rows.items()[0].label, rows.items()[1].label);
+    assert_ne!(rows.items()[0].detail, rows.items()[1].detail);
+}
+
+#[test]
+fn selection_discards_a_stale_row_after_the_saved_list_refreshes() {
+    let sequence = Arc::new(AtomicU64::new(0));
+    let pair = Paired::new(move || {
+        let name = if sequence.fetch_add(1, Ordering::Relaxed) == 0 {
+            "Old"
+        } else {
+            "Replacement"
+        };
+        Ok(vec![Computer::new(name.into(), || {
+            Err(Failure::Unavailable)
+        })])
+    });
+    let mut ui = Session::new(pair, 320., 260.);
+    assert!(ui.input("computers", Input::Activate));
+    finish(&mut ui);
+    let first = |ui: &Session<Paired>| {
+        let Control::List { rows, .. } = &ui.node("hosts").unwrap().control else {
+            unreachable!()
+        };
+        rows.items()[0].id
+    };
+    let id = first(&ui);
+    assert!(ui.input("disconnect", Input::Activate));
+    assert!(ui.input("computers", Input::Activate));
+    finish(&mut ui);
+    ui.dispatch(Action::Connection(Event::Choose(id)));
+    assert!(
+        ui.node("hosts").is_some(),
+        "stale selection opened a replacement computer"
+    );
+    assert!(ui.take_requests().is_empty());
+    let new = first(&ui);
+    assert!(ui.input("hosts", Input::Open(new)));
+    assert_eq!(ui.take_requests().len(), 1);
+}
+
+#[test]
+fn selection_fits_compact_windows_and_ignores_background_activation() {
+    struct Selector(Paired);
+    impl App for Selector {
+        type Action = Action;
+        fn view_for(&self, bounds: peel::Rect) -> View<Action> {
+            let Screen::Choose(hosts, rows) = &self.0.screen else {
+                panic!("unexpected navigation")
+            };
+            self.0.chooser(hosts, rows, bounds)
+        }
+        fn view(&self) -> View<Action> {
+            self.view_for(peel::Rect {
+                width: 320.,
+                height: 220.,
+                ..Default::default()
+            })
+        }
+        fn update(&mut self, _: Action, _: &mut Context<Action>) {
+            unreachable!()
+        }
+    }
+    let (mut paired, rx) = open(Ok(()));
+    paired.dispatch(Action::Connection(Event::List));
+    finish(&mut paired);
+    let Control::List { rows, .. } = &paired.node("hosts").unwrap().control else {
+        unreachable!()
+    };
+    let id = rows.items()[0].id;
+    paired.set_active(false);
+    paired.dispatch(Action::Connection(Event::Choose(id)));
+    assert!(paired.take_requests().is_empty());
+    assert!(rx.try_recv().is_err());
+
+    let mut paired =
+        Paired::new(|| panic!("unexpected read")).with_pairing(|_| panic!("unexpected pairing"));
+    let hosts = vec![
+        Computer::task_host("Lab".into(), || panic!("unexpected login")).with_removal(
+            "https://test.invalid".into(),
+            true,
+            |_| panic!("unexpected removal"),
+        ),
+    ];
+    let rows = Rows::new([hosts[0].item(0)]).unwrap();
+    assert_eq!(rows.items()[0].leading.as_deref(), Some("Task host"));
+    let hosts = Arc::new(hosts);
+    let management = Page::new(hosts.clone());
+    assert!(!management.targets[0].revoke);
+    paired.screen = Screen::Choose(hosts, rows);
+    let mut ui = Session::new(Selector(paired), 320., 220.);
+    for (width, height) in [(320., 220.), (844., 226.), (390., 844.), (660., 420.)] {
+        ui.resize(width, height);
+        let mut bottom = 0.;
+        for key in ["connections", "hosts", "disconnect", "manage-connections"] {
+            let b = ui.node(key).unwrap().bounds;
+            assert!(
+                b.height >= 44. && b.width >= 44. && b.y >= bottom,
+                "{key} {b:?}"
+            );
+            assert!(
+                b.x + b.width <= width && b.y + b.height <= height,
+                "{key} {b:?}"
+            );
+            bottom = b.y + b.height;
+        }
+    }
+}

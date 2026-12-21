@@ -2,6 +2,7 @@
 mod management;
 pub(super) use management::display_name;
 pub mod relay;
+mod selection;
 mod setup;
 pub use management::Edit as Management;
 
@@ -15,7 +16,6 @@ type Remove = Arc<dyn Fn(Removal) -> Result<(), Failure> + Send + Sync>;
 
 #[derive(Clone)]
 struct Manage {
-    origin: String,
     revoke: bool,
     remove: Remove,
 }
@@ -45,21 +45,30 @@ impl Failure {
 #[derive(Clone)]
 pub struct Computer {
     manage: Option<Manage>,
+    task: bool,
+    origin: Option<String>,
     name: String,
     remember: Option<Arc<dyn Fn() -> Result<(), Failure> + Send + Sync>>,
     connect: Arc<dyn Fn() -> Result<Event, Failure> + Send + Sync>,
 }
 
 impl Computer {
+    pub fn with_origin(mut self, origin: &str) -> Self {
+        if self.manage.is_none() {
+            self.origin = management::display_origin(origin).map(str::to_owned);
+        }
+        self
+    }
+
     pub fn with_removal(
         mut self,
         origin: String,
         revoke: bool,
         remove: impl Fn(Removal) -> Result<(), Failure> + Send + Sync + 'static,
     ) -> Self {
+        self.origin = management::display_origin(&origin).map(str::to_owned);
         self.manage = Some(Manage {
-            origin,
-            revoke,
+            revoke: revoke && !self.task && self.origin.is_some(),
             remove: Arc::new(remove),
         });
         self
@@ -73,6 +82,8 @@ impl Computer {
             name,
             remember: None,
             manage: None,
+            task: false,
+            origin: None,
             connect: Arc::new(move || connect().map(|catalog| Event::Connected(Arc::new(catalog)))),
         }
     }
@@ -85,6 +96,8 @@ impl Computer {
             name,
             remember: None,
             manage: None,
+            task: true,
+            origin: None,
             connect: Arc::new(move || {
                 connect().map(|connection| Event::TaskHost(Arc::new(connection)))
             }),
@@ -232,6 +245,7 @@ enum Screen {
 }
 
 pub struct Paired {
+    next_host: u64,
     relay: Option<relay::Read>,
     foreground: bool,
     list: Arc<dyn Fn() -> Result<Vec<Computer>, Failure> + Send + Sync>,
@@ -284,6 +298,7 @@ impl Paired {
         Self {
             list: Arc::new(list),
             foreground: true,
+            next_host: 0,
             screen: Screen::Start,
             relay: None,
             present: None,
@@ -320,11 +335,7 @@ impl Paired {
 
     fn connect(&mut self, host: &Computer, cx: &mut Context<Action>) {
         let connect = host.connect.clone();
-        let origin = host
-            .manage
-            .as_ref()
-            .and_then(|m| management::display_origin(&m.origin))
-            .map(str::to_owned);
+        let origin = host.origin.clone();
         self.screen = Screen::Loading;
         cx.latest("computers", move || {
             let mut event = connect().unwrap_or_else(Event::Failed);
@@ -484,7 +495,10 @@ impl App for Paired {
                 views.push(leave("Back"));
             }
             Screen::Relay(page) => return page.view(self.mode),
-            Screen::Management(page) => return page.view(self.mode),
+            Screen::Management(page) => return page.view(self.mode, bounds),
+            Screen::Choose(hosts, rows) if cfg!(target_os = "ios") && !hosts.is_empty() => {
+                return self.chooser(hosts, rows, bounds)
+            }
             Screen::Choose(hosts, rows) => {
                 if rows.items().is_empty() {
                     views.push(label("empty", "No paired computers on this device."));
@@ -623,22 +637,25 @@ impl App for Paired {
                 });
             }
             Event::Found(hosts) => {
-                let rows = Rows::new(
-                    (0u64..)
-                        .zip(hosts.iter())
-                        .map(|(id, host)| Item::new(id, host.name.as_str())),
-                )
-                .expect("unique host indexes");
+                let rows = Rows::new(hosts.iter().map(|host| {
+                    let key = self.next_host;
+                    self.next_host = self.next_host.wrapping_add(1);
+                    host.item(key)
+                }))
+                .expect("unique host identifiers");
                 self.screen = Screen::Choose(hosts, rows);
             }
             Event::Choose(key) => {
-                let Screen::Choose(hosts, _) = &self.screen else {
+                let Screen::Choose(hosts, rows) = &self.screen else {
                     return;
                 };
-                let Some(host) = usize::try_from(key).ok().and_then(|i| hosts.get(i)) else {
+                if !self.foreground {
+                    return;
+                }
+                let Some(index) = rows.position(key) else {
                     return;
                 };
-                let host = host.clone();
+                let host = hosts[index].clone();
                 self.select(&host, cx);
             }
             Event::Connected(catalog) => {

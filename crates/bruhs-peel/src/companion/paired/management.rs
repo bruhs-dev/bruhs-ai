@@ -80,14 +80,8 @@ impl Page {
         let (items, targets): (Vec<_>, Vec<_>) = hosts
             .iter()
             .filter_map(|host| {
-                let mut manage = host.manage.clone()?;
-                let origin = display_origin(&manage.origin);
-                manage.revoke &= origin.is_some();
-                let item = Item::new(
-                    NEXT.fetch_add(1, Ordering::Relaxed),
-                    display_name(&host.name),
-                )
-                .detail(origin.unwrap_or("Address unavailable"));
+                let manage = host.manage.clone()?;
+                let item = host.item(NEXT.fetch_add(1, Ordering::Relaxed));
                 Some((item, manage))
             })
             .unzip();
@@ -118,9 +112,14 @@ impl Page {
         .height(44)
     }
 
-    pub(super) fn view(&self, mode: ThemeMode) -> View<Action> {
+    pub(super) fn view(&self, mode: ThemeMode, bounds: peel::Rect) -> View<Action> {
         let back = || self.control("manage-back", "Back", Button::Back);
         let (index, review) = match self.step {
+            Step::List if cfg!(target_os = "ios") => {
+                return selection::managed_list(mode, bounds, &self.rows, back(), |id| {
+                    action(Message::Select(id))
+                });
+            }
             Step::List => {
                 return column([
                     back(),
