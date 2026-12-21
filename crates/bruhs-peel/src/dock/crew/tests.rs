@@ -51,7 +51,7 @@ fn data() -> ReactiveSnapshot {
     s.proposals.push(ReactiveProposal {
         id: "proposal".into(),
         status: ProposalStatus::Pending,
-        created_at: 1,
+        created_at: bruhs_models::EpochMs::saturating_from_i64(1),
         change: ReactiveChange::SetMemory {
             agent_id: "ada".into(),
             memory: "New memory.".into(),
@@ -96,7 +96,7 @@ impl AutomationHost for Host {
                 outbox_id: None,
                 failed: false,
                 question: false,
-                created_at: 1,
+                created_at: bruhs_models::EpochMs::saturating_from_i64(1),
             })
             .collect())
     }
