@@ -11,7 +11,7 @@ use peel::{Control, Input, Session};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 #[derive(Default)]
-struct Fake {
+pub(super) struct Fake {
     reads: AtomicUsize,
     wrong_path: AtomicBool,
     repeat: AtomicBool,
@@ -166,7 +166,7 @@ fn picker(read_only: bool) -> (Session<Sidebar>, Arc<Fake>) {
     }
     (ui, fake)
 }
-fn finish(ui: &mut Session<Sidebar>) {
+pub(super) fn finish(ui: &mut Session<Sidebar>) {
     let job = ui
         .take_requests()
         .into_iter()
@@ -174,19 +174,19 @@ fn finish(ui: &mut Session<Sidebar>) {
         .expect("linked read");
     assert!(ui.complete(job.run().expect("worker")));
 }
-fn open(ui: &mut Session<Sidebar>, index: usize) {
+pub(super) fn open(ui: &mut Session<Sidebar>, index: usize) {
     let Control::List { rows, .. } = &ui.node(LIST).expect("linked list").control else {
         panic!("expected list")
     };
     let id = rows.items()[index].id;
     assert!(ui.input(LIST, Input::Open(id)));
 }
-fn threads(ui: &mut Session<Sidebar>) {
+pub(super) fn threads(ui: &mut Session<Sidebar>) {
     assert!(ui.input("linked-refresh", Input::Activate));
     finish(ui);
     open(ui, 0);
 }
-fn history(ui: &Session<Sidebar>) -> String {
+pub(super) fn history(ui: &Session<Sidebar>) -> String {
     let Control::Document { text, .. } =
         &ui.node("linked-history").expect("linked history").control
     else {
@@ -310,5 +310,31 @@ fn multiple_hosts_require_choosing_one_before_refresh_and_revalidate_when_the_jo
         .expect("worker");
     host.changed.store(true, Ordering::Relaxed);
     assert!(ui.complete(result));
+    assert!(ui.node("linked-error").is_some());
+}
+
+#[test]
+fn linked_scheduled_refresh_keeps_earlier_messages_when_the_new_page_overlaps() {
+    let (mut ui, host) = picker(false);
+    threads(&mut ui);
+    open(&mut ui, 1);
+    finish(&mut ui);
+    assert!(ui.input("linked-earlier", Input::Activate));
+    finish(&mut ui);
+    let loaded = history(&ui);
+    assert!(loaded.contains("Check builds"));
+    assert!(ui.input("linked-refresh", Input::Activate));
+    assert!(ui.node("linked-history").is_none());
+    finish(&mut ui);
+    assert_eq!(
+        history(&ui),
+        loaded,
+        "refresh discarded already loaded messages before the overlap"
+    );
+    assert!(ui.node("linked-earlier").is_none());
+    host.revoked.store(true, Ordering::Relaxed);
+    assert!(ui.input("linked-refresh", Input::Activate));
+    finish(&mut ui);
+    assert!(ui.node("linked-history").is_none());
     assert!(ui.node("linked-error").is_some());
 }

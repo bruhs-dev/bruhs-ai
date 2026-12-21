@@ -1,5 +1,5 @@
 use super::{
-    creation::{capture, row_name},
+    creation::{capture, replace, row_name},
     mac::{control, enter, find_control, press, schedule_driver, send_key, shortcut, test_window},
 };
 use bruhs_models::{
@@ -12,13 +12,13 @@ use bruhs_models::{
 use bruhs_peel::chat::{
     desktop_with_files,
     devices::{
-        links::{Content, Inventory, Project, Request, Source, Thread},
+        links::{Content, Inventory, Project, Reply, Request, Source, Thread},
         Host, Remote,
     },
     DesktopServices, FileStore,
 };
 use dispatch2::{DispatchQueue, DispatchTime};
-use objc2_app_kit::{NSEventModifierFlags as Mod, NSTableView, NSTextView};
+use objc2_app_kit::{NSAccessibility, NSEventModifierFlags as Mod, NSTableView, NSTextView};
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -27,14 +27,49 @@ use std::{
 };
 
 #[derive(Default)]
-struct Fake(Mutex<Option<ToolGrant>>);
+struct Fake(Mutex<Option<ToolGrant>>, Mutex<LinkedFixture>);
+#[derive(Default)]
+struct LinkedFixture {
+    thread: Option<ThreadId>,
+    reconnected: bool,
+    sent: Option<String>,
+}
 impl Host for Fake {
     fn linked_sources(&self) -> Arc<[Source]> {
         Arc::from([Source {
             id: Uuid::from_u128(1),
             title: "Orchard Lab".into(),
-            address: "https://orchard.invalid".into(),
+            address: "SSH · orchard.invalid:22".into(),
         }])
+    }
+    fn can_reconnect(&self, id: Uuid) -> bool {
+        id == Uuid::from_u128(1)
+    }
+    fn reconnect_link(&self, id: Uuid, pending: std::sync::Weak<()>) -> Result<(), String> {
+        assert!(self.can_reconnect(id) && pending.upgrade().is_some());
+        let mut state = self.1.lock().expect("linked fixture");
+        assert!(!state.reconnected);
+        state.reconnected = true;
+        drop(state);
+        Ok(())
+    }
+    fn reply_link(
+        &self,
+        id: Uuid,
+        reply: Reply,
+        pending: std::sync::Weak<()>,
+    ) -> Result<Uuid, String> {
+        assert!(self.can_reconnect(id) && pending.upgrade().is_some());
+        let mut state = self.1.lock().expect("linked fixture");
+        assert!(state.reconnected && state.sent.is_none());
+        assert!(
+            matches!(reply.thread,Thread::Scheduled{task,thread,..}if task=="schedule"&&Some(&thread.id)==state.thread.as_ref())
+        );
+        assert_eq!(reply.path, "/lab/Orchard");
+        assert_eq!(reply.payload.message, "Can you verify the release build?");
+        state.sent = Some(reply.payload.message);
+        drop(state);
+        Ok(reply.payload.request_id)
     }
     fn read_link(&self, id: Uuid, request: Request) -> Result<Content, String> {
         assert_eq!(id, Uuid::from_u128(1));
@@ -47,7 +82,13 @@ impl Host for Fake {
                         task: "schedule".into(),
                         title: "Nightly build".into(),
                         thread: ScheduledThreadLink {
-                            id: ThreadId::new_v4(),
+                            id: self
+                                .1
+                                .lock()
+                                .expect("linked fixture")
+                                .thread
+                                .get_or_insert_with(ThreadId::new_v4)
+                                .clone(),
                             title: "Build report".into(),
                         },
                     }],
@@ -61,20 +102,30 @@ impl Host for Fake {
                 assert_eq!(path, "/lab/Orchard");
                 assert!(before.is_none() || before.as_deref() == Some("history"));
                 let earlier = before.is_some();
-                Ok(Content::Scheduled(LinkedThreadPage {
-                    thread,
-                    messages: vec![LinkedThreadMessage {
-                        key: if earlier { "1" } else { "2" }.into(),
-                        assistant: !earlier,
-                        text: if earlier {
-                            "Check the simulator build."
-                        } else {
-                            "Build passed on Orchard iPhone."
-                        }
-                        .into(),
-                    }],
-                    before: (!earlier).then(|| "history".into()),
-                }))
+                let mut messages = vec![LinkedThreadMessage {
+                    key: if earlier { "1" } else { "2" }.into(),
+                    assistant: !earlier,
+                    text: if earlier {
+                        "Check the simulator build."
+                    } else {
+                        "Build passed on Orchard iPhone."
+                    }
+                    .into(),
+                }];
+                if let Some(text) = self.1.lock().expect("linked fixture").sent.clone() {
+                    messages.push(LinkedThreadMessage {
+                        key: "3".into(),
+                        assistant: false,
+                        text,
+                    })
+                }
+                Ok(Content::WithReply(Box::new(Content::Scheduled(
+                    LinkedThreadPage {
+                        thread,
+                        messages,
+                        before: (!earlier).then(|| "history".into()),
+                    },
+                ))))
             }
             _ => unreachable!(),
         }
@@ -149,6 +200,8 @@ enum Step {
     Projects,
     History,
     Earlier,
+    Reconnected,
+    Sent,
 }
 fn advance(step: Step, directory: &Path) -> Option<Step> {
     let window = test_window();
@@ -160,7 +213,7 @@ fn advance(step: Step, directory: &Path) -> Option<Step> {
         Step::Granted => "device-status",
         Step::Inventory => "device-list",
         Step::Projects => "linked-list",
-        Step::History | Step::Earlier => "linked-history",
+        Step::History | Step::Earlier | Step::Reconnected | Step::Sent => "linked-history",
     };
     if find_control(window, ready).is_none() {
         return Some(step);
@@ -174,6 +227,20 @@ fn advance(step: Step, directory: &Path) -> Option<Step> {
         assert!(window.makeFirstResponder(Some(&view)));
         enter(window);
     };
+    let editor = || {
+        let view = control(window, "linked-reply")
+            .downcast::<NSTextView>()
+            .expect("reply editor");
+        assert!(window.firstResponder().as_deref() == Some(&*view));
+        assert_eq!(
+            NSAccessibility::accessibilityLabel(&*view)
+                .expect("reply label")
+                .to_string(),
+            "Reply to shared conversation"
+        );
+        view
+    };
+    let message = "Can you verify the release build?";
     match step {
         Step::Chat => {
             assert!(shortcut(window, ",", 43, false));
@@ -245,6 +312,30 @@ fn advance(step: Step, directory: &Path) -> Option<Step> {
             );
             assert!(find_control(window, "linked-earlier").is_none());
             capture(window, directory, "linked-earlier");
+            replace(&editor(), message);
+            capture(window, directory, "linked-reply");
+            press(window, "settings-appearance");
+            capture(window, directory, "linked-discard");
+            press(window, "linked-keep");
+            assert_eq!(editor().string().to_string(), message);
+            press(window, "linked-reconnect");
+            Some(Step::Reconnected)
+        }
+        Step::Reconnected => {
+            assert_eq!(editor().string().to_string(), message);
+            assert!(find_control(window, "linked-earlier").is_none());
+            enter(window);
+            Some(Step::Sent)
+        }
+        Step::Sent => {
+            assert!(editor().string().is_empty());
+            let history = control(window, "linked-history")
+                .downcast::<NSTextView>()
+                .expect("history")
+                .string()
+                .to_string();
+            assert!(history.contains(message) && history.contains("Check the simulator build."));
+            capture(window, directory, "linked-sent");
             for _ in 0..4 {
                 esc();
             }

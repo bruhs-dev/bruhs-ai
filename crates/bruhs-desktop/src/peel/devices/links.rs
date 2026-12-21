@@ -1,3 +1,5 @@
+#[path = "links/reply.rs"]
+mod reply;
 use super::owner;
 use bruhs_core::linked_projects::{
     connection::{client, endpoint, project_token, Destination, SavedHost},
@@ -90,6 +92,17 @@ impl Sources {
         id: Uuid,
         request: Request,
     ) -> Result<Content, String> {
+        self.connected(runtime, id, |connection, _| {
+            runtime.block_on(connection.fetch(request))
+        })
+    }
+
+    fn connected<T>(
+        &self,
+        runtime: &tokio::runtime::Handle,
+        id: Uuid,
+        run: impl FnOnce(&Session<'_>, &SavedHost) -> Result<T, String>,
+    ) -> Result<T, String> {
         let host = self
             .hosts
             .iter()
@@ -118,7 +131,7 @@ impl Sources {
             client,
             token: &token,
         };
-        let content = runtime.block_on(connection.fetch(request))?;
+        let content = run(&connection, host)?;
         ensure_current(host)?;
         Ok(content)
     }
@@ -213,18 +226,21 @@ fn projects(
     Ok(Inventory { projects: items })
 }
 impl Session<'_> {
-    async fn get(
-        &self,
-        segments: &[&str],
-        cursor: Option<&str>,
-    ) -> Result<reqwest::Response, String> {
+    fn url(&self, segments: &[&str]) -> Result<reqwest::Url, String> {
         let mut url = self.base.clone();
         url.path_segments_mut()
             .map_err(|_| INVALID)?
             .clear()
             .extend(["api", "projects"])
             .extend(segments.iter().copied());
-        let mut request = self.client.get(url).bearer_auth(self.token);
+        Ok(url)
+    }
+    async fn get(
+        &self,
+        segments: &[&str],
+        cursor: Option<&str>,
+    ) -> Result<reqwest::Response, String> {
+        let mut request = self.client.get(self.url(segments)?).bearer_auth(self.token);
         if let Some(before) = cursor {
             request = request.query(&[("before", before)])
         }
@@ -237,12 +253,16 @@ impl Session<'_> {
             _ => Err(OFFLINE.into()),
         }
     }
-    async fn inventory(&self) -> Result<Inventory, String> {
+    async fn inventory(&self) -> Result<(Inventory, bool), String> {
         let response = self.get(&[], None).await?;
-        let permission = |name: &str| response.headers().get(name).is_some_and(|v| v == "true");
+        let permission = |name: &str| {
+            let mut values = response.headers().get_all(name).iter();
+            values.next().is_some_and(|v| v == "true") && values.next().is_none()
+        };
         let threads = permission("x-bruhs-start-project-threads");
         let conversations =
             permission("x-bruhs-read-scheduled-tasks") && permission("x-bruhs-read-task-threads");
+        let reply = conversations && permission("x-bruhs-reply-task-threads");
         let rows = body(response, 8 * 1024 * 1024).await?;
         let summaries = if threads {
             body(self.get(&["threads"], None).await?, 2 * 1024 * 1024).await?
@@ -254,10 +274,10 @@ impl Session<'_> {
         } else {
             vec![]
         };
-        projects(rows, summaries, tasks)
+        Ok((projects(rows, summaries, tasks)?, reply))
     }
     async fn fetch(&self, request: Request) -> Result<Content, String> {
-        let inventory = self.inventory().await?;
+        let (inventory, reply) = self.inventory().await?;
         let Request::Open {
             path,
             thread,
@@ -280,10 +300,15 @@ impl Session<'_> {
                 }
                 let response = self.get(&["threads", summary.id.as_str()], None).await?;
                 let page: LinkedThread = body(response, 2 * 1024 * 1024).await?;
-                if page.id != summary.id || page.checkout.path != path {
+                if page.id != summary.id
+                    || page.checkout.path != path
+                    || page.checkout != summary.checkout
+                {
                     return Err(STALE.into());
                 }
-                Ok(Content::Project(Box::new(page)))
+                Ok(Content::WithReply(Box::new(Content::Project(Box::new(
+                    page,
+                )))))
             }
             Thread::Scheduled { task, thread, .. } => {
                 let response = self
@@ -296,7 +321,12 @@ impl Session<'_> {
                 if page.thread.id != thread.id {
                     return Err(STALE.into());
                 }
-                Ok(Content::Scheduled(page))
+                let page = Content::Scheduled(page);
+                Ok(if reply {
+                    Content::WithReply(Box::new(page))
+                } else {
+                    page
+                })
             }
         }
     }

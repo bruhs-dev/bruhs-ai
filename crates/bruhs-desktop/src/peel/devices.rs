@@ -30,6 +30,24 @@ impl devices::Host for Host {
     ) -> Result<devices::links::Content, String> {
         self.1.read(&self.0, id, request)
     }
+    fn can_reconnect(&self, id: bruhs_models::Uuid) -> bool {
+        self.1.can_reconnect(id)
+    }
+    fn reconnect_link(
+        &self,
+        id: bruhs_models::Uuid,
+        pending: std::sync::Weak<()>,
+    ) -> Result<(), String> {
+        self.1.reconnect(&self.0, id, pending)
+    }
+    fn reply_link(
+        &self,
+        id: bruhs_models::Uuid,
+        reply: devices::links::Reply,
+        pending: std::sync::Weak<()>,
+    ) -> Result<bruhs_models::Uuid, String> {
+        self.1.reply(&self.0, id, reply, pending)
+    }
     fn tools(&self) -> Result<LocalToolsSnapshot, String> {
         self.0
             .block_on(owner()?.tool_snapshot())

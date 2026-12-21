@@ -658,6 +658,13 @@ impl Sidebar {
                 if !offered.has(id) {
                     return;
                 }
+                if settings
+                    .devices
+                    .as_deref_mut()
+                    .is_some_and(|page| page.review_navigation(edit(Edit::Section(id)), cx))
+                {
+                    return;
+                }
                 settings.leave_about(cx);
                 if reveal::is_row(id) {
                     if inbox {

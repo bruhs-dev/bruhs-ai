@@ -13,6 +13,9 @@ use std::{
     sync::{Arc, Weak},
 };
 
+mod reply;
+pub use reply::Reply;
+
 const READ: &str = "linked-read";
 const LIST: &str = "linked-list";
 const CHANGED: &str = "The shared conversation changed. Refresh the environment and try again.";
@@ -51,9 +54,7 @@ pub enum Thread {
 impl Thread {
     pub fn matches(&self, other: &Self) -> bool {
         match (self, other) {
-            (Self::Project(a), Self::Project(b)) => {
-                a.id == b.id && a.checkout.path == b.checkout.path
-            }
+            (Self::Project(a), Self::Project(b)) => a.id == b.id && a.checkout == b.checkout,
             (
                 Self::Scheduled {
                     task: a, thread: x, ..
@@ -84,6 +85,7 @@ pub enum Content {
     Inventory(Inventory),
     Project(Box<LinkedThread>),
     Scheduled(LinkedThreadPage),
+    WithReply(Box<Content>),
 }
 
 #[derive(Clone)]
@@ -91,6 +93,8 @@ pub(crate) enum Change {
     Start,
     Back,
     Refresh,
+    Reconnect,
+    Reply(reply::Edit),
     Choose(u64),
     Earlier,
     Loaded(Weak<()>, Result<Arc<Content>, String>),
@@ -129,6 +133,9 @@ pub(crate) struct Page {
     pending: Option<Arc<()>>,
     error: Option<String>,
     local_thread: u64,
+    draft: reply::Draft,
+    reconnectable: HashSet<Uuid>,
+    refreshing: bool,
 }
 
 fn item(id: u64, title: &str, subtitle: &str) -> Item {
@@ -141,8 +148,20 @@ fn item(id: u64, title: &str, subtitle: &str) -> Item {
         .detail(bruhs_models::secrets::review_text(subtitle))
 }
 impl Page {
-    fn new(sources: Arc<[Source]>, local_thread: u64, cx: &mut Context<Action>) -> Self {
+    fn new(
+        sources: Arc<[Source]>,
+        local_thread: u64,
+        host: &dyn crate::chat::devices::Host,
+        cx: &mut Context<Action>,
+    ) -> Self {
         let mut page = Self {
+            reconnectable: sources
+                .iter()
+                .filter(|s| host.can_reconnect(s.id))
+                .map(|s| s.id)
+                .collect(),
+            draft: Default::default(),
+            refreshing: false,
             sources,
             source: 0,
             level: Level::Hosts,
@@ -216,6 +235,7 @@ impl Page {
                 .padding_xy(10, 7)
             });
         cx.focus_first_available(vec![
+            "linked-reply",
             "linked-history",
             LIST,
             "linked-refresh",
@@ -233,23 +253,43 @@ impl Page {
             Level::Threads => &self.projects[self.project].title,
             Level::History => self.projects[self.project].threads[self.thread].title(),
         };
+        if self.draft.reviewing() {
+            return self.draft.review();
+        }
+        let mut header = vec![
+            button("linked-back", "Back", back())
+                .width(72)
+                .enabled(!self.draft.sending()),
+            heading("linked-title", title),
+        ];
+        let enabled = self.pending.is_none() && !self.choosing_host() && !self.draft.sending();
+        if self.reconnectable.contains(&host.id) && !self.choosing_host() {
+            header.push(
+                button("linked-reconnect", "Reconnect", act(Change::Reconnect))
+                    .width(104)
+                    .enabled(enabled),
+            );
+        }
+        header.push(
+            button("linked-refresh", "Refresh", act(Change::Refresh))
+                .width(88)
+                .enabled(enabled),
+        );
         let mut controls = vec![
-            row([
-                button("linked-back", "Back", back()).width(72),
-                heading("linked-title", title),
-                button("linked-refresh", "Refresh", act(Change::Refresh))
-                    .width(88)
-                    .enabled(self.pending.is_none() && !self.choosing_host()),
-            ])
-            .height(34)
-            .gap(10)
-            .center_items(),
+            row(header).height(34).gap(10).center_items(),
             label(
                 "linked-address",
                 if self.choosing_host() {
-                    "Saved environments · Read only".to_string()
+                    "Saved environments".to_string()
+                } else if matches!(self.level, Level::History) && self.pending.is_none() {
+                    let access = if self.draft.allowed() {
+                        "Replies enabled"
+                    } else {
+                        "Read only"
+                    };
+                    format!("{} · {access}", host.address)
                 } else {
-                    format!("{} · Read only", host.address)
+                    host.address.clone()
                 },
             )
             .height(24),
@@ -276,12 +316,32 @@ impl Page {
                         "Load earlier messages",
                         act(Change::Earlier),
                     )
-                    .height(32),
+                    .height(32)
+                    .enabled(!self.draft.sending()),
                 );
             }
             controls.push(
-                document("linked-history", "Shared conversation", history.clone()).height(246),
+                document("linked-history", "Shared conversation", history.clone()).height(
+                    if self.draft.composing() && self.before.is_some() {
+                        196
+                    } else {
+                        246
+                    },
+                ),
             );
+            if self.draft.composing() {
+                controls.push(self.draft.composer())
+            }
+        } else if matches!(self.level, Level::History) {
+            controls.push(
+                label("linked-error", self.error.as_deref().unwrap_or(CHANGED))
+                    .control_style(ControlStyle {
+                        wrap_label: true,
+                        ..Default::default()
+                    })
+                    .height(48),
+            );
+            controls.push(self.draft.composer());
         } else {
             let (name, tip) = match self.level {
                 Level::Hosts => (
@@ -349,8 +409,14 @@ impl Page {
         self.before = None;
         self.messages.clear();
         self.seen_cursors.clear();
+        self.refreshing = false;
+        self.draft.authorize(false, None);
     }
     fn respond(&mut self, content: Content) -> Result<(), String> {
+        let (writable, content) = match content {
+            Content::WithReply(page) => (true, *page),
+            page => (false, page),
+        };
         match content {
             Content::Inventory(inventory)
                 if matches!(self.level, Level::Hosts | Level::Confirm | Level::Projects) =>
@@ -368,11 +434,12 @@ impl Page {
                 };
                 if summary.id != expected.id
                     || summary.checkout.path != p.path
-                    || summary.checkout.path != expected.checkout.path
+                    || summary.checkout != expected.checkout
                 {
                     return Err(CHANGED.into());
                 }
                 let mut text = TextBuffer::default();
+                self.draft.authorize(writable, Some(summary.state));
                 text.push(&format!("{} · {:?}\n\n", summary.title, summary.state));
                 for message in summary.messages {
                     text.push(&format!("{}\n{}\n\n", message.role, message.text));
@@ -383,7 +450,7 @@ impl Page {
                 if let Some(error) = summary.error {
                     text.push(&format!("\n\n{error}"));
                 }
-                self.history = Some(text.snapshot().start_at_top(true));
+                self.history = Some(text.snapshot().start_at_top(!self.refreshing));
                 Ok(())
             }
             Content::Scheduled(mut page) if matches!(self.level, Level::History) => {
@@ -393,11 +460,35 @@ impl Page {
                     return Err(CHANGED.into());
                 };
                 if page.thread.id != thread.id
-                    || page.before.as_ref().is_some_and(|cursor| {
-                        cursor.is_empty()
-                            || cursor.len() > 1024
-                            || !self.seen_cursors.insert(cursor.clone())
-                    })
+                    || page
+                        .before
+                        .as_ref()
+                        .is_some_and(|c| c.is_empty() || c.len() > 1024)
+                {
+                    return Err(CHANGED.into());
+                }
+                let overlap = if self.refreshing {
+                    page.messages
+                        .first()
+                        .and_then(|first| self.messages.iter().position(|m| m.key == first.key))
+                        .filter(|i| *i > 0)
+                } else {
+                    None
+                };
+                if let Some(index) = overlap {
+                    self.messages.truncate(index);
+                    self.messages.append(&mut page.messages);
+                    page.messages = std::mem::take(&mut self.messages);
+                    page.before = self.before.clone();
+                } else if self.refreshing {
+                    self.messages.clear();
+                    self.seen_cursors.clear();
+                }
+                if overlap.is_none()
+                    && page
+                        .before
+                        .as_ref()
+                        .is_some_and(|c| !self.seen_cursors.insert(c.clone()))
                 {
                     return Err(CHANGED.into());
                 }
@@ -414,6 +505,7 @@ impl Page {
                 page.messages.append(&mut self.messages);
                 self.messages = page.messages;
                 self.before = page.before;
+                self.draft.authorize(writable, None);
                 let mut text = TextBuffer::default();
                 text.push(&page.thread.title);
                 for m in &self.messages {
@@ -424,7 +516,7 @@ impl Page {
                     });
                     text.push(&m.text);
                 }
-                self.history = Some(text.snapshot().start_at_top(true));
+                self.history = Some(text.snapshot().start_at_top(!self.refreshing));
                 Ok(())
             }
             _ => Err(CHANGED.into()),
@@ -448,9 +540,30 @@ impl Page {
         host: Arc<dyn crate::chat::devices::Host>,
         cx: &mut Context<Action>,
     ) -> bool {
+        let event = match event {
+            Change::Reply(edit) => match self.reply_event(edit, host.clone(), cx) {
+                Some(next) => next,
+                None => return false,
+            },
+            event => event,
+        };
+        if self.draft.sending() || (self.draft.reviewing() && !matches!(event, Change::Back)) {
+            return false;
+        }
+        let reconnect = matches!(event, Change::Reconnect);
         let request = match event {
             Change::Back => {
-                if self.pending.take().is_some() {
+                if self.draft.dirty() {
+                    if self.pending.is_some() {
+                        cx.announce("Checking shared access…");
+                        return false;
+                    }
+                    self.draft.confirm(cx);
+                    return false;
+                }
+                if self.pending.take().is_some()
+                    || self.error.is_some() && matches!(self.level, Level::History)
+                {
                     cx.cancel(READ);
                     self.leave_history();
                     self.projects.clear();
@@ -488,8 +601,10 @@ impl Page {
                         .and_then(|r| self.respond(r))
                     {
                         self.leave_history();
-                        self.projects.clear();
-                        self.level = Level::Hosts;
+                        if !self.draft.dirty() {
+                            self.projects.clear();
+                            self.level = Level::Hosts;
+                        }
                         self.error = Some(e);
                     }
                     self.rebuild(cx);
@@ -525,18 +640,27 @@ impl Page {
                     }
                     Level::Threads => {
                         self.thread = index;
+                        self.draft.bind();
                         self.level = Level::History;
                         self.request(None)
                     }
                     Level::History | Level::Confirm => return false,
                 }
             }
-            Change::Earlier if self.before.is_some() => self.request(self.before.clone()),
-            Change::Refresh if !self.choosing_host() => {
+            Change::Earlier if self.before.is_some() => {
+                self.refreshing = false;
+                self.request(self.before.clone())
+            }
+            Change::Refresh | Change::Reconnect if !self.choosing_host() => {
+                let id = self.sources[self.source].id;
+                if reconnect && !(self.reconnectable.contains(&id) && host.can_reconnect(id)) {
+                    return false;
+                }
                 if matches!(self.level, Level::Threads) {
                     self.level = Level::Projects
                 }
-                self.leave_history();
+                self.history = None;
+                self.refreshing = matches!(self.level, Level::History);
                 self.request(None)
             }
             _ => return false,
@@ -548,7 +672,18 @@ impl Page {
         self.pending = Some(owner);
         cx.latest(READ, move || {
             let result = if pending.upgrade().is_some() && source.current(host.as_ref()) {
-                host.read_link(source.id, request)
+                let connect = if reconnect {
+                    host.reconnect_link(source.id, pending.clone())
+                } else {
+                    Ok(())
+                };
+                connect.and_then(|()| {
+                    if pending.upgrade().is_some() && source.current(host.as_ref()) {
+                        host.read_link(source.id, request)
+                    } else {
+                        Err(CHANGED.into())
+                    }
+                })
             } else {
                 Err(CHANGED.into())
             };
@@ -596,7 +731,12 @@ impl Sidebar {
         if matches!(change, Change::Start) && slot.is_none() {
             let sources = host.linked_sources();
             if !sources.is_empty() {
-                *slot = Some(Box::new(Page::new(sources, local_thread, cx)));
+                *slot = Some(Box::new(Page::new(
+                    sources,
+                    local_thread,
+                    host.as_ref(),
+                    cx,
+                )));
             }
         } else if let Some(page) = slot.as_deref_mut() {
             if page.local_thread != local_thread || page.input(change, host, cx) {
