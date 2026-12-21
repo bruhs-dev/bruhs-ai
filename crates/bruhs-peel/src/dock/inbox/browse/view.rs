@@ -24,7 +24,7 @@ pub(in crate::dock::inbox) fn timestamp(ms: i64) -> String {
     )
 }
 
-fn card_date(ms: i64, today: calendar::Date, with_time: bool) -> String {
+pub(in crate::dock::inbox) fn card_date(ms: i64, today: calendar::Date, with_time: bool) -> String {
     let Some(at) = calendar::wall_clock_from_instant(ms, calendar::local_offset_minutes_east)
     else {
         return "Unknown date".into();

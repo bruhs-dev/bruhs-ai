@@ -1,4 +1,5 @@
 use super::*;
+mod panes;
 use bruhs_models::{
     MessageSendState, DELETE_CONVERSATION_DETAIL, DELETE_CONVERSATION_TITLE, INBOX_LOADING,
     INBOX_LOAD_FAILED, INBOX_LOAD_FAILED_DETAIL, REPLY_HINT,
@@ -8,10 +9,15 @@ use peel::{document, editor, input, TextBuffer, TextSnapshot};
 pub(super) fn transcript(row: &Conversation) -> TextSnapshot {
     let mut text = TextBuffer::default();
     let theme = appearance::theme();
+    let mut first = true;
     for msg in &row.messages {
         if msg.send_state == MessageSendState::Draft {
             continue;
         }
+        if !first {
+            text.push("\n\n");
+        }
+        first = false;
         let note = if msg.logged_locally() {
             " · Logged locally"
         } else {
@@ -26,9 +32,8 @@ pub(super) fn transcript(row: &Conversation) -> TextSnapshot {
             theme.secondary,
         );
         text.push(&msg.body);
-        text.push("\n\n");
     }
-    if row.last_message().is_none() {
+    if first {
         text.push("Draft only");
     }
     text.snapshot().start_at_top(true)
@@ -150,38 +155,33 @@ impl Local {
         {
             self.account = None;
         }
-        let mut rows = vec![Item::new(self.row_id, "All accounts")];
+        let counted = |account: Option<&Account>, item: Item| {
+            let count = match self.filter {
+                InboxFilter::Inbox => directory.counts(account, time).open,
+                InboxFilter::Unread => directory.counts(account, time).unread,
+                InboxFilter::Snoozed => directory.counts(account, time).snoozed,
+                InboxFilter::Archived | InboxFilter::All => 0,
+            };
+            if count == 0 {
+                item
+            } else {
+                item.trailing(count.to_string())
+            }
+        };
+        let mut rows = Vec::with_capacity(accounts.len() + 1);
+        if accounts.len() > 1 {
+            rows.push(counted(None, Item::new(self.row_id, "All accounts")));
+        }
         self.accounts.clear();
-        for (id, entry) in (self.row_id + 1..).zip(accounts) {
-            rows.push(
-                Item::new(id, entry.account.name().into_owned()).trailing(entry.unread.to_string()),
-            );
+        for (id, entry) in (self.row_id + rows.len() as u64..).zip(accounts) {
+            rows.push(counted(
+                Some(&entry.account),
+                Item::new(id, entry.account.name().into_owned()),
+            ));
             self.accounts.push(entry.account);
         }
         self.row_id += rows.len() as u64;
         self.account_rows = Rows::new(rows).expect("account ids");
-        let hits = directory.matching(&self.query, self.filter, self.account.as_ref(), time);
-        self.count = hits.len();
-        self.page = InboxDirectory::page_start(self.count, self.page) / INBOX_PAGE_SIZE;
-        let cards = directory.page(&hits, self.page);
-        self.ids = cards.iter().map(|c| c.id.clone()).collect();
-        self.rows = Rows::new((self.row_id..).zip(cards).map(|(id, c)| {
-            let prefix = if c.unread { "Unread · " } else { "" };
-            let marker = if c.important { "★ " } else { "" };
-            let status = if c.has_draft {
-                "Draft"
-            } else {
-                c.source.label()
-            };
-            Item::new(id, format!("{marker}{prefix}{}", c.sender))
-                .emphasized(c.unread)
-                .detail(c.subject)
-                .footer_lead(c.preview)
-                .footer(browse::timestamp(c.message_at_ms), None)
-                .trailing(status)
-        }))
-        .expect("conversation ids");
-        self.row_id += self.ids.len() as u64;
         cx.cancel(WAKE);
         if let Some(until) = self
             .data
@@ -197,6 +197,39 @@ impl Local {
                 command(Command::Wake),
             );
         }
+        self.rebuild_page();
+    }
+
+    pub(super) fn rebuild_page(&mut self) {
+        let Some(directory) = self.data.directory.as_ref() else {
+            return;
+        };
+        let time = now();
+        self.counts = directory.counts(self.account.as_ref(), time);
+        let hits = directory.matching(&self.query, self.filter, self.account.as_ref(), time);
+        self.count = hits.len();
+        self.page = InboxDirectory::page_start(self.count, self.page) / INBOX_PAGE_SIZE;
+        let cards = directory.page(&hits, self.page);
+        self.ids = cards.iter().map(|c| c.id.clone()).collect();
+        let today = bruhs_ui::calendar::now().date();
+        self.rows = Rows::new((self.row_id..).zip(cards).map(|(id, c)| {
+            let prefix = if c.unread { "Unread · " } else { "" };
+            let marker = if c.important { "★ " } else { "" };
+            let status = if c.has_draft {
+                "Draft"
+            } else {
+                c.source.label()
+            };
+            Item::new(id, format!("{marker}{prefix}{}", c.sender))
+                .emphasized(c.unread)
+                .detail(c.subject)
+                .footer_lead(c.preview)
+                .footer(browse::card_date(c.message_at_ms, today, false), None)
+                .trailing(status)
+        }))
+        .expect("conversation ids")
+        .with_cells(60, panes::card);
+        self.row_id += self.ids.len() as u64;
     }
 
     fn accounts_view(&self) -> View<Action> {
@@ -204,26 +237,22 @@ impl Local {
             .account
             .as_ref()
             .and_then(|a| self.accounts.iter().position(|item| a == item))
-            .map_or(0, |i| i + 1);
+            .map(|i| i + usize::from(self.accounts.len() > 1));
         let mut view = list_box(
             "local-accounts",
             "Accounts",
             self.account_rows.clone(),
             |id| command(Command::Account(id)),
-        );
-        if let Some(entry) = self.account_rows.items().get(index) {
+        )
+        .without_default_selection();
+        if let Some(entry) = index.and_then(|i| self.account_rows.items().get(i)) {
             view = view.initial_selection(entry.id).active_row(entry.id);
         }
         view
     }
 
     pub(in crate::dock::inbox) fn sidebar(&self) -> View<Action> {
-        let counts = self
-            .data
-            .directory
-            .as_ref()
-            .map(|d| d.counts(self.account.as_ref(), now()))
-            .unwrap_or_default();
+        let counts = self.counts;
         column([
             heading("local-account-title", "On this Mac").height(32),
             label(
@@ -246,21 +275,7 @@ impl Local {
                 && !self.loading
                 && !self.failed
             {
-                let mut list = list_box(
-                    "local-neighbours",
-                    "Local conversations",
-                    self.rows.clone(),
-                    |id| command(Command::Open(id)),
-                );
-                if let Some(i) = self
-                    .ids
-                    .iter()
-                    .position(|id| self.selected.as_ref() == Some(id))
-                {
-                    let key = self.rows.items()[i].id;
-                    list = list.initial_selection(key).active_row(key);
-                }
-                list
+                self.neighbours()
             } else {
                 spacer()
             },
@@ -268,45 +283,26 @@ impl Local {
         .gap(6)
     }
 
-    fn list(&self, narrow: bool, sidebar: bool) -> View<Action> {
-        let mut body = vec![input(QUERY, "Search conversations", &self.query, |s| {
-            command(Command::Query(s))
-        })
-        .navigates(LIST)];
-        body.extend(tabs(
-            InboxFilter::ALL
-                .into_iter()
-                .zip([
-                    "local-inbox",
-                    "local-unread",
-                    "local-snoozed",
-                    "local-archived",
-                    "local-all",
-                ])
-                .map(|(filter, key)| {
-                    tab(
-                        key,
-                        filter.label(),
-                        Command::Filter(filter),
-                        "local-filters",
-                        self.filter == filter,
-                    )
-                })
-                .collect(),
-            narrow,
-        ));
+    fn list(&self, narrow: bool, sidebar: bool, connected: bool) -> View<Action> {
+        let reader = self.current().is_some();
+        let mut body = if reader {
+            vec![self.search(connected)]
+        } else {
+            vec![input(QUERY, "Search conversations", &self.query, |s| {
+                command(Command::Query(s))
+            })
+            .navigates(LIST)]
+        };
+        if !reader || !sidebar {
+            body.extend(self.tabs(narrow));
+        }
         if !sidebar && self.accounts.len() > 1 {
             body.push(self.accounts_view().height(74));
         }
         if self.ids.is_empty() {
-            body.push(message(
-                "local-empty",
-                if self.query.is_empty() {
-                    self.filter.empty_message()
-                } else {
-                    "No matching conversations."
-                },
-            ));
+            body.push(self.empty());
+        } else if reader {
+            body.push(self.neighbours());
         } else {
             body.push(list_box(
                 LIST,
@@ -336,9 +332,44 @@ impl Local {
         column(body).gap(8)
     }
 
-    fn detail(&self, item: &Conversation, narrow: bool, ask: bool) -> View<Action> {
+    fn actions(&self, item: &Conversation, ask: bool) -> [View<Action>; 3] {
+        [
+            control("local-ask", "Ask agent", Command::Ask).enabled(ask),
+            control(
+                "local-archive",
+                if item.archived {
+                    "Unarchive"
+                } else {
+                    "Archive"
+                },
+                Command::Archive,
+            ),
+            control(
+                "local-more",
+                if self.menu == Menu::Actions {
+                    "Close"
+                } else {
+                    "More"
+                },
+                if self.menu == Menu::Actions {
+                    Command::Back
+                } else {
+                    Command::More
+                },
+            ),
+        ]
+    }
+
+    fn detail(
+        &self,
+        item: &Conversation,
+        narrow: bool,
+        ask: bool,
+        reader_width: Option<f64>,
+    ) -> View<Action> {
+        let split = reader_width.is_some();
         let mut body = vec![heading("local-subject-title", &item.subject).height(28)];
-        let participants = label("local-participants", item.source_and_participants());
+        let participants = panes::participants(item);
         let mut links = vec![];
         if self.menu == Menu::None {
             let person = self.linked_person();
@@ -413,32 +444,9 @@ impl Local {
             return column(body).gap(8);
         }
         if self.writable {
-            let bar = vec![
-                control(
-                    "local-archive",
-                    if item.archived {
-                        "Unarchive"
-                    } else {
-                        "Archive"
-                    },
-                    Command::Archive,
-                ),
-                control("local-ask", "Ask agent", Command::Ask).enabled(ask),
-                control(
-                    "local-more",
-                    if self.menu == Menu::Actions {
-                        "Close"
-                    } else {
-                        "More"
-                    },
-                    if self.menu == Menu::Actions {
-                        Command::Back
-                    } else {
-                        Command::More
-                    },
-                ),
-            ];
-            body.push(row(bar).height(32).gap(6));
+            if !split {
+                body.push(row(self.actions(item, ask)).height(32).gap(6));
+            }
             if self.menu == Menu::Actions {
                 let active = item.snoozed_until_ms.is_some_and(|ms| ms > now());
                 let important = item.labels.iter().any(|l| l == "important");
@@ -478,23 +486,38 @@ impl Local {
                 );
             }
         }
-        body.push(document(
-            "local-transcript",
-            "Conversation messages",
+        body.push(panes::messages(
             self.document.clone().expect("open conversation"),
+            reader_width,
         ));
         if self.writable && self.menu == Menu::None {
             body.push(
                 editor(REPLY, "Reply draft", self.generation, &self.reply, |s| {
                     command(Command::Reply(s))
                 })
-                .height(90)
+                .height(if split { 76 } else { 90 })
                 .control_style(appearance::outline(
                     &appearance::theme(),
                     appearance::theme().surface,
                 )),
             );
-            let hint = label("local-hint", REPLY_HINT);
+            let hint = if split && !narrow {
+                let controls = appearance::controls();
+                row([
+                    controls.kbd("local-cmd", "⌘"),
+                    controls.kbd("local-return", "Enter"),
+                    label("local-hint", REPLY_HINT.trim_start_matches("⌘↵ ")).control_style(
+                        ControlStyle {
+                            text: appearance::small_label(),
+                            ..Default::default()
+                        },
+                    ),
+                ])
+                .gap(5)
+                .center_items()
+            } else {
+                label("local-hint", REPLY_HINT)
+            };
             let mut actions = vec![];
             if narrow {
                 body.push(hint.height(20));
@@ -503,8 +526,15 @@ impl Local {
             }
             actions.push(control("local-save", "Save draft", Command::Save).width(110));
             actions.push(
-                control("local-log", "Log reply", Command::Log)
-                    .width(110)
+                appearance::controls()
+                    .button(
+                        "local-log",
+                        "Log reply",
+                        command(Command::Log),
+                        bruhs_ui::controls::ButtonStyle::Primary,
+                        appearance::theme().window,
+                    )
+                    .width(102)
                     .enabled(!self.reply.trim().is_empty()),
             );
             body.push(row(actions).gap(8).height(32).center_items());
@@ -534,7 +564,36 @@ impl Sidebar {
             };
         let narrow = width < 600.;
         let busy = local.pending.is_some();
+        const LIST_WIDTH: u16 = 292;
+        let split = bounds.width >= browse::SPLIT_WIDTH
+            && local.current().is_some()
+            && local.menu == Menu::None
+            && !busy
+            && !local.loading
+            && !local.failed
+            && local.import.is_none();
+        let ask = self.can_append_workspace_prompt();
         let mut bar = vec![self.dock_back(compact), heading("local-title", "Inbox")];
+        if split && local.writable {
+            let [ask, archive, more] = local.actions(local.current().expect("split reader"), ask);
+            bar.extend([
+                ask.control_style(panes::plain(icons::BOT)).width(114),
+                archive
+                    .control_style(ControlStyle {
+                        border: Some(appearance::theme().surface),
+                        radius: 7,
+                        ..panes::plain(icons::ARCHIVE)
+                    })
+                    .width(122),
+                more.height(32)
+                    .width(34)
+                    .icon(appearance::icon(icons::ELLIPSIS, "").bytes)
+                    .control_style(ControlStyle {
+                        text: appearance::theme().body,
+                        ..Default::default()
+                    }),
+            ]);
+        }
         let mut body = Vec::new();
         if local.current().is_some() && !busy {
             bar.push(
@@ -606,13 +665,29 @@ impl Sidebar {
         } else if let Some(import) = &local.import {
             import.view(local.generation, narrow)
         } else if let Some(item) = local.current() {
-            local.detail(item, narrow, self.can_append_workspace_prompt())
+            if split {
+                row([
+                    local
+                        .list(true, sidebar, self.dock.inbox.available())
+                        .width(LIST_WIDTH),
+                    spacer().width(1).background(appearance::theme().surface),
+                    local.detail(
+                        item,
+                        width < 905.,
+                        ask,
+                        Some(width - f64::from(LIST_WIDTH) - 65.),
+                    ),
+                ])
+                .gap(16)
+            } else {
+                local.detail(item, narrow, ask, None)
+            }
         } else {
-            local.list(narrow, sidebar)
+            local.list(narrow, sidebar, false)
         });
         let pane = column(body).padding_xy(16, 8).gap(8);
         row(sidebar
-            .then(|| self.sidebar(false))
+            .then(|| self.sidebar_with_controls(false, split.then(|| local.folders())))
             .into_iter()
             .chain([pane]))
         .gap(0)

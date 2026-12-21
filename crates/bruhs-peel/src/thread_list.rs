@@ -566,6 +566,14 @@ impl Sidebar {
     }
 
     pub(super) fn sidebar(&self, compact: bool) -> View<Action> {
+        self.sidebar_with_controls(compact, None)
+    }
+
+    pub(crate) fn sidebar_with_controls(
+        &self,
+        compact: bool,
+        custom: Option<View<Action>>,
+    ) -> View<Action> {
         let height = if compact { 44 } else { 32 };
         let palette = button(
             "palette",
@@ -642,7 +650,9 @@ impl Sidebar {
                 dock::Page::Chat | dock::Page::Terminal | dock::Page::Workbench
             )
         {
-            let controls = if self.dock.page == dock::Page::Search {
+            let controls = if let Some(custom) = custom {
+                custom
+            } else if self.dock.page == dock::Page::Search {
                 self.search_sidebar()
             } else if self.dock.page == dock::Page::Crew {
                 self.crew_sidebar()

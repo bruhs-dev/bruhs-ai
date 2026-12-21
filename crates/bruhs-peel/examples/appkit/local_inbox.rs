@@ -2,7 +2,7 @@ use super::mac::{
     control, draft, enter, find_control, press, save_view, schedule_driver, send_key, shortcut,
     test_window,
 };
-use bruhs_peel::chat::{desktop_with_files, DesktopServices, FileStore};
+use bruhs_peel::chat::{desktop_with_files, DesktopServices, FileStore, InboxService};
 use dispatch2::{DispatchQueue, DispatchTime};
 use objc2_app_kit::{NSTextField, NSTextInputClient, NSTextView, NSWindow};
 use objc2_foundation::{NSRange, NSString};
@@ -52,6 +52,8 @@ fn advance(step: usize, dir: &Path, path: &Path) -> Option<usize> {
         "draft",
         "local-from",
         "local-reply",
+        "local-empty",
+        "local-neighbours",
         "people-profile",
         "local-open-person",
         "local-threads",
@@ -105,7 +107,65 @@ fn advance(step: usize, dir: &Path, path: &Path) -> Option<usize> {
                 .expect("reply editor");
             assert!(w.makeFirstResponder(Some(&editor)));
             write(&editor, REPLY);
+            let frame = |key| {
+                let view = control(w, key);
+                view.convertRect_toView(view.bounds(), None)
+            };
+            let folders = frame("local-unread");
+            let search = frame("local-search");
+            let reader = frame("local-reply");
+            assert!(folders.origin.x + folders.size.width < search.origin.x);
+            assert!(search.origin.x + search.size.width < reader.origin.x);
+            assert!(search.size.width >= 180. && reader.size.width >= 540.);
+            let import = control(w, "local-import")
+                .downcast::<objc2_app_kit::NSButton>()
+                .expect("import conversation");
+            assert_eq!(
+                objc2_app_kit::NSAccessibility::accessibilityLabel(&*import)
+                    .expect("accessible import")
+                    .to_string(),
+                "Import conversation"
+            );
+            assert!(find_control(w, "local-connected").is_some());
             capture("reply");
+            type_field(w, "local-search", "greenhouse");
+            let unread = control(w, "local-unread");
+            assert!(w.makeFirstResponder(Some(&unread)));
+            send_key(w, " ", 49, objc2_app_kit::NSEventModifierFlags::empty());
+        }
+        3 => {
+            let editor = control(w, "local-reply")
+                .downcast::<NSTextView>()
+                .expect("retained reply");
+            assert_eq!(editor.string().to_string(), REPLY);
+            assert_eq!(
+                disk()["inbox_conversations"][0]["messages"]
+                    .as_array()
+                    .expect("messages")
+                    .len(),
+                1
+            );
+            capture("unread");
+            press(w, "local-empty-clear");
+            assert!(control(w, "local-search")
+                .downcast::<NSTextField>()
+                .expect("search field")
+                .currentEditor()
+                .is_some());
+            press(w, "local-empty-all");
+            type_field(w, "local-search", "greenhouse");
+        }
+        4 => {
+            assert!(find_control(w, "local-accounts").is_some());
+            assert_eq!(
+                control(w, "local-search")
+                    .downcast::<NSTextField>()
+                    .expect("conversation search")
+                    .stringValue()
+                    .to_string(),
+                "greenhouse"
+            );
+            println!("AppKit local Inbox kept search, accounts and the unsaved reply across keyboard and pointer filtering");
             let open = control(w, "local-open-person")
                 .downcast::<objc2_app_kit::NSButton>()
                 .expect("open linked person");
@@ -118,7 +178,7 @@ fn advance(step: usize, dir: &Path, path: &Path) -> Option<usize> {
             assert!(w.makeFirstResponder(Some(&open)));
             send_key(w, " ", 49, objc2_app_kit::NSEventModifierFlags::empty());
         }
-        3 => {
+        5 => {
             let profile = control(w, "people-profile")
                 .downcast::<NSTextView>()
                 .expect("linked profile");
@@ -137,7 +197,7 @@ fn advance(step: usize, dir: &Path, path: &Path) -> Option<usize> {
                 objc2_app_kit::NSEventModifierFlags::empty(),
             );
         }
-        4 => {
+        6 => {
             let editor = control(w, "local-reply")
                 .downcast::<NSTextView>()
                 .expect("restored draft");
@@ -147,7 +207,7 @@ fn advance(step: usize, dir: &Path, path: &Path) -> Option<usize> {
             println!("AppKit linked conversation opened People and restored the saved reply and keyboard focus");
             press(w, "local-back");
         }
-        5 => {
+        7 => {
             let saved = disk();
             let msg = &saved["inbox_conversations"][0]["messages"][1];
             assert_eq!(msg["body"], REPLY);
@@ -156,10 +216,10 @@ fn advance(step: usize, dir: &Path, path: &Path) -> Option<usize> {
             assert!(shortcut(w, "f", 3, true));
             type_field(w, "search-query", "greenhouse");
         }
-        6 => {
+        8 => {
             enter(w);
         }
-        7 => {
+        9 => {
             let editor = control(w, "local-reply")
                 .downcast::<NSTextView>()
                 .expect("saved reply");
@@ -167,7 +227,7 @@ fn advance(step: usize, dir: &Path, path: &Path) -> Option<usize> {
             assert!(w.firstResponder().as_deref() == Some(&*editor));
             assert!(shortcut(w, "\r", 36, false));
         }
-        8 => {
+        10 => {
             let disk = disk();
             let row = &disk["inbox_conversations"][0];
             assert_eq!(
@@ -182,7 +242,7 @@ fn advance(step: usize, dir: &Path, path: &Path) -> Option<usize> {
             capture("logged");
             press(w, "local-back");
         }
-        9 => {
+        11 => {
             press(w, "local-chat");
             assert_eq!(draft(w).string().to_string(), "Keep this chat draft");
             return None;
@@ -229,7 +289,10 @@ pub(super) fn run(dir: PathBuf) -> std::io::Result<()> {
     )?;
     let services = DesktopServices::from(FileStore::new(|_, _| unreachable!(), |_| false))
         .with_desktop_workspace(path.clone())
-        .with_live_store(path);
+        .with_live_store(path)
+        .with_inbox(InboxService::new(|_| async {
+            panic!("Unexpected mailbox request")
+        }));
     let model = desktop_with_files(
         Some(root.path()),
         Some(&project),

@@ -17,6 +17,7 @@ const LOAD: Key = "local-inbox-read";
 const SAVE: Key = "local-inbox-write";
 const WAKE: Key = "local-inbox-wake";
 const LIST: Key = "local-threads";
+const NEIGHBOURS: Key = "local-neighbours";
 const REPLY: Key = "local-reply";
 const QUERY: Key = "local-search";
 const BACK: Key = "local-back";
@@ -36,6 +37,8 @@ pub(crate) enum Command {
     Filter(InboxFilter),
     Account(u64),
     Query(String),
+    ClearSearch,
+    ShowAll,
     Turn(bool),
     Open(u64),
     Import,
@@ -70,6 +73,8 @@ fn command(cmd: Command) -> Action {
 
 enum Next {
     List,
+    Import,
+    Connected,
     Detail(String),
     Switch(String),
     Profile(Arc<PersonProfile>),
@@ -106,6 +111,7 @@ pub(super) struct Local {
     account: Option<Account>,
     accounts: Vec<Account>,
     account_rows: Rows,
+    counts: bruhs_models::InboxCounts,
     query: String,
     page: usize,
     count: usize,
@@ -195,6 +201,14 @@ impl Local {
                     Next::Detail(id) => self.show(&id, false, cx),
                     Next::Switch(id) => self.show(&id, true, cx),
                     Next::List => self.back(cx),
+                    Next::Import => {
+                        self.back(cx);
+                        self.start_import(cx);
+                    }
+                    Next::Connected => {
+                        self.back(cx);
+                        cx.emit(command(Command::Connected));
+                    }
                     Next::Profile(person) => self.lookup_person(person, cx),
                 }
             }
@@ -262,6 +276,8 @@ impl Local {
         let mut route = Next::Detail(row.id.clone());
         match cmd {
             Command::Back => route = Next::List,
+            Command::Import => route = Next::Import,
+            Command::Connected => route = Next::Connected,
             Command::OpenPerson(_) => {
                 let Some(person) = self.linked_person() else {
                     return;
@@ -373,9 +389,7 @@ impl Local {
                 cx.focus(BACK);
             }
             Command::Back if !self.dirty() => self.back(cx),
-            Command::Import if self.writable && self.selected.is_none() && !self.failed => {
-                self.start_import(cx)
-            }
+
             _ if self.failed => {}
             _ if self.import.is_some() => {
                 let form = self.import.as_mut().expect("open import");
@@ -403,6 +417,29 @@ impl Local {
                     _ => {}
                 }
             }
+            Command::Import if self.writable && self.menu == Menu::None => {
+                if self.dirty() {
+                    self.change(cmd, cx);
+                } else {
+                    self.back(cx);
+                    self.start_import(cx);
+                }
+            }
+            Command::Connected if self.menu == Menu::None && self.dirty() => self.change(cmd, cx),
+            Command::Connected | Command::Import => {}
+            Command::ClearSearch if self.ids.is_empty() && self.menu == Menu::None => {
+                self.browse(Command::Query(String::new()), cx);
+                cx.focus(QUERY);
+            }
+            Command::ShowAll if self.ids.is_empty() && self.menu == Menu::None => {
+                self.browse(Command::Filter(InboxFilter::All), cx);
+                cx.focus(self.browse_key());
+            }
+            Command::Filter(_) | Command::Query(_) | Command::Account(_) | Command::Turn(_)
+                if self.menu == Menu::None =>
+            {
+                self.browse(cmd, cx)
+            }
             Command::Open(id) if self.menu == Menu::None => {
                 let Some(i) = self.rows.position(id) else {
                     return;
@@ -417,6 +454,7 @@ impl Local {
                     self.show(&target, true, cx);
                 }
             }
+            Command::Open(_) => {}
             _ if self.current().is_some() => {
                 if !self.writable {
                     return;
@@ -438,33 +476,55 @@ impl Local {
                     _ => self.change(cmd, cx),
                 }
             }
-            _ => {
-                self.error = None;
-                match cmd {
-                    Command::Filter(filter) => self.filter = filter,
-                    Command::Query(text) => self.query = text,
-                    Command::Account(id) => {
-                        let Some(i) = self.account_rows.position(id) else {
-                            return;
-                        };
-                        self.account = i.checked_sub(1).and_then(|i| self.accounts.get(i)).cloned();
-                    }
-                    Command::Turn(next) => {
-                        self.page = if next {
-                            self.page + 1
-                        } else {
-                            self.page.saturating_sub(1)
-                        };
-                        self.rebuild(cx);
-                        cx.focus(LIST);
-                        return;
-                    }
-                    _ => return,
-                }
+            _ => {}
+        }
+    }
+
+    fn browse_key(&self) -> Key {
+        if self.ids.is_empty() {
+            QUERY
+        } else if self.selected.is_some() {
+            NEIGHBOURS
+        } else {
+            LIST
+        }
+    }
+
+    fn browse(&mut self, cmd: Command, cx: &mut Context<Action>) {
+        if self.selected.is_none() {
+            self.error = None;
+        }
+        match cmd {
+            Command::Filter(filter) => {
+                self.filter = filter;
                 self.page = 0;
                 self.rebuild(cx);
+                return;
             }
+            Command::Query(text) => self.query = text,
+            Command::Account(id) => {
+                let Some(i) = self.account_rows.position(id) else {
+                    return;
+                };
+                self.account = i
+                    .checked_sub(usize::from(self.accounts.len() > 1))
+                    .and_then(|i| self.accounts.get(i))
+                    .cloned();
+            }
+            Command::Turn(next) => {
+                self.page = if next {
+                    self.page + 1
+                } else {
+                    self.page.saturating_sub(1)
+                };
+                self.rebuild_page();
+                cx.focus(self.browse_key());
+                return;
+            }
+            _ => return,
         }
+        self.page = 0;
+        self.rebuild_page();
     }
 
     fn flush(&mut self) -> Result<(), &'static str> {
@@ -626,13 +686,16 @@ impl Sidebar {
             }
             Command::Connected
                 if self.dock.inbox.available()
-                    && local.selected.is_none()
+                    && local.menu == Menu::None
+                    && !local.dirty()
+                    && !local.loading
                     && local.import.is_none()
                     && local.pending.is_none() =>
             {
                 self.dock.inbox.leave(cx);
                 self.open_connected(cx);
             }
+            Command::Connected if !self.dock.inbox.available() => {}
             Command::Ask if local.pending.is_none() && self.can_append_workspace_prompt() => {
                 if let Some(row) = local.current() {
                     let prompt = bruhs_models::inbox_agent_prompt(row);

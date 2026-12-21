@@ -15,9 +15,9 @@ mod live;
 mod tests;
 mod triage;
 mod view;
-pub(super) use view::timestamp;
+pub(super) use view::{card_date, timestamp};
 
-const SPLIT_WIDTH: f64 = 1024.;
+pub(super) const SPLIT_WIDTH: f64 = 1024.;
 const READ: Key = "mail-read";
 const THREADS: Key = "mail-threads";
 const BACK: Key = "mail-back";
