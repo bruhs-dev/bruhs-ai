@@ -240,6 +240,8 @@ impl Sidebar {
             Kind::Task => self.open_task_record(id, cx)?,
             Kind::Project => self.open_project_record(id, cx)?,
             Kind::Event => self.open_event_record(id, cx)?,
+            Kind::Meeting => self.open_saved_meeting(id, None, cx)?,
+            Kind::Transcript => self.open_saved_meeting(id, Some(doc.body.clone()), cx)?,
             Kind::MeetingNote => self.open_meeting_record(id, cx)?,
             Kind::Document if !captured => self.open_library_record(Page::Knowledge, id, cx)?,
             Kind::Clip => self.open_saved_record(

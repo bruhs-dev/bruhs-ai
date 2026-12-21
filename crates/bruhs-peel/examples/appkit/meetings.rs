@@ -107,6 +107,9 @@ impl Scene {
             let v = control(w, key);
             v.scrollRectToVisible(v.bounds());
         };
+        if step >= 25 {
+            return self.transcript_step(w, step);
+        }
         if step >= 19 {
             return self.dock_step(w, step);
         }
@@ -297,6 +300,98 @@ impl Scene {
                     "Garden planning"
                 );
                 capture("record-saved");
+                if self.compact {
+                    return None;
+                }
+                assert!(shortcut(w, "f", 3, true));
+                type_field(w, "search-query", "trellis");
+                return Some(25);
+            }
+            _ => unreachable!(),
+        }
+        Some(step + 1)
+    }
+
+    fn transcript_step(&self, w: &objc2_app_kit::NSWindow, step: usize) -> Option<usize> {
+        let ready = [
+            "search-results",
+            "meeting-transcript",
+            "meeting-find",
+            "meeting-find",
+            "meeting-summary",
+            "meeting-history",
+        ];
+        if find_control(w, ready[step - 25]).is_none() {
+            return Some(step);
+        }
+        let capture = |name: &str| {
+            save_view(
+                &w.contentView().expect("content"),
+                &self.dir.join(format!("{name}.png")),
+            )
+        };
+        let check = |wanted: &str| {
+            let view = control(w, "meeting-transcript")
+                .downcast::<NSTextView>()
+                .expect("transcript");
+            let body = view.string().to_string();
+            let range = view.selectedRange();
+            assert_eq!(
+                String::from_utf16(
+                    &body
+                        .encode_utf16()
+                        .skip(range.location)
+                        .take(range.length)
+                        .collect::<Vec<_>>()
+                )
+                .expect("native selection respects Unicode boundaries"),
+                wanted
+            );
+            assert!(
+                body.contains("🍊 Opening notes")
+                    && body.contains("Closing notes")
+                    && !body.contains("Other recording")
+            );
+        };
+        match step {
+            25 => {
+                capture("transcript-result");
+                enter(w);
+            }
+            26 => {
+                check("Order a trellis");
+                capture("transcript");
+                type_field(w, "meeting-find", "notes");
+            }
+            27 => {
+                check("notes");
+                press(w, "meeting-find-next");
+            }
+            28 => {
+                check("notes");
+                let view = control(w, "meeting-transcript")
+                    .downcast::<NSTextView>()
+                    .expect("transcript");
+                let body = view.string().to_string();
+                let prefix = body.strip_suffix("notes").expect("last word");
+                assert_eq!(view.selectedRange().location, prefix.encode_utf16().count());
+                capture("transcript-next");
+                press(w, "meeting-summary-tab");
+            }
+            29 => {
+                capture("summary");
+                press(w, "meeting-summary-close");
+            }
+            30 => {
+                assert!(find_control(w, "meeting-summary").is_none());
+                let table = control(w, "meeting-history")
+                    .downcast::<objc2_app_kit::NSTableView>()
+                    .expect("saved meeting list");
+                assert_eq!(
+                    table.selectedRow(),
+                    2,
+                    "closing a transcript lost its original row"
+                );
                 return None;
             }
             _ => unreachable!(),
@@ -424,7 +519,20 @@ pub(super) fn run(dir: PathBuf, compact: bool) -> std::io::Result<()> {
     let path = root.path().join("desktop.json");
     fs::write(
         &path,
-        br#"{"threads":[],"meeting_prefs":{"suppressed_events":["garden-committee"]}}"#,
+        serde_json::to_vec(&serde_json::json!({
+          "threads":[],"meeting_prefs":{"suppressed_events":["garden-committee"]},
+          "meeting_cache":{"records":{
+             "april":{"id":"april","title":"Planning review","started_at_ms":1,"status":"ended","created_at":1,"updated_at":1},
+             "may":{"id":"may","title":"Planning review","started_at_ms":2,"status":"ended","created_at":2,"updated_at":2}},
+             "transcripts":{
+              "may":[{"id":"x","meeting_id":"may","start_ms":1,"end_ms":20,"text":"Other recording","confidence":0.9,"partial":false}],
+              "april":[
+                {"id":"a","meeting_id":"april","start_ms":1000,"end_ms":2000,"text":"🍊 Opening notes","confidence":0.9,"partial":false},
+                {"id":"b","meeting_id":"april","start_ms":65000,"end_ms":68000,"text":"Order a trellis","confidence":1.0,"partial":false},
+                {"id":"c","meeting_id":"april","start_ms":130000,"end_ms":140000,"text":"Closing notes","confidence":1.0,"partial":false}
+              ]}
+          }
+        }))?,
     )?;
     let recorder = Synthetic::default();
     let calls = Arc::new(Mutex::new(Vec::new()));
