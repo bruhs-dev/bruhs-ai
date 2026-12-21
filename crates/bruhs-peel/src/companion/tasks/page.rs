@@ -8,6 +8,7 @@ use bruhs_models::{
 use peel::{Context, Rect, TextSnapshot, View};
 use std::cell::OnceCell;
 
+mod mobile;
 #[cfg(test)]
 mod tests;
 mod view;
@@ -58,6 +59,7 @@ pub(crate) struct Board {
     drafts: BTreeMap<String, String>,
     perform: Perform,
     save: SaveDraft,
+    row_base: u64,
     selected: Option<ThreadId>,
     review: Option<usize>,
     form: Option<form::Form>,
@@ -82,6 +84,7 @@ impl Board {
             drafts: connection.drafts,
             perform: connection.perform,
             save: connection.save_draft,
+            row_base: 0,
             selected: None,
             review: None,
             form: None,
@@ -188,6 +191,11 @@ impl Board {
                     && matches!(job, Job::Refresh)
                     && prior.is_some()
                     && prior == next;
+                let old = &self.state.snapshot.tasks;
+                let new = &state.snapshot.tasks;
+                if !old.iter().map(|t| &t.id).eq(new.iter().map(|t| &t.id)) {
+                    self.row_base = self.row_base.wrapping_add(old.len() as u64);
+                }
                 self.state = state.clone();
                 self.history.take();
                 self.review = None;
@@ -235,7 +243,7 @@ impl Board {
                     self.history.take();
                     cx.focus("tasks-list");
                 } else {
-                    cx.emit(Action::Connection(paired::Event::Disconnect));
+                    cx.emit(Action::Connection(paired::Event::List));
                 }
             }
             Edit::Refresh => self.run(Request::Refresh, Job::Refresh, cx),
@@ -247,7 +255,7 @@ impl Board {
                 self.run(Request::Acknowledge(id), Job::Acknowledge, cx);
             }
             Edit::Open(key) if self.selected.is_none() && self.form.is_none() => {
-                let Some(task) = usize::try_from(key)
+                let Some(task) = usize::try_from(key.wrapping_sub(self.row_base))
                     .ok()
                     .and_then(|i| self.state.snapshot.tasks.get(i))
                 else {

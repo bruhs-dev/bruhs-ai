@@ -3,6 +3,7 @@ mod management;
 pub(super) use management::{display_name, Page as ManagementPage};
 pub mod relay;
 mod selection;
+pub(super) use selection::task_rows;
 mod setup;
 pub use management::Edit as Management;
 
@@ -538,7 +539,7 @@ impl App for Paired {
                 .gap(0)
             }
             Screen::Open(inbox) => return inbox.view_for(bounds),
-            Screen::Tasks(board) => return board.view(bounds),
+            Screen::Tasks(board) => return board.view_for_mode(bounds, self.mode),
         }
         column(views).padding(16)
     }

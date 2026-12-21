@@ -7,6 +7,8 @@ mod keys;
 pub(crate) mod preferences;
 #[path = "search.rs"]
 mod search;
+#[path = "tasks.rs"]
+mod tasks;
 #[path = "usage.rs"]
 pub(crate) mod usage;
 #[path = "working.rs"]

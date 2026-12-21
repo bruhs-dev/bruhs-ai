@@ -115,7 +115,7 @@ impl Layout {
         title.saturating_add(detail).saturating_add(34).max(52)
     }
 
-    fn cell(&self, item: &Item) -> View<()> {
+    fn cell(&self, item: &Item, icon: Option<Raster>) -> View<()> {
         let glyph = |key, image| {
             label(key, "")
                 .width(self.side)
@@ -145,7 +145,9 @@ impl Layout {
                     }),
             );
         }
-        let image = if item.leading.is_some() {
+        let image = if let Some(image) = icon {
+            image
+        } else if item.leading.is_some() {
             asset!("server")
         } else {
             asset!("monitor")
@@ -162,16 +164,23 @@ impl Layout {
         .padding_xy(self.gap, 0)
     }
 
-    fn rows(self, rows: &Rows) -> Rows {
-        rows.clone()
-            .with_variable_cells(
-                display(74),
-                move |item| self.height(item),
-                move |item, _| self.cell(item),
-            )
-            .with_dynamic_type_limit(100)
-            .with_full_width_cells()
+    fn rows(self, rows: Rows, icon: Option<Raster>) -> Rows {
+        rows.with_variable_cells(
+            display(74),
+            move |item| self.height(item),
+            move |item, _| self.cell(item, icon),
+        )
+        .with_dynamic_type_limit(100)
+        .with_full_width_cells()
     }
+}
+
+pub(in crate::companion) fn task_rows(mode: ThemeMode, bounds: Rect, rows: Rows) -> Rows {
+    Layout {
+        gap: display(8),
+        ..Layout::new(mode, bounds)
+    }
+    .rows(rows, Some(asset!("list-checks")))
 }
 
 impl Paired {
@@ -226,7 +235,7 @@ impl Paired {
                 break;
             }
         }
-        let choices = list_box("hosts", "Computers", s.rows(rows), |id| {
+        let choices = list_box("hosts", "Computers", s.rows(rows.clone(), None), |id| {
             Action::Connection(Event::Choose(id))
         })
         .without_default_selection()
@@ -248,8 +257,13 @@ pub(super) fn managed_list(
     let s = Layout::new(mode, bounds);
     column([
         s.heading("manage-title", "Saved connections"),
-        list_box("managed-hosts", "Saved connections", s.rows(rows), choose)
-            .without_default_selection(),
+        list_box(
+            "managed-hosts",
+            "Saved connections",
+            s.rows(rows.clone(), None),
+            choose,
+        )
+        .without_default_selection(),
         back.control_style(ControlStyle {
             text: s.muted,
             ..Default::default()

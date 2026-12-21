@@ -28,7 +28,16 @@ fn notice(key: peel::Key, message: impl Into<peel::Caption>) -> View<Action> {
 }
 
 impl Board {
+    #[cfg(test)]
     pub(crate) fn view(&self, bounds: Rect) -> View<Action> {
+        self.view_for_mode(bounds, Default::default())
+    }
+
+    pub(crate) fn view_for_mode(
+        &self,
+        bounds: Rect,
+        mode: bruhs_ui::tokens::ThemeMode,
+    ) -> View<Action> {
         let root = self.selected.is_none() && self.form.is_none();
         let title = if root {
             "Tasks"
@@ -39,6 +48,9 @@ impl Board {
         } else {
             "Task"
         };
+        if cfg!(target_os = "ios") || bounds.height < 400. {
+            return self.mobile(bounds, mode, title, root);
+        }
         let idle = self.foreground && !self.busy();
         let mut body = vec![row([
             button(
@@ -106,12 +118,7 @@ impl Board {
             if snapshot.tasks.is_empty() {
                 body.push(label("empty-tasks", "No tasks"));
             } else {
-                let rows = Rows::new(
-                    (0u64..)
-                        .zip(&snapshot.tasks)
-                        .map(|(i, t)| Item::new(i, &*t.title).detail(status(t.state))),
-                )
-                .expect("distinct task rows");
+                let rows = self.rows();
                 body.push(
                     list_box("tasks-list", "Tasks", rows, |index| {
                         action(Edit::Open(index))
@@ -121,6 +128,21 @@ impl Board {
             }
         }
         column(body).gap(6).padding(12)
+    }
+
+    pub(super) fn rows(&self) -> Rows {
+        Rows::new(
+            self.state
+                .snapshot
+                .tasks
+                .iter()
+                .enumerate()
+                .map(|(index, task)| {
+                    Item::new(self.row_base.wrapping_add(index as u64), &*task.title)
+                        .detail(status(task.state))
+                }),
+        )
+        .expect("distinct task rows")
     }
 
     fn control(
@@ -154,7 +176,7 @@ impl Board {
         }
     }
 
-    fn approval(&self, task: &Task, index: usize) -> View<Action> {
+    pub(super) fn approval(&self, task: &Task, index: usize) -> View<Action> {
         let approval = &task.approvals[index];
         let count = task.approvals.len();
         let mut text = TextBuffer::default();
@@ -232,7 +254,7 @@ impl Board {
         column(controls).gap(6).scroll_y("task-approval", 300)
     }
 
-    fn detail(&self, task: &Task, bounds: Rect) -> View<Action> {
+    pub(super) fn detail(&self, task: &Task, bounds: Rect) -> View<Action> {
         let owner = self.state.snapshot.can_control;
         let history = self.history.get_or_init(|| {
             let mut text = TextBuffer::default();

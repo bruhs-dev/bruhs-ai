@@ -67,6 +67,9 @@ def check_controls(uid, bundle, device, layout):
         ("paired", ["--paired"]),
         ("usage-off", ["--paired", "--grouped-directory", "--usage-off"]),
         ("connections", ["--connections"]),
+        ("task-board", ["--task-board"]),
+        ("task-guest", ["--task-guest"]),
+        ("task-pending", ["--task-pending"]),
         ("settings", ["--paired", "--grouped-directory", "--settings"]),
         ("read-settings", ["--paired", "--grouped-directory", "--read-settings"]),
         ("offline-settings", ["--paired", "--grouped-directory", "--offline-settings"]),
@@ -90,6 +93,9 @@ def check_controls(uid, bundle, device, layout):
     try:
         simctl("ui", uid, "content_size", "accessibility-extra-large")
         check_flows(uid, device, [
+            ("task-board", ["--task-board"]),
+            ("task-guest", ["--task-guest"]),
+            ("task-pending", ["--task-pending"]),
             ("paired-working", ["--paired", "--grouped-directory", "--paired-working"]),
             ("paired-accessibility", ["--paired", "--sizing", "--rotate", "--accessibility-size"]),
         ])

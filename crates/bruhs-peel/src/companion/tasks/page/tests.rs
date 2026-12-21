@@ -24,7 +24,7 @@ impl App for Window {
     fn update(&mut self, action: Action, cx: &mut Context<Action>) {
         match action {
             Action::Connection(paired::Event::Tasks(edit)) => self.board.update(edit, cx),
-            Action::Connection(paired::Event::Disconnect | paired::Event::Failed(_)) => {
+            Action::Connection(paired::Event::List | paired::Event::Failed(_)) => {
                 self.disconnected = true
             }
             _ => panic!("unexpected action"),
@@ -421,4 +421,97 @@ fn task_creation_dispatches_reviewed_defaults_once_and_returns_to_the_list() {
     assert!(ui.node("task-form").is_none());
     ui.dispatch(submit);
     assert!(ui.take_requests().is_empty());
+}
+
+#[test]
+fn task_rows_ignore_a_pre_refresh_tap_when_the_host_reorders_work() {
+    let mut ui = window(state(true), |request| {
+        assert!(matches!(request, Request::Refresh));
+        let mut next = state(true);
+        Arc::get_mut(&mut next.snapshot).unwrap().tasks.reverse();
+        Ok(Outcome::Loaded(next))
+    });
+    let first = |ui: &Session<Window>| {
+        let peel::Control::List { rows, .. } = &ui.node("tasks-list").unwrap().control else {
+            unreachable!()
+        };
+        rows.items()[0].id
+    };
+    let old = first(&ui);
+    press(&mut ui, "tasks-refresh");
+    complete(&mut ui);
+    ui.dispatch(action(Edit::Open(old)));
+    assert!(
+        ui.node("tasks-list").is_some(),
+        "old task row opened a different task after refresh"
+    );
+    let next = first(&ui);
+    assert!(ui.input("tasks-list", Input::Open(next)));
+    assert_eq!(ui.node("task-title").unwrap().control.name(), "Work b");
+    assert!(ui.node("task-review").is_none());
+    assert!(ui.take_requests().is_empty());
+}
+
+#[test]
+fn task_connections_button_returns_to_saved_hosts_without_opening_setup() {
+    let hosts = || {
+        vec![paired::Computer::task_host("Test server".into(), || {
+            Ok(Connection {
+                name: "Test server".into(),
+                initial: state(false),
+                drafts: Default::default(),
+                perform: Arc::new(|_| panic!("unexpected request")),
+                save_draft: Arc::new(|_, _| panic!("unexpected draft")),
+            })
+        })]
+    };
+    let app = paired::Paired::new(move || Ok(hosts()))
+        .with_pairing(|_| panic!("unexpected pairing"))
+        .with_restore(move || Ok(paired::Launch::Choose(hosts())));
+    let mut ui = Session::new(app, 390., 844.);
+    let finish = |ui: &mut Session<paired::Paired>| {
+        let done = ui.take_requests().pop().unwrap().run().unwrap();
+        assert!(ui.complete(done));
+    };
+    finish(&mut ui);
+    assert!(ui.input("hosts", Input::Open(0)));
+    finish(&mut ui);
+    assert!(ui.input("tasks-back", Input::Activate));
+    assert!(
+        ui.node("loading").is_some(),
+        "Connections opened pairing setup instead of saved hosts"
+    );
+    finish(&mut ui);
+    assert!(ui.node("hosts").is_some());
+    assert!(ui.take_requests().is_empty());
+}
+
+#[test]
+fn task_uncertainty_leaves_a_reachable_list_in_compact_windows() {
+    let mut current = state(true);
+    current.pending = Some(Pending {
+        id: Uuid::from_u128(70),
+        description: "Send message".into(),
+        at: 70,
+    });
+    let mut ui = window(current, |_| panic!("unexpected request"));
+    for (width, height) in [(320., 240.), (844., 226.), (390., 680.)] {
+        ui.resize(width, height);
+        assert!(
+            ui.node("tasks-list").unwrap().bounds.height >= 44.,
+            "pending delivery collapsed the task list"
+        );
+        assert!(ui
+            .node("task-pending")
+            .unwrap()
+            .control
+            .name()
+            .contains("Send message"));
+        assert!(!ui.input("task-ack", Input::Activate));
+        assert!(!ui.input("task-new", Input::Activate));
+        assert!(ui.input("tasks-list", Input::Open(0)));
+        assert!(ui.node("task-title").is_some());
+        assert!(!ui.input("task-send", Input::Activate));
+        press(&mut ui, "tasks-back");
+    }
 }
