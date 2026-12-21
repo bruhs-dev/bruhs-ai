@@ -27,7 +27,7 @@ mod chat;
 #[cfg(target_os = "macos")]
 #[path = "appkit/chrome.rs"]
 mod chrome;
-#[cfg(all(target_os = "macos", feature = "test-support"))]
+#[cfg(target_os = "macos")]
 #[path = "appkit/code.rs"]
 mod code;
 #[cfg(target_os = "macos")]

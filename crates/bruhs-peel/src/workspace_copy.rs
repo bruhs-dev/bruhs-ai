@@ -478,6 +478,10 @@ fn patch(bytes: &[u8], changes: &Changes, written: u64) -> serde_json::Result<Ve
     }
     if let Some(prefs) = &changes.code {
         add(
+            "clone_host_folders",
+            serde_json::to_vec(&prefs.clone_host_folders)?,
+        );
+        add(
             "project_start_folder",
             serde_json::to_vec(&prefs.start_folder())?,
         );

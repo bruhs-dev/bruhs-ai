@@ -77,6 +77,7 @@ struct Workspace {
     thread_notifications: Option<serde_json::Value>,
     dictation_prefs: Option<serde_json::Value>,
     project_start_folder: Option<String>,
+    clone_host_folders: Option<bool>,
     maintenance: Option<serde_json::Value>,
     #[serde(default)]
     hidden_inline_thread_details: std::collections::BTreeSet<String>,
@@ -669,6 +670,7 @@ pub(super) fn decode_selecting(
         thread_notifications,
         dictation_prefs,
         project_start_folder,
+        clone_host_folders,
         maintenance,
         health_interval,
         hidden_inline_thread_details,
@@ -895,6 +897,7 @@ pub(super) fn decode_selecting(
             .and_then(|m| m.get("auto_pull"))
             .and_then(serde_json::Value::as_bool),
     );
+    sidebar.dock.code.prefs.clone_host_folders = clone_host_folders.unwrap_or_default();
     sidebar.layout.hidden = hidden_inline_thread_details
         .into_iter()
         .filter(|id| sidebar.threads.contains_key(id))

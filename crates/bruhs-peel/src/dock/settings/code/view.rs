@@ -393,18 +393,32 @@ impl Sidebar {
             |value| change(Change::StartFolder(value)),
             s,
         );
-        let new_projects = card(
-            vec![Setting::new(
-                (
-                    "settings-project-start-title",
-                    "settings-project-start-detail",
+        let mut options = vec![Setting::new(
+            (
+                "settings-project-start-title",
+                "settings-project-start-detail",
+            ),
+            "Default project folder",
+            "",
+        )
+        .view(Some(folder), (CONTROL_WIDTH, FIELD_HEIGHT), s)];
+        if cfg!(target_os = "macos") {
+            let title = "Group clones by host and owner";
+            options.push(
+                Setting::new(("settings-clone-title", "settings-clone-detail"), title, "").view(
+                    Some(switch(
+                        "settings-clone-host-folders",
+                        title,
+                        self.dock.code.prefs.clone_host_folders,
+                        change(Change::GroupClones),
+                        s,
+                    )),
+                    (SWITCH_WIDTH, SWITCH_WIDTH),
+                    s,
                 ),
-                "Default project folder",
-                "",
-            )
-            .view(Some(folder), (CONTROL_WIDTH, FIELD_HEIGHT), s)],
-            s,
-        );
+            );
+        }
+        let new_projects = card(options, s);
         page(vec![
             card(rows, s),
             section("settings-new-projects", "New projects", new_projects, s),

@@ -1,3 +1,4 @@
+pub(super) mod clone;
 use super::{Action, Project, Sidebar};
 use bruhs_models::logic::project_picker::{directory_input, matches_folder, split_path};
 use peel::{button, column, input, label, list_box, row, Context, Item, Rows, View};
@@ -15,6 +16,7 @@ pub(crate) const READ: &str = "project-directory";
 
 #[derive(Clone)]
 pub(crate) enum Event {
+    Clone(clone::Change),
     Linked(super::links::Change),
     Browse,
     Edit(String),
@@ -114,6 +116,7 @@ pub(super) struct Browser {
     entries: Rows,
     error: Option<String>,
     selecting: bool,
+    pub(super) clone_form: Option<clone::Form>,
 }
 
 impl Browser {
@@ -165,7 +168,10 @@ impl Browser {
         self.entries = Rows::new(items).expect("unique folder indices");
     }
 
-    pub(super) fn view(&self) -> View<Action> {
+    pub(super) fn view(&self, can_clone: bool) -> View<Action> {
+        if let Some(form) = &self.clone_form {
+            return form.view(&self.path);
+        }
         let body = if let Some(message) = &self.error {
             label("folder-error", message)
         } else if self.selecting || self.listing.is_none() {
@@ -178,7 +184,7 @@ impl Browser {
             })
             .wrap_navigation()
         };
-        column([
+        let mut controls = vec![
             input("project-path", "Folder path", &self.path, |value| {
                 Action::Folder(Event::Edit(value))
             })
@@ -194,12 +200,19 @@ impl Browser {
                     .width(112),
             ])
             .height(32),
-        ])
+        ];
+        if can_clone {
+            controls.insert(1, clone::open());
+        }
+        column(controls)
     }
 }
 
 impl Sidebar {
     pub(crate) fn folder(&mut self, event: Event, cx: &mut Context<Action>) {
+        if let Event::Clone(change) = event {
+            return self.clone_event(change, cx);
+        }
         if let Event::Linked(change) = event {
             return self.linked_event(change, cx);
         }
@@ -213,6 +226,7 @@ impl Sidebar {
                 entries: Rows::default(),
                 error: None,
                 selecting: false,
+                clone_form: None,
             };
             let start = self.dock.code.prefs.start_folder().map_or_else(
                 || "~/".to_owned(),
@@ -227,7 +241,16 @@ impl Sidebar {
             return;
         };
         match event {
-            Event::Browse | Event::Linked(_) => unreachable!(),
+            Event::Browse | Event::Linked(_) | Event::Clone(_) => unreachable!(),
+            Event::Edit(path) if browser.clone_form.is_some() => {
+                if let Some(form) = &mut browser.clone_form {
+                    if !form.running {
+                        form.error = None;
+                        browser.edit(path, cx);
+                    }
+                }
+            }
+            Event::Choose | Event::Enter(_) if browser.clone_form.is_some() => (),
             Event::Edit(path) => browser.edit(path, cx),
             Event::Listed(Ok(list)) => {
                 browser.listing = Some(list);

@@ -295,32 +295,96 @@ fn refresh(form: &Form) -> View<Action> {
 }
 
 impl Sidebar {
-    fn welcome_view(&self) -> Vec<View<Action>> {
-        let mut body = vec![heading("welcome-title", "Welcome to bruhs").height(32)];
-        let mut add = |key, title, explanation: (Key, &str), destination| {
-            body.push(
-                row([
-                    message(explanation.0, explanation.1),
-                    control(key, title, Edit::Go(destination)).width(164),
+    fn welcome_view(&self, narrow: bool) -> Vec<View<Action>> {
+        let theme = appearance::theme();
+        static FACE: std::sync::LazyLock<peel::Drawing> = std::sync::LazyLock::new(|| {
+            let items = bruhs_models::logic::dither::bruh_dots(64.)
+                .into_iter()
+                .map(|dot| {
+                    let peel::Rgb(r, g, b) = peel::Rgb::from_hex(dot.rgb());
+                    let points = (0..12)
+                        .map(|i| {
+                            let (sin, cos) = (f64::from(i) * std::f64::consts::TAU / 12.).sin_cos();
+                            (
+                                f64::from(dot.x) + cos * f64::from(dot.radius),
+                                f64::from(dot.y) + sin * f64::from(dot.radius),
+                            )
+                        })
+                        .collect();
+                    peel::DrawItem::Path {
+                        points,
+                        closed: true,
+                        fill: Some([r, g, b, 255]),
+                        stroke: None,
+                    }
+                })
+                .collect();
+            peel::Drawing {
+                background: [0; 4],
+                items,
+            }
+        });
+        let mut actions = vec![row([
+            peel::drawing("welcome-face", "bruhs", FACE.clone(), |_| None).width(64),
+            spacer(),
+        ])
+        .height(64)];
+        let mut add =
+            |key, title: &str, name_key, name: &str, detail_key, detail: &str, destination| {
+                let go = control(key, title, Edit::Go(destination))
+                    .width(116)
+                    .control_style(ControlStyle {
+                        border: Some(appearance::pane_border(theme.surface)),
+                        fill: Some(theme.surface),
+                        radius: 7,
+                        text: appearance::small_action(),
+                        accessibility_label: Some(format!("{title}, {detail}")),
+                        ..Default::default()
+                    });
+                let lines = detail
+                    .chars()
+                    .count()
+                    .div_ceil(if narrow { 35 } else { 31 })
+                    .clamp(1, 8);
+                let h = u16::try_from(lines).expect("bounded welcome text") * 20;
+                let copy = column([
+                    label(name_key, name).height(22),
+                    message(detail_key, detail).height(h),
                 ])
-                .gap(8)
-                .height(52)
-                .center_items(),
-            );
-        };
+                .gap(3)
+                .height(h + 25);
+                actions.push(if narrow {
+                    column([copy, row([go, spacer()]).height(32)])
+                        .gap(8)
+                        .height(h + 65)
+                } else {
+                    row([copy, go]).center_items().gap(12).height(h + 28)
+                });
+            };
         if self.dock.runtimes.available() {
             add(
                 "welcome-open-agents",
                 "View agents",
-                ("welcome-providers", "Check installed coding agents."),
+                "welcome-agent-title",
+                "Coding agents",
+                "welcome-providers",
+                &self.dock.runtimes.welcome_summary(),
                 Destination::Agents,
             );
         }
         if self.can_choose_project() {
+            let description = if self.offers_clone() {
+                "Open a local folder or clone a Git repository."
+            } else {
+                "Open a local project folder."
+            };
             add(
                 "welcome-open-project",
                 "Add project",
-                ("welcome-projects", "Open a local project folder."),
+                "welcome-project-title",
+                "Projects",
+                "welcome-projects",
+                description,
                 Destination::Project,
             );
         }
@@ -328,7 +392,10 @@ impl Sidebar {
             add(
                 "welcome-open-phone",
                 "Set up phone",
-                ("welcome-phone", "Pair your phone with this Mac."),
+                "welcome-mobile-title",
+                "Mobile app",
+                "welcome-phone",
+                "Pair your phone with this host.",
                 Destination::Phone,
             );
         }
@@ -342,7 +409,10 @@ impl Sidebar {
                 add(
                     "welcome-import",
                     "Import thread",
-                    ("welcome-chats", "Review an existing conversation."),
+                    "welcome-thread-title",
+                    "Conversations",
+                    "welcome-chats",
+                    "Review an existing conversation.",
                     Destination::Thread,
                 );
             }
@@ -350,30 +420,42 @@ impl Sidebar {
                 add(
                     "welcome-move-in",
                     MOVE_IN_TITLE,
-                    (
-                        "welcome-personas",
-                        "Bring a persona or memory into your crew.",
-                    ),
+                    "welcome-crew-title",
+                    "Crew",
+                    "welcome-personas",
+                    "Bring a persona or memory into your crew.",
                     Destination::Move,
                 );
             }
         }
-        body.push(spacer());
-        body.push(
+        vec![
             row([
-                spacer(),
-                control("welcome-close", "Close", Edit::Close).width(94),
+                heading("welcome-title", "Welcome to bruhs"),
+                control("welcome-close", "×", Edit::Close)
+                    .width(32)
+                    .control_style(ControlStyle {
+                        accessibility_label: Some("Close".into()),
+                        ..Default::default()
+                    }),
             ])
-            .height(34),
-        );
-        body
+            .height(32)
+            .center_items(),
+            spacer()
+                .height(1)
+                .background(appearance::pane_border(theme.surface)),
+            column(actions)
+                .padding_xy(12, 8)
+                .gap(20)
+                .scroll_y_fit("welcome-actions")
+                .scroll_label("Set up this device"),
+        ]
     }
     pub(in crate::dock) fn move_in_dialog(&self, bounds: Rect) -> Option<Dialog<Action>> {
         let welcome = self.dock.move_in.welcome.is_some();
-        let width = (bounds.width - 24.).clamp(0., if welcome { 552. } else { 680. });
-        let height = (bounds.height - 24.).clamp(0., if welcome { 438. } else { 584. });
+        let width = (bounds.width - 24.).clamp(0., if welcome { 448. } else { 680. });
+        let height = (bounds.height - 24.).clamp(0., if welcome { 564. } else { 584. });
         let body = if welcome {
-            self.welcome_view()
+            self.welcome_view(bounds.width < 740.)
         } else {
             self.dock
                 .move_in

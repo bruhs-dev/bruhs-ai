@@ -34,6 +34,10 @@ impl Scene {
             "settings-project-edit",
             "script-command",
             "settings-project-list",
+            "project-clone-show",
+            "project-clone-remote",
+            "project-clone-error",
+            "draft",
         ];
         if find_control(w, ready[step]).is_none() {
             return Some(step);
@@ -124,6 +128,42 @@ impl Scene {
                     "repository"
                 );
                 capture(w, &self.dir, "restored");
+                press(w, "settings-clone-host-folders");
+                type_field(
+                    w,
+                    "settings-project-start-folder",
+                    self._root.path().to_str().expect("folder"),
+                );
+                capture(w, &self.dir, "group-clones");
+                press(w, "settings-close");
+                press(w, "project-crumb");
+            }
+            9 => {
+                capture(w, &self.dir, "folders");
+                press(w, "project-clone-show");
+            }
+            10 => {
+                capture(w, &self.dir, "clone");
+                type_field(w, "project-clone-remote", "invalid");
+                enter(w);
+            }
+            11 => {
+                capture(w, &self.dir, "clone-error");
+                type_field(
+                    w,
+                    "project-clone-remote",
+                    "https://example.invalid/team/garden.git",
+                );
+                press(w, "project-clone-submit");
+            }
+            12 => {
+                assert!(self
+                    ._root
+                    .path()
+                    .join("example.invalid/team/garden")
+                    .is_dir());
+                assert!(find_control(w, "project-clone-remote").is_none());
+                capture(w, &self.dir, "cloned");
                 return None;
             }
             _ => unreachable!(),
@@ -157,7 +197,7 @@ impl Scene {
 }
 
 pub(super) fn run(dir: PathBuf) -> std::io::Result<()> {
-    let root = bruhs_os::temp::tempdir()?;
+    let root = bruhs_os::temp::tempdir_in(bruhs_os::BaseDirs::new().expect("home").home_dir())?;
     let project = root.path().join("Orchard");
     fs::create_dir(&project)?;
     let project = project.canonicalize()?;
@@ -171,6 +211,7 @@ pub(super) fn run(dir: PathBuf) -> std::io::Result<()> {
         }))?,
     )?;
     let services = DesktopServices::from(FileStore::new(|_, _| unreachable!(), |_| false))
+        .with_code(super::code::Fixture)
         .with_desktop_workspace(path.clone())
         .with_live_store(path.clone());
     let model = desktop_with_files(

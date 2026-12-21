@@ -21,6 +21,13 @@ impl Host {
 }
 
 impl CodeHost for Host {
+    #[cfg(target_os = "macos")]
+    fn clone_project(&self, base: &Path, remote: &str, grouped: bool) -> Result<PathBuf, String> {
+        self.runtime
+            .block_on(bruhs_core::git::clone_project(base, remote, grouped))
+            .map_err(|e| e.to_string())
+    }
+
     fn delivery(&self) -> Result<DeliveryPreferences, String> {
         self.runtime
             .block_on(ServerClient::workbench_client().delivery_preferences(None))

@@ -215,6 +215,24 @@ pub(super) fn select_key(provider: AgentProvider) -> Key {
 }
 
 impl Runtimes {
+    pub(in crate::dock) fn welcome_summary(&self) -> String {
+        if !self.checked || self.read_error.is_some() {
+            return "Check installed coding agents and available updates.".into();
+        }
+        let installed = self
+            .checks
+            .iter()
+            .filter_map(|entry| {
+                let version = entry.version.as_deref()?.trim();
+                (!version.is_empty()).then(|| format!("{} {version}", entry.provider.label()))
+            })
+            .collect::<Vec<_>>();
+        if installed.is_empty() {
+            "Choose a coding agent for this machine.".into()
+        } else {
+            installed.join(", ")
+        }
+    }
     pub(crate) fn available(&self) -> bool {
         self.host.is_some()
     }

@@ -317,3 +317,38 @@ fn move_in_retries_after_a_lost_reply_without_creating_a_second_bruh() {
     assert!(crew.agents[0].memory.is_empty());
     assert_eq!(pending_memory_proposals(&crew, &crew.agents[0].id).len(), 1);
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn move_in_welcome_keeps_setup_actions_reachable_at_short_heights() {
+    let mut app = crate::chat::build(
+        "Orchard".into(),
+        Some("/fixture/Orchard".into()),
+        "codex/fixture".into(),
+        Box::new(|_| unreachable!()),
+    );
+    let root = bruhs_os::temp::tempdir().unwrap();
+    app.dock.library.source = Some(root.path().join("desktop.json"));
+    app.dock.library.writable = true;
+    app.dock.phone.available = true;
+    app.install_imports(None, Some((Arc::new(Fixture::default()), true)));
+    let mut ui = Session::with_scroll_areas(app, 430., 240.);
+    assert!(ui.node("welcome-close").is_some());
+    assert!(
+        ui.scroll_areas()
+            .iter()
+            .any(|area| area.key == "welcome-actions"),
+        "short welcome window has no scrollable setup actions"
+    );
+    for key in [
+        "welcome-open-project",
+        "welcome-open-phone",
+        "welcome-move-in",
+        "welcome-close",
+    ] {
+        let node = ui.node(key).expect(key);
+        assert!(node.bounds.height >= 28., "{key}");
+    }
+    assert!(ui.dismiss_dialog());
+    assert_eq!(ui.take_focus(), Some("draft"));
+}

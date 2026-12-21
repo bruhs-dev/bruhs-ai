@@ -57,9 +57,9 @@ impl Picker {
         }
     }
 
-    fn view(&self, can_clear: bool, tasks: bool, linked: bool) -> View<Action> {
+    fn view(&self, can_clear: bool, tasks: bool, linked: bool, can_clone: bool) -> View<Action> {
         if let Some(browser) = &self.browser {
-            return browser.view();
+            return browser.view(can_clone);
         }
         let list = if self.rows.items().is_empty() {
             let empty = if self.query.trim().is_empty() {
@@ -93,7 +93,7 @@ impl Picker {
                 .width(138),
             );
         }
-        column([
+        let mut controls = vec![
             input(
                 "project-filter",
                 "Search projects",
@@ -105,7 +105,11 @@ impl Picker {
             .height(32),
             list,
             row(buttons).height(32),
-        ])
+        ];
+        if can_clone {
+            controls.insert(1, browser::clone::open());
+        }
+        column(controls)
     }
 }
 
@@ -134,8 +138,10 @@ impl Sidebar {
         if let Some(menu) = &picker.hero {
             return Some(menu.dialog(picker, bounds));
         }
-        let width = (bounds.width - 24.).clamp(0., 640.);
-        let height = (bounds.height - 36.).clamp(0., 460.);
+        let form = picker.browser.as_ref().and_then(|b| b.clone_form.as_ref());
+        let width = (bounds.width - 24.).clamp(0., if form.is_some() { 576. } else { 640. });
+        let height =
+            (bounds.height - 36.).clamp(0., form.map_or(460., browser::clone::Form::height));
         let tasks = self.dock.page == crate::dock::Page::Tasks;
         let can_clear =
             tasks || self.allows_general_chat() && self.threads[&self.current].project.is_some();
@@ -146,7 +152,13 @@ impl Sidebar {
                 width,
                 height,
             },
-            body: if let Some(page) = &picker.links {
+            body: if form.is_some() {
+                column([
+                    heading("project-title", "Clone repository").height(28),
+                    picker.view(false, false, false, false),
+                ])
+                .gap(10)
+            } else if let Some(page) = &picker.links {
                 page.view()
             } else {
                 column([
@@ -156,13 +168,20 @@ impl Sidebar {
                     ])
                     .height(32)
                     .center_items(),
-                    picker.view(can_clear, tasks, self.has_linked_projects()),
+                    picker.view(
+                        can_clear,
+                        tasks,
+                        self.has_linked_projects(),
+                        self.offers_clone(),
+                    ),
                 ])
             }
             .padding(12)
             .background(appearance::theme().surface)
             .corner_radius(12),
-            dismiss: if picker.links.is_some() {
+            dismiss: if form.is_some() {
+                browser::clone::cancel()
+            } else if picker.links.is_some() {
                 links::back()
             } else {
                 Action::CloseProjects

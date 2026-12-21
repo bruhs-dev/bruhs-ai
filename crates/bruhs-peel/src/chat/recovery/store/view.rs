@@ -151,6 +151,7 @@ fn root(state: &Workspace) -> serde_json::Result<Map<String, Value>> {
     put("quota_recoveries", to(&state.quota_recoveries)?);
     if let Some(code) = &state.peel_code {
         put("project_start_folder", to(&code.start_folder())?);
+        put("clone_host_folders", to(&code.clone_host_folders)?);
         put("maintenance", json!({ "auto_pull": code.auto_pull }));
     }
     put(

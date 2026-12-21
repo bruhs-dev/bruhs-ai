@@ -60,6 +60,20 @@ impl Host {
 }
 
 impl CodeHost for Host {
+    fn clone_project(&self, base: &Path, remote: &str, grouped: bool) -> Result<PathBuf, String> {
+        self.chosen.lock().unwrap().push(base.to_owned());
+        if remote != "https://example.invalid/team/orchard.git" {
+            return Err("Check the repository address.".into());
+        }
+        let result = base.join(if grouped {
+            "example.invalid/team/orchard"
+        } else {
+            "orchard"
+        });
+        std::fs::create_dir_all(&result).unwrap();
+        Ok(result)
+    }
+
     fn delivery(&self) -> Result<DeliveryPreferences, String> {
         *self.reads.lock().unwrap() += 1;
         if *self.fail.lock().unwrap() {
@@ -1058,4 +1072,105 @@ fn apple_settings_opens_the_selected_checkout_and_returns_to_its_directory_row()
     assert!(ui.dismiss_dialog());
     assert_eq!(ui.take_focus(), Some(PROJECT_LIST));
     assert_eq!(ui.node(PROJECT_LIST).unwrap().selected, Some(1));
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn projects_clone_grouping_roundtrips_through_a_workspace_copy() {
+    let dir = bruhs_os::temp::tempdir().unwrap();
+    let source = dir.path().join("original");
+    let copy = dir.path().join("copy");
+    let original = r#"{"threads":[{"id":"t","title":"Thread","project_name":"","messages":[]}],
+        "clone_host_folders":true,"project_start_folder":"/desktop/src"}"#;
+    std::fs::write(&source, original).unwrap();
+    let mut model = crate::workspace_copy::create_copy(&source, &copy).unwrap();
+    model.dock.code.host = Some(Host::new() as Arc<dyn CodeHost>);
+    let mut ui = Session::new(model, 1280., 900.);
+    settings(&mut ui);
+    assert!(ui.input(PROJECTS_LINK, Input::Activate));
+    assert!(
+        ui.input("settings-clone-host-folders", Input::Activate),
+        "Projects omitted clone grouping"
+    );
+    run(&mut ui);
+    drop(ui);
+    let saved: serde_json::Value = serde_json::from_slice(&std::fs::read(&copy).unwrap()).unwrap();
+    assert_eq!(saved["clone_host_folders"], false);
+    assert_eq!(saved["project_start_folder"], "/desktop/src");
+    assert_eq!(std::fs::read_to_string(&source).unwrap(), original);
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn projects_clone_form_rejects_blank_input_and_returns_to_the_folder_browser() {
+    let host = Host::new();
+    let mut ui = open(&host, PROJECTS_LINK);
+    assert!(ui.input(ADD_PROJECT, Input::Activate));
+    assert!(
+        ui.input("project-clone-show", Input::Activate),
+        "project picker lacks Clone repository"
+    );
+    assert_eq!(ui.take_focus(), Some("project-clone-remote"));
+    assert!(ui.input("project-clone-remote", Input::Edit("   ".into())));
+    assert!(ui.input("project-clone-remote", Input::Activate));
+    assert_eq!(label(&ui, "project-clone-error"), "Enter a repository URL.");
+    assert!(ui.dismiss_dialog());
+    assert!(ui.node("project-clone-remote").is_none());
+    assert_eq!(ui.take_focus(), Some("project-path"));
+    assert!(ui.dismiss_dialog());
+    assert!(ui.node("project-path").is_none());
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn projects_clone_success_and_dismissed_completion_never_retarget_a_different_picker() {
+    for dismissed in [false, true] {
+        let home = bruhs_os::BaseDirs::new().unwrap();
+        let dir = bruhs_os::temp::tempdir_in(home.home_dir()).unwrap();
+        let base = dir.path().canonicalize().unwrap();
+        let host = Host::new();
+        let mut ui = window(Some(&host));
+        assert!(ui.input("draft", Input::Edit("Keep my draft".into())));
+        settings(&mut ui);
+        assert!(ui.input(PROJECTS_LINK, Input::Activate));
+        assert!(ui.input(START_FOLDER, Input::Edit(base.display().to_string())));
+        assert!(ui.input("settings-clone-host-folders", Input::Activate));
+        assert!(ui.input(ADD_PROJECT, Input::Activate));
+        run(&mut ui);
+        assert!(ui.input("project-clone-show", Input::Activate));
+        let remote = "project-clone-remote";
+        assert!(ui.input(remote, Input::Edit("bad".into())));
+        assert!(ui.input(remote, Input::Activate));
+        run(&mut ui);
+        assert_eq!(
+            label(&ui, "project-clone-error"),
+            "Check the repository address."
+        );
+        assert_eq!(ui.take_focus(), Some(remote));
+        assert!(ui.input(
+            remote,
+            Input::Edit(" https://example.invalid/team/orchard.git ".into())
+        ));
+        assert!(ui.input("project-clone-submit", Input::Activate));
+        assert!(!enabled(&ui, "project-clone-submit"));
+        if dismissed {
+            assert!(ui.dismiss_dialog());
+            assert!(ui.input("project-crumb", Input::Activate));
+        }
+        run(&mut ui);
+        assert_eq!(*host.chosen.lock().unwrap(), [base.clone(), base.clone()]);
+        let model = ui.model();
+        let thread = &model.threads[&model.current];
+        assert_eq!(thread.draft, "Keep my draft");
+        assert_eq!(model.picker.is_some(), dismissed);
+        assert_eq!(thread.project.is_none(), dismissed);
+        assert!(model
+            .projects
+            .iter()
+            .any(|p| Path::new(&p.path) == base.join("example.invalid/team/orchard")));
+        if !dismissed {
+            assert_eq!(model.project_name(thread), "orchard");
+            assert_eq!(ui.take_focus(), Some("draft"));
+        }
+    }
 }

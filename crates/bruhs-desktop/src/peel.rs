@@ -365,10 +365,11 @@ fn desktop_with_preferences(
     #[cfg(target_os = "macos")]
     let projects = preferences.project_links.take();
 
-    let code_preferences = chat::CodePreferences::from_desktop(
+    let mut code_preferences = chat::CodePreferences::from_desktop(
         preferences.project_start_folder.as_deref(),
         preferences.maintenance.as_ref().map(|m| m.auto_pull),
     );
+    code_preferences.clone_host_folders = preferences.clone_host_folders;
     let proactive_panels = preferences.proactive_panels();
     let open_pull_links = preferences.open_pull_links_in_app();
     let project_auto_pull: Vec<_> = preferences.project_auto_pull().collect();

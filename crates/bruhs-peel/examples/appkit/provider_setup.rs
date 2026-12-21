@@ -31,7 +31,8 @@ struct Calls {
     custom: std::sync::Mutex<Option<AcpInstance>>,
 }
 
-struct Fixture(Arc<Calls>);
+#[derive(Default)]
+pub(super) struct Fixture(Arc<Calls>);
 
 impl RuntimeHost for Fixture {
     fn inventory(&self) -> RuntimeInventory {
