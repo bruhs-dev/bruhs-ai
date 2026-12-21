@@ -646,6 +646,8 @@ impl Mounted {
                 widget.setImageHugsTitle(hints.as_ref().is_some_and(|s| s.centered && !s.leading));
                 widget.setImagePosition(if compact {
                     NSCellImagePosition::ImageOnly
+                } else if image.is_some() && hints.as_ref().is_some_and(|s| s.svg_above_title) {
+                    NSCellImagePosition::ImageAbove
                 } else if image.is_some() {
                     NSCellImagePosition::ImageLeft
                 } else {

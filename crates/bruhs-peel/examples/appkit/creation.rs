@@ -411,3 +411,17 @@ pub(super) fn run(directory: PathBuf) -> std::io::Result<()> {
     });
     peel::run("Peel checks", 1280, 820, model)
 }
+
+pub(super) fn assert_visible(view: &objc2_app_kit::NSView, key: &str) {
+    let visible = view.visibleRect();
+    let bounds = view.bounds();
+    assert!(
+        bounds.size.width > 0.
+            && bounds.size.height > 0.
+            && visible.origin.x <= bounds.origin.x
+            && visible.origin.y <= bounds.origin.y
+            && visible.origin.x + visible.size.width >= bounds.origin.x + bounds.size.width
+            && visible.origin.y + visible.size.height >= bounds.origin.y + bounds.size.height,
+        "clipped {key}: {visible:?} does not cover {bounds:?}"
+    );
+}

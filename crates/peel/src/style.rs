@@ -245,6 +245,10 @@ pub struct ControlStyle {
     pub svg_size: Option<u16>,
     /// Extra points between a leading SVG and its button title on AppKit.
     pub svg_spacing: u16,
+    /// AppKit places this button's image above the title.
+    pub svg_above_title: bool,
+    /// In an AppKit dialog, Tab and Shift-Tab leave this editor instead of inserting text.
+    pub tab_moves_focus: bool,
     /// A decorative trailing template, in points. AppKit uses horizontal
     /// text padding on both sides of a leading image and trailing accessory.
     /// UIKit accepts PNG bytes alongside a trailing caption or in place of the

@@ -260,3 +260,42 @@ fn global_capture_live_store_reopens_the_linked_task_and_rejects_a_second_writer
         after["work_items"][0]["id"]
     );
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn global_capture_tall_type_tabs_keep_the_editor_and_footer_reachable() {
+    let root = bruhs_os::temp::tempdir().unwrap();
+    let path = root.path().join("desktop.json");
+    let mut ui = Session::with_scroll_areas(model(&path), 640., 480.);
+    ui.take_requests();
+    assert!(ui.shortcut(shortcut(), Some("draft")));
+    assert_eq!(ui.take_focus(), Some(TEXT));
+    for (width, height) in [(640., 480.), (1280., 820.), (480., 340.), (390., 270.)] {
+        ui.resize(width, height);
+        let first = ui.node("capture-task").expect("first choice").bounds;
+        let last = ui.node("capture-message").expect("last choice").bounds;
+        assert!(
+            first.height >= 48.,
+            "Capture type buttons need room for an icon above each label"
+        );
+        assert!(last.height >= 48.);
+        assert_eq!(last.y > first.y, width < 508.);
+        let editor = ui.node(TEXT).unwrap();
+        assert!(
+            editor.bounds.height >= 85.,
+            "small editor: {:?}",
+            editor.bounds
+        );
+        let save = ui.node("capture-save").unwrap();
+        assert!(save.scroll.is_none());
+        assert!(save.bounds.y + save.bounds.height <= height && save.bounds.height >= 30.);
+        if height < 350. {
+            assert!(
+                editor.scroll.is_some(),
+                "Capture body must scroll above the footer"
+            );
+        }
+    }
+    assert!(ui.input("capture-cancel", Input::Activate));
+    assert!(!path.exists());
+}

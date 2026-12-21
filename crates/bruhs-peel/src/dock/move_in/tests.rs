@@ -352,3 +352,56 @@ fn move_in_welcome_keeps_setup_actions_reachable_at_short_heights() {
     assert!(ui.dismiss_dialog());
     assert_eq!(ui.take_focus(), Some("draft"));
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn move_in_chooses_named_personas_and_rejects_delayed_choices_after_another_scan() {
+    let (_root, mut ui, host) = workspace(true);
+    click(&mut ui, "welcome-move-in");
+    let list = "move-in-personas";
+    let node = ui
+        .node(list)
+        .expect("Move in needs a direct list of detected personas");
+    let Control::List { rows, activate, .. } = &node.control else {
+        panic!("missing persona list")
+    };
+    assert_eq!(rows.items().len(), 2);
+    let hazel = &rows.items()[0];
+    let fern = &rows.items()[1];
+    assert_eq!(hazel.label.as_ref(), "Hazel");
+    assert_eq!(fern.label.as_ref(), "Fern");
+    assert!(fern.detail.as_deref().is_some_and(|path| !path.is_empty()));
+    assert_eq!(node.selected, Some(hazel.id));
+    let delayed = activate(fern.id);
+    let fern_id = fern.id;
+    assert!(ui.input(list, Input::Down));
+    assert!(ui.input(list, Input::Activate));
+    let preview = |ui: &Session<Sidebar>| {
+        let Control::Document { text, .. } = &ui.node("move-in-preview").expect("preview").control
+        else {
+            panic!("expected review")
+        };
+        text.text()
+    };
+    assert!(preview(&ui).starts_with("Fern\n"));
+    assert_eq!(ui.node(list).unwrap().selected, Some(fern_id));
+    click(&mut ui, "move-in-hermes");
+    assert!(preview(&ui).starts_with("Hazel\n"));
+    ui.dispatch(delayed.clone());
+    assert!(preview(&ui).starts_with("Hazel\n"));
+    click(&mut ui, "move-in-openclaw");
+    assert!(preview(&ui).starts_with("Fern\n"));
+    assert_eq!(ui.node(list).unwrap().selected, Some(fern_id));
+    click(&mut ui, "move-in-look");
+    assert!(!ui.input(list, Input::Open(fern_id)));
+    ui.dispatch(delayed);
+    assert!(preview(&ui).starts_with("Hazel\n"));
+    click(&mut ui, "move-in-next");
+    assert!(preview(&ui).starts_with("Fern\n"));
+    assert!(ui.input(list, Input::Up));
+    assert!(ui.input(list, Input::Activate));
+    click(&mut ui, "move-in-make");
+    let form = ui.model().dock.move_in.form.as_ref().unwrap();
+    assert_eq!(form.creation.as_ref().unwrap().1.draft.name, "Hazel");
+    assert!(host.calls.lock().unwrap().is_empty());
+}

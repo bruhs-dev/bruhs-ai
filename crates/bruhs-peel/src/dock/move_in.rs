@@ -15,6 +15,7 @@ const READ: Key = "move-in-scan";
 const LOAD: Key = "move-in-crew";
 const WRITE: Key = "move-in-apply";
 const FOLDER_FIELD: Key = "move-in-folder";
+const PERSONAS: Key = "move-in-personas";
 const ANSWER: Key = "move-in-answer";
 
 #[derive(Clone)]
@@ -28,6 +29,7 @@ pub(crate) enum Edit {
     Scan,
     Scanned(Result<Arc<AgentScan>, String>),
     Cycle,
+    ChoosePersona(u64),
     Copy,
     Answer(String),
     Target,
@@ -109,6 +111,7 @@ impl Dock {
 
 #[derive(Default)]
 struct Pane {
+    first: u64,
     folder: String,
     scan: Option<Arc<AgentScan>>,
     index: usize,
@@ -430,8 +433,31 @@ impl Sidebar {
             Edit::Scanned(result) => {
                 form.loading = false;
                 match result {
-                    Ok(scan) => form.pane_mut().scan = Some(scan),
+                    Ok(scan) => {
+                        let pane = form.pane_mut();
+                        pane.first = picker.serial;
+                        picker.serial += scan.personas.len() as u64;
+                        pane.scan = Some(scan);
+                    }
                     Err(e) => form.status = e,
+                }
+            }
+            Edit::ChoosePersona(id) if form.creation.is_none() && form.source().is_some() => {
+                let pane = form.pane_mut();
+                let Some(index) = id
+                    .checked_sub(pane.first)
+                    .and_then(|value| usize::try_from(value).ok())
+                else {
+                    return;
+                };
+                if let Some(candidate) =
+                    pane.scan.as_ref().and_then(|scan| scan.personas.get(index))
+                {
+                    pane.index = index;
+                    cx.announce(&format!(
+                        "Selected {}",
+                        without_hidden_chars(&candidate.name)
+                    ));
                 }
             }
             Edit::Cycle => {
@@ -443,6 +469,9 @@ impl Sidebar {
                     .filter(|n| *n > 0)
                 {
                     pane.index = (pane.index + 1) % n;
+                    if cfg!(target_os = "macos") {
+                        cx.select(PERSONAS, pane.first + pane.index as u64);
+                    }
                 }
             }
             Edit::Copy => {

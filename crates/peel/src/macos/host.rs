@@ -78,8 +78,11 @@ impl<M: App> Host<M> {
         if self.covered.is_none() && !matches!(key, DialogKey::Move(_)) {
             return false;
         }
-        let Some((&id, control)) = self.mounted.iter().find(|(_, control)| {
+        let Some((&id, control)) = self.mounted.iter().find(|(id, control)| {
             let enabled = match &control.widget {
+                Widget::Editor(editor) if matches!(key, DialogKey::Tab { .. }) => {
+                    !NSTextInputClient::hasMarkedText(&*editor.view) && self.tab_leaves_editor(id)
+                }
                 Widget::Button(button) => button.isEnabled(),
                 #[cfg(feature = "reference-appkit")]
                 Widget::Drawn(button) => button.enabled(),
@@ -106,15 +109,7 @@ impl<M: App> Host<M> {
             }
             DialogKey::Activate => self.event(Event::Input(id, Input::Activate)),
             DialogKey::Cancel => unreachable!(),
-            DialogKey::Tab { reverse } => {
-                let keys = self.key_views();
-                let Some(index) = keys.iter().position(|view| *view == control.responder()) else {
-                    return false;
-                };
-                let step = if reverse { keys.len() - 1 } else { 1 };
-                self.window
-                    .makeFirstResponder(Some(keys[(index + step) % keys.len()]))
-            }
+            DialogKey::Tab { reverse } => self.tab_from(control, reverse),
         }
     }
 

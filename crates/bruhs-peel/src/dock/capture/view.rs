@@ -25,6 +25,7 @@ impl Form {
         let width = (bounds.width - 24.).clamp(0., 548.);
         let compact = width < 484.;
         let height = (bounds.height - 24.).clamp(0., if compact { 404. } else { 368. });
+        let stack_icons = cfg!(target_os = "macos") && width >= 320.;
         let theme = appearance::theme();
         let saving = self.pending.is_some();
         let choice = |&kind: &Kind| {
@@ -37,11 +38,17 @@ impl Form {
                     text: appearance::small_action(),
                     centered: true,
                     svg: (width >= 320.).then(|| appearance::icon(icon, "").bytes),
-                    svg_spacing: 5,
-                    text_padding: Some((7, 0)),
-                    svg_size: Some(14),
+                    svg_above_title: stack_icons,
+                    svg_spacing: if stack_icons { 0 } else { 5 },
+                    text_padding: (!stack_icons).then_some((7, 0)),
+                    svg_size: Some(if stack_icons { 16 } else { 14 }),
                     ..Default::default()
                 });
+            let control = if stack_icons {
+                control.fill_height()
+            } else {
+                control
+            };
             if selected {
                 control.background(theme.selection).corner_radius(7)
             } else {
@@ -50,7 +57,11 @@ impl Form {
         };
         let mut children = vec![heading("capture-title", "Capture anything").height(26)];
         for group in Kind::ALL.chunks(if compact { 3 } else { 5 }) {
-            children.push(row(group.iter().map(choice)).gap(3).height(34));
+            children.push(row(group.iter().map(choice)).gap(3).height(if stack_icons {
+                52
+            } else {
+                34
+            }));
         }
         let hint = |key, text: &'static str| {
             let lines = appearance::wrapped_lines(text, width - 40., 8.5).clamp(1, 3);
@@ -70,6 +81,7 @@ impl Form {
                 edit(Edit::Text(text))
             })
             .control_style(ControlStyle {
+                tab_moves_focus: true,
                 text_padding: Some((12, 10)),
                 fill: Some(theme.surface),
                 ..appearance::outline(&theme, theme.surface)
@@ -79,6 +91,16 @@ impl Form {
             children.push(hint("capture-error", error));
         } else {
             children.push(hint("capture-hint", guidance(self.kind)));
+        }
+        if cfg!(target_os = "macos") {
+            let main = children.split_off(1);
+            let body = column(main).gap(9);
+            let minimum = body.natural_height() + 92.;
+            use bruhs_models::num::ToIntSaturating;
+            children.push(
+                body.scroll_y("capture-fields", minimum.to_u16_saturating())
+                    .scroll_label("Capture details"),
+            );
         }
         children.push(
             row([

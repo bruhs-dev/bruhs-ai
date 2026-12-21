@@ -85,7 +85,52 @@ fn advance(directory: &Path, workspace: &Path, index: usize) -> Option<usize> {
         &window.contentView().expect("content"),
         &directory.join(format!("{kind}.png")),
     );
-    press(&window, "capture-save");
+    if index == 0 {
+        use objc2_app_kit::{NSAccessibility, NSButton, NSCellImagePosition, NSEventModifierFlags};
+        let typed = editor.string().to_string();
+        window.setContentSize(objc2_foundation::NSSize::new(640., 480.));
+        let cancel = control(&window, "capture-cancel");
+        let submit = control(&window, "capture-save");
+        for target in [&cancel, &submit] {
+            super::mac::send_key(&window, "\t", 48, NSEventModifierFlags::empty());
+            assert_eq!(
+                editor.string().to_string(),
+                typed,
+                "Tab modified the capture draft"
+            );
+            assert!(
+                window.firstResponder().as_deref() == Some(&**target),
+                "Tab missed a capture action"
+            );
+            super::creation::assert_visible(target, "capture action");
+        }
+        for (name, _) in DESTINATIONS {
+            let button = control(&window, &format!("capture-{name}"))
+                .downcast::<NSButton>()
+                .expect("type tab");
+            assert!(button.image().is_some());
+            assert_eq!(
+                button.imagePosition(),
+                NSCellImagePosition::ImageAbove,
+                "Capture icon should sit above its label"
+            );
+            assert_eq!(
+                button
+                    .accessibilityLabel()
+                    .expect("capture type")
+                    .to_string(),
+                button.title().to_string()
+            );
+        }
+        save_view(
+            &window.contentView().expect("content"),
+            &directory.join("keyboard.png"),
+        );
+        super::mac::enter(&window);
+        window.setContentSize(objc2_foundation::NSSize::new(1280., 820.));
+    } else {
+        press(&window, "capture-save");
+    }
     Some(index + 1)
 }
 

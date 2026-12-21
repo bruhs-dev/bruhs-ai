@@ -1,6 +1,20 @@
 use super::*;
 
 impl<M: App> Host<M> {
+    pub(super) fn tab_leaves_editor(&self, id: Key) -> bool {
+        matches!(self.ui.node(id).map(|n|&n.control),Some(Control::Editor{style:Some(style),..}) if style.tab_moves_focus)
+    }
+
+    pub(super) fn tab_from(&self, control: &Mounted, reverse: bool) -> bool {
+        let keys = self.key_views();
+        let Some(index) = keys.iter().position(|view| *view == control.responder()) else {
+            return false;
+        };
+        let step = if reverse { keys.len() - 1 } else { 1 };
+        self.window
+            .makeFirstResponder(Some(keys[(index + step) % keys.len()]))
+    }
+
     pub(super) fn key_views(&self) -> Vec<&NSView> {
         self.ui
             .nodes()
