@@ -177,6 +177,7 @@ pub struct ControlStyle {
     pub svg_spacing: u16,
     /// A decorative trailing template, in points. AppKit uses horizontal
     /// text padding on both sides of a leading image and trailing accessory.
+    /// UIKit accepts PNG bytes here alongside a trailing caption.
     pub accessory: Option<(&'static [u8], u16)>,
     pub trailing: bool,
     /// Hide the visual title when the native control can render its icon.
@@ -188,7 +189,7 @@ pub struct ControlStyle {
     pub leading: bool,
     /// Pin the title to the other end of a button with a trailing icon.
     pub leading_caption: Option<String>,
-    /// A secondary caption, such as a count, drawn by AppKit at the trailing
+    /// A secondary caption, such as a count, drawn by AppKit and UIKit at the trailing
     /// edge of a button inside its horizontal text padding. It is decorative:
     /// name the button with an accessibility label that includes it.
     pub trailing_caption: Option<(String, TextStyle)>,

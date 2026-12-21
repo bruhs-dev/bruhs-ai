@@ -345,6 +345,7 @@ pub fn button(view: &UIButton, name: &str, style: &ControlStyle) {
         (_, false) => NSString::from_str(&format!(" {name}")),
     };
     view.setTitle_forState(Some(&text), normal);
+    button_detail(view, style, &ink);
     let caption = view.viewWithTag(102);
     if let Some(value) = &style.leading_caption {
         use objc2::MainThreadOnly;
@@ -370,4 +371,85 @@ pub fn button(view: &UIButton, name: &str, style: &ControlStyle) {
     } else if let Some(caption) = caption {
         caption.removeFromSuperview();
     }
+}
+
+fn button_detail(view: &UIButton, style: &ControlStyle, ink: &UIColor) {
+    use objc2::MainThreadOnly;
+    use objc2_core_foundation::{CGRect, CGSize};
+    use objc2_ui_kit::{NSObjectUIAccessibility, UIImageView};
+
+    let Some((text, face)) = &style.trailing_caption else {
+        if let Some(old) = view.viewWithTag(103) {
+            old.removeFromSuperview();
+            if let Some(mark) = view.viewWithTag(104) {
+                mark.removeFromSuperview();
+            }
+        }
+        return;
+    };
+    let mtm = view.mtm();
+    let caption = view
+        .viewWithTag(103)
+        .and_then(|v| v.downcast::<UILabel>().ok())
+        .unwrap_or_else(|| {
+            let label = UILabel::new(mtm);
+            label.setTag(103);
+            label.setIsAccessibilityElement(false, mtm);
+            label.setUserInteractionEnabled(false);
+            view.addSubview(&label);
+            label
+        });
+    let mark = view
+        .viewWithTag(104)
+        .and_then(|v| v.downcast::<UIImageView>().ok())
+        .unwrap_or_else(|| {
+            let image = UIImageView::new(mtm);
+            image.setTag(104);
+            image.setIsAccessibilityElement(false, mtm);
+            image.setUserInteractionEnabled(false);
+            view.addSubview(&image);
+            image
+        });
+    let bounds = view.bounds();
+    let icon = style.accessory.and_then(|(png, side)| {
+        image(Raster {
+            png,
+            scale: std::num::NonZeroU8::MIN,
+        })
+        .map(|i| {
+            (
+                i.imageWithRenderingMode(UIImageRenderingMode::AlwaysTemplate),
+                f64::from(side),
+            )
+        })
+    });
+    let detail_ink = face.foreground.map(color);
+    let detail_ink = detail_ink.as_deref().unwrap_or(ink);
+    // SAFETY: The UIKit views retain their main-thread color and font objects.
+    unsafe {
+        caption.setTextColor(Some(detail_ink));
+        caption.setFont(Some(&font(*face)));
+        mark.setTintColor(Some(detail_ink));
+    }
+    let size = bounds.size;
+    let mut end = size.width;
+    let has_icon = icon.is_some();
+    if let Some((image, side)) = icon {
+        mark.setImage(Some(&image));
+        mark.setFrame(CGRect::new(
+            CGPoint::new(end - side, (size.height - side) / 2.),
+            CGSize::new(side, side),
+        ));
+        end -= side + 8.;
+    }
+    caption.setText(Some(&NSString::from_str(text)));
+    caption.setTextAlignment(NSTextAlignment::Right);
+    let title = view.titleLabel().map_or(0., |l| l.sizeThatFits(size).width);
+    let leading = view.imageView().map_or(0., |i| i.sizeThatFits(size).width);
+    let left = title + leading + 8.;
+    caption.setFrame(CGRect::new(
+        CGPoint::new(left, 0.),
+        CGSize::new((end - left).max(0.), size.height),
+    ));
+    mark.setHidden(!has_icon || left > end);
 }

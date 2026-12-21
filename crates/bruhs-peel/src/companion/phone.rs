@@ -349,3 +349,60 @@ impl Inbox {
             .height(96)
     }
 }
+
+impl Inbox {
+    pub(super) fn has_read_only_footer(&self) -> bool {
+        self.pages.connection.is_some() && !self.pages.allowed(MobileScope::Prompt)
+    }
+
+    pub(super) fn access_footer(&self, key: u64) -> View<Action> {
+        let p = crate::appearance::prose_for(self.mode);
+        let details = button("reply-access", "Read only", Action::ThreadAccess(key))
+            .height(44)
+            .control_style(ControlStyle {
+                text: TextStyle { size: 14, ..p.body },
+                image: Some(asset!("lock-keyhole")),
+                leading: true,
+                trailing_caption: Some((
+                    "Details".into(),
+                    TextStyle {
+                        size: 13,
+                        foreground: Some(Rgb::from_hex(p.palette.text[3])),
+                        ..p.body
+                    },
+                )),
+                accessory: cfg!(target_os = "ios").then_some((asset!("chevron-right").png, 16)),
+                accessibility_label: Some("Read only. View connection details".into()),
+                ..Default::default()
+            });
+        column([
+            spacer()
+                .height(1)
+                .background(Rgb::from_hex(p.palette.surface[2])),
+            spacer().height(8),
+            row([spacer().width(24), details, spacer().width(24)])
+                .gap(0)
+                .height(44),
+        ])
+        .gap(0)
+        .height(53)
+    }
+
+    pub(super) fn thread_access_view(&self) -> View<Action> {
+        let mut rows = Vec::new();
+        self.pages.access_rows(&mut rows);
+        let header = row([
+            self.icon_action("back", "Back", asset!("chevron-left"), Action::Back),
+            heading("access-title", "Connection details").height(44),
+        ])
+        .height(44);
+        column([
+            header,
+            column(rows)
+                .gap(6)
+                .scroll_y_fit("thread-grants")
+                .scroll_label("Connection permissions"),
+        ])
+        .padding(16)
+    }
+}

@@ -109,6 +109,9 @@ impl Inbox {
             if let Some(notice) = self.commands.notice {
                 detail.push(label("command-notice", notice).height(48));
             }
+            if let Some(key) = self.opened.filter(|_| self.has_read_only_footer()) {
+                detail.push(self.access_footer(key));
+            }
             return;
         }
         let Some(drafts) = self

@@ -494,3 +494,38 @@ fn phone_history_does_not_repeat_the_earlier_messages_action_in_the_reply() {
         "pagination notice leaked into the transcript"
     );
 }
+
+#[test]
+fn phone_read_only_footer_opens_grants_and_returns_to_the_same_thread() {
+    for (width, height) in [(320., 480.), (390., 844.), (834., 1210.)] {
+        let mut ui = Session::new(inbox(false, ""), width, height);
+        let footer = ui
+            .node("reply-access")
+            .expect("missing read-only connection details");
+        assert!(footer.bounds.height >= 44.);
+        assert!(footer.bounds.y + footer.bounds.height <= height);
+        assert_eq!(
+            footer.control.accessibility_label(),
+            Some("Read only. View connection details")
+        );
+        assert!(ui.node("message").is_none());
+        let original = target(&ui, "You,").unwrap();
+        assert!(ui.input("reply-access", Input::Activate));
+        assert_eq!(
+            ui.node("read").unwrap().control.name(),
+            "Read threads, allowed"
+        );
+        assert_eq!(
+            ui.node("prompt").unwrap().control.name(),
+            "Send prompts, not allowed"
+        );
+        assert!(ui.node("history").is_none());
+        assert!(ui.input("back", Input::Activate));
+        assert_eq!(target(&ui, "You,"), Some(original));
+        assert!(ui.node("reply-access").is_some());
+        assert!(ui.take_requests().is_empty());
+        assert!(Session::new(inbox(true, ""), width, height)
+            .node("reply-access")
+            .is_none());
+    }
+}

@@ -754,6 +754,37 @@ mod ios {
             check_directory(&root);
             return None;
         }
+        if std::env::args().any(|arg| arg == "--capture-code") {
+            thread_local! { static OPENED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) }; }
+            if control(&root, "access-title").is_some() {
+                assert!(OPENED.get());
+                assert!(control(&root, "history").is_none());
+                press(&root, "back");
+                return None;
+            }
+            if control(&root, "history").is_some() && !OPENED.get() {
+                let access = control(&root, "reply-access")
+                    .expect("read-only footer")
+                    .downcast::<UIButton>()
+                    .expect("details button");
+                assert_eq!(
+                    access
+                        .accessibilityLabel(mtm)
+                        .expect("footer accessibility label")
+                        .to_string(),
+                    "Read only. View connection details"
+                );
+                assert!(access.bounds().size.height >= 44.);
+                assert!(access.currentImage().is_some());
+                let hit = root
+                    .hitTest_withEvent(access.center(), None)
+                    .expect("details hit");
+                assert_eq!(&*hit, access.as_ref() as &UIView);
+                OPENED.set(true);
+                press(&root, "reply-access");
+                return None;
+            }
+        }
         if control(&root, "history").is_some() {
             let mode = if std::env::args().any(|arg| arg == "--follow") {
                 "paired-follow"

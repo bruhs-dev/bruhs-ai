@@ -344,34 +344,38 @@ impl Pages {
         column(children).gap(6)
     }
 
+    pub(super) fn access_rows(&self, views: &mut Vec<View<Action>>) {
+        if let Some(c) = &self.connection {
+            views.push(heading("device", &c.device.name).height(40));
+            views.push(label("computer", &c.host).height(32));
+            for (key, title, scope) in [
+                ("read", "Read threads", MobileScope::Read),
+                ("prompt", "Send prompts", MobileScope::Prompt),
+                ("approve", "Approve requests", MobileScope::Approve),
+                ("diff", "View diffs", MobileScope::Diff),
+                ("create", "New threads", MobileScope::LinkedDrafts),
+                ("limits", "Usage", MobileScope::Usage),
+                ("terminal", "View terminal", MobileScope::Terminal),
+                (
+                    "terminal-input",
+                    "Terminal input",
+                    MobileScope::TerminalInput,
+                ),
+            ] {
+                let state = if self.allowed(scope) {
+                    "allowed"
+                } else {
+                    "not allowed"
+                };
+                views.push(label(key, format!("{title}, {state}")).height(36));
+            }
+        }
+    }
+
     fn settings(&self, views: &mut Vec<View<Action>>, can_disconnect: bool) {
         if self.sharing {
             views.push(action("back", "Back", Event::Sharing));
-            if let Some(c) = &self.connection {
-                views.push(heading("device", &c.device.name).height(40));
-                views.push(label("computer", &c.host).height(32));
-                for (key, title, scope) in [
-                    ("read", "Read threads", MobileScope::Read),
-                    ("prompt", "Send prompts", MobileScope::Prompt),
-                    ("approve", "Approve requests", MobileScope::Approve),
-                    ("diff", "View diffs", MobileScope::Diff),
-                    ("create", "New threads", MobileScope::LinkedDrafts),
-                    ("limits", "Usage", MobileScope::Usage),
-                    ("terminal", "View terminal", MobileScope::Terminal),
-                    (
-                        "terminal-input",
-                        "Terminal input",
-                        MobileScope::TerminalInput,
-                    ),
-                ] {
-                    let state = if self.allowed(scope) {
-                        "allowed"
-                    } else {
-                        "not allowed"
-                    };
-                    views.push(label(key, format!("{title}, {state}")).height(36));
-                }
-            }
+            self.access_rows(views);
             return;
         }
         views.push(heading("settings-title", "Settings").height(44));

@@ -81,6 +81,7 @@ pub struct Inbox {
     results: Rows,
     sidebar: OnceCell<Rows>,
     opened: Option<u64>,
+    thread_access: bool,
     reader: Option<Reader>,
     history: Option<History>,
     reading: bool,
@@ -118,6 +119,7 @@ pub enum Action {
     Earlier,
     Read(u64, Option<usize>, Option<Arc<MobileThreadSnapshot>>),
     Back,
+    ThreadAccess(u64),
     Pin,
     OnlyProject,
     AllProjects,
@@ -162,6 +164,7 @@ impl Inbox {
             results: Rows::default(),
             sidebar: OnceCell::new(),
             opened: None,
+            thread_access: false,
             reader: None,
             history: None,
             reading: false,
@@ -220,6 +223,7 @@ impl Inbox {
         self.reading = false;
         self.history = None;
         self.opened = None;
+        self.thread_access = false;
     }
 
     fn load(&mut self, before: Option<usize>, cx: &mut Context<Action>) {
@@ -361,6 +365,9 @@ impl App for Inbox {
             return changes.view(self.mode);
         }
         if let (Some(thread), Some(key)) = (self.opened(), self.opened) {
+            if self.thread_access && self.has_read_only_footer() {
+                return self.thread_access_view();
+            }
             let wide = bounds.width >= 720.;
             let mut bounds = bounds;
             if wide {
@@ -390,7 +397,6 @@ impl App for Inbox {
                                 .gap(0)
                                 .height(44),
                         );
-                        detail.push(spacer().height(8));
                     } else {
                         detail.push(earlier);
                     }
@@ -445,6 +451,18 @@ impl App for Inbox {
     fn update(&mut self, action: Action, cx: &mut Context<Action>) {
         match action {
             Action::Terminal(event) => return self.terminal_event(event, cx),
+            Action::ThreadAccess(key) => {
+                if self.opened == Some(key) && self.has_read_only_footer() {
+                    self.thread_access = true;
+                    cx.focus("back");
+                }
+                return;
+            }
+            Action::Back if self.thread_access => {
+                self.thread_access = false;
+                cx.focus("reply-access");
+                return;
+            }
             Action::Back if self.terminal.is_some() => {
                 self.cancel_terminal(cx);
                 self.follow(cx);
