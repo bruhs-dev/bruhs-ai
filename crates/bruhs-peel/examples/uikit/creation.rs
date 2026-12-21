@@ -18,6 +18,10 @@ const NEXT: &str = "Other thread.";
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Stage {
     Directory,
+    Dock,
+    Preferences,
+    Usage,
+    Reenter,
     Portrait,
     Editing,
     Landscape,
@@ -170,6 +174,36 @@ fn edit(root: &UIView, key: &str, text: &str) {
     assert_eq!(editor.text().to_string(), text);
 }
 
+fn navigation(root: &UIView, active: Option<&str>) {
+    let mtm = root.mtm();
+    for (key, title) in [
+        ("threads", "Threads"),
+        ("usage", "Usage"),
+        ("settings", "Settings"),
+    ] {
+        let view = control(root, key);
+        let Some(expected) = active else {
+            assert!(view.is_none(), "creation tabs covered the keyboard");
+            continue;
+        };
+        let view = view.expect("creation navigation missing");
+        assert!(view.isAccessibilityElement(mtm));
+        assert_eq!(
+            view.accessibilityLabel(mtm)
+                .expect("destination")
+                .to_string(),
+            title
+        );
+        assert!(view.frame().size.height >= 44. && view.frame().size.width >= 44.);
+        // SAFETY: UIKit owns the selected-state trait constant.
+        let selected = unsafe { UIAccessibilityTraitSelected };
+        assert_eq!(
+            view.accessibilityTraits(mtm) & selected != 0,
+            key == expected
+        );
+    }
+}
+
 pub(super) fn check(root: &UIView) -> Option<&'static str> {
     let stage = STAGE.get();
     let size = root.bounds().size;
@@ -178,6 +212,34 @@ pub(super) fn check(root: &UIView) -> Option<&'static str> {
     match stage {
         Stage::Directory => {
             control(root, "new-thread")?;
+            advance(Stage::Dock);
+            press(root, "new-thread");
+            return None;
+        }
+        Stage::Dock => {
+            control(root, "draft")?;
+            navigation(root, Some("threads"));
+            advance(Stage::Preferences);
+            press(root, "settings");
+            return None;
+        }
+        Stage::Preferences => {
+            control(root, "settings-title")?;
+            navigation(root, Some("settings"));
+            advance(Stage::Usage);
+            press(root, "usage");
+            return None;
+        }
+        Stage::Usage => {
+            control(root, "usage-access")?;
+            navigation(root, Some("usage"));
+            advance(Stage::Reenter);
+            press(root, "threads");
+            return None;
+        }
+        Stage::Reenter => {
+            control(root, "new-thread")?;
+            navigation(root, Some("threads"));
             advance(Stage::Portrait);
             press(root, "new-thread");
             return None;
@@ -189,18 +251,21 @@ pub(super) fn check(root: &UIView) -> Option<&'static str> {
         Stage::Restored if size.width > size.height => return None,
         Stage::Models => {
             control(root, "models")?;
+            navigation(root, Some("threads"));
             advance(Stage::Chosen);
             select(root, "models", 0);
             return None;
         }
         Stage::Projects => {
             control(root, "sources")?;
+            navigation(root, Some("threads"));
             advance(Stage::Selected);
             select(root, "sources", 0);
             return None;
         }
         Stage::Host => {
             control(root, "discard-notice")?;
+            navigation(root, Some("threads"));
             control(root, "switch-host")?;
             advance(Stage::Tools);
             press(root, "close-creation-tools");
@@ -251,6 +316,7 @@ pub(super) fn check(root: &UIView) -> Option<&'static str> {
         }
         Stage::Switch => {
             control(root, "discard-notice")?;
+            navigation(root, Some("threads"));
             advance(Stage::Reconnected);
             press(root, "switch-host");
             return None;
@@ -306,12 +372,17 @@ pub(super) fn check(root: &UIView) -> Option<&'static str> {
         START.set(Some(Instant::now()));
         return None;
     };
-    let snap = matches!(stage, Stage::Portrait | Stage::Editing | Stage::Landscape)
-        && std::env::args().any(|arg| arg == "--capture-creation");
+    let snap = matches!(
+        stage,
+        Stage::Portrait | Stage::Editing | Stage::Landscape | Stage::Attached
+    ) && std::env::args().any(|arg| arg == "--capture-creation");
     if since.elapsed()
         < Duration::from_millis(if snap {
             2000
-        } else if matches!(stage, Stage::Landscape | Stage::Restored | Stage::Editing) {
+        } else if matches!(
+            stage,
+            Stage::Landscape | Stage::Restored | Stage::Editing | Stage::Attached
+        ) {
             900
         } else {
             180
@@ -340,7 +411,59 @@ pub(super) fn check(root: &UIView) -> Option<&'static str> {
         } else if !matches!(stage, Stage::Portrait | Stage::Reopen) {
             assert_eq!(editor.text().to_string(), FIRST);
         }
-        if matches!(stage, Stage::Editing | Stage::Landscape) {
+        if matches!(
+            stage,
+            Stage::Portrait | Stage::Editing | Stage::Landscape | Stage::Restored | Stage::Attached
+        ) {
+            let covered = keyboard.size.height > 0.
+                && keyboard.origin.y > 0.
+                && keyboard.origin.y < size.height - root.safeAreaInsets().bottom - 0.5;
+            if covered {
+                let frame = editor.frame();
+                assert!(
+                    frame.origin.y + frame.size.height <= keyboard.origin.y,
+                    "restored draft is behind the keyboard"
+                );
+            }
+            navigation(root, (!covered).then_some("threads"));
+            println!(
+                "CREATION_DOCK {stage:?} keyboard={covered} tabs={}",
+                !covered
+            );
+        }
+        if stage == Stage::Portrait {
+            for key in [
+                "back",
+                "creation-host",
+                "choose-project",
+                "change-project",
+                "creation-tools",
+                "model",
+                "creation-dictate",
+            ] {
+                let frame = control(root, key).expect("creation control").frame();
+                assert!(
+                    frame.size.width >= 44. && frame.size.height >= 44.,
+                    "small creation button {key} {frame:?}"
+                );
+            }
+            let compact = size.width / peel::ios_text_scale() >= 330.;
+            assert_eq!(
+                control(root, "create-send").is_none(),
+                compact,
+                "wrong empty composer mode"
+            );
+            if compact {
+                let frame = editor.frame();
+                let left = control(root, "creation-tools").expect("tools").frame();
+                let right = control(root, "model").expect("model").frame();
+                assert!(left.origin.x + left.size.width <= frame.origin.x);
+                assert!(frame.origin.x + frame.size.width <= right.origin.x);
+                assert_eq!(frame.size.height, 44.);
+                assert_eq!(frame.origin.y, left.origin.y);
+            }
+        }
+        if matches!(stage, Stage::Editing | Stage::Landscape | Stage::Attached) {
             assert!(
                 editor.frame().size.height >= 38.,
                 "creation draft collapsed under the keyboard"

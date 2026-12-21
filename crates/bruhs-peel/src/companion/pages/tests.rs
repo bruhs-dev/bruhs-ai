@@ -273,3 +273,30 @@ fn phone_scratch_uses_the_offered_destination_and_keeps_the_prompt_until_send() 
     assert!(ui.input("create-send", Input::Activate));
     assert_eq!(ui.take_requests().len(), 1);
 }
+
+#[test]
+fn creation_navigation_advertises_the_selected_destination() {
+    let mut ui = phone(vec![project(1, "Garden", true, false)], None);
+    assert!(ui.input("new-thread", Input::Activate));
+    finish(&mut ui);
+    for (width, height) in [(390., 844.), (834., 1210.)] {
+        ui.resize(width, height);
+        for selected in ["threads", "settings", "usage", "threads"] {
+            if ui.model().pages.tab != Tab::Create || selected != "threads" {
+                assert!(ui.input(selected, Input::Activate));
+            }
+            for key in ["threads", "usage", "settings"] {
+                let item = ui.node(key).expect("navigation destination");
+                assert_eq!(
+                    item.control.toggled(),
+                    Some(key == selected),
+                    "navigation omitted its active destination"
+                );
+                assert!(item.bounds.height >= 44. && item.bounds.width >= 44.);
+            }
+        }
+        assert!(ui.input("new-thread", Input::Activate));
+        finish(&mut ui);
+    }
+    assert!(ui.take_requests().is_empty());
+}
