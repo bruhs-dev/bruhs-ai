@@ -11,6 +11,7 @@ fn destinations(
     terminal: bool,
     library: bool,
     boards: bool,
+    inbox: bool,
 ) -> impl Iterator<Item = (u64, &'static str, Destination)> {
     [
         (0, "Chat", Destination::Page(Page::Chat)),
@@ -19,6 +20,7 @@ fn destinations(
         (3, "Meetings", Destination::Page(Page::Meetings)),
     ]
     .into_iter()
+    .chain(inbox.then_some((9, "Inbox", Destination::Page(Page::Inbox))))
     .chain(boards.then_some((8, "Whiteboard", Destination::Page(Page::Boards))))
     .chain(library.then_some((7, "Life", Destination::Page(Page::Life))))
     .chain(library.then_some((5, "Knowledge", Destination::Page(Page::Knowledge))))
@@ -35,6 +37,7 @@ impl Sidebar {
             terminal,
             self.dock.library.available(),
             self.dock.boards.storage.is_some(),
+            self.dock.inbox.available(),
         )
         .find(|(_, _, target)| *target == Destination::Page(self.dock.page))
         .expect("current workspace page")
@@ -44,6 +47,7 @@ impl Sidebar {
                 terminal,
                 self.dock.library.available(),
                 self.dock.boards.storage.is_some(),
+                self.dock.inbox.available(),
             )
             .map(|(id, name, _)| {
                 let item = Item::new(id, name);
@@ -111,6 +115,7 @@ impl Sidebar {
             self.terminal.available(),
             self.dock.library.available(),
             self.dock.boards.storage.is_some(),
+            self.dock.inbox.available(),
         )
         .find(|(key, _, _)| *key == id) else {
             return;
@@ -121,6 +126,7 @@ impl Sidebar {
                 self.open_library(page, cx)
             }
             Destination::Page(Page::Boards) => self.open_boards(cx),
+            Destination::Page(Page::Inbox) => self.open_inbox(cx),
             Destination::Page(Page::Life) => self.open_life(cx),
             Destination::Page(Page::Tasks) => self.show_tasks(cx),
             Destination::Page(Page::Calendar) => self.show_agenda(false, false, cx),

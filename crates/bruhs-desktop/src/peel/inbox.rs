@@ -19,6 +19,9 @@ use tokio::{
     sync::{mpsc, Mutex},
 };
 
+#[path = "inbox/browse.rs"]
+mod browse;
+
 const CALENDAR_ERROR: &str = "Can't reach Google Calendar. Check the Bruhs server and refresh.";
 const MAIL_ERROR: &str = "Can't read mail accounts. Check your keychain and refresh.";
 const LOGIN_ERROR: &str = "Couldn’t sign in. Try connecting again.";
@@ -113,6 +116,14 @@ async fn execute(
     server: Option<&ServerClient>,
     request: InboxRequest,
 ) -> InboxData {
+    // Saved mail belongs to the server. Do not enumerate local keychain
+    // accounts, calendars or agent grants when browsing the cache.
+    if matches!(
+        request,
+        InboxRequest::Mailboxes | InboxRequest::Browse { .. } | InboxRequest::Thread { .. }
+    ) {
+        return browse::read(server, request).await;
+    }
     let mut data = InboxData::default();
     let grant = matches!(request, InboxRequest::SetMailboxAccess { .. });
     let read_access = matches!(
@@ -182,6 +193,9 @@ async fn mutate(
     data: &mut InboxData,
 ) -> Result<(), Failure> {
     match request {
+        InboxRequest::Mailboxes | InboxRequest::Browse { .. } | InboxRequest::Thread { .. } => {
+            return Err("Expected an account operation.")
+        }
         InboxRequest::List | InboxRequest::ListCalendars => {}
         InboxRequest::SetMailboxAccess {
             mailbox_id,

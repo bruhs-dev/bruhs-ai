@@ -388,6 +388,9 @@ impl App for Sidebar {
         if self.dock.page == dock::Page::Life {
             return self.life_view(compact, bounds);
         }
+        if self.dock.page == dock::Page::Inbox {
+            return self.inbox_view(compact, bounds);
+        }
         if self.dock.page == dock::Page::Boards {
             return self.dock.boards.view(bounds);
         }
@@ -924,6 +927,7 @@ impl App for Sidebar {
         let in_meetings = self.dock.page == dock::Page::Meetings;
         let in_library = self.dock.page.library();
         let in_boards = self.dock.page == dock::Page::Boards;
+        let in_inbox = self.dock.page == dock::Page::Inbox;
         let in_life = self.dock.page == dock::Page::Life;
         let check_branches = matches!(
             action,
@@ -957,6 +961,9 @@ impl App for Sidebar {
         self.reconcile_pictures(cx);
         if in_boards && self.dock.page != dock::Page::Boards {
             self.dock.boards.leave(cx);
+        }
+        if in_inbox && self.dock.page != dock::Page::Inbox {
+            self.dock.inbox.leave(cx);
         }
         if in_life && self.dock.page != dock::Page::Life {
             self.dock.life.leave(cx);
