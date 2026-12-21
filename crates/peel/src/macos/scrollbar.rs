@@ -24,8 +24,7 @@ pub(super) struct State {
     vertical: bool,
     both: bool,
     thumb: Cell<Option<Thumb>>,
-    rest: Retained<NSColor>,
-    active: Retained<NSColor>,
+    colors: std::cell::RefCell<(Retained<NSColor>, Retained<NSColor>)>,
     over: Cell<bool>,
     grab: Cell<Option<f64>>,
 }
@@ -63,7 +62,8 @@ define_class!(
             } else {
                 NSRect::new(NSPoint::new(thumb.start, edge), NSSize::new(thumb.size, width))
             };
-            if active { state.active.setFill() } else { state.rest.setFill() }
+            let colors = state.colors.borrow();
+            if active { colors.1.setFill() } else { colors.0.setFill() }
             NSBezierPath::bezierPathWithRoundedRect_xRadius_yRadius(rect, width / 2., width / 2.).fill();
         }
 
@@ -287,6 +287,18 @@ impl Track {
     }
 }
 
+pub(super) fn recolor(view: &NSView, style: ScrollbarStyle) {
+    for child in view.subviews().iter() {
+        if let Some(track) = child.downcast_ref::<Track>() {
+            track
+                .ivars()
+                .colors
+                .replace((color(style.thumb), color(style.active)));
+            track.setNeedsDisplay(true);
+        }
+    }
+}
+
 pub(super) fn install(scroll: &NSScrollView, style: ScrollbarStyle, both: bool) {
     let Some(doc) = scroll.documentView() else {
         return;
@@ -338,8 +350,7 @@ impl Track {
             thumb: Cell::new(None),
             over: Cell::new(false),
             grab: Cell::new(None),
-            rest: color(style.thumb),
-            active: color(style.active),
+            colors: std::cell::RefCell::new((color(style.thumb), color(style.active))),
         });
         // SAFETY: NSView initializes the allocated main-thread subclass and its ivars.
         let track: Retained<Track> = unsafe { msg_send![super(this), init] };

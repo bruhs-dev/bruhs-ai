@@ -328,6 +328,7 @@ pub(super) fn set(view: &NSTextView, next: &TextSnapshot, style: Option<crate::S
             if next.appended_since(&row.text).is_none() {
                 row.bars.reset();
             }
+            row.bars.update_style(style);
             row.text = next.clone();
         } else {
             all.push(Headers {

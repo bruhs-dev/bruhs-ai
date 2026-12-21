@@ -241,6 +241,7 @@ impl Drop for Document {
 pub(super) struct Document {
     pub scroll: Retained<NSScrollView>,
     overlay: Option<crate::ScrollbarStyle>,
+    recolor: Cell<bool>,
     pub view: Retained<NSTextView>,
     links: RefCell<Vec<(u64, std::ops::Range<usize>)>>,
     presses: RefCell<Vec<Retained<NSButton>>>,
@@ -261,6 +262,11 @@ impl Document {
     #[cfg(feature = "webview")]
     pub(super) fn adopt_widgets(&self, previous: &Self, next: &TextSnapshot) {
         self.media.adopt_widgets(&previous.media, next);
+    }
+
+    pub(super) fn refresh_theme(&mut self, style: Option<crate::ScrollbarStyle>) {
+        self.overlay = style;
+        self.recolor.set(true);
     }
 
     pub fn new(_mtm: MainThreadMarker, overlay: Option<crate::ScrollbarStyle>) -> Self {
@@ -286,6 +292,7 @@ impl Document {
         view.setTextContainerInset(NSSize::new(12., 10.));
         Self {
             overlay,
+            recolor: Cell::new(false),
             scroll,
             view,
             links: RefCell::default(),
@@ -497,7 +504,8 @@ impl Document {
         self.view.setAccessibilityLabel(Some(name));
         let mut shown = self.shown.borrow_mut();
         let text: &NSText = &self.view;
-        let delta = shown.as_ref().and_then(|prev| {
+        let recolor = self.recolor.replace(false);
+        let delta = shown.as_ref().filter(|_| !recolor).and_then(|prev| {
             next.appended_since(prev)
                 .map(|start| (start, prev.utf16_len()))
         });
@@ -615,10 +623,9 @@ impl Document {
                         .map_or(NSRange::new(0, 0), |r| NSRange::new(r.start, r.len()));
                     restore = anchor
                         .and_then(|(at, dy)| Some((next.remap_utf16(prev, at..at)?.start, dy)));
-                    if let Some(part) = next
-                        .retained_fragment(prev)
-                        .filter(|_| next.line_numbers().is_none() && prev.line_numbers().is_none())
-                    {
+                    if let Some(part) = next.retained_fragment(prev).filter(|_| {
+                        !recolor && next.line_numbers().is_none() && prev.line_numbers().is_none()
+                    }) {
                         let (end, replace) = (part.new.0, part.old.1);
                         if end != part.old.0
                             || *next.range(0..end) != *prev.range(0..end)

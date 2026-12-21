@@ -132,11 +132,49 @@ fn browser(window: &NSWindow, folder: Option<&std::path::Path>) {
             "expected {name}, got {}",
             chosen.title()
         );
+        if name != "Blueberry" {
+            use bruhs_ui::tokens::{ThemeFamily, ThemeMode};
+            let palette = if name == "Light" {
+                ThemeFamily::Ocean.palette(ThemeMode::Light)
+            } else {
+                ThemeFamily::Bruhs.palette(ThemeMode::Dark)
+            };
+            let rgb = |hex| {
+                let peel::Rgb(r, g, b) = peel::Rgb::from_hex(hex);
+                [r, g, b]
+            };
+            let label = control(window, "theme-scheme-label")
+                .downcast::<objc2_app_kit::NSTextField>()
+                .expect("Color scheme label");
+            super::super::fields::check_color(
+                &label.textColor().expect("label ink"),
+                rgb(palette.text[1]),
+                "live theme label",
+            );
+            super::super::fields::check_color(
+                &window.backgroundColor(),
+                rgb(palette.surface[0]),
+                "live window color",
+            );
+        }
         if let Some(dir) = folder {
             super::super::mac::save_view(
                 &window.contentView().expect("theme settings"),
                 &dir.join(format!("theme-{name}.png")),
             );
+        }
+        if name == "Light" {
+            press(window, "settings-close");
+            let editor = super::draft(window);
+            assert!(window.firstResponder().as_deref() == Some(&*editor));
+            if let Some(dir) = folder {
+                super::super::mac::save_view(
+                    &window.contentView().expect("light workspace"),
+                    &dir.join("theme-restored.png"),
+                );
+            }
+            assert!(super::super::mac::shortcut(window, ",", 43, false));
+            press(window, "settings-appearance");
         }
     }
     println!("AppKit browser settings, zoom, accessibility and menu dismissal passed");

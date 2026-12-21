@@ -10,7 +10,7 @@ impl Target {
         let rows = state.rows.borrow();
         let position = usize::try_from(index).ok()?;
         let item = rows.items().get(position)?;
-        if let (Some(style), Some(_)) = (rows.disclosure_style(), state.theme) {
+        if let (Some(style), Some(_)) = (rows.disclosure_style(), state.theme.get()) {
             if item.is_disclosure() {
                 let hovered = state.hover.get().is_some_and(|(id, _)| id == item.id);
                 let cell = self.disclosure_cell(table, item, style, hovered);
@@ -27,9 +27,11 @@ impl Target {
                 }
                 palette
             });
-        if let (Some(theme), Some(height), false) =
-            (state.theme, rows.cell_height_at(position), item.switch)
-        {
+        if let (Some(theme), Some(height), false) = (
+            state.theme.get(),
+            rows.cell_height_at(position),
+            item.switch,
+        ) {
             if let Some(layout) = rows.cell(position, theme) {
                 if let Some(view) =
                     super::super::cells::render(table, layout, item, theme, height, self, palette)
@@ -105,7 +107,7 @@ impl Target {
             cell
         });
         let width = table.tableColumns().objectAtIndex(0).width();
-        let height = card_height(item, state.theme.is_some(), &rows, table.rowHeight());
+        let height = card_height(item, state.theme.get().is_some(), &rows, table.rowHeight());
         cell.setFrameSize(NSSize::new(width, height));
         let fields = cell.subviews();
         if let Some(value) = item.checked {
@@ -122,8 +124,12 @@ impl Target {
             self.inline_buttons(&cell, &rows, item, CONTROLS, start, leading + available);
         }
         let note_width = trailing_width(item, available);
-        let body = state.theme.map(|theme| theme.body).unwrap_or_default();
-        let detail = state.theme.map_or(body, |theme| theme.secondary);
+        let body = state
+            .theme
+            .get()
+            .map(|theme| theme.body)
+            .unwrap_or_default();
+        let detail = state.theme.get().map_or(body, |theme| theme.secondary);
         let set_image = |idx, icon: Option<&crate::SvgIcon>, x, center, size, gap| {
             let view = fields
                 .objectAtIndex(idx)
@@ -198,7 +204,7 @@ impl Target {
             ));
             label.setHidden(text.is_empty());
         };
-        let compact = compact_card(item, state.theme.is_some(), &rows);
+        let compact = compact_card(item, state.theme.get().is_some(), &rows);
         let top = if item.detail.is_some() || compact {
             11.5
         } else {
@@ -212,7 +218,7 @@ impl Target {
         } else {
             body
         };
-        let title = match state.theme.and_then(|theme| theme.heading.foreground) {
+        let title = match state.theme.get().and_then(|theme| theme.heading.foreground) {
             Some(ink) if item.emphasized => crate::TextStyle {
                 foreground: Some(ink),
                 ..body
@@ -491,7 +497,7 @@ impl Target {
                 "{} {}",
                 command.label, item.label
             ))));
-            if let Some(theme) = self.ivars().theme {
+            if let Some(theme) = self.ivars().theme.get() {
                 button.setFont(Some(&style::font(theme.secondary)));
                 button.setContentTintColor(theme.secondary.foreground.map(style::color).as_deref());
             }

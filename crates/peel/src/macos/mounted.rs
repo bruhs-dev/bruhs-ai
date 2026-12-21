@@ -423,6 +423,7 @@ impl Mounted {
         {
             return;
         }
+        let restyled = self.presentation.is_none();
         self.presentation = Some(node.presentation_revision);
         if resized {
             self.view().setFrame(frame);
@@ -736,7 +737,7 @@ impl Mounted {
                     }
                     widget.setEnabled(enabled);
                 }
-                let restyle = *applied.borrow() != *hints;
+                let restyle = restyled || *applied.borrow() != *hints;
                 if restyle {
                     applied.borrow_mut().clone_from(hints);
                     let text = hints
@@ -900,7 +901,7 @@ impl Mounted {
                 if resized {
                     table.sizeLastColumnToFit();
                 }
-                let changed = !self.target.ivars().rows.borrow().same_snapshot(rows);
+                let changed = restyled || !self.target.ivars().rows.borrow().same_snapshot(rows);
                 let template = rows.cell_height().filter(|_| theme.is_some());
                 if changed {
                     let height = if let Some(height) = template {
@@ -923,7 +924,8 @@ impl Mounted {
                             theme.is_none() && scroll.drawsBackground() && !rows.has_details(),
                         );
                     }
-                    self.target.sync_rows(table, rows, height_changed);
+                    self.target
+                        .sync_rows(table, rows, height_changed || restyled);
                 }
                 Self::select(table, rows, node.selected, changed, node.preserve_scroll);
             }
