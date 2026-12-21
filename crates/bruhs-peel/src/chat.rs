@@ -13,7 +13,7 @@ pub use crate::dock::keyboard::{KeymapDisk, KeymapFile};
 pub use crate::dock::settings::code::{CodeHost, CodePreferences};
 pub use crate::dock::settings::diagnostics::{Process, Resources};
 pub use crate::dock::settings::providers::{RuntimeCheck, RuntimeHost, RuntimeState};
-pub use crate::dock::settings::{About, Component};
+pub use crate::dock::settings::{maintenance::MaintenanceHost, About, Component};
 pub use crate::dock::tasks::handoff::WorkbenchHost;
 pub use crate::model_picker::RuntimeModelHost;
 pub use crate::task_threads::TaskThreadHost;
@@ -423,6 +423,7 @@ pub fn desktop_with_files(
     }
     let dock = &mut sidebar.dock;
     dock.voice.attach(services.voice, services.voice_devices);
+    dock.maintenance.host = services.maintenance;
     dock.meetings.audio = services.meeting_audio;
     if let Some(rules) = services
         .shortcuts

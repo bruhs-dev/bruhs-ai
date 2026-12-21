@@ -876,6 +876,10 @@ impl Live {
             .map(|s| s.generation)
     }
 
+    pub(crate) fn any_running(&self) -> bool {
+        self.conversations.values().any(|c| c.running.is_some())
+    }
+
     pub(crate) fn read_only_store(&self) -> bool {
         self.recovery
             .as_ref()

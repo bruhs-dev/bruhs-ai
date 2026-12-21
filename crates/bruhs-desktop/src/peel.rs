@@ -47,6 +47,9 @@ mod knowledge;
 mod knowledge_storage;
 pub mod launcher;
 mod logging;
+#[cfg(target_os = "macos")]
+#[path = "peel/maintenance.rs"]
+mod maintenance;
 #[path = "peel/media.rs"]
 mod media;
 #[path = "peel/move_in.rs"]
@@ -359,6 +362,10 @@ fn desktop_with_preferences(
     .with_custom_themes(custom_themes)
     .with_thread_notifications(thread_notifications.as_ref())
     .with_about(about::service(runtime.clone()));
+    #[cfg(target_os = "macos")]
+    {
+        services = services.with_maintenance(maintenance::Host(runtime.clone()));
+    }
     if let Some(voice) = voice {
         services = services.with_voice(voice);
     }

@@ -948,6 +948,7 @@ impl App for Sidebar {
         );
         let drafted = self.drafted();
         self.apply_action(action, cx);
+        self.update_sleep_prevention();
         if let (Some(before), Some(after)) = (drafted, self.drafted()) {
             if before.0 == after.0 && before.1 != after.1 {
                 self.refresh();

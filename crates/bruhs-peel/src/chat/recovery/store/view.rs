@@ -158,6 +158,11 @@ fn root(state: &Workspace) -> serde_json::Result<Map<String, Value>> {
         if let Some(collapsed) = &extras.collapsed {
             root.insert("labs_sidebar".into(), json!({"collapsed":collapsed}));
         }
+        if let Some(prefs) = extras.maintenance {
+            let policy = root.entry("maintenance").or_insert_with(|| json!({}));
+            policy["retention_days"] = json!(prefs.retention_days);
+            policy["keep_awake"] = json!(prefs.keep_awake);
+        }
         if let Some(prefs) = &extras.meetings {
             root.insert("meeting_prefs".to_owned(), to(prefs)?);
         }
