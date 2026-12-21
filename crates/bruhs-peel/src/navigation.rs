@@ -62,6 +62,20 @@ pub(super) struct Menu {
     terminal_context: (Workspace, u64, Option<usize>),
 }
 
+impl Event {
+    pub(crate) fn browsing(&self, menu: Option<&Menu>) -> bool {
+        match self {
+            Self::Open(..) | Self::Query(_) | Self::Close | Self::Records(_) => true,
+            Self::Pick(key, _) => menu.is_some_and(|menu| {
+                menu.rows.position(*key).is_some_and(|index| {
+                    matches!(menu.targets[index], Target::Command(Command::ImportThread))
+                })
+            }),
+            _ => false,
+        }
+    }
+}
+
 impl Menu {
     fn input(&self) -> Key {
         if self.page == Page::Scope {
@@ -250,6 +264,7 @@ impl Sidebar {
                     Command::Capture => self.can_capture(),
                     Command::NavInbox => self.inbox_available(),
                     Command::ImportConversation => self.can_import_conversation(),
+                    Command::ImportThread => self.can_import_thread(),
                     Command::NewDocument | Command::NewWebClip => self.can_create_knowledge(),
                     Command::NewWhiteboard => {
                         board_project = self.new_board_project().map(str::to_owned);
@@ -629,6 +644,9 @@ impl Sidebar {
                     }
                     Target::Command(Command::NavInbox) => self.open_inbox(cx),
                     Target::Command(Command::ImportConversation) => self.start_inbox_import(cx),
+                    Target::Command(Command::ImportThread) => {
+                        cx.emit(self.import_thread(Some(menu.restore)))
+                    }
                     Target::Command(Command::NewDocument) => {
                         self.create_knowledge(Creation::Document, cx)
                     }

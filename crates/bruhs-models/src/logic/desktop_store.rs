@@ -291,6 +291,7 @@ pub mod keys {
         "session_id",
         "session_provider",
         "import_context",
+        "import_key",
         "role",
         "instructions_stamp",
         "fork",

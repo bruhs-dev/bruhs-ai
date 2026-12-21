@@ -9,6 +9,7 @@ mod meta;
 mod phone_transcript;
 mod render;
 mod rows;
+mod thread_import;
 use super::{
     appearance, icons, App, EpochMs, FoldOpen, Sidebar, SidebarFacts, TextBuffer, TextSnapshot,
 };

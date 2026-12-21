@@ -189,6 +189,7 @@ impl App for Sidebar {
                 command,
                 "command.palette"
                     | "search.open"
+                    | "thread.import"
                     | "capture.open"
                     | "calendar.planDay"
                     | "chat.new"
@@ -209,6 +210,7 @@ impl App for Sidebar {
                 Some(Action::Mention(chat::mentions::Event::Start))
             }
             "search.open" => Some(Action::Dock(dock::Event::OpenSearch)),
+            "thread.import" if self.can_import_thread() => Some(self.import_thread(focus)),
             "capture.open" if self.can_capture() => Some(self.capture_shortcut(focus)),
             "calendar.planDay" => Some(Action::Dock(dock::Event::PlanDay)),
             "settings.open" => Some(Action::Dock(dock::Event::Settings(

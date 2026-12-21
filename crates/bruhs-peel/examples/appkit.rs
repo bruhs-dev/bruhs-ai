@@ -96,6 +96,9 @@ mod shelves;
 #[path = "appkit/task_scroll.rs"]
 mod task_scroll;
 #[cfg(target_os = "macos")]
+#[path = "appkit/thread_import.rs"]
+mod thread_import;
+#[cfg(target_os = "macos")]
 #[path = "appkit/trust.rs"]
 mod trust;
 #[cfg(target_os = "macos")]
@@ -159,6 +162,9 @@ fn main() -> std::io::Result<()> {
                 )
             }
             Some("--fields") => return fields::run(args.next().expect("capture directory").into()),
+            Some("--thread-import") => {
+                return thread_import::run(args.next().expect("capture directory").into())
+            }
             Some("--local-inbox") => {
                 return local_inbox::run(args.next().expect("capture directory").into())
             }

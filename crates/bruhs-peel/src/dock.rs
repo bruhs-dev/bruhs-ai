@@ -44,6 +44,7 @@ pub(super) enum Event {
     Usage(Key),
     Report(usage::Edit),
     Inbox(inbox::Edit),
+    Import(crate::chat::thread_import::Edit),
     Task(tasks::Edit),
     PlanDay,
     Agenda(agenda::Edit),
@@ -79,6 +80,7 @@ pub(super) struct Dock {
     pub board: tasks::Board,
     pub usage: usage::Usage,
     pub inbox: inbox::Inbox,
+    pub(crate) imports: crate::chat::thread_import::Picker,
     pub(crate) diagnostics: settings::diagnostics::Monitor,
     pub(crate) runtimes: settings::providers::Runtimes,
     pub(crate) about: Option<settings::About>,
@@ -138,6 +140,7 @@ impl Dock {
     pub fn open(&self) -> bool {
         self.overlay != Overlay::Closed
             || self.capture.is_some()
+            || self.imports.open()
             || self.automations.editing()
             || self.agenda.editing()
             || self.board.editing()
@@ -280,6 +283,9 @@ impl Sidebar {
         let theme = appearance::theme();
         let (title, body, width, height) = match self.dock.overlay {
             Overlay::Closed => {
+                if let Some(dialog) = self.dock.imports.dialog(bounds) {
+                    return Some(dialog);
+                }
                 if let Some(dialog) = self.dock.automations.dialog(bounds) {
                     return Some(dialog);
                 }
@@ -379,6 +385,7 @@ impl Sidebar {
                 cx.focus("usage-close");
             }
             Event::Inbox(edit) => self.edit_inbox(edit, cx),
+            Event::Import(edit) => self.import_event(edit, cx),
             Event::Report(edit) => self.dock.usage.update(edit, cx),
             Event::Task(edit) => self.edit_task(edit, cx),
             Event::PlanDay => self.plan_my_day(cx),

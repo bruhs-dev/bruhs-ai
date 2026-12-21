@@ -195,6 +195,7 @@ pub(super) fn thread(
         to(&chat.session_provider.map(|provider| provider.as_str()))?,
     );
     put("import_context", to(&chat.import_context)?);
+    put("import_key", to(&chat.import_key)?);
     let own = chat.access.filter(|_| !chat.project_name.is_empty());
     put(
         "permission_mode",
