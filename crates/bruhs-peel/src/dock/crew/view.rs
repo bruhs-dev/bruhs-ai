@@ -156,16 +156,31 @@ impl Crew {
                     control
                 }
             };
-            parts.push(
-                row([
-                    tab("crew-conversation", "Messages", 0, Tab::Chat),
-                    tab("crew-memory", "Memory", proposals, Tab::Memory),
-                    tab("crew-requests", "Requests", count, Tab::Requests),
-                    tab("crew-access", "Access", 0, Tab::Access),
-                ])
-                .height(32)
-                .gap(6),
-            );
+            let mut tabs = vec![
+                tab(
+                    "crew-conversation",
+                    if cfg!(target_os = "macos") {
+                        "Chat"
+                    } else {
+                        "Messages"
+                    },
+                    0,
+                    Tab::Chat,
+                ),
+                tab("crew-memory", "Memory", proposals, Tab::Memory),
+            ];
+            if cfg!(target_os = "macos") {
+                tabs.push(tab("crew-routines", "Routines", 0, Tab::Routines));
+            }
+            tabs.push(tab("crew-requests", "Requests", count, Tab::Requests));
+            tabs.push(tab("crew-access", "Access", 0, Tab::Access));
+            if compact && tabs.len() > 4 {
+                parts.push(row(tabs.drain(..3)).height(32).gap(6));
+            }
+            parts.push(row(tabs).height(32).gap(6));
+        }
+        if self.tab == Tab::Routines {
+            return;
         }
         if self.count() > 1 {
             parts.push(
@@ -581,6 +596,9 @@ impl Sidebar {
                 );
             }
             page.content(&mut parts, enabled, compact);
+            if page.routine_agent().is_some() {
+                self.automation_content(&mut parts, compact);
+            }
         } else if page.error.is_none() {
             parts.push(heading("crew-empty", NO_BRUHS_YET).height(36));
             parts.push(note(

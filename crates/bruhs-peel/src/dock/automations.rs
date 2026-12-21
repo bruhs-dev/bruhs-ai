@@ -56,6 +56,7 @@ fn edit(event: Edit) -> Action {
 pub(crate) struct Automations {
     pub(crate) host: Option<Arc<dyn AutomationHost>>,
     data: Arc<Data>,
+    routine: Option<ReactiveAgent>,
     loading: bool,
     tab: Tab,
     rows: Rows,
@@ -112,10 +113,15 @@ impl Automations {
         } else if matches!(tab, Tab::Scheduled | Tab::Agents) {
             if let Some(snapshot) = self.data.remote.as_ref() {
                 for (i, sub) in snapshot.subscriptions.iter().enumerate() {
+                    if self.routine.as_ref().is_some_and(|a| a.id != sub.agent_id) {
+                        continue;
+                    }
                     let Some(task) = AutomationSetup::from_subscription(snapshot, sub) else {
                         continue;
                     };
-                    if task.source.kind.is_scheduled_task() != (tab == Tab::Scheduled) {
+                    if self.routine.is_none()
+                        && task.source.kind.is_scheduled_task() != (tab == Tab::Scheduled)
+                    {
                         continue;
                     }
                     rows.push(
@@ -211,7 +217,7 @@ impl Automations {
                     Err(error) => form.access_error = Some(error),
                     Ok(choices) => {
                         form.models = Arc::unwrap_or_clone(choices);
-                        if form.new && !form.models.contains(&form.model) {
+                        if form.new && !form.locked && !form.models.contains(&form.model) {
                             form.model.clone_from(&form.models[0]);
                         }
                     }
@@ -300,6 +306,7 @@ impl Sidebar {
         self.dock.agenda.drawer = false;
         self.compact_detail = true;
         self.dock.page = Page::Automations;
+        self.dock.automations.routine = None;
         self.dock.automations.tab = if scheduled || !self.dock.library.available() {
             Tab::Scheduled
         } else {
@@ -307,30 +314,61 @@ impl Sidebar {
         };
         self.load_automations(cx);
     }
-    fn load_automations(&mut self, cx: &mut Context<Action>) {
-        let path = self.dock.library.source.clone();
+    pub(super) fn open_routines(&mut self, cx: &mut Context<Action>) {
+        self.dock.automations.routine = self.dock.crew.routine_agent().cloned();
+        self.dock.automations.tab = Tab::Scheduled;
+        self.load_automations(cx);
+    }
+    pub(super) fn load_automations(&mut self, cx: &mut Context<Action>) {
+        let routine = self.dock.automations.routine.clone();
+        let path = if routine.is_some() {
+            None
+        } else {
+            self.dock.library.source.clone()
+        };
         let page = &mut self.dock.automations;
         let host = page.host.clone();
         page.loading = true;
         page.data = Arc::default();
         page.browse(page.tab, cx);
         cx.latest(READ, move || {
-            edit(Edit::Loaded(Arc::new(service::load(
-                path.as_deref(),
-                host.as_deref(),
-            ))))
+            let mut data = service::load(path.as_deref(), host.as_deref());
+            if let (Some(owner), Some(snapshot)) = (&routine, &data.remote) {
+                if !service::current_owner(snapshot, owner) {
+                    data.remote = None;
+                    data.error =
+                        Some("This bruh changed. Refresh Crew to reopen its routines.".into());
+                }
+            }
+            edit(Edit::Loaded(Arc::new(data)))
         });
-        cx.focus("automation-reload");
+        cx.focus(if page.routine.is_some() {
+            "crew-routines"
+        } else {
+            "automation-reload"
+        });
     }
     pub(super) fn automation_event(&mut self, event: Edit, cx: &mut Context<Action>) {
-        if self.dock.page != Page::Automations {
+        let routine = self.dock.page == Page::Crew
+            && self.dock.crew.routine_agent().is_some()
+            && self.dock.crew.routine_agent() == self.dock.automations.routine.as_ref();
+        if self.dock.page != Page::Automations && !routine {
             return;
         }
-        let writable = self.can_change_automations();
+        let writable =
+            self.can_change_automations() && (!routine || self.dock.crew.routines_writable());
         let page = &mut self.dock.automations;
         if page.editing() {
             if writable || matches!(event, Edit::Cancel | Edit::Discard | Edit::Saved(..)) {
+                let saved = routine && matches!(event, Edit::Saved(_, Ok(_)));
                 page.form_event(event, cx);
+                if saved && !page.editing() {
+                    if let Some(snapshot) = &page.data.remote {
+                        if let Some(owner) = self.dock.crew.saved_routine(snapshot.clone()) {
+                            page.routine = Some(owner);
+                        }
+                    }
+                }
             }
             return;
         }
@@ -341,8 +379,9 @@ impl Sidebar {
                 page.browse(page.tab, cx);
             }
             _ if page.loading => {}
+            Edit::Reload if routine => self.crew_event(super::crew::Edit::Reload, cx),
             Edit::Reload => self.load_automations(cx),
-            Edit::Tab(tab) => {
+            Edit::Tab(tab) if !routine => {
                 let available = match tab {
                     Tab::Grants | Tab::Local => self.dock.library.available(),
                     _ => page.host.is_some(),
@@ -395,14 +434,15 @@ impl Sidebar {
                     return;
                 }
                 if matches!(event, Edit::Modify)
-                    && task
-                        .as_ref()
-                        .is_some_and(|task| matches!(task.source.kind, SourceKind::Webhook))
+                    && task.as_ref().is_some_and(|task| {
+                        !task.source.kind.is_scheduled_task()
+                            || matches!(task.source.kind, SourceKind::Webhook)
+                    })
                 {
                     return;
                 }
                 let thread = &self.threads[&self.current];
-                if matches!(event, Edit::New) && project_folder(thread).is_none() {
+                if matches!(event, Edit::New) && !routine && project_folder(thread).is_none() {
                     return;
                 }
                 page.sequence += 1;
@@ -414,16 +454,20 @@ impl Sidebar {
                     thread.reply.project_path().to_owned(),
                     thread.model.id.clone(),
                 );
+                if let Some(owner) = page.routine.as_ref().filter(|_| form.new) {
+                    form.bind_routine(owner);
+                }
                 if matches!(event, Edit::Toggle) {
                     form.plan = Some(Intent::Toggle(!form.original.enabled()));
                     cx.focus("automation-cancel");
                 } else {
                     form.checking = true;
                     let project = form.original.agent.project_path.clone();
+                    let owner = page.routine.clone();
                     cx.latest(MODELS, move || {
                         edit(Edit::Models(
                             id,
-                            service::models(host.as_ref(), &project).map(Arc::new),
+                            service::choices(host.as_ref(), &project, owner.as_ref()).map(Arc::new),
                         ))
                     });
                     cx.focus("automation-title");

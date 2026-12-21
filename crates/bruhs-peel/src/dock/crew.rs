@@ -18,6 +18,14 @@ mod view;
 use form::{Form, Review};
 use service::History;
 
+pub(super) fn routine_models(
+    host: &dyn AutomationHost,
+    id: &str,
+    project: &str,
+) -> Result<Vec<String>, String> {
+    service::models(host, id, project)
+}
+
 pub(super) const STOP_REVIEW: Key = "crew-stop-review";
 const READ: Key = "crew-snapshot";
 const HISTORY: Key = "crew-history";
@@ -37,6 +45,7 @@ pub(crate) enum Tab {
     #[default]
     Chat,
     Memory,
+    Routines,
     Requests,
     Access,
 }
@@ -133,6 +142,14 @@ impl Crew {
         };
         self.snapshot.bruhs.iter().find(|b| b.agent_id == *id)
     }
+    pub(super) fn routine_agent(&self) -> Option<&ReactiveAgent> {
+        (self.tab == Tab::Routines && !self.loading)
+            .then(|| self.agent())
+            .flatten()
+    }
+    pub(super) fn routines_writable(&self) -> bool {
+        self.routine_agent().is_some() && self.writable()
+    }
     fn agent(&self) -> Option<&ReactiveAgent> {
         let b = self.bruh()?;
         self.snapshot.agents.iter().find(|a| a.id == b.agent_id)
@@ -162,7 +179,7 @@ impl Crew {
         match self.tab {
             Tab::Requests => self.question().and_then(|id| self.answers.get(id)),
             Tab::Chat => self.selected.as_ref().and_then(|t| self.drafts.get(t)),
-            Tab::Memory | Tab::Access => None,
+            Tab::Memory | Tab::Access | Tab::Routines => None,
         }
         .map_or("", String::as_str)
     }
@@ -177,6 +194,18 @@ impl Crew {
             edit(Edit::Loaded(service::load(host.as_ref()), rail))
         });
         cx.focus("crew-refresh");
+    }
+    pub(super) fn saved_routine(&mut self, state: ReactiveSnapshot) -> Option<ReactiveAgent> {
+        let Ok(snapshot) = service::checked(state) else {
+            self.refresh_needed = true;
+            self.error = Some("Refresh Crew to check this change.".into());
+            return None;
+        };
+        self.snapshot = snapshot;
+        self.first += self.targets.len() as u64 + 1;
+        self.targets.clear();
+        self.rows = self.rail();
+        self.routine_agent().cloned()
     }
     fn install(
         &mut self,
@@ -248,6 +277,7 @@ impl Crew {
     fn focus(&self, cx: &mut Context<Action>) {
         cx.focus(match self.tab {
             Tab::Memory => "crew-memory",
+            Tab::Routines => "crew-routines",
             Tab::Access => "crew-access",
             Tab::Requests => "crew-requests",
             Tab::Chat if self.selected.is_none() => "crew-new-bruh",
@@ -400,6 +430,9 @@ impl Sidebar {
         };
         let writable = self.can_change_automations() && self.dock.crew.writable();
         let project = project_folder(&self.threads[&self.current]).map(str::to_owned);
+        if self.dock.automations.editing() {
+            return;
+        }
         let page = &mut self.dock.crew;
         if page.editing() && !matches!(event, Edit::History(..)) {
             if writable || matches!(event, Edit::Cancel | Edit::Discard | Edit::Saved(..)) {
@@ -413,7 +446,9 @@ impl Sidebar {
                 match result {
                     Ok(snapshot) => {
                         page.install(snapshot, host, cx);
-                        if rail {
+                        if page.routine_agent().is_some() {
+                            self.open_routines(cx);
+                        } else if rail {
                             page.focus_rail(cx);
                         }
                     }
@@ -456,6 +491,10 @@ impl Sidebar {
                     }
                     Err(e) => page.error = Some(e),
                 }
+            }
+            Edit::Tab(Tab::Routines) if cfg!(target_os = "macos") && page.agent().is_some() => {
+                page.switch(Tab::Routines, 0, cx);
+                self.open_routines(cx);
             }
             Edit::Tab(tab) if page.bruh().is_some() => page.switch(tab, 0, cx),
             Edit::Next if page.count() > 1 => {

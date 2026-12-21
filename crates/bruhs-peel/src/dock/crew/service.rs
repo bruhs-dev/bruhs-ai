@@ -15,7 +15,7 @@ fn valid<'a>(ids: impl Iterator<Item = &'a str>) -> bool {
         .all(|id| validate_id(id).is_ok() && seen.insert(id))
 }
 
-fn checked(mut s: ReactiveSnapshot) -> Result<Arc<ReactiveSnapshot>, String> {
+pub(super) fn checked(mut s: ReactiveSnapshot) -> Result<Arc<ReactiveSnapshot>, String> {
     if !valid(s.agents.iter().map(|a| a.id.as_str()))
         || !valid(s.bruhs.iter().map(|b| b.agent_id.as_str()))
         || !valid(s.rooms.iter().map(|r| r.room.id.as_str()))

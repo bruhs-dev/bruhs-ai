@@ -1,5 +1,5 @@
 use super::{
-    creation::{capture, replace, row_name},
+    creation::{capture, replace, row_name, type_field},
     mac::{
         control, draft, enter, find_control, press, schedule_driver, send_key, shortcut,
         test_window,
@@ -81,8 +81,25 @@ impl AutomationHost for Host {
     fn snapshot(&self) -> Result<ReactiveSnapshot, String> {
         Ok(self.saved.lock().expect("synthetic store lock").clone())
     }
-    fn change(&self, _: ReactiveCommand) -> Result<ReactiveSnapshot, String> {
-        panic!("unexpected service change")
+    fn change(&self, command: ReactiveCommand) -> Result<ReactiveSnapshot, String> {
+        let ReactiveCommand::SaveScheduledTask {
+            automation,
+            enabled: false,
+            signing_secret: None,
+            destination: None,
+        } = command
+        else {
+            panic!("unexpected service change")
+        };
+        let mut saved = self.saved.lock().expect("synthetic store lock");
+        assert_eq!(automation.agent, saved.agents[0]);
+        assert_eq!(automation.subscription.agent_id, "ada");
+        assert!(!automation.subscription.enabled && !automation.subscription.auto_run);
+        assert_eq!(automation.subscription.instructions, "Check for frost.");
+        assert!(saved.subscriptions.is_empty());
+        saved.subscriptions.push(automation.subscription);
+        saved.sources.push(automation.source);
+        Ok(saved.clone())
     }
     fn room_messages(
         &self,
@@ -101,6 +118,9 @@ enum Step {
     Room,
     Workflows,
     Returned,
+    Routines,
+    Editor,
+    Saved,
 }
 fn advance(step: Step, directory: &Path, _: &Host) -> Option<Step> {
     let window = test_window();
@@ -108,6 +128,9 @@ fn advance(step: Step, directory: &Path, _: &Host) -> Option<Step> {
     let ready = match step {
         Step::Chat => "draft",
         Step::Workflows => "automation-reload",
+        Step::Routines => "automation-new",
+        Step::Editor => "automation-model",
+        Step::Saved => "automation-detail",
         _ => "crew-write",
     };
     if find_control(window, ready).is_none() || find_control(window, "crew-loading").is_some() {
@@ -296,6 +319,35 @@ fn advance(step: Step, directory: &Path, _: &Host) -> Option<Step> {
         Step::Returned => {
             assert_eq!(field("crew-write").string().to_string(), MESSAGE);
             capture(window, directory, "returned");
+            press(window, "crew-routines");
+            Some(Step::Routines)
+        }
+        Step::Routines => {
+            capture(window, directory, "routines");
+            press(window, "automation-new");
+            Some(Step::Editor)
+        }
+        Step::Editor => {
+            type_field(window, "automation-title", "Task title", "Orchard check");
+            let prompt = field("automation-prompt");
+            assert!(window.makeFirstResponder(Some(&prompt)));
+            replace(&prompt, "Check for frost.");
+            capture(window, directory, "routine-editor");
+            press(window, "automation-review");
+            let review = field("automation-review-detail").string().to_string();
+            assert!(review.contains("Check for frost.") && review.contains("Orchard check"));
+            capture(window, directory, "routine-review");
+            press(window, "automation-confirm");
+            Some(Step::Saved)
+        }
+        Step::Saved => {
+            assert!(field("automation-detail")
+                .string()
+                .to_string()
+                .contains("Check for frost."));
+            capture(window, directory, "routine-saved");
+            press(window, "crew-conversation");
+            assert_eq!(field("crew-write").string().to_string(), MESSAGE);
             press(window, "crew-chat");
             assert_eq!(draft(window).string().to_string(), DRAFT);
             None
@@ -332,9 +384,11 @@ pub(super) fn run(directory: PathBuf) -> std::io::Result<()> {
     let project = root.path().join("Orchard");
     fs::create_dir(&project)?;
     fs::create_dir_all(&directory)?;
+    let mut state = fixture();
+    state.agents[0].project_path = project.canonicalize()?.display().to_string();
     let host = Host {
         root: project.canonicalize()?,
-        saved: Arc::new(Mutex::new(fixture())),
+        saved: Arc::new(Mutex::new(state)),
     };
     let services = DesktopServices::from(FileStore::new(|_, _| unreachable!(), |_| false))
         .with_desktop_workspace(root.path().join("desktop.json"))
@@ -355,7 +409,7 @@ pub(super) fn run(directory: PathBuf) -> std::io::Result<()> {
             directory,
             host,
             Step::Chat,
-            Instant::now() + Duration::from_secs(12),
+            Instant::now() + Duration::from_secs(20),
         )
     });
     peel::run("Peel checks", 1280, 820, model)

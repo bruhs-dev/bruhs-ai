@@ -132,7 +132,24 @@ impl Sidebar {
         if page.host.is_some() && page.active.is_none() {
             children.push(crate::dock::settings::notifications::agents::shortcut());
         }
+        self.automation_content(&mut children, compact);
+        let main = column(children)
+            .gap(10)
+            .padding(if compact { 10 } else { 18 });
+        row((self.visible && !compact)
+            .then(|| self.sidebar(false))
+            .into_iter()
+            .chain([main]))
+        .gap(0)
+    }
+    pub(in crate::dock) fn automation_content(
+        &self,
+        children: &mut Vec<View<Action>>,
+        compact: bool,
+    ) {
+        let page = &self.dock.automations;
         let writable = page.tab == Tab::Scheduled
+            && (page.routine.is_none() || self.dock.crew.routines_writable())
             && page.data.remote.is_some()
             && self.can_change_automations();
         if page.loading || page.fetching {
@@ -164,7 +181,9 @@ impl Sidebar {
                     ),
                 ];
                 if let Some(task) = page.task().filter(|_| writable && !page.history) {
-                    if !matches!(task.source.kind, SourceKind::Webhook) {
+                    if task.source.kind.is_scheduled_task()
+                        && !matches!(task.source.kind, SourceKind::Webhook)
+                    {
                         controls.push(button("automation-edit", "Edit", edit(Edit::Modify)));
                     }
                     controls.push(button(
@@ -182,18 +201,30 @@ impl Sidebar {
             ));
         } else {
             if writable {
-                let project = project_folder(&self.threads[&self.current]);
+                let project = page
+                    .routine
+                    .as_ref()
+                    .map(|a| a.name.as_str())
+                    .or_else(|| project_folder(&self.threads[&self.current]));
                 children.push(
                     row([
                         note(
                             "automation-project",
                             project.unwrap_or("Choose a project in Chat to create a task."),
                         ),
-                        button("automation-new", "New task", edit(Edit::New))
-                            .width(104)
-                            .enabled(project.is_some())
-                            .background(appearance::theme().selection)
-                            .corner_radius(7),
+                        button(
+                            "automation-new",
+                            if page.routine.is_some() {
+                                "New automation"
+                            } else {
+                                "New task"
+                            },
+                            edit(Edit::New),
+                        )
+                        .width(if page.routine.is_some() { 148 } else { 104 })
+                        .enabled(project.is_some())
+                        .background(appearance::theme().selection)
+                        .corner_radius(7),
                     ])
                     .center_items()
                     .gap(10)
@@ -202,7 +233,17 @@ impl Sidebar {
             }
             if page.rows.items().is_empty() {
                 if page.data.error.is_none() {
-                    children.push(note("automation-empty", page.tab.empty()).height(38));
+                    children.push(
+                        note(
+                            "automation-empty",
+                            if page.routine.is_some() {
+                                "No routines yet."
+                            } else {
+                                page.tab.empty()
+                            },
+                        )
+                        .height(38),
+                    );
                 }
                 children.push(spacer());
             } else {
@@ -215,14 +256,6 @@ impl Sidebar {
                 );
             }
         }
-        let main = column(children)
-            .gap(10)
-            .padding(if compact { 10 } else { 18 });
-        row((self.visible && !compact)
-            .then(|| self.sidebar(false))
-            .into_iter()
-            .chain([main]))
-        .gap(0)
     }
 }
 

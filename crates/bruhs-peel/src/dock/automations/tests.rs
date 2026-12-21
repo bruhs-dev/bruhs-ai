@@ -63,9 +63,13 @@ impl AutomationHost for Host {
             } => {
                 assert_eq!(enabled, automation.enabled());
                 assert!(!automation.subscription.auto_run);
-                data.agents = vec![automation.agent];
-                data.sources = vec![automation.source];
-                data.subscriptions = vec![automation.subscription];
+                data.agents.retain(|a| a.id != automation.agent.id);
+                data.sources.retain(|s| s.id != automation.source.id);
+                data.subscriptions
+                    .retain(|s| s.id != automation.subscription.id);
+                data.agents.push(automation.agent);
+                data.sources.push(automation.source);
+                data.subscriptions.push(automation.subscription);
             }
             ReactiveCommand::SetAutomationEnabled { id, enabled } => {
                 assert_eq!(id, data.subscriptions[0].id);
@@ -441,4 +445,120 @@ fn apple_crew_apps_picker_opens_the_first_bruh_without_sending_or_changing_the_c
         "keep the chat draft"
     );
     assert_eq!(host.sent.load(Ordering::SeqCst), 0);
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn crew_routines_keep_the_selected_agent_and_store_only_the_routine_prompt() {
+    let host = Arc::new(Host::default());
+    let mut state = fixture();
+    state.protocol = bruhs_models::crew::CREW_PROTOCOL;
+    let agent = &mut state.agents[0];
+    agent.enabled = true;
+    agent.memory = "Retain this shared memory.".into();
+    let original = agent.clone();
+    let previous = state.subscriptions[0].clone();
+    state.bruhs.push(serde_json::from_value(serde_json::json!({"agent_id":original.id,"name":original.name,"look":{},"access":{},"status":"asleep"})).unwrap());
+    *host.snapshot.lock().unwrap() = state;
+    let mut ui = ui(&host, false);
+    press(&mut ui, "settings-close");
+    assert!(ui.shortcut(Shortcut::character('b', true, false), Some("draft")));
+    finish(&mut ui);
+    finish(&mut ui);
+    change(&mut ui, "crew-write", "Keep my note.");
+    assert!(
+        ui.input("crew-routines", Input::Activate),
+        "Crew is missing Routines"
+    );
+    finish(&mut ui);
+    assert!(ui.node("crew-write").is_none());
+    assert!(ui.node("automation-list").is_some());
+    press(&mut ui, "automation-new");
+    finish(&mut ui);
+    assert!(!ui.input("automation-model", Input::Activate));
+    change(&mut ui, "automation-title", "Check pears");
+    change(&mut ui, "automation-prompt", "Review the pear harvest.");
+    press(&mut ui, "automation-review");
+    assert!(doc(&ui, "automation-review-detail").contains("Review the pear harvest."));
+    press(&mut ui, "automation-confirm");
+    finish(&mut ui);
+    assert_eq!(host.sent.load(Ordering::SeqCst), 1);
+    let after = host.snapshot().unwrap();
+    assert_eq!(after.agents.as_slice(), std::slice::from_ref(&original));
+    let saved = after
+        .subscriptions
+        .iter()
+        .find(|s| s.task_title.as_deref() == Some("Check pears"))
+        .unwrap();
+    assert_eq!(after.subscriptions.len(), 2);
+    assert!(after.subscriptions.contains(&previous));
+    assert_eq!(saved.agent_id, original.id);
+    assert_eq!(saved.instructions, "Review the pear harvest.");
+    assert!(!saved.enabled && !saved.auto_run);
+    press(&mut ui, "crew-conversation");
+    assert_eq!(
+        ui.node("crew-write").unwrap().control.name(),
+        "Message this bruh"
+    );
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn crew_routines_hide_other_agents_and_refuse_a_changed_identity_during_review() {
+    let host = Arc::new(Host::default());
+    let mut state = fixture();
+    state.protocol = bruhs_models::crew::CREW_PROTOCOL;
+    state.agents[0].enabled = true;
+    let mut other = fixture();
+    state.agents.append(&mut other.agents);
+    state.sources.append(&mut other.sources);
+    state.subscriptions.append(&mut other.subscriptions);
+    state.bruhs.push(serde_json::from_value(serde_json::json!({"agent_id":state.agents[0].id,"name":state.agents[0].name,"look":{},"access":{},"status":"asleep"})).unwrap());
+    *host.snapshot.lock().unwrap() = state;
+    let mut ui = ui(&host, false);
+    press(&mut ui, "settings-close");
+    assert!(ui.shortcut(Shortcut::character('b', true, false), Some("draft")));
+    finish(&mut ui);
+    finish(&mut ui);
+    assert!(
+        ui.input("crew-routines", Input::Activate),
+        "Missing agent-scoped routine list"
+    );
+    finish(&mut ui);
+    let Control::List { rows, .. } = &ui.node("automation-list").unwrap().control else {
+        panic!()
+    };
+    assert_eq!(rows.items().len(), 1);
+    start(&mut ui);
+    host.snapshot.lock().unwrap().agents[0].instructions = "Changed elsewhere".into();
+    press(&mut ui, "automation-confirm");
+    finish(&mut ui);
+    assert_eq!(host.sent.load(Ordering::SeqCst), 0);
+    assert!(ui.node("automation-form-error").is_some());
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn crew_routines_resume_rechecks_grants_but_allows_unread_counts_to_change() {
+    let host = Host::default();
+    let mut state = fixture();
+    state.protocol = bruhs_models::crew::CREW_PROTOCOL;
+    state.agents[0].enabled = true;
+    let id = &state.subscriptions[0].id;
+    state.bruhs.push(serde_json::from_value(serde_json::json!({"agent_id":state.agents[0].id,"name":state.agents[0].name,"look":{},"access":{},"status":"asleep","computer":true})).unwrap());
+    let mut changed = state.clone();
+    changed.bruhs[0].computer = false;
+    *host.snapshot.lock().unwrap() = changed;
+    assert!(
+        service::commit(&host, &state, id, Intent::Toggle(true)).is_err(),
+        "Resume accepted a changed computer grant"
+    );
+    host.snapshot.lock().unwrap().bruhs.clear();
+    assert!(service::commit(&host, &state, id, Intent::Toggle(true)).is_err());
+    assert_eq!(host.sent.load(Ordering::SeqCst), 0);
+    let mut updated = state.clone();
+    updated.bruhs[0].unread = 42;
+    *host.snapshot.lock().unwrap() = updated;
+    assert!(service::commit(&host, &state, id, Intent::Toggle(true)).is_ok());
+    assert_eq!(host.sent.load(Ordering::SeqCst), 1);
 }
