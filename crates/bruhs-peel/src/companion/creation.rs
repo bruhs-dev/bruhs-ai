@@ -67,6 +67,7 @@ impl Access {
 
 #[derive(Default)]
 pub(super) struct Opening {
+    pub(super) external: Option<Arc<paired::DraftOffer>>,
     link: Option<Uuid>,
     repository: Option<String>,
     pull: Option<String>,
@@ -111,6 +112,35 @@ impl Opening {
             controls.push(label("pull-target", pull.as_str()).height(48));
             controls.push(label("pull-computer", self.computer.as_str()).height(44));
         }
+        self.controls(
+            &mut controls,
+            |key, text| {
+                let caption = label(key, text);
+                match key {
+                    "progress" if self.review.is_none() || self.continuing => caption,
+                    "no-project" | "fallback" => caption.height(44),
+                    _ => caption.height(58),
+                }
+            },
+            |key, title, action| button(key, title, action).height(44),
+        );
+        if self.can_close() {
+            controls
+                .push(button("close-progress", "Back", Action::Creation(Event::Close)).height(44));
+        }
+        column(controls).padding(16)
+    }
+
+    pub(super) fn can_close(&self) -> bool {
+        !self.continuing && (self.link.is_some() || self.error.is_some())
+    }
+
+    pub(super) fn controls(
+        &self,
+        controls: &mut Vec<View<Action>>,
+        message: impl Fn(peel::Key, &str) -> View<Action>,
+        button: impl Fn(peel::Key, &'static str, Action) -> View<Action>,
+    ) {
         if let Some(link) = self.review.as_ref().filter(|_| !self.continuing) {
             let choose = |choice| Action::Creation(Event::Continue(link.clone(), choice));
             if let MobileLinkStatus::MissingRepository {
@@ -119,26 +149,20 @@ impl Opening {
                 error,
             } = &link.state
             {
-                controls.push(
-                    label(
-                        "progress",
-                        format!("{repository} is missing from the computer."),
-                    )
-                    .height(58),
-                );
+                controls.push(message(
+                    "progress",
+                    &format!("{repository} is missing from the computer."),
+                ));
                 if let Some(path) = clone_parent {
-                    controls.push(label("destination", format!("Clone into {path}?")).height(58));
+                    controls.push(message("destination", &format!("Clone into {path}?")));
                 } else {
-                    controls.push(
-                        label(
-                            "destination",
-                            "Set a clone folder on the computer to clone this repository.",
-                        )
-                        .height(58),
-                    );
+                    controls.push(message(
+                        "destination",
+                        "Set a clone folder on the computer to clone this repository.",
+                    ));
                 }
                 if let Some(error) = error {
-                    controls.push(label("clone-error", error.as_str()).height(58));
+                    controls.push(message("clone-error", error.as_str()));
                 }
                 controls.push(
                     button(
@@ -146,29 +170,22 @@ impl Opening {
                         "Clone repository",
                         choose(MobileLinkChoice::Clone),
                     )
-                    .enabled(clone_parent.is_some())
-                    .height(44),
+                    .enabled(clone_parent.is_some()),
                 );
             } else if let MobileLinkStatus::Checkout { project, error } = &link.state {
-                controls.push(
-                    label(
-                        "progress",
-                        format!("Check out the pull request in {project}?"),
-                    )
-                    .height(58),
-                );
-                controls.push(label("checkout-notice", PULL_CHECKOUT_SETUP_NOTICE).height(58));
+                controls.push(message(
+                    "progress",
+                    &format!("Check out the pull request in {project}?"),
+                ));
+                controls.push(message("checkout-notice", PULL_CHECKOUT_SETUP_NOTICE));
                 if let Some(error) = error {
-                    controls.push(label("checkout-error", error.as_str()).height(58));
+                    controls.push(message("checkout-error", error.as_str()));
                 }
-                controls.push(
-                    button(
-                        "confirm-checkout",
-                        "Check out pull request",
-                        choose(MobileLinkChoice::Checkout),
-                    )
-                    .height(44),
-                );
+                controls.push(button(
+                    "confirm-checkout",
+                    "Check out pull request",
+                    choose(MobileLinkChoice::Checkout),
+                ));
             } else if let MobileLinkStatus::Ready {
                 without_project,
                 model_fallback,
@@ -177,60 +194,92 @@ impl Opening {
             } = &link.state
             {
                 if *without_project || self.without_project {
-                    controls.push(label("no-project", "This thread has no project.").height(44));
+                    controls.push(message("no-project", "This thread has no project."));
                 }
                 if *model_fallback {
-                    controls
-                        .push(label("fallback", format!("This thread uses {model}.")).height(44));
+                    controls.push(message("fallback", &format!("This thread uses {model}.")));
                 }
-                controls.push(
-                    button(
-                        "open-draft",
-                        if self.append {
-                            "Append to saved draft"
-                        } else {
-                            "Open draft"
-                        },
-                        Action::Creation(Event::OpenDraft(link.clone())),
-                    )
-                    .height(44),
-                );
+                controls.push(button(
+                    "open-draft",
+                    if self.append {
+                        "Append to saved draft"
+                    } else {
+                        "Open draft"
+                    },
+                    Action::Creation(Event::OpenDraft(link.clone())),
+                ));
             }
             if matches!(
                 link.state,
                 MobileLinkStatus::Checkout { .. } | MobileLinkStatus::MissingRepository { .. }
             ) {
-                controls.push(
-                    button(
-                        "without-project",
-                        "Continue without project",
-                        choose(MobileLinkChoice::WithoutProject),
-                    )
-                    .height(44),
-                );
+                controls.push(button(
+                    "without-project",
+                    "Continue without project",
+                    choose(MobileLinkChoice::WithoutProject),
+                ));
             }
         } else {
-            controls.push(label("progress", self.error.unwrap_or("Preparing thread…")));
+            controls.push(message(
+                "progress",
+                self.error.unwrap_or("Preparing thread…"),
+            ));
         }
         if self.retry {
-            controls.push(
-                button(
-                    "check-thread",
-                    "Check again",
-                    Action::Creation(Event::Check),
-                )
-                .height(44),
-            );
+            controls.push(button(
+                "check-thread",
+                "Check again",
+                Action::Creation(Event::Check),
+            ));
         }
-        if !self.continuing && (self.link.is_some() || self.error.is_some()) {
-            controls
-                .push(button("close-progress", "Back", Action::Creation(Event::Close)).height(44));
-        }
-        column(controls).padding(16)
     }
 }
 
 impl Inbox {
+    fn reserve(
+        &mut self,
+        target: MobileLinkTarget,
+        opening: Opening,
+        cx: &mut Context<Action>,
+    ) -> bool {
+        let Some(submit) = self
+            .pages
+            .connection
+            .as_ref()
+            .and_then(|c| c.submit.clone())
+        else {
+            return false;
+        };
+        if !cx.submit("command", move || {
+            Action::Creation(Event::Reserved(submit(MobileAction::OpenLinkedDraft {
+                target,
+            })))
+        }) {
+            return false;
+        }
+        self.pages.close_picker();
+        self.opening = Some(opening);
+        true
+    }
+
+    pub(super) fn prepare_link(
+        &mut self,
+        offer: Arc<paired::DraftOffer>,
+        target: MobileLinkTarget,
+        cx: &mut Context<Action>,
+    ) -> bool {
+        let Some(connection) = self.pages.connection.as_ref() else {
+            return false;
+        };
+        let mut opening = Opening::new(&target, connection);
+        opening.external = Some(offer);
+        if !self.reserve(target, opening, cx) {
+            return false;
+        }
+        self.close(cx);
+        true
+    }
+
     pub(super) fn resume_link(
         &mut self,
         cmd: &MobileCommand,
@@ -318,10 +367,15 @@ impl Inbox {
             _ if self.creation_access != Access::Ready => return,
             _ => {}
         }
-        let recovering = self
-            .opening
-            .as_ref()
-            .is_some_and(|opening| opening.recovered);
+        let external = self.opening.as_ref().is_some_and(|o| o.external.is_some());
+        if external && matches!(event, Event::Thread(..) | Event::OpenDraft(_)) {
+            return;
+        }
+        let recovering = external
+            || self
+                .opening
+                .as_ref()
+                .is_some_and(|opening| opening.recovered);
         if self.opened.is_some()
             || !(self.pages.can_send_first()
                 || (recovering
@@ -358,19 +412,9 @@ impl Inbox {
             let Some(connection) = &self.pages.connection else {
                 return;
             };
-            let Some(submit) = connection.submit.clone() else {
-                return;
-            };
             let mut opening = Opening::new(&target, connection);
             opening.empty = empty;
-            if cx.submit("command", move || {
-                Action::Creation(Event::Reserved(submit(MobileAction::OpenLinkedDraft {
-                    target,
-                })))
-            }) {
-                self.pages.close_picker();
-                self.opening = Some(opening);
-            }
+            self.reserve(target, opening, cx);
             return;
         }
         let Some(pending) = &mut self.opening else {
@@ -515,6 +559,11 @@ impl Inbox {
                         Action::Creation(Event::Check),
                     ),
                     MobileLinkStatus::Ready { thread_id, .. } => {
+                        if let Some(offer) = pending.external.take() {
+                            self.opening = None;
+                            cx.emit(offer.prepared(link));
+                            return;
+                        }
                         pending.append = !pending.recovered
                             && !self.pages.draft.text.trim().is_empty()
                             && self
@@ -592,6 +641,9 @@ impl Inbox {
                 self.open_created(snapshot, confirmed, cx);
             }
             Event::Close => {
+                if external && !pending.can_close() {
+                    return;
+                }
                 cx.cancel("opening");
                 self.opening = None;
             }
@@ -643,13 +695,16 @@ impl Inbox {
         }
     }
 
-    fn show_created(&mut self, snapshot: Arc<MobileThreadSnapshot>, cx: &mut Context<Action>) {
-        let id = &snapshot.thread.id;
-        let key = *self.keys.entry(id.clone()).or_insert_with(|| {
+    pub(super) fn include_thread(&mut self, thread: &MobileThread) -> u64 {
+        *self.keys.entry(thread.id.clone()).or_insert_with(|| {
             let key = u64::try_from(self.threads.len()).expect("catalog size");
-            self.threads.push(snapshot.thread.clone());
+            self.threads.push(thread.clone());
             key
-        });
+        })
+    }
+
+    fn show_created(&mut self, snapshot: Arc<MobileThreadSnapshot>, cx: &mut Context<Action>) {
+        let key = self.include_thread(&snapshot.thread);
         self.opening = None;
         self.pages
             .update(pages::Event::Switch(pages::Tab::Threads), None, cx);

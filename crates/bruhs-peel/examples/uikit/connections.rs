@@ -117,7 +117,7 @@ pub(super) fn hold(marker: &str, flag: &str, name: &str) -> bool {
     true
 }
 
-fn reveal(root: &UIView, key: &str) {
+pub(super) fn reveal(root: &UIView, key: &str) {
     let view = button(root, key);
     assert!(view.isEnabled());
     let scroll = view

@@ -1,5 +1,6 @@
 //! Computer selection and optional pairing. Credentials stay behind callbacks.
 mod linked;
+pub(super) use linked::Offer as DraftOffer;
 mod management;
 pub use linked::{Link, SaveLink};
 mod reconnect;
@@ -542,8 +543,21 @@ impl App for Paired {
     }
 
     fn view_for(&self, bounds: peel::Rect) -> View<Action> {
-        if let (Screen::Open(inbox), Some(review)) = (&self.screen, &self.link) {
-            return review.view(inbox, self.foreground, self.mode, bounds);
+        if let Screen::Open(inbox) = &self.screen {
+            if let Some(review) = &self.link {
+                return review.view(inbox, self.foreground, self.mode, bounds);
+            }
+            if let Some(offer) = inbox.opening.as_ref().and_then(|o| o.external.as_ref()) {
+                if let Some(view) = inbox.creation_access.view() {
+                    return view;
+                }
+                return linked::Review::new(offer.clone()).view(
+                    inbox,
+                    self.foreground,
+                    self.mode,
+                    bounds,
+                );
+            }
         }
         if let Some(page) = &self.incoming {
             return self.setup_view(page, bounds);
@@ -608,14 +622,26 @@ impl App for Paired {
     }
 
     fn update(&mut self, action: Action, cx: &mut Context<Action>) {
-        if matches!(self.screen, Screen::Open(_))
-            && self.link.as_ref().is_some_and(|review| match action {
-                Action::Connection(Event::Linked(_) | Event::Failed(_)) => false,
-                Action::Connection(Event::Disconnect | Event::List) => review.saving(),
-                _ => true,
-            })
-        {
-            return;
+        if let Screen::Open(inbox) = &self.screen {
+            if inbox
+                .opening
+                .as_ref()
+                .is_some_and(|opening| opening.external.is_some())
+            {
+                match action {
+                    Action::Creation(_) | Action::Connection(Event::Failed(_)) => {}
+                    Action::Connection(Event::Disconnect)
+                        if inbox.creation_access == super::creation::Access::Retry => {}
+                    _ => return,
+                }
+            }
+            if let Some(review) = &self.link {
+                match action {
+                    Action::Connection(Event::Linked(_) | Event::Failed(_)) => {}
+                    Action::Connection(Event::Disconnect | Event::List) if !review.saving() => {}
+                    _ => return,
+                }
+            }
         }
         let Action::Connection(event) = action else {
             if let Screen::Open(inbox) = &mut self.screen {

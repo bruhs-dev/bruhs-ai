@@ -19,6 +19,9 @@ use std::{
     time::{Duration, Instant},
 };
 
+#[path = "linked/prepare.rs"]
+mod prepare;
+
 const THREAD: &str = "phone-1";
 const DRAFT: &str = "Keep this draft.";
 const PROMPT: &str = "Review the café 🍊";
@@ -33,9 +36,16 @@ static READS: AtomicUsize = AtomicUsize::new(0);
 static WRITES: AtomicUsize = AtomicUsize::new(0);
 
 pub(super) fn mode() -> Option<&'static str> {
-    ["thread-link", "append-link", "denied-link", "replaced-link"]
-        .into_iter()
-        .find(|name| std::env::args().any(|arg| arg.strip_prefix("--") == Some(*name)))
+    [
+        "thread-link",
+        "append-link",
+        "denied-link",
+        "replaced-link",
+        "repo-link",
+        "pull-link",
+    ]
+    .into_iter()
+    .find(|name| std::env::args().any(|arg| arg.strip_prefix("--") == Some(*name)))
 }
 
 fn expected(mode: &str) -> String {
@@ -47,6 +57,9 @@ fn expected(mode: &str) -> String {
 }
 
 pub(super) fn app(mode: &'static str) -> Paired {
+    if matches!(mode, "repo-link" | "pull-link") {
+        return prepare::app(mode == "repo-link");
+    }
     Paired::new(|| panic!("unexpected computer switch")).with_restore(move || {
         if mode == "thread-link" {
             let start = Instant::now();
@@ -106,6 +119,9 @@ pub(super) fn app(mode: &'static str) -> Paired {
 }
 
 pub(super) fn check(root: &UIView, mode: &'static str) -> Option<&'static str> {
+    if matches!(mode, "repo-link" | "pull-link") {
+        return prepare::check(root, mode);
+    }
     thread_local! {static STAGE:Cell<u8>=const{Cell::new(0)};}
     let cold = mode == "thread-link";
     match STAGE.get() {

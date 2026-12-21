@@ -1,8 +1,8 @@
 use super::*;
-use crate::companion::pages::Tab;
+use crate::companion::pages::{Data, Request, Tab};
 use bruhs_models::{
     logic::app_link::{parse_prompt_link, LinkedPrompt, PromptDestination},
-    mobile::{MobileScope, RESPONSE_BYTES},
+    mobile::{MobileLinkStatus, MobileLinkTarget, MobileLinkedDraft, MobileScope, RESPONSE_BYTES},
     EpochMs, Uuid,
 };
 
@@ -13,13 +13,20 @@ pub type SaveLink = Arc<dyn Fn(&str, &str, &str) -> Result<(), Failure> + Send +
 pub struct Offer {
     key: Uuid,
     epoch: u64,
-    thread: String,
+    route: Route,
     prompt: LinkedPrompt,
+}
+
+enum Route {
+    Existing(String),
+    Create(MobileLinkTarget),
+    Prepared(MobileLinkTarget, Arc<MobileLinkedDraft>),
 }
 
 #[derive(Clone)]
 pub enum Link {
     Review(Arc<Offer>),
+    Prepare(Uuid),
     Open(Uuid),
     Dismiss(Uuid),
     Loaded(Uuid, Result<Arc<MobileThreadSnapshot>, Failure>),
@@ -46,6 +53,14 @@ pub(super) struct Review {
 }
 
 impl Review {
+    pub(super) fn new(offer: Arc<Offer>) -> Self {
+        Self {
+            offer,
+            expected: String::new(),
+            phase: Phase::Ready,
+            error: None,
+        }
+    }
     pub(super) fn saving(&self) -> bool {
         matches!(self.phase, Phase::Saving | Phase::RefreshAfterSave)
     }
@@ -54,12 +69,9 @@ impl Review {
 impl Offer {
     fn parse(url: &str, epoch: u64) -> Option<Self> {
         let parsed = parse_prompt_link(url).ok()??;
-        let PromptDestination::Thread(thread) = parsed.destination else {
-            return None;
-        };
         let prompt = parsed.prompt?;
-        let encoded = url.split_once('?')?.1.strip_prefix("prompt=")?;
-        if encoded.contains(['&', '#'])
+        let encoded = url.split_once('?')?.1;
+        if encoded.contains('#')
             || prompt.text.contains('\u{fffd}')
             || encoded.split('%').skip(1).any(|s| {
                 s.as_bytes()
@@ -69,15 +81,81 @@ impl Offer {
         {
             return None;
         }
+        let mut target = MobileLinkTarget {
+            project_id: None,
+            repository: None,
+            provider: None,
+            model: None,
+            pull_request: None,
+        };
+        let route = match parsed.destination {
+            PromptDestination::Thread(thread) => Route::Existing(thread),
+            PromptDestination::New { repository, model } => {
+                target.repository = repository.map(|repo| repo.slug());
+                if let Some(model) = model {
+                    if model
+                        .id
+                        .as_deref()
+                        .is_some_and(|id| id.contains('\u{fffd}'))
+                    {
+                        return None;
+                    }
+                    target.provider = model.provider;
+                    target.model = model.id;
+                }
+                Route::Create(target)
+            }
+            PromptDestination::PullRequest(pr) => {
+                target.pull_request = Some(format!("{}#{}", pr.repository.slug(), pr.number));
+                Route::Create(target)
+            }
+        };
+        for field in encoded.split('&') {
+            let (key, value) = field.split_once('=')?;
+            let present = match (key, &route) {
+                ("prompt", _) => true,
+                ("repo", Route::Create(t)) => t.repository.is_some(),
+                ("model", Route::Create(t)) => t.model.is_some(),
+                ("provider", Route::Create(t)) => t.provider.is_some(),
+                ("pr", Route::Create(t)) => t.pull_request.is_some(),
+                _ => false,
+            };
+            if value.is_empty() || !present {
+                return None;
+            }
+        }
         Some(Self {
             key: Uuid::new_v4(),
             epoch,
-            thread,
+            route,
             prompt,
         })
     }
 
-    fn destination<'a>(&self, inbox: &'a Inbox) -> Option<(u64, &'a str)> {
+    fn thread(&self) -> Option<&str> {
+        match &self.route {
+            Route::Existing(id) => Some(id),
+            Route::Prepared(_, link) => match &link.state {
+                MobileLinkStatus::Ready { thread_id, .. } => Some(thread_id),
+                _ => None,
+            },
+            Route::Create(_) => None,
+        }
+    }
+
+    pub(in crate::companion) fn prepared(&self, link: Arc<MobileLinkedDraft>) -> Action {
+        let Route::Create(target) = &self.route else {
+            return Action::Connection(Event::Failed(Failure::Access));
+        };
+        action(Link::Review(Arc::new(Self {
+            key: Uuid::new_v4(),
+            epoch: self.epoch,
+            route: Route::Prepared(target.clone(), link),
+            prompt: self.prompt.clone(),
+        })))
+    }
+
+    fn destination<'a>(&self, inbox: &'a Inbox) -> Option<&'a str> {
         let connection = inbox.pages.connection.as_ref()?;
         let device = &connection.device;
         if device.revoked
@@ -92,7 +170,9 @@ impl Offer {
             || inbox.opening.is_some()
             || inbox.capture.active()
             || inbox.changes.is_some()
-            || inbox.draft_errors.contains_key(&self.thread)
+            || (!matches!(self.route, Route::Existing(_))
+                && (!device.scopes.contains(&MobileScope::LinkedDrafts)
+                    || !inbox.draft_errors.is_empty()))
             || inbox
                 .outbox
                 .as_ref()
@@ -100,17 +180,19 @@ impl Offer {
         {
             return None;
         }
-        let index = inbox
-            .threads
-            .iter()
-            .position(|thread| thread.id == self.thread)?;
-        let previous = connection
-            .drafts
-            .as_ref()?
-            .values
-            .get(&self.thread)
-            .map_or("", String::as_str);
-        Some((u64::try_from(index).ok()?, previous))
+        let drafts = connection.drafts.as_ref()?;
+        if matches!(self.route, Route::Create(_)) {
+            return Some("");
+        }
+        let id = self.thread()?;
+        if id.is_empty()
+            || inbox.draft_errors.contains_key(id)
+            || (matches!(self.route, Route::Existing(_))
+                && !inbox.threads.iter().any(|t| t.id == id))
+        {
+            return None;
+        }
+        Some(drafts.values.get(id).map_or("", String::as_str))
     }
 }
 
@@ -135,7 +217,7 @@ impl Paired {
 
     pub(super) fn attach_link(&mut self, inbox: &Inbox) {
         if let Some(review) = &mut self.link {
-            if let Some((_, expected)) = review.offer.destination(inbox) {
+            if let Some(expected) = review.offer.destination(inbox) {
                 review.expected = expected.to_owned();
             } else {
                 self.link = None;
@@ -163,14 +245,9 @@ impl Paired {
     pub(super) fn link_action(&mut self, event: Link, cx: &mut Context<Action>) {
         if let Link::Review(offer) = event {
             if self.can_offer(&offer) {
-                let mut review = Review {
-                    offer,
-                    expected: String::new(),
-                    phase: Phase::Ready,
-                    error: None,
-                };
+                let mut review = Review::new(offer);
                 if let Screen::Open(inbox) = &mut self.screen {
-                    let Some((_, previous)) = review.offer.destination(inbox) else {
+                    let Some(previous) = review.offer.destination(inbox) else {
                         return;
                     };
                     review.expected = previous.to_owned();
@@ -191,8 +268,23 @@ impl Paired {
                 self.link = None;
                 inbox.set_foreground(self.foreground, cx);
             }
+            Link::Prepare(id) if id == key && self.foreground && review.phase == Phase::Ready => {
+                let Route::Create(target) = &offer.route else {
+                    return;
+                };
+                if offer.destination(inbox).is_none() {
+                    cx.emit(Action::Connection(Event::Failed(Failure::Access)));
+                    return;
+                }
+                if inbox.prepare_link(offer.clone(), target.clone(), cx) {
+                    self.link = None;
+                    inbox.set_foreground(true, cx);
+                } else {
+                    review.error = Some("Couldn’t prepare the draft. Try again.");
+                }
+            }
             Link::Open(id) if id == key && self.foreground && review.phase == Phase::Ready => {
-                let Some((_, previous)) = offer.destination(inbox) else {
+                let Some(previous) = offer.destination(inbox) else {
                     cx.emit(Action::Connection(Event::Failed(Failure::Access)));
                     return;
                 };
@@ -203,10 +295,27 @@ impl Paired {
                 let Some(read) = inbox.reader.clone() else {
                     return;
                 };
-                let thread = offer.thread.clone();
+                let Some(thread) = offer.thread().map(str::to_owned) else {
+                    return;
+                };
+                let prepared = match &offer.route {
+                    Route::Prepared(_, link) => inbox
+                        .pages
+                        .connection
+                        .as_ref()
+                        .map(|c| (c.read.clone(), link.clone())),
+                    _ => None,
+                };
                 review.phase = Phase::Reading;
                 review.error = None;
                 cx.latest("linked-history", move || {
+                    if let Some((check, expected)) = prepared {
+                        match check(Request::Link(expected.link_id)) {
+                            Ok(Data::Linked(actual)) if actual == *expected => {}
+                            Err(reason) => return action(Link::Loaded(key, Err(reason))),
+                            _ => return action(Link::Loaded(key, Err(Failure::Access))),
+                        }
+                    }
                     action(Link::Loaded(key, read(&thread, None).map(Arc::new)))
                 });
             }
@@ -215,7 +324,7 @@ impl Paired {
             {
                 review.phase = Phase::Ready;
                 let page = match result {
-                    Ok(page) if page.thread.id == offer.thread => page,
+                    Ok(page) if Some(page.thread.id.as_str()) == offer.thread() => page,
                     Err(Failure::Unavailable) => {
                         review.error =
                             Some("Couldn’t open this thread. Check the connection and try again.");
@@ -230,7 +339,7 @@ impl Paired {
                         return;
                     }
                 };
-                let Some((_, previous)) = offer.destination(inbox) else {
+                let Some(previous) = offer.destination(inbox) else {
                     cx.emit(Action::Connection(Event::Failed(Failure::Access)));
                     return;
                 };
@@ -248,7 +357,7 @@ impl Paired {
                         Some("The combined draft is too long. Shorten it and try again.");
                     return;
                 }
-                let thread = offer.thread.clone();
+                let thread = page.thread.id.clone();
                 let expected = review.expected.clone();
                 if let Some(write) = self.save_link.clone() {
                     if !cx.submit("linked-save", move || {
@@ -287,7 +396,7 @@ impl Paired {
                         return;
                     }
                 };
-                let Some((index, previous)) = offer.destination(inbox) else {
+                let Some(previous) = offer.destination(inbox) else {
                     cx.emit(Action::Connection(Event::Failed(Failure::Access)));
                     return;
                 };
@@ -303,7 +412,8 @@ impl Paired {
                 else {
                     return;
                 };
-                drafts.values.insert(offer.thread.clone(), text);
+                drafts.values.insert(page.thread.id.clone(), text);
+                let index = inbox.include_thread(&page.thread);
                 self.link = None;
                 inbox.close(cx);
                 inbox.opened = Some(index);

@@ -957,3 +957,309 @@ fn phone_composer_grows_for_wrapped_drafts_without_hiding_the_transcript() {
     assert_eq!(measure(&"東京\n".repeat(10_000), 430.), five);
     assert!(measure("1\n2\n3\n4\n5", 270.) < five);
 }
+
+#[test]
+fn phone_new_draft_link_requires_two_confirmations_and_never_submits_the_prompt() {
+    use crate::companion::{
+        commands::Outcome,
+        pages::{Data, Request},
+    };
+    use bruhs_models::mobile::{MobileAction, MobileLinkStatus, MobileLinkedDraft};
+    use std::sync::Mutex;
+
+    for append in [false, true] {
+        let mut model = inbox(true, "Keep");
+        let Some(History::Ready(page)) = &model.history else {
+            unreachable!()
+        };
+        let mut page = page.source().clone();
+        let next = if append { "test" } else { "created" };
+        page.thread.id = next.into();
+        page.model = "available".into();
+        let reads = Arc::new(AtomicUsize::new(0));
+        let watched = reads.clone();
+        model.reader = Some(Arc::new(move |id, _| {
+            assert_eq!(id, next);
+            assert_eq!(watched.fetch_add(1, Ordering::SeqCst), 0);
+            Ok(page.clone())
+        }));
+        let connection = model.pages.connection.as_mut().unwrap();
+        let link_id = Uuid::from_u128(12);
+        let reservations = Arc::new(AtomicUsize::new(0));
+        let count = reservations.clone();
+        connection.submit = Some(Arc::new(move |action| {
+            let MobileAction::OpenLinkedDraft { target } = action else {
+                panic!("receiving a link cannot send a prompt")
+            };
+            assert_eq!(count.fetch_add(1, Ordering::SeqCst), 0);
+            assert_eq!(target.repository.as_deref(), Some("demo/garden"));
+            assert_eq!(target.provider.as_deref(), Some("codex"));
+            assert_eq!(target.model.as_deref(), Some("gpt-5"));
+            assert!(target.project_id.is_none() && target.pull_request.is_none());
+            Ok(Outcome::Opened(link_id))
+        }));
+        let saved = Arc::new(Mutex::new(Vec::new()));
+        let writes = saved.clone();
+        connection.drafts.as_mut().unwrap().save = Arc::new(move |id, text| {
+            assert_eq!(id, next);
+            writes.lock().unwrap().push(text.to_owned());
+            Ok(())
+        });
+        connection.read = Arc::new(move |request| {
+            assert!(matches!(request, Request::Link(id) if id == link_id));
+            Ok(Data::Linked(MobileLinkedDraft {
+                link_id,
+                state: MobileLinkStatus::Ready {
+                    thread_id: next.into(),
+                    model: "available".into(),
+                    model_fallback: true,
+                    without_project: false,
+                },
+            }))
+        });
+        connection.device.scopes.insert(MobileScope::LinkedDrafts);
+        let mut ui = Session::with_scroll_areas(Paired::with_test_inbox(model), 390., 740.);
+        let link="https://bruhs.ai/prompt#/new?prompt=Review+this&repo=demo%2Fgarden&provider=codex&model=gpt-5";
+        assert!(
+            ui.open_url(link),
+            "new thread prompt did not open for review"
+        );
+        assert_eq!(
+            ui.node("linked-text").unwrap().control.name(),
+            "Review this"
+        );
+        assert!(ui
+            .node("linked-target")
+            .unwrap()
+            .control
+            .name()
+            .contains("demo/garden"));
+        assert!(ui.take_requests().is_empty());
+        assert!(ui.input("dismiss-link", Input::Activate));
+        assert!(ui.node("message").is_some());
+        assert!(ui.open_url(link));
+        let Control::Button { action, .. } = &ui.node("prepare-linked-draft").unwrap().control
+        else {
+            unreachable!()
+        };
+        let stale = action.clone();
+        assert!(ui.input("prepare-linked-draft", Input::Activate));
+        assert!(!ui.open_url(link));
+        for _ in 0..2 {
+            let mut pending = ui.take_requests();
+            assert_eq!(pending.len(), 1);
+            assert!(ui.complete(pending.pop().unwrap().run().unwrap()));
+        }
+        assert_eq!(reservations.load(Ordering::SeqCst), 1);
+        assert_eq!(reads.load(Ordering::SeqCst), 0);
+        assert!(saved.lock().unwrap().is_empty());
+        assert!(ui
+            .node("linked-fallback")
+            .unwrap()
+            .control
+            .name()
+            .contains("available"));
+        ui.dispatch(stale);
+        assert!(ui.take_requests().is_empty());
+        assert_eq!(
+            ui.node("open-linked-draft").unwrap().control.name(),
+            if append {
+                "Append to saved draft"
+            } else {
+                "Open draft"
+            }
+        );
+        assert!(ui.input("open-linked-draft", Input::Activate));
+        let ready = ui.take_requests().pop().unwrap().run().unwrap();
+        assert!(ui.complete(ready));
+        let expected = if append {
+            "Keep\nReview this"
+        } else {
+            "Review this"
+        };
+        assert_eq!(*saved.lock().unwrap(), [expected]);
+        let Control::Editor { value, .. } = &ui.node("message").unwrap().control else {
+            unreachable!()
+        };
+        assert_eq!(value, expected);
+        assert_eq!(reads.load(Ordering::SeqCst), 1);
+    }
+}
+
+#[test]
+fn phone_new_draft_link_denies_ambiguous_targets_and_limited_grants() {
+    let valid = "bruhs://new?prompt=Keep";
+    for missing in [
+        None,
+        Some(MobileScope::Read),
+        Some(MobileScope::Prompt),
+        Some(MobileScope::LinkedDrafts),
+    ] {
+        let mut model = inbox(true, "Keep");
+        model.reader = Some(Arc::new(|_, _| panic!("no read")));
+        let connection = model.pages.connection.as_mut().unwrap();
+        connection.device.scopes.insert(MobileScope::LinkedDrafts);
+        connection.submit = Some(Arc::new(|_| panic!("no command")));
+        connection.drafts.as_mut().unwrap().save = Arc::new(|_, _| panic!("no write"));
+        if let Some(scope) = &missing {
+            connection.device.scopes.remove(scope);
+        }
+        let mut ui = Session::with_scroll_areas(Paired::with_test_inbox(model), 375., 690.);
+        for invalid in [
+            "bruhs://new?prompt=Bad&host=bad.invalid",
+            "bruhs://new?prompt=Bad&pr=demo%2Fgarden%2342&provider=codex",
+            "bruhs://new?prompt=Bad&repo=demo/garden&repo=demo/other",
+            "bruhs://new?prompt=Bad&provider=codex&model=%FF",
+            "bruhs://new?prompt=Bad&repo=%20",
+            "bruhs://new?prompt=Bad&provider=+&model=gpt-5",
+            "bruhs://new?prompt=Bad&model=+&provider=codex",
+            "bruhs://new?prompt=Bad&pr=demo/garden%23",
+            "bruhs://new?prompt=Bad&repo=../../garden",
+            "bruhs://new?prompt=Bad&project_id=foreign",
+            "bruhs://new?pr=demo%2Fgarden%2342",
+            "https://other.invalid/prompt#/new?prompt=Bad",
+        ] {
+            assert!(!ui.open_url(invalid), "accepted {invalid}");
+        }
+        assert_eq!(ui.open_url(valid), missing.is_none());
+        if missing.is_none() {
+            assert!(ui.input("dismiss-link", Input::Activate));
+        }
+        assert!(ui.take_requests().is_empty());
+    }
+}
+
+#[test]
+fn phone_new_draft_link_checks_the_prepared_destination_again_before_saving() {
+    use crate::companion::{
+        commands::Outcome,
+        pages::{Data, Request},
+    };
+    use bruhs_models::mobile::{MobileAction, MobileLinkStatus, MobileLinkedDraft};
+
+    for changed in ["thread", "model", "fallback", "project", "access"] {
+        let mut model = inbox(true, "Keep");
+        model.reader = Some(Arc::new(|_, _| panic!("changed target must not be opened")));
+        let connection = model.pages.connection.as_mut().unwrap();
+        connection.device.scopes.insert(MobileScope::LinkedDrafts);
+        let link_id = Uuid::from_u128(83);
+        connection.submit = Some(Arc::new(move |action| {
+            assert!(matches!(action, MobileAction::OpenLinkedDraft { .. }));
+            Ok(Outcome::Opened(link_id))
+        }));
+        connection.drafts.as_mut().unwrap().save = Arc::new(|_, _| panic!("no write"));
+        let checks = Arc::new(AtomicUsize::new(0));
+        let count = checks.clone();
+        connection.read = Arc::new(move |request| {
+            assert!(matches!(request,Request::Link(id) if id==link_id));
+            let replace = count.fetch_add(1, Ordering::SeqCst) != 0;
+            if replace && changed == "access" {
+                return Err(Failure::Access);
+            }
+            Ok(Data::Linked(MobileLinkedDraft {
+                link_id,
+                state: MobileLinkStatus::Ready {
+                    thread_id: if replace && changed == "thread" {
+                        "other".into()
+                    } else {
+                        "test".into()
+                    },
+                    model: if replace && changed == "model" {
+                        "other".into()
+                    } else {
+                        "gpt-5".into()
+                    },
+                    model_fallback: replace && changed == "fallback",
+                    without_project: replace && changed == "project",
+                },
+            }))
+        });
+        let mut ui = Session::with_scroll_areas(Paired::with_test_inbox(model), 375., 690.);
+        assert!(ui.open_url("bruhs://new?prompt=Keep"));
+        assert!(ui.input("prepare-linked-draft", Input::Activate));
+        for _ in 0..2 {
+            let ready = ui.take_requests().pop().unwrap().run().unwrap();
+            assert!(ui.complete(ready));
+        }
+        assert!(ui.input("open-linked-draft", Input::Activate));
+        let ready = ui.take_requests().pop().unwrap().run().unwrap();
+        assert!(ui.complete(ready));
+        assert_eq!(checks.load(Ordering::SeqCst), 2);
+        assert!(ui.node("message").is_none());
+        assert!(ui.take_requests().is_empty());
+    }
+}
+
+#[test]
+fn phone_new_draft_link_rechecks_access_after_backgrounding_without_repeating_setup() {
+    use crate::companion::{
+        commands::Outcome,
+        pages::{Data, Request},
+        paired::Event,
+    };
+    use bruhs_models::mobile::{MobileAction, MobileLinkStatus, MobileLinkedDraft};
+    for response in [Ok(()), Err(Failure::Access), Err(Failure::Unavailable)] {
+        let mut model = inbox(true, "Keep");
+        model.reader = Some(Arc::new(|_, _| panic!("a separate open is required")));
+        let connection = model.pages.connection.as_mut().unwrap();
+        connection.device.scopes.insert(MobileScope::LinkedDrafts);
+        let link_id = Uuid::from_u128(84);
+        let submissions = Arc::new(AtomicUsize::new(0));
+        let commands = submissions.clone();
+        connection.submit = Some(Arc::new(move |action| {
+            let MobileAction::OpenLinkedDraft { target } = action else {
+                panic!("unexpected command")
+            };
+            assert_eq!(target.pull_request.as_deref(), Some("demo/garden#42"));
+            assert_eq!(commands.fetch_add(1, Ordering::SeqCst), 0);
+            Ok(Outcome::Opened(link_id))
+        }));
+        connection.drafts.as_mut().unwrap().save = Arc::new(|_, _| panic!("no write"));
+        connection.read = Arc::new(move |request| match request {
+            Request::CheckCreation => response.map(|()| Data::CreationAllowed),
+            Request::Link(id) if id == link_id && response.is_ok() => {
+                Ok(Data::Linked(MobileLinkedDraft {
+                    link_id,
+                    state: MobileLinkStatus::Checkout {
+                        project: "Garden".into(),
+                        error: None,
+                    },
+                }))
+            }
+            _ => panic!("unapproved read"),
+        });
+        let mut ui = Session::with_scroll_areas(Paired::with_test_inbox(model), 375., 690.);
+        let link = "bruhs://new?prompt=Review&pr=demo/garden%2342";
+        assert!(ui.open_url(link));
+        assert!(ui.input("prepare-linked-draft", Input::Activate));
+        assert!(!ui.input("close-progress", Input::Activate));
+        ui.dispatch(Action::Connection(Event::List));
+        assert!(ui.node("progress").is_some());
+        let ready = ui.take_requests().pop().unwrap().run().unwrap();
+        ui.set_active(false);
+        assert!(ui.complete(ready));
+        assert!(ui.take_requests().is_empty());
+        ui.set_active(true);
+        let permitted = ui.take_requests().pop().unwrap().run().unwrap();
+        assert!(ui.complete(permitted));
+        match response {
+            Ok(()) => {
+                let check = ui.take_requests().pop().unwrap().run().unwrap();
+                assert!(ui.complete(check));
+                assert!(ui.node("confirm-checkout").is_some());
+                assert!(ui.node("linked-text").is_some());
+                assert!(ui.input("close-progress", Input::Activate));
+                assert!(ui.node("results").is_some());
+            }
+            Err(Failure::Unavailable) => {
+                assert!(ui.node("retry-creation").is_some());
+                assert!(ui.input("disconnect", Input::Activate));
+                assert!(ui.node("retry-creation").is_none());
+            }
+            _ => assert!(ui.node("linked-text").is_none()),
+        }
+        assert_eq!(submissions.load(Ordering::SeqCst), 1);
+        assert!(ui.node("message").is_none());
+        assert!(ui.take_requests().is_empty());
+    }
+}

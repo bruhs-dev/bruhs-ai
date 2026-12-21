@@ -1,0 +1,252 @@
+use super::*;
+use bruhs_models::{
+    mobile::{MobileAction, MobileLinkChoice, MobileLinkStatus, MobileLinkedDraft},
+    Uuid,
+};
+use bruhs_peel::companion::{
+    commands::Outcome,
+    pages::{Data, Request},
+};
+
+const REPO:&str="https://bruhs.ai/prompt#/new?prompt=Review+the+garden+guide&repo=demo%2Fgarden&provider=codex&model=gpt-5";
+const PULL: &str = "bruhs://new?prompt=Review+the+garden+guide&pr=demo%2Fgarden%2342";
+const TEXT: &str = "Review the garden guide";
+const CREATED: &str = "created";
+const ID: Uuid = Uuid::from_u128(225);
+static COMMANDS: AtomicUsize = AtomicUsize::new(0);
+static CHECKS: AtomicUsize = AtomicUsize::new(0);
+
+fn value(repo: bool) -> String {
+    if repo {
+        format!("{DRAFT}\n{TEXT}")
+    } else {
+        TEXT.to_owned()
+    }
+}
+
+pub(super) fn app(repo: bool) -> Paired {
+    Paired::new(|| panic!("unexpected switch")).with_restore(move || {
+        let host = Computer::new("Test laptop".into(), move || {
+            let mut connection = crate::ios::read_only();
+            connection
+                .device
+                .scopes
+                .extend([MobileScope::Prompt, MobileScope::LinkedDrafts]);
+            connection.submit = Some(Arc::new(move |action| match action {
+                MobileAction::OpenLinkedDraft { target } => {
+                    assert_eq!(COMMANDS.fetch_add(1, Ordering::SeqCst), 0);
+                    assert!(target.project_id.is_none());
+                    if repo {
+                        assert_eq!(target.repository.as_deref(), Some("demo/garden"));
+                        assert_eq!(target.provider.as_deref(), Some("codex"));
+                        assert_eq!(target.model.as_deref(), Some("gpt-5"));
+                    } else {
+                        assert_eq!(target.pull_request.as_deref(), Some("demo/garden#42"));
+                    }
+                    Ok(Outcome::Opened(ID))
+                }
+                MobileAction::ContinueLinkedDraft { link_id, choice } => {
+                    assert_eq!(COMMANDS.fetch_add(1, Ordering::SeqCst), 1);
+                    assert_eq!(CHECKS.load(Ordering::SeqCst), 2);
+                    assert_eq!(link_id, ID);
+                    assert_eq!(
+                        choice,
+                        if repo {
+                            MobileLinkChoice::Clone
+                        } else {
+                            MobileLinkChoice::Checkout
+                        }
+                    );
+                    Ok(Outcome::Accepted)
+                }
+                _ => panic!("a linked draft must never send a prompt"),
+            }));
+            connection.read = Arc::new(move |request| {
+                assert!(matches!(request, Request::Link(ID)));
+                let check = CHECKS.fetch_add(1, Ordering::SeqCst);
+                let state = if check < 2 {
+                    if repo {
+                        MobileLinkStatus::MissingRepository {
+                            repository: "demo/garden".into(),
+                            clone_parent: Some("Projects".into()),
+                            error: None,
+                        }
+                    } else {
+                        MobileLinkStatus::Checkout {
+                            project: "Garden".into(),
+                            error: None,
+                        }
+                    }
+                } else {
+                    assert!(check < 4);
+                    MobileLinkStatus::Ready {
+                        thread_id: CREATED.into(),
+                        model: "gpt-5-mini".into(),
+                        model_fallback: repo,
+                        without_project: false,
+                    }
+                };
+                Ok(Data::Linked(MobileLinkedDraft { link_id: ID, state }))
+            });
+            let old = if repo { DRAFT } else { "" };
+            connection.drafts = Some(Drafts {
+                values: [(CREATED.into(), old.into())].into(),
+                save: Arc::new(|_, _| panic!("unchecked write")),
+            });
+            let mut page = history(threads().remove(1));
+            page.thread.id = CREATED.into();
+            page.thread.title = "Review the garden guide".into();
+            page.thread.state = MobileThreadState::Idle;
+            page.model = "gpt-5-mini".into();
+            page.messages.clear();
+            let mut catalog = Catalog::new(threads(), Default::default(), move |id, before| {
+                assert_eq!(id, CREATED);
+                assert!(before.is_none());
+                assert_eq!(CHECKS.load(Ordering::SeqCst), 4);
+                assert_eq!(READS.fetch_add(1, Ordering::SeqCst), 0);
+                Ok(page.clone())
+            })
+            .with_connection(connection);
+            catalog.set_link_writer(Arc::new(move |id, previous, new| {
+                assert_eq!(id, CREATED);
+                assert_eq!(previous, old);
+                assert_eq!(new, value(repo));
+                assert_eq!(WRITES.fetch_add(1, Ordering::SeqCst), 0);
+                Ok(())
+            }));
+            Ok(catalog)
+        })
+        .with_origin("https://test.invalid");
+        Ok(Launch::Resume(host))
+    })
+}
+
+pub(super) fn check(root: &UIView, mode: &'static str) -> Option<&'static str> {
+    thread_local! {static STAGE:Cell<u8>=const{Cell::new(0)};}
+    let repo = mode == "repo-link";
+    let url = if repo { REPO } else { PULL };
+    let step = STAGE.get();
+    let show = |key| {
+        super::super::connections::reveal(root, key);
+        let button = button(root, key);
+        let label = button.titleLabel().expect("action title");
+        let mut size = button.bounds().size;
+        size.height = f64::MAX;
+        assert!(
+            label.sizeThatFits(size).height <= button.bounds().size.height + 1.,
+            "clipped {key}"
+        );
+        for key in [
+            "linked-text",
+            "linked-host",
+            "linked-target",
+            "linked-provider",
+            "linked-model",
+            "linked-fallback",
+            "progress",
+            "destination",
+            "checkout-notice",
+        ] {
+            if let Some(label) = control(root, key) {
+                let label = label.downcast::<UILabel>().expect("caption");
+                size = label.bounds().size;
+                size.height = f64::MAX;
+                assert!(
+                    label.sizeThatFits(size).height <= label.bounds().size.height + 1.,
+                    "clipped {key}"
+                );
+            }
+        }
+    };
+    let capture = |suffix| hold("PREPARE_READY", "--capture-prepare", suffix);
+    let choice = if repo {
+        "confirm-clone"
+    } else {
+        "confirm-checkout"
+    };
+    match step {
+        0 => {
+            control(root, "results")?;
+            for invalid in [
+                "bruhs://new?prompt=One&host=other",
+                "bruhs://new?prompt=Two&repo=bad",
+                "bruhs://new?pr=demo%2Fgarden%2342&prompt=Three&repo=demo%2Fgarden",
+                "https://other.invalid/prompt#/new?prompt=Four",
+            ] {
+                assert!(!peel::open_test_url(invalid));
+            }
+            assert!(peel::open_test_url(url));
+        }
+        1 | 3 => {
+            let prepare = step == 1;
+            let key = if prepare {
+                "prepare-linked-draft"
+            } else {
+                "open-linked-draft"
+            };
+            control(root, key)?;
+            assert_eq!(spoken(root, "linked-text"), TEXT);
+            assert_eq!(spoken(root, "linked-host"), "https://test.invalid");
+            assert!(spoken(root, "linked-target").contains(if repo {
+                "demo/garden"
+            } else {
+                "demo/garden#42"
+            }));
+            assert_eq!(control(root, "linked-fallback").is_some(), repo && !prepare);
+            assert_eq!(
+                spoken(root, key),
+                if prepare {
+                    "Prepare on computer"
+                } else if repo {
+                    "Append to saved draft"
+                } else {
+                    "Open draft"
+                }
+            );
+            assert_eq!(COMMANDS.load(Ordering::SeqCst), if prepare { 0 } else { 2 });
+            assert_eq!(READS.load(Ordering::SeqCst), 0);
+            assert_eq!(WRITES.load(Ordering::SeqCst), 0);
+            assert!(!peel::open_test_url(url));
+            show(key);
+            if capture(if prepare { "review" } else { "ready" }) {
+                return None;
+            }
+            activate(root, key);
+        }
+        2 => {
+            control(root, choice)?;
+            assert!(button(root, choice).isEnabled());
+            assert!(button(root, "without-project").isEnabled());
+            assert_eq!(COMMANDS.load(Ordering::SeqCst), 1);
+            assert_eq!(CHECKS.load(Ordering::SeqCst), 1);
+            assert!(!peel::open_test_url(url));
+            assert_eq!(spoken(root, "linked-text"), TEXT);
+            assert_eq!(spoken(root, "linked-host"), "https://test.invalid");
+            assert!(button(root, "close-progress").isEnabled());
+            show("without-project");
+            show(choice);
+            if capture("confirm") {
+                return None;
+            }
+            activate(root, choice);
+        }
+        4 => {
+            control(root, "message")?;
+            if capture("open") {
+                return None;
+            }
+            assert_eq!(editor(root, "message").text().to_string(), value(repo));
+            assert!(button(root, "send").isEnabled());
+            assert_eq!(COMMANDS.load(Ordering::SeqCst), 2);
+            assert_eq!(WRITES.load(Ordering::SeqCst), 1);
+            assert_eq!(READS.load(Ordering::SeqCst), 1);
+            println!(
+                "PREPARE_RESULT {mode} commands=2 prompt_sends=0 link_checks=4 reads=1 writes=1"
+            );
+            return Some(mode);
+        }
+        _ => unreachable!(),
+    }
+    STAGE.set(step + 1);
+    None
+}
