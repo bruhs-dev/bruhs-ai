@@ -17,7 +17,8 @@ pub(super) struct Snapshot {
 }
 
 struct Thread {
-    project: String,
+    location: String,
+    show_mark: bool,
     pinned: bool,
     preview: Option<String>,
     separator: bool,
@@ -30,7 +31,12 @@ struct Thread {
 }
 
 enum Cell {
-    Group(bool),
+    Group {
+        title: String,
+        count: usize,
+        order: u8,
+        collapsed: Option<bool>,
+    },
     Thread(Thread),
 }
 
@@ -109,7 +115,15 @@ impl Inbox {
                 let count = section.rows.len();
                 let noun = if count == 1 { "thread" } else { "threads" };
                 items.push(Item::new(id, format!("{}, {count} {noun}", section.name)));
-                cells.insert(id, Cell::Group(collapsed));
+                cells.insert(
+                    id,
+                    Cell::Group {
+                        title: section.name.to_owned(),
+                        count,
+                        order: section.order,
+                        collapsed: self.query.trim().is_empty().then_some(collapsed),
+                    },
+                );
                 if collapsed {
                     continue;
                 }
@@ -126,11 +140,8 @@ impl Inbox {
                 let state = context.as_deref().unwrap_or_else(|| status.label());
                 let pinned = self.pinned.contains(&t.id);
                 let pin = if pinned { "Pinned, " } else { "" };
-                let project = if t.project.is_empty() {
-                    "Without project"
-                } else {
-                    &t.project
-                };
+                let project = directory::project_name(&t.project);
+                let show_mark = filter != Filter::Projects || section.order == 0;
                 let preview = self
                     .pages
                     .connection
@@ -151,13 +162,30 @@ impl Inbox {
                                 .collect::<String>()
                         )
                     });
-                items.push(
-                    Item::new(id, t.title.as_str()).detail(format!("{pin}{project}, {state}")),
-                );
+                let mut description = format!("{pin}{project}");
+                if !t.branch.is_empty() {
+                    description.push_str(", ");
+                    description.push_str(&t.branch);
+                }
+                if !t.model.is_empty() {
+                    description.push_str(", ");
+                    description.push_str(&phone::model_name(&t.model));
+                }
+                description.push_str(", ");
+                description.push_str(state);
+                if preview.is_some() {
+                    description.push_str(", draft");
+                }
+                items.push(Item::new(id, t.title.as_str()).detail(description));
                 cells.insert(
                     id,
                     Cell::Thread(Thread {
-                        project: t.project.clone(),
+                        location: if !show_mark && !t.branch.is_empty() {
+                            t.branch.clone()
+                        } else {
+                            t.project.clone()
+                        },
+                        show_mark,
                         pinned,
                         separator: index > 0,
                         preview,
@@ -196,26 +224,12 @@ impl Inbox {
                     &style,
                     if sidebar { sidebar_lines(item) } else { 1 },
                 ),
-                Cell::Group(closed) => row([
-                    icon("folder", asset!("folder"), theme.body, 16),
-                    label("group", item.label.as_ref())
-                        .height(46)
-                        .control_style(ControlStyle {
-                            text: theme.body,
-                            ..Default::default()
-                        }),
-                    icon(
-                        "arrow",
-                        if *closed {
-                            asset!("chevron-right")
-                        } else {
-                            asset!("chevron-down")
-                        },
-                        theme.body,
-                        16,
-                    ),
-                ])
-                .padding(12),
+                Cell::Group {
+                    title,
+                    count,
+                    order,
+                    collapsed,
+                } => group_row(title, *count, *order, *collapsed, &style),
             }
         };
         let rows = if sidebar {
@@ -224,11 +238,60 @@ impl Inbox {
                 |item| 73 + u16::from(sidebar_lines(item) - 1) * 20,
                 layout,
             )
+        } else if filter == Filter::Projects {
+            rows.with_variable_cells(
+                73,
+                |item| if item.detail.is_none() { 44 } else { 73 },
+                layout,
+            )
         } else {
             rows.with_cells(73, layout)
         };
         Snapshot { rows, groups }
     }
+}
+
+fn group_row(title: &str, count: usize, order: u8, collapsed: Option<bool>, p: &Prose) -> View<()> {
+    let muted = TextStyle {
+        size: 12,
+        foreground: Some(Rgb::from_hex(p.palette.text[3])),
+        ..p.body
+    };
+    let image = match order {
+        0 => asset!("pin"),
+        1 => asset!("folder"),
+        _ => asset!("message-square"),
+    };
+    let count = count.to_string();
+    let mut line = vec![
+        icon("folder", image, muted, 16),
+        label("group", title).control_style(ControlStyle {
+            text: TextStyle {
+                font: p.strong,
+                ..p.body
+            },
+            ..Default::default()
+        }),
+        label("count", &count)
+            .width(crate::appearance::small_action_width(&count, 12))
+            .control_style(ControlStyle {
+                text: muted,
+                ..Default::default()
+            }),
+    ];
+    if let Some(closed) = collapsed {
+        line.push(icon(
+            "arrow",
+            if closed {
+                asset!("chevron-right")
+            } else {
+                asset!("chevron-down")
+            },
+            muted,
+            15,
+        ));
+    }
+    row(line).gap(8).padding_xy(4, 0)
 }
 
 fn middle(child: View<()>, width: u16) -> View<()> {
@@ -262,19 +325,33 @@ impl Thread {
         let gold = color(0xf0c450, 0x705009);
         let red = color(0xf8a09c, 0x8f2930);
         let colors = [Rgb::from_hex(p.palette.accent[3]), green, blue, gold, red];
-        let hash = self.project.bytes().fold(0usize, |n, b| {
-            n.wrapping_mul(31).wrapping_add(usize::from(b))
-        });
-        let ink = colors[hash % colors.len()];
         let muted = TextStyle {
+            size: 12,
             foreground: Some(Rgb::from_hex(p.palette.text[3])),
             ..p.body
         };
-        let mark = if self.project.is_empty() {
-            icon("mark", asset!("message-square"), muted, 32)
+        let mark = if !self.show_mark {
+            None
+        } else if self.location.is_empty() {
+            Some(middle(
+                row([
+                    spacer(),
+                    icon("mark", asset!("message-square"), muted, 16),
+                    spacer(),
+                ])
+                .height(32)
+                .gap(0)
+                .background(theme.surface)
+                .corner_radius(8),
+                32,
+            ))
         } else {
-            middle(
-                label("mark", project_initials("", &self.project))
+            let hash = self.location.bytes().fold(0usize, |n, b| {
+                n.wrapping_mul(31).wrapping_add(usize::from(b))
+            });
+            let ink = colors[hash % colors.len()];
+            Some(middle(
+                label("mark", project_initials("", &self.location))
                     .height(32)
                     .control_style(ControlStyle {
                         text: TextStyle {
@@ -288,22 +365,38 @@ impl Thread {
                         ..Default::default()
                     }),
                 32,
-            )
+            ))
         };
         let mut detail = Vec::new();
         if self.pinned {
-            detail.push(icon("pin", asset!("pin"), muted, 14));
+            detail.push(icon(
+                "pin",
+                asset!("pin"),
+                TextStyle {
+                    foreground: Some(Rgb::from_hex(p.palette.accent[3])),
+                    ..muted
+                },
+                14,
+            ));
         }
         if let Some(logo) = self.provider.and_then(logo) {
-            detail.push(icon("provider", logo, muted, 14));
+            detail.push(icon(
+                "provider",
+                logo,
+                TextStyle {
+                    foreground: Some(Rgb::from_hex(p.palette.text[2])),
+                    ..muted
+                },
+                14,
+            ));
         }
         detail.push(
             label(
                 "project",
                 self.context_detail
-                    .as_ref()
-                    .or(self.preview.as_ref())
-                    .unwrap_or(&self.project),
+                    .as_deref()
+                    .or(self.preview.as_deref())
+                    .unwrap_or_else(|| directory::project_name(&self.location)),
             )
             .control_style(ControlStyle {
                 text: if self.preview.is_some() {
@@ -346,7 +439,9 @@ impl Thread {
                 Status::Desktop => ("Desktop".into(), Some(asset!("monitor")), Some(gold)),
                 Status::Working => {
                     let text = match self.turn {
-                        Some(MobileTurn::Running { started_at_ms }) => {
+                        Some(MobileTurn::Running { started_at_ms })
+                            if started_at_ms > 0 && started_at_ms <= now =>
+                        {
                             format!("Working {}", elapsed(started_at_ms, now))
                         }
                         _ => "Working".into(),
@@ -361,6 +456,8 @@ impl Thread {
                 ),
             }
         };
+        let active = self.context.is_none() && !matches!(self.status, Status::Idle | Status::Done);
+        let height = if active { 21 } else { 17 };
         let mut line = vec![row(detail).gap(8), spacer().width(8)];
         if let Some(icon_image) = badge {
             line.push(icon(
@@ -370,11 +467,12 @@ impl Thread {
                     foreground: tint,
                     ..muted
                 },
-                14,
+                if active { 16 } else { 14 },
             ));
-            line.push(spacer().width(4));
+            line.push(spacer().width(if active { 5 } else { 4 }));
         }
-        let width = u16::try_from(message.len()).unwrap_or(16).min(16) * 8 + 1;
+        let size = if active { p.body.size } else { muted.size };
+        let width = crate::appearance::small_action_width(&message, size);
         let foreground = if self.status == Status::Done {
             muted.foreground
         } else {
@@ -382,11 +480,13 @@ impl Thread {
         };
         line.push(
             label("state", message)
-                .height(17)
+                .height(height)
                 .width(width)
                 .control_style(ControlStyle {
                     text: TextStyle {
                         foreground,
+                        font: if active { p.strong } else { muted.font },
+                        size,
                         ..muted
                     },
                     ..Default::default()
@@ -396,11 +496,15 @@ impl Thread {
             spacer(),
             title,
             spacer().height(4),
-            row(line).gap(0).height(17),
+            row(line).gap(0).height(height),
             spacer(),
         ])
         .gap(0);
-        let body = row([mark, spacer().width(12), main]).gap(0);
+        let body = if let Some(mark) = mark {
+            row([mark, main]).gap(12)
+        } else {
+            main
+        };
         if self.separator {
             column([
                 label("separator", "")

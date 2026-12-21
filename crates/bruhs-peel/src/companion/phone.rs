@@ -7,7 +7,7 @@ use bruhs_models::{
 use commands::Command;
 use outbox::SendState;
 
-fn model_name(model: &str) -> String {
+pub(super) fn model_name(model: &str) -> String {
     if model.is_empty() {
         return "Bruhs".into();
     }

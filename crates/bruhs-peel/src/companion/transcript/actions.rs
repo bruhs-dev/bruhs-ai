@@ -83,7 +83,8 @@ impl Menu {
         for anchor in &self.anchors {
             let m = &page.messages[anchor.ordinal];
             let id = Identity::from(m);
-            let label = format!("{}, {}. Message actions", anchor.author, m.text);
+            let status = if m.streaming { ", streaming" } else { "" };
+            let label = format!("{}{status}, {}. Message actions", anchor.author, m.text);
             targets.push(TextAction::new(
                 anchor.body.clone(),
                 label,

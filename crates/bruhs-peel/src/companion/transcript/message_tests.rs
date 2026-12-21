@@ -529,3 +529,227 @@ fn phone_read_only_footer_opens_grants_and_returns_to_the_same_thread() {
             .is_none());
     }
 }
+
+#[test]
+fn phone_tablet_projectless_thread_has_a_visible_name_and_an_inset_mark() {
+    struct Cell(Rows, Theme);
+    impl App for Cell {
+        type Action = ();
+        fn view(&self) -> View<()> {
+            self.0.cell(0, self.1).expect("custom thread cell")
+        }
+        fn update(&mut self, (): (), _: &mut Context<()>) {}
+    }
+    for mode in [ThemeMode::Dark, ThemeMode::Light] {
+        let mut inbox = inbox(false, "");
+        inbox.threads[0].project.clear();
+        inbox.threads[0].branch = "main".into();
+        inbox.threads[0].model = "claude-sonnet-4-6".into();
+        let ui = Session::new(inbox, 834., 1210.);
+        let Control::List { rows, .. } = &ui.node("thread-sidebar").unwrap().control else {
+            panic!("sidebar");
+        };
+        let theme = appearance::theme_for(mode);
+        let row = Session::new(
+            Cell(rows.clone(), theme),
+            220.,
+            f64::from(rows.cell_height_at(0).unwrap()),
+        );
+        assert_eq!(
+            row.node("project").unwrap().control.name(),
+            "Without project",
+            "projectless chat lost its visible project label"
+        );
+        let mark = row.node("mark").unwrap().bounds;
+        assert_eq!((mark.width, mark.height), (16., 16.));
+        let badge = row
+            .backgrounds()
+            .iter()
+            .find(|b| b.bounds.width == 32. && b.bounds.height == 32.)
+            .expect("chat badge");
+        assert_eq!((mark.x - badge.bounds.x, mark.y - badge.bounds.y), (8., 8.));
+        assert_eq!(badge.radius, 8);
+        assert!(badge.color == theme.surface);
+        let spoken = rows.items()[0].display_text(", ");
+        assert!(
+            spoken.contains("Without project")
+                && spoken.contains("main")
+                && spoken.contains("Idle")
+        );
+    }
+}
+
+#[test]
+fn phone_project_groups_show_the_branch_and_keep_drafts_private() {
+    struct Row(Rows, usize);
+    impl App for Row {
+        type Action = ();
+        fn view(&self) -> View<()> {
+            self.0
+                .cell(self.1, appearance::theme())
+                .expect("project group row")
+        }
+        fn update(&mut self, (): (), _: &mut Context<()>) {}
+    }
+    let mut model = inbox(true, "unpublished note");
+    model.threads[0].branch = "fix/first".into();
+    model.threads[1].branch = "feature/second".into();
+    model.opened = None;
+    model.filter = bruhs_models::logic::mobile_directory::Filter::Projects;
+    model.refresh();
+    let rows = model.results.clone();
+    let cell = |i| {
+        Session::new(
+            Row(rows.clone(), i),
+            340.,
+            f64::from(rows.cell_height_at(i).unwrap()),
+        )
+    };
+    let second = cell(rows.position(1).unwrap());
+    assert_eq!(
+        second.node("project").unwrap().control.name(),
+        "feature/second",
+        "grouped rows must display their branch"
+    );
+    assert!(second.node("mark").is_none());
+    let first = cell(rows.position(0).unwrap());
+    assert_eq!(
+        first.node("project").unwrap().control.name(),
+        "Draft: unpublished note"
+    );
+    let spoken = rows.items()[rows.position(0).unwrap()].display_text(", ");
+    assert!(spoken.contains("draft") && !spoken.contains("unpublished note"));
+    let group = cell(0);
+    assert_eq!(group.node("group").unwrap().control.name(), "local");
+    assert_eq!(group.node("count").unwrap().control.name(), "2");
+    assert!(group.node("arrow").is_some());
+    model.query = "Test".into();
+    model.refresh();
+    assert!(Session::new(Row(model.results.clone(), 0), 340., 44.)
+        .node("arrow")
+        .is_none());
+}
+
+#[test]
+fn phone_streaming_status_stays_out_of_selected_text() {
+    let mut model = inbox(false, "");
+    let Some(History::Ready(page)) = &mut model.history else {
+        panic!("loaded thread");
+    };
+    for text in ["", "First token", "First token 🍊"] {
+        let mut next = page.source().clone();
+        let reply = next.messages.last_mut().unwrap();
+        reply.streaming = true;
+        reply.text = text.into();
+        reply.full_bytes = text.len();
+        page.update(Arc::new(next));
+        let snapshot = page.snapshot();
+        if text.is_empty() {
+            assert!(snapshot.text().contains("Streaming"));
+        } else {
+            assert!(
+                !snapshot.text().contains("Streaming\n"),
+                "streaming status leaked into selectable reply text"
+            );
+            assert!(snapshot.text().ends_with(text));
+        }
+    }
+    let ui = Session::new(model, 390., 844.);
+    assert!(target(&ui, "Bruhs, streaming, First token 🍊").is_some());
+}
+
+#[test]
+fn phone_tablet_status_fits_the_tracked_face() {
+    struct Cell(Rows);
+    impl App for Cell {
+        type Action = ();
+        fn view(&self) -> View<()> {
+            self.0
+                .cell(0, appearance::theme_for(ThemeMode::Dark))
+                .expect("chat row")
+        }
+        fn update(&mut self, (): (), _: &mut Context<()>) {}
+    }
+    use bruhs_models::mobile::MobileThreadState;
+    for state in [
+        MobileThreadState::Running,
+        MobileThreadState::NeedsApproval,
+        MobileThreadState::Idle,
+    ] {
+        let mut inbox = inbox(false, "");
+        inbox.threads[0].state = state;
+        inbox.threads[0].model = "claude-sonnet-4-6".into();
+        let ui = Session::new(inbox, 834., 1210.);
+        let Control::List { rows, .. } = &ui.node("thread-sidebar").unwrap().control else {
+            panic!("sidebar");
+        };
+        let row = Session::new(Cell(rows.clone()), 220., 73.);
+        let status = row.node("state").expect("status");
+        let Control::Label {
+            text,
+            style: Some(style),
+            ..
+        } = &status.control
+        else {
+            panic!("styled status");
+        };
+        let required = f64::from(appearance::small_action_width(text, style.text.size));
+        assert!(
+            status.bounds.width >= required,
+            "tablet sidebar truncates its status: {text:?}"
+        );
+        assert!(status.bounds.x + status.bounds.width <= 220.);
+    }
+}
+
+#[test]
+fn phone_untimed_reply_leaves_only_a_message_gap_until_its_menu_opens() {
+    for at in [None, Some(0), Some(1)] {
+        let mut model = inbox(true, "");
+        let Some(History::Ready(page)) = &mut model.history else {
+            panic!("loaded thread");
+        };
+        let mut data = page.source().clone();
+        let reply = data.messages.last_mut().unwrap();
+        reply.at_ms = at;
+        reply.text = "```rs\nfn run() {}\n```".into();
+        reply.full_bytes = reply.text.len();
+        page.update(Arc::new(data));
+        let line = page
+            .menu
+            .anchors
+            .last()
+            .unwrap()
+            .meta
+            .as_ref()
+            .unwrap()
+            .clone();
+        let original = page.snapshot();
+        let layout = original
+            .runs()
+            .iter()
+            .find(|r| r.utf16 == line)
+            .unwrap()
+            .paragraph
+            .unwrap();
+        let gap = layout.before + layout.line_height + layout.after - 12;
+        if at == Some(1) {
+            assert!(gap >= 44);
+        } else {
+            assert_eq!(gap, 16, "empty message action row takes a full tap target");
+        }
+        let mut ui = Session::new(model, 390., 844.);
+        press(&mut ui, "Bruhs,");
+        let Control::Document { text, actions, .. } = &ui.node("history").unwrap().control else {
+            panic!("history");
+        };
+        assert_eq!(text.appended_since(&original), Some(original.byte_len()));
+        for title in ["Copy message", "Quote message"] {
+            let action = actions.iter().find(|a| a.name == title).unwrap();
+            assert_eq!(action.utf16, line);
+            assert_eq!(action.button.as_ref().unwrap().width, Some(44));
+        }
+        press(&mut ui, "Bruhs,");
+        assert!(target(&ui, "Copy message").is_none());
+    }
+}

@@ -12,6 +12,7 @@ use std::cell::RefCell;
 #[derive(Default)]
 pub(super) struct Anchors {
     controls: RefCell<Vec<Retained<UIButton>>>,
+    expanded: RefCell<std::collections::BTreeSet<usize>>,
     headers: RefCell<Vec<super::snippets::Header>>,
     fills: RefCell<Vec<Retained<UIView>>>,
     marks: RefCell<Vec<Retained<UIImageView>>>,
@@ -36,6 +37,14 @@ impl Anchors {
         if unchanged && !layout_changed {
             return;
         }
+        let spacing_changed = super::super::style::fit_buttons(
+            view,
+            text,
+            actions,
+            &mut self.expanded.borrow_mut(),
+            layout_changed,
+        );
+        let layout_changed = layout_changed || spacing_changed;
         let accessible = actions.is_empty() && !text.has_snippets();
         view.setIsAccessibilityElement(accessible, view.mtm());
         if !unchanged {

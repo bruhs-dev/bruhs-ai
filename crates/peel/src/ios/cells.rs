@@ -40,11 +40,9 @@ pub(super) fn render(
     cell.setAccessibilityLabel(Some(&NSString::from_str(&item.display_text(", "))), mtm);
     cell.setBackgroundColor(Some(&style::color(theme.window)));
     let content = cell.contentView();
-    let mut old = content
-        .subviews()
-        .to_vec()
-        .into_iter()
-        .filter(|child| child.tag() == 101);
+    let children = content.subviews().to_vec();
+    let mut old = children.iter().filter(|child| child.tag() == 101);
+    let mut backgrounds = Vec::new();
     let rect = Rect {
         width: table.bounds().size.width,
         height: f64::from(height),
@@ -52,7 +50,7 @@ pub(super) fn render(
     };
     layout.place(
         rect,
-        &mut Vec::new(),
+        &mut backgrounds,
         None,
         Default::default(),
         &mut Vec::new(),
@@ -71,7 +69,6 @@ pub(super) fn render(
             let previous = old.next();
             let view: Retained<UIView> = if let Some(icon) = hints.image {
                 let image = previous
-                    .as_ref()
                     .and_then(|v| v.clone().downcast::<UIImageView>().ok())
                     .unwrap_or_else(|| UIImageView::new(mtm));
                 image.setContentMode(UIViewContentMode::ScaleAspectFit);
@@ -83,7 +80,6 @@ pub(super) fn render(
                 image.into_super()
             } else {
                 let label = previous
-                    .as_ref()
                     .and_then(|v| v.clone().downcast::<UILabel>().ok())
                     .unwrap_or_else(|| UILabel::new(mtm));
                 style::label(
@@ -97,7 +93,7 @@ pub(super) fn render(
                 label.setLineBreakMode(NSLineBreakMode::ByTruncatingTail);
                 label.into_super()
             };
-            if let Some(prev) = previous.filter(|v| !std::ptr::eq(&**v, &*view)) {
+            if let Some(prev) = previous.filter(|v| !std::ptr::eq(&***v, &*view)) {
                 prev.removeFromSuperview();
             }
             if view.superview().is_none() {
@@ -108,6 +104,24 @@ pub(super) fn render(
         },
     );
     for excess in old {
+        excess.removeFromSuperview();
+    }
+    let mut reused = children.iter().filter(|child| child.tag() == 102);
+    for (index, background) in backgrounds.iter().enumerate() {
+        let view = reused.next().cloned().unwrap_or_else(|| {
+            let view = UIView::new(mtm);
+            view.setTag(102);
+            view.setUserInteractionEnabled(false);
+            view.setIsAccessibilityElement(false, mtm);
+            content.insertSubview_atIndex(
+                &view,
+                isize::try_from(index).expect("cell layer count fits NSInteger"),
+            );
+            view
+        });
+        super::place_background(&view, background, CGPoint::default());
+    }
+    for excess in reused {
         excess.removeFromSuperview();
     }
     cell

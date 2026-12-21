@@ -115,6 +115,67 @@ impl Reading {
     }
 }
 
+pub(super) fn fit_buttons<A>(
+    view: &UITextView,
+    text: &TextSnapshot,
+    actions: &[crate::TextAction<A>],
+    previous: &mut std::collections::BTreeSet<usize>,
+    layout_changed: bool,
+) -> bool {
+    if previous.is_empty() && !actions.iter().any(|a| a.button.is_some()) {
+        return false;
+    }
+    let runs = text.suffix_runs(0);
+    let source = text.slice(0);
+    let compact = |start: usize| {
+        let run = runs.get(runs.partition_point(|r| r.utf16.start < start))?;
+        let p = run.paragraph?;
+        if run.utf16.start != start
+            || p.line_height == 0
+            || p.before
+                .saturating_add(p.line_height)
+                .saturating_add(p.after)
+                >= 44
+            || !source[run.bytes.clone()].trim().is_empty()
+            || (run.bytes.start > 0 && !source[..run.bytes.start].ends_with('\n'))
+            || (run.bytes.end < source.len() && !source[run.bytes.end..].starts_with('\n'))
+        {
+            return None;
+        }
+        Some((run, p))
+    };
+    let mut active = std::collections::BTreeSet::new();
+    for a in actions.iter().filter(|a| a.button.is_some()) {
+        if compact(a.utf16.start).is_some_and(|(r, _)| r.utf16 == a.utf16) {
+            active.insert(a.utf16.start);
+        }
+    }
+    if active == *previous && (!layout_changed || active.is_empty()) {
+        return false;
+    }
+    let reading = Reading::capture(view, text, text);
+    let storage = view.textStorage();
+    for &start in previous.union(&active) {
+        let Some((run, mut p)) = compact(start) else {
+            continue;
+        };
+        if active.contains(&start) {
+            let extra = 44 - p.line_height;
+            p.before += extra / 2;
+            p.after += extra.div_ceil(2);
+        }
+        super::apple_text::apply_paragraph(
+            &storage,
+            NSRange::new(start, run.utf16.len()),
+            p,
+            run.style,
+        );
+    }
+    *previous = active;
+    reading.restore(view);
+    true
+}
+
 fn hug(storage: &NSTextStorage, range: NSRange, width: f64, p: crate::Paragraph) {
     if range.length == 0 {
         return;

@@ -271,7 +271,7 @@ fn render(
                     },
                 );
                 out.push("\n");
-            } else if message.streaming {
+            } else if message.streaming && !display.has_text {
                 out.push_styled("Streaming\n", theme.secondary);
             } else if message.role == "tool" {
                 out.push_styled("Tool\n", theme.secondary);
@@ -393,11 +393,18 @@ fn render(
                 None
             } else {
                 out.push("\n");
+                let compact = !full && message.at_ms.is_none_or(|ms| ms <= 0);
                 out.set_paragraph(Some(Paragraph {
-                    line_height: 20,
+                    line_height: if compact { 16 } else { 20 },
                     right_aligned: user,
-                    before: 11 + bottom_padding,
-                    after: if full { 22 } else { 19 },
+                    before: bottom_padding + if compact { 0 } else { 11 },
+                    after: if compact {
+                        0
+                    } else if full {
+                        22
+                    } else {
+                        19
+                    },
                     ..Default::default()
                 }));
                 out.push_styled("\u{a0}", theme.secondary);

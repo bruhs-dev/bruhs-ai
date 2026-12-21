@@ -329,15 +329,7 @@ impl<M: App> Host<M> {
                 );
                 self.fills.push((fill.scroll, view));
             }
-            let view = &self.fills[index].1;
-            let b = fill.bounds;
-            view.setFrame(CGRect::new(
-                CGPoint::new(origin.x + b.x, origin.y + b.y),
-                CGSize::new(b.width, b.height),
-            ));
-            view.layer().setCornerRadius(fill.radius.into());
-            view.layer().setMaskedCorners(rounded_corners(fill.square));
-            view.setBackgroundColor(Some(&style::color(fill.color)));
+            place_background(&self.fills[index].1, fill, origin);
         }
         self.mounted.retain(|key, mounted| {
             let keep = self
@@ -437,6 +429,17 @@ pub(super) fn run<M: App>(_: &str, width: u16, height: u16, model: M) -> io::Res
         Some(&NSString::from_str("PeelApplicationDelegate")),
         mtm,
     )
+}
+
+fn place_background(view: &UIView, fill: &crate::Background, origin: CGPoint) {
+    let b = fill.bounds;
+    view.setFrame(CGRect::new(
+        CGPoint::new(origin.x + b.x, origin.y + b.y),
+        CGSize::new(b.width, b.height),
+    ));
+    view.layer().setCornerRadius(fill.radius.into());
+    view.layer().setMaskedCorners(rounded_corners(fill.square));
+    view.setBackgroundColor(Some(&style::color(fill.color)));
 }
 
 fn rounded_corners(square: crate::SquareEdges) -> objc2_quartz_core::CACornerMask {

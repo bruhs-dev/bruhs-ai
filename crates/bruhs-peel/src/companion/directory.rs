@@ -310,7 +310,7 @@ impl Inbox {
     }
 }
 
-fn project_name(name: &str) -> &str {
+pub(super) fn project_name(name: &str) -> &str {
     if name.is_empty() {
         "Without project"
     } else {

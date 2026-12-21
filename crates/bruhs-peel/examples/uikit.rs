@@ -114,19 +114,24 @@ fn main() -> std::io::Result<()> {
 }
 
 #[cfg(target_os = "ios")]
+#[path = "uikit/sidebar.rs"]
+mod sidebar;
+
+#[cfg(target_os = "ios")]
 mod ios {
+    use super::sidebar::{check_switch, check_thread_sidebar, select_thread, SWITCHING};
     use objc2::rc::Retained;
     use objc2_foundation::{MainThreadMarker, NSIndexPath, NSRange, NSString};
     use objc2_ui_kit::*;
 
-    fn control(view: &UIView, key: &str) -> Option<Retained<UIView>> {
+    pub(super) fn control(view: &UIView, key: &str) -> Option<Retained<UIView>> {
         view.subviews().to_vec().into_iter().find(|v| {
             v.accessibilityIdentifier()
                 .is_some_and(|id| id.to_string() == key)
         })
     }
 
-    fn press(view: &UIView, key: &str) {
+    pub(super) fn press(view: &UIView, key: &str) {
         control(view, key)
             .expect("visible button")
             .downcast::<UIButton>()
@@ -290,43 +295,6 @@ mod ios {
         assert_eq!(state.text().expect("state").to_string(), "Needs approval");
     }
 
-    fn check_thread_sidebar(root: &UIView) {
-        let sidebar = control(root, "thread-sidebar");
-        if root.bounds().size.width < 720. {
-            assert!(sidebar.is_none());
-            return;
-        }
-        let table = sidebar
-            .expect("wide sidebar")
-            .downcast::<UITableView>()
-            .expect("table");
-        table.layoutIfNeeded();
-        assert_eq!(table.bounds().size.width, 220.);
-        assert_eq!(table.numberOfRowsInSection(0), 5);
-        assert_eq!(
-            table
-                .indexPathForSelectedRow()
-                .expect("active thread")
-                .row(),
-            1
-        );
-        let path = NSIndexPath::indexPathForRow_inSection(4, 0);
-        let cell = table
-            .cellForRowAtIndexPath(&path)
-            .expect("visible last row");
-        assert_eq!(cell.bounds().size.height, 93.);
-        assert!(cell
-            .contentView()
-            .subviews()
-            .to_vec()
-            .iter()
-            .filter_map(|v| v.downcast_ref::<UILabel>())
-            .any(|label| label.numberOfLines() == 2
-                && label
-                    .text()
-                    .is_some_and(|s| s.to_string() == "Review the navigation changes")));
-    }
-
     pub(super) fn read_only() -> bruhs_peel::companion::pages::Connection {
         use bruhs_models::mobile::{MobileDevice, MobileScope};
         bruhs_peel::companion::pages::Connection {
@@ -441,6 +409,41 @@ mod ios {
         assert_eq!(selection(), before);
         assert_eq!(history.contentOffset(), offset);
         assert_eq!(history.text().to_string(), text);
+        let following = || caret("See [details]").origin.y;
+        let closed = following();
+        let distance = closed - first.origin.y;
+        assert!(
+            (80.0..=98.0).contains(&distance),
+            "blank action row after code: {distance}"
+        );
+        let action = |name: &str| {
+            history
+                .subviews()
+                .to_vec()
+                .into_iter()
+                .filter_map(|v| v.downcast::<UIButton>().ok())
+                .find(|b| {
+                    b.accessibilityLabel(mtm)
+                        .is_some_and(|t| t.to_string().starts_with(name))
+                })
+        };
+        let toggle = || {
+            action("Bruhs, ## Summary")
+                .expect("first reply")
+                .sendActionsForControlEvents(UIControlEvents::TouchUpInside)
+        };
+        toggle();
+        let button = action("Copy message").expect("message menu");
+        let rect = button.frame();
+        assert!(rect.size.height >= 44. && rect.size.width >= 44.);
+        assert!(rect.origin.y >= first.origin.y + 3. * 21.);
+        assert!(rect.origin.y + rect.size.height <= following() + 1.);
+        assert!(following() - closed >= 27.);
+        toggle();
+        assert!(action("Copy message").is_none());
+        assert!((following() - closed).abs() <= 1.);
+        assert_eq!(history.text().to_string(), text);
+        assert_eq!(selection(), before);
         history.setContentOffset(original);
         true
     }
@@ -502,6 +505,7 @@ mod ios {
             "the document overscrolled its final line"
         );
         let text = history.text().to_string();
+        assert!(!text.contains("Streaming\n"));
         assert!(text.contains("Reviewed café 👩🏽‍💻."));
         assert!(text.contains("See [details](https://example.org)"));
         assert!(text.contains("Worked for 1m 1s"));
@@ -638,6 +642,10 @@ mod ios {
         }
         if std::env::args().any(|arg| arg == "--capture-code") {
             assert!(control(root, "project-only").is_none());
+            if root.bounds().size.width >= 720. {
+                select_thread(root, 2);
+                return false;
+            }
             press(root, "back");
             assert!(control(root, "history").is_none());
             return true;
@@ -756,6 +764,9 @@ mod ios {
         }
         if std::env::args().any(|arg| arg == "--capture-code") {
             thread_local! { static OPENED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) }; }
+            if let Some(row) = SWITCHING.get() {
+                return check_switch(&root, row);
+            }
             if control(&root, "access-title").is_some() {
                 assert!(OPENED.get());
                 assert!(control(&root, "history").is_none());
