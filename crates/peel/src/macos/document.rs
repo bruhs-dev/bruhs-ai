@@ -10,7 +10,7 @@ mod flow;
 mod jump;
 #[cfg(feature = "webview")]
 mod media;
-mod outline;
+pub(super) mod outline;
 mod snippets;
 
 define_class!(
@@ -492,11 +492,18 @@ impl Document {
 
     fn reveal(&self, next: &TextSnapshot, style: Option<&ControlStyle>, replaced: bool) {
         let text: &NSText = &self.view;
-        let framed = outline::update(&self.view, style, next.utf16_len());
         let target = self.search.borrow_mut().update(next, style, replaced, || {
             let selection = text.selectedRange();
             selection.location..selection.location + selection.length
         });
+        let matched = self.search.borrow().displayed_match();
+        let framed = outline::update(
+            &self.view,
+            style,
+            next.utf16_len(),
+            matched,
+            self.gutter.borrow().as_deref(),
+        );
         if let Some(target) = target {
             let range = NSRange::new(target.start, target.len());
             if !framed {

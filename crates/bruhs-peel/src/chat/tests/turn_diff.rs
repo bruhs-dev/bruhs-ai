@@ -1043,3 +1043,79 @@ fn panel_turn_diff_split_pairs_changed_lines_and_preserves_context_search() {
         "1 of 1"
     );
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn panel_turn_diff_compact_review_keeps_totals_and_actions_on_two_lines() {
+    use peel::DividerEvent::{Move, Press, Release};
+    let (mut ui, log) = window();
+    send(&mut ui, "Review");
+    deliver(
+        &mut ui,
+        &log,
+        [
+            edit("a", "demo.rs", "old", "historical 🍊"),
+            output("a", false),
+            Event::Done,
+        ],
+    );
+    assert!(open_latest(&mut ui));
+    assert!(patch(&mut ui).contains("historical 🍊"));
+    for (from, to) in [(740, 920), (920, 850), (850, 785), (785, 784), (784, 640)] {
+        for event in [Press(from), Move(to), Release] {
+            ui.input("panel-resize", Input::Divider(event));
+        }
+        let left = ui.node("panel-resize").unwrap().bounds.x + 4.;
+        assert_eq!(left, f64::from(to));
+        for keys in [
+            &[
+                "panel-scope",
+                "panel-note",
+                "panel-note-removed",
+                "panel-whitespace",
+                "panel-wrap",
+                "panel-refresh",
+            ][..],
+            &[
+                "panel-all",
+                "panel-code",
+                "panel-tests",
+                "panel-docs",
+                "panel-viewed",
+                "panel-fold",
+            ],
+        ] {
+            let center = |key| {
+                let b = ui
+                    .node(key)
+                    .unwrap_or_else(|| panic!("missing {key} at {to}"))
+                    .bounds;
+                b.y + b.height * 0.5
+            };
+            assert!(
+                (center(keys[0]) - center(keys[keys.len() - 1])).abs() < 2.,
+                "Compact diff toolbar wasted a row at {to}"
+            );
+            let mut edge = left;
+            for key in keys {
+                let b = ui
+                    .node(key)
+                    .unwrap_or_else(|| panic!("missing {key} at {to}"))
+                    .bounds;
+                assert!(
+                    b.x >= edge && b.x + b.width <= 1280. && b.width >= 12.,
+                    "{key} {b:?} at {to} after {edge}"
+                );
+                edge = b.x + b.width;
+            }
+        }
+        assert_eq!(
+            ui.node("panel-fold").unwrap().control.name(),
+            "Collapse all"
+        );
+        assert!(ui.input("panel-fold", Input::Activate));
+        assert_eq!(ui.node("panel-fold").unwrap().control.name(), "Expand all");
+        assert!(ui.input("panel-fold", Input::Activate));
+        assert!(content(&ui).contains("historical 🍊"));
+    }
+}

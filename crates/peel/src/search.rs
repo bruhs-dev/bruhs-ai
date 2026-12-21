@@ -10,6 +10,11 @@ pub(crate) struct Selection {
 }
 
 impl Selection {
+    #[cfg(all(feature = "native", target_os = "macos"))]
+    pub(crate) fn displayed_match(&self) -> Option<Range<usize>> {
+        self.active.as_ref().map(|_| self.displayed.clone())
+    }
+
     pub(crate) fn update(
         &mut self,
         text: &TextSnapshot,

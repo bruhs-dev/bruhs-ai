@@ -592,7 +592,7 @@ impl Panel {
     }
 
     pub(super) fn project(&self) -> View<Action> {
-        if cfg!(target_os = "macos") && self.active == Tool::Diff && self.width >= 496 {
+        if cfg!(target_os = "macos") && self.active == Tool::Diff && self.width >= 360 {
             return self.wide_diff();
         }
         let mut header = Vec::new();

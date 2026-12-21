@@ -1,3 +1,4 @@
+use super::document::outline;
 use super::style::{color, font};
 use crate::LineNumbers;
 use objc2::{define_class, msg_send, rc::Retained, AllocAnyThread, DefinedClass, MainThreadOnly};
@@ -20,6 +21,7 @@ struct Divider {
 
 pub(super) struct Layout {
     numbers: Rc<LineNumbers>,
+    outline: Cell<Option<outline::Outline>>,
     dividers: Vec<Divider>,
     available: Cell<Option<f64>>,
     measured: Cell<Option<f64>>,
@@ -46,11 +48,20 @@ define_class!(
             // SAFETY: Installed only as a direct child of the document.
             let Some(view) = (unsafe { self.superview() }).and_then(|v|v.downcast::<NSTextView>().ok()) else { return };
             self.paint(&view, dirty);
+            if let Some(item) = self.ivars().outline.get() {
+                outline::draw(&view, item);
+            }
         }
     }
 );
 
 impl Gutter {
+    pub(super) fn set_outline(&self, item: Option<outline::Outline>) {
+        if self.ivars().outline.replace(item) != item {
+            self.setNeedsDisplay(true);
+        }
+    }
+
     pub(super) fn attach(
         view: &NSTextView,
         storage: &NSTextStorage,
@@ -138,6 +149,7 @@ impl Gutter {
             .collect();
         let this = Self::alloc(view.mtm()).set_ivars(Layout {
             numbers: numbers.clone(),
+            outline: Cell::new(None),
             dividers,
             available: Cell::new(None),
             measured: Cell::new(None),
