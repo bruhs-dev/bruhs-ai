@@ -13,7 +13,7 @@ impl Inbox {
     pub(in crate::companion) fn new_thread(&self, bounds: Rect) -> View<Action> {
         let draft = &self.pages.draft;
         let content = if self.pages.models.is_some() || draft.choosing {
-            self.pages.view(false).padding(16)
+            self.pages.view(false, self.capture.active()).padding(16)
         } else {
             self.creation_form(bounds)
         };
@@ -35,6 +35,7 @@ impl Inbox {
             foreground: Some(ink),
             ..p.body
         };
+        let idle = !self.capture.active() && !self.pages.loading;
         let choose = Action::Page(Event::Create(Edit::Choose));
         let selected = draft.selected();
         let project = draft
@@ -66,10 +67,18 @@ impl Inbox {
                     asset!("chevron-left"),
                     Action::Page(Event::Switch(Tab::Threads)),
                 ),
-                label("creation-host", host).control_style(ControlStyle {
+                button(
+                    "creation-host",
+                    host,
+                    Action::Page(Event::Picker(Some(Picker::Computer))),
+                )
+                .enabled(idle)
+                .control_style(ControlStyle {
+                    image: Some(asset!("chevron-down")),
+                    trailing: true,
                     text: small,
                     centered: true,
-                    accessibility_label: Some(format!("Computer, {host}")),
+                    accessibility_label: Some(format!("Choose computer, {host}")),
                     ..Default::default()
                 }),
                 self.icon_action(
@@ -78,7 +87,7 @@ impl Inbox {
                     asset!("folder"),
                     choose.clone(),
                 )
-                .enabled(draft.ready),
+                .enabled(draft.ready && idle),
                 spacer().width(12),
             ])
             .height(44)
@@ -121,7 +130,7 @@ impl Inbox {
         views.push(
             button("change-project", &name, choose)
                 .height(44)
-                .enabled(draft.ready)
+                .enabled(draft.ready && idle)
                 .control_style(ControlStyle {
                     image: Some(asset!("chevron-down")),
                     trailing: true,
@@ -160,24 +169,42 @@ impl Inbox {
         .control_style(self.composer_style(bounds));
         let mut actions = Vec::new();
         let mut width = 0;
+        let device = writable
+            && self
+                .pages
+                .connection
+                .as_ref()
+                .is_some_and(|c| c.device_inputs.is_some());
+        if writable && draft.pull.is_none() {
+            actions.push(
+                self.icon_action(
+                    "creation-tools",
+                    "Add to thread",
+                    asset!("paperclip"),
+                    Action::Page(Event::Picker(Some(Picker::Tools))),
+                )
+                .enabled(idle),
+            );
+            width += 48;
+        }
         if draft.pull.is_none() {
             let model = draft.model.as_ref();
             let name = model.map_or("Default", |m| m.label.as_str());
             let label = model.map_or("Computer default", |m| m.label.as_str());
-            let max = bounds
-                .width
-                .to_u16_saturating()
-                .saturating_sub(if inline_composer(bounds) { 234 } else { 90 });
+            let reserved =
+                width + 48 * u16::from(device) + if inline_composer(bounds) { 234 } else { 90 };
+            let max = bounds.width.to_u16_saturating().saturating_sub(reserved);
             let item_width = small_action_width(name, small.size)
                 .saturating_add(54)
                 .min(max.max(44));
             actions.push(
                 button("model", name, Action::Page(Event::LoadModels))
-                    .enabled(draft.destination_ready() && !self.pages.loading)
+                    .enabled(draft.destination_ready() && idle)
                     .height(44)
                     .width(item_width)
                     .control_style(ControlStyle {
                         text: small,
+                        icon_only: item_width < 90,
                         image: model
                             .and_then(|m| rows::logo(m.provider))
                             .or(Some(asset!("bot"))),
@@ -191,11 +218,30 @@ impl Inbox {
                         ..Default::default()
                     }),
             );
-            width = item_width;
+            width += item_width;
         }
         actions.push(spacer());
+        if device && draft.pull.is_none() {
+            let (title, icon) = self.capture.control();
+            actions.push(
+                self.icon_action(
+                    "creation-dictate",
+                    title,
+                    icon,
+                    Action::Media(media::Edit::Dictate),
+                )
+                .enabled(
+                    self.pages.form_ready()
+                        && !matches!(
+                            self.capture,
+                            media::Capture::Picking | media::Capture::Finishing
+                        ),
+                ),
+            );
+            width += 48;
+        }
         if writable {
-            let active = !self.pages.loading
+            let active = idle
                 && !self.pages.failed
                 && draft.destination_ready()
                 && (draft.pull.is_some() || !draft.text.trim().is_empty());

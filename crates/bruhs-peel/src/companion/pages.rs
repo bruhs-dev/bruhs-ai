@@ -1,6 +1,10 @@
 //! Optional reads and local preferences. Page requests share a cancellation
 //! key so leaving the page invalidates any outstanding worker result.
-use super::{paired::Failure, Action};
+use super::{
+    creation, media,
+    paired::{self, Failure},
+    Action,
+};
 use bruhs_models::{mobile::*, runtime_models::ModelChoice, Uuid};
 use create::ProjectAccess;
 use peel::*;
@@ -116,8 +120,15 @@ pub enum Tab {
     Create,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Picker {
+    Computer,
+    Tools,
+}
+
 #[derive(Clone)]
 pub enum Event {
+    Picker(Option<Picker>),
     Switch(Tab),
     Sharing,
     LoadModels,
@@ -137,6 +148,7 @@ pub(super) struct Pages {
     sharing: bool,
     models: Option<Vec<ModelChoice>>,
     resume_draft: bool,
+    picker: Option<Picker>,
     loading: bool,
     failed: bool,
     usage: usage::Report,
@@ -148,6 +160,44 @@ fn action(key: Key, title: impl Into<peel::Caption>, event: Event) -> View<Actio
 }
 
 impl Pages {
+    pub(super) fn creating(&self) -> bool {
+        self.tab == Tab::Create && self.models.is_none() && !self.draft.choosing
+    }
+
+    pub(super) fn close_picker(&mut self) {
+        self.picker = None;
+        self.resume_draft = false;
+    }
+
+    pub(super) fn tools_open(&self) -> bool {
+        self.picker == Some(Picker::Tools)
+    }
+
+    pub(super) fn form_ready(&self) -> bool {
+        self.creating()
+            && self.picker.is_none()
+            && !self.loading
+            && !self.failed
+            && self.draft.destination_ready()
+    }
+
+    /// Peel desktop requires Prompt as well as LinkedDrafts for every reservation,
+    /// even an empty thread. The GPUI host permits LinkedDrafts alone with Read.
+    pub(super) fn can_create_empty(&self) -> bool {
+        self.tools_open()
+            && self.creating()
+            && self.can_send_first()
+            && self.allowed(MobileScope::Read)
+            && !self.loading
+            && !self.failed
+            && self.draft.destination_ready()
+            && self
+                .draft
+                .target()
+                .is_some_and(|target| target.pull_request.is_none())
+            && self.draft.text.trim().is_empty()
+    }
+
     pub(super) fn can_send_first(&self) -> bool {
         self.tab == Tab::Create
             && self.allowed(MobileScope::Prompt)
@@ -201,10 +251,24 @@ impl Pages {
         cx: &mut Context<Action>,
     ) -> bool {
         match event {
+            Event::Picker(choice) => {
+                if !self.creating()
+                    || self.loading
+                    || (choice == Some(Picker::Tools) && !self.can_send_first())
+                {
+                    return false;
+                }
+                if self.picker.is_none() && choice.is_some() {
+                    self.resume_draft = cfg!(target_os = "ios") && cx.focused() == Some("draft");
+                } else if choice.is_none() && std::mem::take(&mut self.resume_draft) {
+                    cx.focus("draft");
+                }
+                self.picker = choice;
+            }
             Event::Switch(tab) => {
                 cx.cancel("page");
                 self.sharing = false;
-                self.resume_draft = false;
+                self.close_picker();
                 self.models = None;
                 self.failed = false;
                 self.loading = false;
@@ -340,7 +404,71 @@ impl Pages {
         }
     }
 
-    pub fn view(&self, can_disconnect: bool) -> View<Action> {
+    pub(super) fn creation_picker(&self) -> Option<View<Action>> {
+        let picker = self.picker?;
+        let mut views = vec![action("close-creation-tools", "Back", Event::Picker(None))];
+        match picker {
+            Picker::Tools => {
+                if self.can_send_first()
+                    && self
+                        .connection
+                        .as_ref()
+                        .is_some_and(|c| c.device_inputs.is_some())
+                {
+                    views.push(
+                        button(
+                            "creation-file",
+                            "Add text file",
+                            Action::Media(media::Edit::Document),
+                        )
+                        .height(44),
+                    );
+                }
+                views.push(
+                    button(
+                        "create-empty",
+                        "Create empty thread",
+                        Action::Creation(creation::Event::Empty),
+                    )
+                    .height(44)
+                    .enabled(self.can_create_empty()),
+                );
+            }
+            Picker::Computer => {
+                if let Some(host) = &self.connection {
+                    views.push(heading("current-host", host.host.as_str()).height(44));
+                }
+                if !self.draft.text.is_empty() {
+                    views.push(
+                        label(
+                            "discard-notice",
+                            "Switching computers discards this unsent message.",
+                        )
+                        .height(68),
+                    );
+                }
+                views.push(
+                    button(
+                        "switch-host",
+                        "Switch computer",
+                        Action::Connection(paired::Event::List),
+                    )
+                    .height(44),
+                );
+            }
+        }
+        views.push(spacer());
+        Some(
+            row([
+                spacer(),
+                column(views).gap(8).padding(16).width(600),
+                spacer(),
+            ])
+            .gap(0),
+        )
+    }
+
+    pub fn view(&self, can_disconnect: bool, recording: bool) -> View<Action> {
         let mut children = vec![];
         if self.failed {
             children
@@ -373,7 +501,7 @@ impl Pages {
                 Tab::Create => self.draft.view(
                     &mut children,
                     self.can_send_first(),
-                    self.loading || self.failed,
+                    self.loading || self.failed || recording,
                     self.connection.as_ref().map(|c| c.host.as_str()),
                 ),
                 Tab::Threads => {}

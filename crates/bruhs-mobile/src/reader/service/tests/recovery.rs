@@ -347,3 +347,149 @@ fn interrupted_creation_resumes_without_sending_the_first_prompt() {
     assert_eq!(state.commands.as_ref().unwrap().len(), 1);
     assert_eq!(state.drafts["created"], "Keep café");
 }
+
+#[test]
+fn creation_media_appends_only_to_the_current_local_draft() {
+    use bruhs_peel::companion::{media::Edit, Action};
+    let fake = Fake::default();
+    let mut ui = creating(&fake);
+    let text = |ui: &Session<Paired>| {
+        let Control::Editor { value, .. } = &ui.node("draft").unwrap().control else {
+            panic!("draft editor")
+        };
+        value.to_string()
+    };
+    ui.dispatch(Action::Media(Edit::Document));
+    ui.poll_local(|| {});
+    assert_eq!(
+        text(&ui),
+        "Keep café\n\nnotes.txt\nOne",
+        "creation ignored the selected text file"
+    );
+    ui.dispatch(Action::Media(Edit::Dictate));
+    ui.poll_local(|| {});
+    assert!(!ui.input("create-send", Input::Activate));
+    ui.dispatch(Action::Media(Edit::Dictate));
+    ui.poll_local(|| {});
+    assert_eq!(text(&ui), "Keep café\n\nnotes.txt\nOne spoken");
+    ui.dispatch(Action::Media(Edit::Dictate));
+    ui.set_active(false);
+    ui.set_active(true);
+    finish_session_check(&mut ui, &fake);
+    ui.poll_local(|| {});
+    assert_eq!(text(&ui), "Keep café\n\nnotes.txt\nOne spoken");
+    let long = "x".repeat(RESPONSE_BYTES);
+    assert!(ui.input("draft", Input::Edit(long.clone())));
+    ui.dispatch(Action::Media(Edit::Document));
+    ui.poll_local(|| {});
+    assert_eq!(text(&ui), long);
+    assert!(ui
+        .node("draft-error")
+        .unwrap()
+        .control
+        .name()
+        .contains("32 KiB"));
+    ui.dispatch(Action::Media(Edit::Document));
+    assert!(ui.input("back", Input::Activate));
+    assert!(ui.input("new-thread", Input::Activate));
+    finish(&mut ui);
+    ui.poll_local(|| {});
+    assert_eq!(text(&ui), "");
+    let state = fake.0.lock().unwrap();
+    assert!(state.drafts.is_empty());
+    assert!(state.commands.as_ref().unwrap().is_empty());
+}
+
+#[test]
+fn creation_empty_reserves_without_posting_or_overwriting_drafts() {
+    for existing in ["", "Already saved"] {
+        let fake = Fake::default();
+        if !existing.is_empty() {
+            fake.0
+                .lock()
+                .unwrap()
+                .drafts
+                .insert("created".into(), existing.to_owned());
+        }
+        let mut ui = creating(&fake);
+        assert!(
+            ui.input("creation-tools", Input::Activate),
+            "missing empty-thread creation tools"
+        );
+        assert!(!ui.input("create-empty", Input::Activate));
+        assert!(ui.input("close-creation-tools", Input::Activate));
+        assert!(ui.input("draft", Input::Edit(String::new())));
+        assert!(!ui.input("create-send", Input::Activate));
+        assert!(ui.input("creation-tools", Input::Activate));
+        assert!(ui.input("create-empty", Input::Activate));
+        assert!(!ui.input("create-empty", Input::Activate));
+        finish(&mut ui);
+        finish(&mut ui);
+        finish(&mut ui);
+        assert!(ui.take_requests().is_empty());
+        assert!(
+            matches!(&ui.node("message").unwrap().control, Control::Editor { value,.. } if value == existing)
+        );
+        let state = fake.0.lock().unwrap();
+        assert!(matches!(
+            state.commands.as_deref(),
+            Some([MobileAction::OpenLinkedDraft { .. }])
+        ));
+        assert_eq!(
+            state.drafts.get("created").map_or("", String::as_str),
+            existing
+        );
+    }
+}
+
+#[test]
+fn creation_without_prompt_access_keeps_tools_and_empty_reservation_unavailable() {
+    use bruhs_peel::companion::{media::Edit, Action};
+    let fake = Fake::default();
+    fake.0.lock().unwrap().commands = Some(vec![]);
+    let mut ui = connect(&fake);
+    assert!(ui.input("new-thread", Input::Activate));
+    finish(&mut ui);
+    assert!(!ui.input("creation-tools", Input::Activate));
+    assert!(!ui.input("create-empty", Input::Activate));
+    assert!(ui.node("create-send").is_none());
+    ui.dispatch(Action::Media(Edit::Document));
+    ui.dispatch(Action::Media(Edit::Dictate));
+    ui.poll_local(|| {});
+    assert!(
+        matches!(&ui.node("draft").unwrap().control, Control::Editor { value,.. } if value.is_empty())
+    );
+    assert!(ui.take_requests().is_empty());
+    assert!(fake.0.lock().unwrap().commands.as_ref().unwrap().is_empty());
+}
+
+#[test]
+fn creation_picked_text_stays_private_until_revalidation() {
+    use bruhs_peel::companion::{media::Edit, Action};
+    for revoked in [false, true] {
+        let fake = Fake::default();
+        let mut ui = creating(&fake);
+        assert!(ui.input("creation-tools", Input::Activate));
+        assert!(ui.input("creation-file", Input::Activate));
+        ui.set_active(false);
+        ui.poll_local(|| {});
+        assert!(ui.node("draft").is_none());
+        fake.0.lock().unwrap().revoked = revoked;
+        ui.set_active(true);
+        ui.dispatch(Action::Media(Edit::Dictate));
+        ui.poll_local(|| {});
+        assert!(ui.node("draft").is_none());
+        finish_session_check(&mut ui, &fake);
+        if revoked {
+            assert!(ui.node("draft").is_none());
+            assert!(ui.node("error").is_some());
+        } else {
+            assert!(
+                matches!(&ui.node("draft").unwrap().control, Control::Editor {value,..} if value=="Keep café\n\nnotes.txt\nOne")
+            );
+        }
+        let state = fake.0.lock().unwrap();
+        assert!(state.drafts.is_empty());
+        assert!(state.commands.as_ref().unwrap().is_empty());
+    }
+}

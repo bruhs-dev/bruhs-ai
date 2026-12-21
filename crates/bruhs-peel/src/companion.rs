@@ -416,6 +416,9 @@ impl App for Inbox {
         if let Some(opening) = &self.opening {
             return opening.view();
         }
+        if let Some(view) = self.pages.creation_picker() {
+            return view;
+        }
         if let Some(view) = self.prompts_view() {
             return view;
         }
@@ -565,6 +568,9 @@ impl App for Inbox {
             }
             Action::Media(event) => {
                 self.media(event, cx);
+                if self.pages.creating() {
+                    self.pages.draft.error = self.media_error.take();
+                }
                 return;
             }
             Action::Creation(event) => {
@@ -589,6 +595,16 @@ impl App for Inbox {
             }
             Action::Page(_) if self.creation_access != creation::Access::Ready => return,
             Action::Page(event) => {
+                if self.pages.tab == pages::Tab::Create {
+                    if matches!(event, pages::Event::Switch(_)) {
+                        self.stop_media(cx);
+                        self.media_error = None;
+                    } else if self.capture.active()
+                        && !matches!(event, pages::Event::Create(_) | pages::Event::Loaded(_))
+                    {
+                        return;
+                    }
+                }
                 if self.pages.update(event, self.project.as_deref(), cx) {
                     self.query.clear();
                     self.search_open = false;

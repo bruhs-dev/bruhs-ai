@@ -22,7 +22,10 @@ impl Inbox {
             views.push(inset(label("command-notice", notice)).height(48));
         }
         if self.pages.tab != Tab::Threads {
-            views.push(inset(self.pages.view(!self.commands.busy())));
+            views.push(inset(
+                self.pages
+                    .view(!self.commands.busy(), self.capture.active()),
+            ));
         } else {
             let mut top = Vec::new();
             if self.search_open {

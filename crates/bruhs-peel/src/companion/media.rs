@@ -63,10 +63,22 @@ impl Inbox {
         let Some(device) = self.pages.connection.as_ref().and_then(|c| c.device_inputs) else {
             return;
         };
-        let Some(thread) = self.opened().map(|v| v.id.clone()) else {
-            return;
-        };
-        if !matches!(self.history, Some(History::Ready(_))) {
+        let thread = self.opened().map(|v| v.id.clone());
+        if thread.is_none() {
+            if !self.pages.creating() || !self.pages.can_send_first() || self.opening.is_some() {
+                return;
+            }
+            if matches!(event, Edit::Document | Edit::Dictate) {
+                if !self.foreground || self.creation_access != creation::Access::Ready {
+                    return;
+                }
+                if self.pages.tools_open() && matches!(event, Edit::Document) {
+                    self.pages.close_picker();
+                } else if !self.pages.form_ready() {
+                    return;
+                }
+            }
+        } else if !matches!(self.history, Some(History::Ready(_))) {
             return;
         }
         match event {
@@ -138,7 +150,10 @@ impl Inbox {
                 else {
                     return;
                 };
-                let current = drafts.values.get(&thread).map_or("", String::as_str);
+                let current = match &thread {
+                    Some(id) => drafts.values.get(id).map_or("", String::as_str),
+                    None => &self.pages.draft.text,
+                };
                 let join = if current.is_empty() {
                     ""
                 } else if file {
@@ -152,8 +167,16 @@ impl Inbox {
                     self.media_error = Some("This would exceed the 32 KiB prompt limit.");
                     return;
                 }
-                cx.emit(Action::Draft(format!("{current}{join}{text}")));
-                cx.focus("message");
+                let value = format!("{current}{join}{text}");
+                if thread.is_none() {
+                    self.pages.draft.text = value;
+                    if self.foreground && self.creation_access == creation::Access::Ready {
+                        cx.focus("draft");
+                    }
+                } else {
+                    cx.emit(Action::Draft(value));
+                    cx.focus("message");
+                }
             }
             _ => {}
         }
