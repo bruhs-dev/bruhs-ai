@@ -197,6 +197,25 @@ fn history(request: UsageDashboardRequest, local: bool) -> UsageDashboardReport 
             .insert(provider.into(), sample);
     }
     detail.total = bruhs_models::logic::usage_dashboard::rollup(detail.by_day.values());
+    if local {
+        use bruhs_models::agent_extensions::UsageSpeed;
+        let b = &mut data.report.breakdown;
+        b.cost_by_type.input = 2.10;
+        b.cost_by_type.output = 1.40;
+        b.cost_by_type.cache_read = 0.50;
+        b.cost_by_type.cache_write = 0.20;
+        b.cost_by_speed.insert(UsageSpeed::Standard, 2.8);
+        b.cost_by_speed.insert(UsageSpeed::Fast, 1.4);
+        b.fast_pricing.tier_priced_turns = 3;
+        b.fast_pricing.standard_fallback_turns = 1;
+        b.fast_pricing.premium_usd = 0.48;
+        b.cli_costs.entry(provider.into()).or_default().add(5.72);
+        detail.cost_by_type = b.cost_by_type.clone();
+        detail.cost_by_speed = b.cost_by_speed.clone();
+        detail.fast_pricing = b.fast_pricing.clone();
+    } else {
+        data.report.breakdown.fast_pricing.unpriced_turns = 2;
+    }
     data.report.by_day.clone_from(&detail.by_day);
     data.report.by_hour.clone_from(&detail.by_hour);
     data.report
@@ -508,6 +527,18 @@ impl Scene {
                     .stringValue()
                     .to_string();
                 assert!(text.contains("Claude Code Unpriced"), "{text}");
+                for (key, expected) in [
+                    ("usage-fast", "$1.40"),
+                    ("usage-premium", "$0.48"),
+                    ("usage-cli-codex", "$5.72"),
+                ] {
+                    let label = control(w, key)
+                        .downcast::<objc2_app_kit::NSTextField>()
+                        .expect("usage cost line")
+                        .stringValue()
+                        .to_string();
+                    assert!(label.contains(expected), "{label}");
+                }
                 capture(w, &self.dir, "cost");
                 press(w, "usage-tokens");
                 return Some(37);

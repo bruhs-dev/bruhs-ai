@@ -282,70 +282,254 @@ pub(super) fn totals(
         text("usage-totals", "Totals", theme.body).height(22),
         totals,
     ];
-    let prices = &data.report.breakdown.cost_by_type;
-    let series = if cost {
-        [
-            prices.input,
-            prices.cache_read,
-            prices.cache_write,
-            prices.output,
-        ]
+    if cost {
+        let bill = &data.report.breakdown;
+        let span = width.saturating_sub(24) / 2;
+        let mut left = vec![text("usage-types", "Cost by type", theme.body).height(22)];
+        let mut right = vec![text("usage-speed", "Cost by speed", theme.body).height(22)];
+        let prices = type_lines(&bill.cost_by_type);
+        let speed = speed_lines(&bill.cost_by_speed);
+        distribution(&mut left, &prices, span, true, "usage-empty-types");
+        distribution(&mut right, &speed, span, true, "usage-empty-speed");
+        for (key, value) in fast_details(&bill.fast_pricing) {
+            right.push(text(key, value, theme.secondary).height(21));
+        }
+        let left = column(left).gap(6);
+        let right = column(right).gap(6);
+        let h = left
+            .natural_height()
+            .max(right.natural_height())
+            .to_u16_saturating();
+        let panel = |v: View<Action>| {
+            let height = v.natural_height().to_u16_saturating();
+            column([v.height(height), spacer()]).gap(0)
+        };
+        parts.push(row([panel(left), panel(right)]).gap(24).height(h));
+        if !bill.cli_costs.is_empty() {
+            parts.push(text("usage-cli", "CLI-reported cost", theme.body).height(24));
+            parts.push(text("usage-cli-note", BILLING, theme.secondary).height(22));
+            for (key, value) in cli_reports(bill) {
+                parts.push(text(key, value, theme.body).height(22));
+            }
+        }
     } else {
-        [
+        let values = [
             total.input,
             total.cache_read,
             total.cache_write,
             total.output,
-        ]
-        .map(|v| v.to_f64_lossy())
-    };
-    let sum = series.iter().sum::<f64>();
-    if sum > 0. && sum.is_finite() {
-        let mut bars = Vec::new();
-        let mut labels = Vec::new();
-        let groups = [
+        ];
+        let entries = [
             ("usage-legend-input", "Input", 0x599adc),
             ("usage-legend-read", "Cache read", 0xa981c9),
             ("usage-legend-write", "Cache write", 0xdda840),
             ("usage-legend-output", "Output", 0x66af4b),
-        ];
-        let mut end = 0.;
-        let mut start = 0;
-        for ((key, title, color), n) in groups.into_iter().zip(series) {
-            let color = Rgb::from_hex(color);
-            end += n.max(0.) / sum * f64::from(width);
-            let edge = end.round().to_u16_saturating().min(width);
-            if edge > start {
-                bars.push(spacer().width(edge - start).background(color));
-            }
-            start = edge;
-            let amount = if cost {
-                dollars(n)
-            } else {
-                format_tokens(n.to_u64_saturating())
-            };
-            labels.push(
-                row([
-                    spacer().width(14).height(3).background(color),
-                    text(key, format!("{title} {amount}"), theme.secondary),
-                ])
-                .center_items(),
-            );
-        }
-        parts.push(
-            text(
-                "usage-types",
-                if cost {
-                    "Cost by type"
-                } else {
-                    "Tokens by type"
-                },
-                theme.body,
-            )
-            .height(22),
-        );
-        parts.push(row(bars).height(6).gap(0));
-        parts.push(row(labels).height(22));
+        ]
+        .into_iter()
+        .zip(values)
+        .map(|((k, label, color), n)| (k, label, color, n.to_f64_lossy()))
+        .collect::<Vec<_>>();
+        parts.push(text("usage-types", "Tokens by type", theme.body).height(22));
+        distribution(&mut parts, &entries, width, false, "usage-empty-types");
+    }
+    if data.imported_records != 0 {
+        parts.push(text("usage-imports", imports(data), theme.secondary).height(22));
     }
     column(parts).gap(6)
+}
+
+use bruhs_models::agent_extensions::{
+    FastPricing, UsageEstimate, UsageHistoryBreakdown, UsageSpeed,
+};
+const BILLING: &str = "API-equivalent amounts. Subscription billing is separate.";
+type Slice = (Key, &'static str, u32, f64);
+fn type_lines(prices: &UsageEstimate) -> [Slice; 4] {
+    [
+        ("usage-legend-input", "Input", 0x599adc, prices.input),
+        ("usage-legend-output", "Output", 0x66af4b, prices.output),
+        (
+            "usage-legend-read",
+            "Cache reads",
+            0xa981c9,
+            prices.cache_read,
+        ),
+        (
+            "usage-legend-write",
+            "Cache writes",
+            0xdda840,
+            prices.cache_write,
+        ),
+    ]
+}
+fn speed_lines(speed: &BTreeMap<UsageSpeed, f64>) -> Vec<Slice> {
+    [
+        (UsageSpeed::Standard, "usage-standard", "Standard", 0x599adc),
+        (UsageSpeed::Fast, "usage-fast", "Fast", 0x66af4b),
+        (UsageSpeed::Unknown, "usage-unknown", "Unknown", 0xdd675a),
+    ]
+    .into_iter()
+    .filter_map(|(kind, key, label, color)| Some((key, label, color, *speed.get(&kind)?)))
+    .collect()
+}
+fn imports(data: &UsageDashboardReport) -> String {
+    format!(
+        "{} CLI history records are tracked separately.",
+        data.imported_records
+    )
+}
+fn cli_reports(bill: &UsageHistoryBreakdown) -> impl Iterator<Item = (Key, String)> + '_ {
+    AgentProvider::ALL.into_iter().filter_map(|provider| {
+        let row = bill.cli_costs.get(provider.as_str())?;
+        let key = match provider {
+            AgentProvider::Claude => "usage-cli-claude",
+            AgentProvider::Codex => "usage-cli-codex",
+            AgentProvider::Cursor => "usage-cli-cursor",
+            AgentProvider::Antigravity => "usage-cli-antigravity",
+            AgentProvider::Grok => "usage-cli-grok",
+            AgentProvider::OpenCode => "usage-cli-opencode",
+            AgentProvider::Acp => "usage-cli-acp",
+        };
+        let unit = if row.runs == 1 { "run" } else { "runs" };
+        Some((
+            key,
+            format!(
+                "{}    {} {unit}    {}",
+                provider.label(),
+                row.runs,
+                dollars(row.usd)
+            ),
+        ))
+    })
+}
+fn fast_details(fast: &FastPricing) -> Vec<(Key, String)> {
+    let mut notes = Vec::new();
+    let turns = |n| format!("{n} fast {}", if n == 1 { "turn" } else { "turns" });
+    if fast.tier_priced_turns > 0 {
+        notes.push((
+            "usage-premium",
+            format!("Est. fast premium {}", dollars(fast.premium_usd)),
+        ));
+    }
+    if fast.standard_fallback_turns > 0 {
+        notes.push((
+            "usage-fallback",
+            format!(
+                "Standard rates used for {}",
+                turns(fast.standard_fallback_turns)
+            ),
+        ));
+    }
+    if fast.unpriced_turns > 0 {
+        notes.push((
+            "usage-unpriced",
+            format!("{} unpriced", turns(fast.unpriced_turns)),
+        ));
+    }
+    if fast.includes_legacy_report {
+        notes.push((
+            "usage-legacy",
+            "Some linked reports lack fast pricing details.".into(),
+        ));
+    }
+    notes
+}
+
+fn distribution(
+    parts: &mut Vec<View<Action>>,
+    entries: &[Slice],
+    width: u16,
+    cost: bool,
+    key: Key,
+) {
+    let theme = appearance::theme();
+    let mut bars = Vec::new();
+    let mut labels = Vec::new();
+    let mut end = 0.;
+    let mut start = 0;
+    let valid = entries.iter().filter(|e| e.3 > 0. && e.3.is_finite());
+    let sum = valid.clone().map(|e| e.3).sum::<f64>();
+    if sum == 0. || !sum.is_finite() {
+        let msg = if cost {
+            "No priced usage in this period."
+        } else {
+            "No tokens in this period."
+        };
+        parts.push(text(key, msg, theme.secondary).height(23));
+        return;
+    }
+    let per_row = usize::from((width / 185).max(1));
+    for &(key, title, color, n) in valid {
+        let color = Rgb::from_hex(color);
+        end += n / sum * f64::from(width);
+        let edge = end.round().to_u16_saturating().min(width);
+        if edge > start {
+            bars.push(spacer().width(edge - start).background(color));
+        }
+        start = edge;
+        let value = if cost {
+            dollars(n)
+        } else {
+            format_tokens(n.to_u64_saturating())
+        };
+        labels.push(
+            row([
+                spacer().width(14).height(3).background(color),
+                text(key, format!("{title} {value}"), theme.secondary),
+            ])
+            .center_items(),
+        );
+    }
+    parts.push(row(bars).height(6).gap(0));
+    while !labels.is_empty() {
+        parts.push(row(labels.drain(..per_row.min(labels.len()))).height(22));
+    }
+}
+
+pub(super) fn cost_text(
+    text: &mut TextBuffer,
+    prices: &UsageEstimate,
+    speed: &BTreeMap<UsageSpeed, f64>,
+    fast: &FastPricing,
+) {
+    let rates = speed_lines(speed);
+    for (title, entries) in [
+        ("Cost by type", &type_lines(prices)[..]),
+        ("Cost by speed", &rates[..]),
+    ] {
+        let labels = entries
+            .iter()
+            .filter(|e| e.3.is_finite() && e.3 > 0.)
+            .map(|(_, label, _, v)| format!("{label} {}", dollars(*v)))
+            .collect::<Vec<_>>();
+        text.push(&format!("\n\n{title}\n"));
+        if labels.is_empty() {
+            text.push("No priced usage in this period.");
+        } else {
+            text.push(&labels.join("    "));
+        }
+    }
+    for (_, line) in fast_details(fast) {
+        text.push(&format!("\n{line}"));
+    }
+}
+
+pub(super) fn report(text: &mut TextBuffer, data: &UsageDashboardReport, cost: bool) {
+    let bill = &data.report.breakdown;
+    if cost {
+        cost_text(
+            text,
+            &bill.cost_by_type,
+            &bill.cost_by_speed,
+            &bill.fast_pricing,
+        );
+        if !bill.cli_costs.is_empty() {
+            text.push(&format!("\n\nCLI-reported cost\n{BILLING}"));
+            for (_, line) in cli_reports(bill) {
+                text.push(&format!("\n{line}"));
+            }
+        }
+    }
+    if data.imported_records != 0 {
+        text.push(&format!("\n\n{}", imports(data)));
+    }
 }

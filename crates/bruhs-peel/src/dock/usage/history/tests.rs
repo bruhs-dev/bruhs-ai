@@ -255,3 +255,85 @@ fn usage_dashboard_opens_ranked_models_and_keeps_time_rows_provider_specific() {
     );
     assert!(pending(&mut ui).is_empty());
 }
+
+#[test]
+fn usage_costs_separate_cli_reports_fast_rates_and_unpriced_turns() {
+    use bruhs_models::agent_extensions::UsageSpeed;
+    let mut model = Sidebar::fixture();
+    model.dock.usage.load = Some(Arc::new(|_| {
+        let mut data = UsageDashboardReport::default();
+        let total = UsageTotal {
+            input: 812,
+            turns: 4,
+            estimated_usd: Some(0.9),
+            unpriced_turns: 1,
+            ..Default::default()
+        };
+        data.report.by_model.insert("Orchard".into(), total.clone());
+        let day =
+            bruhs_ui::calendar::wall_clock_from_instant(crate::EpochMs::now().as_millis(), |_| 0)
+                .unwrap()
+                .date()
+                .to_string();
+        data.report.by_day.insert(day.clone(), total.clone());
+        let bill = &mut data.report.breakdown;
+        bill.by_day_provider
+            .entry(day)
+            .or_default()
+            .insert("codex".into(), total);
+        bill.cost_by_speed.insert(UsageSpeed::Standard, 0.4);
+        bill.cost_by_speed.insert(UsageSpeed::Fast, 0.5);
+        bill.cost_by_type.input = 0.9;
+        bill.fast_pricing.tier_priced_turns = 1;
+        bill.fast_pricing.premium_usd = 0.2;
+        bill.fast_pricing.standard_fallback_turns = 1;
+        bill.fast_pricing.unpriced_turns = 1;
+        bill.fast_pricing.includes_legacy_report = true;
+        bill.cli_costs.entry("codex".into()).or_default().add(4.75);
+        Ok(data)
+    }));
+    let mut ui = Session::with_scroll_areas(model, 1280., 900.);
+    assert!(ui.input("usage", Input::Activate));
+    for request in pending(&mut ui) {
+        assert!(ui.complete(request.run().unwrap()));
+    }
+    assert!(ui.node("usage-fast").is_none());
+    assert!(ui.input("usage-cost", Input::Activate));
+    assert!(ui.node("usage-fast").is_some(), "Cost omitted fast pricing");
+    assert!(ui
+        .node("usage-fast")
+        .unwrap()
+        .control
+        .name()
+        .contains("$0.50"));
+    assert!(ui
+        .node("usage-figure")
+        .unwrap()
+        .control
+        .name()
+        .contains("$0.90"));
+    assert!(ui
+        .node("usage-cli-codex")
+        .unwrap()
+        .control
+        .name()
+        .contains("$4.75"));
+    ui.resize(540., 680.);
+    let report = body(&ui, "usage-body");
+    for label in [
+        "Fast $0.50",
+        "Standard $0.40",
+        "premium $0.20",
+        "1 fast turn unpriced",
+        "Standard rates used for 1 fast turn",
+        "lack fast pricing",
+        "CLI-reported cost",
+        "Codex",
+        "$4.75",
+    ] {
+        assert!(report.contains(label), "{label} in {report}");
+    }
+    assert!(ui.input("usage-tokens", Input::Activate));
+    assert!(!body(&ui, "usage-body").contains("$4.75"));
+    assert!(pending(&mut ui).is_empty());
+}

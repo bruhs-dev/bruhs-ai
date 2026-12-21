@@ -19,6 +19,8 @@ struct Keyframe {
 #[derive(Default)]
 pub(super) struct Chart {
     data: MobileUsageHistory,
+    loaded: i64,
+    api_cost: Option<f64>,
     selected: Option<usize>,
     width: Cell<u16>,
     cache: RefCell<Option<(Keyframe, Drawing)>>,
@@ -48,8 +50,12 @@ impl Chart {
         !self.data.series.is_empty()
     }
     pub(super) fn new(report: &UsageDashboardReport, period: Period) -> Self {
-        let mut chart = Self::default();
         let breakdown = &report.report.breakdown;
+        let mut chart = Self {
+            loaded: crate::EpochMs::now().as_millis() / 1000,
+            api_cost: (!breakdown.cost_by_speed.is_empty()).then(|| breakdown.cost_by_type.total()),
+            ..Default::default()
+        };
         let mut rows = Vec::new();
         let clock = |seconds: i64| {
             bruhs_ui::calendar::wall_clock_from_instant(seconds.checked_mul(1000)?, |_| 0)
@@ -223,6 +229,19 @@ impl Chart {
             }
         };
         let count = self.data.labels.len();
+        let gap = cost && self.data.total.unpriced_turns > 0;
+        let caption = if self.selected.is_some() {
+            interval
+        } else if gap {
+            "Gaps indicate missing model prices.".into()
+        } else {
+            String::new()
+        };
+        let height = if caption.is_empty() {
+            1
+        } else {
+            appearance::wrapped_lines(&caption, f64::from(width) + 65., 9.).max(1) * 21
+        };
         column([
             styled(
                 "usage-chart-title",
@@ -246,20 +265,13 @@ impl Chart {
             ])
             .gap(0)
             .height(20),
-            label(
-                "usage-interval",
-                if self.selected.is_none() {
-                    String::new()
-                } else {
-                    interval
-                },
-            )
-            .control_style(ControlStyle {
-                text: colors.muted,
-                wrap_label: true,
-                ..Default::default()
-            })
-            .height(if self.selected.is_some() { 42 } else { 1 }),
+            label("usage-interval", caption)
+                .control_style(ControlStyle {
+                    text: colors.muted,
+                    wrap_label: true,
+                    ..Default::default()
+                })
+                .height(height),
         ])
         .gap(4)
     }
@@ -273,11 +285,26 @@ impl Chart {
                 format_tokens(processed(total))
             }
         };
+        let activity = |turns: u64, sessions: u64, detail: bool| {
+            let (n, unit) = match (sessions, detail) {
+                (0, true) => (turns, "measured turn"),
+                (0, false) => (turns, "turn"),
+                (_, true) => (sessions, "recorded session"),
+                (_, false) => (sessions, "session"),
+            };
+            format!("{n} {unit}{}", if n == 1 { "" } else { "s" })
+        };
+        let sessions = self
+            .data
+            .series
+            .iter()
+            .map(|e| e.sessions)
+            .fold(0, u64::saturating_add);
         let mut items = vec![
             styled(
                 "usage-figure-name",
                 if cost {
-                    "Estimated cost"
+                    "Estimated API cost"
                 } else {
                     "Processed tokens"
                 },
@@ -286,7 +313,11 @@ impl Chart {
             .height(22),
             styled(
                 "usage-figure",
-                amount(total),
+                if cost {
+                    self.api_cost.map_or_else(|| "Unpriced".into(), dollars)
+                } else {
+                    amount(total)
+                },
                 TextStyle {
                     size: 29,
                     ..theme.heading
@@ -295,17 +326,34 @@ impl Chart {
             .height(42),
             styled(
                 "usage-turns",
-                format!("{} measured turns", total.turns),
-                colors.muted,
-            )
-            .height(22),
-            styled(
-                "usage-coverage",
-                pricing_coverage(total.turns, total.unpriced_turns),
+                activity(total.turns, sessions, true),
                 colors.muted,
             )
             .height(22),
         ];
+        if cost {
+            items.push(
+                styled(
+                    "usage-coverage",
+                    pricing_coverage(total.turns, total.unpriced_turns),
+                    colors.muted,
+                )
+                .height(20),
+            );
+        }
+        if let Some(age) = bruhs_models::logic::usage_dashboard::reading_age(
+            self.loaded,
+            crate::EpochMs::now().as_millis() / 1000,
+        ) {
+            items.push(
+                styled(
+                    "usage-recent",
+                    format!("Latest history load {age}"),
+                    colors.muted,
+                )
+                .height(20),
+            );
+        }
         if let (Some(first), Some(last)) = (self.data.labels.first(), self.data.labels.last()) {
             items.insert(
                 3,
@@ -318,13 +366,13 @@ impl Chart {
             );
         }
         let keys = [
-            ("plot-name-a", "plot-amount-a"),
-            ("plot-name-b", "plot-amount-b"),
-            ("plot-name-c", "plot-amount-c"),
-            ("plot-name-d", "plot-amount-d"),
-            ("plot-name-e", "plot-amount-e"),
-            ("plot-name-f", "plot-amount-f"),
-            ("plot-name-g", "plot-amount-g"),
+            ("plot-name-a", "plot-amount-a", "plot-activity-a"),
+            ("plot-name-b", "plot-amount-b", "plot-activity-b"),
+            ("plot-name-c", "plot-amount-c", "plot-activity-c"),
+            ("plot-name-d", "plot-amount-d", "plot-activity-d"),
+            ("plot-name-e", "plot-amount-e", "plot-activity-e"),
+            ("plot-name-f", "plot-amount-f", "plot-activity-f"),
+            ("plot-name-g", "plot-amount-g", "plot-activity-g"),
         ];
         let mut sorted = self.data.series.iter().collect::<Vec<_>>();
         sorted.sort_by(|a, b| {
@@ -337,7 +385,7 @@ impl Chart {
                 processed(&b.total).cmp(&processed(&a.total))
             }
         });
-        for ((name, value), entry) in keys.into_iter().zip(sorted) {
+        for ((name, value, detail), entry) in keys.into_iter().zip(sorted) {
             items.push(
                 row([
                     spacer()
@@ -350,8 +398,38 @@ impl Chart {
                 .height(24)
                 .center_items(),
             );
+            let mut line = activity(entry.total.turns, entry.sessions, false);
+            let metric = if cost { Metric::Cost } else { Metric::Tokens };
+            if let Some(f) = share(&entry.total, total, metric) {
+                line.push_str(&format!(
+                    " {} {}",
+                    percentage(f),
+                    if cost { "cost" } else { "tokens" }
+                ));
+            }
+            line.push_str(&format!(
+                " {}",
+                if cost {
+                    format!("{} tokens", format_tokens(processed(&entry.total)))
+                } else {
+                    row_cost(&entry.total)
+                }
+            ));
+            let lines = appearance::wrapped_lines(&line, 240., 7.5).max(1);
+            items.push(
+                label(detail, line)
+                    .control_style(ControlStyle {
+                        text: TextStyle {
+                            size: 12,
+                            ..colors.muted
+                        },
+                        wrap_label: true,
+                        ..Default::default()
+                    })
+                    .height(lines * 17),
+            );
         }
-        column(items).gap(5).width(240)
+        column(items).gap(2).width(240)
     }
 }
 

@@ -367,6 +367,7 @@ impl Usage {
                 row_cost(&total)
             ));
             totals(&mut text, &total);
+            table::report(&mut text, data, self.cost);
             let metric = self.metric();
             if self.history.breakdown == Breakdown::Day {
                 timeline(
@@ -482,6 +483,14 @@ impl Usage {
                 ));
                 totals(&mut text, row.total);
                 if let Some(detail) = row.detail {
+                    if self.cost {
+                        table::cost_text(
+                            &mut text,
+                            &detail.cost_by_type,
+                            &detail.cost_by_speed,
+                            &detail.fast_pricing,
+                        );
+                    }
                     timeline(
                         &mut text,
                         self.metric(),
