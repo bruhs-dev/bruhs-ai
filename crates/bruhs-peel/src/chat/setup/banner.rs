@@ -292,7 +292,7 @@ impl Account {
                         464.
                     };
         let tight = cfg!(target_os = "macos") && inline_sign_in && pane_width < 476. + extra;
-        let text_width = pane_width - (24. + 26. + 38. + f64::from(paired) + 10. + 8.) - extra;
+        let text_width = pane_width - (26. + 36. + f64::from(paired) + 10. + 2.) - extra;
         let narrow = pane_width < 660. && !inline_sign_in;
         let guide_failed = self.guide_failed.as_ref() == Some(&key);
         let (title, detail) = if let Some(step) = step {

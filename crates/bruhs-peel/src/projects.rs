@@ -1,5 +1,6 @@
 pub(super) mod art;
 mod browser;
+mod hero;
 pub mod links;
 use super::{appearance, icons, tokens, Action, Sidebar, Thread};
 pub(super) use browser::{Event, READ};
@@ -16,6 +17,7 @@ pub(super) struct Project {
 
 pub(super) struct Picker {
     query: String,
+    hero: Option<Box<hero::Menu>>,
     rows: Rows,
     browser: Option<browser::Browser>,
     links: Option<Box<links::Page>>,
@@ -49,6 +51,7 @@ impl Picker {
         Self {
             query,
             rows,
+            hero: None,
             browser: None,
             links: None,
         }
@@ -128,6 +131,9 @@ impl Sidebar {
 
     pub(super) fn project_dialog(&self, bounds: Rect) -> Option<Dialog<Action>> {
         let picker = self.picker.as_ref()?;
+        if let Some(menu) = &picker.hero {
+            return Some(menu.dialog(picker, bounds));
+        }
         let width = (bounds.width - 24.).clamp(0., 640.);
         let height = (bounds.height - 36.).clamp(0., 460.);
         let tasks = self.dock.page == crate::dock::Page::Tasks;
@@ -206,7 +212,13 @@ impl Sidebar {
         self.close_picker(cx);
     }
 
-    pub(super) fn project_crumb(&self, current: &Thread, narrow: bool) -> View<Action> {
+    pub(super) fn project_crumb(&self, current: &Thread, pane_width: f64) -> View<Action> {
+        let narrow = pane_width
+            < if cfg!(target_os = "macos") {
+                480.
+            } else {
+                620.
+            };
         let project = self.project_label(current);
         let title = if project.is_empty() {
             "Add project"
@@ -277,14 +289,14 @@ impl Sidebar {
             .map_or("", |index| self.projects[index].name.as_str())
     }
 
-    fn live_heading(&self, name: &str, pane_width: f64) -> View<Action> {
+    fn live_heading(&self, thread: &Thread, name: &str, pane_width: f64) -> View<Action> {
         let available = (pane_width - 24.).min(f64::from(tokens::TRANSCRIPT_MAX_WIDTH));
-        let stacked = available < 440.;
+        let stacked = available < 360. || (available < 440. && name.chars().count() > 8);
         let text = peel::TextStyle {
             size: if stacked { 18 } else { tokens::CHAT_HERO_SIZE },
             ..appearance::theme().heading
         };
-        let project = button("hero-project", name, Action::Projects)
+        let project = button("hero-project", name, self.hero_trigger(thread))
             .control_style(ControlStyle {
                 text,
                 accessibility_label: Some(format!("Change project, {name}")),
@@ -303,7 +315,7 @@ impl Sidebar {
             u16::try_from((chars * u32::from(text.size) * 62).div_ceil(100))
                 .expect("bounded heading width")
         };
-        let width = (text_width(name) + 8).max(44);
+        let width = (text_width(name) + 2).max(44);
         let prefix_width = if stacked {
             0
         } else {
@@ -335,7 +347,7 @@ impl Sidebar {
             parts.push(spacer());
         }
         let line = row(parts).gap(0).center_items().height(32);
-        if stacked {
+        let title = if stacked {
             let prefix = heading("hero", tokens::CHAT_HERO_PROJECT_PREFIX.trim_end())
                 .control_style(ControlStyle {
                     text,
@@ -346,14 +358,39 @@ impl Sidebar {
             column([prefix, line]).gap(2).height(60)
         } else {
             line
+        };
+        if !self.allows_general_chat()
+            || self
+                .live
+                .as_ref()
+                .is_some_and(|live| live.read_only_store())
+        {
+            return title;
         }
+        let clear = button(
+            "hero-clear-project",
+            "or start without a project",
+            Action::HeroClear(thread.key),
+        )
+        .control_style(ControlStyle {
+            accessibility_label: Some("Start without a project".to_owned()),
+            text: peel::TextStyle {
+                foreground: appearance::theme().secondary.foreground,
+                ..appearance::theme().body
+            },
+            ..Default::default()
+        })
+        .width(228);
+        column([title, row([spacer(), clear, spacer()]).gap(0).height(32)])
+            .gap(0)
+            .height(if stacked { 107 } else { 79 })
     }
 
     pub(super) fn hero(&self, thread: &Thread, pane_width: f64) -> View<Action> {
         if let Some(index) = thread.project {
             let project = &self.projects[index];
             if self.live.is_some() && self.can_choose_project() {
-                return self.live_heading(&project.name, pane_width);
+                return self.live_heading(thread, self.checkout_label(project), pane_width);
             }
             let title = format!(
                 "{}{}{}",
@@ -377,14 +414,19 @@ impl Sidebar {
             ]);
             column([heading("hero", title), controls.height(32)]).height(76)
         } else {
-            let choose = button("choose", tokens::CHAT_CHOOSE_PROJECT, Action::Projects)
-                .control_style(ControlStyle {
-                    text: peel::TextStyle {
-                        foreground: appearance::theme().secondary.foreground,
-                        ..appearance::theme().body
-                    },
-                    ..Default::default()
-                });
+            let choose = button(
+                "choose",
+                tokens::CHAT_CHOOSE_PROJECT,
+                self.hero_trigger(thread),
+            )
+            .enabled(self.can_choose_project())
+            .control_style(ControlStyle {
+                text: peel::TextStyle {
+                    foreground: appearance::theme().secondary.foreground,
+                    ..appearance::theme().body
+                },
+                ..Default::default()
+            });
             let title = heading("hero", tokens::CHAT_HERO_GENERAL).control_style(ControlStyle {
                 text: peel::TextStyle {
                     size: tokens::CHAT_HERO_SIZE,
@@ -401,7 +443,7 @@ impl Sidebar {
             column([
                 spacer().height(leading),
                 title.height(29),
-                row([spacer(), choose.width(132), spacer()])
+                row([spacer(), choose.width(147), spacer()])
                     .gap(0)
                     .height(32),
             ])

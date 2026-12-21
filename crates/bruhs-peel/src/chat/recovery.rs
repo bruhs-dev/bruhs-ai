@@ -886,6 +886,10 @@ impl Live {
         self.conversations.values().any(|c| c.running.is_some())
     }
 
+    pub(crate) fn has_saved_projects(&self) -> bool {
+        self.recovery.as_ref().is_some_and(|store| store.live_store)
+    }
+
     pub(crate) fn read_only_store(&self) -> bool {
         self.recovery
             .as_ref()

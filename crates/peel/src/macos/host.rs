@@ -1,4 +1,5 @@
 mod appearance;
+mod focus;
 mod presentation;
 use super::mounted::{framed_field, is_image};
 use super::*;
@@ -41,25 +42,13 @@ pub(super) struct Host<M: App> {
 }
 
 impl<M: App> Host<M> {
-    fn key_views(&self) -> Vec<&NSView> {
-        self.ui
-            .nodes()
-            .iter()
-            .filter_map(|node| {
-                let control = self.mounted.get(node.key)?;
-                let view = control.responder();
-                let focusable = match &control.widget {
-                    Widget::Button(button) => button.isEnabled() && !button.refusesFirstResponder(),
-                    Widget::Field(field, _, _) => field.isEnabled() && view.acceptsFirstResponder(),
-                    _ => view.acceptsFirstResponder(),
-                };
-                focusable.then_some(view)
-            })
-            .collect()
-    }
-
     fn dialog_button(&mut self, key: DialogKey) -> bool {
         let first = self.window.firstResponder();
+        if let DialogKey::Tab { reverse } = key {
+            if self.tab_dismisses_dialog(reverse, first.as_deref()) {
+                return self.event(Event::Dismiss);
+            }
+        }
         if matches!(
             key,
             DialogKey::Move(Input::Up | Input::Down) | DialogKey::Cancel

@@ -26,6 +26,7 @@ SCENES = {
     "people": "AppKit People passed",
     "plugins": "AppKit Plugins passed",
     "devices": "AppKit Devices passed",
+    "workspace": "AppKit Workspace passed",
     "database": "AppKit Databases passed",
     "crew": "AppKit Crew and Rooms passed",
     "provider-setup": "AppKit Provider setup passed",
@@ -131,6 +132,8 @@ def main():
         probes = [("--dock", SCENES["dock"]), ("--drawn-dock", SCENES["dock"])]
     if options.scene:
         probes = [("--" + options.scene, SCENES[options.scene])]
+        if options.scene == "workspace":
+            probes = [("--workspace", f"AppKit Workspace passed {case}") for case in ("empty", "general", "project")]
         folder = ROOT / "target/peel-dev" / options.scene
         folder.mkdir(parents=True, exist_ok=True)
         print(f"Captures in {folder}", flush=True)
@@ -181,7 +184,10 @@ def main():
                     renderer.extend(["--env", "BRUHS_REPLY_SAMPLES=0", "--env", f"PEEL_REPLY_CAPTURE={folder}"])
                 else:
                     args = [str(folder)]
-            if background_library or options.scene in ("task-details", "workbench", "notes", "people", "plugins", "devices", "api", "database", "crew", "project-settings", "provider-setup", "automations", "creation", "inbox", "inbox-split", "knowledge", "capture", "local-inbox", "thread-import", "move-in", "prediction", "maintenance", "notifications", "terminal-workspace", "shortcuts", "diagnostics", "usage-limits", "appearance", "vault", "environments", "backup", "meetings", "meeting-dock", "meeting-speakers"):
+            if options.scene == "workspace":
+                args.append(marker.split()[-1])
+                renderer.extend(["--env", f"HOME={root}", "--env", f"CFFIXED_USER_HOME={root}"])
+            if background_library or options.scene in ("workspace", "task-details", "workbench", "notes", "people", "plugins", "devices", "api", "database", "crew", "project-settings", "provider-setup", "automations", "creation", "inbox", "inbox-split", "knowledge", "capture", "local-inbox", "thread-import", "move-in", "prediction", "maintenance", "notifications", "terminal-workspace", "shortcuts", "diagnostics", "usage-limits", "appearance", "vault", "environments", "backup", "meetings", "meeting-dock", "meeting-speakers"):
                 renderer.extend(["-g", "--env", "PEEL_CAPTURE_BACKGROUND=1"])
             subprocess.run(["open", "-nW", *renderer, "--stdout", stdout, "--stderr", stderr,
                             app, "--args", action, *args], check=True, timeout=60 if options.dock or options.scene == "dock" else 30)

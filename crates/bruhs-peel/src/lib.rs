@@ -188,6 +188,9 @@ enum Action {
     RetryCopy,
     Projects,
     Folder(projects::Event),
+    HeroProjects(u64),
+    HeroChoice(u64),
+    HeroClear(u64),
     FilterProjects(String),
     CloseProjects,
     SetProject(Option<u64>),
@@ -469,15 +472,10 @@ impl Sidebar {
                 cx.focus("project-filter");
                 return;
             }
-            Action::FilterProjects(query) => {
-                self.picker = Some(projects::Picker::new(
-                    &self.projects,
-                    &self.project_marks,
-                    query,
-                    self.dock.page == dock::Page::Tasks,
-                ));
-                return;
-            }
+            Action::HeroProjects(key) => return self.open_hero_picker(key, cx),
+            Action::HeroChoice(id) => return self.pick_hero_choice(id, cx),
+            Action::HeroClear(key) => return self.clear_hero_project(key, cx),
+            Action::FilterProjects(query) => return self.filter_projects(query),
             Action::CloseProjects => return self.close_picker(cx),
             Action::SetProject(id) => {
                 return self

@@ -429,3 +429,25 @@ fn dictation_off_disables_the_composer_button_and_the_shortcut() {
     assert_eq!(released.get(), 0);
     assert_eq!(draft(&ui), "");
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn workspace_narrow_footer_fits_the_selected_model_and_effort() {
+    let mut model = build(
+        String::new(),
+        Some("/fixture/General".into()),
+        "claude-sonnet-4-6".into(),
+        Box::new(|_| panic!("no submission")),
+    );
+    install(&mut model, vec![]);
+    let ui = Session::new(model, 680., 720.);
+    let model = ui.node("model").unwrap();
+    let effort = ui.node("effort").unwrap();
+    assert_eq!(model.control.name(), "Sonnet 4.6");
+    assert!(
+        model.bounds.width >= 104.,
+        "narrow workspace clips the selected model name"
+    );
+    assert!(model.bounds.x + model.bounds.width <= effort.bounds.x);
+    assert!(effort.bounds.x + effort.bounds.width <= ui.node("dictate").unwrap().bounds.x);
+}

@@ -830,3 +830,121 @@ fn project_reassignment_retains_the_original_task_and_reopens_both_occurrences()
         assert_eq!(value, description);
     }
 }
+
+#[test]
+fn workspace_hero_can_leave_project_and_keep_the_restored_draft() {
+    let dir = bruhs_os::temp::tempdir().unwrap();
+    let path = dir.path().join("desktop-state.json");
+    let project = dir.path().canonicalize().unwrap().join("Orchard");
+    fs::create_dir(&project).unwrap();
+    let state = json!({"active_thread_id":"new","threads":[{
+        "id":"new", "title":"New thread", "project_name":"Orchard",
+        "project_path":project, "model_id":"codex/fixture", "messages":[]
+    }]});
+    fs::write(&path, state.to_string()).unwrap();
+    let mut ui = window(dir.path(), &path).unwrap();
+    assert!(ui.node("hero-project").is_some());
+    assert!(ui.input("draft", Input::Edit("Keep this draft 🍊".into())));
+    save(&mut ui);
+    drop(ui);
+    let mut ui = window(dir.path(), &path).unwrap();
+    assert!(
+        ui.input("hero-clear-project", Input::Activate),
+        "cold project chat is missing Start without a project"
+    );
+    assert_eq!(ui.model().current, "new");
+    assert_eq!(ui.take_focus(), Some("draft"));
+    assert!(ui.node("choose").is_some());
+    assert_eq!(draft(&ui), "Keep this draft 🍊");
+    save(&mut ui);
+    drop(ui);
+    let ui = window(dir.path(), &path).unwrap();
+    assert_eq!(ui.model().current, "new");
+    assert!(ui.node("choose").is_some());
+    assert_eq!(draft(&ui), "Keep this draft 🍊");
+}
+
+#[test]
+fn workspace_hero_picker_is_anchored_filtered_and_keeps_project_identity() {
+    let dir = bruhs_os::temp::tempdir().unwrap();
+    let path = dir.path().join("desktop-state.json");
+    fs::write(&path, workspace().to_string()).unwrap();
+    let mut ui = window(dir.path(), &path).unwrap();
+    assert!(ui.input("draft", Input::Edit("unsent".into())));
+    let anchor = ui.node("hero-project").unwrap().bounds;
+    assert!(ui.input("hero-project", Input::Activate));
+    let bounds = ui.dialog_bounds().unwrap();
+    assert_eq!(
+        bounds.width, 264.,
+        "project heading should open the compact project menu"
+    );
+    assert_eq!(bounds.x, anchor.x);
+    assert_eq!(bounds.y, anchor.y + anchor.height + 4.);
+    assert_eq!(ui.take_focus(), Some("project-filter"));
+    assert!(ui.input("project-filter", Input::Edit("nickname be".into())));
+    assert!(ui.input("project-filter", Input::Activate));
+    assert_eq!(ui.take_focus(), Some("draft"));
+    let current = ui.model().current.clone();
+    assert_eq!(current, "gamma");
+    assert_eq!(
+        ui.model().project_name(&ui.model().threads[&current]),
+        "beta"
+    );
+    assert_eq!(draft(&ui), "unsent");
+    assert!(ui.input("hero-project", Input::Activate));
+    assert!(ui.input("project-filter", Input::Activate));
+    assert!(ui.node("browse-project").is_some());
+    assert!(ui.input("cancel-project", Input::Activate));
+    assert!(ui.input("project-crumb", Input::Activate));
+    assert!(ui.node("browse-project").is_some());
+    assert!(ui.dismiss_dialog());
+    assert_eq!(draft(&ui), "unsent");
+}
+
+#[test]
+fn workspace_hero_groups_restore_their_expansion_and_reject_filtered_or_stale_actions() {
+    let dir = bruhs_os::temp::tempdir().unwrap();
+    let path = dir.path().join("desktop-state.json");
+    fs::write(&path, workspace().to_string()).unwrap();
+    let mut ui = window(dir.path(), &path).unwrap();
+    identify(&mut ui);
+    let gamma = key(&ui, "gamma");
+    let menu = |ui: &Session<Sidebar>| {
+        let Control::List { rows, .. } = &ui.node("projects").expect("project menu").control else {
+            panic!("expected options")
+        };
+        rows.items()
+            .iter()
+            .map(|row| (row.id, row.label.to_string(), row.disclosure))
+            .collect::<Vec<_>>()
+    };
+    for width in [1280., 680., 390.] {
+        ui.resize(width, 640.);
+        assert!(ui.input("hero-project", Input::Activate));
+        let bounds = ui.dialog_bounds().unwrap();
+        assert!(bounds.x >= 8. && bounds.x + bounds.width <= width - 8.);
+        let rows = menu(&ui);
+        assert_eq!(rows[1].1, "Beta nickname");
+        assert_eq!(rows[1].2, Some(false));
+        assert!(ui.input("projects", Input::Open(rows[1].0)));
+        let expanded = menu(&ui);
+        assert_eq!(expanded[1].2, Some(true));
+        assert_eq!(expanded[2].1, "Beta nickname");
+        assert_eq!(expanded[3].1, "Alpha nickname");
+        assert!(ui.input("project-filter", Input::Edit("alpha".into())));
+        assert_eq!(menu(&ui), [expanded[3].clone()]);
+        ui.dispatch(crate::Action::HeroChoice(expanded[2].0));
+        assert!(ui.dialog_bounds().is_some());
+        assert!(ui.input("project-filter", Input::Edit(String::new())));
+        assert_eq!(menu(&ui), expanded);
+        assert!(ui.dismiss_dialog());
+        assert_eq!(ui.model().current, "gamma");
+    }
+    ui.resize(1280., 640.);
+    open_thread(&mut ui, "beta");
+    ui.dispatch(crate::Action::HeroClear(gamma));
+    assert_eq!(ui.model().project_name(&ui.model().threads["beta"]), "beta");
+    let second = window(dir.path(), &path).unwrap();
+    assert!(second.model().live.as_ref().unwrap().read_only_store());
+    assert!(second.node("hero-clear-project").is_none());
+}

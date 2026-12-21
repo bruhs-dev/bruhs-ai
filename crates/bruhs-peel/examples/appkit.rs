@@ -197,6 +197,9 @@ mod widgets;
 #[cfg(all(target_os = "macos", feature = "test-support"))]
 #[path = "appkit/workbench.rs"]
 mod workbench;
+#[cfg(target_os = "macos")]
+#[path = "appkit/workspace.rs"]
+mod workspace;
 
 #[cfg(not(target_os = "macos"))]
 fn main() {
@@ -301,6 +304,12 @@ fn main() -> std::io::Result<()> {
             Some("--people") => return people::run(args.next().expect("capture directory").into()),
             Some("--plugins") => {
                 return plugins::run(args.next().expect("capture directory").into())
+            }
+            Some("--workspace") => {
+                return workspace::run(
+                    args.next().expect("capture directory").into(),
+                    args.next().expect("case").to_string_lossy().into_owned(),
+                )
             }
             Some("--devices") => {
                 return devices::run(args.next().expect("capture directory").into())

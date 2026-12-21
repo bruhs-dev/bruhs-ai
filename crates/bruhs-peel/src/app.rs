@@ -97,6 +97,9 @@ impl App for Sidebar {
         matches!(action, Action::Dock(dock::Event::Dispatch(_)))
     }
     fn dismiss_shortcut(&self, key: Shortcut, focus: Option<ShortcutFocus>) -> bool {
+        if key.key == ShortcutKey::Tab && !key.primary && !key.alt {
+            return self.hero_picker_open();
+        }
         self.shortcut_command(key, focus) == Some("dialog.dismiss")
     }
     fn dialog_key(&self, ch: char, focus: Option<Key>) -> Option<Action> {
@@ -358,6 +361,7 @@ impl App for Sidebar {
         let _appearance = self.render_appearance().enter();
         if self.dock.apps()
             || self.languages.is_open()
+            || self.hero_picker_open()
             || self.dock.agenda.drawer
             || self.dock.board.calendar_open()
             || (self.snooze.open() && !self.snooze.custom())
@@ -736,15 +740,7 @@ impl App for Sidebar {
             .icon(appearance::icon(icons::PANEL_LEFT, "").bytes)
         }];
         let crumbs = [
-            self.project_crumb(
-                current,
-                pane_width
-                    < if cfg!(target_os = "macos") {
-                        desktop_min
-                    } else {
-                        620.
-                    },
-            ),
+            self.project_crumb(current, pane_width),
             label("crumb-slash", "/")
                 .width(8)
                 .height(16)
