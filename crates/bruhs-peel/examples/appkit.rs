@@ -79,6 +79,9 @@ mod maintenance;
 #[path = "appkit/media.rs"]
 mod media;
 #[cfg(target_os = "macos")]
+#[path = "appkit/meeting_speakers.rs"]
+mod meeting_speakers;
+#[cfg(target_os = "macos")]
 #[path = "appkit/meetings.rs"]
 mod meetings;
 #[cfg(target_os = "macos")]
@@ -282,6 +285,9 @@ fn main() -> std::io::Result<()> {
                 return embedded::run(args.next().expect("capture directory").into())
             }
             Some("--api") => return api::run(args.next().expect("capture directory").into()),
+            Some("--meeting-speakers") => {
+                return meeting_speakers::run(args.next().expect("capture directory").into())
+            }
             Some("--notes") => return notes::run(args.next().expect("capture directory").into()),
             Some("--people") => return people::run(args.next().expect("capture directory").into()),
             Some("--plugins") => {

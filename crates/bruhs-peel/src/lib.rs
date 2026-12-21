@@ -1,5 +1,7 @@
 //! Desktop views with explicit offline and provider-backed entry points. Snapshot loading requires an explicit path.
 pub mod chat;
+mod speakers;
+pub use speakers::{SpeakerChange, SpeakerHost, SpeakerReview};
 pub mod panel;
 pub mod phone;
 #[cfg(feature = "test-support")]

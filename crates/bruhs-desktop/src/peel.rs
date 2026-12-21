@@ -94,6 +94,8 @@ mod runtime_models;
 pub mod server_client;
 #[cfg(target_os = "macos")]
 mod shell_path;
+#[path = "peel/speakers.rs"]
+mod speakers;
 #[path = "peel/task_threads.rs"]
 mod task_threads;
 #[path = "peel/terminal.rs"]
@@ -422,7 +424,9 @@ fn desktop_with_preferences(
     services = services.with_export(export::Host {
         runtime: runtime.clone(),
     });
-    services = services.with_people(people::Host(runtime.clone()));
+    services = services
+        .with_people(people::Host(runtime.clone()))
+        .with_speakers(speakers::Host(runtime.clone()));
     services = services.with_automations(automations::Host(runtime.clone()));
     services = services.with_task_threads(task_threads::Host {
         runtime: runtime.clone(),

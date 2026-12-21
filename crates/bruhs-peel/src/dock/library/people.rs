@@ -90,7 +90,7 @@ pub(super) fn person_detail<'a>(
         .map(String::as_str)
 }
 
-pub(super) fn contact_rows(items: impl IntoIterator<Item = Item>) -> Rows {
+pub(in crate::dock) fn contact_rows(items: impl IntoIterator<Item = Item>) -> Rows {
     Rows::new(items)
         .expect("unique people row keys")
         .with_cells(52, |item, theme| {

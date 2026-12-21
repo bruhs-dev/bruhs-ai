@@ -4,6 +4,7 @@ use peel::{document, TextBuffer, TextSnapshot};
 use std::{collections::HashMap, path::Path};
 
 mod detail;
+mod speakers;
 
 const READ: Key = "meeting-history-read";
 const LIST: Key = "meeting-history";
@@ -41,7 +42,8 @@ pub(crate) enum Command {
     Open(u64),
     Summary,
     ShowTranscript,
-    Transcript(Result<Arc<[bruhs_models::TranscriptSegment]>, ()>),
+    Speaker(speakers::Edit),
+    Transcript(Result<Arc<detail::Recording>, ()>),
     Find(String),
     Step(bool),
     Close,
@@ -306,7 +308,10 @@ impl History {
         }
     }
     pub(super) fn recording(&self, row: u64) -> Option<(&str, f64)> {
-        let detail = self.summary.as_ref().filter(|detail| detail.row == row)?;
+        let detail = self
+            .summary
+            .as_ref()
+            .filter(|detail| detail.row == row && detail.panel.is_none())?;
         Some((&detail.record.id, detail.record.started))
     }
     pub(super) fn dialog(&self, bounds: Rect, writable: bool) -> Option<Dialog<Action>> {
@@ -351,12 +356,34 @@ impl Sidebar {
     }
     pub(super) fn edit_history(&mut self, cmd: Command, cx: &mut Context<Action>) {
         let modal = self.dock.open();
+        let allowed = self.local_writable()
+            && self.workspace_copy.is_none()
+            && self.dock.agenda.form.is_none();
+        let library = &self.dock.library;
+        let service = library
+            .source
+            .as_deref()
+            .zip(library.speaker_host.as_ref())
+            .filter(|_| allowed);
         let a = &mut self.dock.agenda;
         let now = a.planning_now().as_f64();
         if a.link.blocked() || a.link.editing() {
             return;
         }
         let h = &mut a.history;
+        if let Some(detail) = &mut h.summary {
+            if let Command::Speaker(edit) = cmd {
+                detail.edit_speaker(edit, service, cx);
+                return;
+            }
+            if detail.panel.is_some() {
+                if matches!(cmd, Command::Close) {
+                    detail.edit_speaker(speakers::Edit::Back, service, cx)
+                }
+                return;
+            }
+            detail.speakers_enabled = service.is_some();
+        }
         match cmd {
             Command::Close if h.summary.is_some() => {
                 cx.cancel(detail::LOAD);

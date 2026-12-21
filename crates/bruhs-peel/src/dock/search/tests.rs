@@ -411,3 +411,47 @@ fn saved_meeting_search_creates_a_note_linked_to_the_selected_recording_and_retu
     assert_eq!(notes[0].body, "Next step 🍊");
     assert!(ui.node("meeting-transcript").is_some());
 }
+
+#[test]
+fn saved_transcript_resolves_speakers_without_moving_the_find_highlight() {
+    let root = bruhs_os::temp::tempdir().unwrap();
+    let path = root.path().join("workspace.json");
+    let mut data: serde_json::Value = serde_json::from_slice(&saved(&path)).unwrap();
+    data["meeting_cache"]["records"]["m"]["speakers"] = json!([
+        {"id":"them_1","label":"Zoë 🍊","person_id":"private-identifier"}
+    ]);
+    data["meeting_cache"]["transcripts"]["m"] = json!([
+        {"id":"a","meeting_id":"m","speaker_id":"me","start_ms":0,"end_ms":10,"text":"Opening remarks","confidence":0.8,"partial":false},
+        {"id":"b","meeting_id":"m","speaker_id":"them_1","start_ms":61000,"end_ms":62000,"text":"Escalation policy","confidence":0.9,"partial":false},
+        {"id":"c","meeting_id":"m","speaker_id":"them_2","start_ms":63000,"end_ms":64000,"text":"Closing remarks","confidence":0.9,"partial":false}
+    ]);
+    let bytes = serde_json::to_vec(&data).unwrap();
+    fs::write(&path, &bytes).unwrap();
+    let mut ui = start(&path);
+    assert!(ui.input(QUERY, Input::Edit("escalation".into())));
+    complete(&mut ui);
+    assert!(ui.input(QUERY, Input::Activate));
+    complete(&mut ui);
+    complete(&mut ui);
+    let Control::Document { text, style, .. } = &ui.node("meeting-transcript").unwrap().control
+    else {
+        panic!()
+    };
+    let body = text.text();
+    assert!(
+        body.contains("Zoë 🍊"),
+        "saved transcript omitted the speaker’s reviewed label"
+    );
+    assert!(body.contains("Me") && body.contains("Speaker 2"));
+    assert!(!body.contains("private-identifier"));
+    let range = style.as_ref().unwrap().search_match.clone().unwrap();
+    assert_eq!(
+        body.chars()
+            .skip(range.start)
+            .take(range.len())
+            .collect::<String>(),
+        "Escalation policy"
+    );
+    assert!(ui.node("meeting-speakers").is_none());
+    assert_eq!(fs::read(path).unwrap(), bytes);
+}
