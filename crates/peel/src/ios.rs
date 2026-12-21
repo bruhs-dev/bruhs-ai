@@ -399,6 +399,11 @@ impl<M: App> Host<M> {
                 if !view.becomeFirstResponder() && view.downcast_ref::<UIButton>().is_some() {
                     root.endEditing(false);
                 }
+                if let (Some(table), Some(node)) =
+                    (view.downcast_ref::<UITableView>(), self.ui.node(key))
+                {
+                    focus_row(table, node);
+                }
                 if let (Some(range), Some(editor), Some(crate::Control::Editor { value, .. })) = (
                     range,
                     view.downcast_ref::<UITextView>(),
@@ -476,6 +481,28 @@ pub(super) fn run<M: App>(_: &str, width: u16, height: u16, model: M) -> io::Res
         Some(&NSString::from_str("PeelApplicationDelegate")),
         mtm,
     )
+}
+
+fn focus_row<A>(table: &UITableView, node: &crate::Node<A>) {
+    let (Some(id), crate::Control::List { rows, .. }) = (node.selected, &node.control) else {
+        return;
+    };
+    let Some(index) = rows.position(id).and_then(|i| isize::try_from(i).ok()) else {
+        return;
+    };
+    let path = objc2_foundation::NSIndexPath::indexPathForRow_inSection(index, 0);
+    table.selectRowAtIndexPath_animated_scrollPosition(
+        Some(&path),
+        false,
+        UITableViewScrollPosition::None,
+    );
+    if !node.preserve_scroll {
+        table.scrollToRowAtIndexPath_atScrollPosition_animated(
+            &path,
+            UITableViewScrollPosition::None,
+            false,
+        );
+    }
 }
 
 fn place_background(view: &UIView, fill: &crate::Background, origin: CGPoint) {

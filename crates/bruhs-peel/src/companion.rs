@@ -82,6 +82,7 @@ pub struct Inbox {
     working: Rows,
     results: Rows,
     sidebar: OnceCell<Rows>,
+    combined: OnceCell<Rows>,
     opened: Option<u64>,
     thread_access: bool,
     reader: Option<Reader>,
@@ -169,6 +170,7 @@ impl Inbox {
             working: Rows::default(),
             results: Rows::default(),
             sidebar: OnceCell::new(),
+            combined: OnceCell::new(),
             opened: None,
             thread_access: false,
             reader: None,
@@ -244,6 +246,7 @@ impl Inbox {
             drafts.values.insert(id, value);
         }
         self.sidebar.take();
+        self.combined.take();
     }
 
     fn close(&mut self, cx: &mut Context<Action>) {
@@ -332,6 +335,7 @@ impl Inbox {
 
     fn refresh(&mut self) {
         self.sidebar.take();
+        self.combined.take();
         let directory = Directory {
             filter: self.filter,
             project: self.project.as_deref(),
@@ -652,7 +656,16 @@ impl App for Inbox {
                 self.choosing_project = false;
             }
             Action::ToggleWorking => {
+                if self.working.items().is_empty() {
+                    return;
+                }
+                self.combined.take();
                 self.working_collapsed = !self.working_collapsed;
+                cx.announce(if self.working_collapsed {
+                    "Working, Collapsed"
+                } else {
+                    "Working, Expanded"
+                });
                 return;
             }
             Action::Open(key) if self.groups.contains_key(&key) => {
@@ -815,7 +828,7 @@ impl App for Inbox {
             Action::Back => {
                 if let Some(key) = self.opened {
                     self.close(cx);
-                    let list = if self.working.position(key).is_some() {
+                    let list = if !self.inline_working() && self.working.position(key).is_some() {
                         "working"
                     } else {
                         "results"

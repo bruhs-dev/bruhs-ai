@@ -521,6 +521,9 @@ impl Inbox {
     }
 
     fn thread_list(&self, bounds: Rect) -> View<Action> {
+        if self.inline_working() {
+            return self.combined_threads();
+        }
         let mut views = vec![];
         let working = self.working.items().len();
         if self.filter == Filter::Context {

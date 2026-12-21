@@ -134,31 +134,29 @@ pub(super) fn catalog() -> Catalog {
     second.id = "next".into();
     second.title = "Check the map".into();
     second.updated_at_ms = first.updated_at_ms.saturating_sub(60_000);
-    Catalog::new(
-        vec![first.clone(), second.clone()],
-        Default::default(),
-        move |id, _| {
-            if id == "new" {
-                let mut page = crate::catalog::history(first.clone());
-                page.thread.id = id.into();
-                page.thread.title = "New thread".into();
-                page.thread.state = MobileThreadState::Idle;
-                page.thread.last_turn = None;
-                page.messages.clear();
-                page.next_before = None;
-                page.queued_prompts = 0;
-                page.model = "default".into();
-                return Ok(page);
-            }
-            let thread = if id == first.id {
-                first.clone()
-            } else {
-                assert_eq!(id, second.id);
-                second.clone()
-            };
-            Ok(crate::catalog::history(thread))
-        },
-    )
+    let mut entries = vec![first.clone(), second];
+    if crate::projects::working::enabled() {
+        crate::projects::working::append(&mut entries);
+    }
+    Catalog::new(entries.clone(), Default::default(), move |id, _| {
+        if id == "new" {
+            let mut page = crate::catalog::history(first.clone());
+            page.thread.id = id.into();
+            page.thread.title = "New thread".into();
+            page.thread.state = MobileThreadState::Idle;
+            page.thread.last_turn = None;
+            page.messages.clear();
+            page.next_before = None;
+            page.queued_prompts = 0;
+            page.model = "default".into();
+            return Ok(page);
+        }
+        let thread = entries
+            .iter()
+            .find(|thread| thread.id == id)
+            .expect("synthetic thread");
+        Ok(crate::catalog::history(thread.clone()))
+    })
     .with_connection(conn)
 }
 

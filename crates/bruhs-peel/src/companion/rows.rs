@@ -56,6 +56,53 @@ fn sidebar_lines(item: &Item) -> u8 {
 }
 
 impl Inbox {
+    pub(super) fn inline_working(&self) -> bool {
+        !self.working.items().is_empty() && display(10) >= 15
+    }
+
+    pub(super) fn combined_threads(&self) -> View<Action> {
+        const TOGGLE: u64 = u64::MAX;
+        let rows = self.combined.get_or_init(|| {
+            let recent = self.results.clone();
+            let working = self.working.clone();
+            let count = working.items().len();
+            let expanded = !self.working_collapsed;
+            let mut items = recent.items().to_vec();
+            items.push(Item::new(TOGGLE, format!("Working, {count}")).disclosure(expanded));
+            if expanded {
+                items.extend_from_slice(working.items());
+            }
+            Rows::new(items)
+                .expect("recent and working are disjoint")
+                .with_variable_cells(
+                    73,
+                    |item| if item.id == TOGGLE { 30 } else { 73 },
+                    move |item, theme| {
+                        if item.id == TOGGLE {
+                            return working_header(count, expanded, theme);
+                        }
+                        recent
+                            .position(item.id)
+                            .and_then(|i| recent.cell(i, theme))
+                            .or_else(|| {
+                                working
+                                    .position(item.id)
+                                    .and_then(|i| working.cell(i, theme))
+                            })
+                            .expect("mounted thread has a row template")
+                    },
+                )
+                .with_dynamic_type_limit(220)
+        });
+        list_box("results", "Threads", rows.clone(), |id| {
+            if id == TOGGLE {
+                Action::ToggleWorking
+            } else {
+                Action::Open(id)
+            }
+        })
+    }
+
     pub(super) fn thread_sidebar(&self, key: u64, width: u16) -> View<Action> {
         let rows = self.sidebar.get_or_init(|| {
             self.snapshot_for(
@@ -259,6 +306,40 @@ impl Inbox {
         };
         Snapshot { rows, groups }
     }
+}
+
+fn working_header(count: usize, expanded: bool, theme: Theme) -> View<()> {
+    let p = crate::appearance::prose_for(if theme.dark {
+        ThemeMode::Dark
+    } else {
+        ThemeMode::Light
+    });
+    let text = TextStyle {
+        size: display(13),
+        foreground: Some(Rgb::from_hex(p.palette.text[3])),
+        ..p.body
+    };
+    let caption = |key, name: &str| {
+        label(key, name)
+            .height(display(20))
+            .control_style(ControlStyle {
+                text,
+                ..Default::default()
+            })
+    };
+    let count = count.to_string();
+    let chevron = if expanded {
+        asset!("chevron-down")
+    } else {
+        asset!("chevron-right")
+    };
+    row([
+        caption("working", "Working"),
+        caption("count", &count).width(crate::appearance::small_action_width(&count, text.size)),
+        icon("arrow", chevron, text, 16),
+    ])
+    .gap(8)
+    .center_items()
 }
 
 fn group_row(title: &str, count: usize, order: u8, expanded: Option<bool>, p: &Prose) -> View<()> {
@@ -502,7 +583,7 @@ impl Thread {
             line.push(spacer().width(if active { 5 } else { 4 }));
         }
         let size = if active {
-            scaled(p.body.size)
+            display(p.body.size)
         } else {
             muted.size
         };
