@@ -7,6 +7,9 @@ use objc2_core_text::CTFont;
 use objc2_foundation::{NSPoint, NSSize};
 use std::ptr::NonNull;
 
+#[cfg(test)]
+mod tests;
+
 pub(super) const LIMIT: usize = 8 * 1024 * 1024;
 
 pub(super) struct Glyph {
