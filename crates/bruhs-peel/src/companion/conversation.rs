@@ -105,6 +105,21 @@ pub(super) fn notice(
         .height(height)
 }
 
+fn composer_notice(
+    phone: bool,
+    mode: ThemeMode,
+    key: Key,
+    text: &'static str,
+    draft_failure: bool,
+    bounds: Rect,
+) -> View<Action> {
+    if phone && draft_failure {
+        draft_error(crate::appearance::theme_for(mode), text, bounds)
+    } else {
+        label(key, text).height(48)
+    }
+}
+
 fn draft_error(theme: Theme, message: &str, bounds: Rect) -> View<Action> {
     let width = (bounds.width.min(760.) - 82.).max(1.);
     let size = phone::display(13).min(if bounds.height < 380. { 18 } else { 29 });
@@ -327,7 +342,14 @@ impl Inbox {
     ) {
         if !self.pages.allowed(MobileScope::Prompt) {
             if let Some(notice) = self.commands.notice {
-                detail.push(label("command-notice", notice).height(48));
+                detail.push(composer_notice(
+                    self.phone_layout(),
+                    self.mode,
+                    "command-notice",
+                    notice,
+                    false,
+                    bounds,
+                ));
             }
             if let Some(key) = self.opened.filter(|_| self.has_read_only_footer()) {
                 detail.push(self.access_footer(key));
@@ -359,11 +381,14 @@ impl Inbox {
         };
         let notice = draft_failure.or(self.media_error).or(status);
         if let Some(notice) = notice {
-            detail.push(if self.phone_layout() && draft_failure.is_some() {
-                draft_error(crate::appearance::theme_for(self.mode), notice, bounds)
-            } else {
-                label("draft-mode", notice).height(48)
-            });
+            detail.push(composer_notice(
+                self.phone_layout(),
+                self.mode,
+                "draft-mode",
+                notice,
+                draft_failure.is_some(),
+                bounds,
+            ));
         }
         if self.phone_layout() {
             detail.push(self.phone_composer(thread, value, enabled, bounds));
@@ -384,3 +409,6 @@ impl Inbox {
         );
     }
 }
+
+#[cfg(test)]
+mod tests;
