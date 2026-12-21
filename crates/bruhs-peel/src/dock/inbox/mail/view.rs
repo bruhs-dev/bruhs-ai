@@ -6,8 +6,12 @@ impl Composer {
         let title = if self.review.is_some() {
             "Review email"
         } else if let Some(d) = &self.draft {
-            if d.reply.is_some() {
+            if d.locked() {
+                "Send status"
+            } else if d.reply.is_some() {
                 "Reply"
+            } else if self.list.is_some() {
+                "Email draft"
             } else {
                 "New email"
             }
@@ -18,7 +22,7 @@ impl Composer {
             row([
                 button("mail-write-back", "Back", action(Event::Back))
                     .width(66)
-                    .enabled(self.pending.is_none() || self.editable()),
+                    .enabled(!self.picking && (self.pending.is_none() || self.editable())),
                 heading("mail-write-title", title),
             ])
             .height(34),
@@ -165,25 +169,47 @@ impl Composer {
             text.push(&c.body);
             parts.push(document("mail-read-body", "Email body", text.snapshot()));
         }
+        if !self.files.is_empty() {
+            self.file_controls(parts, narrow);
+        }
         let status = match &self.pending {
+            Some(Operation::Recovery {
+                kind: Recovery::CancelSend,
+                ..
+            }) => "Cancelling the queued email…",
+            Some(Operation::Recovery {
+                kind: Recovery::CheckSent,
+                ..
+            }) => "Checking Sent. Nothing will be resent.",
+            Some(Operation::Files { .. }) => "Saving draft attachments…",
             Some(Operation::Save { .. }) => "Saving draft…",
             Some(Operation::Review { .. }) => "Preparing preview…",
             Some(Operation::Approve { .. }) => "Sending the reviewed email…",
             Some(Operation::Status { .. }) => "Checking send status…",
-            _ if draft.pending || draft.consumed => draft
-                .latest
-                .as_ref()
-                .map_or("Check send status before continuing.", |s| {
-                    mail_dispatch_message(s.state, false)
-                }),
+            _ if draft.pending
+                || draft.consumed
+                || (!draft.dirty
+                    && draft
+                        .latest
+                        .as_ref()
+                        .is_some_and(|status| status.draft_revision == draft.revision)) =>
+            {
+                draft
+                    .latest
+                    .as_ref()
+                    .map_or("Check send status before continuing.", |s| {
+                        mail_dispatch_message(s.state, false)
+                    })
+            }
             _ if self.changed => "Changes waiting to save.",
             _ if draft.local.is_none() => "Edits save automatically.",
             _ if draft.dirty => "Saved on this device.",
             _ => "Saved on this device and the mail server.",
         };
         parts.push(message("mail-write-status", status).height(if narrow { 48 } else { 30 }));
-        let idle = self.pending.is_none();
+        let idle = self.pending.is_none() && !self.picking;
         if draft.pending {
+            self.recovery_controls(parts, draft);
             parts.push(
                 button(
                     "mail-check-send",
@@ -195,10 +221,24 @@ impl Composer {
         } else if !draft.consumed {
             parts.push(
                 row([
-                    button("mail-save", "Save draft", action(Event::Retry))
-                        .enabled(idle && draft.dirty),
-                    button("mail-review", "Review email", action(Event::Review))
-                        .enabled(idle && !draft.dirty && draft.local.is_some()),
+                    button(
+                        "mail-attach",
+                        if narrow { "Attach" } else { "Attach files" },
+                        action(Event::Attach(self.generation)),
+                    )
+                    .enabled(idle && !self.changed),
+                    button(
+                        "mail-save",
+                        if narrow { "Save" } else { "Save draft" },
+                        action(Event::Retry),
+                    )
+                    .enabled(idle && draft.dirty),
+                    button(
+                        "mail-review",
+                        if narrow { "Review" } else { "Review email" },
+                        action(Event::Review),
+                    )
+                    .enabled(idle && !draft.dirty && draft.local.is_some()),
                 ])
                 .height(36),
             );

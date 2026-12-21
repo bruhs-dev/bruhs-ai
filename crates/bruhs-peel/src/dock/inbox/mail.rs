@@ -1,6 +1,8 @@
 use super::*;
 use bruhs_models::{connections::ServiceProvider, mail::*};
 
+mod attachments;
+mod recovery;
 mod view;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -8,6 +10,15 @@ pub struct Scope {
     pub host: String,
     pub mailbox: String,
     pub provider: ServiceProvider,
+}
+
+pub struct Checkpoint {
+    pub scope: Scope,
+    pub client: String,
+    pub local: Option<i64>,
+    pub reply: Option<MailReplyTarget>,
+    pub content: MailComposeContent,
+    pub writing: Option<MailComposeContent>,
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -35,6 +46,19 @@ pub enum Operation {
         reply: Option<MailReplyTarget>,
         content: MailComposeContent,
     },
+    Files {
+        client: String,
+        local: Option<i64>,
+        reply: Option<MailReplyTarget>,
+        content: MailComposeContent,
+        change: FileChange,
+    },
+    Recovery {
+        client: String,
+        local: i64,
+        operation: String,
+        kind: Recovery,
+    },
     Review {
         client: String,
         local: i64,
@@ -51,6 +75,25 @@ pub enum Operation {
         client: String,
         local: i64,
     },
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Recovery {
+    CheckSent,
+    CancelSend,
+}
+
+#[derive(Clone, PartialEq, Eq)]
+pub enum FileChange {
+    Add(Vec<std::path::PathBuf>),
+    Remove(String),
+}
+
+#[derive(Clone)]
+pub struct Attachment {
+    pub id: String,
+    pub name: String,
+    pub size: u64,
 }
 
 #[derive(Clone)]
@@ -84,6 +127,7 @@ pub struct Draft {
 
 #[derive(Default)]
 pub struct Result {
+    pub files: Vec<Attachment>,
     pub drafts: Option<Listing>,
     pub draft: Option<Draft>,
     pub review: Option<MailSendReview>,
@@ -106,6 +150,11 @@ pub(crate) enum Event {
     Review,
     Approve(u64),
     Status,
+    Recover(Recovery, String),
+    Attach(u64),
+    Picked(u64, Option<Vec<std::path::PathBuf>>),
+    File(bool),
+    Remove(u64, String),
     Back,
     Done(Arc<InboxData>),
 }
@@ -127,6 +176,9 @@ pub(super) struct Composer {
     changed: bool,
     error: Option<String>,
     closing: bool,
+    files: Vec<Attachment>,
+    file: usize,
+    picking: bool,
 }
 
 impl Draft {
@@ -165,6 +217,7 @@ impl Composer {
             && self.review.is_none()
             && matches!(self.pending, None | Some(Operation::Save { .. }))
             && !self.closing
+            && !self.picking
     }
 
     fn submit(&mut self, service: &InboxService, cx: &mut Context<Action>) {
@@ -231,10 +284,17 @@ impl Composer {
                 self.closing = false;
                 return false;
             }
+            if let Some(output) = result {
+                self.files.clone_from(&output.files);
+                self.file = self.file.min(self.files.len().saturating_sub(1));
+            }
             let mut next = draft.clone();
             if self.changed {
                 if let Some(previous) = &self.draft {
-                    next.content.clone_from(&previous.content);
+                    next.content = MailComposeContent {
+                        attachments: next.content.attachments,
+                        ..previous.content.clone()
+                    };
                     next.dirty = true;
                 }
             }
@@ -246,7 +306,13 @@ impl Composer {
             if matches!(sent, Operation::Open(_)) {
                 self.generation += 1;
                 if visible {
-                    cx.focus("mail-write-body");
+                    cx.focus(if draft.pending {
+                        "mail-check-send"
+                    } else if draft.consumed {
+                        "mail-write-back"
+                    } else {
+                        "mail-write-body"
+                    });
                 }
             }
             if visible && self.error.is_none() && matches!(sent, Operation::Review { .. }) {
@@ -283,6 +349,19 @@ impl Composer {
 impl Composer {
     fn event(&mut self, event: Event, service: &InboxService, cx: &mut Context<Action>) -> bool {
         match event {
+            Event::Picked(generation, paths) if generation == self.generation && self.picking => {
+                self.picking = false;
+                if let Some(paths) = paths {
+                    if !paths.is_empty() {
+                        self.files_change(FileChange::Add(paths), service, cx);
+                    }
+                } else {
+                    self.error =
+                        Some("Couldn’t open the file chooser. Choose the files again.".into());
+                }
+                cx.focus("mail-attach");
+            }
+            _ if self.picking => {}
             Event::Back if self.review.is_some() => {
                 self.review = None;
                 cx.focus("mail-write-body");
@@ -328,6 +407,30 @@ impl Composer {
             }
             Event::Retry if self.editable() => self.submit(service, cx),
             _ if self.pending.is_some() => {}
+            Event::Attach(generation)
+                if generation == self.generation && self.editable() && !self.changed =>
+            {
+                self.picking = cx.pick_files("Attach email files", move |paths| {
+                    action(Event::Picked(generation, paths.ok()))
+                });
+                if !self.picking {
+                    self.error = Some("Close the other file chooser and try again.".into());
+                }
+            }
+            Event::File(next) if !self.files.is_empty() => {
+                self.file = if next {
+                    (self.file + 1).min(self.files.len() - 1)
+                } else {
+                    self.file.saturating_sub(1)
+                };
+            }
+            Event::Remove(generation, id)
+                if self.generation == generation
+                    && self.files.get(self.file).is_some_and(|f| f.id == id) =>
+            {
+                self.files_change(FileChange::Remove(id), service, cx);
+            }
+            Event::Recover(kind, id) => self.recover(kind, id, service, cx),
             Event::Review if self.editable() && !self.changed => {
                 let Some(draft) = self.draft.as_ref().filter(|d| !d.dirty) else {
                     return false;
@@ -470,6 +573,9 @@ impl Inbox {
                 changed: false,
                 error: None,
                 closing: false,
+                files: vec![],
+                file: 0,
+                picking: false,
             };
             if matches!(entry, Entry::Drafts) {
                 composer.request(

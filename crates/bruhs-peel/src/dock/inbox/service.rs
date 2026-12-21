@@ -101,6 +101,7 @@ pub struct CalendarUpdates {
 type Response = Pin<Box<dyn Future<Output = InboxData>>>;
 type Batch = Pin<Box<dyn Future<Output = Option<CalendarUpdates>>>>;
 pub struct InboxService {
+    pub(super) flush: Option<Box<dyn Fn(mail::Checkpoint)>>,
     pub(super) send: Box<dyn Fn(InboxRequest) -> Response>,
     pub(super) next: Option<Box<dyn Fn() -> Batch>>,
 }
@@ -112,7 +113,13 @@ impl InboxService {
         Self {
             send: Box::new(move |request| Box::pin(send(request))),
             next: None,
+            flush: None,
         }
+    }
+
+    pub fn with_draft_flush(mut self, flush: impl Fn(mail::Checkpoint) + 'static) -> Self {
+        self.flush = Some(Box::new(flush));
+        self
     }
 
     pub fn with_events<F: Future<Output = Option<CalendarUpdates>> + 'static>(

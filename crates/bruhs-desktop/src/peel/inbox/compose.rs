@@ -15,7 +15,10 @@ const CHANGED: &str =
 const STORE: &str = "Couldn’t access drafts on this device. Keep the editor open and try again.";
 const UNCONFIRMED: &str =
     "Sending could not be confirmed. Check send status. Nothing will be resent.";
-const FILES: &str = "This draft includes attachments. Open it in a client with attachment support.";
+#[path = "compose/files.rs"]
+mod files;
+#[path = "compose/recovery.rs"]
+mod recovery;
 
 fn failure(error: ServerError) -> String {
     match error {
@@ -32,26 +35,9 @@ fn failure(error: ServerError) -> String {
     .to_owned()
 }
 
-pub(super) async fn execute(client: Option<&ServerClient>, request: mail::Request) -> InboxData {
-    #[cfg(not(test))]
-    let path = crate::paths::desktop_state_file()
-        .and_then(|p| Some(p.parent()?.join("mail-device/drafts.sqlite3")));
-    #[cfg(test)]
-    let path: Option<std::path::PathBuf> = None;
-    let (Some(client), Some(path)) = (client, path) else {
-        return InboxData {
-            error: Some(STORE.into()),
-            ..Default::default()
-        };
-    };
-    match MailDeviceStore::open(path).await {
-        Ok(store) => run(client, store, request).await,
-        Err(error) => InboxData {
-            error: Some(error.to_string()),
-            ..Default::default()
-        },
-    }
-}
+#[path = "compose/closing.rs"]
+mod closing;
+pub(super) use closing::Store;
 
 async fn run(client: &ServerClient, store: MailDeviceStore, request: mail::Request) -> InboxData {
     let mut worker = Worker {
@@ -89,11 +75,13 @@ fn ongoing(state: MailDispatchState) -> bool {
 }
 
 fn check_draft(value: &DeviceDraft) -> Result<(), String> {
-    if !value.files.is_empty()
-        || !value.pending_remove.is_empty()
-        || !value.content.attachments.is_empty()
+    if !value
+        .files
+        .iter()
+        .filter_map(|f| f.server.as_ref().map(|s| &s.id))
+        .eq(value.content.attachments.iter())
     {
-        return Err(FILES.into());
+        return Err(CHANGED.into());
     }
     if value.latest_send.as_ref().is_some_and(|s| ongoing(s.state)) && value.pending_send.is_none()
     {
@@ -115,7 +103,23 @@ impl Worker<'_> {
                 local,
                 reply,
                 content,
-            } => self.save(client, local, reply, content).await,
+            } => self.save(client, local, reply, content, None).await,
+            Operation::Files {
+                client,
+                local,
+                reply,
+                content,
+                change,
+            } => self.save(client, local, reply, content, Some(change)).await,
+            Operation::Recovery {
+                client,
+                local,
+                operation,
+                kind,
+            } => {
+                let record = self.current(&client, local).await?;
+                self.recover(record, operation, kind).await
+            }
             Operation::Review { client, local } => {
                 let record = self.editable(&client, local).await?;
                 self.review(record).await
@@ -212,13 +216,24 @@ impl Worker<'_> {
 
     fn show(&mut self, record: &DeviceDraftRecord) {
         let v = &record.value;
+        self.output.files = v
+            .files
+            .iter()
+            .map(|file| mail::Attachment {
+                id: file.id.clone(),
+                name: file.file_name.clone(),
+                size: file.size_bytes,
+            })
+            .collect();
         self.output.draft = Some(mail::Draft {
             client: v.client_id.clone(),
             local: Some(record.revision),
             revision: v.server_revision,
             reply: v.reply.clone(),
             content: v.content.clone(),
-            dirty: v.dirty,
+            dirty: v.dirty
+                || !v.pending_remove.is_empty()
+                || v.files.iter().any(|file| file.server.is_none()),
             pending: v.pending_send.is_some(),
             consumed: v.consumed(),
             latest: v.latest_send.clone(),
@@ -268,7 +283,13 @@ impl Worker<'_> {
     async fn editable(&self, id: &str, local: i64) -> Result<DeviceDraftRecord, String> {
         let record = self.current(id, local).await?;
         let v = &record.value;
-        if v.pending_send.is_some() || v.consumed() || v.dirty || v.server_revision <= 0 {
+        if v.pending_send.is_some()
+            || v.consumed()
+            || v.dirty
+            || !v.pending_remove.is_empty()
+            || v.files.iter().any(|file| file.server.is_none())
+            || v.server_revision <= 0
+        {
             return Err(CHANGED.into());
         }
         v.content.validate_send().map_err(|e| e.to_string())?;
@@ -285,7 +306,10 @@ impl Worker<'_> {
     async fn open(&mut self, id: String) -> Result<(), String> {
         let local = self.load(&id).await?;
         if let Some(record) = &local {
-            if record.value.dirty || record.value.pending_send.is_some() {
+            if record.value.dirty
+                || !record.value.pending_remove.is_empty()
+                || record.value.pending_send.is_some()
+            {
                 self.show(record);
                 return Ok(());
             }
@@ -309,8 +333,11 @@ impl Worker<'_> {
         }) {
             return Err(CHANGED.into());
         }
-        let value = DeviceDraft::from_server(self.scope.clone(), self.provider, remote)
-            .map_err(|e| e.to_string())?;
+        let value = match &local {
+            Some(record) => record.value.refresh_from_server(remote),
+            None => DeviceDraft::from_server(self.scope.clone(), self.provider, remote),
+        }
+        .map_err(|e| e.to_string())?;
         check_draft(&value)?;
         self.persist(value, local.map(|r| r.revision)).await?;
         Ok(())
@@ -322,6 +349,7 @@ impl Worker<'_> {
         local: Option<i64>,
         reply: Option<MailReplyTarget>,
         content: MailComposeContent,
+        change: Option<mail::FileChange>,
     ) -> Result<(), String> {
         let mut value = if let Some(revision) = local {
             let old = self.current(&id, revision).await?.value;
@@ -342,7 +370,10 @@ impl Worker<'_> {
         value.content = content;
         value.dirty = true;
         check_draft(&value)?;
-        let mut record = self.persist(value, local).await?;
+        let mut record = match change {
+            Some(change) => self.store_files(value, local, change).await?,
+            None => self.persist(value, local).await?,
+        };
         let mailbox = self.scope.mailbox_id.clone();
         let host = self.scope.host_id.clone();
         if record.value.server_revision == 0 {
@@ -374,6 +405,7 @@ impl Worker<'_> {
             record.value.server_revision = created.revision;
             record = self.persist(record.value, Some(record.revision)).await?;
         }
+        record = self.upload(record).await?;
         let v = &record.value;
         let saved = match self
             .client
@@ -406,8 +438,8 @@ impl Worker<'_> {
         record.value.server_revision = saved.revision;
         record.value.dirty = false;
         check_draft(&record.value)?;
-        self.persist(record.value, Some(record.revision)).await?;
-        Ok(())
+        let saved = self.persist(record.value, Some(record.revision)).await?;
+        self.cleanup(saved).await
     }
 
     async fn review(&mut self, mut record: DeviceDraftRecord) -> Result<(), String> {
@@ -448,7 +480,11 @@ impl Worker<'_> {
             || review.revision < v.server_revision
             || review.content != v.content
             || review.recipients != v.content.validate_send().map_err(|e| e.to_string())?
-            || !review.files.is_empty()
+            || !v
+                .files
+                .iter()
+                .filter_map(|f| f.server.as_ref())
+                .eq(review.files.iter())
             || review.digest.is_empty()
             || review.draft_id.is_empty()
             || review.from.address.is_empty()

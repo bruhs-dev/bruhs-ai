@@ -325,3 +325,376 @@ async fn connected_inbox_rejects_a_review_with_different_bcc_or_wrong_mailbox() 
         assert_eq!(server.received_requests().await.unwrap().len(), 2);
     }
 }
+
+fn status(state: MailDispatchState) -> MailSendStatus {
+    MailSendStatus {
+        host_id: "host".into(),
+        mailbox_id: "box".into(),
+        operation_id: "pending".into(),
+        draft_id: "canonical".into(),
+        draft_revision: 3,
+        state,
+        provider_message_id: None,
+        provider_thread_id: None,
+        problem: None,
+    }
+}
+
+async fn pending(client: &ServerClient, store: &MailDeviceStore, state: MailDispatchState) -> i64 {
+    let mut v =
+        DeviceDraft::from_server(device(client), ServiceProvider::Gmail, remote(3)).unwrap();
+    v.latest_send = Some(status(state));
+    v.pending_send = Some(MailSendRequest {
+        host_id: "host".into(),
+        connection_id: "old".into(),
+        operation_id: "pending".into(),
+        revision: 3,
+        digest: "reviewed".into(),
+    });
+    store.save(v, None, vec![]).await.unwrap().revision
+}
+
+fn recover(kind: mail::Recovery, local: i64) -> mail::Request {
+    request(Operation::Recovery {
+        client: "client".into(),
+        local,
+        operation: "pending".into(),
+        kind,
+    })
+}
+
+#[tokio::test]
+async fn connected_inbox_shutdown_preserves_newer_edits_and_never_overwrites_a_pending_send() {
+    let server = MockServer::start().await;
+    let client = ServerClient::new(server.uri(), server.uri()).unwrap();
+    let dir = bruhs_os::temp::tempdir().unwrap();
+    let path = dir.path().join("drafts.sqlite3");
+    let store = MailDeviceStore::open(&path).await.unwrap();
+    let initial =
+        DeviceDraft::from_server(device(&client), ServiceProvider::Gmail, remote(3)).unwrap();
+    let mut old = store.save(initial, None, vec![]).await.unwrap();
+    let snapshot = || mail::Checkpoint {
+        scope: request(save()).scope,
+        client: "client".into(),
+        local: None,
+        reply: remote(3).reply,
+        content: MailComposeContent {
+            body: "Final 🍊".into(),
+            ..value()
+        },
+        writing: Some(value()),
+    };
+    closing::save_latest(&store, client.mail_compose_origin().into(), snapshot())
+        .await
+        .unwrap();
+    old.value.content.body = "Stale callback".into();
+    assert!(store
+        .save(old.value, Some(old.revision), vec![])
+        .await
+        .is_err());
+    drop(store);
+    let store = MailDeviceStore::open(&path).await.unwrap();
+    let current = store
+        .load(device(&client), "client".into())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(current.value.content.body, "Final 🍊");
+    assert!(current.value.dirty);
+    assert_eq!(current.value.server_revision, 3);
+    store.delete_scope(device(&client)).await.unwrap();
+    pending(&client, &store, MailDispatchState::Queued).await;
+    assert!(
+        closing::save_latest(&store, client.mail_compose_origin().into(), snapshot())
+            .await
+            .is_err()
+    );
+    assert!(store
+        .load(device(&client), "client".into())
+        .await
+        .unwrap()
+        .unwrap()
+        .value
+        .pending_send
+        .is_some());
+    assert!(server.received_requests().await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn connected_inbox_cancel_is_only_for_the_corresponding_queued_operation() {
+    let server = MockServer::start().await;
+    let client = ServerClient::new(server.uri(), server.uri()).unwrap();
+    let dir = bruhs_os::temp::tempdir().unwrap();
+    let store = MailDeviceStore::open(dir.path().join("drafts.sqlite3"))
+        .await
+        .unwrap();
+    let local = pending(&client, &store, MailDispatchState::Queued).await;
+    let rejected = run(
+        &client,
+        store.clone(),
+        recover(mail::Recovery::CheckSent, local),
+    )
+    .await;
+    assert!(rejected.error.is_some());
+    assert!(server.received_requests().await.unwrap().is_empty());
+    Mock::given(method("POST"))
+        .and(path("/api/mail/mailboxes/box/sends/pending/cancel"))
+        .and(body_json(serde_json::json!({"host_id":"host"})))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(status(MailDispatchState::Cancelled)),
+        )
+        .expect(1)
+        .mount(&server)
+        .await;
+    let cancel = recover(mail::Recovery::CancelSend, local);
+    let result = run(&client, store.clone(), cancel.clone()).await;
+    assert_eq!(result.error, None);
+    let draft = result.compose.unwrap().draft.unwrap();
+    assert!(!draft.pending && !draft.consumed);
+    assert_eq!(draft.latest.unwrap().state, MailDispatchState::Cancelled);
+    assert_eq!(
+        run(&client, store, cancel).await.error.as_deref(),
+        Some(CHANGED)
+    );
+    assert_eq!(server.received_requests().await.unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn connected_inbox_explicit_check_sent_requires_fresh_account_and_exact_operation_evidence() {
+    for outcome in ["other host", "other draft", "unconfirmed", "accepted"] {
+        let server = MockServer::start().await;
+        let client = ServerClient::new(server.uri(), server.uri()).unwrap();
+        let dir = bruhs_os::temp::tempdir().unwrap();
+        let store = MailDeviceStore::open(dir.path().join("drafts.sqlite3"))
+            .await
+            .unwrap();
+        let local = pending(&client, &store, MailDispatchState::Uncertain).await;
+        let restored = run(
+            &client,
+            store.clone(),
+            request(Operation::Open("client".into())),
+        )
+        .await;
+        assert!(restored.compose.unwrap().draft.unwrap().pending);
+        assert!(server.received_requests().await.unwrap().is_empty());
+        let host = if outcome == "other host" {
+            "other"
+        } else {
+            "host"
+        };
+        Mock::given(method("GET"))
+            .and(path("/api/mail"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(MailboxesSnapshot {
+                host_id: host.into(),
+                mailboxes: vec![MailboxSummary {
+                    mailbox_id: "box".into(),
+                    provider: ServiceProvider::Gmail,
+                    last_connection_id: "stale".into(),
+                    account_label: "me@example.test".into(),
+                    revision: 3,
+                    threads: 1,
+                    drafts: 1,
+                }],
+            }))
+            .expect(1)
+            .mount(&server)
+            .await;
+        if outcome != "other host" {
+            lookup(&server).await;
+            let mut reply = status(if outcome == "unconfirmed" {
+                MailDispatchState::Uncertain
+            } else {
+                MailDispatchState::Accepted
+            });
+            if outcome == "other draft" {
+                reply.draft_id = "different".into();
+            }
+            Mock::given(method("POST"))
+                .and(path("/api/mail/mailboxes/box/sends/pending/reconcile"))
+                .and(body_json(MailSentReconcileRequest {
+                    host_id: "host".into(),
+                    connection_id: "current".into(),
+                }))
+                .respond_with(ResponseTemplate::new(200).set_body_json(reply))
+                .expect(1)
+                .mount(&server)
+                .await;
+        }
+        let result = run(
+            &client,
+            store.clone(),
+            recover(mail::Recovery::CheckSent, local),
+        )
+        .await;
+        let record = store
+            .load(device(&client), "client".into())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(record.value.pending_send.is_none(), outcome == "accepted");
+        assert_eq!(record.value.consumed(), outcome == "accepted");
+        assert_eq!(result.error.is_none(), outcome == "accepted");
+        assert_eq!(
+            server.received_requests().await.unwrap().len(),
+            if outcome == "other host" { 1 } else { 3 }
+        );
+    }
+}
+
+fn attachment(local: i64, content: MailComposeContent, change: mail::FileChange) -> mail::Request {
+    request(Operation::Files {
+        client: "client".into(),
+        local: Some(local),
+        reply: remote(2).reply,
+        content,
+        change,
+    })
+}
+
+#[tokio::test]
+async fn connected_inbox_attachment_persists_exact_bytes_before_upload_and_unlinks_before_delete() {
+    use sha2::{Digest, Sha256};
+    let server = MockServer::start().await;
+    let client = ServerClient::new(server.uri(), server.uri()).unwrap();
+    let dir = bruhs_os::temp::tempdir().unwrap();
+    let store = MailDeviceStore::open(dir.path().join("drafts.sqlite3"))
+        .await
+        .unwrap();
+    let initial =
+        DeviceDraft::from_server(device(&client), ServiceProvider::Gmail, remote(2)).unwrap();
+    let local = store.save(initial, None, vec![]).await.unwrap().revision;
+    let path_file = dir.path().join("sample.txt");
+    let bytes = b"sample bytes";
+    std::fs::write(&path_file, bytes).unwrap();
+    let invalid = attachment(
+        local,
+        value(),
+        mail::FileChange::Add(vec![dir.path().into()]),
+    );
+    assert!(run(&client, store.clone(), invalid).await.error.is_some());
+    assert!(server.received_requests().await.unwrap().is_empty());
+    let file = MailDraftFile {
+        id: "server-file".into(),
+        file_name: "sample.txt".into(),
+        size_bytes: bytes.len() as u64,
+        sha256: format!("{:x}", Sha256::digest(bytes)),
+    };
+    let mut uploaded = remote(3);
+    uploaded.content.attachments.push(file.id.clone());
+    uploaded.uploads.push(file.clone());
+    Mock::given(method("POST"))
+        .and(|r: &bruhs_mock_http::Request| {
+            r.url
+                .path()
+                .starts_with("/api/mail/mailboxes/box/drafts/client/files/")
+        })
+        .and(query_param("host_id", "host"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(&file))
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("PUT"))
+        .and(path("/api/mail/mailboxes/box/drafts/client"))
+        .and(body_json(MailDraftSave {
+            host_id: "host".into(),
+            expected_revision: 2,
+            content: uploaded.content.clone(),
+        }))
+        .respond_with(ResponseTemplate::new(200).set_body_json(&uploaded))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let save = attachment(
+        local,
+        value(),
+        mail::FileChange::Add(vec![path_file.clone()]),
+    );
+    let result = run(&client, store.clone(), save).await;
+    assert_eq!(result.error, None);
+    let output = result.compose.unwrap();
+    let id = output.files[0].id.clone();
+    std::fs::remove_file(&path_file).unwrap();
+    Mock::given(method("GET"))
+        .and(path("/api/mail/mailboxes/box/drafts/client"))
+        .and(query_param("host_id", "host"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(&uploaded))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let reopened = run(
+        &client,
+        store.clone(),
+        request(Operation::Open("client".into())),
+    )
+    .await;
+    assert_eq!(reopened.error, None);
+    let output = reopened.compose.unwrap();
+    assert_eq!(
+        output.files[0].id, id,
+        "Reopening replaced the local attachment ID"
+    );
+    assert_eq!(
+        store
+            .file(device(&client), "client".into(), id.clone())
+            .await
+            .unwrap(),
+        bytes
+    );
+    let draft = output.draft.unwrap();
+    assert!(!draft.dirty);
+    let mut preview = review();
+    preview.files.push(file);
+    preview.content = uploaded.content;
+    preview.revision = 4;
+    lookup(&server).await;
+    Mock::given(method("POST"))
+        .and(path("/api/mail/mailboxes/box/drafts/client/review"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(&preview))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let request = request(Operation::Review {
+        client: "client".into(),
+        local: draft.local.unwrap(),
+    });
+    let result = run(&client, store.clone(), request).await;
+    assert_eq!(result.error, None);
+    let output = result.compose.unwrap();
+    assert_eq!(output.review.unwrap().files[0].file_name, "sample.txt");
+    Mock::given(method("PUT"))
+        .and(path("/api/mail/mailboxes/box/drafts/client"))
+        .and(body_json(MailDraftSave {
+            host_id: "host".into(),
+            expected_revision: 4,
+            content: value(),
+        }))
+        .respond_with(ResponseTemplate::new(200).set_body_json(remote(5)))
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("DELETE"))
+        .and(path(
+            "/api/mail/mailboxes/box/drafts/client/files/server-file",
+        ))
+        .and(query_param("host_id", "host"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(()))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let remove = attachment(
+        output.draft.unwrap().local.unwrap(),
+        draft.content,
+        mail::FileChange::Remove(id.clone()),
+    );
+    let result = run(&client, store.clone(), remove).await;
+    assert_eq!(result.error, None);
+    assert!(result.compose.unwrap().files.is_empty());
+    assert!(store
+        .file(device(&client), "client".into(), id)
+        .await
+        .is_err());
+    let requests = server.received_requests().await.unwrap();
+    assert_eq!(requests.len(), 7);
+    assert_eq!(requests[5].method, "PUT");
+    assert_eq!(requests[6].method, "DELETE");
+}

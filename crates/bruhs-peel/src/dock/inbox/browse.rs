@@ -8,6 +8,8 @@ use peel::TextSnapshot;
 #[cfg(test)]
 mod compose_tests;
 #[cfg(test)]
+mod durability_tests;
+#[cfg(test)]
 mod tests;
 mod triage;
 mod view;

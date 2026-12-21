@@ -310,3 +310,99 @@ fn connected_inbox_drafts_page_and_reopen_the_selected_device_draft_without_send
     assert!(ui.input("mail-write-back", Input::Activate));
     assert!(ui.node(THREADS).is_some());
 }
+
+#[test]
+fn connected_inbox_new_email_uses_a_native_chooser_and_cancel_does_not_save_or_send() {
+    let mut ui = desktop(answer);
+    launch(&mut ui);
+    assert!(ui.input("mail-new", Input::Activate));
+    assert!(
+        ui.input("mail-attach", Input::Activate),
+        "The email attachment chooser is missing"
+    );
+    let picker = ui.take_file_prompt().expect("file chooser");
+    assert!(ui.node("mail-send").is_none());
+    assert!(ui.complete(picker.finish(Ok(vec![])).unwrap()));
+    assert!(ui.node("mail-write-error").is_none());
+    assert!(ui.input("mail-write-back", Input::Activate));
+    assert!(ui.node(THREADS).is_some());
+}
+
+#[test]
+fn connected_inbox_restored_sends_offer_only_the_relevant_explicit_recovery() {
+    for (state, action) in [
+        (MailDispatchState::Queued, "mail-cancel-send"),
+        (MailDispatchState::Uncertain, "mail-check-sent"),
+    ] {
+        let mut ui = desktop(move |r| {
+            let InboxRequest::Compose(request) = r else {
+                return answer(r);
+            };
+            match request.operation {
+                mail::Operation::List { .. } => InboxData {
+                    compose: Some(Box::new(mail::Result {
+                        drafts: Some(mail::Listing {
+                            page: 0,
+                            revision: None,
+                            more: false,
+                            rows: vec![mail::PageRow {
+                                client: "client".into(),
+                                subject: "Delivery".into(),
+                                recipients: "team@example.test".into(),
+                                pending: true,
+                                device: true,
+                            }],
+                        }),
+                        ..Default::default()
+                    })),
+                    ..Default::default()
+                },
+                mail::Operation::Open(client) => {
+                    let mut draft = saved(client, None, MailComposeContent::default(), 4);
+                    draft.pending = true;
+                    draft.latest = Some(MailSendStatus {
+                        host_id: "host".into(),
+                        mailbox_id: "a".into(),
+                        operation_id: "operation".into(),
+                        draft_id: "draft".into(),
+                        draft_revision: 4,
+                        state,
+                        provider_message_id: None,
+                        provider_thread_id: None,
+                        problem: None,
+                    });
+                    data(draft, None)
+                }
+                _ => panic!("Restoring a draft performed an unrequested recovery action"),
+            }
+        });
+        launch(&mut ui);
+        assert!(ui.input("mail-drafts", Input::Activate));
+        settle(&mut ui);
+        assert!(ui.input("mail-draft-list", Input::Activate));
+        settle(&mut ui);
+        assert!(
+            ui.node(action).is_some(),
+            "The pending send has no explicit recovery action"
+        );
+        assert_eq!(
+            ui.take_focus(),
+            Some("mail-check-send"),
+            "Restore must focus a non-destructive send control"
+        );
+        assert_eq!(
+            ui.node("mail-write-title").unwrap().control.name(),
+            "Send status"
+        );
+        assert_eq!(
+            ui.node("mail-check-sent").is_some(),
+            state == MailDispatchState::Uncertain
+        );
+        assert_eq!(
+            ui.node("mail-cancel-send").is_some(),
+            state == MailDispatchState::Queued
+        );
+        assert!(ui.node("mail-send").is_none());
+        assert!(ui.node("mail-attach").is_none());
+    }
+}

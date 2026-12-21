@@ -164,7 +164,13 @@ fn inbox_step(step: usize, captures: Option<std::path::PathBuf>) {
                         let text: &NSText = &editor;
                         text.setSelectedRange(NSRange::new(5, 2));
                         press(&window, "apps");
-                        for _ in 0..4 {
+                        let apps=control(&window,"apps-list").downcast::<objc2_app_kit::NSTableView>().expect("Apps");
+                        let index=(0..apps.numberOfRows()).find(|row|{
+                            apps.viewAtColumn_row_makeIfNecessary(0,*row,true)
+                                .expect("Apps row").subviews().iter().any(|view|
+                                    view.downcast_ref::<NSTextField>().is_some_and(|text|text.stringValue().to_string()=="Inbox"))
+                        }).expect("Inbox in Apps");
+                        for _ in 0..index {
                             send_key(&window, "\u{f701}", 125, Mod::Function);
                         }
                         enter(&window);
@@ -211,7 +217,7 @@ fn inbox_step(step: usize, captures: Option<std::path::PathBuf>) {
                         save("reply.png");
                         press(&window,"mail-review");
                     }
-                    _ => {
+                    8 => {
                         let preview=control(&window,"mail-preview").downcast::<NSTextView>().expect("reviewed draft");
                         assert!(preview.string().to_string().contains("To: second@example.test"));
                         assert!(preview.string().to_string().ends_with("Tuesday works for me."));
@@ -229,6 +235,33 @@ fn inbox_step(step: usize, captures: Option<std::path::PathBuf>) {
                             .downcast::<objc2_app_kit::NSTableView>().expect("restored mail list");
                         assert!(window.firstResponder().as_deref() == Some(&*list));
                         assert_eq!(list.selectedRow(), 1);
+                        press(&window,"mail-drafts");
+                    }
+                    9|12 => {
+                        let list=control(&window,"mail-draft-list").downcast::<objc2_app_kit::NSTableView>().expect("saved drafts");
+                        assert_eq!(list.numberOfRows(),2);
+                        assert!(window.makeFirstResponder(Some(&list)));
+                        let index=usize::from(step==12);
+                        list.selectRowIndexes_byExtendingSelection(&objc2_foundation::NSIndexSet::indexSetWithIndex(index),false);
+                        enter(&window);
+                    }
+                    10|13 => {
+                        assert!(find_control(&window,"mail-send").is_none());
+                        assert!(find_control(&window,"mail-attach").is_none());
+                        let name=control(&window,"mail-file-name").downcast::<NSTextField>().expect("attachment");
+                        assert!(name.stringValue().to_string().contains("sample.txt"));
+                        save(if step==10 {"queued.png"}else{"uncertain.png"});
+                        press(&window,if step==10 {"mail-cancel-send"}else{"mail-check-sent"});
+                    }
+                    11|14 => {
+                        let message=control(&window,"mail-write-status").downcast::<NSTextField>().expect("recovery status");
+                        assert!(message.stringValue().to_string().contains(if step==11 {"cancelled"}else{"accepted"}));
+                        assert_eq!(find_control(&window,"mail-attach").is_some(),step==11);
+                        press(&window,"mail-write-back");
+                    }
+                    _ => {
+                        press(&window,"mail-write-back");
+                        println!("AppKit synthetic queued cancellation, Sent check and attachment state passed");
                         press(&window, "mail-chat");
                         let editor = draft(&window);
                         assert!(window.firstResponder().as_deref() == Some(&*editor));
@@ -240,7 +273,7 @@ fn inbox_step(step: usize, captures: Option<std::path::PathBuf>) {
                 }
             })
             .is_ok();
-            if !ok || step == 8 {
+            if !ok || step == 15 {
                 std::process::exit(i32::from(!ok));
             }
             inbox_step(step + 1, captures);
