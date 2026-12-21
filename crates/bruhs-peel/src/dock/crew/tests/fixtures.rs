@@ -83,7 +83,9 @@ fn crew_chat_preserves_answered_and_dismissed_questions() {
 #[cfg(target_os = "macos")]
 #[test]
 fn crew_chat_opens_the_selected_question_and_keeps_unrelated_drafts() {
-    let (mut ui, host) = open(questions(), false);
+    let mut state = questions();
+    state.outbox[1].created_at = bruhs_models::EpochMs::saturating_from_i64(6);
+    let (mut ui, host) = open(state, false);
     write(&mut ui, WRITE, "Keep me");
     let key = "crew-transcript";
     let Control::Document { text, actions, .. } = &ui.node(key).unwrap().control else {
@@ -114,4 +116,75 @@ fn crew_chat_opens_the_selected_question_and_keeps_unrelated_drafts() {
     assert!(
         matches!(&host.writes.lock().unwrap()[..], [ReactiveCommand::AnswerOutbox {id, message}] if id=="Orange 🍊" && message=="West")
     );
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn crew_chat_gives_consecutive_questions_independent_inline_editors() {
+    let (mut ui, host) = open(questions(), false);
+    let names = ["Reply to Apple 🍎", "Reply to Orange 🍊"];
+    for (key, name) in ["crew-answer-0", "crew-answer-1"].into_iter().zip(names) {
+        let Some(node) = ui.node(key) else {
+            panic!("Crew chat has no inline question editor")
+        };
+        let Control::Editor {
+            name: placeholder,
+            style,
+            value,
+            ..
+        } = &node.control
+        else {
+            panic!("expected a multiline editor")
+        };
+        assert!(placeholder.is_empty());
+        assert_eq!(
+            style
+                .as_ref()
+                .and_then(|s| s.accessibility_label.as_deref()),
+            Some(name)
+        );
+        assert!(value.is_empty());
+    }
+    assert!(ui.node("crew-answer-2").is_none());
+    write(&mut ui, WRITE, "Unrelated message");
+    write(&mut ui, "crew-answer-0", "East");
+    write(&mut ui, "crew-answer-1", "West 🍊");
+    assert!(host.writes.lock().unwrap().is_empty());
+    ui.resize(680., 720.);
+    press(&mut ui, "crew-reply-1");
+    let text = doc(&ui, "crew-review-text");
+    assert!(text.contains("Orange 🍊") && text.contains("West 🍊"));
+    assert!(!text.contains("East") && !text.contains("Unrelated message"));
+    assert!(ui.dismiss_dialog());
+    assert_eq!(ui.model().dock.crew.draft(), "Unrelated message");
+    press(&mut ui, "crew-reply-1");
+    confirm(&mut ui);
+    assert!(
+        matches!(&host.writes.lock().unwrap()[..], [ReactiveCommand::AnswerOutbox {id, message}] if id=="Orange 🍊" && message=="West 🍊")
+    );
+    assert_eq!(ui.model().dock.crew.draft(), "Unrelated message");
+    assert_eq!(ui.model().dock.crew.answers["Apple 🍎"], "East");
+    assert!(!ui.model().dock.crew.answers.contains_key("Orange 🍊"));
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn crew_chat_inline_answers_cannot_bypass_read_only_or_a_changed_question() {
+    let (ui, host) = open(questions(), true);
+    assert!(ui.node("crew-answer-0").is_none());
+    assert!(host.writes.lock().unwrap().is_empty());
+
+    let (mut ui, host) = open(questions(), false);
+    assert!(
+        ui.node("crew-answer-0").is_some(),
+        "Missing chat reply field"
+    );
+    assert!(!ui.input("crew-reply-0", Input::Activate));
+    write(&mut ui, "crew-answer-0", "Yes");
+    press(&mut ui, "crew-reply-0");
+    host.state.lock().unwrap().outbox[2].message = "Allow a different operation?".into();
+    press(&mut ui, "crew-confirm");
+    finish(&mut ui);
+    assert!(host.writes.lock().unwrap().is_empty());
+    assert_eq!(ui.model().dock.crew.answers["Apple 🍎"], "Yes");
 }

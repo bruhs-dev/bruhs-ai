@@ -90,3 +90,38 @@ pub(super) fn open_reply(view: &NSTextView) {
         start.elapsed()
     );
 }
+
+pub(super) fn type_replies(window: &objc2_app_kit::NSWindow, directory: &Path, host: &Host) {
+    let field = |key| {
+        control(window, key)
+            .downcast::<NSTextView>()
+            .expect("message")
+    };
+    for (key, text, label) in [
+        ("crew-answer-0", "East", "Reply to Apple 🍎"),
+        ("crew-answer-1", "West 🍊", "Reply to Orange 🍊"),
+    ] {
+        let editor = field(key);
+        assert_eq!(
+            NSAccessibility::accessibilityLabel(&*editor)
+                .expect("reply field")
+                .to_string(),
+            label
+        );
+        editor.scrollRectToVisible(editor.bounds());
+        assert!(window.makeFirstResponder(Some(&editor)));
+        replace(&editor, text);
+    }
+    assert_eq!(field("crew-write").string().to_string(), MESSAGE);
+    assert_eq!(field("crew-answer-0").string().to_string(), "East");
+    assert_eq!(field("crew-answer-1").string().to_string(), "West 🍊");
+    capture(window, directory, "questions-drafts");
+    press(window, "crew-reply-1");
+    let review = field("crew-review-text").string().to_string();
+    assert!(review.contains("Orange 🍊") && review.contains("West 🍊") && !review.contains("East"));
+    capture(window, directory, "question-confirm");
+    send_key(window, "\u{1b}", 53, Mod::empty());
+    assert_eq!(field("crew-answer-1").string().to_string(), "West 🍊");
+    host.saved.lock().expect("fixture state").outbox[1].created_at =
+        bruhs_models::EpochMs::saturating_from_i64(6);
+}

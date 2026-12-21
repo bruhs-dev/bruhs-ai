@@ -149,17 +149,20 @@ impl Crew {
     }
     pub(super) fn render_record(&mut self) {
         let mut links = Vec::new();
+        let mut inline = Vec::new();
         self.detail = if let Some(agent) = self.agent() {
-            Some(self.bruh_record(agent, &mut links))
+            Some(self.bruh_record(agent, &mut links, &mut inline))
         } else {
             self.room().map(|room| self.room_record(room))
         };
         self.links = links.into();
+        self.inline = inline;
     }
     fn bruh_record(
         &self,
         a: &ReactiveAgent,
         links: &mut Vec<peel::TextAction<Action>>,
+        inline: &mut Vec<OutboxItem>,
     ) -> TextSnapshot {
         let mut buffer = TextBuffer::default();
         match self.tab {
@@ -204,7 +207,7 @@ impl Crew {
                 None => buffer.push("No open requests."),
             },
             Tab::Chat => {
-                let lines = transcript(&a.id, &self.runs, &self.snapshot.outbox);
+                let mut lines = transcript(&a.id, &self.runs, &self.snapshot.outbox);
                 if lines.is_empty() && cfg!(target_os = "macos") {
                     buffer.push_styled("Nothing here yet. Say hi.", appearance::theme().secondary);
                 } else if lines.is_empty() {
@@ -213,6 +216,9 @@ impl Crew {
                         &a.name,
                         "Send a message to start a conversation.",
                     )
+                }
+                if cfg!(target_os = "macos") {
+                    *inline = replies::trailing(&mut lines);
                 }
                 for item in lines {
                     match item {

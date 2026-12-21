@@ -319,6 +319,22 @@ impl Crew {
         let agent_id = b.agent_id.clone();
         let who = format!("{} · {}", b.name, b.access.level.label());
         match intent {
+            Intent::Answer(rev, slot) if self.rev == rev && self.tab == Tab::Chat => {
+                let item = self.inline.get(slot).ok_or(unavailable)?;
+                let message = self
+                    .answers
+                    .get(&item.id)
+                    .filter(|s| !s.trim().is_empty())
+                    .ok_or(unavailable)?;
+                Ok(Review::new(
+                    "Answer",
+                    format!("{who}\n\n{}\n\nReply\n{message}", record::card(item)),
+                    AnswerOutbox {
+                        id: item.id.clone(),
+                        message: message.clone(),
+                    },
+                ))
+            }
             Intent::Stop => {
                 if b.status == BruhStatus::Paused {
                     Ok(Review::new(

@@ -17,6 +17,7 @@ mod form;
 mod mentions;
 mod rail;
 mod record;
+mod replies;
 mod service;
 mod view;
 use form::{Form, Review};
@@ -60,6 +61,7 @@ pub(crate) enum Tab {
 pub(crate) enum Intent {
     Send,
     Decide(bool),
+    Answer(u64, usize),
     Stop,
     StopAll,
     ResumeAll,
@@ -80,6 +82,7 @@ pub(crate) enum Edit {
     History(Target, Result<Arc<History>, String>),
     Tab(Tab),
     Request(u64, String),
+    ReplyAt(usize, String),
     Next,
     Draft(String, Option<usize>),
     MoveMention(bool),
@@ -134,6 +137,7 @@ pub(crate) struct Crew {
     cursor: Option<String>,
     detail: Option<TextSnapshot>,
     links: std::rc::Rc<[peel::TextAction<Action>]>,
+    inline: Vec<OutboxItem>,
     loading: bool,
     fetching: bool,
     error: Option<String>,
@@ -641,6 +645,11 @@ impl Sidebar {
                     } else {
                         cx.focus("crew-decline");
                     }
+                }
+            }
+            Edit::ReplyAt(slot, value) if page.tab == Tab::Chat => {
+                if let Some(item) = page.inline.get(slot) {
+                    page.answers.insert(item.id.clone(), value);
                 }
             }
             Edit::Draft(value, caret) => {

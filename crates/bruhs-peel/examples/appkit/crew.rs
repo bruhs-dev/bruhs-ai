@@ -198,6 +198,7 @@ enum Step {
     Reloaded,
     Questions,
     QuestionsNarrow,
+    QuestionsEarlier,
     Reply,
     Browser(usize),
     NarrowBrowser,
@@ -647,6 +648,11 @@ fn advance(step: Step, directory: &Path, host: &Host) -> Option<Step> {
         }
         Step::QuestionsNarrow => {
             capture(window, directory, "questions-narrow");
+            fixture::type_replies(window, directory, host);
+            press(window, "crew-refresh");
+            Some(Step::QuestionsEarlier)
+        }
+        Step::QuestionsEarlier => {
             fixture::open_reply(&field("crew-transcript"));
             Some(Step::Reply)
         }
@@ -657,7 +663,7 @@ fn advance(step: Step, directory: &Path, host: &Host) -> Option<Step> {
                 .contains("Orange 🍊"));
             let reply = field("crew-write");
             assert!(window.firstResponder().as_deref() == Some(&*reply));
-            assert!(reply.string().is_empty());
+            assert_eq!(reply.string().to_string(), "West 🍊");
             replace(&reply, "West");
             capture(window, directory, "question-reply");
             press(window, "crew-conversation");
