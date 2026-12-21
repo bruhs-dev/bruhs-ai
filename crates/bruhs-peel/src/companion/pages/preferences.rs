@@ -504,18 +504,11 @@ impl Inbox {
         if let Some(conn) = &page.connection {
             let now = EpochMs::now().as_millis();
             let valid = !conn.device.revoked && conn.device.expires_at_ms > now;
-            let offline = self.outbox.as_ref().is_some_and(|queue| queue.offline);
-            let status = if !valid {
-                "Pairing expired or revoked"
-            } else if offline {
-                "Offline"
-            } else if !page.sharing
-                && conn.device.scopes.len() == 1
-                && page.allowed(MobileScope::Read)
-            {
-                "Read only"
+            let offline = self.offline();
+            let status = if valid {
+                self.access_status(page.sharing)
             } else {
-                "Connected"
+                "Pairing expired or revoked"
             };
             let host = paired::display_name(&conn.host);
             let computer = s

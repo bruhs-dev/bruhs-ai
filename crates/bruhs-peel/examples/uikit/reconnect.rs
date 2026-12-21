@@ -22,6 +22,8 @@ pub(super) fn mode() -> Option<&'static str> {
         "saved-denied",
         "cached-offline",
         "cached-denied",
+        "cached-long",
+        "cached-switch",
     ]
     .into_iter()
     .find(|name| std::env::args().any(|arg| arg.strip_prefix("--") == Some(*name)))
@@ -29,6 +31,10 @@ pub(super) fn mode() -> Option<&'static str> {
 
 pub(super) fn app(mode: &'static str) -> Paired {
     if mode.starts_with("cached-") {
+        if mode == "cached-switch" {
+            return Paired::new(|| Ok(access_hosts()))
+                .with_restore(|| Ok(Launch::Choose(access_hosts())));
+        }
         return cached(mode);
     }
     Paired::new(|| panic!("reconnect cannot list or replace the host")).with_restore(move || {
@@ -60,6 +66,9 @@ pub(super) fn app(mode: &'static str) -> Paired {
 
 pub(super) fn check(root: &UIView, mode: &'static str) -> Option<&'static str> {
     if mode.starts_with("cached-") {
+        if mode == "cached-switch" {
+            return check_switch(root);
+        }
         return check_cached(root, mode);
     }
     thread_local! {static STAGE:Cell<u8>=const{Cell::new(0)};}
@@ -156,8 +165,9 @@ fn cached(mode: &'static str) -> Paired {
     use bruhs_peel::companion::pages::{Data, Request};
     use bruhs_peel::companion::paired::Catalog;
     use std::sync::Arc;
+    let name = cached_name(mode);
     Paired::new(|| panic!("reconnect cannot enumerate hosts")).with_restore(move || {
-        let host = Computer::new("Test laptop".into(), move || {
+        let host = Computer::new(name.into(), move || {
             let mut first = crate::catalog::threads().remove(3);
             first.needs_answer = false;
             first.updated_at_ms = bruhs_models::EpochMs::now()
@@ -168,6 +178,7 @@ fn cached(mode: &'static str) -> Paired {
             next.title = "Check the map".into();
             next.updated_at_ms = first.updated_at_ms.saturating_sub(60_000);
             let mut connection = crate::ios::read_only();
+            connection.host = name.into();
             connection.read = Arc::new(move |request| {
                 assert!(matches!(request, Request::CheckConnection));
                 let attempt = TRIES.fetch_add(1, Ordering::SeqCst) + 1;
@@ -215,7 +226,7 @@ fn check_cached(root: &UIView, mode: &'static str) -> Option<&'static str> {
         assert_eq!(spoken(root, "reconnect"), title);
         assert_eq!(retry.isEnabled(), enabled);
         let size = retry.bounds().size;
-        assert_eq!(spoken(root, "disconnect"), "Test laptop, Offline");
+        check_access(root, cached_name(mode), "Offline");
         assert_eq!(spoken(root, "offline"), "Offline");
         let list = control(root, "results")
             .expect("cached directory")
@@ -278,19 +289,118 @@ fn check_cached(root: &UIView, mode: &'static str) -> Option<&'static str> {
         }
         _ => {
             if mode == "cached-denied" {
-                control(root, "error")?;
-                assert!(spoken(root, "error").contains("Access changed"));
+                let reason = control(root, "error")?
+                    .downcast::<UILabel>()
+                    .expect("access error");
+                if hold_at("denied") {
+                    return None;
+                }
+                let frame = reason.bounds().size;
+                let mut offered = frame;
+                offered.height = f64::MAX;
+                let need = reason.sizeThatFits(offered);
+                println!(
+                    "CACHED_DENIED width={} height={} needed_width={} needed_height={}",
+                    frame.width, frame.height, need.width, need.height
+                );
+                assert!(spoken(root, "error").contains("Check the pairing"));
                 assert!(control(root, "results").is_none());
             } else {
                 if control(root, "reconnect").is_some() || hold_at("online") {
                     return None;
                 }
-                assert_eq!(spoken(root, "disconnect"), "Test laptop, Connected");
+                check_access(root, cached_name(mode), "Read only");
                 assert!(control(root, "results").is_some());
                 assert!(control(root, "offline").is_none());
             }
             assert_eq!(TRIES.load(Ordering::SeqCst), 2);
             return Some(mode);
+        }
+    }
+    STEP.set(stage + 1);
+    None
+}
+
+fn cached_name(mode: &str) -> &'static str {
+    if mode == "cached-long" {
+        LONG_HOST
+    } else {
+        "Test laptop"
+    }
+}
+
+const LONG_HOST: &str = "Research and documentation laptop in the Austin project office";
+
+fn access_hosts() -> Vec<Computer> {
+    use bruhs_models::mobile::MobileScope;
+    use bruhs_peel::companion::paired::Catalog;
+    [LONG_HOST, "Office"]
+        .into_iter()
+        .map(|name| {
+            Computer::new(name.into(), move || {
+                let mut connection = crate::ios::read_only();
+                connection.host = name.into();
+                if name == "Office" {
+                    connection.device.scopes.insert(MobileScope::Usage);
+                }
+                Ok(
+                    Catalog::new(crate::catalog::threads(), Default::default(), |_, _| {
+                        panic!("unexpected history")
+                    })
+                    .with_connection(connection),
+                )
+            })
+        })
+        .collect()
+}
+
+fn check_access(root: &UIView, host: &str, status: &str) {
+    let selector = button(root, "disconnect");
+    assert_eq!(spoken(root, "disconnect"), format!("{host}, {status}"));
+    let visible = if status == "Read only" { status } else { host };
+    let title = selector.currentTitle().expect("selector title").to_string();
+    assert!(title.contains(visible), "{title}");
+    if status == "Read only" {
+        assert!(!title.contains(host));
+        let caption = selector.titleLabel().expect("selector caption");
+        let mut proposed = caption.bounds().size;
+        proposed.width = f64::MAX;
+        let needed = caption.sizeThatFits(proposed);
+        let available = caption.bounds().size;
+        println!(
+            "ACCESS_MODE width={} needs={} height={} required={}",
+            available.width, needed.width, available.height, needed.height
+        );
+        assert!(available.width + 1. >= needed.width && available.height + 1. >= needed.height);
+    }
+}
+
+fn check_switch(root: &UIView) -> Option<&'static str> {
+    thread_local! {static STEP:Cell<u8>=const {Cell::new(0)};}
+    let stage = STEP.get();
+    match stage {
+        0 | 3 | 6 => {
+            let hosts = control(root, "hosts")?
+                .downcast::<objc2_ui_kit::UITableView>()
+                .expect("host list");
+            assert_eq!(hosts.numberOfRowsInSection(0), 2);
+            super::connections::select(&hosts, if stage == 3 { 1 } else { 0 });
+        }
+        1 | 4 | 7 => {
+            control(root, "results")?;
+            if stage == 4 {
+                check_access(root, "Office", "Connected");
+            } else {
+                check_access(root, LONG_HOST, "Read only");
+            }
+            if stage == 7 {
+                return Some("cached-switch");
+            }
+            activate(root, "disconnect");
+        }
+        _ => {
+            control(root, "mode")?;
+            activate(root, "computers");
         }
     }
     STEP.set(stage + 1);

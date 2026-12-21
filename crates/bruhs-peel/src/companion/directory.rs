@@ -197,12 +197,14 @@ impl Inbox {
                     .pages
                     .connection
                     .as_ref()
-                    .map_or("Computer", |c| c.host.as_str());
+                    .map_or("Computer", |c| paired::display_name(&c.host));
+                let status = self.access_status(false);
+                let visible = if status == "Read only" { status } else { host };
                 let glyph = cfg!(target_os = "ios");
                 let title = if glyph {
-                    format!("\u{fffc} {host}")
+                    format!("\u{fffc} {visible}")
                 } else {
-                    host.to_owned()
+                    visible.to_owned()
                 };
                 let connection = button(
                     "disconnect",
@@ -221,17 +223,11 @@ impl Inbox {
                     trailing: glyph,
                     leading: !glyph,
                     text: face,
-                    accessibility_label: Some(format!(
-                        "{host}, {}",
-                        if self.offline() {
-                            "Offline"
-                        } else {
-                            "Connected"
-                        }
-                    )),
+                    accessibility_label: Some(format!("{host}, {status}")),
                     ..Default::default()
                 });
-                let width = small_action_width(host, face.size).saturating_add(48);
+                let spacing = small_action_width("  ", face.size);
+                let width = small_action_width(visible, face.size).saturating_add(32 + spacing);
                 filters.push(if stacked {
                     row([connection.width(width), spacer()])
                         .gap(0)
@@ -640,9 +636,25 @@ pub(super) fn project_name(name: &str) -> &str {
 }
 
 impl Inbox {
-    fn offline(&self) -> bool {
-        self.read_only
-            && self.pages.connection.is_some()
+    pub(super) fn access_status(&self, sharing: bool) -> &'static str {
+        if self.offline() {
+            "Offline"
+        } else if !sharing
+            && self.pages.connection.as_ref().is_some_and(|c| {
+                c.device.scopes.len() == 1
+                    && c.device
+                        .scopes
+                        .contains(&bruhs_models::mobile::MobileScope::Read)
+            })
+        {
+            "Read only"
+        } else {
+            "Connected"
+        }
+    }
+
+    pub(super) fn offline(&self) -> bool {
+        self.pages.connection.is_some()
             && self
                 .outbox
                 .as_ref()
@@ -696,7 +708,7 @@ impl Inbox {
                 if let Some(queue) = &mut self.outbox {
                     queue.set_offline(false);
                 }
-                cx.announce("Connected");
+                cx.announce(self.access_status(false));
             }
             Err(paired::Failure::Unavailable) => {
                 cx.announce("Computer offline");
@@ -715,7 +727,7 @@ impl Inbox {
         let p = crate::appearance::prose_for(self.mode);
         let stacked = display(10) >= 15 && bounds.height >= 520.;
         let size = display(14).min(if stacked {
-            30
+            28
         } else if bounds.width < 340. {
             14
         } else {
@@ -737,9 +749,9 @@ impl Inbox {
         } else {
             "Reconnect"
         };
-        let edge = display(16).min(if stacked { 32 } else { 20 });
+        let edge = 16;
         let width = small_action_width(caption, size).saturating_add(edge + 12);
-        let height = (size + 14).max(44);
+        let height = if stacked { size * 2 + 10 } else { 44 };
         let retry = button(
             "reconnect",
             caption,
@@ -757,7 +769,7 @@ impl Inbox {
         });
         if stacked {
             let panel = column([status, row([retry, spacer()]).gap(0).height(height)]).gap(0);
-            inset(panel).height(size + 10 + height)
+            inset(panel.padding_xy(0, 6)).height(size + 22 + height)
         } else {
             inset(row([status, retry]).gap(4)).height(height)
         }

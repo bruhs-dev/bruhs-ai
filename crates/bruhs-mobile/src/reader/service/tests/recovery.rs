@@ -615,7 +615,7 @@ fn reader_cached_directory_reconnects_with_a_single_read_only_session_check() {
     assert!(ui.node("reconnect").is_none());
     assert_eq!(
         ui.node("disconnect").unwrap().control.accessibility_label(),
-        Some("Laptop, Connected")
+        Some("Laptop, Read only")
     );
     assert!(ui.node("results").is_some());
     assert!(ui.take_requests().is_empty());
@@ -855,4 +855,49 @@ fn reader_manual_reconnect_leaves_delivery_to_the_existing_outbox_timer() {
     assert_eq!(fake.0.lock().unwrap().posted.len(), 1);
     assert!(vault.workspace(&host).unwrap().outbox.is_empty());
     assert!(ui.take_requests().is_empty());
+}
+
+#[test]
+fn reader_shows_access_mode_in_the_directory_for_a_read_only_session() {
+    for (extra, expected_title, expected_label) in [
+        (false, "Read only", "Laptop, Read only"),
+        (true, "Laptop", "Laptop, Connected"),
+    ] {
+        let fake = Fake::default();
+        fake.0.lock().unwrap().usage = extra;
+        let ui = connect(&fake);
+        let host = &ui.node("disconnect").unwrap().control;
+        assert_eq!(
+            host.accessibility_label(),
+            Some(expected_label),
+            "read-only directory did not announce the access mode"
+        );
+        assert_eq!(host.name(), expected_title);
+    }
+}
+
+#[test]
+fn reader_host_switches_discard_the_previous_access_mode() {
+    let office = Fake::default();
+    office.0.lock().unwrap().diff = true;
+    let hosts = vec![
+        directory_endpoint("Laptop", Fake::default()),
+        directory_endpoint("Office", office),
+    ];
+    let mut ui = Session::with_scroll_areas(Paired::new(move || Ok(hosts.clone())), 320., 600.);
+    for (key, label, title) in [
+        (0, "Laptop, Read only", "Read only"),
+        (3, "Office, Connected", "Office"),
+        (4, "Laptop, Read only", "Read only"),
+    ] {
+        assert!(ui.input("computers", Input::Activate));
+        finish(&mut ui);
+        assert!(ui.input("hosts", Input::Open(key)));
+        finish(&mut ui);
+        let selected = &ui.node("disconnect").unwrap().control;
+        assert_eq!(selected.name(), title);
+        assert_eq!(selected.accessibility_label(), Some(label));
+        assert!(ui.input("disconnect", Input::Activate));
+        assert!(ui.take_requests().is_empty());
+    }
 }
