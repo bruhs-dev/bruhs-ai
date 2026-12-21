@@ -32,6 +32,9 @@ impl Page {
         if let Some(wait) = model::wait_reason(state.busy, !self.ready) {
             return note("vault-wait", wait);
         }
+        if let Some(page) = &self.sources {
+            return page.view(width);
+        }
         let mut body = Vec::new();
         if let Some(message) = self.notice {
             body.push(note("vault-notice", message));
@@ -99,6 +102,14 @@ impl Page {
         if !self.ready {
             return;
         }
+        body.push(
+            button(
+                sources::LINK,
+                "Secret providers",
+                act(Change::Sources(sources::Event::Open)),
+            )
+            .height(34),
+        );
         if self.data.entries.is_empty() {
             body.push(heading("vault-empty", model::EMPTY).height(28));
             body.push(note("vault-empty-hint", model::EMPTY_HINT));

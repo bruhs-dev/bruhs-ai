@@ -4,6 +4,7 @@ use peel::SecretText;
 
 mod editor;
 mod service;
+pub mod sources;
 #[cfg(all(test, target_os = "macos"))]
 mod tests;
 mod view;
@@ -35,6 +36,22 @@ impl State {
         self.next = start + len as u64;
         start
     }
+    fn providers(&mut self, visit: u64, request: sources::Request, cx: &mut Context<Action>) {
+        let Some(host) = self.host.clone().filter(|_| self.busy == VaultBusy::Idle) else {
+            return;
+        };
+        let checking = matches!(request.op, sources::Operation::Check { .. });
+        if cx.submit(LOAD, move || {
+            let result = Reply::Providers(host.providers(&request));
+            act(Change::Done(visit, Arc::new(Ok(result))))
+        }) {
+            self.busy = if checking {
+                VaultBusy::Checking
+            } else {
+                VaultBusy::Changing
+            };
+        }
+    }
     fn call(&mut self, page: &Page, op: Op, cx: &mut Context<Action>) {
         let Some(host) = self.host.clone().filter(|_| self.busy == VaultBusy::Idle) else {
             return;
@@ -65,6 +82,7 @@ pub(super) struct Page {
     selected: Option<u64>,
     delete: Option<u64>,
     editor: Option<Box<Editor>>,
+    sources: Option<Box<sources::Page>>,
     notice: Option<&'static str>,
     error: Option<&'static str>,
 }
@@ -80,6 +98,7 @@ pub(crate) enum Change {
     Ask(u64),
     Delete(u64),
     Form(editor::Event),
+    Sources(sources::Event),
     Save(u64),
     Back,
     Done(u64, Arc<ResultOfCall>),
@@ -147,12 +166,14 @@ impl Sidebar {
 
 impl Page {
     pub(super) fn hide_form(&mut self) {
+        self.sources = None;
         self.editor = None;
         self.delete = None;
     }
     pub(super) fn back(&self, state: &State) -> Option<Action> {
-        (state.busy == VaultBusy::Idle && (self.editor.is_some() || self.selected.is_some()))
-            .then(|| act(Change::Back))
+        (state.busy == VaultBusy::Idle
+            && (self.sources.is_some() || self.editor.is_some() || self.selected.is_some()))
+        .then(|| act(Change::Back))
     }
     fn entry(&self, id: u64) -> Option<&VaultEntry> {
         let index = usize::try_from(id.checked_sub(self.first)?).ok()?;
@@ -180,6 +201,12 @@ impl Page {
     fn finish(&mut self, result: ResultOfCall, state: &mut State, cx: &mut Context<Action>) {
         self.error = None;
         match result {
+            Ok(Reply::Providers(result)) => {
+                if let Some(page) = self.sources.as_deref_mut() {
+                    page.finish(result, state, cx);
+                }
+                return;
+            }
             Ok(Reply::Listed(data)) => {
                 self.first = state.reserve(data.entries.len());
                 if data.entries.is_empty() {
@@ -251,6 +278,21 @@ impl Page {
         }
     }
     fn update(&mut self, change: Change, state: &mut State, cx: &mut Context<Action>) {
+        if let Some(page) = self.sources.as_deref_mut() {
+            match change {
+                Change::Back if !page.back(cx) => {
+                    self.sources = None;
+                    cx.focus(sources::LINK);
+                }
+                Change::Sources(event) => {
+                    if let Some(request) = page.update(event, state, cx) {
+                        state.providers(self.visit, request, cx);
+                    }
+                }
+                _ => {}
+            }
+            return;
+        }
         if matches!(change, Change::Back) {
             self.leave(cx);
             return;
@@ -302,6 +344,12 @@ impl Page {
                 self.notice = None;
                 self.error = None;
                 cx.focus(BACK);
+            }
+            Change::Sources(sources::Event::Open) if self.selected.is_none() => {
+                self.sources = Some(Box::default());
+                self.notice = None;
+                self.error = None;
+                state.providers(self.visit, sources::Request::load(), cx);
             }
             Change::New if self.selected.is_none() => {
                 self.notice = None;

@@ -33,6 +33,7 @@ pub use dock::move_in::MoveInHost;
 pub use dock::recording::{MeetingRecorder, RecordingError};
 pub use dock::settings::backup::{BackupHost, BackupReply, BackupRequest};
 pub use dock::settings::environments::EnvironmentHost;
+pub use dock::settings::vault::sources as secret_sources;
 pub use dock::settings::vault::{
     VaultHost, VaultOperation, VaultProblem, VaultReply, VaultRequest,
 };

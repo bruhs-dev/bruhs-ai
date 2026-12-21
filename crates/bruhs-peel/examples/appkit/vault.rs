@@ -13,11 +13,12 @@ use bruhs_models::{
 };
 use bruhs_peel::{
     chat::{desktop_with_files, DesktopServices, FileStore},
+    secret_sources::{self as sources, Operation, Reply},
     VaultHost, VaultOperation, VaultProblem, VaultReply, VaultRequest,
 };
 use dispatch2::{DispatchQueue, DispatchTime};
 use objc2::runtime::AnyObject;
-use objc2_app_kit::{NSAccessibility, NSEventModifierFlags as Mod, NSTextField};
+use objc2_app_kit::{NSAccessibility, NSEventModifierFlags as Mod, NSTableView, NSTextField};
 use objc2_foundation::{NSObjectProtocol, NSString};
 use std::{
     path::PathBuf,
@@ -27,6 +28,30 @@ use std::{
 struct Fixture;
 
 impl VaultHost for Fixture {
+    fn providers(&self, request: &sources::Request) -> sources::Outcome {
+        match &request.op {
+            Operation::Load => Ok(Reply::Loaded(sources::Data {
+                sources: [(
+                    "fixture".into(),
+                    sources::Source {
+                        name: "Orchard".into(),
+                        account: "orchard.example.invalid".into(),
+                    },
+                )]
+                .into(),
+                bindings: vec![sources::Binding {
+                    target: "codex".into(),
+                    variable: "ORCHARD_KEY".into(),
+                    source: "fixture".into(),
+                    reference: "op://fixture/example/key".into(),
+                }],
+            })),
+            Operation::Consumers(id) if id == "fixture" => {
+                Ok(Reply::Consumers(vec!["Demo generator (API key)".into()]))
+            }
+            _ => panic!("Unexpected provider change or field check"),
+        }
+    }
     fn vault(&self, request: &VaultRequest) -> Result<VaultReply, VaultProblem> {
         assert!(
             matches!(request.operation, VaultOperation::List),
@@ -86,7 +111,17 @@ impl Scene {
             "vault-name",
             "vault-options",
             "vault-name",
-            "vault-new",
+            "vault-providers",
+            "secret-providers-list",
+            "secret-provider-remove",
+            "secret-provider-confirm",
+            "secret-providers-back",
+            "secret-provider-add",
+            "secret-provider-name",
+            "secret-provider-confirm",
+            "secret-provider-name",
+            "secret-provider-add",
+            "vault-providers",
             "draft",
         ];
         if find_control(w, ready[step]).is_none() {
@@ -148,8 +183,48 @@ impl Scene {
                 escape();
             }
             11 => escape(),
-            12 => press(w, "settings-close"),
-            13 => return None,
+            12 => press(w, "vault-providers"),
+            13 => {
+                let table = control(w, "secret-providers-list")
+                    .downcast::<NSTableView>()
+                    .expect("provider list");
+                assert!(
+                    w.firstResponder().as_deref() == Some(&*table),
+                    "Provider list did not receive keyboard focus"
+                );
+                capture("providers");
+                enter(w);
+            }
+            14 => {
+                assert!(find_control(w, "secret-provider-address").is_none());
+                assert!(find_control(w, "secret-provider-reference").is_none());
+                capture("provider");
+                press(w, "secret-provider-remove");
+            }
+            15 => {
+                assert!(
+                    w.firstResponder().as_deref() == Some(&*control(w, "secret-provider-cancel"))
+                );
+                capture("remove-provider");
+                escape();
+            }
+            16 => escape(),
+            17 => press(w, "secret-provider-add"),
+            18 => {
+                type_field(w, "secret-provider-name", "Garden");
+                capture("new-provider");
+                press(w, "secret-provider-save");
+            }
+            19 => {
+                assert!(
+                    w.firstResponder().as_deref() == Some(&*control(w, "secret-provider-cancel"))
+                );
+                escape();
+            }
+            20 => escape(),
+            21 => escape(),
+            22 => press(w, "settings-close"),
+            23 => return None,
             _ => unreachable!(),
         }
         Some(step + 1)

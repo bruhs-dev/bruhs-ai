@@ -11,19 +11,19 @@ use std::{
 };
 use tokio::process::Command;
 
-#[derive(Clone, Default, Serialize, Deserialize)]
+#[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SecretSources {
     pub sources: BTreeMap<String, Source>,
     pub bindings: Vec<Binding>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pending_generator_reset: Option<String>,
 }
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Source {
     pub name: String,
     pub account: String,
 }
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Binding {
     pub target: String,
     pub variable: String,
@@ -80,8 +80,30 @@ pub(super) fn source_exists(id: &str) -> io::Result<bool> {
 pub fn change(edit: Change) -> io::Result<SecretSources> {
     update_with(&file()?, Some(edit), unset_consumers)
 }
+#[cfg(test)]
+mod review_tests;
+pub fn review_configuration() -> io::Result<SecretSources> {
+    let data = configured()?;
+    if data.pending_generator_reset.is_some() {
+        return Err(io::Error::other(
+            "A previous removal is waiting for linked accounts to be updated.",
+        ));
+    }
+    Ok(data)
+}
+pub fn change_if_current(review: &SecretSources, edit: Change) -> io::Result<SecretSources> {
+    update_reviewed(&file()?, Some(review), Some(edit), unset_consumers)
+}
 fn update_with(
     path: &Path,
+    edit: Option<Change>,
+    unset: impl Fn(&str) -> io::Result<()>,
+) -> io::Result<SecretSources> {
+    update_reviewed(path, None, edit, unset)
+}
+fn update_reviewed(
+    path: &Path,
+    review: Option<&SecretSources>,
     edit: Option<Change>,
     unset: impl Fn(&str) -> io::Result<()>,
 ) -> io::Result<SecretSources> {
@@ -96,6 +118,15 @@ fn update_with(
         .open(path.with_extension("lock"))?;
     lock.lock()?;
     let mut data = read(path)?;
+    if let Some(expected) = review {
+        expected.verify(&data)?;
+        if let Some(Change::Bind(binding)) = &edit {
+            data.can_check_reference(&SecretReference {
+                source: binding.source.clone(),
+                reference: binding.reference.clone(),
+            })?;
+        }
+    }
     // Complete a previously committed removal before allowing an ID to be reused.
     finish_removal(path, &mut data, &unset)?;
     if let Some(edit) = edit {
@@ -137,6 +168,23 @@ fn safe_label(value: &str) -> bool {
         && bruhs_models::secrets::review_text(value) == value
 }
 impl SecretSources {
+    fn verify(&self, actual: &Self) -> io::Result<()> {
+        if self != actual || actual.pending_generator_reset.is_some() {
+            return Err(io::Error::new(
+                io::ErrorKind::WouldBlock,
+                "Secret providers changed. Refresh and review again.",
+            ));
+        }
+        Ok(())
+    }
+    pub async fn check_if_current(&self, field: &SecretReference) -> io::Result<()> {
+        let current = tokio::task::spawn_blocking(configured)
+            .await
+            .map_err(io::Error::other)??;
+        self.verify(&current)?;
+        self.can_check_reference(field)?;
+        field.resolve_value(self).await.map(drop)
+    }
     fn apply(&mut self, edit: Change) -> io::Result<()> {
         match edit {
             Change::SaveSource(id, s) => {
