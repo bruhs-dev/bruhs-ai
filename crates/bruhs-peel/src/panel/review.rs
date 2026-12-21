@@ -1,4 +1,4 @@
-use super::{code, Action, Item, Panel, Rows};
+use super::{code, patch_code, Action, Event, Item, Panel, Rows};
 mod find;
 use bruhs_models::logic::{
     diff::LineKind,
@@ -9,11 +9,45 @@ use bruhs_ui::diff::{
     DiffFile, FileSummary,
 };
 pub(crate) use find::Find;
-use peel::RowCommand;
+use peel::{RowCommand, TextAction, TextBuffer, TextStyle};
 use sha2::{Digest, Sha256};
 use std::{collections::HashSet, fmt::Write, sync::Arc};
 
 type Columns = [Option<usize>; 2];
+pub(super) type FileLinks = std::rc::Rc<[TextAction<Action>]>;
+
+pub(super) struct Header {
+    pub(super) line: usize,
+    file: u64,
+    path: std::ops::Range<usize>,
+}
+
+impl Header {
+    pub(super) fn render(
+        self,
+        buffer: &mut TextBuffer,
+        line: &str,
+        style: TextStyle,
+    ) -> TextAction<Action> {
+        buffer.push_styled(&line[..self.path.start], style);
+        let start = buffer.snapshot().utf16_len();
+        let path = &line[self.path.clone()];
+        buffer.push_styled(
+            path,
+            TextStyle {
+                underline: true,
+                ..style
+            },
+        );
+        let end = buffer.snapshot().utf16_len();
+        buffer.push_styled(&line[self.path.end..], style);
+        TextAction::new(
+            start..end,
+            format!("Open {path} in editor"),
+            Action::Panel(Event::Review(self.file, "open-editor")),
+        )
+    }
+}
 
 #[derive(Default)]
 struct Content {
@@ -178,6 +212,7 @@ impl Patch {
 #[derive(Default)]
 pub(super) struct Changes {
     patch: Option<Arc<Patch>>,
+    pub(super) links: FileLinks,
     pub(super) find: find::Search,
     offsets: Vec<(u64, usize)>,
     first: u64,
@@ -193,6 +228,7 @@ pub(super) struct Changes {
 impl Changes {
     pub(super) fn clear(&mut self, keep_find: bool) {
         self.patch = None;
+        self.links = FileLinks::default();
         self.raw_files.clear();
         self.offsets.clear();
         self.find.reset(keep_find);
@@ -333,7 +369,8 @@ impl Panel {
         };
         if patch.files.is_empty() {
             self.note.clone_from(&patch.note);
-            self.document = (!patch.fallback.is_empty()).then(|| code(&patch.fallback, None));
+            self.changes.links = FileLinks::default();
+            self.document = (!patch.fallback.is_empty()).then(|| code(&patch.fallback));
             return;
         }
         let mut body = String::new();
@@ -342,6 +379,7 @@ impl Panel {
         let mut scalars = 0;
         let mut columns = Vec::new();
         let mut gaps = Vec::new();
+        let mut headers = Vec::new();
         let (mut add, mut del, mut viewed) = (0, 0, 0);
         let mut expand = true;
         let single = self.changes.files().nth(1).is_none();
@@ -422,8 +460,17 @@ impl Panel {
             );
             let header = body.len();
             if !single {
+                let _ = write!(body, "{}  ", file.badge);
+                if !path.is_empty() && !path.chars().any(char::is_control) {
+                    let start = body.len() - header;
+                    headers.push(Header {
+                        line: columns.len(),
+                        file: id,
+                        path: start..start + path.len(),
+                    });
+                }
                 columns.resize(columns.len() + 1 + path.matches('\n').count(), [None, None]);
-                let _ = write!(body, "{}  {path}  {counts}", file.badge);
+                let _ = write!(body, "{path}  {counts}");
                 if !status.is_empty() {
                     body.push(' ');
                     body.push_str(status);
@@ -459,8 +506,9 @@ impl Panel {
                 super::view::patch::file_cell,
             )
             .with_plain_checks();
-        self.document =
-            (!self.rows.items().is_empty()).then(|| code(&body, Some((&columns, &gaps))));
+        let (document, links) = patch_code(&body, &columns, &gaps, headers);
+        self.changes.links = links;
+        self.document = (!self.rows.items().is_empty()).then_some(document);
     }
 }
 

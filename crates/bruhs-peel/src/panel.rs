@@ -422,7 +422,7 @@ impl Panel {
                             format!("Lines {first}–{last} are outside this preview. {note}");
                     }
                 }
-                self.document = Some(code(body, None));
+                self.document = Some(code(body));
             }
             Ok(Page::Diff { .. }) => unreachable!("worker prepares diffs"),
         }
@@ -504,16 +504,23 @@ fn code_style() -> TextStyle {
     }
 }
 
-type PatchLines<'a> = (&'a [[Option<usize>; 2]], &'a [usize]);
+fn code(body: &str) -> TextSnapshot {
+    let mut buffer = TextBuffer::default();
+    buffer.push_styled(body, code_style());
+    buffer.snapshot().start_at_top(true)
+}
 
-fn code(body: &str, lines: Option<PatchLines<'_>>) -> TextSnapshot {
+fn patch_code(
+    body: &str,
+    columns: &[[Option<usize>; 2]],
+    gaps: &[usize],
+    headers: Vec<review::Header>,
+) -> (TextSnapshot, review::FileLinks) {
     use peel::Rgb;
     let mut buffer = TextBuffer::default();
+    let mut actions = Vec::with_capacity(headers.len());
+    let mut headers = headers.into_iter().peekable();
     let style = code_style();
-    let Some((columns, gaps)) = lines else {
-        buffer.push_styled(body, style);
-        return buffer.snapshot().start_at_top(true);
-    };
     let theme = appearance::theme();
     let muted = TextStyle {
         foreground: theme.secondary.foreground,
@@ -547,6 +554,10 @@ fn code(body: &str, lines: Option<PatchLines<'_>>) -> TextSnapshot {
     let added = tint(0x7fcc6e, 0x5ab44a);
     let removed = tint(0xf8a09c, 0xf06b65);
     for (i, line) in body.split_inclusive('\n').enumerate() {
+        if let Some(header) = headers.next_if(|header| header.line == i) {
+            actions.push(header.render(&mut buffer, line, style));
+            continue;
+        }
         let edit = match columns[i] {
             [None, Some(_)] => Some(added),
             [Some(_), None] => Some(removed),
@@ -583,12 +594,11 @@ fn code(body: &str, lines: Option<PatchLines<'_>>) -> TextSnapshot {
         };
         buffer.push_styled(line, run);
     }
-    let doc = buffer.snapshot().start_at_top(true);
+    let mut doc = buffer.snapshot().start_at_top(true);
     if columns.iter().any(|pair| *pair != [None, None]) {
-        doc.with_line_dividers(muted, columns, gaps)
-    } else {
-        doc
+        doc = doc.with_line_dividers(muted, columns, gaps);
     }
+    (doc, actions.into())
 }
 
 fn source_range(body: &str, first: u32, last: u32) -> Option<std::ops::Range<usize>> {

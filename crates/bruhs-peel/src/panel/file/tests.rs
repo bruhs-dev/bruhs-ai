@@ -325,6 +325,65 @@ fn choose_editor(ui: &mut Session<Sidebar>) {
 }
 
 #[test]
+fn panel_editor_opens_the_file_under_a_multi_file_diff_header() {
+    let host = Arc::new(Host::default());
+    let mut ui = diff(&host);
+    let body = concat!(
+        "diff --git a/🍊.md b/🍊.md\n@@ -1 +1 @@\n-old\n+🍊 src/lib.rs\n",
+        "diff --git a/src/lib.rs b/src/lib.rs\n@@ -7 +7 @@\n-old\n+new\n",
+    );
+    ui.dispatch(Action::Panel(Event::Patch(Arc::new(
+        crate::panel::review::Patch::working(&folder("worktree"), body.into(), 2, false),
+    ))));
+    let header = |ui: &Session<Sidebar>| {
+        let Control::Document { text, actions, .. } = &ui.node("panel-content").unwrap().control
+        else {
+            panic!("expected a diff")
+        };
+        assert_eq!(actions.len(), 2, "each diff header needs an editor action");
+        let units: Vec<_> = text.text().encode_utf16().collect();
+        for (action, path) in actions.iter().zip(["🍊.md", "src/lib.rs"]) {
+            assert_eq!(action.name, format!("Open {path} in editor"));
+            assert!(text
+                .runs()
+                .iter()
+                .any(|run| run.utf16 == action.utf16 && run.style.underline));
+            assert_eq!(
+                String::from_utf16(&units[action.utf16.clone()]).unwrap(),
+                path
+            );
+        }
+        assert!(String::from_utf16(&units[..actions[1].utf16.start])
+            .unwrap()
+            .ends_with("\nM  "));
+        actions[1].id()
+    };
+    let stale = header(&ui);
+    let first = row(&ui, "panel-review");
+    assert!(ui.input("panel-review", Input::ContextMenu(first, "raw")));
+    assert!(!ui.input("panel-content", Input::Open(stale)));
+    ui.resize(767., 740.);
+    let target = header(&ui);
+    assert!(ui.input("panel-content", Input::Open(target)));
+    run(&mut ui, "panel-editor");
+    let id = row(&ui, "panel-editor-choices");
+    assert!(ui.input("panel-editor-choices", Input::Open(id)));
+    run(&mut ui, "panel-editor");
+    assert_eq!(host.opened.load(Ordering::Relaxed), 1);
+    assert_eq!(header(&ui), target);
+    assert!(ui.input("panel-code", Input::Activate));
+    assert!(!ui.input("panel-content", Input::Open(target)));
+    assert!(ui.input("panel-all", Input::Activate));
+    assert!(ui.input("panel-fold", Input::Activate));
+    let folded = header(&ui);
+    assert!(ui.input("panel-content", Input::Open(folded)));
+    run(&mut ui, "panel-editor");
+    assert_eq!(host.opened.load(Ordering::Relaxed), 2);
+    assert_eq!(header(&ui), folded);
+    assert_eq!(ui.node("panel-fold").unwrap().control.name(), "Expand all");
+}
+
+#[test]
 fn panel_editor_checks_the_worktree_for_both_picked_and_remembered_editors() {
     let host = Arc::new(Host::default());
     let mut ui = diff(&host);
