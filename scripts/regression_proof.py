@@ -1,11 +1,12 @@
 """Replay one exact Rust test against isolated original and proposed implementations."""
 
-from contextlib import ExitStack
+from contextlib import ExitStack, contextmanager, nullcontext
 import hashlib
 import json
 import os
 from pathlib import Path
 import re
+import shutil
 import signal
 import subprocess
 import tempfile
@@ -31,6 +32,7 @@ def configure(parser):
     parser.add_argument("--features")
     parser.add_argument("--no-default-features", action="store_true")
     parser.add_argument("--timeout", type=int, default=900, help="seconds per cargo test")
+    parser.add_argument("--cold", action="store_true", help="build each side from an empty folder")
     parser.add_argument("--mutate", help="also flip one production operator at FILE:LINE in the proposed code")
 
 
@@ -41,6 +43,59 @@ def checkout(root, revision):
     git("clone", "--quiet", "--shared", "--no-checkout", ".", str(root))
     git("-c", "core.hooksPath=" + os.devnull, "checkout", "--quiet", "--detach", commit, cwd=root)
     return commit
+
+
+def mirror(source, tree):
+    """Make `tree` match `source`, writing only the files that differ.
+
+    Cargo compares timestamps, so both sides share one build folder safely only
+    when each changed file is newer than the previous build. Unchanged files keep
+    their timestamps and their compiled crates.
+    """
+    tree.mkdir(parents=True, exist_ok=True)
+    wanted = {entry.name: entry for entry in os.scandir(source)}
+    for entry in list(os.scandir(tree)):
+        other = wanted.get(entry.name)
+        kind = entry.is_symlink(), entry.is_dir(follow_symlinks=False)
+        if other is None or kind != (other.is_symlink(), other.is_dir(follow_symlinks=False)):
+            if kind[1]:
+                shutil.rmtree(entry.path)
+            else:
+                os.unlink(entry.path)
+    for name, entry in wanted.items():
+        path = tree / name
+        if entry.is_dir(follow_symlinks=False):
+            mirror(Path(entry.path), path)
+        elif entry.is_symlink():
+            link = os.readlink(entry.path)
+            if not path.is_symlink() or os.readlink(path) != link:
+                path.unlink(missing_ok=True)
+                path.symlink_to(link)
+        else:
+            content = Path(entry.path).read_bytes()
+            mode = entry.stat().st_mode & 0o777
+            if not path.exists() or path.read_bytes() != content or path.stat().st_mode & 0o777 != mode:
+                path.unlink(missing_ok=True)
+                path.write_bytes(content)
+                path.chmod(mode)
+
+
+@contextmanager
+def warm_folder():
+    """Hold the checkout's one proof folder, which keeps compiled crates between proofs."""
+    root = check_coordinator.ROOT
+    root.mkdir(parents=True, mode=0o700, exist_ok=True)
+    folder = root / "proof"
+    limit = int(os.environ.get("BRUHS_CHECK_CACHE_GIB", "16")) * check_coordinator.GIB
+    if root.resolve() != root.absolute() or folder.is_symlink():
+        raise ValueError(f"Refusing linked proof directory {folder}")
+    with check_coordinator.lock(root / "proof.lock"):
+        # A killed run skips its own cleanup, so check the size on entry too.
+        check_coordinator.enforce_budget(folder / "build", limit)
+        try:
+            yield folder.resolve()
+        finally:
+            check_coordinator.enforce_budget(folder / "build", limit)
 
 
 def rust_file(root, path):
@@ -98,8 +153,13 @@ def classify(text, code, name, expected):
     return invalid
 
 
-def run_test(root, folder, label, args, command):
+def run_test(root, folder, label, args, command, warm=None):
     source = workspace(root)
+    if warm:
+        mirror(root, warm / "tree")
+        root = warm / "tree"
+        if workspace(root) != source:
+            raise ValueError(f"The proof folder does not match the {label} source")
     log = folder / f"{label}.log"
     env = dict(os.environ, CARGO_NET_OFFLINE="true", CARGO_TERM_COLOR="never", RUST_BACKTRACE="0",
                CARGO_PROFILE_TEST_DEBUG="0", BRUHS_SERVER_URL="http://127.0.0.1:0",
@@ -107,7 +167,8 @@ def run_test(root, folder, label, args, command):
     env.setdefault("CARGO_INCREMENTAL", "0")
     timed_out = False
     start = time.monotonic()
-    with tempfile.TemporaryDirectory() as target, log.open("wb") as output:
+    build = nullcontext(str(warm / "build")) if warm else tempfile.TemporaryDirectory()
+    with build as target, log.open("wb") as output:
         env["CARGO_TARGET_DIR"] = target
         with subprocess.Popen(command, cwd=root, env=env, stdout=output, stderr=subprocess.STDOUT,
                               start_new_session=True) as proc:
@@ -157,7 +218,7 @@ def prove(args, folder, report):
         command.extend(["--features", args.features])
     command.extend(["--", "--exact", args.test, "--format", "pretty", "--test-threads=1"])
     report.update(package=args.package, test=args.test, test_file=str(args.test_file), expect=args.expect,
-                  command=command, timeout=args.timeout)
+                  command=command, timeout=args.timeout, warm=not args.cold)
     if any(c in value for value in (args.package, args.bin or "", args.integration or "") for c in "*?[]"):
         raise ValueError("Select one literal package and target")
     if not args.expect.strip() or args.timeout <= 0:
@@ -175,8 +236,9 @@ def prove(args, folder, report):
             after = stack.enter_context(check_coordinator.snapshot(True, report["source"], workspace))
         test = transplant(args, before, after)
         report["test_sha256"] = hashlib.sha256(test).hexdigest()
+        warm = None if args.cold else stack.enter_context(warm_folder())
         for label, root in [("before", before), ("after", after)]:
-            report[label] = run_test(root, folder, label, args, command)
+            report[label] = run_test(root, folder, label, args, command, warm)
         proposal = report["source"]["commit"][:10]
         if not report["source"]["clean"]:
             proposal += "+" + report["source"]["pending_sha256"][:10]
@@ -189,7 +251,7 @@ def prove(args, folder, report):
             return "ineffective", summary
         if args.mutate:
             report["edit"] = mutate(after, args.mutate)
-            result = report["mutation"] = run_test(after, folder, "mutation", args, command)
+            result = report["mutation"] = run_test(after, folder, "mutation", args, command, warm)
             summary += f" · mutation {result['outcome']}"
             if result["outcome"] != "expected_failure":
                 return "survived" if result["outcome"] == "passed" else "inconclusive", summary
