@@ -5,8 +5,32 @@ use bruhs_models::{
 use serde::Deserialize;
 use std::{collections::HashSet, path::Path};
 
+#[cfg(target_os = "macos")]
+#[derive(Clone)]
+pub enum ScreenUpdate {
+    Frame(Arc<[u8]>),
+    State(bruhs_models::local_tools::ComputerState),
+    Closed,
+}
+
+#[cfg(target_os = "macos")]
+pub trait ComputerFeed: Send + Sync {
+    fn next(
+        &self,
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = ScreenUpdate> + Send + '_>>;
+    fn ack(&self);
+    fn send(&self, input: bruhs_models::local_tools::ComputerInput);
+}
+
+#[cfg(target_os = "macos")]
+pub type FeedConnector = Arc<dyn Fn(&str) -> Option<Arc<dyn ComputerFeed>> + Send + Sync>;
+
 /// Access to the owner's background service. All calls run off the UI thread.
 pub trait AutomationHost: Send + Sync {
+    #[cfg(target_os = "macos")]
+    fn feed_connector(&self) -> Option<FeedConnector> {
+        None
+    }
     #[cfg(target_os = "macos")]
     fn computer(
         &self,

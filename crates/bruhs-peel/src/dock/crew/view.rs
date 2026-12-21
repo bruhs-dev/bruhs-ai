@@ -761,6 +761,8 @@ impl Sidebar {
                 }
             }
             page.content(&mut parts, enabled, compact || narrow);
+            #[cfg(target_os = "macos")]
+            page.screen(&mut parts, pane_width, bounds.height, compact);
             if page.routine_agent().is_some() {
                 self.automation_content(&mut parts, compact);
             }
@@ -774,6 +776,13 @@ impl Sidebar {
         let main = column(parts)
             .gap(if compact { 6 } else { 10 })
             .padding(if compact { 10 } else { 18 });
+        #[cfg(target_os = "macos")]
+        let main = if page.tab == Tab::Computer && main.natural_height() > bounds.height {
+            main.scroll_y_fit("crew-computer-scroll")
+                .scroll_label("Computer")
+        } else {
+            main
+        };
         row(side.then(|| self.sidebar(false)).into_iter().chain([main])).gap(0)
     }
 }

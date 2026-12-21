@@ -4,6 +4,8 @@ use peel::TextSnapshot;
 use std::sync::Arc;
 mod service;
 pub use service::AutomationHost;
+#[cfg(target_os = "macos")]
+pub use service::{ComputerFeed, FeedConnector, ScreenUpdate};
 use service::{Data, Intent};
 mod editor;
 use editor::{Editor, Field, Timing};

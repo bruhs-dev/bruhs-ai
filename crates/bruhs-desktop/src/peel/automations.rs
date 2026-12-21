@@ -59,7 +59,14 @@ async fn notification_preferences(
     .map_err(|_| "Could not access notification preferences.")?;
     Ok(snapshot.notification_settings)
 }
+#[cfg(target_os = "macos")]
+#[path = "automations/screen.rs"]
+mod screen;
 impl AutomationHost for Host {
+    #[cfg(target_os = "macos")]
+    fn feed_connector(&self) -> Option<bruhs_peel::FeedConnector> {
+        Some(screen::connector(self.0.clone()))
+    }
     #[cfg(target_os = "macos")]
     fn computer(
         &self,

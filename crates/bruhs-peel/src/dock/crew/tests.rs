@@ -17,6 +17,8 @@ struct Host {
     #[cfg(target_os = "macos")]
     browser: Mutex<bruhs_models::local_tools::ComputerState>,
     #[cfg(target_os = "macos")]
+    feed: Mutex<Option<Arc<Feed>>>,
+    #[cfg(target_os = "macos")]
     commands: Mutex<Vec<bruhs_models::local_tools::ComputerRequest>>,
 }
 fn bruh(id: &str, name: &str) -> BruhState {
@@ -65,6 +67,14 @@ fn data() -> ReactiveSnapshot {
 }
 
 impl AutomationHost for Host {
+    #[cfg(target_os = "macos")]
+    fn feed_connector(&self) -> Option<crate::FeedConnector> {
+        let feed = self.feed.lock().unwrap().clone()?;
+        Some(Arc::new(move |id| {
+            assert_eq!(id, "synthetic");
+            Some(feed.clone())
+        }))
+    }
     #[cfg(target_os = "macos")]
     fn computer(
         &self,
@@ -1157,4 +1167,254 @@ fn crew_computer_drops_a_late_read_and_never_enables_unsupported_browsers() {
     assert!(!ui.complete(late));
     assert!(ui.node("crew-computer-status").is_none());
     assert!(host.commands.lock().unwrap().is_empty());
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn crew_computer_never_keeps_a_screen_poll_after_leaving_crew() {
+    let (mut ui, _) = with_browser();
+    let timer = ui.take_requests().pop().unwrap();
+    press(&mut ui, "crew-chat");
+    assert!(
+        timer.run().is_none(),
+        "Crew computer poll survived leaving the workspace"
+    );
+}
+
+#[cfg(target_os = "macos")]
+#[derive(Default)]
+struct Feed {
+    updates: Mutex<std::collections::VecDeque<crate::ScreenUpdate>>,
+    inputs: Mutex<Vec<bruhs_models::local_tools::ComputerInput>>,
+    acks: std::sync::atomic::AtomicUsize,
+}
+
+#[cfg(target_os = "macos")]
+impl crate::ComputerFeed for Feed {
+    fn next(
+        &self,
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = crate::ScreenUpdate> + Send + '_>> {
+        let value = self.updates.lock().unwrap().pop_front();
+        Box::pin(async move {
+            match value {
+                Some(update) => update,
+                None => std::future::pending().await,
+            }
+        })
+    }
+    fn send(&self, event: bruhs_models::local_tools::ComputerInput) {
+        self.inputs.lock().unwrap().push(event);
+    }
+    fn ack(&self) {
+        self.acks.fetch_add(1, Ordering::SeqCst);
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn crew_computer_live_frames_scale_pointer_input_and_stop_sending_after_handback() {
+    use crate::ScreenUpdate;
+    use bruhs_models::local_tools::{ComputerInput as Op, Control as Driver, MouseKind};
+    use peel::DrawEvent;
+    let (mut ui, host) = with_browser();
+    ui.take_requests();
+    let feed = Arc::new(Feed::default());
+    let mut state = host.browser.lock().unwrap().clone();
+    state.session_id = Some("synthetic".into());
+    state.control = Driver::Owner;
+    state.url = Some("https://example.test".into());
+    *host.browser.lock().unwrap() = state.clone();
+    let mut handback = state;
+    handback.control = Driver::Bruh;
+    feed.updates.lock().unwrap().extend([
+        ScreenUpdate::Frame(Arc::from([1u8, 2])),
+        ScreenUpdate::State(handback),
+        ScreenUpdate::Closed,
+    ]);
+    *host.feed.lock().unwrap() = Some(feed.clone());
+    press(&mut ui, "crew-computer-refresh");
+    finish(&mut ui);
+    let requests = ui.take_requests();
+    let open = requests.into_iter().find(|r| r.delay().is_none()).unwrap();
+    assert!(ui.complete(open.run().unwrap()));
+    ui.poll_local(|| {});
+    assert_eq!(feed.acks.load(Ordering::SeqCst), 1);
+    let area = ui.node("crew-computer-view").unwrap().bounds;
+    assert!(area.height > 100.);
+    assert!((area.width / area.height - 1.6).abs() < 0.01);
+    let click = DrawEvent::Press {
+        x: area.width / 2.,
+        y: area.height / 2.,
+        shift: false,
+        pan: false,
+        clicks: 1,
+    };
+    assert!(ui.draw_input("crew-computer-view", click.clone()));
+    assert!(ui.draw_input(
+        "crew-computer-view",
+        DrawEvent::Release {
+            x: area.width + 500.,
+            y: -50.
+        }
+    ));
+    assert!(!ui.draw_input(
+        "crew-computer-view",
+        DrawEvent::Key {
+            key: "c".into(),
+            primary: true,
+            shift: false
+        }
+    ));
+    assert!(ui.draw_input(
+        "crew-computer-view",
+        DrawEvent::Key {
+            key: "enter".into(),
+            primary: false,
+            shift: false
+        }
+    ));
+    press(&mut ui, "crew-computer-refresh");
+    let read = ui.take_requests().pop().unwrap().run().unwrap();
+    press(&mut ui, "crew-page-back");
+    press(&mut ui, "crew-page-reload");
+    write(&mut ui, "crew-computer-address", "file:///invalid");
+    press(&mut ui, "crew-page-go");
+    assert!(ui.node("crew-computer-live-notice").is_some());
+    write(
+        &mut ui,
+        "crew-computer-address",
+        "https://example.test/next",
+    );
+    press(&mut ui, "crew-page-go");
+    let sent = feed.inputs.lock().unwrap().clone();
+    assert_eq!(sent.len(), 7);
+    assert!(matches!(
+        sent[0],
+        Op::Mouse {
+            kind: MouseKind::Down,
+            x: 640.,
+            y: 400.,
+            ..
+        }
+    ));
+    assert!(matches!(sent[1],Op::Mouse{kind:MouseKind::Up,x,y:0.,..} if x == 1280.));
+    assert!(matches!(&sent[6],Op::Navigate{url} if url=="https://example.test/next"));
+    ui.poll_local(|| {});
+    assert!(ui.node("crew-page-go").is_none());
+    ui.complete(read);
+    assert!(
+        ui.node("crew-page-go").is_none(),
+        "Late status restored owner access"
+    );
+    ui.draw_input("crew-computer-view", click);
+    assert_eq!(*feed.inputs.lock().unwrap(), sent);
+    ui.poll_local(|| {});
+    assert!(ui.node("crew-computer-view").is_none());
+    assert!(ui.node("crew-computer-live-notice").is_some());
+    press(&mut ui, "crew-chat");
+    host.feed.lock().unwrap().take();
+    assert_eq!(Arc::strong_count(&feed), 1);
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn crew_computer_maps_macos_wheel_motion_to_page_scroll_and_clamps_extremes() {
+    use crate::ScreenUpdate;
+    use bruhs_models::local_tools::{ComputerInput, Control as Driver, MAX_SCROLL_PX};
+    let (mut ui, host) = with_browser();
+    ui.take_requests();
+    let feed = Arc::new(Feed::default());
+    {
+        let mut state = host.browser.lock().unwrap();
+        state.session_id = Some("synthetic".into());
+        state.control = Driver::Owner;
+    }
+    feed.updates
+        .lock()
+        .unwrap()
+        .push_back(ScreenUpdate::Frame(Arc::from([1u8, 2])));
+    *host.feed.lock().unwrap() = Some(feed.clone());
+    press(&mut ui, "crew-computer-refresh");
+    finish(&mut ui);
+    finish(&mut ui);
+    ui.poll_local(|| {});
+    for delta in [8., MAX_SCROLL_PX * 2.] {
+        assert!(ui.draw_input(
+            "crew-computer-view",
+            peel::DrawEvent::Scroll {
+                x: 10.,
+                y: 10.,
+                dx: -4.,
+                dy: delta,
+                zoom: false
+            }
+        ));
+    }
+    let sent = feed.inputs.lock().unwrap().clone();
+    assert!(
+        matches!(
+            sent[0],
+            ComputerInput::Wheel {
+                dx: 4.,
+                dy: -8.,
+                ..
+            }
+        ),
+        "Mac wheel scrolled the page in reverse"
+    );
+    assert!(matches!(sent[1], ComputerInput::Wheel { dx:4.,dy,.. } if dy == -MAX_SCROLL_PX));
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn crew_computer_shortcuts_leave_the_live_view_and_read_paste_only_for_the_owner() {
+    use crate::ScreenUpdate;
+    use bruhs_models::local_tools::{ComputerInput, Control as Driver};
+    let (mut ui, host) = with_browser();
+    ui.take_requests();
+    let feed = Arc::new(Feed::default());
+    let mut state = host.browser.lock().unwrap().clone();
+    state.session_id = Some("synthetic".into());
+    state.control = Driver::Owner;
+    *host.browser.lock().unwrap() = state.clone();
+    state.control = Driver::Bruh;
+    feed.updates.lock().unwrap().extend([
+        ScreenUpdate::Frame(Arc::from([1u8, 2])),
+        ScreenUpdate::State(state),
+    ]);
+    *host.feed.lock().unwrap() = Some(feed.clone());
+    press(&mut ui, "crew-computer-refresh");
+    finish(&mut ui);
+    finish(&mut ui);
+    ui.poll_local(|| {});
+    let reads = Arc::new(std::sync::atomic::AtomicUsize::default());
+    let count = reads.clone();
+    ui.set_clipboard_reader(move || {
+        count.fetch_add(1, Ordering::SeqCst);
+        Some("Orchard 🌳".into())
+    });
+    let view = Some("crew-computer-view");
+    assert!(ui.node("crew-computer-view").is_some());
+    assert!(ui.node("crew-page-go").is_some());
+    assert!(
+        ui.paste_command(view, |_| None),
+        "Owner paste never reached the live view"
+    );
+    assert!(
+        matches!(&feed.inputs.lock().unwrap()[0], ComputerInput::Text{text} if text == "Orchard 🌳")
+    );
+    assert!(ui.shortcut(
+        peel::Shortcut {
+            primary: false,
+            alt: false,
+            shift: false,
+            key: peel::ShortcutKey::Function(6)
+        },
+        view
+    ));
+    assert_eq!(ui.take_focus(), Some("crew-computer-address"));
+    ui.poll_local(|| {});
+    assert!(!ui.paste_command(view, |_| None));
+    assert_eq!(reads.load(Ordering::SeqCst), 1);
+    assert_eq!(feed.inputs.lock().unwrap().len(), 1);
 }

@@ -109,6 +109,8 @@ pub(crate) struct Crew {
     portrait: Option<Arc<peel::RowMark>>,
     #[cfg(target_os = "macos")]
     computer: computer::Computer,
+    #[cfg(target_os = "macos")]
+    live: Box<computer::live::Live>,
     first: u64,
     selected: Option<Target>,
     tab: Tab,
@@ -466,6 +468,13 @@ impl Sidebar {
             return;
         }
         let page = &mut self.dock.crew;
+        #[cfg(target_os = "macos")]
+        if let Edit::Computer(message) = event {
+            if !page.loading {
+                page.computer_event(message, host, writable && !page.editing(), cx);
+            }
+            return;
+        }
         if page.editing() && !matches!(event, Edit::History(..)) {
             if writable || matches!(event, Edit::Cancel | Edit::Discard | Edit::Saved(..)) {
                 page.modal_event(event, host, cx);
@@ -529,8 +538,7 @@ impl Sidebar {
                 page.switch(Tab::Computer, 0, cx);
                 page.show_computer(host, cx);
             }
-            #[cfg(target_os = "macos")]
-            Edit::Computer(event) => page.computer_event(event, host, writable, cx),
+
             Edit::Tab(Tab::Routines) if cfg!(target_os = "macos") && page.agent().is_some() => {
                 page.switch(Tab::Routines, 0, cx);
                 self.open_routines(cx);
@@ -569,3 +577,17 @@ impl Sidebar {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(target_os = "macos")]
+impl Dock {
+    pub(crate) fn computer_key(
+        &self,
+        key: peel::Shortcut,
+        focus: Option<peel::ShortcutFocus>,
+    ) -> Option<Action> {
+        if self.page != Page::Crew {
+            return None;
+        }
+        self.crew.live_shortcut(key, focus)
+    }
+}

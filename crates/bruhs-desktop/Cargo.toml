@@ -21,7 +21,7 @@ gpui = [
     "dep:cpal", "dep:cssparser", "dep:image", "dep:zip", "dep:objc2-app-kit", "objc2-app-kit/default", "dep:objc2-foundation",
     "dep:objc2", "dep:core-foundation", "dep:block2",
 ]
-peel-client = ["dep:resvg", "dep:zip", "dep:objc2-app-kit", "dep:bruhs-terminal", "dep:alacritty_terminal", "dep:bruhs-peel", "dep:peel", "dep:cpal", "dep:objc2", "dep:objc2-foundation", "dep:block2", "dep:core-foundation"]
+peel-client = ["dep:image", "dep:resvg", "dep:zip", "dep:objc2-app-kit", "dep:bruhs-terminal", "dep:alacritty_terminal", "dep:bruhs-peel", "dep:peel", "dep:cpal", "dep:objc2", "dep:objc2-foundation", "dep:block2", "dep:core-foundation"]
 # gpui's frame timings sit behind its `profiler` feature.
 native-performance = ["gpui", "gpui/profiler"]
 visual-reference = ["native-performance", "gpui_platform/test-support"]

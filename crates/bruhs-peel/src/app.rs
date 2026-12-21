@@ -171,6 +171,10 @@ impl App for Sidebar {
         if self.dictation().is_some_and(chat::Dictation::visible) {
             return self.press_dictation(shortcut, selection);
         }
+        #[cfg(target_os = "macos")]
+        if let Some(action) = self.dock.computer_key(shortcut, focus) {
+            return Some(ShortcutPress::Action(action));
+        }
         let editable = focus.is_some_and(|f| f.accepts_text);
         let focus = focus.map(|f| f.key);
         if shortcut.primary

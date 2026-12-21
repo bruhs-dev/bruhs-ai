@@ -5,14 +5,14 @@ use super::{
         test_window,
     },
 };
-use bruhs_models::local_tools::{ComputerRequest, ComputerState, Control as Driver};
+use bruhs_models::local_tools::{ComputerInput, ComputerRequest, ComputerState, Control as Driver};
 use bruhs_models::{
     delivery::writer_catalog::WriterCatalog,
     reactive::{ReactiveCommand, ReactiveRun, ReactiveSnapshot},
 };
 use bruhs_peel::{
     chat::{desktop_with_files, DesktopServices, FileStore},
-    AutomationHost,
+    AutomationHost, ComputerFeed, FeedConnector, ScreenUpdate,
 };
 use dispatch2::{DispatchQueue, DispatchTime};
 use objc2_app_kit::{
@@ -63,14 +63,53 @@ fn fixture() -> ReactiveSnapshot {
     s.proposals.push(serde_json::from_value(serde_json::json!({"id":"field-note","created_at":1,"status":"pending","change":{"type":"set_memory","agent_id":"ada","memory":"Check the weather before harvesting."}})).expect("synthetic proposal"));
     s
 }
+#[derive(Default)]
+struct Page {
+    sent: Mutex<Vec<ComputerInput>>,
+    received: Mutex<usize>,
+}
+struct Stream {
+    page: Arc<Page>,
+    frame: Mutex<Option<Arc<[u8]>>>,
+}
+impl ComputerFeed for Stream {
+    fn next(
+        &self,
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = ScreenUpdate> + Send + '_>> {
+        match self.frame.lock().expect("fixture").take() {
+            Some(bytes) => Box::pin(std::future::ready(ScreenUpdate::Frame(bytes))),
+            None => Box::pin(std::future::pending()),
+        }
+    }
+    fn ack(&self) {
+        *self.page.received.lock().expect("ack") += 1;
+    }
+    fn send(&self, input: ComputerInput) {
+        self.page.sent.lock().expect("send").push(input);
+    }
+}
+
 #[derive(Clone)]
 struct Host {
+    page: Arc<Page>,
+    frame: PathBuf,
     root: PathBuf,
     saved: Arc<Mutex<ReactiveSnapshot>>,
     browser: Arc<Mutex<ComputerState>>,
     commands: Arc<Mutex<Vec<ComputerRequest>>>,
 }
 impl AutomationHost for Host {
+    fn feed_connector(&self) -> Option<FeedConnector> {
+        let page = self.page.clone();
+        let file = self.frame.clone();
+        Some(Arc::new(move |id| {
+            assert_eq!(id, "orchard-session");
+            Some(Arc::new(Stream {
+                page: page.clone(),
+                frame: Mutex::new(Some(fs::read(&file).expect("synthetic rail").into())),
+            }))
+        }))
+    }
     fn computer(
         &self,
         id: &str,
@@ -153,13 +192,15 @@ enum Step {
     Saved,
     Reloaded,
     Browser(usize),
+    NarrowBrowser,
+    WideBrowser,
 }
 fn advance(step: Step, directory: &Path, host: &Host) -> Option<Step> {
     let window = test_window();
     let window = &*window;
     let ready = match step {
         Step::Chat => "draft",
-        Step::Browser(_) => "crew-computer-status",
+        Step::Browser(_) | Step::NarrowBrowser | Step::WideBrowser => "crew-computer-status",
         Step::Workflows => "automation-reload",
         Step::Routines => "automation-new",
         Step::Editor => "automation-model",
@@ -448,6 +489,27 @@ fn advance(step: Step, directory: &Path, host: &Host) -> Option<Step> {
             press(window, "crew-computer-tab");
             Some(Step::Browser(0))
         }
+        Step::NarrowBrowser => {
+            capture(window, directory, "computer-narrow");
+            for key in [
+                "crew-computer-view",
+                "crew-computer-hint",
+                "crew-computer-take",
+                "crew-computer-close",
+            ] {
+                let control = control(window, key);
+                assert!(
+                    control.visibleRect().size.height >= control.bounds().size.height - 1.,
+                    "{key} clipped at 680 points"
+                );
+            }
+            window.setContentSize(objc2_foundation::NSSize::new(1280., 820.));
+            Some(Step::WideBrowser)
+        }
+        Step::WideBrowser => {
+            press(window, "crew-computer-take");
+            Some(Step::Browser(2))
+        }
         Step::Browser(i) => {
             let steps = [
                 (
@@ -484,6 +546,50 @@ fn advance(step: Step, directory: &Path, host: &Host) -> Option<Step> {
             {
                 return Some(step);
             }
+            let live = find_control(window, "crew-computer-view");
+            if matches!(i, 1 | 2 | 4) && live.is_none() {
+                return Some(step);
+            }
+            assert_eq!(live.is_some(), matches!(i, 1 | 2 | 4));
+            assert_eq!(find_control(window, "crew-page-go").is_some(), i == 2);
+            if let Some(view) = live {
+                assert_eq!(
+                    *host.page.received.lock().expect("acks"),
+                    if i == 4 { 2 } else { 1 }
+                );
+                assert!(window.makeFirstResponder(Some(&view)));
+                send_key(window, "a", 0, Mod::empty());
+                if i == 2 {
+                    send_key(window, "\u{f709}", 97, Mod::empty());
+                    assert!(
+                        control(window, "crew-computer-address")
+                            .downcast_ref::<NSTextField>()
+                            .expect("address")
+                            .currentEditor()
+                            .is_some(),
+                        "F6 leaves the live view"
+                    );
+                    press(window, "crew-page-reload");
+                    assert!(
+                        window.makeFirstResponder(Some(&control(window, "crew-computer-address")))
+                    );
+                    type_field(
+                        window,
+                        "crew-computer-address",
+                        "Address",
+                        "https://orchard.test",
+                    );
+                    press(window, "crew-page-go");
+                }
+                let events = host.page.sent.lock().expect("input").clone();
+                assert_eq!(events.len(), if i == 1 { 0 } else { 4 }, "{events:?}");
+                if i > 1 {
+                    assert!(matches!(&events[0],ComputerInput::Key{key,..} if key=="a"));
+                    assert!(
+                        matches!(&events[3],ComputerInput::Navigate{url} if url=="https://orchard.test")
+                    );
+                }
+            }
             let commands = host.commands.lock().expect("fixture commands").clone();
             assert_eq!(commands, steps[..i].iter().map(|v| v.2).collect::<Vec<_>>());
             if let Some(&(key, image, _)) = steps.get(i) {
@@ -491,6 +597,17 @@ fn advance(step: Step, directory: &Path, host: &Host) -> Option<Step> {
                 assert!(NSAccessibility::accessibilityLabel(&*button)
                     .is_some_and(|name| name.length() > 0));
                 capture(window, directory, image);
+                if matches!(i, 1..=4) {
+                    let hint = control(window, "crew-computer-hint");
+                    assert!(
+                        hint.visibleRect().size.height >= hint.bounds().size.height - 1.,
+                        "clipped hint for {image}"
+                    );
+                }
+                if i == 1 {
+                    window.setContentSize(objc2_foundation::NSSize::new(680., 720.));
+                    return Some(Step::NarrowBrowser);
+                }
                 press(window, key);
                 return Some(Step::Browser(i + 1));
             }
@@ -537,6 +654,8 @@ pub(super) fn run(directory: PathBuf) -> std::io::Result<()> {
     let mut state = fixture();
     state.agents[0].project_path = project.canonicalize()?.display().to_string();
     let host = Host {
+        page: Arc::default(),
+        frame: directory.join("rail.png"),
         root: project.canonicalize()?,
         saved: Arc::new(Mutex::new(state)),
         browser: Arc::new(Mutex::new(ComputerState {

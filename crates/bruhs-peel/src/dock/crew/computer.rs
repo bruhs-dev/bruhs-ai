@@ -1,4 +1,5 @@
 use super::*;
+pub(super) mod live;
 use bruhs_models::local_tools::{ComputerRequest as Command, ComputerState};
 use std::time::Duration;
 
@@ -11,11 +12,13 @@ pub(super) struct Computer {
     revision: u64,
     state: Option<Arc<ComputerState>>,
     busy: bool,
+    changing: bool,
     error: Option<String>,
 }
 
 #[derive(Clone)]
 pub(crate) enum Event {
+    Live(live::Message),
     Read(u64),
     Change(u64, Command),
     Result(u64, Result<Arc<ComputerState>, String>),
@@ -90,7 +93,8 @@ fn change(
 }
 
 impl Crew {
-    pub(super) fn reset_computer(&mut self, cx: &mut Context<Action>) {
+    pub(in crate::dock) fn reset_computer(&mut self, cx: &mut Context<Action>) {
+        self.live.clear(cx);
         cx.cancel(STATUS);
         cx.cancel(POLL);
         self.computer = Computer {
@@ -126,6 +130,7 @@ impl Crew {
         let computer = &self.computer;
         let revision = computer.revision;
         match event {
+            Event::Live(m) => self.receive_screen(m, writable, cx),
             Event::Read(key) if key == revision && !computer.busy => {
                 let next = revision.wrapping_add(1);
                 cx.cancel(POLL);
@@ -153,20 +158,24 @@ impl Crew {
                     cx.cancel(POLL);
                     self.computer.revision = next;
                     self.computer.busy = true;
+                    self.computer.changing = true;
                     self.computer.error = None;
                 }
             }
             Event::Result(key, result) if key == revision && computer.busy => {
                 self.computer.busy = false;
+                self.computer.changing = false;
                 match result {
                     Err(error) => {
+                        self.live.clear(cx);
                         self.computer.state = None;
                         self.computer.error = Some(error);
                     }
                     Ok(state) => {
                         let poll = !state.unsupported;
+                        self.live.reconcile(host.as_ref(), Some(&state), cx);
                         self.computer.state = Some(state);
-                        if poll {
+                        if poll && !self.live.streaming() {
                             cx.after(
                                 POLL,
                                 Duration::from_millis(COMPUTER_POLL_MS),
@@ -197,14 +206,24 @@ impl Crew {
         } else {
             computer_status_line(&gate, state)
         };
+        let line_height = if status.chars().count() > if narrow { 36 } else { 68 } {
+            if narrow {
+                64
+            } else {
+                42
+            }
+        } else {
+            22
+        };
+        let theme = appearance::theme();
         parts.push(
             label("crew-computer-status", status)
                 .control_style(ControlStyle {
                     wrap_label: true,
-                    text: appearance::theme().body,
+                    text: theme.secondary,
                     ..Default::default()
                 })
-                .height(if narrow { 64 } else { 42 }),
+                .height(line_height),
         );
         if !gate.works() {
             parts.push(
@@ -222,6 +241,7 @@ impl Crew {
             return;
         }
         let mut actions = Vec::new();
+        let mut location = self.live.navigation(enabled && !computer.changing, state);
         if let Some(state) = state {
             for (key, title, command) in [
                 ("crew-computer-take", TAKE_CONTROL, Command::TakeControl),
@@ -237,6 +257,9 @@ impl Crew {
                             title,
                             action(Event::Change(computer.revision, command)),
                         )
+                        .control_style(appearance::outline(&theme, theme.window))
+                        .width(appearance::small_action_width(title, 14) + 20)
+                        .height(32)
                         .enabled(enabled && !computer.busy),
                     );
                 }
@@ -245,14 +268,24 @@ impl Crew {
         actions.push(
             button(
                 "crew-computer-refresh",
-                "Refresh status",
+                "Refresh",
                 action(Event::Read(computer.revision)),
             )
+            .control_style(appearance::outline(&theme, theme.window))
+            .width(90)
+            .height(32)
+            .accessibility("Refresh status")
             .enabled(!computer.busy),
         );
-        if narrow && actions.len() > 2 {
-            parts.push(row(actions.drain(..2)).gap(6).height(32));
+        if narrow {
+            parts.push(row(location).gap(6).height(32));
+            if actions.len() > 2 {
+                parts.push(row(actions.drain(..2)).gap(6).height(32));
+            }
+            parts.push(row(actions).gap(6).height(32));
+        } else {
+            location.extend(actions);
+            parts.push(row(location).gap(8).height(32));
         }
-        parts.push(row(actions).gap(6).height(32));
     }
 }

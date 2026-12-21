@@ -33,6 +33,8 @@ mod details;
 mod dock;
 mod usage_plot;
 pub use dock::automations::AutomationHost;
+#[cfg(target_os = "macos")]
+pub use dock::automations::{ComputerFeed, FeedConnector, ScreenUpdate};
 pub use dock::move_in::MoveInHost;
 pub use dock::recording::{MeetingRecorder, RecordingError};
 pub use dock::settings::backup::{BackupHost, BackupReply, BackupRequest};
