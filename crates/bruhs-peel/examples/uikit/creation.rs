@@ -70,6 +70,9 @@ fn advance(stage: Stage) {
 }
 
 pub(super) fn catalog() -> Catalog {
+    if let Some(mode) = crate::projects::preferences::mode() {
+        return crate::projects::preferences::catalog(read_only(), mode);
+    }
     let mut conn = read_only();
     if crate::projects::usage::allowed() {
         conn.device.scopes.insert(MobileScope::Usage);

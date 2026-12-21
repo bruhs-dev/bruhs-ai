@@ -594,3 +594,186 @@ fn usage_history_exposes_chart_points_and_time_breakdown_without_another_read() 
     assert!(ui.node("usage-chart").is_none());
     assert_eq!(ui.take_requests().len(), 1);
 }
+
+#[test]
+fn settings_appearance_exposes_the_selected_choice_and_keeps_it_on_save_failure() {
+    let mut inbox = Inbox::new(vec![], Default::default()).unwrap();
+    let mut connection = phone(vec![], None)
+        .model()
+        .pages
+        .connection
+        .clone()
+        .unwrap();
+    connection.save_appearance = Some(|choice| {
+        if choice == Some(true) {
+            Err(Failure::Storage)
+        } else {
+            Ok(())
+        }
+    });
+    inbox.pages.connection = Some(connection);
+    let mut ui = Session::new(inbox, 390., 844.);
+    assert!(ui.input("settings", Input::Activate));
+    assert_eq!(
+        ui.node("system").unwrap().control.toggled(),
+        Some(true),
+        "settings omitted the selected appearance"
+    );
+    assert!(ui.input("light", Input::Activate));
+    assert_eq!(ui.node("light").unwrap().control.toggled(), Some(true));
+    assert!(ui.input("dark", Input::Activate));
+    assert!(ui.node("page-error").is_some());
+    assert_eq!(ui.node("light").unwrap().control.toggled(), Some(true));
+    assert_eq!(ui.node("dark").unwrap().control.toggled(), Some(false));
+    assert!(ui.input("system", Input::Activate));
+    assert!(ui.node("page-error").is_none());
+}
+
+#[test]
+fn settings_read_only_access_names_the_scope_and_grant_without_requesting_data() {
+    let mut inbox = Inbox::new(vec![], Default::default()).unwrap();
+    let mut connection = phone(vec![], None)
+        .model()
+        .pages
+        .connection
+        .clone()
+        .unwrap();
+    connection.device.scopes = [MobileScope::Read].into();
+    inbox.pages.connection = Some(connection);
+    let mut ui = Session::new(inbox, 390., 844.);
+    assert!(ui.input("settings", Input::Activate));
+    assert!(ui.node("default-model").is_none());
+    assert!(ui.input("sharing", Input::Activate));
+    let permission = |key| {
+        let control = &ui.node(key).unwrap().control;
+        control
+            .accessibility_label()
+            .unwrap_or_else(|| control.name())
+            .to_owned()
+    };
+    assert_eq!(
+        permission("terminal-input"),
+        "Control the active terminal and run shell commands, not allowed",
+        "sharing omitted the scope of terminal control"
+    );
+    assert_eq!(permission("read"), "Read threads, allowed");
+    assert_eq!(
+        permission("prompt"),
+        "Send prompts and replies, not allowed"
+    );
+    assert_eq!(
+        permission("limits"),
+        "View cost, tokens and limits, not allowed"
+    );
+    assert!(ui.input("back", Input::Activate));
+    assert!(ui.node("settings-title").is_some());
+    assert!(ui.take_requests().is_empty());
+}
+
+#[test]
+fn mobile_settings_keeps_compact_controls_reachable_and_hides_expired_grants() {
+    struct Settings(Inbox);
+
+    impl App for Settings {
+        type Action = Action;
+        fn view(&self) -> View<Action> {
+            self.view_for(Rect {
+                width: 320.,
+                height: 248.,
+                ..Default::default()
+            })
+        }
+        fn view_for(&self, bounds: Rect) -> View<Action> {
+            self.0.settings_page(bounds)
+        }
+        fn update(&mut self, action: Action, cx: &mut Context<Action>) {
+            self.0.update(action, cx);
+        }
+    }
+
+    let make = |conn| {
+        let mut inbox = Inbox::new(vec![], Default::default()).unwrap();
+        inbox.pages.tab = Tab::Settings;
+        inbox.pages.connection = conn;
+        Session::with_scroll_areas(Settings(inbox), 320., 248.)
+    };
+    let mut disconnected = make(None);
+    assert!(disconnected.node("offline").is_some());
+    assert!(disconnected.node("sharing").is_none());
+    assert!(disconnected.node("default-model").is_none());
+    assert!(disconnected.input("dark", Input::Activate));
+    assert_eq!(
+        disconnected.node("dark").unwrap().control.toggled(),
+        Some(true)
+    );
+    assert!(disconnected.take_requests().is_empty());
+
+    let mut conn = phone(vec![], None)
+        .model()
+        .pages
+        .connection
+        .clone()
+        .unwrap();
+    conn.device.scopes.insert(MobileScope::Read);
+    conn.host = "https://private.invalid?token=secret".into();
+    conn.device.name = "user:secret@desktop".into();
+    conn.device.expires_at_ms = 0;
+    let mut ui = make(Some(conn));
+    for (width, height) in [(320., 248.), (844., 226.), (375., 320.), (660., 810.)] {
+        ui.resize(width, height);
+        assert!(ui.node("default-model").is_none());
+        assert_eq!(
+            ui.node("settings-host")
+                .unwrap()
+                .control
+                .accessibility_label(),
+            Some("Switch computer, Saved connection, Pairing expired or revoked")
+        );
+        for (key, last) in [
+            ("settings-scroll", "dark"),
+            ("sharing-scroll", "disconnect"),
+        ] {
+            if key == "sharing-scroll" {
+                assert!(ui.input("sharing", Input::Activate));
+                assert_eq!(
+                    ui.node("device").unwrap().control.name(),
+                    "Saved connection"
+                );
+                assert_eq!(ui.node("grant-count").unwrap().control.name(), "0 of 8");
+                assert_eq!(
+                    ui.node("read").unwrap().control.accessibility_label(),
+                    Some("Read threads, not allowed")
+                );
+            }
+            let [area] = ui.scroll_areas() else {
+                panic!("one scrolling settings page")
+            };
+            assert_eq!(area.key, key);
+            assert!(area.viewport.height > 0.);
+            assert_eq!(ui.node(last).unwrap().scroll, Some(key));
+            for node in ui.nodes() {
+                if !matches!(node.control, Control::Label { .. }) {
+                    assert!(
+                        node.bounds.height >= 44. && node.bounds.width >= 44.,
+                        "small {}",
+                        node.key
+                    );
+                }
+                if node.scroll.is_some() {
+                    assert!(
+                        node.bounds.x + node.bounds.width <= area.viewport.width,
+                        "wide {}",
+                        node.key
+                    );
+                    assert!(
+                        node.bounds.y + node.bounds.height <= area.content_height,
+                        "clipped {}",
+                        node.key
+                    );
+                }
+            }
+        }
+        assert!(ui.input("back", Input::Activate));
+        assert!(ui.take_requests().is_empty());
+    }
+}

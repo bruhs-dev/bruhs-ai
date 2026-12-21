@@ -44,7 +44,7 @@ fn action(message: Message) -> Action {
     Action::Connection(Event::Management(Edit(message)))
 }
 
-fn display_origin(value: &str) -> Option<&str> {
+pub(super) fn display_origin(value: &str) -> Option<&str> {
     let address = value
         .strip_prefix("https://")
         .or_else(|| value.strip_prefix("http://"))?;
@@ -56,7 +56,7 @@ fn display_origin(value: &str) -> Option<&str> {
     .then_some(value)
 }
 
-fn display_name(value: &str) -> &str {
+pub(in crate::companion) fn display_name(value: &str) -> &str {
     let value = value.trim();
     if value.is_empty()
         || value.len() > 320

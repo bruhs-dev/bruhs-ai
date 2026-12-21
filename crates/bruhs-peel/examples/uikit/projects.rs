@@ -1,6 +1,8 @@
 use super::ios::{control, press};
 #[path = "keys.rs"]
 mod keys;
+#[path = "preferences.rs"]
+pub(crate) mod preferences;
 #[path = "search.rs"]
 mod search;
 #[path = "usage.rs"]
@@ -200,6 +202,9 @@ pub(super) fn check_paired(root: &UIView) -> Option<&'static str> {
     thread_local! {
         static STAGE: Cell<usize> = const {Cell::new(0)};
         static START: Cell<Option<Instant>>=const {Cell::new(None)};
+    }
+    if let Some(mode) = preferences::mode() {
+        return preferences::check(root, mode);
     }
     if usage::enabled() {
         return usage::check(root);

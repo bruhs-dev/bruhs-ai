@@ -447,7 +447,15 @@ pub fn button(view: &UIButton, name: &str, style: &ControlStyle) {
     } else {
         Alignment::Center
     });
+    let stacked = (style.wrap_label
+        && style.leading
+        && style
+            .trailing_caption
+            .as_ref()
+            .is_some_and(|(text, _)| !text.is_empty()))
+    .then_some(name);
     let text = match (icon, style.trailing) {
+        _ if stacked.is_some() => NSString::from_str(""),
         (Some(_), _) if style.icon_only => NSString::from_str(""),
         (None, _) => NSString::from_str(name),
         (_, true) => NSString::from_str(&format!("{name} ")),
@@ -458,7 +466,7 @@ pub fn button(view: &UIButton, name: &str, style: &ControlStyle) {
     if title.is_some() || view.currentAttributedTitle().is_some() {
         view.setAttributedTitle_forState(title.as_deref().map(|s| s.as_ref()), normal);
     }
-    button_detail(view, style, &ink);
+    button_detail(view, style, &ink, stacked);
     let caption = view.viewWithTag(102);
     if let Some(value) = &style.leading_caption {
         use objc2::MainThreadOnly;
@@ -523,11 +531,17 @@ fn inline_title(
         title.addAttribute_value_range(NSFontAttributeName, &face, range);
         title.addAttribute_value_range(NSForegroundColorAttributeName, ink, range);
         title.addAttribute_value_range(NSAttachmentAttributeName, &attachment, marker);
+        if style.centered && style.wrap_label {
+            let paragraph = NSMutableParagraphStyle::new();
+            paragraph.setAlignment(NSTextAlignment::Center);
+            paragraph.setParagraphSpacing(5.);
+            title.addAttribute_value_range(NSParagraphStyleAttributeName, &paragraph, range);
+        }
     }
     Some(title)
 }
 
-fn button_detail(view: &UIButton, style: &ControlStyle, ink: &UIColor) {
+fn button_detail(view: &UIButton, style: &ControlStyle, ink: &UIColor, stacked: Option<&str>) {
     use objc2::MainThreadOnly;
     use objc2_core_foundation::{CGRect, CGSize};
     use objc2_ui_kit::{NSObjectUIAccessibility, UIImageView};
@@ -596,10 +610,42 @@ fn button_detail(view: &UIButton, style: &ControlStyle, ink: &UIColor) {
         ));
         end -= side + 8.;
     }
+    let leading = view.imageView().map_or(0., |i| i.sizeThatFits(size).width);
+    if let Some(name) = stacked {
+        use objc2::AllocAnyThread;
+        use objc2_ui_kit::{NSFontAttributeName, NSForegroundColorAttributeName};
+        let left = leading + f64::from(style.svg_spacing);
+        let string = NSString::from_str(&format!("{name}\n{text}"));
+        let title =
+            NSMutableAttributedString::initWithString(NSMutableAttributedString::alloc(), &string);
+        let range = NSRange::new(0, name.encode_utf16().count());
+        let paragraph = NSMutableParagraphStyle::new();
+        paragraph.setParagraphSpacing(f64::from(style.text.size) * 0.35);
+        // SAFETY: The title prefix is measured in UTF-16 and the full
+        // range belongs to the composed label. UIKit retains the attributes.
+        unsafe {
+            title.addAttribute_value_range(NSFontAttributeName, &font(style.text), range);
+            title.addAttribute_value_range(NSForegroundColorAttributeName, ink, range);
+            title.addAttribute_value_range(
+                NSParagraphStyleAttributeName,
+                &paragraph,
+                NSRange::new(0, title.length()),
+            );
+        }
+        caption.setTextAlignment(NSTextAlignment::Left);
+        caption.setNumberOfLines(0);
+        caption.setFrame(CGRect::new(
+            CGPoint::new(left, 0.),
+            CGSize::new((end - left).max(0.), size.height),
+        ));
+        caption.setAttributedText(Some(&title));
+        mark.setHidden(!has_icon);
+        return;
+    }
+    caption.setNumberOfLines(1);
     caption.setText(Some(&NSString::from_str(text)));
     caption.setTextAlignment(NSTextAlignment::Right);
     let title = view.titleLabel().map_or(0., |l| l.sizeThatFits(size).width);
-    let leading = view.imageView().map_or(0., |i| i.sizeThatFits(size).width);
     let left = title + leading + 8.;
     caption.setFrame(CGRect::new(
         CGPoint::new(left, 0.),
