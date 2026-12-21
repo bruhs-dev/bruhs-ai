@@ -163,6 +163,7 @@ impl Runtimes {
 impl Sidebar {
     pub(super) fn provider_setup(&mut self, event: Event, cx: &mut Context<Action>) {
         let visible = self.dock.settings.providers
+            && self.dock.settings.custom_provider.is_none()
             && matches!(self.dock.overlay, Overlay::Settings(_))
             && self.dock.roles.choosing.is_none();
         let r = &mut self.dock.runtimes;

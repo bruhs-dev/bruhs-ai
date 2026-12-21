@@ -128,6 +128,12 @@ impl Sidebar {
         &self,
         width: f64,
     ) -> (View<Action>, Option<(&'static str, &'static str)>) {
+        if let Some(editor) = &self.dock.settings.custom_provider {
+            return (
+                editor.view(),
+                Some(("custom-provider-scroll", "Provider settings")),
+            );
+        }
         let runtimes = self.dock.runtimes.view(width, self.terminal.available());
         let Some((card, height)) = self.roles_card() else {
             return (runtimes, None);

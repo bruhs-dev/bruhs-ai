@@ -2,10 +2,11 @@ use super::{
     creation::capture,
     mac::{control, find_control, press, schedule_driver, shortcut, test_window},
 };
-use bruhs_models::agent::AgentProvider;
+use bruhs_models::{agent::AgentProvider, agent_extensions::AcpInstance};
 use bruhs_peel::{
     chat::{
-        desktop_with_files, DesktopServices, FileStore, RuntimeCheck, RuntimeHost, RuntimeState,
+        desktop_with_files, CustomRuntime, DesktopServices, FileStore, RuntimeCheck, RuntimeHost,
+        RuntimeInventory, RuntimeState,
     },
     terminal::{Shell, Status},
 };
@@ -27,11 +28,43 @@ struct Calls {
     attempts: AtomicUsize,
     guides: AtomicUsize,
     tabs: AtomicUsize,
+    custom: std::sync::Mutex<Option<AcpInstance>>,
 }
 
 struct Fixture(Arc<Calls>);
 
 impl RuntimeHost for Fixture {
+    fn inventory(&self) -> RuntimeInventory {
+        let stored = self.0.custom.lock().expect("provider data");
+        RuntimeInventory {
+            builtin: self.check(),
+            custom: Some(Ok(stored
+                .iter()
+                .cloned()
+                .map(|instance| CustomRuntime {
+                    instance,
+                    status: Some(RuntimeState::Ready),
+                })
+                .collect())),
+        }
+    }
+
+    fn edit_instance(
+        &self,
+        before: Option<&AcpInstance>,
+        next: Option<&AcpInstance>,
+    ) -> io::Result<()> {
+        let mut stored = self.0.custom.lock().expect("provider data");
+        assert_eq!(stored.as_ref(), before);
+        if let Some(item) = next {
+            assert_eq!(item.id, "pear-agent");
+            assert_eq!(item.command, "/fixtures/pear-agent");
+        }
+        *stored = next.cloned();
+        drop(stored);
+        Ok(())
+    }
+
     fn offers_setup(&self) -> bool {
         true
     }
@@ -118,6 +151,15 @@ impl Scene {
             "provider-guide",
             "provider-install",
             "terminal",
+            "settings-providers",
+            "acp-add-provider",
+            "acp-command",
+            "acp-name",
+            "acp-providers",
+            "acp-command",
+            "acp-name",
+            "acp-confirm-remove",
+            "acp-add-provider",
         ];
         if find_control(w, ready[step]).is_none() {
             return Some(step);
@@ -177,6 +219,71 @@ impl Scene {
             8 => {
                 assert_eq!(self.calls.tabs.load(SeqCst), 1);
                 capture(w, &self.dir, "prefilled");
+                assert!(shortcut(w, ",", 43, false));
+            }
+            9 => press(w, ready[step]),
+            10 => {
+                if !enabled(ready[step]) {
+                    return Some(step);
+                }
+                press(w, ready[step]);
+            }
+            11 => {
+                super::local_inbox::type_field(w, "acp-command", "/fixtures/pear-agent");
+                capture(w, &self.dir, "custom-command");
+                press(w, "acp-next");
+            }
+            12 => {
+                super::local_inbox::type_field(w, "acp-name", "Pear Agent");
+                capture(w, &self.dir, "custom-details");
+                press(w, "acp-save");
+            }
+            13 => {
+                let list = control(w, "acp-providers")
+                    .downcast::<objc2_app_kit::NSTableView>()
+                    .expect("custom providers");
+                let cell = list
+                    .viewAtColumn_row_makeIfNecessary(0, 0, true)
+                    .expect("custom row");
+                let visible = cell.subviews().to_vec();
+                let found = visible.iter().chain(std::iter::once(&cell)).any(|v| {
+                    v.accessibilityLabel()
+                        .is_some_and(|label| label.to_string().contains("Pear Agent"))
+                });
+                capture(w, &self.dir, "custom-list");
+                assert!(
+                    found,
+                    "custom provider should identify the editable row or its switch"
+                );
+                assert!(w.makeFirstResponder(Some(&list)));
+                super::mac::send_key(
+                    w,
+                    "\u{f701}",
+                    125,
+                    objc2_app_kit::NSEventModifierFlags::empty(),
+                );
+                capture(w, &self.dir, "custom-list");
+                super::mac::enter(w);
+            }
+            14 => {
+                w.setContentSize(objc2_foundation::NSSize::new(610., 570.));
+                press(w, "acp-next");
+            }
+            15 => {
+                capture(w, &self.dir, "custom-compact");
+                press(w, "acp-remove");
+            }
+            16 => {
+                capture(w, &self.dir, "custom-remove");
+                press(w, "acp-confirm-remove");
+            }
+            17 => {
+                if find_control(w, "acp-providers").is_some() {
+                    return Some(step);
+                }
+                assert!(self.calls.custom.lock().expect("provider data").is_none());
+                assert_eq!(self.calls.attempts.load(SeqCst), 2);
+                assert_eq!(self.calls.tabs.load(SeqCst), 1);
                 return None;
             }
             _ => unreachable!(),

@@ -6,12 +6,41 @@ use std::sync::Mutex;
 pub(crate) struct Host {
     pub(crate) disabled: Mutex<HashSet<AgentProvider>>,
     pub(crate) writes: Mutex<Vec<(AgentProvider, bool)>>,
+    pub(crate) instance: Mutex<Option<AcpInstance>>,
     pub(crate) checks: Mutex<usize>,
     pub(crate) fail: bool,
     pub(crate) read_only: bool,
 }
 
 impl RuntimeHost for Host {
+    fn inventory(&self) -> RuntimeInventory {
+        RuntimeInventory {
+            builtin: self.check(),
+            custom: Some(Ok(self
+                .instance
+                .lock()
+                .unwrap()
+                .iter()
+                .cloned()
+                .map(|instance| CustomRuntime {
+                    instance,
+                    status: None,
+                })
+                .collect())),
+        }
+    }
+    fn edit_instance(
+        &self,
+        before: Option<&AcpInstance>,
+        next: Option<&AcpInstance>,
+    ) -> std::io::Result<()> {
+        let mut current = self.instance.lock().unwrap();
+        if current.as_ref() != before {
+            return Err(std::io::Error::other("changed"));
+        }
+        *current = next.cloned();
+        Ok(())
+    }
     fn offers_setup(&self) -> bool {
         true
     }
@@ -552,4 +581,86 @@ fn settings_provider_retries_are_scoped_to_the_original_selection() {
     assert!(!ui.input("provider-terminal", Input::Activate));
     assert!(ui.input("provider-select-claude", Input::Activate));
     assert!(ui.node("provider-error").is_none());
+}
+
+#[test]
+fn settings_providers_add_command_suggests_an_id_and_refuses_invalid_commands() {
+    let host = Arc::new(Host::default());
+    let mut ui = open(&host);
+    run(&mut ui);
+    assert!(
+        ui.input("acp-add-provider", Input::Activate),
+        "Providers has no Add provider action"
+    );
+    assert_eq!(ui.take_focus(), Some("acp-command"));
+    assert!(ui.input("acp-command", Input::Edit("-version".into())));
+    assert!(ui.input("acp-next", Input::Activate));
+    assert!(ui.node("acp-error").is_some());
+    assert!(ui.node("acp-name").is_none());
+    assert!(ui.input("acp-command", Input::Edit("/fixtures/My Agent".into())));
+    assert!(ui.input("acp-next", Input::Activate));
+    assert_eq!(ui.take_focus(), Some("acp-name"));
+    let Control::Field { value, .. } = &ui.node("acp-id").unwrap().control else {
+        panic!()
+    };
+    assert_eq!(value.as_str(), "my-agent");
+    assert!(ui.input("acp-back", Input::Activate));
+    assert!(ui.input("acp-cancel", Input::Activate));
+    assert!(ui.node("acp-command").is_none());
+    assert_eq!(ui.take_focus(), Some("acp-add-provider"));
+    assert!(ui.take_requests().is_empty());
+}
+
+#[test]
+fn settings_providers_keep_literal_arguments_and_refuse_a_stale_custom_provider_removal() {
+    let host = Arc::new(Host::default());
+    let mut ui = open(&host);
+    run(&mut ui);
+    assert!(ui.input("acp-add-provider", Input::Activate));
+    assert!(ui.input("acp-command", Input::Edit("/fixtures/pear".into())));
+    assert!(ui.input(
+        "acp-args",
+        Input::Edit("--name\nOrchard room\n$HOME".into())
+    ));
+    assert!(ui.input("acp-next", Input::Activate));
+    assert!(ui.input("acp-color", Input::Edit("#invalid".into())));
+    assert!(ui.input("acp-save", Input::Activate));
+    assert!(ui.node("acp-error").is_some());
+    assert!(ui.take_requests().is_empty());
+    assert!(ui.input("acp-color", Input::Edit("#8866ff".into())));
+    assert!(ui.input("acp-models", Input::Edit("small\nlarge".into())));
+    assert!(ui.input("acp-save", Input::Activate));
+    assert!(!ui.input("acp-save", Input::Activate));
+    run(&mut ui);
+    run(&mut ui);
+    let original = host.instance.lock().unwrap().clone().unwrap();
+    assert_eq!(original.args, ["--name", "Orchard room", "$HOME"]);
+    assert_eq!(original.models, ["small", "large"]);
+    let row = |ui: &Session<Sidebar>| {
+        let Control::List { rows, .. } = &ui.node("acp-providers").unwrap().control else {
+            panic!()
+        };
+        rows.items()[0].id
+    };
+    let first = row(&ui);
+    assert!(ui.input("acp-providers", Input::Check(first, false)));
+    run(&mut ui);
+    run(&mut ui);
+    assert!(!host.instance.lock().unwrap().as_ref().unwrap().enabled);
+    let updated = row(&ui);
+    assert_ne!(first, updated);
+    assert!(ui.input("acp-providers", Input::Open(updated)));
+    assert!(ui.input("acp-next", Input::Activate));
+    assert!(ui.node("acp-id").is_none());
+    assert!(ui.input("acp-remove", Input::Activate));
+    assert!(ui.input("acp-back", Input::Activate));
+    assert!(ui.input("acp-remove", Input::Activate));
+    assert!(ui.input("acp-confirm-remove", Input::Activate));
+    host.instance.lock().unwrap().as_mut().unwrap().name = "Changed elsewhere".into();
+    run(&mut ui);
+    assert!(ui.node("acp-error").is_some());
+    assert_eq!(
+        host.instance.lock().unwrap().as_ref().unwrap().name,
+        "Changed elsewhere"
+    );
 }

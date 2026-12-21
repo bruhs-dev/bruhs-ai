@@ -12,7 +12,9 @@ pub use crate::dock::inbox::{mail, CalendarUpdates, InboxData, InboxRequest, Inb
 pub use crate::dock::keyboard::{KeymapDisk, KeymapFile};
 pub use crate::dock::settings::code::{CodeHost, CodePreferences};
 pub use crate::dock::settings::diagnostics::{Process, Resources};
-pub use crate::dock::settings::providers::{RuntimeCheck, RuntimeHost, RuntimeState};
+pub use crate::dock::settings::providers::{
+    CustomRuntime, RuntimeCheck, RuntimeHost, RuntimeInventory, RuntimeState,
+};
 pub use crate::dock::settings::{devices, maintenance::MaintenanceHost, plugins, About, Component};
 pub use crate::dock::tasks::handoff::WorkbenchHost;
 pub use crate::model_picker::RuntimeModelHost;
