@@ -163,12 +163,16 @@ impl Suspended {
                 .anchor
                 .and_then(|(at, dy)| Some((next.remap_utf16(&self.text, at..at)?.start, dy)));
             if anchor.is_some() || selection.is_some() {
-                Reading {
+                let reading = Reading {
                     selection,
                     anchor,
                     offset: saved.offset,
+                };
+                reading.restore(view);
+                if anchor.is_some() {
+                    view.layoutIfNeeded();
+                    reading.align(view);
                 }
-                .restore(view);
             }
         } else {
             view.layoutIfNeeded();
@@ -220,14 +224,18 @@ impl Reading {
         }
     }
 
-    fn restore(self, view: &UITextView) {
-        let selection = self.selection.and_then(|range| {
+    fn restore(&self, view: &UITextView) {
+        let selection = self.selection.as_ref().and_then(|range| {
             let start = position(view, range.start)?;
             let end = position(view, range.end)?;
             view.textRangeFromPosition_toPosition(&start, &end)
         });
         view.setSelectedTextRange(selection.as_deref());
         view.layoutIfNeeded();
+        self.align(view);
+    }
+
+    fn align(&self, view: &UITextView) {
         let mut offset = self.offset;
         if let Some((at, dy)) = self.anchor {
             if let Some(pos) = position(view, at) {

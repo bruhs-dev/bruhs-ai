@@ -118,6 +118,7 @@ def check_controls(uid, bundle, device, layout):
         ("paired-short-project", ["--paired", "--grouped-directory", "--short-project"]),
         ("paired-diff", ["--paired", "--diff"]),
         ("paired-diff-dense", ["--paired", "--diff", "--dense-diff"]),
+        ("paired-review-return", ["--paired", "--review-return"]),
         ("paired-follow", ["--paired", "--follow"]),
         ("paired-live", ["--paired", "--live"]),
         ("paired-recovery", ["--paired", "--recovery"]),
@@ -133,6 +134,7 @@ def check_controls(uid, bundle, device, layout):
         check_flows(uid, device, [
             ("saved-offline", ["--saved-offline"]),
             ("paired-diff-dense", ["--paired", "--diff", "--dense-diff"]),
+            ("paired-review-return", ["--paired", "--review-return"]),
             ("thread-link", ["--thread-link"]),
             ("append-link", ["--append-link"]),
             ("repo-link", ["--repo-link"]),

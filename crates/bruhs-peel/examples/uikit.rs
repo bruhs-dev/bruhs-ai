@@ -12,7 +12,9 @@ fn main() {
 fn main() -> std::io::Result<()> {
     std::thread::spawn(|| {
         let interval = if live::enabled() { 5 } else { 250 };
-        for _ in 0..15_000 / interval {
+        let capture = std::env::args().any(|arg| arg == "--capture-review");
+        let timeout = if capture { 90_000 } else { 15_000 };
+        for _ in 0..timeout / interval {
             std::thread::sleep(std::time::Duration::from_millis(interval));
             dispatch2::DispatchQueue::main().exec_async(|| {
                 match std::panic::catch_unwind(ios::check) {

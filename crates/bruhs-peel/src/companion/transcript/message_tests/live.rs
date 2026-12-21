@@ -1462,3 +1462,36 @@ fn phone_link_host_cold_restore_keeps_the_review_after_preparing_on_the_saved_co
     assert_eq!(open.control.name(), "Append to saved draft");
     assert!(ui.take_requests().is_empty());
 }
+
+#[test]
+fn phone_diff_review_retains_only_the_open_foreground_document() {
+    let mut model = inbox(true, "keep");
+    let conn = model.pages.connection.as_mut().unwrap();
+    conn.device.scopes.insert(MobileScope::Diff);
+    conn.read = Arc::new(|_| Err(Failure::Unavailable));
+    let mut ui = Session::with_scroll_areas(Paired::with_test_inbox(model), 390., 844.);
+    let Control::Document { text, .. } = &ui.node("history").unwrap().control else {
+        panic!("missing history");
+    };
+    let history = text.clone();
+    assert!(ui.model().suspended_document().is_none());
+    assert!(ui.input("view-diff", Input::Activate));
+    let id = ui
+        .model()
+        .suspended_document()
+        .expect("diff review discarded its transcript identity");
+    assert!(peel::TextBuffer::for_document(&id)
+        .snapshot()
+        .same_document(&history));
+    assert!(ui.input("back", Input::Activate));
+    assert!(ui.model().suspended_document().is_none());
+    assert!(ui.input("view-diff", Input::Activate));
+    ui.set_active(false);
+    assert!(ui.model().suspended_document().is_none());
+    ui.set_active(true);
+    assert!(ui.model().suspended_document().is_some());
+    ui.dispatch(Action::Connection(
+        crate::companion::paired::Event::Disconnect,
+    ));
+    assert!(ui.model().suspended_document().is_none());
+}

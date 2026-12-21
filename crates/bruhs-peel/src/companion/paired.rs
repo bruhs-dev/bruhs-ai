@@ -518,6 +518,22 @@ impl App for Paired {
         }
     }
 
+    fn suspended_document(&self) -> Option<peel::DocumentId> {
+        if !self.foreground || self.incoming.is_some() || self.link.is_some() {
+            return None;
+        }
+        let Screen::Open(inbox) = &self.screen else {
+            return None;
+        };
+        if !inbox.foreground || inbox.opening.is_some() || inbox.changes.is_none() {
+            return None;
+        }
+        match inbox.history.as_ref()? {
+            super::History::Ready(transcript) => Some(transcript.document.clone()),
+            _ => None,
+        }
+    }
+
     fn bottom_safe_area_limit(&self) -> Option<u16> {
         if self.incoming.is_some() || self.link.is_some() {
             return None;
