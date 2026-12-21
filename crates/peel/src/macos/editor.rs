@@ -576,7 +576,12 @@ impl Editor {
     ) {
         let previous = self.surface.get();
         self.style(style);
-        self.view.setAccessibilityLabel(Some(name));
+        let description = style
+            .and_then(|s| s.accessibility_label.as_deref())
+            .filter(|s| !s.is_empty())
+            .map(NSString::from_str);
+        self.view
+            .setAccessibilityLabel(Some(description.as_deref().unwrap_or(name)));
         let changed = self.id.replace(Some(document_id)) != Some(document_id)
             || previous != self.surface.get();
         self.delegate.ivars().command.set(command);

@@ -100,6 +100,7 @@ pub(crate) struct Crew {
     snapshot: Arc<ReactiveSnapshot>,
     targets: Vec<Target>,
     rows: Rows,
+    portrait: Option<Arc<peel::RowMark>>,
     first: u64,
     selected: Option<Target>,
     tab: Tab,
@@ -205,6 +206,7 @@ impl Crew {
         self.first += self.targets.len() as u64 + 1;
         self.targets.clear();
         self.rows = self.rail();
+        self.refresh_portrait();
         self.routine_agent().cloned()
     }
     fn install(
@@ -233,6 +235,13 @@ impl Crew {
         self.index = 0;
         self.open_history(host, cx);
     }
+    fn refresh_portrait(&mut self) {
+        if cfg!(target_os = "macos") {
+            self.portrait = self
+                .bruh()
+                .map(|b| rail::portrait(face_view(&b.look, b.status, 0, true), 48.));
+        }
+    }
     fn open_history(&mut self, host: Arc<dyn AutomationHost>, cx: &mut Context<Action>) {
         self.mentions.clear();
         cx.cancel(HISTORY);
@@ -241,6 +250,7 @@ impl Crew {
         self.cursor = None;
         self.messages.clear();
         self.runs.clear();
+        self.refresh_portrait();
         if let Some(agent) = self.agent() {
             let id = &agent.id;
             self.runs = self

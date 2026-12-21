@@ -28,9 +28,9 @@ fn wake(at: bruhs_models::EpochMs, today: calendar::Date) -> (String, String) {
     (full, short)
 }
 
-fn portrait(face: FaceView) -> Arc<RowMark> {
+pub(super) fn portrait(face: FaceView, side: f32) -> Arc<RowMark> {
     let units = |x: f32| (x * 64.).round().to_u16_saturating();
-    let mut dots: Vec<_> = bruhs_models::logic::dither::bruh_dots_styled(RAIL_FACE_PX, &face.style)
+    let mut dots: Vec<_> = bruhs_models::logic::dither::bruh_dots_styled(side, &face.style)
         .into_iter()
         .map(|d| MarkDot {
             x: units(d.x),
@@ -41,18 +41,18 @@ fn portrait(face: FaceView) -> Arc<RowMark> {
         })
         .collect();
     if let Some(ring) = face.ring_rgb {
-        let center = units(RAIL_FACE_PX / 2.);
+        let center = units(side / 2.);
         dots.push(MarkDot {
             x: center,
             y: center,
-            radius: units(RAIL_FACE_PX * RING_RADIUS),
+            radius: units(side * RING_RADIUS),
             stroke: units(RING_STROKE_PX),
             color: Rgb::from_hex(ring),
         });
     }
     Arc::new(
         RowMark::new(String::new(), TextStyle::default(), 0)
-            .with_dots(RAIL_FACE_PX.to_u16_saturating(), dots.into()),
+            .with_dots(side.to_u16_saturating(), dots.into()),
     )
 }
 
@@ -143,7 +143,11 @@ fn chip(entry: &Entry, t: peel::Theme) -> View<()> {
 fn cell(i: &Item, t: peel::Theme, entry: Option<&Entry>) -> View<()> {
     let icon = match entry {
         Some(e) => ControlStyle {
-            row_mark: Some(e.mark.get_or_init(|| portrait(e.face)).clone()),
+            row_mark: Some(
+                e.mark
+                    .get_or_init(|| portrait(e.face, RAIL_FACE_PX))
+                    .clone(),
+            ),
             svg_size: Some(20),
             ..Default::default()
         },

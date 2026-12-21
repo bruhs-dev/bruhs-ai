@@ -30,7 +30,7 @@ pub(super) fn framed_field<A>(control: &Control<A>) -> bool {
 }
 
 pub(super) fn is_image<A>(control: &Control<A>) -> bool {
-    matches!(control,Control::Label{style:Some(style),..} if style.svg.is_some())
+    matches!(control,Control::Label{style:Some(style),..} if style.svg.is_some() || style.row_mark.is_some())
 }
 
 define_class!(
@@ -495,10 +495,16 @@ impl Mounted {
                     style: Some(hints), ..
                 },
             ) => {
-                let tint = hints.text.foreground.map(style::color);
-                let image = hints
-                    .svg
-                    .and_then(|bytes| style::svg(bytes, tint.is_some(), 16, 0, 0));
+                let tint = hints
+                    .text
+                    .foreground
+                    .filter(|_| hints.row_mark.is_none())
+                    .map(style::color);
+                let image = hints.row_mark.as_ref().map(style::mark).or_else(|| {
+                    hints
+                        .svg
+                        .and_then(|bytes| style::svg(bytes, tint.is_some(), 16, 0, 0))
+                });
                 widget.setImage(image.as_deref());
                 widget.setContentTintColor(tint.as_deref());
                 widget.setAccessibilityElement(!name.is_empty());
@@ -517,6 +523,8 @@ impl Mounted {
                 let wrap = hints.as_ref().is_some_and(|s| s.wrap_label);
                 widget.setLineBreakMode(if wrap {
                     NSLineBreakMode::ByWordWrapping
+                } else if hints.as_ref().is_some_and(|s| s.truncate_tail) {
+                    NSLineBreakMode::ByTruncatingTail
                 } else {
                     NSLineBreakMode::ByClipping
                 });

@@ -114,6 +114,8 @@ impl AutomationHost for Host {
 #[derive(Debug, Clone, Copy)]
 enum Step {
     Chat,
+    Narrow,
+    Restore,
     Crew,
     Room,
     Workflows,
@@ -148,6 +150,43 @@ fn advance(step: Step, directory: &Path, _: &Host) -> Option<Step> {
             assert!(window.makeFirstResponder(Some(&chat)));
             replace(&chat, DRAFT);
             assert!(shortcut(window, "b", 11, true));
+            Some(Step::Narrow)
+        }
+        Step::Narrow => {
+            window.setContentSize(objc2_foundation::NSSize::new(680., 720.));
+            Some(Step::Restore)
+        }
+        Step::Restore => {
+            capture(window, directory, "narrow");
+            let job = control(window, "crew-job-line")
+                .downcast::<NSTextField>()
+                .expect("Crew instructions");
+            assert_eq!(
+                job.lineBreakMode(),
+                objc2_app_kit::NSLineBreakMode::ByTruncatingTail
+            );
+            assert!(job.stringValue().to_string().ends_with("steps."));
+            for (key, minimum) in [
+                ("crew-edit", 78.),
+                ("crew-memory", 95.),
+                ("crew-routines", 80.),
+            ] {
+                let tab = control(window, key);
+                assert!(
+                    tab.bounds().size.width >= minimum,
+                    "{key} clipped at {:?}",
+                    tab.bounds()
+                );
+            }
+            let message = field("crew-write");
+            let scroll = message.enclosingScrollView().expect("message scroller");
+            let editor = scroll.convertRect_toView(scroll.bounds(), None);
+            let send = control(window, "crew-send");
+            let send = send.convertRect_toView(send.bounds(), None);
+            assert!((send.origin.y - editor.origin.y).abs() < 1.);
+            assert!(send.origin.x >= editor.origin.x + editor.size.width);
+            assert!(send.origin.x + send.size.width <= 680.);
+            window.setContentSize(objc2_foundation::NSSize::new(1280., 820.));
             Some(Step::Crew)
         }
         Step::Crew => {
@@ -169,7 +208,24 @@ fn advance(step: Step, directory: &Path, _: &Host) -> Option<Step> {
             let step = list.rectOfRow(1).origin.y - list.rectOfRow(0).origin.y;
             eprintln!("Crew row spacing {step}, labels {ada} / {sol}");
             assert!((step - 34.).abs() < 0.5);
+            let face = control(window, "crew-face")
+                .downcast::<objc2_app_kit::NSImageView>()
+                .expect("Crew portrait");
+            assert_eq!(face.image().expect("a rendered portrait").size().width, 48.);
+            assert!(NSAccessibility::accessibilityLabel(&*face)
+                .expect("accessible portrait")
+                .to_string()
+                .contains("Ada"));
+            let message = field("crew-write");
+            let scroll = message.enclosingScrollView().expect("message scroller");
+            let editor = scroll.convertRect_toView(scroll.bounds(), None);
+            let send = control(window, "crew-send");
+            let send = send.convertRect_toView(send.bounds(), None);
+            eprintln!("Crew message {editor:?} send {send:?}");
             capture(window, directory, "rail");
+            assert_eq!(editor.size.height, 56.);
+            assert!((send.origin.x + send.size.width - editor.origin.x - 720.).abs() < 1.);
+            assert!((send.origin.y - editor.origin.y).abs() < 1.);
             assert!(row_name(&list, 2).contains("Harvest"));
             for index in 0..3 {
                 let cell = list

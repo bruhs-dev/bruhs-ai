@@ -22,7 +22,152 @@ fn composer(
     })
 }
 
+fn reading_column(content: View<Action>) -> View<Action> {
+    row([spacer(), content.width(720), spacer()]).gap(0)
+}
+
 impl Crew {
+    fn mac_header(&self, enabled: bool, compact: bool) -> Option<View<Action>> {
+        let b = self.bruh()?;
+        let a = self.agent()?;
+        let status = self
+            .targets
+            .iter()
+            .position(|t| self.selected.as_ref() == Some(t))
+            .and_then(|i| self.rows.items().get(i))
+            .and_then(|row| row.detail.as_deref())
+            .unwrap_or_else(|| b.status.label());
+        let face = label("crew-face", format!("{} · {}", b.name, b.status.label()))
+            .control_style(ControlStyle {
+                row_mark: self.portrait.clone(),
+                ..Default::default()
+            })
+            .width(48)
+            .height(48);
+        let description = column([
+            heading("crew-name-heading", &b.name)
+                .control_style(ControlStyle {
+                    text: appearance::theme().heading,
+                    truncate_tail: true,
+                    ..Default::default()
+                })
+                .height(22),
+            label("crew-job-line", job_line(&a.instructions))
+                .control_style(ControlStyle {
+                    text: appearance::theme().body,
+                    truncate_tail: true,
+                    ..Default::default()
+                })
+                .height(18),
+            label("crew-status-line", status.to_owned())
+                .control_style(ControlStyle {
+                    truncate_tail: true,
+                    text: appearance::theme().secondary,
+                    ..Default::default()
+                })
+                .height(18),
+        ])
+        .gap(0);
+        let stop = if b.status == BruhStatus::Paused {
+            "Resume"
+        } else {
+            "Stop"
+        };
+        let stop = button("crew-stop", stop, edit(Edit::Review(Intent::Stop)))
+            .enabled(enabled)
+            .height(28)
+            .width(if stop == "Stop" { 52 } else { 68 });
+        Some(if compact {
+            column([
+                row([face, description]).gap(12).height(60).center_items(),
+                row([stop, spacer()]).height(28),
+            ])
+            .gap(8)
+            .height(96)
+        } else {
+            row([face, description, stop])
+                .gap(12)
+                .height(60)
+                .center_items()
+        })
+    }
+
+    fn mac_tabs(&self, enabled: bool, compact: bool) -> View<Action> {
+        let controls = appearance::controls();
+        let surface = appearance::theme().window;
+        let choice = |key, title, tab| (key, title, edit(Edit::Tab(tab)), self.tab == tab);
+        let memory = self.proposals().len();
+        let requests = self.requests().len();
+        let memory = if memory > 99 {
+            "Memory (99+)".into()
+        } else if memory > 0 {
+            format!("Memory ({memory})")
+        } else {
+            "Memory".into()
+        };
+        let requests = if requests > 99 {
+            "Requests (99+)".into()
+        } else if requests > 0 {
+            format!("Requests ({requests})")
+        } else {
+            "Requests".into()
+        };
+        let chat = choice("crew-conversation", "Chat", Tab::Chat);
+        let memory = choice("crew-memory", &memory, Tab::Memory);
+        let routines = choice("crew-routines", "Routines", Tab::Routines);
+        let requests = choice("crew-requests", &requests, Tab::Requests);
+        let access = choice("crew-access", "Access", Tab::Access);
+        let settings = button("crew-edit", "Settings", edit(Edit::Modify))
+            .enabled(enabled)
+            .width(84)
+            .height(28);
+        if compact {
+            column([
+                controls.segmented("crew-tabs", surface, [chat, memory, routines]),
+                row([
+                    controls.segmented("crew-more-tabs", surface, [requests, access]),
+                    settings,
+                ])
+                .gap(6)
+                .height(32)
+                .center_items(),
+            ])
+            .gap(4)
+            .height(68)
+        } else {
+            row([
+                controls.segmented_fit(
+                    "crew-tabs",
+                    surface,
+                    [chat, memory, routines, requests, access],
+                ),
+                settings,
+                spacer(),
+            ])
+            .gap(6)
+            .height(32)
+            .center_items()
+        }
+    }
+    fn mac_message(&self, enabled: bool) -> View<Action> {
+        let theme = appearance::theme();
+        let editor = peel::editor(WRITE, "Message", self.rev, self.draft(), |text| {
+            let caret = text.len();
+            edit(Edit::Draft(text, Some(caret)))
+        })
+        .control_style(ControlStyle {
+            accessibility_label: Some("Message this bruh".into()),
+            text_padding: Some((16, 10)),
+            fill: Some(theme.surface),
+            ..appearance::outline(&theme, theme.surface)
+        });
+        let send = button("crew-send", "Send", edit(Edit::Review(Intent::Send)))
+            .enabled(enabled && !self.draft().trim().is_empty())
+            .background(peel::Rgb::from_hex(appearance::prose().palette.accent[3]))
+            .corner_radius(8)
+            .height(28);
+        reading_column(row([editor, column([spacer(), send]).width(50).gap(0)]).gap(8)).height(56)
+    }
     fn list(&self) -> View<Action> {
         let selected = self
             .targets
@@ -138,7 +283,9 @@ impl Crew {
         .height(32)
     }
     fn content(&self, parts: &mut Vec<View<Action>>, enabled: bool, compact: bool) {
-        if self.bruh().is_some() {
+        if self.bruh().is_some() && cfg!(target_os = "macos") {
+            parts.push(self.mac_tabs(enabled, compact));
+        } else if self.bruh().is_some() {
             let count = self.requests().len();
             let proposals = self.proposals().len();
             let tab = |id, name: &str, n, tab| {
@@ -156,27 +303,12 @@ impl Crew {
                     control
                 }
             };
-            let mut tabs = vec![
-                tab(
-                    "crew-conversation",
-                    if cfg!(target_os = "macos") {
-                        "Chat"
-                    } else {
-                        "Messages"
-                    },
-                    0,
-                    Tab::Chat,
-                ),
+            let tabs = vec![
+                tab("crew-conversation", "Messages", 0, Tab::Chat),
                 tab("crew-memory", "Memory", proposals, Tab::Memory),
+                tab("crew-requests", "Requests", count, Tab::Requests),
+                tab("crew-access", "Access", 0, Tab::Access),
             ];
-            if cfg!(target_os = "macos") {
-                tabs.push(tab("crew-routines", "Routines", 0, Tab::Routines));
-            }
-            tabs.push(tab("crew-requests", "Requests", count, Tab::Requests));
-            tabs.push(tab("crew-access", "Access", 0, Tab::Access));
-            if compact && tabs.len() > 4 {
-                parts.push(row(tabs.drain(..3)).height(32).gap(6));
-            }
             parts.push(row(tabs).height(32).gap(6));
         }
         if self.tab == Tab::Routines {
@@ -198,7 +330,7 @@ impl Crew {
             parts.push(button("crew-earlier", LOAD_EARLIER, edit(Edit::Earlier)).height(28));
         }
         if let Some(detail) = &self.detail {
-            parts.push(document(
+            let transcript = document(
                 "crew-transcript",
                 if self.tab == Tab::Access {
                     "Bruh access"
@@ -206,7 +338,16 @@ impl Crew {
                     "Crew conversation"
                 },
                 detail.clone(),
-            ));
+            );
+            if cfg!(target_os = "macos") && self.tab == Tab::Chat && self.bruh().is_some() {
+                parts.push(reading_column(transcript.control_style(ControlStyle {
+                    fill: Some(appearance::theme().window),
+                    text_padding: Some((0, 10)),
+                    ..Default::default()
+                })));
+            } else {
+                parts.push(transcript);
+            }
         }
         if self.tab == Tab::Access {
             self.permission_controls(parts, enabled);
@@ -226,6 +367,8 @@ impl Crew {
                 );
             } else if let Some(reason) = self.block().filter(|_| self.tab == Tab::Chat) {
                 parts.push(note("crew-paused", reason).height(40));
+            } else if cfg!(target_os = "macos") && self.tab == Tab::Chat && self.bruh().is_some() {
+                parts.push(self.mac_message(enabled));
             } else {
                 let caption = if self.room().is_some() {
                     "Post to the room · Use @name to hand off work"
@@ -506,10 +649,17 @@ impl Sidebar {
             .padding(8)
             .gap(6)
     }
-    pub(in crate::dock) fn crew_view(&self, compact: bool) -> View<Action> {
+    pub(in crate::dock) fn crew_view(&self, compact: bool, bounds: Rect) -> View<Action> {
         let page = &self.dock.crew;
         let enabled = self.can_change_automations() && page.writable();
         let side = self.visible && !compact;
+        let pane_width = bounds.width
+            - if side {
+                f64::from(bruhs_ui::tokens::SIDEBAR_WIDTH)
+            } else {
+                0.
+            };
+        let narrow = cfg!(target_os = "macos") && pane_width < 610.;
         let mut parts = vec![row([
             self.dock_back(compact),
             heading("crew-heading", "Crew"),
@@ -539,63 +689,70 @@ impl Sidebar {
         if page.loading {
             parts.push(note("crew-load", "Loading Crew…"));
         } else if page.detail.is_some() {
-            let mut heading_row = Vec::new();
-            if let Some(b) = page.bruh() {
-                let style = face_view(&b.look, b.status, 0, true).style;
-                let mut scene = peel::Scene::new(appearance::theme().window);
-                for dot in bruhs_models::logic::dither::bruh_dots_styled(34., &style) {
-                    scene.fill(
-                        dot.x - dot.radius,
-                        dot.y - dot.radius,
-                        2. * dot.radius,
-                        2. * dot.radius,
-                        peel::Rgb::from_hex(dot.rgb_in(&style)),
+            if let Some(header) = cfg!(target_os = "macos")
+                .then(|| page.mac_header(enabled, narrow))
+                .flatten()
+            {
+                parts.push(header);
+            } else {
+                let mut heading_row = Vec::new();
+                if let Some(b) = page.bruh() {
+                    let style = face_view(&b.look, b.status, 0, true).style;
+                    let mut scene = peel::Scene::new(appearance::theme().window);
+                    for dot in bruhs_models::logic::dither::bruh_dots_styled(34., &style) {
+                        scene.fill(
+                            dot.x - dot.radius,
+                            dot.y - dot.radius,
+                            2. * dot.radius,
+                            2. * dot.radius,
+                            peel::Rgb::from_hex(dot.rgb_in(&style)),
+                        );
+                    }
+                    heading_row.push(
+                        peel::canvas(
+                            "crew-face",
+                            format!("{} · {}", b.name, b.status.label()),
+                            scene,
+                        )
+                        .width(34)
+                        .height(34),
                     );
+                    heading_row.push(heading("crew-name-heading", &b.name));
+                    let stop = if b.status == BruhStatus::Paused {
+                        "Resume"
+                    } else {
+                        "Stop"
+                    };
+                    heading_row.push(
+                        button("crew-stop", stop, edit(Edit::Review(Intent::Stop)))
+                            .enabled(enabled)
+                            .width(76),
+                    );
+                } else if let Some(r) = page.room() {
+                    heading_row.push(heading("crew-name-heading", &r.name));
                 }
                 heading_row.push(
-                    peel::canvas(
-                        "crew-face",
-                        format!("{} · {}", b.name, b.status.label()),
-                        scene,
-                    )
-                    .width(34)
-                    .height(34),
-                );
-                heading_row.push(heading("crew-name-heading", &b.name));
-                let stop = if b.status == BruhStatus::Paused {
-                    "Resume"
-                } else {
-                    "Stop"
-                };
-                heading_row.push(
-                    button("crew-stop", stop, edit(Edit::Review(Intent::Stop)))
+                    button("crew-edit", "Settings", edit(Edit::Modify))
                         .enabled(enabled)
-                        .width(76),
+                        .width(84),
                 );
-            } else if let Some(r) = page.room() {
-                heading_row.push(heading("crew-name-heading", &r.name));
+                parts.push(row(heading_row).height(34).center_items());
+                if let (Some(a), Some(b)) = (page.agent(), page.bruh()) {
+                    parts.push(
+                        note(
+                            "crew-job-line",
+                            format!(
+                                "{} · {} · {}",
+                                b.status.label(),
+                                b.access.level.label(),
+                                job_line(&a.instructions)
+                            ),
+                        )
+                        .height(24),
+                    );
+                }
             }
-            heading_row.push(
-                button("crew-edit", "Settings", edit(Edit::Modify))
-                    .enabled(enabled)
-                    .width(84),
-            );
-            parts.push(row(heading_row).height(34).center_items());
-            if let (Some(a), Some(b)) = (page.agent(), page.bruh()) {
-                parts.push(
-                    note(
-                        "crew-job-line",
-                        format!(
-                            "{} · {} · {}",
-                            b.status.label(),
-                            b.access.level.label(),
-                            job_line(&a.instructions)
-                        ),
-                    )
-                    .height(24),
-                );
-            }
-            page.content(&mut parts, enabled, compact);
+            page.content(&mut parts, enabled, compact || narrow);
             if page.routine_agent().is_some() {
                 self.automation_content(&mut parts, compact);
             }

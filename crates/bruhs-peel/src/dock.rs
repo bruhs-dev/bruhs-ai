@@ -208,7 +208,7 @@ impl Sidebar {
         Some(match self.dock.page {
             Page::Chat => return None,
             Page::Workbench => self.workbench_view(compact),
-            Page::Crew => self.crew_view(compact),
+            Page::Crew => self.crew_view(compact, bounds),
             Page::Automations => self.automation_view(compact),
             Page::Search => self.search_view(compact),
             Page::Terminal => self.terminal_page(compact, bounds),

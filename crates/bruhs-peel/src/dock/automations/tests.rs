@@ -497,8 +497,8 @@ fn crew_routines_keep_the_selected_agent_and_store_only_the_routine_prompt() {
     assert!(!saved.enabled && !saved.auto_run);
     press(&mut ui, "crew-conversation");
     assert_eq!(
-        ui.node("crew-write").unwrap().control.name(),
-        "Message this bruh"
+        ui.node("crew-write").unwrap().control.accessibility_label(),
+        Some("Message this bruh")
     );
 }
 

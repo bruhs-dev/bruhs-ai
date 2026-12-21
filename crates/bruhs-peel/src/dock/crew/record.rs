@@ -125,7 +125,9 @@ impl Crew {
             },
             Tab::Chat => {
                 let lines = transcript(&a.id, &self.runs, &self.snapshot.outbox);
-                if lines.is_empty() {
+                if lines.is_empty() && cfg!(target_os = "macos") {
+                    buffer.push_styled("Nothing here yet. Say hi.", appearance::theme().secondary);
+                } else if lines.is_empty() {
                     line(
                         &mut buffer,
                         &a.name,

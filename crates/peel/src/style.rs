@@ -179,6 +179,8 @@ pub struct ControlStyle {
     pub centered: bool,
     /// Allow desktop labels to wrap within the height reserved by the view.
     pub wrap_label: bool,
+    /// AppKit shows an ellipsis when a single-line label is too wide.
+    pub truncate_tail: bool,
     /// Let a UIKit document shrink to its wrapped content within its allotted height.
     pub fit_document: bool,
     /// Desktop documents normally soft-wrap at the viewport edge. Opt into

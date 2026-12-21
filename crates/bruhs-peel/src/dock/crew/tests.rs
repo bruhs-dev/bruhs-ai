@@ -965,3 +965,54 @@ fn crew_and_workflows_tabs_share_the_agents_sidebar_and_keep_drafts_when_switchi
     assert_eq!(ui.model().dock.crew.draft(), "Do not send");
     assert!(host.writes.lock().unwrap().is_empty());
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn crew_mac_conversation_aligns_the_transcript_and_compact_composer_at_each_width() {
+    let mut state = data();
+    state.runs.clear();
+    state.outbox.clear();
+    let (mut ui, _) = open(state, false);
+    for width in [1280., 840., 680., 390.] {
+        ui.resize(width, 820.);
+        let editor = ui.node(WRITE).unwrap().bounds;
+        let send = ui.node("crew-send").unwrap().bounds;
+        let transcript = ui.node("crew-transcript").unwrap().bounds;
+        assert!(
+            send.x >= editor.x + editor.width,
+            "Send is on a separate line"
+        );
+        assert_eq!(send.y + send.height, editor.y + editor.height);
+        assert_eq!(editor.height, 56.);
+        assert_eq!(transcript.x, editor.x);
+        assert_eq!(send.x + send.width, transcript.x + transcript.width);
+        assert!(transcript.width <= 720. && transcript.height > 50.);
+        assert!(ui.node("crew-message-caption").is_none());
+        assert!(ui.node("crew-edit").unwrap().bounds.width >= 78.);
+        assert!(ui.node("crew-memory").unwrap().bounds.width >= 95.);
+        assert_eq!(doc(&ui, "crew-transcript"), "Nothing here yet. Say hi.");
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn crew_mac_header_exposes_the_current_face_and_wake_without_repeating_the_name() {
+    let mut state = data();
+    state.bruhs[0].next_wake_ms = Some(bruhs_models::EpochMs::saturating_from_i64(
+        1_800_000_000_000,
+    ));
+    let (ui, _) = open(state, false);
+    let face = ui.node("crew-face").unwrap();
+    assert_eq!(face.bounds.width, 48., "Missing full Crew portrait");
+    assert_eq!(face.bounds.height, 48.);
+    assert!(face.control.name().contains("Ada"));
+    assert!(matches!(&face.control, Control::Label { style: Some(s), .. } if s.row_mark.is_some()));
+    assert_eq!(
+        ui.node("crew-status-line").unwrap().control.name(),
+        ui.model().dock.crew.rows.items()[0]
+            .detail
+            .as_deref()
+            .unwrap()
+    );
+    assert!(ui.node("crew-job-line").unwrap().bounds.width > 200.);
+}
