@@ -10,6 +10,13 @@ use std::{
     rc::Rc,
 };
 
+#[cfg(test)]
+mod tests;
+
+fn profile_uuid(id: [u8; 16]) -> Retained<NSUUID> {
+    NSUUID::from_bytes(id)
+}
+
 #[derive(Clone, Default)]
 pub(crate) struct NativePage(Rc<OnceCell<Page>>);
 
@@ -28,7 +35,7 @@ impl WebSession {
                 // SAFETY: WebSession::new requires macOS 14+ and a nonzero identifier.
                 unsafe {
                     let store =
-                        WKWebsiteDataStore::dataStoreForIdentifier(&NSUUID::from_bytes(id), mtm);
+                        WKWebsiteDataStore::dataStoreForIdentifier(&profile_uuid(id), mtm);
                     config.setWebsiteDataStore(&store);
                 }
             }
