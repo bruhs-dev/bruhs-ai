@@ -11,6 +11,9 @@ use std::{
     time::{Duration, Instant},
 };
 
+#[path = "capture/reopen.rs"]
+mod reopen;
+
 const CHAT: &str = "Prepare the orchard review 🍊";
 const DESTINATIONS: [(&str, &str); 5] = [
     ("task", "work_items"),
@@ -29,6 +32,9 @@ fn fill(editor: &NSTextView, text: &str) {
 }
 
 fn advance(directory: &Path, workspace: &Path, index: usize) -> Option<usize> {
+    if index > DESTINATIONS.len() {
+        return reopen::advance(directory, workspace, index);
+    }
     let window = test_window();
     if find_control(&window, "draft").is_none() || find_control(&window, "capture-saving").is_some()
     {
@@ -49,7 +55,7 @@ fn advance(directory: &Path, workspace: &Path, index: usize) -> Option<usize> {
         let capture = &disk["captures"][0];
         assert_eq!(
             disk["captures"].as_array().expect("capture list").len(),
-            index
+            index + 2
         );
         let target = if kind == "contact" {
             &disk[table]["records"][0]
@@ -64,7 +70,9 @@ fn advance(directory: &Path, workspace: &Path, index: usize) -> Option<usize> {
         }
         println!("AppKit {kind} link and chat focus passed");
     }
-    let (kind, _) = DESTINATIONS.get(index)?;
+    let Some((kind, _)) = DESTINATIONS.get(index) else {
+        return reopen::advance(directory, workspace, index);
+    };
     assert!(shortcut(&window, " ", 49, true));
     press(&window, &format!("capture-{kind}"));
     let editor = control(&window, "capture-text")
@@ -161,6 +169,7 @@ pub(super) fn run(directory: PathBuf) -> std::io::Result<()> {
     fs::create_dir(&project)?;
     fs::create_dir_all(&directory)?;
     let path = root.path().join("desktop.json");
+    reopen::seed(&path)?;
     let services = DesktopServices::from(FileStore::new(|_, _| unreachable!(), |_| false))
         .with_desktop_workspace(path.clone())
         .with_live_store(path);

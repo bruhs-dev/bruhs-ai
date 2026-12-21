@@ -28,11 +28,12 @@ impl Form {
         let stack_icons = cfg!(target_os = "macos") && width >= 320.;
         let theme = appearance::theme();
         let saving = self.pending.is_some();
+        let editing = self.original.is_some();
         let choice = |&kind: &Kind| {
             let (key, icon) = kind_control(kind);
             let selected = self.kind == kind;
             let control = button(key, kind.label(), edit(Edit::Kind(kind)))
-                .enabled(!saving)
+                .enabled(!saving && (!editing || selected))
                 .radio_group("capture-kind", selected)
                 .control_style(ControlStyle {
                     text: appearance::small_action(),
@@ -55,7 +56,15 @@ impl Form {
                 control
             }
         };
-        let mut children = vec![heading("capture-title", "Capture anything").height(26)];
+        let mut children = vec![heading(
+            "capture-title",
+            if editing {
+                "Edit capture"
+            } else {
+                "Capture anything"
+            },
+        )
+        .height(26)];
         for group in Kind::ALL.chunks(if compact { 3 } else { 5 }) {
             children.push(row(group.iter().map(choice)).gap(3).height(if stack_icons {
                 52
@@ -89,6 +98,13 @@ impl Form {
         });
         if let Some(error) = self.error {
             children.push(hint("capture-error", error));
+        } else if editing {
+            let help = if self.kind == Kind::MessageDraft {
+                "Updates this saved draft without sending it."
+            } else {
+                "Updates this saved note."
+            };
+            children.push(hint("capture-hint", help));
         } else {
             children.push(hint("capture-hint", guidance(self.kind)));
         }
@@ -111,7 +127,13 @@ impl Form {
                     .width(84),
                 button(
                     "capture-save",
-                    if saving { "Saving…" } else { "Capture" },
+                    if saving {
+                        "Saving…"
+                    } else if editing {
+                        "Save"
+                    } else {
+                        "Capture"
+                    },
                     edit(Edit::Save),
                 )
                 .enabled(!saving && !self.text.trim().is_empty())
@@ -120,6 +142,7 @@ impl Form {
                     centered: true,
                     ..Default::default()
                 })
+                .accessibility(if editing { "Save capture" } else { "Capture" })
                 .background(theme.selection)
                 .corner_radius(8)
                 .width(100),

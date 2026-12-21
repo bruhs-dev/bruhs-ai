@@ -96,6 +96,7 @@ enum Step {
     Search,
     SearchDocument,
     CommandRecords,
+    ReopenCommands,
     CommandClip,
 }
 
@@ -109,7 +110,7 @@ fn advance(step: Step, directory: &Path, workspace: &Path) -> Option<Step> {
         Step::Board => "board-surface",
         Step::Search => "search-results",
         Step::SearchDocument | Step::CommandClip => "knowledge-detail",
-        Step::CommandRecords => "command-results",
+        Step::CommandRecords | Step::ReopenCommands => "command-results",
     };
     if find_control(window, ready).is_none() {
         return Some(step);
@@ -340,9 +341,38 @@ fn advance(step: Step, directory: &Path, workspace: &Path) -> Option<Step> {
             assert_eq!(table.selectedRow(), 0);
             capture(window, directory, "command-records");
             enter(window);
-            assert!(find_control(window, "command-record").is_some());
+            let editor = control(window, "capture-text")
+                .downcast::<NSTextView>()
+                .expect("editable capture");
+            assert!(window.firstResponder().as_deref() == Some(&*editor));
+            assert_eq!(
+                editor.string().to_string(),
+                "Forecast reminder\nPack a raincoat."
+            );
             capture(window, directory, "command-record-detail");
+            let before = fs::read(workspace).expect("workspace");
+            replace(&editor, "This change is not saved");
             send_key(window, "\u{1b}", 53, Mod::empty());
+            assert_eq!(fs::read(workspace).expect("unchanged workspace"), before);
+            let chat = draft(window);
+            assert!(window.firstResponder().as_deref() == Some(&*chat));
+            assert_eq!(chat.string().to_string(), DRAFT);
+            assert!(shortcut(window, "k", 40, false));
+            type_field(
+                window,
+                "command-query",
+                "Search commands and threads",
+                "forecast",
+            );
+            Some(Step::ReopenCommands)
+        }
+        Step::ReopenCommands => {
+            let table = control(window, "command-results")
+                .downcast::<NSTableView>()
+                .expect("command records");
+            assert_eq!(table.numberOfRows(), 3);
+            assert!(row_name(&table, 1).contains(CLIP));
+            assert_eq!(table.selectedRow(), 0);
             let field = control(window, "command-query")
                 .downcast::<NSTextField>()
                 .expect("command query");

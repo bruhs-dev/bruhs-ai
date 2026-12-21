@@ -299,3 +299,123 @@ fn global_capture_tall_type_tabs_keep_the_editor_and_footer_reachable() {
     assert!(ui.input("capture-cancel", Input::Activate));
     assert!(!path.exists());
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn global_capture_reopen_search_edits_the_original_without_creating_a_target() {
+    for kind in [Kind::Note, Kind::MessageDraft] {
+        let root = bruhs_os::temp::tempdir().unwrap();
+        let path = root.path().join("capture.json");
+        let original = CaptureRecord::new(kind, "Honeysuckle\nPlant by the gate.", 19).unwrap();
+        let other = CaptureRecord::new(kind, "Leave unchanged", 20)
+            .unwrap()
+            .with_target("linked");
+        let mut data = json!({"threads":[],"captures":[original,other]});
+        data["captures"][0]["external"] = json!("preserved");
+        fs::write(&path, data.to_string()).unwrap();
+        let mut ui = setup(&path);
+        assert!(ui.shortcut(Shortcut::character('f', true, false), Some("draft")));
+        assert!(ui.input("search-query", Input::Edit("Honeysuckle".into())));
+        complete(&mut ui);
+        assert!(ui.input("search-query", Input::Activate));
+        assert!(
+            ui.node(TEXT).is_some(),
+            "Writable saved capture opened a read-only search preview"
+        );
+        assert_eq!(ui.take_focus(), Some(TEXT));
+        assert_eq!(
+            ui.model().dock.capture.as_ref().unwrap().text,
+            original.content()
+        );
+        assert!(!ui.input("capture-task", Input::Activate));
+        ui.dispatch(edit(Edit::Kind(Kind::Event)));
+        assert_eq!(ui.model().dock.capture.as_ref().unwrap().kind, kind);
+        assert!(ui.input(TEXT, Input::Edit("Honeysuckle\nWait for spring.".into())));
+        assert!(ui.input("capture-save", Input::Activate));
+        complete(&mut ui);
+        assert_eq!(ui.take_focus(), Some("search-query"));
+        complete(&mut ui);
+        let disk = saved(&path);
+        let records = disk["captures"].as_array().unwrap();
+        assert_eq!(records.len(), 2);
+        assert_eq!(records[0]["id"], original.id);
+        assert_eq!(records[0]["kind"], data["captures"][0]["kind"]);
+        assert_eq!(records[0]["body"], "Wait for spring.");
+        assert_eq!(records[0]["created_at_ms"], 19);
+        assert!(records[0]["updated_at_ms"].as_i64().unwrap() > 19);
+        assert_eq!(records[0]["external"], "preserved");
+        assert!(records[0]["target_id"].is_null());
+        assert_eq!(records[1], data["captures"][1]);
+        assert!(disk.get("knowledge_documents").is_none());
+        assert!(disk.get("inbox_conversations").is_none());
+        assert!(ui.input("search-query", Input::Activate));
+        assert!(ui
+            .model()
+            .dock
+            .capture
+            .as_ref()
+            .unwrap()
+            .text
+            .ends_with("Wait for spring."));
+        assert!(ui.input("capture-cancel", Input::Activate));
+        assert_eq!(ui.take_focus(), Some("search-query"));
+        assert_eq!(saved(&path), disk);
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn global_capture_reopen_palette_rejects_a_changed_or_linked_capture_without_losing_the_draft() {
+    let root = bruhs_os::temp::tempdir().unwrap();
+    let path = root.path().join("capture.json");
+    let record =
+        CaptureRecord::new(Kind::MessageDraft, "Honeysuckle\nCheck the gate.", 19).unwrap();
+    let original = json!({"captures":[record]});
+    fs::write(&path, original.to_string()).unwrap();
+    let mut ui = Session::new(model(&path), 1280., 810.);
+    ui.take_requests();
+    assert!(ui.input("draft", Input::Edit("Chat remains".into())));
+    assert!(ui.shortcut(Shortcut::character('k', false, false), Some("draft")));
+    assert!(ui.input("command-query", Input::Edit("Honeysuckle".into())));
+    complete(&mut ui);
+    assert!(ui.input("command-query", Input::Activate));
+    assert!(
+        ui.node(TEXT).is_some(),
+        "Command search could not reopen an unlinked message capture"
+    );
+    assert_eq!(ui.take_focus(), Some(TEXT));
+    let revision = "Urgent\nReview remains unsent.";
+    assert!(ui.input(TEXT, Input::Edit(revision.into())));
+    let modified = |field: &str, value: Value| {
+        let mut changed = original.clone();
+        changed["captures"][0][field] = value;
+        changed
+    };
+    for changed in [
+        modified("body", json!("Another edit")),
+        modified("target_id", json!("converted")),
+        modified("created_at_ms", json!(27)),
+        json!({"captures":[]}),
+        json!({"captures":[record,record]}),
+        json!({"captures":[record],"inbox_conversations":[{"id":record.id}]}),
+    ] {
+        let bytes = changed.to_string();
+        fs::write(&path, &bytes).unwrap();
+        assert!(ui.input("capture-save", Input::Activate));
+        complete(&mut ui);
+        assert!(ui.node("capture-error").is_some());
+        assert_eq!(ui.take_focus(), Some(TEXT));
+        assert_eq!(ui.model().dock.capture.as_ref().unwrap().text, revision);
+        assert_eq!(fs::read_to_string(&path).unwrap(), bytes);
+    }
+    fs::write(&path, original.to_string()).unwrap();
+    assert!(ui.input("capture-save", Input::Activate));
+    complete(&mut ui);
+    assert_eq!(ui.take_focus(), Some("draft"));
+    assert_eq!(saved(&path)["captures"][0]["id"], record.id);
+    assert_eq!(saved(&path)["captures"][0]["title"], "Urgent");
+    assert!(
+        matches!(&ui.node("draft").unwrap().control,peel::Control::Editor{value,..} if value=="Chat remains")
+    );
+    assert!(ui.take_requests().is_empty());
+}

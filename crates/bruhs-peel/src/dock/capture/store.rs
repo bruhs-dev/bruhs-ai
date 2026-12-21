@@ -193,8 +193,91 @@ fn create(path: &Path, record: CaptureRecord) -> Result<Receipt, SaveError> {
     Ok(Receipt::Saved(kind))
 }
 
-pub(super) fn save(path: &Path, record: CaptureRecord) -> Result<Receipt, &'static str> {
-    create(path, record).map_err(|e| match e {
+fn update(path: &Path, old: &CaptureRecord, new: &CaptureRecord) -> Result<Receipt, SaveError> {
+    let target = match old.kind {
+        Kind::Note => "knowledge_documents",
+        Kind::MessageDraft => "inbox_conversations",
+        _ => return Err(SaveError::Conflict),
+    };
+    if old.kind != new.kind || old.target_id.is_some() || old.id.trim().is_empty() {
+        return Err(SaveError::Conflict);
+    }
+    workspace_edit::commit(
+        path,
+        |bytes| {
+            let mut fields = object(std::str::from_utf8(bytes).map_err(|_| SaveError::Conflict)?)?;
+            if fields
+                .get("threads")
+                .is_some_and(|v| !v.get().starts_with('['))
+            {
+                return Err(SaveError::Conflict);
+            }
+            let rows = |field: &str| -> Result<Vec<&RawValue>, SaveError> {
+                Ok(fields
+                    .get(field)
+                    .map(|v| serde_json::from_str(v.get()))
+                    .transpose()
+                    .map_err(|_| SaveError::Conflict)?
+                    .unwrap_or_default())
+            };
+            for item in rows(target)? {
+                let row = object(item.get())?;
+                let id: &str =
+                    serde_json::from_str(row.get("id").ok_or(SaveError::Conflict)?.get())
+                        .map_err(|_| SaveError::Conflict)?;
+                if id == old.id {
+                    return Err(SaveError::Conflict);
+                }
+            }
+            let mut captures = rows("captures")?;
+            let mut ids = HashSet::new();
+            let mut index = None;
+            for (i, value) in captures.iter().enumerate() {
+                let current: CaptureRecord =
+                    serde_json::from_str(value.get()).map_err(|_| SaveError::Conflict)?;
+                if current.id.trim().is_empty() || !ids.insert(current.id.clone()) {
+                    return Err(SaveError::Conflict);
+                }
+                if current.id == old.id {
+                    if &current != old {
+                        return Err(SaveError::Conflict);
+                    }
+                    index = Some(i);
+                }
+            }
+            let i = index.ok_or(SaveError::Conflict)?;
+            let mut record = object(captures[i].get())?;
+            let title = encode(&new.title)?;
+            let body = encode(&new.body)?;
+            let updated = encode(&new.updated_at_ms)?;
+            record.insert("title".into(), &title);
+            record.insert("body".into(), &body);
+            record.insert("updated_at_ms".into(), &updated);
+            let record = encode(&record)?;
+            captures[i] = &record;
+            let captures = encode(&captures)?;
+            fields.insert("captures".into(), &captures);
+            serde_json::to_vec(&fields).map_err(|_| SaveError::from("Could not encode workspace."))
+        },
+        &mut false,
+        || {},
+    )?;
+    Ok(Receipt::Revised)
+}
+
+pub(super) fn save(
+    path: &Path,
+    record: CaptureRecord,
+    original: Option<&CaptureRecord>,
+) -> Result<Receipt, &'static str> {
+    let result = match original {
+        Some(previous) => update(path, previous, &record),
+        None => create(path, record),
+    };
+    result.map_err(|e| match e {
+        SaveError::Conflict if original.is_some() => {
+            "This capture changed. Copy your edits before reopening it."
+        }
         SaveError::Conflict => "Couldn’t read this workspace. Check the saved records and retry.",
         SaveError::Busy => "The workspace is busy. Try again in a moment.",
         SaveError::Io(_) => "Couldn’t save the capture. Check the workspace and try again.",

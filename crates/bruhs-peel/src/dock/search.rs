@@ -7,6 +7,11 @@ mod pool;
 pub(crate) use pool::Pool;
 mod view;
 
+pub(crate) struct SavedCapture {
+    pub(super) path: std::path::PathBuf,
+    pub(super) record: bruhs_models::CaptureRecord,
+}
+
 const RANK: Key = "workspace-search-rank";
 const READ: Key = "workspace-search-read";
 const QUERY: Key = "search-query";
@@ -189,7 +194,7 @@ impl Sidebar {
                 };
                 let captured = search.pool.captured(&hit.document);
                 let doc = hit.document.clone();
-                match self.open_record_hit(hit, captured, cx) {
+                match self.open_record_hit(hit, captured, QUERY, cx) {
                     Ok(Some(detail)) => {
                         self.dock.search.detail = Some((doc, detail));
                         cx.focus("search-return");
@@ -223,11 +228,24 @@ impl Sidebar {
     pub(crate) fn open_record_hit(
         &mut self,
         hit: SearchHit,
-        captured: bool,
+        captured: Option<SavedCapture>,
+        origin: Key,
         cx: &mut Context<Action>,
     ) -> Result<Option<TextSnapshot>, String> {
         let doc = hit.document;
         let id = &doc.id;
+        if captured
+            .as_ref()
+            .is_some_and(|c| self.dock.library.source.as_ref() != Some(&c.path))
+        {
+            return Err("This workspace changed. Search again to reopen the capture.".into());
+        }
+        if cfg!(target_os = "macos") && self.can_capture() {
+            if let Some(target) = captured {
+                self.open_capture_form(origin, Some(target), cx);
+                return Ok(None);
+            }
+        }
         match doc.kind {
             Kind::Thread => {
                 let thread = self
@@ -243,7 +261,9 @@ impl Sidebar {
             Kind::Meeting => self.open_meeting_result(id, None, cx)?,
             Kind::Transcript => self.open_meeting_result(id, Some(&doc.body), cx)?,
             Kind::MeetingNote => self.open_meeting_record(id, cx)?,
-            Kind::Document if !captured => self.open_library_record(Page::Knowledge, id, cx)?,
+            Kind::Document if captured.is_none() => {
+                self.open_library_record(Page::Knowledge, id, cx)?
+            }
             Kind::Clip => self.open_saved_record(
                 Page::Knowledge,
                 bruhs_models::models::ui::KnowledgeKindFilter::Sources,
@@ -251,7 +271,7 @@ impl Sidebar {
                 cx,
             )?,
             Kind::Person => self.open_library_record(Page::People, id, cx)?,
-            Kind::Conversation if !captured && self.local_writable() => {
+            Kind::Conversation if captured.is_none() && self.local_writable() => {
                 self.open_local_record(id, cx)?
             }
             _ => {

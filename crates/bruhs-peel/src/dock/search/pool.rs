@@ -109,8 +109,25 @@ impl Pool {
         pool
     }
 
-    pub(crate) fn captured(&self, doc: &Record) -> bool {
-        self.saved.captures.contains(&(doc.kind, doc.id.clone()))
+    pub(crate) fn captured(&self, doc: &Record) -> Option<super::SavedCapture> {
+        let kind = match doc.kind {
+            SearchKind::Document => bruhs_models::CaptureKind::Note,
+            SearchKind::Conversation => bruhs_models::CaptureKind::MessageDraft,
+            _ => return None,
+        };
+        let created = *self.saved.captures.get(&(doc.kind, doc.id.clone()))?;
+        Some(super::SavedCapture {
+            path: self.saved.source.clone(),
+            record: bruhs_models::CaptureRecord {
+                id: doc.id.clone(),
+                kind,
+                title: doc.title.clone(),
+                body: doc.body.clone(),
+                target_id: None,
+                created_at_ms: created,
+                updated_at_ms: doc.updated_at_ms,
+            },
+        })
     }
 
     pub(super) fn len(&self) -> usize {

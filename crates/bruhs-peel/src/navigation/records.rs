@@ -215,13 +215,13 @@ impl Sidebar {
             .records
             .pool
             .as_ref()
-            .is_some_and(|pool| pool.captured(&hit.document));
+            .and_then(|pool| pool.captured(&hit.document));
         if self.dock.open() || self.terminal_context() != menu.terminal_context {
             cancel(cx);
             cx.focus(menu.restore);
             return;
         }
-        match self.open_record_hit(hit, captured, cx) {
+        match self.open_record_hit(hit, captured, menu.restore, cx) {
             Ok(None) => cancel(cx),
             Ok(Some(detail)) => {
                 menu.records.detail = Some((key, detail));
