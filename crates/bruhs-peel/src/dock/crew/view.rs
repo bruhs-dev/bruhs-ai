@@ -428,12 +428,12 @@ impl Crew {
                 },
                 detail.clone(),
             );
+            let transcript = if enabled && !self.links.is_empty() {
+                transcript.text_actions(self.links.clone())
+            } else {
+                transcript
+            };
             if cfg!(target_os = "macos") && self.tab == Tab::Chat && self.bruh().is_some() {
-                let transcript = if enabled {
-                    transcript.text_actions(self.links.clone())
-                } else {
-                    transcript
-                };
                 let transcript = self.with_replies(transcript, enabled, pane_width);
                 parts.push(reading_column(transcript.control_style(ControlStyle {
                     fill: Some(appearance::theme().window),

@@ -125,3 +125,61 @@ pub(super) fn type_replies(window: &objc2_app_kit::NSWindow, directory: &Path, h
     host.saved.lock().expect("fixture state").outbox[1].created_at =
         bruhs_models::EpochMs::saturating_from_i64(6);
 }
+
+const HARVEST: &str = "🍊 **Harvest** is scheduled for Friday.\n\n- Check the `west` field\n- Read the [forecast](https://orchard.invalid/weather)\n\n<i>Next:</i> ![schedule](https://orchard.invalid/plan)";
+
+pub(super) fn answers(agent: &str, state: &ReactiveSnapshot) -> Vec<ReactiveRun> {
+    if agent != "ada" || !state.outbox.is_empty() {
+        return Vec::new();
+    }
+    vec![serde_json::from_value(serde_json::json!({
+        "id":"reply", "agent_id":"ada", "status":"completed", "trigger":{"type":"chat"},
+        "prompt":"**Keep literal**", "thread_id":"t", "created_at":1, "updated_at":2,
+        "not_before":1, "result": HARVEST
+    }))
+    .expect("synthetic answer")]
+}
+
+pub(super) fn room_answer() -> bruhs_models::crew::room::RoomMessage {
+    serde_json::from_value(serde_json::json!({
+        "id":"note", "room_id":"orchard","seq":1, "author":{"type":"bruh","agent_id":"sol"},
+        "text":HARVEST,"created_at":1
+    }))
+    .expect("room note")
+}
+
+pub(super) fn check_answer(view: &NSTextView, direct: bool) {
+    let text = view.string().to_string();
+    assert!(
+        text.contains("🍊 Harvest is scheduled for Friday."),
+        "{text}"
+    );
+    assert!(
+        text.contains("Next: schedule") && text.contains("Read the forecast"),
+        "{text}"
+    );
+    assert!(!text.contains("orchard.invalid") && !text.contains("<i>"));
+    assert_eq!(text.contains("**Keep literal**"), direct);
+    let children = view.accessibilityChildren().expect("Crew document actions");
+    for path in ["weather", "plan"] {
+        let label = format!("Open https://orchard.invalid/{path}");
+        let matches = children
+            .iter()
+            .filter_map(|c| c.downcast::<NSButton>().ok())
+            .filter(|b| {
+                b.accessibilityLabel()
+                    .is_some_and(|name| name.to_string() == label)
+            })
+            .count();
+        assert_eq!(matches, 1, "{label} in {text}");
+    }
+}
+
+pub(super) fn capture_room(window: &objc2_app_kit::NSWindow, directory: &Path) {
+    capture(window, directory, "room-answer");
+    window.setContentSize(objc2_foundation::NSSize::new(680., 720.));
+    window.displayIfNeeded();
+    capture(window, directory, "room-answer-narrow");
+    window.setContentSize(objc2_foundation::NSSize::new(1280., 820.));
+    window.displayIfNeeded();
+}

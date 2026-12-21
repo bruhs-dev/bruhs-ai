@@ -10,7 +10,7 @@ mod folder;
 pub(crate) mod lifecycle;
 mod links;
 pub(crate) mod scripts;
-pub(crate) use links::reply_links;
+pub(crate) use links::{append_links, reply_links};
 pub(crate) mod preferences;
 #[cfg(test)]
 mod preferences_tests;

@@ -15,6 +15,7 @@ mod computer;
 mod create;
 mod form;
 mod mentions;
+mod prose;
 mod rail;
 mod record;
 mod replies;
@@ -82,6 +83,7 @@ pub(crate) enum Edit {
     History(Target, Result<Arc<History>, String>),
     Tab(Tab),
     Request(u64, String),
+    Link(prose::Link),
     ReplyAt(usize, String),
     Next,
     Draft(String, Option<usize>),
@@ -634,6 +636,7 @@ impl Sidebar {
                 page.switch(page.tab, (page.index + 1) % page.count(), cx)
             }
             _ if !writable => {}
+            Edit::Link(event) => page.follow(event, self.panel.service.clone(), cx),
             Edit::Request(rev, id) if page.tab == Tab::Chat && page.rev == rev => {
                 let index = page.requests().iter().position(|r| {
                     matches!(r, record::Request::Item(item) if item.id == id && item.kind == OutboxKind::Ask)

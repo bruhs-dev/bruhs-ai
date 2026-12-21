@@ -12,6 +12,21 @@ fn line(buffer: &mut TextBuffer, label: &str, text: &str) {
     buffer.push("\n\n");
 }
 
+fn owner(buffer: &mut TextBuffer, name: &str, text: &str) {
+    if cfg!(target_os = "macos") {
+        prose::owner(buffer, name, text)
+    } else {
+        line(buffer, name, text)
+    }
+}
+fn answer(buffer: &mut TextBuffer, name: &str, text: &str, failed: bool) {
+    if cfg!(target_os = "macos") {
+        prose::answer(buffer, name, text, failed)
+    } else {
+        line(buffer, name, text)
+    }
+}
+
 pub(super) fn card(item: &OutboxItem) -> String {
     let mut text = format!("{}\n{}", item.title, item.message);
     if let Some(a) = &item.approval {
@@ -155,6 +170,13 @@ impl Crew {
         } else {
             self.room().map(|room| self.room_record(room))
         };
+        if cfg!(target_os = "macos") && self.tab == Tab::Chat {
+            if let Some(text) = &self.detail {
+                crate::panel::append_links(text, &mut links, |url| {
+                    edit(Edit::Link(prose::Link::Open(url)))
+                });
+            }
+        }
         self.links = links.into();
         self.inline = inline;
     }
@@ -227,15 +249,14 @@ impl Crew {
                             caption,
                             pending,
                             ..
-                        } => line(
-                            &mut buffer,
-                            caption.as_deref().unwrap_or(if pending {
+                        } => {
+                            let label = caption.as_deref().unwrap_or(if pending {
                                 "You · Pending"
                             } else {
                                 "You"
-                            }),
-                            &text,
-                        ),
+                            });
+                            owner(&mut buffer, label, &text);
+                        }
                         TranscriptItem::Bruh {
                             text,
                             trigger,
@@ -249,7 +270,7 @@ impl Crew {
                             } else {
                                 a.name.clone()
                             };
-                            line(&mut buffer, &name, &text);
+                            answer(&mut buffer, &name, &text, failed);
                         }
                         TranscriptItem::Review { prompt, .. } => {
                             line(&mut buffer, "Waiting for review · Open Requests", &prompt)
@@ -286,7 +307,7 @@ impl Crew {
         }
         for item in lines {
             match item {
-                RoomLine::Owner { text, .. } => line(&mut buffer, "You", &text),
+                RoomLine::Owner { text, .. } => owner(&mut buffer, "You", &text),
                 RoomLine::Bruh {
                     agent_id,
                     text,
@@ -297,7 +318,7 @@ impl Crew {
                     if failed {
                         who.push_str(" · Failed")
                     }
-                    line(&mut buffer, &who, &text);
+                    answer(&mut buffer, &who, &text, failed);
                 }
                 RoomLine::System { text, .. } => line(&mut buffer, "Room", &text),
                 RoomLine::Card { agent_id, item, .. } => line(

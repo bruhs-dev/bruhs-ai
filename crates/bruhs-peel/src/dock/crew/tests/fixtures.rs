@@ -188,3 +188,196 @@ fn crew_chat_inline_answers_cannot_bypass_read_only_or_a_changed_question() {
     assert!(host.writes.lock().unwrap().is_empty());
     assert_eq!(ui.model().dock.crew.answers["Apple 🍎"], "Yes");
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn crew_chat_and_room_render_safe_assistant_prose_only() {
+    let reply = "🍊 **Harvest** <i>tomorrow</i> [unsafe](file:///private) ![schedule](https://orchard.invalid/plan)";
+    let run: ReactiveRun = serde_json::from_value(serde_json::json!({
+        "id":"reply", "agent_id":"ada", "status":"completed", "trigger":{"type":"chat"},
+        "prompt":"**Keep literal**", "thread_id":"t", "created_at":1, "updated_at":2,
+        "not_before":1, "result":reply
+    }))
+    .unwrap();
+    let mut failed = run.clone();
+    failed.id = "failed".into();
+    failed.status = RunStatus::Failed;
+    failed.result = None;
+    failed.error = Some("**Failed**".into());
+    let mut page = Crew {
+        snapshot: Arc::new(data()),
+        selected: Some(Target::Bruh("ada".into())),
+        runs: vec![run, failed],
+        tab: Tab::Chat,
+        ..Default::default()
+    };
+    page.render_record();
+    let check = |page: &Crew| {
+        let doc = page.detail.as_ref().unwrap();
+        let text = doc.text();
+        assert!(
+            text.contains("🍊 Harvest tomorrow unsafe schedule"),
+            "Crew showed raw assistant Markdown"
+        );
+        assert!(!text.contains("file:") && !text.contains("<i>"));
+        let links = doc.links();
+        assert_eq!(links.len(), 1);
+        assert_eq!(links[0].target.as_ref(), "https://orchard.invalid/plan");
+        let units: Vec<_> = text.encode_utf16().collect();
+        assert_eq!(
+            String::from_utf16(&units[links[0].utf16.clone()]).unwrap(),
+            "schedule"
+        );
+        assert_eq!(page.links.len(), 1);
+        assert_eq!(page.links[0].utf16, links[0].utf16);
+        assert!(doc
+            .runs()
+            .iter()
+            .any(|r| text[r.bytes.clone()] == *"Harvest"
+                && r.style.font == appearance::transcript().strong));
+    };
+    check(&page);
+    let chat = page.detail.as_ref().unwrap().text();
+    assert!(chat.contains("**Keep literal**") && chat.contains("**Failed**"));
+    page.selected = Some(Target::Room("orchard".into()));
+    page.messages = vec![RoomMessage {
+        id: "room-reply".into(),
+        room_id: "orchard".into(),
+        seq: 1,
+        author: RoomAuthor::Bruh {
+            agent_id: "ada".into(),
+        },
+        text: reply.into(),
+        run_id: None,
+        outbox_id: None,
+        failed: false,
+        question: false,
+        created_at: bruhs_models::EpochMs::saturating_from_i64(1),
+    }];
+    page.render_record();
+    check(&page);
+}
+#[cfg(target_os = "macos")]
+#[test]
+fn crew_prose_opens_only_a_current_link_without_touching_the_draft() {
+    use crate::panel::{Backend, Page as PanelPage, Read, Snapshot};
+    use std::{future::Future, pin::Pin};
+    #[derive(Default)]
+    struct Links(Mutex<Vec<String>>);
+    impl Backend for Links {
+        fn read(&self, _: &str, _: Read) -> Result<PanelPage, String> {
+            unreachable!()
+        }
+        fn tasks(&self, _: Option<u64>) -> Pin<Box<dyn Future<Output = Snapshot>>> {
+            unreachable!()
+        }
+        fn stop(&self, _: &str) -> Result<(), String> {
+            unreachable!()
+        }
+        fn dismiss(&self, _: &str) -> Result<(), String> {
+            unreachable!()
+        }
+        fn open_mail(&self, url: &str) -> Result<(), String> {
+            self.0.lock().unwrap().push(url.to_owned());
+            Err("fixture error".into())
+        }
+        fn open_preview(&self, url: &str) -> Result<(), String> {
+            self.0.lock().unwrap().push(url.to_owned());
+            Ok(())
+        }
+    }
+    let mut state = data();
+    state.runs.push(serde_json::from_value(serde_json::json!({
+        "id":"turn","agent_id":"ada","status":"completed","trigger":{"type":"chat"},
+        "prompt":"[owner](https://owner.invalid)", "thread_id":"t","created_at":2,
+        "updated_at":3,"not_before":2,"result":"🍊 [forecast](https://orchard.invalid/weather) [mail](mailto:a@example.invalid) [no](file:///private)"
+    })).unwrap());
+    let mut model = Sidebar::fixture();
+    let links = Arc::new(Links::default());
+    model.panel.service = Some(links.clone());
+    let host = Arc::new(Host::default());
+    *host.state.lock().unwrap() = state;
+    model.dock.automations.host = Some(host.clone());
+    let mut ui = Session::new(model, 1200., 800.);
+    ui.take_requests();
+    assert!(ui.shortcut(Shortcut::character('b', true, false), Some("draft")));
+    finish(&mut ui);
+    finish(&mut ui);
+    write(&mut ui, WRITE, "Keep draft");
+    let key = "crew-transcript";
+    let Control::Document { actions, .. } = &ui.node(key).unwrap().control else {
+        panic!("missing transcript")
+    };
+    assert_eq!(actions.len(), 2, "Crew assistant links are missing");
+    let first = actions[0].id();
+    let stale = actions[0].action.clone();
+    let second = actions[1].id();
+    assert!(links.0.lock().unwrap().is_empty());
+    assert!(ui.input(key, Input::Open(first)));
+    finish(&mut ui);
+    assert!(ui.input(key, Input::Open(second)));
+    finish(&mut ui);
+    assert!(ui
+        .model()
+        .dock
+        .crew
+        .error
+        .as_deref()
+        .is_some_and(|s| s.contains("open the link")));
+    assert_eq!(ui.model().dock.crew.draft(), "Keep draft");
+    press(&mut ui, "crew-memory");
+    ui.dispatch(stale);
+    assert!(ui.take_requests().is_empty());
+    assert_eq!(
+        *links.0.lock().unwrap(),
+        [
+            "https://orchard.invalid/weather",
+            "mailto:a@example.invalid"
+        ]
+    );
+    assert!(host.writes.lock().unwrap().is_empty());
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn crew_reply_lists_and_links_share_one_continuous_background() {
+    let mut page = Crew {
+        snapshot: Arc::new(data()),
+        selected: Some(Target::Bruh("ada".into())),
+        runs: vec![serde_json::from_value(serde_json::json!({
+            "id":"steps","agent_id":"ada","status":"completed","prompt":"Check the grove",
+            "thread_id":"thread","created_at":1,"updated_at":2,"not_before":1,
+            "result":"Start **here**.\n\n- Inspect the `east` gate\n- Read the [forecast](https://orchard.invalid/weather)\n\nDone."
+        })).unwrap()],
+        tab:Tab::Chat,
+        ..Default::default()
+    };
+    page.render_record();
+    let doc = page.detail.as_ref().unwrap();
+    let text = doc.text();
+    let start = text.find("Start").unwrap();
+    let end = text.find("Done.").unwrap() + 5;
+    let mut covered = start;
+    for run in doc
+        .runs()
+        .into_iter()
+        .filter(|r| r.bytes.end > start && r.bytes.start < end)
+    {
+        assert_eq!(
+            run.bytes.start, covered,
+            "Crew prose broke its background between blocks"
+        );
+        assert!(
+            matches!(
+                run.paragraph.and_then(|p| p.decoration),
+                Some(peel::TextDecoration::Background { .. })
+            ),
+            "Crew prose lost the message background"
+        );
+        covered = run.bytes.end;
+    }
+    assert_eq!(
+        covered, end,
+        "Crew prose background stopped before the last line"
+    );
+}

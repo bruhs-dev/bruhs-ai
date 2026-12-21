@@ -8,6 +8,7 @@ pub(crate) use widget::{Command as WidgetCommand, Widgets};
 mod meta;
 mod phone_transcript;
 mod render;
+pub(crate) use render::{error_row, user_bubble};
 mod rows;
 mod thread_import;
 use super::{

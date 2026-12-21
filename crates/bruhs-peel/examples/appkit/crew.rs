@@ -120,8 +120,11 @@ impl AutomationHost for Host {
         assert!(project.is_empty() || self.trusted(project));
         Ok(WriterCatalog::saved_model_metadata())
     }
-    fn runs(&self, _agent: &str) -> Result<Vec<ReactiveRun>, String> {
-        Ok(vec![])
+    fn runs(&self, agent: &str) -> Result<Vec<ReactiveRun>, String> {
+        Ok(fixture::answers(
+            agent,
+            &self.saved.lock().expect("saved Crew"),
+        ))
     }
     fn snapshot(&self) -> Result<ReactiveSnapshot, String> {
         Ok(self.saved.lock().expect("synthetic store lock").clone())
@@ -172,7 +175,7 @@ impl AutomationHost for Host {
         _: Option<&str>,
     ) -> Result<Vec<bruhs_models::crew::room::RoomMessage>, String> {
         assert_eq!(room, "orchard");
-        Ok(vec![serde_json::from_value(serde_json::json!({"id":"note","room_id":"orchard","seq":1,"author":{"type":"bruh","agent_id":"sol"},"text":"The first harvest is scheduled for Friday.","created_at":1})).expect("room note")])
+        Ok(vec![fixture::room_answer()])
     }
 }
 
@@ -273,6 +276,7 @@ fn advance(step: Step, directory: &Path, host: &Host) -> Option<Step> {
             Some(Step::Restore)
         }
         Step::Restore => {
+            fixture::check_answer(&field("crew-transcript"), true);
             capture(window, directory, "narrow");
             let job = control(window, "crew-job-line")
                 .downcast::<NSTextField>()
@@ -539,8 +543,8 @@ fn advance(step: Step, directory: &Path, host: &Host) -> Option<Step> {
             Some(Step::Room)
         }
         Step::Room => {
-            let transcript = field("crew-transcript").string().to_string();
-            assert!(transcript.contains("scheduled for Friday"), "{transcript}");
+            fixture::check_answer(&field("crew-transcript"), false);
+            fixture::capture_room(window, directory);
             let editor = field("crew-write");
             assert!(window.makeFirstResponder(Some(&editor)));
             replace(&editor, "@");
