@@ -64,7 +64,12 @@ fn advance(step: usize, dir: &Path, path: &Path) -> Option<usize> {
         );
         return Some(step);
     }
-    let disk = || serde_json::from_slice::<serde_json::Value>(&fs::read(path).unwrap()).unwrap();
+    let disk = || {
+        serde_json::from_slice::<serde_json::Value>(
+            &fs::read(path).expect("read local Inbox fixture"),
+        )
+        .expect("decode conversation snapshot")
+    };
     match step {
         0 => {
             let chat = draft(w);
@@ -77,20 +82,24 @@ fn advance(step: usize, dir: &Path, path: &Path) -> Option<usize> {
         1 => {
             assert!(control(w, "local-from")
                 .downcast::<NSTextField>()
-                .unwrap()
+                .expect("sender field")
                 .currentEditor()
                 .is_some());
             type_field(w, "local-from", "Avery");
             type_field(w, "local-address", "avery@example.test");
             type_field(w, "local-subject", TOPIC);
-            let editor = control(w, "local-body").downcast::<NSTextView>().unwrap();
+            let editor = control(w, "local-body")
+                .downcast::<NSTextView>()
+                .expect("import body");
             assert!(w.makeFirstResponder(Some(&editor)));
             write(&editor, BODY);
             capture("import");
             press(w, "local-import-save");
         }
         2 => {
-            let editor = control(w, "local-reply").downcast::<NSTextView>().unwrap();
+            let editor = control(w, "local-reply")
+                .downcast::<NSTextView>()
+                .expect("reply editor");
             assert!(w.makeFirstResponder(Some(&editor)));
             write(&editor, REPLY);
             capture("reply");
@@ -109,7 +118,9 @@ fn advance(step: usize, dir: &Path, path: &Path) -> Option<usize> {
             enter(w);
         }
         5 => {
-            let editor = control(w, "local-reply").downcast::<NSTextView>().unwrap();
+            let editor = control(w, "local-reply")
+                .downcast::<NSTextView>()
+                .expect("saved reply");
             assert_eq!(editor.string().to_string(), REPLY);
             assert!(w.firstResponder().as_deref() == Some(&*editor));
             assert!(shortcut(w, "\r", 36, false));
@@ -117,7 +128,13 @@ fn advance(step: usize, dir: &Path, path: &Path) -> Option<usize> {
         6 => {
             let disk = disk();
             let row = &disk["inbox_conversations"][0];
-            assert_eq!(row["messages"].as_array().unwrap().len(), 2);
+            assert_eq!(
+                row["messages"]
+                    .as_array()
+                    .expect("conversation messages")
+                    .len(),
+                2
+            );
             assert_eq!(row["messages"][1]["send_state"], "sent");
             assert!(row["messages"][1]["external_id"].is_null());
             capture("logged");
@@ -141,7 +158,7 @@ fn drive(root: bruhs_os::temp::TempDir, dir: PathBuf, step: usize, deadline: Ins
     if let Ok(Some(next)) = result {
         DispatchQueue::main()
             .after(
-                DispatchTime::try_from(Duration::from_millis(100)).unwrap(),
+                DispatchTime::try_from(Duration::from_millis(100)).expect("short dispatch delay"),
                 move || drive(root, dir, next, deadline),
             )
             .expect("schedule local Inbox step");

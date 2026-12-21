@@ -43,7 +43,7 @@ impl AutomationHost for Host {
         Ok(vec![])
     }
     fn snapshot(&self) -> Result<ReactiveSnapshot, String> {
-        Ok(self.saved.lock().unwrap().clone())
+        Ok(self.saved.lock().expect("synthetic store lock").clone())
     }
     fn change(&self, command: ReactiveCommand) -> Result<ReactiveSnapshot, String> {
         let ReactiveCommand::SaveScheduledTask {
@@ -59,7 +59,7 @@ impl AutomationHost for Host {
         assert_eq!(automation.title(), NAME);
         assert_eq!(automation.agent.instructions, PROMPT);
         assert!(self.trusted(&automation.agent.project_path));
-        let mut saved = self.saved.lock().unwrap();
+        let mut saved = self.saved.lock().expect("synthetic store lock");
         assert!(saved.subscriptions.is_empty());
         saved.agents.push(automation.agent);
         saved.sources.push(automation.source);
@@ -127,7 +127,7 @@ fn advance(step: Step, directory: &Path, host: &Host) -> Option<Step> {
                 .expect("prompt");
             assert_eq!(
                 NSAccessibility::accessibilityLabel(&*field)
-                    .unwrap()
+                    .expect("accessible prompt label")
                     .to_string(),
                 "Task prompt"
             );
@@ -149,7 +149,11 @@ fn advance(step: Step, directory: &Path, host: &Host) -> Option<Step> {
                 .downcast::<NSTextView>()
                 .expect("retained prompt");
             assert_eq!(field.string().to_string(), PROMPT);
-            assert!(host.snapshot().unwrap().subscriptions.is_empty());
+            assert!(host
+                .snapshot()
+                .expect("saved tasks")
+                .subscriptions
+                .is_empty());
             press(window, "automation-review");
             press(window, "automation-confirm");
             Some(Step::Detail)
@@ -159,7 +163,7 @@ fn advance(step: Step, directory: &Path, host: &Host) -> Option<Step> {
                 .downcast::<NSTextView>()
                 .expect("task");
             assert!(detail.string().to_string().contains(NAME));
-            assert_eq!(host.snapshot().unwrap().subscriptions.len(), 1);
+            assert_eq!(host.snapshot().expect("saved tasks").subscriptions.len(), 1);
             capture(window, directory, "detail");
             escape();
             let list = control(window, "automation-list")
@@ -193,7 +197,7 @@ fn drive(
         advance(step, &directory, &host)
     });
     if let Ok(Some(next)) = result {
-        let delay = DispatchTime::try_from(Duration::from_millis(80)).unwrap();
+        let delay = DispatchTime::try_from(Duration::from_millis(80)).expect("driver delay");
         DispatchQueue::main()
             .after(delay, move || drive(root, directory, host, next, deadline))
             .expect("schedule check");
