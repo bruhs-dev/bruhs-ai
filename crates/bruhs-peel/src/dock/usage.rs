@@ -231,31 +231,7 @@ impl Usage {
         self.render_history();
     }
 
-    pub fn view(&self, width: f64) -> View<Action> {
-        if self.sources.open {
-            return self.sources.page();
-        }
-        if self.limits.active {
-            return self.limits.view(width);
-        }
-        if self.load.is_none() {
-            return label(
-                "usage-offline",
-                "Local usage is available in live desktop sessions.",
-            );
-        }
-        if let Some(page) = self.history.page() {
-            return page;
-        }
-        if let Some(rows) = &self.filters {
-            return column([
-                list_box("usage-provider-list", "Providers", rows.clone(), |id| {
-                    edit(Edit::Provider(id, None))
-                })
-                .on_check(|id, on| edit(Edit::Provider(id, Some(on)))),
-                button("usage-provider-done", "Done", edit(Edit::Providers(false))).height(34),
-            ]);
-        }
+    fn selectors(&self) -> (View<Action>, View<Action>, View<Action>) {
         let period = |key, name, value| {
             button(key, name, edit(Edit::Period(value))).enabled(self.period != value)
         };
@@ -287,6 +263,34 @@ impl Usage {
         )
         .enabled(!self.refreshing);
         let providers = button("usage-providers", name, edit(Edit::Providers(true)));
+        (periods, providers, refresh)
+    }
+    pub fn view(&self, width: f64) -> View<Action> {
+        if self.sources.open {
+            return self.sources.page();
+        }
+        if self.limits.active {
+            return self.limits.view(width);
+        }
+        if self.load.is_none() {
+            return label(
+                "usage-offline",
+                "Local usage is available in live desktop sessions.",
+            );
+        }
+        if let Some(page) = self.history.page() {
+            return page;
+        }
+        if let Some(rows) = &self.filters {
+            return column([
+                list_box("usage-provider-list", "Providers", rows.clone(), |id| {
+                    edit(Edit::Provider(id, None))
+                })
+                .on_check(|id, on| edit(Edit::Provider(id, Some(on)))),
+                button("usage-provider-done", "Done", edit(Edit::Providers(false))).height(34),
+            ]);
+        }
+        let (periods, providers, refresh) = self.selectors();
         let mut body = if self.limits.available() {
             let mut controls = vec![self.limits.tabs(Some(self.cost)), periods.height(34)];
             let mut filters = vec![providers];

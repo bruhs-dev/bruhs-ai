@@ -9,7 +9,7 @@ use bruhs_models::{
     },
     num::{ToFloatLossy, ToIntSaturating},
 };
-use bruhs_ui::tokens::{ThemeMode, DURIAN_400_DARK, PANDAN_400_DARK};
+use bruhs_ui::tokens::ThemeMode;
 mod plot;
 
 struct Style {
@@ -50,15 +50,14 @@ impl Style {
         self.width.saturating_sub(2 * self.inset)
     }
     fn tint(&self, provider: AgentProvider) -> Rgb {
-        let pair = |dark, light| Rgb::from_hex(if self.theme.dark { dark } else { light });
-        match provider {
-            AgentProvider::Claude => self.accent,
-            AgentProvider::Codex => pair(0x5b9adf, 0x225b96),
-            AgentProvider::Cursor => self.muted.foreground.unwrap_or(self.accent),
-            AgentProvider::Antigravity => pair(0xa87fcc, 0x724c92),
-            AgentProvider::Grok => pair(PANDAN_400_DARK, 0x286924),
-            AgentProvider::OpenCode => pair(DURIAN_400_DARK, 0x7f5707),
-            AgentProvider::Acp => pair(0xe864a3, 0x993567),
+        self.chart_colors().tint(provider)
+    }
+
+    fn chart_colors(&self) -> crate::usage_plot::Colors {
+        crate::usage_plot::Colors {
+            theme: self.theme,
+            muted: self.muted,
+            accent: self.accent,
         }
     }
 

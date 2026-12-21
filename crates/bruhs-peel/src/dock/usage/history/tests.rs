@@ -116,3 +116,69 @@ fn usage_model_back_restores_the_list_and_rejects_previous_rows() {
     assert!(body(&ui, "usage-model-report").starts_with(THIS_COMPUTER));
     assert!(pending(&mut ui).is_empty());
 }
+
+#[test]
+fn usage_chart_inspects_provider_prices_and_never_fabricates_unpriced_samples() {
+    let mut model = Sidebar::fixture();
+    model.dock.usage.load = Some(Arc::new(|_| {
+        let mut data = UsageDashboardReport::default();
+        let total = UsageTotal {
+            input: 428,
+            output: 23,
+            turns: 1,
+            unpriced_turns: 1,
+            ..Default::default()
+        };
+        let day =
+            bruhs_ui::calendar::wall_clock_from_instant(crate::EpochMs::now().as_millis(), |_| 0)
+                .unwrap()
+                .date()
+                .to_string();
+        data.report.by_model.insert("Orchard".into(), total.clone());
+        data.report.by_day.insert(day.clone(), total.clone());
+        data.report
+            .breakdown
+            .by_day_provider
+            .entry(day)
+            .or_default()
+            .insert("codex".into(), total);
+        Ok(data)
+    }));
+    let mut ui = Session::with_scroll_areas(model, 1280., 900.);
+    assert!(ui.input("usage", Input::Activate));
+    for req in pending(&mut ui) {
+        assert!(ui.complete(req.run().unwrap()));
+    }
+    assert!(
+        ui.node("usage-chart").is_some(),
+        "usage dashboard omitted the provider timeline"
+    );
+    let last = peel::DrawEvent::Key {
+        key: "left".into(),
+        primary: false,
+        shift: false,
+    };
+    assert!(ui.draw_input("usage-chart", last));
+    let value = ui.node("usage-interval").unwrap().control.name();
+    assert!(
+        value.contains("Codex") && value.contains("451 tokens"),
+        "{value}"
+    );
+    assert!(ui.input("usage-cost", Input::Activate));
+    let value = ui.node("usage-interval").unwrap().control.name();
+    assert!(
+        value.contains("Unpriced") && !value.contains("$0.00"),
+        "{value}"
+    );
+    assert!(ui.take_requests().iter().all(|job| job.delay().is_some()));
+    ui.resize(410., 570.);
+    assert!(ui.node("usage-body").is_some());
+    assert!(ui.input("usage-by-time", Input::Activate));
+    ui.resize(1280., 900.);
+    assert!(ui
+        .node("usage-interval")
+        .unwrap()
+        .control
+        .name()
+        .contains("Unpriced"));
+}

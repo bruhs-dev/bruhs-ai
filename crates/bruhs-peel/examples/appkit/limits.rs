@@ -130,12 +130,16 @@ impl LimitHost for Fixture {
     }
 }
 fn history(request: UsageDashboardRequest, local: bool) -> UsageDashboardReport {
-    let mut data = UsageDashboardReport::default();
-    let (host, provider, turns, input) = if local {
-        (THIS_COMPUTER, "codex", 12, 1500)
+    let mut data = UsageDashboardReport {
+        last_24h_ending_at: request.period.last_24h_ending_at,
+        has_source: true,
+        ..Default::default()
+    };
+    let (host, provider) = if local {
+        (THIS_COMPUTER, "codex")
     } else {
         data.environments.push("Lab".into());
-        ("Lab", "claude", 4, 600)
+        ("Lab", "claude")
     };
     if request
         .environments
@@ -143,28 +147,61 @@ fn history(request: UsageDashboardRequest, local: bool) -> UsageDashboardReport 
     {
         return data;
     }
-    let total = UsageTotal {
-        turns,
-        input,
-        output: 80,
-        cache_read: input * 2,
-        cache_write: 12,
-        estimated_usd: local.then_some(0.35),
-        unpriced_turns: if local { 0 } else { turns },
-        ..Default::default()
-    };
     if !local {
         data.notices.push("Lab has no price for Orchard.".into());
     }
-    let mut detail = UsageModelHistory {
-        total: total.clone(),
-        ..Default::default()
+    let end = request.period.last_24h_ending_at.unwrap_or_else(now);
+    let today = bruhs_ui::calendar::wall_clock_from_instant(end * 1000, |_| 0)
+        .expect("fixture date")
+        .date();
+    let offsets = if local {
+        [0, 1, 2, 5, 6, 8, 9, 12, 13, 17, 20, 21].as_slice()
+    } else {
+        [1, 4, 8, 16].as_slice()
     };
-    detail.by_day.insert("2026-12-20".into(), total.clone());
-    detail.by_hour.insert(1_797_764_400, total.clone());
+    let mut detail = UsageModelHistory::default();
+    for &delta in offsets {
+        let input = if local {
+            500 + (delta * 83) % 460
+        } else {
+            200 + (delta * 217) % 520
+        };
+        let sample = UsageTotal {
+            turns: 1,
+            input,
+            output: 80,
+            cache_read: input * 2,
+            cache_write: 12,
+            estimated_usd: local.then_some(0.35),
+            unpriced_turns: u64::from(!local),
+            ..Default::default()
+        };
+        let day = today
+            .checked_sub_days(delta)
+            .expect("fixture day")
+            .to_string();
+        let hour = (end - 1).div_euclid(3600) * 3600 - i64::try_from(delta).expect("hour") * 3600;
+        detail.by_day.insert(day.clone(), sample.clone());
+        detail.by_hour.insert(hour, sample.clone());
+        data.report
+            .breakdown
+            .by_day_provider
+            .entry(day)
+            .or_default()
+            .insert(provider.into(), sample.clone());
+        data.report
+            .breakdown
+            .by_hour_provider
+            .entry(hour)
+            .or_default()
+            .insert(provider.into(), sample);
+    }
+    detail.total = bruhs_models::logic::usage_dashboard::rollup(detail.by_day.values());
     data.report.by_day.clone_from(&detail.by_day);
     data.report.by_hour.clone_from(&detail.by_hour);
-    data.report.by_model.insert("Orchard".into(), total);
+    data.report
+        .by_model
+        .insert("Orchard".into(), detail.total.clone());
     data.report
         .breakdown
         .model_details
@@ -216,6 +253,11 @@ impl Scene {
             "usage-hub-remove",
             "usage-hubs",
             "usage-limit-accounts",
+            "usage-chart",
+            "usage-interval",
+            "usage-chart",
+            "usage-interval",
+            "usage-inspect",
         ][step];
         if find_control(w, key).is_none() {
             return Some(step);
@@ -312,7 +354,8 @@ impl Scene {
                     "{body}"
                 );
                 capture(w, &self.dir, "tokens");
-                press(w, "usage-inspect");
+                w.setContentSize(objc2_foundation::NSSize::new(1280., 900.));
+                return Some(32);
             }
             12 => select(key),
             13 => {
@@ -322,7 +365,7 @@ impl Scene {
                     .string()
                     .to_string();
                 assert!(
-                    detail.contains("Cache read") && detail.contains("2026-12-20"),
+                    detail.contains("Cache read") && detail.contains("1 turns"),
                     "{detail}"
                 );
                 capture(w, &self.dir, "model");
@@ -435,6 +478,40 @@ impl Scene {
                 press(w, "usage-hub-back");
             }
             31 => return None,
+            32 => {
+                capture(w, &self.dir, "history");
+                assert!(w.makeFirstResponder(Some(&control(w, key))));
+                send_key(w, "\u{f702}", 123, Mod::empty());
+            }
+            33 => {
+                let text = control(w, key)
+                    .downcast::<objc2_app_kit::NSTextField>()
+                    .expect("chart value")
+                    .stringValue()
+                    .to_string();
+                assert!(text.contains("Codex") && text.contains("tokens"), "{text}");
+                capture(w, &self.dir, "interval");
+                press(w, "usage-cost");
+            }
+            34 => {
+                assert!(w.makeFirstResponder(Some(&control(w, key))));
+                send_key(w, "\u{f702}", 123, Mod::empty());
+            }
+            35 => {
+                let text = control(w, key)
+                    .downcast::<objc2_app_kit::NSTextField>()
+                    .expect("chart value")
+                    .stringValue()
+                    .to_string();
+                assert!(text.contains("Claude Code Unpriced"), "{text}");
+                capture(w, &self.dir, "cost");
+                press(w, "usage-tokens");
+                w.setContentSize(objc2_foundation::NSSize::new(410., 570.));
+            }
+            36 => {
+                press(w, key);
+                return Some(12);
+            }
             _ => unreachable!(),
         }
         Some(step + 1)

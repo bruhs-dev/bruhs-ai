@@ -30,6 +30,7 @@ mod archive;
 pub mod companion;
 mod details;
 mod dock;
+mod usage_plot;
 pub use dock::automations::AutomationHost;
 pub use dock::move_in::MoveInHost;
 pub use dock::recording::{MeetingRecorder, RecordingError};

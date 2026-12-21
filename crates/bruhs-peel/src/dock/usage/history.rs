@@ -1,4 +1,5 @@
 use super::*;
+mod chart;
 use bruhs_models::{
     agent_extensions::{UsageTotal, THIS_COMPUTER},
     logic::usage_dashboard::{
@@ -27,6 +28,7 @@ pub(super) struct History {
     detail: Option<(u64, TextSnapshot)>,
     next: u64,
     breakdown: Breakdown,
+    chart: chart::Chart,
 }
 
 #[derive(Clone)]
@@ -37,6 +39,8 @@ pub(crate) enum Change {
     By(Breakdown),
     Models,
     Inspect(u64),
+    Point(f64),
+    Step(bool),
     Back,
 }
 fn send(e: Change) -> Action {
@@ -63,6 +67,7 @@ impl History {
     pub(super) fn clear(&mut self) {
         self.local = None;
         self.linked = None;
+        self.chart = Default::default();
     }
     pub(super) fn close(&mut self, cx: &mut Context<Action>) {
         cx.cancel(LINKED);
@@ -331,6 +336,9 @@ impl Usage {
             }
             (local, remote) => local.clone().or_else(|| remote.clone()),
         };
+        if let Some(report) = &self.data {
+            state.chart = chart::Chart::new(report, self.period);
+        }
         self.render_history();
     }
     pub(super) fn render_history(&mut self) {
@@ -390,6 +398,9 @@ impl Usage {
         match e {
             Change::Linked(data) => self.receive(true, data, cx),
             _ if self.limits.active => {}
+            Change::Point(_) | Change::Step(_) if !self.history.nested() => {
+                self.history.chart.select(e, self.cost, cx)
+            }
             Change::By(kind) if kind != self.history.breakdown => {
                 self.history.breakdown = kind;
                 self.render_history();
