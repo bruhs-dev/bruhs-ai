@@ -66,6 +66,7 @@ const BROWSER: u64 = 18;
 const SCHEDULED: u64 = 19;
 const THEME: u64 = 20;
 const MEETINGS: u64 = 21;
+const TYPEFACES: u64 = 28;
 const NOTICES: Key = "settings-notices";
 const SITE: Key = "settings-site";
 
@@ -167,7 +168,7 @@ impl Offered {
             ABOUT | LICENSES => self.about,
             SCHEDULED => self.scheduled,
             MEETINGS => self.meetings,
-            BROWSER | THEME => cfg!(target_os = "macos"),
+            BROWSER | THEME | TYPEFACES => cfg!(target_os = "macos"),
             SHARING => self.phone || self.trusted,
             VOICE => self.voice,
             PROVIDERS => self.runtimes,
@@ -292,6 +293,7 @@ impl Settings {
                 "comfortable wide full",
             ),
             (APPEARANCE, "Appearance", "Appearance", "display"),
+            (TYPEFACES,"Interface font","Appearance","font fonts separate shared code prompt terminal typeface typography"),
             (THEME,"Color scheme","Appearance","system light dark theme themes pandan blueberry persimmon mangosteen"),
             (WORD_WRAP, "Word wrap", "Appearance", "code diffs previews line wrapping"),
             (
@@ -910,12 +912,14 @@ impl Sidebar {
                         self.dock.diagnostics.start(cx);
                         cx.focus("settings-diagnostics");
                     }
-                    APPEARANCE | CHAT_WIDTH | WORD_WRAP | THEME => {
+                    APPEARANCE | CHAT_WIDTH | WORD_WRAP | THEME | TYPEFACES => {
                         if inbox {
                             self.dock.inbox.back(cx);
                         }
                         self.show_appearance(origin, cx);
-                        if id == THEME {
+                        if id == TYPEFACES {
+                            cx.focus("settings-font-interface");
+                        } else if id == THEME {
                             cx.focus("theme-scheme");
                         } else if id == WORD_WRAP {
                             cx.focus(self.wrap_key());

@@ -288,3 +288,60 @@ fn meeting_settings_search_preserves_recording_consent_and_persists_live_model()
         .name()
         .contains("Small"));
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn settings_typefaces_keep_separate_prompt_and_terminal_when_wrap_changes() {
+    use peel::App;
+    let dir = bruhs_os::temp::tempdir().unwrap();
+    let path = fixture(dir.path());
+    let mut data = read(&path);
+    data["fonts"] = json!({"code":"Menlo","interface":"Georgia","wrap":true,"unknown":{"scale":2}});
+    fs::write(&path, serde_json::to_vec(&data).unwrap()).unwrap();
+    let mut ui = window(dir.path(), &path).unwrap();
+    let face = ui.model().theme().unwrap().body.font;
+    assert!(ui.shortcut(peel::Shortcut::character(',', false, false), Some("draft")));
+    assert!(ui.input("settings-search", Input::Edit("interface font".into())));
+    assert!(
+        ui.input("settings-search", Input::Activate),
+        "missing installed font search"
+    );
+    assert_eq!(
+        ui.take_focus(),
+        Some("settings-font-interface"),
+        "missing installed font search"
+    );
+    assert!(ui
+        .node("settings-font-interface")
+        .unwrap()
+        .control
+        .name()
+        .contains("Georgia"));
+    assert!(ui.node("settings-font-prompt").is_none());
+    assert!(ui.input("settings-separate-fonts", Input::Activate));
+    for key in ["settings-font-prompt", "settings-font-terminal"] {
+        assert!(ui.node(key).unwrap().control.name().contains("Menlo"));
+    }
+    for key in ["settings-font-code", "settings-font-interface"] {
+        assert!(ui.input(key, Input::Activate));
+        assert!(ui.input("theme-choices", Input::Open(0)));
+    }
+    assert!(face != ui.model().theme().unwrap().body.font);
+    assert!(ui.input("wrap-off", Input::Activate));
+    save(&mut ui);
+    drop(ui);
+    let expected = json!({"separate":true,"prompt":"Menlo","terminal":"Menlo","code":"","interface":"","wrap":false,"unknown":{"scale":2}});
+    assert_eq!(read(&path)["fonts"], expected);
+    let mut ui = window(dir.path(), &path).unwrap();
+    assert!(ui.shortcut(peel::Shortcut::character(',', false, false), Some("draft")));
+    assert!(ui
+        .node("settings-font-prompt")
+        .unwrap()
+        .control
+        .name()
+        .contains("Menlo"));
+    assert!(ui.input("settings-separate-fonts", Input::Activate));
+    assert!(ui.node("settings-font-prompt").is_none());
+    save(&mut ui);
+    assert_eq!(read(&path)["fonts"]["terminal"], "Menlo");
+}

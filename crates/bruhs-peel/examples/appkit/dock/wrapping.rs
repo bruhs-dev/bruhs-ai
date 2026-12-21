@@ -203,5 +203,87 @@ fn browser(window: &NSWindow, folder: Option<&std::path::Path>) {
             press(window, "settings-appearance");
         }
     }
+    typefaces(window, folder);
     println!("AppKit browser settings, zoom, accessibility and menu dismissal passed");
+}
+
+fn typefaces(window: &NSWindow, folder: Option<&std::path::Path>) {
+    use objc2_app_kit::{NSTableView, NSText, NSTextField};
+    use objc2_foundation::NSIndexSet;
+    let choose = |key, name: &str| {
+        press(window, key);
+        let list = control(window, "theme-choices")
+            .downcast::<NSTableView>()
+            .expect("font families");
+        let index = if name.is_empty() {
+            0
+        } else {
+            peel::FontFamily::available()
+                .iter()
+                .position(|f| f.name() == name)
+                .expect("standard macOS typeface")
+                + 1
+        };
+        assert!(window.makeFirstResponder(Some(&list)));
+        list.selectRowIndexes_byExtendingSelection(&NSIndexSet::indexSetWithIndex(index), false);
+        enter(window);
+        let chosen = control(window, key).downcast::<NSButton>().expect("picker");
+        assert!(
+            chosen
+                .accessibilityLabel()
+                .expect("picker label")
+                .to_string()
+                .contains(if name.is_empty() { "Default" } else { name }),
+            "unexpected selection {}",
+            chosen.title()
+        );
+    };
+    choose("settings-font-interface", "Georgia");
+    let title = control(window, "theme-scheme-label")
+        .downcast::<NSTextField>()
+        .expect("label");
+    assert_eq!(
+        title
+            .font()
+            .expect("displayed font")
+            .familyName()
+            .expect("font family")
+            .to_string(),
+        "Georgia"
+    );
+    choose("settings-font-code", "Menlo");
+    press(window, "settings-separate-fonts");
+    choose("settings-font-prompt", "Monaco");
+    if let Some(dir) = folder {
+        super::super::mac::save_view(
+            &window.contentView().expect("typeface panel"),
+            &dir.join("typefaces.png"),
+        );
+    }
+    press(window, "settings-close");
+    let editor = super::draft(window);
+    let text: &NSText = &editor;
+    assert_eq!(text.string().to_string(), "keep 🍊");
+    assert_eq!(
+        text.font()
+            .expect("displayed font")
+            .familyName()
+            .expect("font family")
+            .to_string(),
+        "Monaco"
+    );
+    assert!(super::super::mac::shortcut(window, ",", 43, false));
+    press(window, "settings-appearance");
+    for key in [
+        "settings-font-interface",
+        "settings-font-prompt",
+        "settings-font-terminal",
+        "settings-font-code",
+    ] {
+        choose(key, "");
+    }
+    press(window, "settings-separate-fonts");
+    println!(
+        "AppKit installed interface, code and independent draft faces, restore and reset passed"
+    );
 }

@@ -852,6 +852,7 @@ pub(super) fn decode_selecting(
     }
     sidebar.appearance = desktop;
     sidebar.layout.themes = appearance::choices::Choices::new(saved_appearance, custom_themes);
+    sidebar.layout.themes.fonts = fonts;
     sidebar
         .panel
         .apply_diff_preferences(diff_preferences.as_ref());

@@ -165,6 +165,7 @@ pub(super) fn launcher(
             term: None,
             parser: Processor::new(),
             identity: DocumentId::default(),
+            family: None,
             frame: TextBuffer::default().snapshot(),
             pending: Vec::new(),
         })
@@ -181,6 +182,7 @@ struct Pty {
     term: Option<Term<Bridge>>,
     parser: Processor,
     identity: DocumentId,
+    family: Option<peel::FontFamily>,
     frame: TextSnapshot,
     pending: Vec<DocumentKey>,
 }
@@ -302,7 +304,7 @@ impl Pty {
 
     fn refresh(&mut self) {
         if let Some(term) = &self.term {
-            self.frame = screen::render(term, &self.identity);
+            self.frame = screen::render(term, &self.identity, self.family);
         }
     }
 
@@ -372,6 +374,12 @@ impl Shell for Pty {
             .manager
             .write(&owner.id, &bytes)
             .map_err(|_| "Terminal input could not be delivered.".into())
+    }
+    fn set_font_family(&mut self, family: Option<peel::FontFamily>) {
+        if self.family != family {
+            self.family = family;
+            self.refresh();
+        }
     }
     fn screen(&self) -> TextSnapshot {
         self.frame.clone()

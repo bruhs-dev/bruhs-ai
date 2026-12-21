@@ -8,6 +8,8 @@ use serde::Deserialize;
 use std::cell::Cell;
 
 pub(crate) mod choices;
+mod fonts;
+pub(crate) use fonts::{prompt_font, terminal_font};
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) mod fixture;
 #[cfg(test)]
@@ -43,6 +45,7 @@ pub(crate) struct Desktop {
     sidebar_selection: Option<Rgb>,
     fields: FieldRoles,
     composer: FieldColors,
+    fonts: fonts::Faces,
     pub(crate) wrap_code: Option<bool>,
     pub(crate) detail_rows: crate::details::Preferences,
     pub(crate) effort_bars: Option<EffortIndicator>,
@@ -129,6 +132,7 @@ impl Desktop {
             sidebar_label: color(Role::SidebarLabel, rail).map(Rgb::from_hex),
             sidebar_selection: color(Role::SidebarSelection, rail).map(Rgb::from_hex),
             fields,
+            fonts: Default::default(),
             wrap_code: None,
             detail_rows: Default::default(),
             effort_bars: None,
@@ -169,17 +173,19 @@ impl Desktop {
             theme::resolve(&roles, &reference(mode)).into(),
             &roles,
         )
+        .with_faces(self.fonts)
         .with_detail_rows(self.detail_rows)
         .with_effort_bars(self.effort_bars.is_some())
         .with_code_wrap(self.wrap_code)
     }
 
     pub(crate) fn with_fonts(self, saved: Option<&serde_json::Value>) -> Self {
-        self.with_code_wrap(
-            saved
-                .and_then(|v| v.get("wrap"))
-                .and_then(serde_json::Value::as_bool),
-        )
+        self.with_faces(fonts::Faces::read(saved, None))
+            .with_code_wrap(
+                saved
+                    .and_then(|v| v.get("wrap"))
+                    .and_then(serde_json::Value::as_bool),
+            )
     }
 
     fn with_detail_rows(mut self, rows: crate::details::Preferences) -> Self {
@@ -262,7 +268,8 @@ macro_rules! face {
 }
 
 pub fn prose() -> Prose {
-    themed_prose(CURRENT.get().palette)
+    let values = CURRENT.get();
+    values.fonts.interface(themed_prose(values.palette))
 }
 
 pub fn prose_for(mode: ThemeMode) -> Prose {
@@ -545,14 +552,17 @@ pub fn theme() -> Theme {
 
 pub fn small_label() -> TextStyle {
     TextStyle {
-        font: face!("ArgonTracked-Regular.ttf"),
+        font: CURRENT
+            .get()
+            .fonts
+            .ui(face!("ArgonTracked-Regular.ttf"), false),
         ..theme().secondary
     }
 }
 
 /// Argon at weight 500, the desktop's field label and panel title face.
 pub fn medium() -> Font {
-    face!("Argon-Medium.otf")
+    CURRENT.get().fonts.ui(face!("Argon-Medium.otf"), true)
 }
 
 pub(crate) fn small_action_width(title: &str, size: u16) -> u16 {
@@ -565,7 +575,10 @@ pub(crate) fn small_action_width(title: &str, size: u16) -> u16 {
 
 pub fn small_action() -> TextStyle {
     TextStyle {
-        font: face!("ArgonTracked-Medium.ttf"),
+        font: CURRENT
+            .get()
+            .fonts
+            .ui(face!("ArgonTracked-Medium.ttf"), true),
         ..theme().secondary
     }
 }

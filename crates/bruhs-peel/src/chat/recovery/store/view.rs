@@ -92,8 +92,17 @@ fn root(state: &Workspace) -> serde_json::Result<Map<String, Value>> {
     if let Some(prefs) = &state.browser_preferences {
         put("browser_preferences", prefs.clone());
     }
+    let mut fonts = state
+        .theme_edits
+        .get("fonts")
+        .and_then(Value::as_object)
+        .cloned()
+        .unwrap_or_default();
     if let Some(wrapping) = state.fonts {
-        put("fonts", to(&wrapping)?);
+        fonts.insert("wrap".into(), to(&wrapping.wrap)?);
+    }
+    if !fonts.is_empty() {
+        put("fonts", Value::Object(fonts));
     }
     if let Some(prefs) = &state.thread_notifications {
         put("thread_notifications", to(prefs)?);

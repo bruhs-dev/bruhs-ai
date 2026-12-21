@@ -271,7 +271,7 @@ fn terminal_view_matches_peel_on_split_output_resize_and_scrollback() {
             term,
             &super::TerminalColors::resolve(&crate::theme::Theme::default(), term.colors()),
         );
-        let screen = super::peel_screen::render(term, &identity);
+        let screen = super::peel_screen::render(term, &identity, None);
         let text = screen.text();
         let lines: Vec<_> = text.split('\n').collect();
         assert_eq!(lines.len(), rows.len());

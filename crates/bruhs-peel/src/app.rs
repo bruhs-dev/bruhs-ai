@@ -419,7 +419,7 @@ impl App for Sidebar {
         let bottom_padding = chat.bottom_padding;
         let prompt_style = TextStyle {
             foreground: Some(composer.value),
-            font: appearance::prose().code,
+            font: appearance::prompt_font(),
             size: tokens::APP_INPUT_TEXT_SIZE,
             ..appearance::theme().body
         };

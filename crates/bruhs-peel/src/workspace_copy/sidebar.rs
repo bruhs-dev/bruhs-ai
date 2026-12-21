@@ -33,19 +33,6 @@ pub(super) fn preference_bytes(
     serde_json::to_vec(&fields)
 }
 
-pub(super) fn wrap_bytes(
-    raw: Option<&RawValue>,
-    wrap: Option<bool>,
-) -> serde_json::Result<Vec<u8>> {
-    let mut fonts: BTreeMap<String, Box<RawValue>> = raw
-        .map(|value| serde_json::from_str::<Option<_>>(value.get()))
-        .transpose()?
-        .flatten()
-        .unwrap_or_default();
-    fonts.insert("wrap".into(), serde_json::value::to_raw_value(&wrap)?);
-    serde_json::to_vec(&fonts)
-}
-
 impl CopyWriter {
     pub fn save_code(&mut self, prefs: crate::chat::CodePreferences, cx: &mut Context<Action>) {
         self.pending.get_or_insert_default().code = Some(prefs);
@@ -66,16 +53,25 @@ impl CopyWriter {
         cx: &mut Context<Action>,
     ) {
         let preferences = &mut self.pending.get_or_insert_default().preferences;
-        for section in ["appearance", "custom_themes"] {
+        for section in ["appearance", "custom_themes", "fonts"] {
             if let Some(value) = edits.get(section) {
-                preferences.insert(section, value.clone());
+                let fields = preferences
+                    .entry(section)
+                    .or_insert_with(|| serde_json::json!({}));
+                if let (Some(old), Some(new)) = (fields.as_object_mut(), value.as_object()) {
+                    old.extend(new.clone());
+                }
             }
         }
         self.schedule(cx);
     }
 
     pub fn save_wrap(&mut self, wrap: Option<bool>, cx: &mut Context<Action>) {
-        self.pending.get_or_insert_default().wrap = Some(wrap);
+        self.pending
+            .get_or_insert_default()
+            .preferences
+            .entry("fonts")
+            .or_insert_with(|| serde_json::json!({}))["wrap"] = serde_json::json!(wrap);
         self.schedule(cx);
     }
 

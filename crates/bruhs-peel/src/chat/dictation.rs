@@ -174,6 +174,7 @@ impl DesktopServices {
     /// Choose initial line wrapping for reply snippets and review diffs.
     #[must_use]
     pub fn with_saved_fonts(mut self, saved: Option<&serde_json::Value>) -> Self {
+        self.themes.fonts = saved.cloned();
         self.appearance = self.appearance.with_fonts(saved);
         self
     }
