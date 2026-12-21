@@ -45,6 +45,7 @@ use std::{
 #[derive(Deserialize)]
 struct Workspace {
     appearance: Option<serde_json::Value>,
+    diff_preferences: Option<serde_json::Value>,
     fonts: Option<serde_json::Value>,
     custom_themes: Option<serde_json::Value>,
     browser_preferences: Option<Box<serde_json::value::RawValue>>,
@@ -631,6 +632,7 @@ pub(super) fn decode_selecting(
 ) -> io::Result<(Sidebar, CopyMetadata)> {
     let Workspace {
         appearance: saved_appearance,
+        diff_preferences,
         fonts,
         custom_themes,
         browser_preferences,
@@ -835,6 +837,9 @@ pub(super) fn decode_selecting(
         }
     }
     sidebar.appearance = desktop;
+    sidebar
+        .panel
+        .apply_diff_preferences(diff_preferences.as_ref());
     sidebar.dock.board.load(
         project_list,
         projects,

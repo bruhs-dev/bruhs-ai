@@ -335,6 +335,7 @@ fn desktop_with_preferences(
         dictation::service(runtime.clone(), preferences.clone()),
     )
     .with_appearance(&appearance)
+    .with_diff_preferences(preferences.diff_preferences.as_ref())
     .with_saved_fonts(preferences.fonts.as_ref())
     .with_voice_devices(dictation::Devices {
         runtime: runtime.clone(),

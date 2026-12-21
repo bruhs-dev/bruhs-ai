@@ -111,6 +111,7 @@ pub struct DesktopServices {
     pub(crate) diagnostics: Option<crate::dock::settings::diagnostics::Read>,
     pub(super) usage: Option<crate::dock::Load>,
     pub(super) manual_panels: bool,
+    pub(super) diff_preferences: Option<serde_json::Value>,
     pub(super) external_pulls: bool,
     pub(super) panel: Option<std::sync::Arc<dyn crate::panel::Backend>>,
     pub(super) terminal: Option<crate::terminal::Launch>,
@@ -209,6 +210,7 @@ impl DesktopServices {
             sampler: None,
             terminal: None,
             manual_panels: false,
+            diff_preferences: None,
             external_pulls: false,
             panel: None,
             voice: None,
@@ -287,6 +289,13 @@ impl DesktopServices {
             + 'static,
     ) -> Self {
         self.usage = Some(std::sync::Arc::new(load));
+        self
+    }
+
+    /// Restore review display options before applying the local fold state.
+    #[must_use]
+    pub fn with_diff_preferences(mut self, saved: Option<&serde_json::Value>) -> Self {
+        self.diff_preferences = saved.cloned();
         self
     }
 
@@ -394,6 +403,7 @@ impl From<FileStore> for DesktopServices {
             sampler: None,
             terminal: None,
             manual_panels: false,
+            diff_preferences: None,
             external_pulls: false,
             panel: None,
             voice: None,

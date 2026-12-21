@@ -22,7 +22,7 @@ pub struct Preferences {
     pub snapshots: Option<snapshots::Preferences>,
     pub dictation_prefs: Option<DictationPreferences>,
     pub project_start_folder: Option<String>,
-    diff_preferences: Option<serde_json::Value>,
+    pub diff_preferences: Option<serde_json::Value>,
     text_generation_model: Option<String>,
     project_defaults: BTreeMap<String, Project>,
     #[serde(skip)]
