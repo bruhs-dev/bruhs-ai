@@ -1,5 +1,6 @@
 pub(super) mod art;
 mod browser;
+pub mod links;
 use super::{appearance, icons, tokens, Action, Sidebar, Thread};
 pub(super) use browser::{Event, READ};
 use peel::{
@@ -17,6 +18,7 @@ pub(super) struct Picker {
     query: String,
     rows: Rows,
     browser: Option<browser::Browser>,
+    links: Option<Box<links::Page>>,
 }
 
 impl Picker {
@@ -48,10 +50,11 @@ impl Picker {
             query,
             rows,
             browser: None,
+            links: None,
         }
     }
 
-    fn view(&self, can_clear: bool, tasks: bool) -> View<Action> {
+    fn view(&self, can_clear: bool, tasks: bool, linked: bool) -> View<Action> {
         if let Some(browser) = &self.browser {
             return browser.view();
         }
@@ -74,6 +77,9 @@ impl Picker {
             Action::Folder(Event::Browse),
         )
         .width(146)];
+        if linked && !tasks {
+            buttons.push(button("linked-projects", "Linked projects", links::start()).width(138));
+        }
         if can_clear {
             buttons.push(
                 button(
@@ -134,19 +140,27 @@ impl Sidebar {
                 width,
                 height,
             },
-            body: column([
-                row([
-                    label("project-title", "Choose project folder"),
-                    button("cancel-project", "Cancel", Action::CloseProjects).width(80),
+            body: if let Some(page) = &picker.links {
+                page.view()
+            } else {
+                column([
+                    row([
+                        label("project-title", "Choose project folder"),
+                        button("cancel-project", "Cancel", Action::CloseProjects).width(80),
+                    ])
+                    .height(32)
+                    .center_items(),
+                    picker.view(can_clear, tasks, self.has_linked_projects()),
                 ])
-                .height(32)
-                .center_items(),
-                picker.view(can_clear, tasks),
-            ])
+            }
             .padding(12)
             .background(appearance::theme().surface)
             .corner_radius(12),
-            dismiss: Action::CloseProjects,
+            dismiss: if picker.links.is_some() {
+                links::back()
+            } else {
+                Action::CloseProjects
+            },
         })
     }
 

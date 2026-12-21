@@ -1,0 +1,314 @@
+use super::*;
+use crate::chat::devices::{Host, Remote};
+use bruhs_models::{
+    coordination::{linked_thread::CheckoutContext, TaskState},
+    environment_parity::{SimlockPoolSnapshot, SimlockProbeResult},
+    ids::ThreadId,
+    local_tools::*,
+    EpochMs,
+};
+use peel::{Control, Input, Session};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+
+#[derive(Default)]
+struct Fake {
+    reads: AtomicUsize,
+    wrong_path: AtomicBool,
+    repeat: AtomicBool,
+    revoked: AtomicBool,
+    changed: AtomicBool,
+    multiple: AtomicBool,
+}
+impl Host for Fake {
+    fn linked_sources(&self) -> Arc<[Source]> {
+        let mut hosts = vec![Source {
+            id: Uuid::from_u128(1),
+            title: "Lab".into(),
+            address: if self.changed.load(Ordering::Relaxed) {
+                "https://elsewhere.invalid"
+            } else {
+                "https://orchard.invalid"
+            }
+            .into(),
+        }];
+        if self.multiple.load(Ordering::Relaxed) {
+            hosts.insert(
+                0,
+                Source {
+                    id: Uuid::from_u128(2),
+                    title: "Spare".into(),
+                    address: "https://spare.invalid".into(),
+                },
+            );
+        }
+        hosts.into()
+    }
+    fn read_link(&self, id: Uuid, request: Request) -> Result<Content, String> {
+        assert_eq!(id, Uuid::from_u128(1));
+        self.reads.fetch_add(1, Ordering::Relaxed);
+        if self.revoked.load(Ordering::Relaxed) {
+            return Err("Access revoked".into());
+        }
+        match request {
+            Request::Inventory => Ok(Content::Inventory(Inventory {
+                projects: vec![Project {
+                    title: "Orchard".into(),
+                    path: "/remote".into(),
+                    threads: vec![
+                        Thread::Project(LinkedThreadSummary {
+                            id: ThreadId::new_v4(),
+                            title: "Review".into(),
+                            updated_at: EpochMs::UNIX_EPOCH,
+                            checkout: CheckoutContext {
+                                path: "/remote".into(),
+                                model: "fixture".into(),
+                                branch: None,
+                            },
+                        }),
+                        Thread::Scheduled {
+                            task: "nightly".into(),
+                            title: "Nightly".into(),
+                            thread: ScheduledThreadLink {
+                                id: ThreadId::new_v4(),
+                                title: "Updates".into(),
+                            },
+                        },
+                    ],
+                }],
+            })),
+            Request::Open {
+                path,
+                thread,
+                before,
+            } => {
+                assert_eq!(path, "/remote");
+                match thread {
+                    Thread::Project(mut t) => {
+                        assert!(before.is_none());
+                        if self.wrong_path.load(Ordering::Relaxed) {
+                            t.checkout.path = "/different".into();
+                        }
+                        Ok(Content::Project(Box::new(LinkedThread {
+                            id: t.id,
+                            title: t.title,
+                            checkout: t.checkout,
+                            state: TaskState::Running,
+                            messages: vec![],
+                            live_output: "Reading the build logs".into(),
+                            error: None,
+                            approvals: vec![],
+                            options: Default::default(),
+                        })))
+                    }
+                    Thread::Scheduled { task, thread, .. } => {
+                        assert_eq!(task, "nightly");
+                        let older = before.is_some();
+                        if older {
+                            assert_eq!(before.as_deref(), Some("cursor"));
+                        }
+                        Ok(Content::Scheduled(LinkedThreadPage {
+                            thread,
+                            before: (!older || self.repeat.load(Ordering::Relaxed))
+                                .then(|| "cursor".into()),
+                            messages: vec![LinkedThreadMessage {
+                                key: older.to_string(),
+                                assistant: !older,
+                                text: if older {
+                                    "Check builds"
+                                } else {
+                                    "Builds passed"
+                                }
+                                .into(),
+                            }],
+                        }))
+                    }
+                }
+            }
+        }
+    }
+    fn tools(&self) -> Result<LocalToolsSnapshot, String> {
+        unreachable!()
+    }
+    fn set_grant(&self, _: GrantRequest, _: Option<&str>) -> Result<(), String> {
+        unreachable!()
+    }
+    fn inventory(&self, _: &str) -> Result<DeviceInventory, String> {
+        unreachable!()
+    }
+    fn power(&self, _: DeviceCommand) -> Result<(), String> {
+        unreachable!()
+    }
+    fn pool(&self) -> Result<SimlockPoolSnapshot, String> {
+        unreachable!()
+    }
+    fn remote(&self, _: Remote) -> Result<Option<SimlockProbeResult>, String> {
+        unreachable!()
+    }
+}
+
+fn picker(read_only: bool) -> (Session<Sidebar>, Arc<Fake>) {
+    let fake = Arc::new(Fake::default());
+    let mut model = crate::chat::build(
+        "Local".into(),
+        Some("/fixture".into()),
+        "synthetic".into(),
+        Box::new(|_| unreachable!()),
+    );
+    model.dock.devices = Some(fake.clone());
+    if read_only {
+        model.dock.library.source = Some("readonly".into());
+    }
+    let mut ui = Session::new(model, 1250., 810.);
+    ui.take_requests();
+    ui.dispatch(Action::Projects);
+    if !read_only {
+        assert!(ui.input("linked-projects", Input::Activate));
+    }
+    (ui, fake)
+}
+fn finish(ui: &mut Session<Sidebar>) {
+    let job = ui
+        .take_requests()
+        .into_iter()
+        .find(|r| r.key() == Some(READ))
+        .expect("linked read");
+    assert!(ui.complete(job.run().expect("worker")));
+}
+fn open(ui: &mut Session<Sidebar>, index: usize) {
+    let Control::List { rows, .. } = &ui.node(LIST).expect("linked list").control else {
+        panic!("expected list")
+    };
+    let id = rows.items()[index].id;
+    assert!(ui.input(LIST, Input::Open(id)));
+}
+fn threads(ui: &mut Session<Sidebar>) {
+    assert!(ui.input("linked-refresh", Input::Activate));
+    finish(ui);
+    open(ui, 0);
+}
+fn history(ui: &Session<Sidebar>) -> String {
+    let Control::Document { text, .. } =
+        &ui.node("linked-history").expect("linked history").control
+    else {
+        panic!("expected document")
+    };
+    text.text()
+}
+
+#[test]
+fn reads_both_kinds_of_threads_and_prepends_earlier_messages() {
+    let (mut ui, host) = picker(false);
+    threads(&mut ui);
+    open(&mut ui, 0);
+    finish(&mut ui);
+    assert!(history(&ui).contains("Reading the build logs"));
+    assert!(ui.dismiss_dialog());
+    open(&mut ui, 1);
+    finish(&mut ui);
+    assert!(!history(&ui).contains("Check builds"));
+    assert!(ui.input("linked-earlier", Input::Activate));
+    finish(&mut ui);
+    assert!(history(&ui).contains("Check builds\n\nAssistant\nBuilds passed"));
+    assert!(ui.node("linked-earlier").is_none());
+    assert_eq!(host.reads.load(Ordering::Relaxed), 4);
+    host.revoked.store(true, Ordering::Relaxed);
+    assert!(ui.input("linked-refresh", Input::Activate));
+    assert!(ui.node("linked-history").is_none());
+    finish(&mut ui);
+    assert!(ui.node("linked-history").is_none());
+    assert!(ui.node("linked-error").is_some());
+}
+
+#[test]
+fn stale_checkout_or_repeating_cursor_clears_cached_content() {
+    let (mut ui, host) = picker(false);
+    threads(&mut ui);
+    host.wrong_path.store(true, Ordering::Relaxed);
+    open(&mut ui, 0);
+    finish(&mut ui);
+    assert!(ui.node("linked-history").is_none());
+    assert!(ui.node("linked-error").is_some());
+    threads(&mut ui);
+    open(&mut ui, 1);
+    finish(&mut ui);
+    host.repeat.store(true, Ordering::Relaxed);
+    assert!(ui.input("linked-earlier", Input::Activate));
+    finish(&mut ui);
+    assert!(ui.node("linked-history").is_none());
+    assert!(ui.node("linked-error").is_some());
+}
+
+#[test]
+fn cancelling_or_replacing_a_saved_host_before_dispatch_never_connects() {
+    let (mut ui, host) = picker(false);
+    assert!(ui.input("linked-refresh", Input::Activate));
+    let job = ui
+        .take_requests()
+        .into_iter()
+        .find(|r| r.key() == Some(READ))
+        .expect("linked read");
+    assert!(ui.dismiss_dialog());
+    if let Some(result) = job.run() {
+        assert!(!ui.complete(result));
+    }
+    assert!(ui.input("linked-refresh", Input::Activate));
+    host.changed.store(true, Ordering::Relaxed);
+    finish(&mut ui);
+    assert!(ui.node("linked-error").is_some());
+    assert_eq!(host.reads.load(Ordering::Relaxed), 0);
+}
+
+#[test]
+fn late_history_cannot_reopen_a_dismissed_picker() {
+    let (mut ui, _) = picker(false);
+    threads(&mut ui);
+    open(&mut ui, 1);
+    let result = ui
+        .take_requests()
+        .into_iter()
+        .find(|r| r.key() == Some(READ))
+        .expect("linked read")
+        .run()
+        .expect("worker");
+    assert!(ui.dismiss_dialog());
+    assert!(ui.dismiss_dialog());
+    assert!(!ui.complete(result));
+    assert!(ui.node("project-filter").is_some());
+    assert!(ui.node("linked-history").is_none());
+}
+
+#[test]
+fn recovery_is_unavailable_with_a_read_only_profile() {
+    let (mut ui, host) = picker(true);
+    assert!(ui.node("project-filter").is_some());
+    assert!(ui.node("linked-projects").is_none());
+    ui.dispatch(start());
+    assert!(ui.node("linked-refresh").is_none());
+    assert_eq!(host.reads.load(Ordering::Relaxed), 0);
+}
+
+#[test]
+fn multiple_hosts_require_choosing_one_before_refresh_and_revalidate_when_the_job_returns() {
+    let (mut ui, host) = picker(false);
+    assert!(ui.dismiss_dialog());
+    host.multiple.store(true, Ordering::Relaxed);
+    assert!(ui.input("linked-projects", Input::Activate));
+    assert!(
+        !ui.input("linked-refresh", Input::Activate),
+        "ambiguous host selection"
+    );
+    open(&mut ui, 1);
+    assert_eq!(ui.take_focus(), Some("linked-refresh"));
+    assert_eq!(host.reads.load(Ordering::Relaxed), 0);
+    assert!(ui.input("linked-refresh", Input::Activate));
+    let result = ui
+        .take_requests()
+        .into_iter()
+        .find(|r| r.key() == Some(READ))
+        .expect("read")
+        .run()
+        .expect("worker");
+    host.changed.store(true, Ordering::Relaxed);
+    assert!(ui.complete(result));
+    assert!(ui.node("linked-error").is_some());
+}

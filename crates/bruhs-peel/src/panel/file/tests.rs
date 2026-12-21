@@ -951,6 +951,13 @@ use bruhs_models::{
     local_tools::{DeviceCommand, DeviceInventory, GrantRequest, LocalToolsSnapshot},
 };
 impl chat::devices::Host for Host {
+    fn linked_sources(&self) -> Arc<[chat::devices::links::Source]> {
+        Arc::from([chat::devices::links::Source {
+            id: bruhs_models::Uuid::from_u128(22),
+            title: "Lab".into(),
+            address: "https://orchard.invalid".into(),
+        }])
+    }
     fn tools(&self) -> Result<LocalToolsSnapshot, String> {
         Ok(LocalToolsSnapshot::default())
     }

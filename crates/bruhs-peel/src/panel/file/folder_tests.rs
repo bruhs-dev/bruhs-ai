@@ -410,3 +410,29 @@ fn apple_device_settings_loads_access_without_scanning_or_granting() {
         "Orchard notes"
     );
 }
+
+#[test]
+#[cfg(target_os = "macos")]
+fn apple_linked_projects_picker_waits_for_refresh_and_returns_to_the_local_draft() {
+    let host = Arc::new(Host::default());
+    let mut ui = Session::new(model(&host), 1250., 800.);
+    run(&mut ui, "worktree-repo-defaults");
+    assert!(ui.input("draft", Input::Edit("Local report".into())));
+    ui.dispatch(Action::Projects);
+    assert!(
+        ui.input("linked-projects", Input::Activate),
+        "missing linked project recovery"
+    );
+    assert!(ui.node("linked-refresh").is_some());
+    assert!(ui
+        .take_requests()
+        .iter()
+        .all(|r| r.key() != Some("linked-read")));
+    assert!(ui.dismiss_dialog());
+    assert!(ui.node("project-filter").is_some());
+    assert!(ui.dismiss_dialog());
+    assert_eq!(
+        ui.model().threads[&ui.model().current].draft,
+        "Local report"
+    );
+}

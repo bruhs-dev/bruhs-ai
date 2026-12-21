@@ -341,6 +341,8 @@ fn desktop_with_preferences(
         .take()
         .unwrap_or_else(|| serde_json::json!({}));
     let voice = dictation::import(&preferences);
+    #[cfg(target_os = "macos")]
+    let projects = preferences.project_links.take();
 
     let code_preferences = chat::CodePreferences::from_desktop(
         preferences.project_start_folder.as_deref(),
@@ -370,7 +372,7 @@ fn desktop_with_preferences(
         let suggestions = runtime.clone();
         services = services
             .with_maintenance(maintenance::Host(runtime.clone()))
-            .with_devices(devices::Host(runtime.clone()))
+            .with_devices(devices::Host::new(runtime.clone(), projects))
             .with_prompt_suggestions(move |request, project| {
                 suggestions
                     .block_on(bruhs_core::prompt_suggestion::suggest_in_project(

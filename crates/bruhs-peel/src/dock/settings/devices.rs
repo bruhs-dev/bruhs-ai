@@ -12,6 +12,7 @@ use bruhs_models::{
 use std::sync::Weak;
 
 mod view;
+pub use crate::projects::links;
 
 const READ: Key = "settings-device-read";
 const WRITE: Key = "settings-device-change";
@@ -34,6 +35,12 @@ pub enum Remote {
 
 /// Desktop host for active-thread permissions and simulator controls. All calls run on a worker.
 pub trait Host: Send + Sync {
+    fn linked_sources(&self) -> Arc<[links::Source]> {
+        Arc::default()
+    }
+    fn read_link(&self, _: Uuid, _: links::Request) -> Result<links::Content, String> {
+        Err("Linked projects are unavailable.".into())
+    }
     fn tools(&self) -> Result<LocalToolsSnapshot, String>;
     fn set_grant(&self, request: GrantRequest, revoke: Option<&str>) -> Result<(), String>;
     fn inventory(&self, grant: &str) -> Result<DeviceInventory, String>;
@@ -322,6 +329,7 @@ enum Screen {
 
 #[derive(Default)]
 pub(in crate::dock) struct Page {
+    links: Option<Box<links::Page>>,
     principal: String,
     thread: u64,
     loaded: Option<Arc<Loaded>>,
@@ -338,6 +346,9 @@ pub(in crate::dock) struct Page {
 
 impl Page {
     pub(super) fn back(&self) -> Option<Action> {
+        if self.links.is_some() {
+            return Some(links::back());
+        }
         (self.pending.is_none() && (self.plan.is_some() || !matches!(self.screen, Screen::Local)))
             .then(|| action_for(Change::Back))
     }
@@ -571,6 +582,16 @@ impl Page {
 }
 
 impl Sidebar {
+    pub(crate) fn linked_devices_slot(&mut self) -> Option<&mut Option<Box<links::Page>>> {
+        if !matches!(self.dock.overlay, Overlay::Settings(_)) {
+            return None;
+        }
+        let page = self.dock.settings.devices.as_deref_mut()?;
+        if page.plan.is_some() || page.pending.is_some() || !matches!(page.screen, Screen::Local) {
+            return None;
+        }
+        Some(&mut page.links)
+    }
     pub(crate) fn devices_available(&self) -> bool {
         Offered::of(&self.dock).has(DEVICES)
     }
