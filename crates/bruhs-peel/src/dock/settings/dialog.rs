@@ -68,6 +68,13 @@ impl Sidebar {
         if let Some(dialog) = self.project_settings_dialog(bounds) {
             return dialog;
         }
+        if let Some(editor) = settings
+            .palette
+            .as_ref()
+            .filter(|_| matches!(self.dock.overlay, Overlay::Settings(_)))
+        {
+            return editor.dialog(bounds, &self.layout.themes);
+        }
         if settings.restoring {
             return restore::prompt(bounds);
         }

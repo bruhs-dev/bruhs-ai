@@ -1,6 +1,7 @@
 use super::*;
 use crate::appearance::choices::Field;
 
+pub(super) mod palette;
 const ROWS: Key = "theme-choices";
 #[derive(Clone)]
 pub(crate) enum Change {
@@ -8,6 +9,7 @@ pub(crate) enum Change {
     Select(Field, u64),
     Close,
     Separate,
+    Palette(palette::Event),
 }
 
 fn act(change: Change) -> Action {
@@ -113,6 +115,10 @@ impl Sidebar {
                 );
                 total += height + 8;
             }
+            if field == Field::Dark {
+                views.push(palette::actions(width));
+                total += if width < 330. { 84 } else { 44 };
+            }
             if field == Field::Interface {
                 let switch = appearance::controls().switch(
                     "settings-separate-fonts",
@@ -139,6 +145,7 @@ impl Sidebar {
 
     pub(super) fn theme_event(&mut self, change: Change, cx: &mut Context<Action>) {
         match change {
+            Change::Palette(event) => self.palette_event(event, cx),
             Change::Separate => {
                 self.dock.settings.choosing_theme = None;
                 self.layout.themes.toggle_fonts();

@@ -517,3 +517,121 @@ fn prompt_prediction_accepts_only_a_live_matching_prefix_without_sending() {
     assert!(ui.model().prompt_completion().is_none());
     assert_eq!(sent.borrow().len(), 3);
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn settings_palette_create_rename_and_confirmed_remove_survive_restart() {
+    use peel::App;
+    let dir = bruhs_os::temp::tempdir().unwrap();
+    let path = fixture(dir.path());
+    let mut state = read(&path);
+    let future = json!({"bruhs-theme":87,"id":"future","foreign":true});
+    state["appearance"] = json!({"scheme":"dark","dark_theme":"grove","future":17});
+    state["custom_themes"] = json!({"themes":[future],"other":[2,3]});
+    fs::write(&path, serde_json::to_vec(&state).unwrap()).unwrap();
+    let manage = |ui: &mut Session<Sidebar>, id: u64| {
+        assert!(ui.shortcut(peel::Shortcut::character(',', false, false), Some("draft")));
+        assert!(ui.input("settings-theme-library", Input::Activate));
+        assert!(ui.input("theme-library", Input::Open(id)));
+    };
+    let mut ui = window(dir.path(), &path).unwrap();
+    manage(&mut ui, 1);
+    assert!(ui.node("theme-remove").is_none());
+    assert!(ui.input("theme-duplicate", Input::Activate));
+    assert!(ui.input("theme-editor-name", Input::Edit("Forest".into())));
+    assert!(ui.input("theme-role-canvas", Input::Edit("bad color".into())));
+    assert!(ui.input("theme-editor-save", Input::Activate));
+    assert!(ui.node("theme-editor-error").is_some());
+    assert!(ui.take_requests().is_empty());
+    assert!(ui.input("theme-role-canvas", Input::Edit("#163925".into())));
+    assert!(ui.input("theme-edit-light", Input::Activate));
+    assert!(ui.input("theme-role-canvas", Input::Edit("#effaea".into())));
+    assert_eq!(
+        ui.model().theme().unwrap().window,
+        peel::Rgb::from_hex(0xeffaea)
+    );
+    assert!(ui.input("theme-editor-save", Input::Activate));
+    assert_eq!(
+        ui.model().theme().unwrap().window,
+        peel::Rgb::from_hex(0x163925)
+    );
+    save(&mut ui);
+    drop(ui);
+    let mut saved = read(&path);
+    assert_eq!(saved["custom_themes"]["dark"], "forest");
+    assert_eq!(saved["custom_themes"]["light"], "forest");
+    assert_eq!(saved["custom_themes"]["themes"][0], future);
+    assert_eq!(
+        saved["custom_themes"]["themes"][1]["modes"]["light"]["canvas"],
+        "#effaea"
+    );
+    saved["custom_themes"]["themes"][1]["future"] = json!(true);
+    saved["custom_themes"]["light"] = json!("a-different-theme");
+    fs::write(&path, serde_json::to_vec(&saved).unwrap()).unwrap();
+    let mut ui = window(dir.path(), &path).unwrap();
+    assert_eq!(
+        ui.model().theme().unwrap().window,
+        peel::Rgb::from_hex(0x163925)
+    );
+    manage(&mut ui, 5);
+    assert!(ui.input("theme-edit", Input::Activate));
+    assert!(ui.input("theme-editor-name", Input::Edit("Forest canopy".into())));
+    assert!(ui.input("theme-editor-save", Input::Activate));
+    save(&mut ui);
+    drop(ui);
+    let saved = read(&path);
+    let renamed = &saved["custom_themes"]["themes"][1];
+    assert_eq!(renamed["name"], "Forest canopy");
+    assert_eq!(renamed["id"], "forest");
+    assert_eq!(renamed["future"], true);
+    assert_eq!(saved["custom_themes"]["light"], "a-different-theme");
+    let mut ui = window(dir.path(), &path).unwrap();
+    manage(&mut ui, 5);
+    assert!(ui.input("theme-remove", Input::Activate));
+    assert_eq!(ui.take_focus(), Some("theme-editor-cancel"));
+    assert!(ui.dismiss_dialog());
+    assert_eq!(ui.take_focus(), Some("theme-remove"));
+    assert!(ui.take_requests().is_empty());
+    assert!(ui.input("theme-remove", Input::Activate));
+    assert!(ui.input("theme-confirm-remove", Input::Activate));
+    save(&mut ui);
+    drop(ui);
+    let saved = read(&path);
+    assert_eq!(saved["appearance"], state["appearance"]);
+    assert_eq!(
+        saved["custom_themes"],
+        json!({"themes":[future],"other":[2,3],"dark":null,"light":"a-different-theme"})
+    );
+    let ui = window(dir.path(), &path).unwrap();
+    assert_eq!(
+        ui.model().theme().unwrap().window,
+        peel::Rgb::from_hex(
+            bruhs_ui::tokens::ThemeFamily::Grove
+                .palette(bruhs_ui::tokens::ThemeMode::Dark)
+                .surface[0]
+        )
+    );
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn settings_palette_rejects_stale_removal_after_an_unrelated_checkpoint() {
+    let dir = bruhs_os::temp::tempdir().unwrap();
+    let path = fixture(dir.path());
+    let mut state = read(&path);
+    state["custom_themes"] = json!({"dark":"sky","themes":[{"bruhs-theme":1,"id":"sky","name":"Sky","modes":{"dark":{"canvas":"#152235"}}}]});
+    fs::write(&path, serde_json::to_vec(&state).unwrap()).unwrap();
+    let mut ui = window(dir.path(), &path).unwrap();
+    assert!(ui.input("draft", Input::Edit("Saved first".into())));
+    save(&mut ui);
+    assert!(ui.shortcut(peel::Shortcut::character(',', false, false), Some("draft")));
+    assert!(ui.input("settings-theme-library", Input::Activate));
+    assert!(ui.input("theme-library", Input::Open(5)));
+    assert!(ui.input("theme-remove", Input::Activate));
+    let mut current = read(&path);
+    current["custom_themes"]["themes"][0]["modes"]["dark"]["canvas"] = json!("#163925");
+    fs::write(&path, serde_json::to_vec(&current).unwrap()).unwrap();
+    assert!(ui.input("theme-confirm-remove", Input::Activate));
+    save(&mut ui);
+    assert_eq!(read(&path)["custom_themes"], current["custom_themes"]);
+}

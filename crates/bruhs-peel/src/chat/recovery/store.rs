@@ -79,7 +79,7 @@ impl Writer {
         if generation <= self.written {
             return Ok(());
         }
-        let next = view::View::of(&state).map_err(io::Error::other)?;
+        let mut next = view::View::of(&state).map_err(io::Error::other)?;
         let options = CommitOptions {
             missing: shared::EMPTY_STORE,
             ..CommitOptions::default()
@@ -102,6 +102,19 @@ impl Writer {
                 other => {
                     other.map_err(io::Error::other)?;
                     break;
+                }
+            }
+        }
+        if let Some(serde_json::Value::Object(previous)) =
+            self.baseline.root.remove("custom_themes")
+        {
+            let current = next
+                .root
+                .entry("custom_themes")
+                .or_insert_with(|| serde_json::json!({}));
+            if let Some(fields) = current.as_object_mut() {
+                for (key, value) in previous {
+                    fields.entry(key).or_insert(value);
                 }
             }
         }
@@ -187,6 +200,17 @@ pub(in crate::chat) fn open(
     baseline
         .threads
         .retain(|thread| Some(&thread.id) != injected.as_ref());
+    if let Some(library) = sidebar
+        .layout
+        .themes
+        .library
+        .as_ref()
+        .filter(|v| v.is_object())
+    {
+        baseline
+            .root
+            .insert("custom_themes".into(), library.clone());
+    }
     if adopted.is_none() {
         if let Some(serde_json::Value::Object(blob)) = baseline.root.get_mut(shared::keys::PEEL) {
             blob.remove(shared::keys::root::STORE_VERSION);

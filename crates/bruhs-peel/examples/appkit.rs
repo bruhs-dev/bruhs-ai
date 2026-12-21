@@ -2,6 +2,9 @@
 #[path = "appkit/api.rs"]
 mod api;
 #[cfg(target_os = "macos")]
+#[path = "appkit/appearance.rs"]
+mod appearance;
+#[cfg(target_os = "macos")]
 #[path = "appkit/automations.rs"]
 mod automations;
 #[cfg(target_os = "macos")]
@@ -215,6 +218,9 @@ fn main() -> std::io::Result<()> {
             }
             Some("--notifications") => {
                 return notifications::run(args.next().expect("capture directory").into())
+            }
+            Some("--appearance") => {
+                return appearance::run(args.next().expect("capture directory").into())
             }
             Some("--vault") => return vault::run(args.next().expect("capture directory").into()),
             Some("--environments") => {

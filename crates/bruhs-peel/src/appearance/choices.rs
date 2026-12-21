@@ -1,3 +1,4 @@
+mod palette;
 use super::{Desktop, ThemeFamily, ThemeMode};
 use serde_json::{json, Value};
 use std::{cell::OnceCell, collections::BTreeMap};
@@ -79,31 +80,34 @@ impl Choices {
             .or_else(|| saved.as_ref()?.get(key))
     }
 
+    pub(crate) fn installed(&self) -> &[bruhs_models::theme::Theme] {
+        use bruhs_models::theme::Theme;
+        self.installed.get_or_init(|| {
+            let mut seen = std::collections::HashSet::new();
+            self.get("custom_themes", "themes")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .filter_map(|v| {
+                    Theme::read_value(v.clone(), |m| {
+                        (*ThemeFamily::Bruhs.palette(m.into())).into()
+                    })
+                    .ok()
+                })
+                .map(|loaded| loaded.theme)
+                .filter(|t| seen.insert(t.id.clone()))
+                .collect()
+        })
+    }
+
     fn themes(&self, mode: &str) -> impl Iterator<Item = &bruhs_models::theme::Theme> {
-        use bruhs_models::theme::{Mode, Theme};
+        use bruhs_models::theme::Mode;
         let mode = if mode == "dark" {
             Mode::Dark
         } else {
             Mode::Light
         };
-        self.installed
-            .get_or_init(|| {
-                let mut seen = std::collections::HashSet::new();
-                self.library
-                    .as_ref()
-                    .and_then(|v| v["themes"].as_array())
-                    .into_iter()
-                    .flatten()
-                    .filter_map(|v| {
-                        Theme::read_value(v.clone(), |m| {
-                            (*ThemeFamily::Bruhs.palette(m.into())).into()
-                        })
-                        .ok()
-                    })
-                    .map(|loaded| loaded.theme)
-                    .filter(|t| seen.insert(t.id.clone()))
-                    .collect()
-            })
+        self.installed()
             .iter()
             .filter(move |t| t.modes.contains_key(&mode))
     }

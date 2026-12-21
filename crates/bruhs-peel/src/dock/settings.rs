@@ -220,6 +220,7 @@ impl Offered {
 #[derive(Default)]
 pub(super) struct Settings {
     pub(super) expanded: bool,
+    palette: Option<Box<themes::palette::Editor>>,
     choosing_theme: Option<crate::appearance::choices::Field>,
     query: String,
     results: Rows,
@@ -364,7 +365,7 @@ impl Settings {
             ),
             (APPEARANCE, "Appearance", "Appearance", "display"),
             (TYPEFACES,"Interface font","Appearance","font fonts separate shared code prompt terminal typeface typography"),
-            (THEME,"Color scheme","Appearance","system light dark theme themes pandan blueberry persimmon mangosteen"),
+            (THEME,"Color scheme","Appearance","system light dark theme themes custom palette editor background accent pandan blueberry persimmon mangosteen"),
             (WORD_WRAP, "Word wrap", "Appearance", "code diffs previews line wrapping"),
             (
                 PROVIDERS,
@@ -469,6 +470,7 @@ fn search_box(field: View<Action>, empty: bool) -> View<Action> {
 impl Dock {
     pub(crate) fn settings_find(&self, requested: bool) -> Option<Action> {
         (requested
+            && self.settings.palette.is_none()
             && !self.settings.restoring
             && !self
                 .settings

@@ -264,6 +264,33 @@ fn merge(
             continue;
         }
         let current = present(saved.and_then(|saved| saved.get(name)));
+        if name == "custom_themes" && value.get("themes").is_some() {
+            let library = current
+                .map(|raw| serde_json::from_str::<Value>(raw.get()))
+                .transpose()?
+                .unwrap_or_default();
+            if !library.is_null() && !library.is_object() {
+                return Err(StoreError::Shape(name.to_owned()));
+            }
+            let changes = value
+                .as_object()
+                .ok_or_else(|| StoreError::Shape(name.to_owned()))?;
+            for (key, desired) in changes {
+                let previous = old.and_then(|v| v.get(key));
+                if previous == Some(desired) {
+                    continue;
+                }
+                let existing = library.get(key);
+                if existing != previous && existing != Some(desired) {
+                    return Err(StoreError::Invalid(
+                        "The theme library changed. Reopen the workspace before editing themes."
+                            .into(),
+                    ));
+                }
+                edit.merge(name).set_value(key, desired)?;
+            }
+            continue;
+        }
         match (value, current) {
             (Value::Object(inner), Some(current))
                 if opens(current, '{') && name != view::KIRO_CHOICES =>

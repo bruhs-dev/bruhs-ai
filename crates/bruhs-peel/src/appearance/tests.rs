@@ -3,7 +3,7 @@ use bruhs_ui::tokens::{ThemeFamily, ThemeMode};
 use peel::{App, Control, Input, Rgb, Session};
 use serde_json::{json, Value};
 
-fn snapshot(mut workspace: Value) -> Session<crate::Sidebar> {
+pub(super) fn snapshot(mut workspace: Value) -> Session<crate::Sidebar> {
     workspace["threads"] = json!([{
         "id":"a", "title":"One", "project_name":"",
         "messages":[{
@@ -15,7 +15,7 @@ fn snapshot(mut workspace: Value) -> Session<crate::Sidebar> {
     Session::new(model, 1280., 740.)
 }
 
-fn assert_palette(ui: &Session<impl App>, family: ThemeFamily, mode: ThemeMode) {
+pub(super) fn assert_palette(ui: &Session<impl App>, family: ThemeFamily, mode: ThemeMode) {
     let palette = family.palette(mode);
     let theme = ui.model().theme().unwrap();
     assert_eq!(theme.dark, mode == ThemeMode::Dark);
@@ -680,4 +680,32 @@ fn settings_theme_switch_recolors_saved_sidebar_text_after_dismissal() {
     assert!(ui.input("theme-choices", Input::Open(1)));
     assert!(ui.dismiss_dialog());
     assert_ne!(ink(&ui), dark, "restored transcript kept dark mode ink");
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn settings_palette_editor_previews_real_colors_without_persisting_the_cancelled_draft() {
+    let mut ui = snapshot(json!({"appearance":{"scheme":"dark","dark_theme":"grove"}}));
+    assert!(ui.input("draft", Input::Edit("Keep the plan 🍊".into())));
+    assert!(ui.shortcut(peel::Shortcut::character(',', false, false), Some("draft")));
+    assert!(ui.input("settings-appearance", Input::Activate));
+    assert!(
+        ui.node("settings-add-theme").is_some(),
+        "Appearance has no custom palette editor"
+    );
+    assert!(ui.input("settings-add-theme", Input::Activate));
+    assert_eq!(ui.take_focus(), Some("theme-editor-name"));
+    assert!(ui.input("theme-editor-name", Input::Edit("Forest".into())));
+    assert!(ui.input("theme-role-canvas", Input::Edit("#163925".into())));
+    assert_eq!(ui.model().theme().unwrap().window, Rgb::from_hex(0x163925));
+    assert!(ui.model().layout.themes.edits.is_empty());
+    assert!(ui.dismiss_dialog());
+    assert!(ui.node("theme-editor-name").is_none());
+    assert_eq!(ui.take_focus(), Some("settings-add-theme"));
+    assert!(ui.dismiss_dialog());
+    assert!(ui.model().layout.themes.edits.is_empty());
+    assert_palette(&ui, ThemeFamily::Grove, ThemeMode::Dark);
+    assert!(
+        matches!(&ui.node("draft").unwrap().control,Control::Editor{value,..} if value=="Keep the plan 🍊")
+    );
 }

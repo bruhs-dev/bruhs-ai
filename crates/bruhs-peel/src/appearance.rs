@@ -12,6 +12,8 @@ mod fonts;
 pub(crate) use fonts::{prompt_font, terminal_font};
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) mod fixture;
+#[cfg(all(test, target_os = "macos"))]
+mod palette_tests;
 #[cfg(test)]
 mod tests;
 
@@ -41,6 +43,9 @@ pub(crate) struct Desktop {
     mode: ThemeMode,
     palette: Palette,
     sidebar: Option<Rgb>,
+    floating: Option<Rgb>,
+    bubble: Option<Rgb>,
+    code: Option<Rgb>,
     sidebar_label: Option<Rgb>,
     sidebar_selection: Option<Rgb>,
     fields: FieldRoles,
@@ -129,6 +134,9 @@ impl Desktop {
             mode,
             palette,
             sidebar: sidebar.map(Rgb::from_hex),
+            floating: color(Role::SurfaceFloating, canvas).map(Rgb::from_hex),
+            bubble: color(Role::ChatBubble, canvas).map(Rgb::from_hex),
+            code: color(Role::Code, canvas).map(Rgb::from_hex),
             sidebar_label: color(Role::SidebarLabel, rail).map(Rgb::from_hex),
             sidebar_selection: color(Role::SidebarSelection, rail).map(Rgb::from_hex),
             fields,
@@ -290,6 +298,14 @@ pub(crate) fn danger_menu() -> Rgb {
 
 pub(crate) fn danger_text() -> Rgb {
     fruit(bruhs_ui::tokens::LYCHEE_300_DARK, 0x8f2930)
+}
+
+pub(crate) fn floating() -> Rgb {
+    CURRENT.get().floating.unwrap_or_else(|| theme().surface)
+}
+
+pub(crate) fn bubble(fallback: Rgb) -> Rgb {
+    CURRENT.get().bubble.unwrap_or(fallback)
 }
 
 pub(crate) fn sidebar() -> Rgb {
@@ -514,7 +530,10 @@ pub fn transcript() -> Prose {
 }
 
 pub(crate) fn code_panel(palette: Palette, dark: bool, wrap: bool) -> bruhs_ui::text::CodePanel {
-    let panel = Rgb::from_hex(palette.surface[1]);
+    let panel = CURRENT
+        .get()
+        .code
+        .unwrap_or_else(|| Rgb::from_hex(palette.surface[1]));
     let ink = if dark {
         Rgb(255, 255, 255)
     } else {
