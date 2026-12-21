@@ -307,9 +307,9 @@ impl Changes {
             } else if page.text.is_empty() {
                 views.push(label("empty-diff", "No changes."));
             } else {
-                let (patch, totals, height) = render(&page.text, mode, bounds.width);
+                let (patch, totals, height) = render(&page.text, mode, bounds.width, phone);
                 let mut toolbar = vec![totals];
-                if cfg!(target_os = "ios") {
+                if phone {
                     let (title, icon) = if self.copied {
                         ("Copied diff page", asset!("check"))
                     } else {
@@ -401,10 +401,14 @@ impl Changes {
     }
 }
 
-fn render(text: &str, mode: ThemeMode, width: f64) -> (TextSnapshot, View<Action>, u16) {
+fn render(
+    text: &str,
+    mode: ThemeMode,
+    width: f64,
+    phone: bool,
+) -> (TextSnapshot, View<Action>, u16) {
     let mut out = TextBuffer::default();
     let p = crate::appearance::prose_for(mode);
-    let phone = cfg!(target_os = "ios");
     let decorated = phone && text.lines().take(401).count() <= 400;
     let theme = crate::appearance::theme_for(mode);
     let body = TextStyle {
@@ -603,3 +607,6 @@ fn render(text: &str, mode: ThemeMode, width: f64) -> (TextSnapshot, View<Action
     });
     (out.snapshot().start_at_top(true), totals, 44)
 }
+
+#[cfg(test)]
+mod tests;
