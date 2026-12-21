@@ -70,6 +70,7 @@ impl TextSource {
 }
 
 pub enum Request {
+    CheckConnection,
     CheckPreview,
     CheckCreation,
     Text {
@@ -89,6 +90,7 @@ pub enum Request {
 impl Request {
     pub fn scope(&self) -> MobileScope {
         match self {
+            Self::CheckConnection => MobileScope::Read,
             Self::CheckPreview => MobileScope::Diff,
             Self::ThreadModels(_) => MobileScope::Prompt,
             Self::Text { source, .. } => source.scope(),
@@ -102,6 +104,7 @@ impl Request {
 
 #[derive(Clone)]
 pub enum Data {
+    Connected,
     PreviewAllowed,
     CreationAllowed,
     Text(MobileTextPage),

@@ -324,6 +324,7 @@ impl Inbox {
             }
             cx.cancel("history");
             cx.cancel("outbox");
+            self.cancel_reconnect(cx);
             self.stop_follow(cx);
             self.live.failed_at = None;
             if !matches!(self.capture, super::media::Capture::Picking) {
@@ -435,6 +436,7 @@ impl Paired {
             }
         }
         cx.cancel("computers");
+        cx.cancel("directory-reconnect");
         cx.cancel("retry-delay");
         cx.cancel("tasks");
         cx.cancel("history");

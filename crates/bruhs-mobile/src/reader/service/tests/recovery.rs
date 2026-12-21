@@ -589,3 +589,270 @@ fn reader_thread_link_rechecks_access_and_snapshot_identity_before_changing_a_dr
         }
     }
 }
+
+#[test]
+fn reader_cached_directory_reconnects_with_a_single_read_only_session_check() {
+    let fake = Fake::default();
+    let mut ui = connect(&fake);
+    assert!(ui.input("results", Input::Open(1)));
+    finish(&mut ui);
+    fake.0.lock().unwrap().offline = true;
+    assert!(ui.input("refresh", Input::Activate));
+    finish_session_check(&mut ui, &fake);
+    assert!(ui.input("back", Input::Activate));
+    assert_eq!(
+        ui.node("disconnect").unwrap().control.accessibility_label(),
+        Some("Laptop, Offline"),
+        "cached directory claims the disconnected computer is connected"
+    );
+    assert!(ui.node("results").is_some());
+    assert_eq!(ui.node("reconnect").unwrap().control.name(), "Reconnect");
+    assert!(ui.take_requests().is_empty());
+    fake.0.lock().unwrap().offline = false;
+    assert!(ui.input("reconnect", Input::Activate));
+    assert!(!ui.input("reconnect", Input::Activate));
+    finish_session_check(&mut ui, &fake);
+    assert!(ui.node("reconnect").is_none());
+    assert_eq!(
+        ui.node("disconnect").unwrap().control.accessibility_label(),
+        Some("Laptop, Connected")
+    );
+    assert!(ui.node("results").is_some());
+    assert!(ui.take_requests().is_empty());
+    assert!(fake.0.lock().unwrap().posted.is_empty());
+}
+
+fn cached_directory(fake: &Fake, ui: &mut Session<Paired>) {
+    fake.0.lock().unwrap().offline = true;
+    assert!(ui.input("results", Input::Open(1)));
+    finish_session_check(ui, fake);
+    assert!(ui.input("back", Input::Activate));
+    assert!(ui.node("reconnect").is_some());
+    fake.0.lock().unwrap().offline = false;
+}
+
+#[test]
+fn reader_directory_reconnect_clears_access_on_revocation_replacement_or_lost_scope() {
+    for case in ["revoked", "expired", "replaced", "lost-read", "reduced"] {
+        let fake = Fake::default();
+        fake.0.lock().unwrap().diff = true;
+        let mut ui = connect(&fake);
+        cached_directory(&fake, &mut ui);
+        let count = {
+            let mut state = fake.0.lock().unwrap();
+            match case {
+                "revoked" => state.revoked = true,
+                "expired" => state.expired = true,
+                "replaced" => state.removed = true,
+                "lost-read" => state.no_read = true,
+                _ => state.diff = false,
+            }
+            state.requests.len()
+        };
+        assert!(ui.input("reconnect", Input::Activate));
+        finish(&mut ui);
+        assert!(ui.node("error").is_some(), "{case}");
+        assert!(ui.node("results").is_none());
+        assert!(ui.node("reconnect").is_none());
+        assert!(ui.take_requests().is_empty());
+        let state = fake.0.lock().unwrap();
+        assert_eq!(
+            state.requests.len(),
+            count + usize::from(case != "replaced")
+        );
+        assert!(state.posted.is_empty());
+    }
+}
+
+fn directory_endpoint<T: Transport + Clone + 'static>(name: &'static str, endpoint: T) -> Computer {
+    Computer::new(name.to_owned(), move || {
+        let host = Host {
+            name: name.into(),
+            token: format!("fixture-{name}"),
+            ..test_host()
+        };
+        catalog(
+            HostClient::new(host, endpoint.clone(), false).unwrap(),
+            ["phone-0".into()].into(),
+            |_| Ok(()),
+            None::<fn() -> Vault<super::super::command_tests::Memory>>,
+        )
+    })
+}
+
+#[derive(Clone)]
+struct Reassigned {
+    endpoint: Fake,
+}
+impl Transport for Reassigned {
+    async fn send(&self, request: WireRequest) -> ClientResult<WireResponse> {
+        let session = request.url.path() == "/api/mobile/session";
+        let mut response = self.endpoint.send(request).await?;
+        if session && self.endpoint.0.lock().unwrap().removed {
+            let mut info: MobileSessionInfo = serde_json::from_slice(&response.body).unwrap();
+            info.device.id = Uuid::from_u128(2);
+            response.body = serde_json::to_vec(&info).unwrap();
+        }
+        Ok(response)
+    }
+}
+#[test]
+fn reader_directory_reconnect_rejects_an_unrelated_device_with_the_same_grants() {
+    let fake = Fake::default();
+    let host = directory_endpoint(
+        "Laptop",
+        Reassigned {
+            endpoint: fake.clone(),
+        },
+    );
+    let model = Paired::new(move || Ok(vec![host.clone()]));
+    let mut ui = Session::with_scroll_areas(model, 390., 844.);
+    assert!(ui.input("computers", Input::Activate));
+    finish(&mut ui);
+    assert!(ui.input("hosts", Input::Open(0)));
+    finish(&mut ui);
+    cached_directory(&fake, &mut ui);
+    fake.0.lock().unwrap().removed = true;
+    assert!(ui.input("reconnect", Input::Activate));
+    finish_session_check(&mut ui, &fake);
+    assert!(ui
+        .node("error")
+        .unwrap()
+        .control
+        .name()
+        .contains("Check the pairing"));
+    assert!(ui.node("results").is_none());
+    assert!(fake.0.lock().unwrap().posted.is_empty());
+}
+
+#[tokio::test]
+async fn reader_cannot_submit_a_draft_to_a_different_paired_device() {
+    let fake = Fake::default();
+    {
+        let mut state = fake.0.lock().unwrap();
+        state.diff = true;
+        state.removed = true;
+    }
+    let host = test_host();
+    let mut vault = Vault::new(super::super::command_tests::Memory::default(), false);
+    vault.save_host(&host).unwrap();
+    let drafts = [("phone-1".into(), "Keep this draft".into())].into();
+    vault.save_drafts(&host, &drafts).unwrap();
+    let client = HostClient::new(
+        host.clone(),
+        Reassigned {
+            endpoint: fake.clone(),
+        },
+        false,
+    )
+    .unwrap();
+    let action = MobileAction::Prompt {
+        thread_id: "phone-1".into(),
+        text: "Keep this draft".into(),
+    };
+    assert!(matches!(
+        commands::submit(&client, &mut vault, &|_| Ok(()), action).await,
+        Err(Failure::Access)
+    ));
+    assert_eq!(vault.drafts(&host).unwrap(), drafts);
+    assert!(vault.pending(&host).unwrap().is_none());
+    let state = fake.0.lock().unwrap();
+    assert_eq!(state.requests, ["/api/mobile/session"]);
+    assert!(state.posted.is_empty());
+}
+
+#[test]
+fn reader_directory_reconnect_ignores_previous_host_and_background_results() {
+    let previous = Fake::default();
+    let fake = Fake::default();
+    let hosts = vec![
+        directory_endpoint("Laptop", previous.clone()),
+        directory_endpoint("Office", fake.clone()),
+    ];
+    let model = Paired::new(move || Ok(hosts.clone()));
+    let mut ui = Session::with_scroll_areas(model, 390., 844.);
+    assert!(ui.input("computers", Input::Activate));
+    finish(&mut ui);
+    assert!(ui.input("hosts", Input::Open(0)));
+    finish(&mut ui);
+    cached_directory(&previous, &mut ui);
+    previous.0.lock().unwrap().revoked = true;
+    let Control::Button { action, .. } = &ui.node("reconnect").unwrap().control else {
+        panic!("retry")
+    };
+    let stale = action.clone();
+    assert!(ui.input("reconnect", Input::Activate));
+    let late = ui.take_requests().pop().unwrap().run().unwrap();
+    assert!(ui.input("disconnect", Input::Activate));
+    assert!(ui.input("computers", Input::Activate));
+    finish(&mut ui);
+    assert!(ui.input("hosts", Input::Open(3)));
+    finish(&mut ui);
+    cached_directory(&fake, &mut ui);
+    assert_eq!(
+        ui.node("disconnect").unwrap().control.accessibility_label(),
+        Some("Office, Offline")
+    );
+    assert!(!ui.complete(late));
+    ui.dispatch(stale);
+    assert!(ui.take_requests().is_empty());
+    assert!(ui.input("reconnect", Input::Activate));
+    let late = ui.take_requests().pop().unwrap().run().unwrap();
+    ui.set_active(false);
+    assert!(!ui.complete(late));
+    assert!(!ui.input("reconnect", Input::Activate));
+    ui.set_active(true);
+    assert!(ui.take_requests().is_empty());
+    assert!(ui.input("reconnect", Input::Activate));
+    finish_session_check(&mut ui, &fake);
+    assert!(ui.node("reconnect").is_none());
+    assert!(fake.0.lock().unwrap().posted.is_empty());
+}
+
+#[test]
+fn reader_directory_repeat_failure_waits_before_another_explicit_check() {
+    let fake = Fake::default();
+    let mut ui = connect(&fake);
+    cached_directory(&fake, &mut ui);
+    fake.0.lock().unwrap().offline = true;
+    assert!(ui.input("reconnect", Input::Activate));
+    finish_session_check(&mut ui, &fake);
+    let mut timers = ui.take_requests();
+    assert_eq!(timers.len(), 1);
+    let timer = timers.pop().unwrap();
+    assert!(timer.delay().unwrap() <= Duration::from_secs(1));
+    assert!(!ui.input("reconnect", Input::Activate));
+    assert!(ui.complete(timer.run().unwrap()));
+    assert!(ui.take_requests().is_empty());
+    assert!(ui.input("reconnect", Input::Activate));
+    let next = ui.take_requests().pop().unwrap();
+    assert!(ui.input("results", Input::Open(1)));
+    assert!(next.run().is_none());
+    finish_session_check(&mut ui, &fake);
+    assert!(fake.0.lock().unwrap().posted.is_empty());
+}
+
+#[test]
+fn reader_manual_reconnect_leaves_delivery_to_the_existing_outbox_timer() {
+    let (fake, vault, mut ui) = queued_reply();
+    let mut timers = ui.take_requests();
+    assert_eq!(timers.len(), 1);
+    let scheduled = timers.pop().unwrap();
+    assert_eq!(scheduled.delay(), Some(Duration::from_secs(5)));
+    assert!(ui.input("back", Input::Activate));
+    fake.0.lock().unwrap().offline = false;
+    assert!(ui.input("reconnect", Input::Activate));
+    finish_session_check(&mut ui, &fake);
+    assert!(ui.take_requests().is_empty());
+    let host = test_host();
+    let queue = vault.workspace(&host).unwrap();
+    assert_eq!(queue.outbox.len(), 1);
+    assert!(queue.outbox[0].matches("phone-1", "keep this 🍊"));
+    assert!(vault.pending(&host).unwrap().is_none());
+    assert!(fake.0.lock().unwrap().posted.is_empty());
+    assert!(ui.complete(scheduled.run().unwrap()));
+    finish(&mut ui);
+    assert_eq!(fake.0.lock().unwrap().posted.len(), 1);
+    assert!(vault.workspace(&host).unwrap().outbox.is_empty());
+    assert!(ui.take_requests().is_empty());
+}

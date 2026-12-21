@@ -68,6 +68,8 @@ def check_controls(uid, bundle, device, layout):
         ("usage-off", ["--paired", "--grouped-directory", "--usage-off"]),
         ("connections", ["--connections"]),
         ("saved-offline", ["--saved-offline"]),
+        ("cached-offline", ["--cached-offline"]),
+        ("cached-denied", ["--cached-denied"]),
         ("saved-cancel", ["--saved-cancel"]),
         ("saved-denied", ["--saved-denied"]),
         ("thread-link", ["--thread-link"]),
@@ -138,6 +140,8 @@ def check_controls(uid, bundle, device, layout):
         simctl("ui", uid, "content_size", "accessibility-extra-large")
         check_flows(uid, device, [
             ("saved-offline", ["--saved-offline"]),
+            ("cached-offline", ["--cached-offline"]),
+            ("cached-denied", ["--cached-denied"]),
             ("paired-diff-dense", ["--paired", "--diff", "--dense-diff"]),
             ("paired-review-return", ["--paired", "--review-return"]),
             ("paired-switch-drafts", ["--paired", "--switch-drafts"]),

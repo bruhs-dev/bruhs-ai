@@ -78,6 +78,9 @@ pub struct Inbox {
     capture: media::Capture,
     media_error: Option<&'static str>,
     foreground: bool,
+    connection_key: Arc<()>,
+    read_offline: bool,
+    reconnecting: Option<std::time::Instant>,
     working_collapsed: bool,
     working: Rows,
     results: Rows,
@@ -111,6 +114,9 @@ pub enum Action {
     Prompts(prompts::Edit),
     Creation(creation::Event),
     Media(media::Edit),
+    CheckConnection(Arc<()>),
+    ConnectionChecked(Result<(), paired::Failure>),
+    RetryAvailable,
     SearchOpen(bool),
     ChooseProject,
     Project(u64),
@@ -166,6 +172,9 @@ impl Inbox {
             capture: Default::default(),
             media_error: None,
             foreground: true,
+            connection_key: Arc::new(()),
+            read_offline: false,
+            reconnecting: None,
             working_collapsed: false,
             working: Rows::default(),
             results: Rows::default(),
@@ -312,6 +321,7 @@ impl Inbox {
         snapshot: Arc<MobileThreadSnapshot>,
         cx: &mut Context<Action>,
     ) {
+        self.read_offline = false;
         self.commands.revalidate_models(&snapshot, cx);
         let thread = &mut self.threads[usize::try_from(key).expect("valid catalog index")];
         let changed = *thread != snapshot.thread;
@@ -663,6 +673,9 @@ impl App for Inbox {
                         return;
                     }
                 }
+                if matches!(event, pages::Event::Switch(_)) {
+                    self.cancel_reconnect(cx);
+                }
                 if self.pages.update(event, self.project.as_deref(), cx) {
                     self.query.clear();
                     self.search_open = false;
@@ -672,6 +685,12 @@ impl App for Inbox {
                     self.system_appearance_changed(self.system_dark);
                     return;
                 }
+            }
+            Action::CheckConnection(key) => return self.check_connection(&key, cx),
+            Action::ConnectionChecked(result) => return self.connection_checked(result, cx),
+            Action::RetryAvailable => {
+                self.reconnecting = None;
+                return;
             }
             Action::SearchOpen(open) => {
                 self.search_open = open;
@@ -750,6 +769,7 @@ impl App for Inbox {
                 if self.results.position(key).is_some()
                     || (!self.working_collapsed && self.working.position(key).is_some())
                 {
+                    self.cancel_reconnect(cx);
                     self.opened = Some(key);
                     cx.focus("back");
                     self.history = None;
@@ -800,12 +820,18 @@ impl App for Inbox {
                     return;
                 }
                 let Some(snapshot) = result else {
+                    if unavailable {
+                        if let Some(queue) = &mut self.outbox {
+                            queue.set_offline(true);
+                        } else if self.read_only && self.pages.connection.is_some() {
+                            self.read_offline = true;
+                        }
+                    }
                     self.commands.cancel_loading(cx);
                     if let Some(History::Ready(page)) =
                         self.history.as_mut().filter(|_| unavailable)
                     {
-                        if let Some(queue) = self.outbox.as_mut() {
-                            queue.set_offline(true);
+                        if self.outbox.is_some() {
                             self.commands
                                 .notice
                                 .get_or_insert("Computer offline. You can queue a reply.");

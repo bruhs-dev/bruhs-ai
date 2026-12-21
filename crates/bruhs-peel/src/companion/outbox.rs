@@ -60,6 +60,8 @@ pub enum ResultKind {
 }
 
 pub type Save = Arc<dyn Fn(Edit<'_>) -> Result<State, Failure> + Send + Sync>;
+const OFFLINE_NOTICE: &str = "Computer offline. Your replies are saved on this device.";
+
 pub type Probe = Arc<dyn Fn() -> Result<(), Failure> + Send + Sync>;
 pub type Worker = Arc<dyn Fn(&Attempt, &AtomicBool) -> Result<ResultKind, Failure> + Send + Sync>;
 
@@ -123,6 +125,8 @@ impl Outbox {
         self.offline = offline;
         if offline {
             self.retry = None;
+        } else if self.notice == Some(OFFLINE_NOTICE) {
+            self.notice = None;
         }
     }
 
@@ -252,7 +256,7 @@ impl Inbox {
             queue.notice = Some(if error == Failure::Storage {
                 "Couldn’t update the outbox. Check saved replies before continuing."
             } else {
-                "Computer offline. Your replies are saved on this device."
+                OFFLINE_NOTICE
             });
             if error == Failure::Unavailable {
                 queue.set_offline(true);

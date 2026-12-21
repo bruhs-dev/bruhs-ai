@@ -421,6 +421,10 @@ fn catalog_with_feeds<
                     return Err(Failure::Access);
                 }
                 let data = match request {
+                    Request::CheckConnection => {
+                        thread::expiry(&initial, &before, client.host().expires_at_ms)?;
+                        return Ok(Data::Connected);
+                    }
                     Request::CheckCreation => {
                         thread::expiry(&initial, &before, client.host().expires_at_ms)?;
                         return Ok(Data::CreationAllowed);

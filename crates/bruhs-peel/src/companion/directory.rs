@@ -221,7 +221,14 @@ impl Inbox {
                     trailing: glyph,
                     leading: !glyph,
                     text: face,
-                    accessibility_label: Some(format!("{host}, Connected")),
+                    accessibility_label: Some(format!(
+                        "{host}, {}",
+                        if self.offline() {
+                            "Offline"
+                        } else {
+                            "Connected"
+                        }
+                    )),
                     ..Default::default()
                 });
                 let width = small_action_width(host, face.size).saturating_add(48);
@@ -265,6 +272,9 @@ impl Inbox {
                 filters.push(spacer());
                 filters.push(filter.width(width.min(180)).no_shrink());
                 views.push(inset(row(filters).gap(0)).height(selector_height));
+            }
+            if self.offline() {
+                views.push(self.offline_line(bounds));
             }
             views.extend(self.queue_summary().map(|view| inset(view).height(44)));
             if self.choosing_project {
@@ -626,5 +636,130 @@ pub(super) fn project_name(name: &str) -> &str {
         "Without project"
     } else {
         name
+    }
+}
+
+impl Inbox {
+    fn offline(&self) -> bool {
+        self.read_only
+            && self.pages.connection.is_some()
+            && self
+                .outbox
+                .as_ref()
+                .map_or(self.read_offline, |queue| queue.offline)
+    }
+
+    fn can_reconnect(&self) -> bool {
+        self.foreground
+            && self.offline()
+            && !self.commands.busy()
+            && self.reconnecting.is_none()
+            && self.opened.is_none()
+            && self.pages.tab == Tab::Threads
+    }
+
+    pub(super) fn cancel_reconnect(&mut self, cx: &mut Context<Action>) {
+        if self.reconnecting.take().is_some() {
+            cx.cancel("directory-reconnect");
+        }
+    }
+
+    pub(super) fn check_connection(&mut self, key: &Arc<()>, cx: &mut Context<Action>) {
+        if !Arc::ptr_eq(key, &self.connection_key) || !self.can_reconnect() {
+            return;
+        }
+        let Some(connection) = self.pages.connection.as_ref() else {
+            return;
+        };
+        let read = connection.read.clone();
+        self.reconnecting = Some(std::time::Instant::now());
+        cx.latest("directory-reconnect", move || {
+            Action::ConnectionChecked(match read(pages::Request::CheckConnection) {
+                Ok(pages::Data::Connected) => Ok(()),
+                Ok(_) => Err(paired::Failure::Access),
+                Err(e) => Err(e),
+            })
+        });
+    }
+
+    pub(super) fn connection_checked(
+        &mut self,
+        result: Result<(), paired::Failure>,
+        cx: &mut Context<Action>,
+    ) {
+        let Some(start) = self.reconnecting else {
+            return;
+        };
+        match result {
+            Ok(()) => {
+                self.read_offline = false;
+                if let Some(queue) = &mut self.outbox {
+                    queue.set_offline(false);
+                }
+                cx.announce("Connected");
+            }
+            Err(paired::Failure::Unavailable) => {
+                cx.announce("Computer offline");
+                if let Some(delay) = std::time::Duration::from_secs(1).checked_sub(start.elapsed())
+                {
+                    cx.after("directory-reconnect", delay, Action::RetryAvailable);
+                    return;
+                }
+            }
+            Err(reason) => cx.emit(Action::Connection(paired::Event::Failed(reason))),
+        }
+        self.reconnecting = None;
+    }
+
+    fn offline_line(&self, bounds: Rect) -> View<Action> {
+        let p = crate::appearance::prose_for(self.mode);
+        let stacked = display(10) >= 15 && bounds.height >= 520.;
+        let size = display(14).min(if stacked {
+            30
+        } else if bounds.width < 340. {
+            14
+        } else {
+            18
+        });
+        let style = |ink| TextStyle {
+            size,
+            foreground: Some(Rgb::from_hex(ink)),
+            ..p.body
+        };
+        let status = label("offline", "Offline")
+            .height(if stacked { size + 10 } else { 44 })
+            .control_style(ControlStyle {
+                text: style(p.palette.text[3]),
+                ..Default::default()
+            });
+        let caption = if self.reconnecting.is_some() {
+            "Reconnecting…"
+        } else {
+            "Reconnect"
+        };
+        let edge = display(16).min(if stacked { 32 } else { 20 });
+        let width = small_action_width(caption, size).saturating_add(edge + 12);
+        let height = (size + 14).max(44);
+        let retry = button(
+            "reconnect",
+            caption,
+            Action::CheckConnection(self.connection_key.clone()),
+        )
+        .enabled(self.can_reconnect())
+        .width(width)
+        .height(height)
+        .control_style(ControlStyle {
+            text: style(p.palette.accent[4]),
+            image: Some(asset!("refresh-cw")),
+            svg_size: Some(edge),
+            leading: true,
+            ..Default::default()
+        });
+        if stacked {
+            let panel = column([status, row([retry, spacer()]).gap(0).height(height)]).gap(0);
+            inset(panel).height(size + 10 + height)
+        } else {
+            inset(row([status, retry]).gap(4)).height(height)
+        }
     }
 }

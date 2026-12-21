@@ -16,12 +16,21 @@ static TRIES: AtomicUsize = AtomicUsize::new(0);
 static RELEASE: AtomicUsize = AtomicUsize::new(0);
 
 pub(super) fn mode() -> Option<&'static str> {
-    ["saved-offline", "saved-cancel", "saved-denied"]
-        .into_iter()
-        .find(|name| std::env::args().any(|arg| arg.strip_prefix("--") == Some(*name)))
+    [
+        "saved-offline",
+        "saved-cancel",
+        "saved-denied",
+        "cached-offline",
+        "cached-denied",
+    ]
+    .into_iter()
+    .find(|name| std::env::args().any(|arg| arg.strip_prefix("--") == Some(*name)))
 }
 
 pub(super) fn app(mode: &'static str) -> Paired {
+    if mode.starts_with("cached-") {
+        return cached(mode);
+    }
     Paired::new(|| panic!("reconnect cannot list or replace the host")).with_restore(move || {
         let host = Computer::new("Test laptop".into(), move || {
             let attempt = TRIES.fetch_add(1, Ordering::SeqCst) + 1;
@@ -50,6 +59,9 @@ pub(super) fn app(mode: &'static str) -> Paired {
 }
 
 pub(super) fn check(root: &UIView, mode: &'static str) -> Option<&'static str> {
+    if mode.starts_with("cached-") {
+        return check_cached(root, mode);
+    }
     thread_local! {static STAGE:Cell<u8>=const{Cell::new(0)};}
     let capture = |name| hold("RECONNECT_READY", "--capture-reconnect", name);
     match STAGE.get() {
@@ -137,5 +149,150 @@ pub(super) fn check(root: &UIView, mode: &'static str) -> Option<&'static str> {
         _ => unreachable!(),
     }
     STAGE.set(STAGE.get() + 1);
+    None
+}
+
+fn cached(mode: &'static str) -> Paired {
+    use bruhs_peel::companion::pages::{Data, Request};
+    use bruhs_peel::companion::paired::Catalog;
+    use std::sync::Arc;
+    Paired::new(|| panic!("reconnect cannot enumerate hosts")).with_restore(move || {
+        let host = Computer::new("Test laptop".into(), move || {
+            let mut first = crate::catalog::threads().remove(3);
+            first.needs_answer = false;
+            first.updated_at_ms = bruhs_models::EpochMs::now()
+                .as_millis()
+                .saturating_sub(180_000);
+            let mut next = first.clone();
+            next.id = "next".into();
+            next.title = "Check the map".into();
+            next.updated_at_ms = first.updated_at_ms.saturating_sub(60_000);
+            let mut connection = crate::ios::read_only();
+            connection.read = Arc::new(move |request| {
+                assert!(matches!(request, Request::CheckConnection));
+                let attempt = TRIES.fetch_add(1, Ordering::SeqCst) + 1;
+                assert!(attempt <= 2);
+                let start = Instant::now();
+                while RELEASE.load(Ordering::SeqCst) < attempt {
+                    assert!(start.elapsed() < Duration::from_secs(20));
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+                match (attempt, mode) {
+                    (1, _) => Err(Failure::Unavailable),
+                    (_, "cached-denied") => Err(Failure::Access),
+                    _ => Ok(Data::Connected),
+                }
+            });
+            let reads = AtomicUsize::new(0);
+            Ok(Catalog::new(
+                vec![first.clone(), next],
+                Default::default(),
+                move |id, before| {
+                    assert_eq!(id, first.id);
+                    assert!(before.is_none());
+                    match reads.fetch_add(1, Ordering::SeqCst) {
+                        0 => Ok(crate::catalog::history(first.clone())),
+                        1 => Err(Failure::Unavailable),
+                        _ => panic!("reconnect fetched a thread"),
+                    }
+                },
+            )
+            .with_connection(connection))
+        })
+        .with_origin("https://test.invalid")
+        .on_select(|| panic!("reconnect changed the host"));
+        Ok(Launch::Resume(host))
+    })
+}
+
+fn check_cached(root: &UIView, mode: &'static str) -> Option<&'static str> {
+    use crate::live::review::hold_at;
+    use objc2_ui_kit::UITableView;
+    thread_local! {static STEP:Cell<u8>=const {Cell::new(0)};}
+    let stage = STEP.get();
+    let verify = |title: &str, enabled: bool| {
+        let retry = button(root, "reconnect");
+        assert_eq!(spoken(root, "reconnect"), title);
+        assert_eq!(retry.isEnabled(), enabled);
+        let size = retry.bounds().size;
+        assert_eq!(spoken(root, "disconnect"), "Test laptop, Offline");
+        assert_eq!(spoken(root, "offline"), "Offline");
+        let list = control(root, "results")
+            .expect("cached directory")
+            .downcast::<UITableView>()
+            .expect("table");
+        assert_eq!(list.numberOfRowsInSection(0), 2);
+        let list_height = list.bounds().size.height;
+        assert!(list_height >= 44.);
+        assert!(control(root, "message").is_none());
+        println!(
+            "CACHED_STATUS enabled={enabled} width={} height={} list_height={list_height}",
+            size.width, size.height
+        );
+        if enabled {
+            let start = Instant::now();
+            activate(root, "reconnect");
+            println!("CACHED_TAP us={}", start.elapsed().as_micros());
+        }
+    };
+    match stage {
+        0 => {
+            let list = control(root, "results")?
+                .downcast::<UITableView>()
+                .expect("directory");
+            crate::ios::select_first(&list);
+        }
+        1 => {
+            control(root, "history")?;
+            activate(root, "refresh");
+        }
+        2 => {
+            control(root, "unavailable")?;
+            activate(root, "back");
+        }
+        3 => {
+            if hold_at("offline") {
+                return None;
+            }
+            verify("Reconnect", true);
+        }
+        4 => {
+            if TRIES.load(Ordering::SeqCst) != 1 || hold_at("retrying") {
+                return None;
+            }
+            verify("Reconnecting…", false);
+            RELEASE.store(1, Ordering::SeqCst);
+        }
+        5 => {
+            if !button(root, "reconnect").isEnabled() {
+                return None;
+            }
+            verify("Reconnect", true);
+        }
+        6 => {
+            if TRIES.load(Ordering::SeqCst) != 2 {
+                return None;
+            }
+            verify("Reconnecting…", false);
+            RELEASE.store(2, Ordering::SeqCst);
+        }
+        _ => {
+            if mode == "cached-denied" {
+                control(root, "error")?;
+                assert!(spoken(root, "error").contains("Access changed"));
+                assert!(control(root, "results").is_none());
+            } else {
+                if control(root, "reconnect").is_some() || hold_at("online") {
+                    return None;
+                }
+                assert_eq!(spoken(root, "disconnect"), "Test laptop, Connected");
+                assert!(control(root, "results").is_some());
+                assert!(control(root, "offline").is_none());
+            }
+            assert_eq!(TRIES.load(Ordering::SeqCst), 2);
+            return Some(mode);
+        }
+    }
+    STEP.set(stage + 1);
     None
 }
