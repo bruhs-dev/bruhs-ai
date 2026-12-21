@@ -70,6 +70,9 @@ mod knowledge;
 #[path = "appkit/library.rs"]
 mod library;
 #[cfg(target_os = "macos")]
+#[path = "appkit/limits.rs"]
+mod limits;
+#[cfg(target_os = "macos")]
 #[path = "appkit/local_inbox.rs"]
 mod local_inbox;
 #[cfg(target_os = "macos")]
@@ -248,6 +251,9 @@ fn main() -> std::io::Result<()> {
             }
             Some("--terminal-workspace") => {
                 return terminal_workspace::run(args.next().expect("capture directory").into())
+            }
+            Some("--usage-limits") => {
+                return limits::run(args.next().expect("capture directory").into())
             }
             Some("--diagnostics") => {
                 return diagnostics::run(args.next().expect("capture directory").into())

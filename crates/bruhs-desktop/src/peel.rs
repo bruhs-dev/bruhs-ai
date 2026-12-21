@@ -55,6 +55,9 @@ mod keymap;
 mod knowledge;
 mod knowledge_storage;
 pub mod launcher;
+#[cfg(target_os = "macos")]
+#[path = "peel/limits.rs"]
+mod limits;
 mod logging;
 #[cfg(target_os = "macos")]
 #[path = "peel/maintenance.rs"]
@@ -472,7 +475,9 @@ fn desktop_with_preferences(
             .with_live_store(path);
     }
     #[cfg(target_os = "macos")]
-    let services = services.with_receivers(receivers::Host(runtime.clone()));
+    let services = services
+        .with_receivers(receivers::Host(runtime.clone()))
+        .with_usage_limits(limits::Host(runtime.clone()));
     chat::desktop_with_files(
         Some(&data_dir),
         root,

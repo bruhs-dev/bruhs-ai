@@ -24,7 +24,7 @@ pub(crate) use agenda::{Agenda, DayPlanReceipt};
 pub(crate) mod keyboard;
 pub(crate) mod settings;
 pub(crate) mod tasks;
-mod usage;
+pub(crate) mod usage;
 pub(crate) use tasks::{Checkout, CheckoutList, Project as TaskProject, Task};
 pub(crate) use usage::Load;
 
@@ -383,7 +383,9 @@ impl Sidebar {
             body: column([
                 row([
                     heading("dock-title", title),
-                    button("usage-close", "Close", action(Event::Close)).width(70),
+                    button("usage-close", "Close", action(Event::Close))
+                        .enabled(self.dock.usage.can_close())
+                        .width(70),
                 ])
                 .height(36)
                 .center_items(),
@@ -484,7 +486,11 @@ impl Sidebar {
                         key
                     }
                     Overlay::Usage(key) => {
-                        cx.cancel(usage::READ);
+                        if !self.dock.usage.can_close() {
+                            self.dock.overlay = Overlay::Usage(key);
+                            return;
+                        }
+                        self.dock.usage.close(cx);
                         key
                     }
                     Overlay::Closed => return,

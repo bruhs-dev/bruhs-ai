@@ -17,6 +17,7 @@ pub use crate::dock::settings::providers::{
 };
 pub use crate::dock::settings::{devices, maintenance::MaintenanceHost, plugins, About, Component};
 pub use crate::dock::tasks::handoff::WorkbenchHost;
+pub use crate::dock::usage::LimitHost;
 pub use crate::model_picker::RuntimeModelHost;
 pub use crate::task_threads::TaskThreadHost;
 pub use crate::titles::{FirstTitleFailure, TitleHost, TitleRequest, TitleSource, TitleTurn};
@@ -398,6 +399,7 @@ pub fn desktop_with_files(
     sidebar.panel.external_pulls = services.external_pulls;
     sidebar.panel.service = services.panel;
     sidebar.dock.usage.load = services.usage;
+    sidebar.dock.usage.attach_limits(services.limits);
     sidebar.apply_launch_appearance(services.appearance, services.themes);
     sidebar.dock.boards.storage = services.boards;
     sidebar.dock.about = services.about;

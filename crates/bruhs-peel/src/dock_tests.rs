@@ -276,3 +276,38 @@ fn dispatch_custom_plain_keys_obey_context_and_precedence() {
     assert!(ui.character('f', Some("task-new")));
     assert_eq!(ui.take_focus(), Some("task-title"));
 }
+
+#[test]
+fn dock_usage_keeps_a_readable_report_during_refresh_and_after_failure() {
+    use bruhs_models::agent_extensions::UsageDashboardReport;
+    use std::sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc,
+    };
+    let mut model = Sidebar::fixture();
+    let first = AtomicBool::new(true);
+    model.dock.usage.load = Some(Arc::new(move |_| {
+        if first.swap(false, Ordering::SeqCst) {
+            Ok(UsageDashboardReport::default())
+        } else {
+            Err("Disconnected".into())
+        }
+    }));
+    let mut ui = Session::new(model, 780., 660.);
+    assert!(ui.input("usage", Input::Activate));
+    let first = ui.take_requests().pop().unwrap().run().unwrap();
+    assert!(ui.complete(first));
+    assert!(ui.node("usage-body").is_some());
+    assert!(ui.input("usage-refresh", Input::Activate));
+    assert!(
+        ui.node("usage-body").is_some(),
+        "refresh discarded the previous usage report"
+    );
+    assert!(!ui.input("usage-refresh", Input::Activate));
+    let refresh = ui.take_requests().pop().unwrap().run().unwrap();
+    assert!(ui.complete(refresh));
+    assert!(ui.node("usage-error").is_some());
+    assert!(ui.node("usage-body").is_some());
+    assert!(ui.input("usage-week", Input::Activate));
+    assert!(ui.node("usage-body").is_none());
+}
