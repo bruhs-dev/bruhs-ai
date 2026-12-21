@@ -78,6 +78,7 @@ mod providers;
 #[path = "peel/quota.rs"]
 mod quota;
 #[cfg(target_os = "macos")]
+#[path = "peel/receivers.rs"]
 mod receivers;
 #[cfg(target_os = "macos")]
 #[path = "peel/recording.rs"]
@@ -94,6 +95,7 @@ mod runtime_models;
 pub mod server_client;
 #[cfg(target_os = "macos")]
 mod shell_path;
+#[cfg(target_os = "macos")]
 #[path = "peel/speakers.rs"]
 mod speakers;
 #[path = "peel/task_threads.rs"]
@@ -424,9 +426,11 @@ fn desktop_with_preferences(
     services = services.with_export(export::Host {
         runtime: runtime.clone(),
     });
-    services = services
-        .with_people(people::Host(runtime.clone()))
-        .with_speakers(speakers::Host(runtime.clone()));
+    services = services.with_people(people::Host(runtime.clone()));
+    #[cfg(target_os = "macos")]
+    {
+        services = services.with_speakers(speakers::Host(runtime.clone()));
+    }
     services = services.with_automations(automations::Host(runtime.clone()));
     services = services.with_task_threads(task_threads::Host {
         runtime: runtime.clone(),
