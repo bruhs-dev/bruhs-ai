@@ -77,6 +77,10 @@ impl Crew {
             if !new && vault_ready(self.snapshot.protocol) {
                 create::vault::request(host.clone(), self.rev, cx);
             }
+            #[cfg(target_os = "macos")]
+            if !new && apps_ready(self.snapshot.protocol) {
+                create::plugins::request(host.clone(), self.rev, id.clone(), cx);
+            }
             let check = path.clone();
             let agent = id.clone();
             let rev = self.rev;
@@ -435,6 +439,8 @@ impl Crew {
         cx.cancel(MODELS);
         #[cfg(target_os = "macos")]
         cx.cancel(create::vault::READ_VAULT);
+        #[cfg(target_os = "macos")]
+        cx.cancel(create::plugins::READ_APPS);
         self.review = None;
         self.form = None;
         self.dialog_error = None;

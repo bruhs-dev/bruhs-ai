@@ -15,6 +15,8 @@ struct Host {
     fail: AtomicBool,
     wrong_room: AtomicBool,
     #[cfg(target_os = "macos")]
+    plugins: plugins::PluginHost,
+    #[cfg(target_os = "macos")]
     listing: Mutex<Option<bruhs_models::vault::VaultListing>>,
     #[cfg(target_os = "macos")]
     browser: Mutex<bruhs_models::local_tools::ComputerState>,
@@ -23,52 +25,21 @@ struct Host {
     #[cfg(target_os = "macos")]
     commands: Mutex<Vec<bruhs_models::local_tools::ComputerRequest>>,
 }
-fn bruh(id: &str, name: &str) -> BruhState {
-    serde_json::from_value(
-        serde_json::json!({"agent_id":id,"name":name,"look":{},"access":{},"status":"asleep"}),
-    )
-    .unwrap()
-}
-fn data() -> ReactiveSnapshot {
-    let mut s = ReactiveSnapshot {
-        protocol: CREW_PROTOCOL,
-        ..Default::default()
-    };
-    for (id, name) in [("ada", "Ada"), ("sol", "Sol")] {
-        s.agents.push(ReactiveAgent {
-            id: id.into(),
-            name: name.into(),
-            instructions: "Review orchard notes.".into(),
-            memory: "Keep this.".into(),
-            model: WriterCatalog::saved_model_metadata().models[0].id.clone(),
-            project_path: PROJECT.into(),
-            enabled: true,
-        });
-        s.bruhs.push(bruh(id, name));
-    }
-    s.rooms.push(RoomState {
-        room: Room {
-            id: "orchard".into(),
-            name: "Orchard".into(),
-            members: vec!["ada".into(), "sol".into()],
-            lead: Some("ada".into()),
-        },
-        last_seq: 1,
-        working: Vec::new(),
-    });
-    s.proposals.push(ReactiveProposal {
-        id: "proposal".into(),
-        status: ProposalStatus::Pending,
-        created_at: bruhs_models::EpochMs::saturating_from_i64(1),
-        change: ReactiveChange::SetMemory {
-            agent_id: "ada".into(),
-            memory: "New memory.".into(),
-        },
-    });
-    s
-}
-
+mod fixtures;
+use fixtures::{bruh, data};
+#[cfg(target_os = "macos")]
+mod plugins;
 impl AutomationHost for Host {
+    #[cfg(target_os = "macos")]
+    fn crew_plugins(
+        &self,
+        change: Option<(&str, &AppGrant, bool)>,
+    ) -> Result<bruhs_models::apps::AppsListing, String> {
+        if let Some((id, grant, on)) = change {
+            self.plugin_grant(id, grant, on)?;
+        }
+        self.plugin_accounts()
+    }
     #[cfg(target_os = "macos")]
     fn crew_vault(&self) -> Result<bruhs_models::vault::VaultListing, String> {
         self.listing

@@ -101,6 +101,12 @@ struct Host {
 #[path = "crew/grants.rs"]
 mod grants;
 impl AutomationHost for Host {
+    fn crew_plugins(
+        &self,
+        change: Option<(&str, &bruhs_models::crew::AppGrant, bool)>,
+    ) -> Result<bruhs_models::apps::AppsListing, String> {
+        Ok(grants::plugins(self, change))
+    }
     fn crew_vault(&self) -> Result<bruhs_models::vault::VaultListing, String> {
         Ok(grants::orchard_vault())
     }
@@ -212,6 +218,10 @@ enum Step {
     Settings,
     SettingsNarrow,
     ProfileReview,
+    Plugin,
+    PluginSaved,
+    PluginNarrow,
+    PluginRestore,
     Room,
     Workflows,
     Returned,
@@ -237,7 +247,13 @@ fn advance(step: Step, directory: &Path, host: &Host) -> Option<Step> {
     let window = &*window;
     let ready = match step {
         Step::Chat => "draft",
-        Step::Settings | Step::SettingsNarrow | Step::ProfileReview => "crew-effort",
+        Step::Settings
+        | Step::SettingsNarrow
+        | Step::ProfileReview
+        | Step::Plugin
+        | Step::PluginSaved
+        | Step::PluginNarrow
+        | Step::PluginRestore => "crew-effort",
         Step::Empty | Step::EmptyNarrow | Step::EmptyRestored => "crew-empty",
         Step::Create
         | Step::CreateNarrow
@@ -451,6 +467,33 @@ fn advance(step: Step, directory: &Path, host: &Host) -> Option<Step> {
             };
             let list = vault.downcast::<NSTableView>().expect("Vault switches");
             grants::review(window, directory, &list);
+            Some(Step::Plugin)
+        }
+        Step::Plugin => {
+            let Some(list) = find_control(window, "crew-plugins") else {
+                return Some(step);
+            };
+            grants::toggle_plugin(
+                window,
+                directory,
+                &list.downcast::<NSTableView>().expect("accounts"),
+            );
+            Some(Step::PluginSaved)
+        }
+        Step::PluginSaved => {
+            if find_control(window, "crew-plugins-pending").is_some() {
+                return Some(step);
+            }
+            grants::assert_plugin(window, directory, host);
+            window.setContentSize(objc2_foundation::NSSize::new(680., 720.));
+            Some(Step::PluginNarrow)
+        }
+        Step::PluginNarrow => {
+            grants::compact(window, directory);
+            window.setContentSize(objc2_foundation::NSSize::new(1280., 820.));
+            Some(Step::PluginRestore)
+        }
+        Step::PluginRestore => {
             let review = control(window, "crew-review");
             review.scrollRectToVisible(review.bounds());
             assert!(review.visibleRect().size.height >= 30.);

@@ -88,7 +88,31 @@ async fn set_vault(
         .map_err(|_| "Couldn’t verify Vault access. Refresh before trying again.".into())
 }
 
+#[cfg(target_os = "macos")]
+async fn plugin_accounts(
+    client: &ServerClient,
+    change: Option<(&str, &bruhs_models::crew::AppGrant, bool)>,
+) -> Result<bruhs_models::apps::AppsListing, String> {
+    if let Some((id, grant, on)) = change {
+        client
+            .set_app_grant(id, grant, on)
+            .await
+            .map_err(|_| "Couldn’t confirm plugin access.")?;
+    }
+    client
+        .apps_listing()
+        .await
+        .map_err(|_| "Couldn’t load plugin accounts.".into())
+}
 impl AutomationHost for Host {
+    #[cfg(target_os = "macos")]
+    fn crew_plugins(
+        &self,
+        change: Option<(&str, &bruhs_models::crew::AppGrant, bool)>,
+    ) -> Result<bruhs_models::apps::AppsListing, String> {
+        self.0
+            .block_on(plugin_accounts(&crew_owner(owner()?)?, change))
+    }
     #[cfg(target_os = "macos")]
     fn crew_vault(&self) -> Result<bruhs_models::vault::VaultListing, String> {
         self.0

@@ -154,3 +154,77 @@ async fn crew_vault_requires_a_local_owner_and_sends_only_the_reviewed_ids() {
     set_vault(&client, "ada", entries).await.unwrap();
     assert_eq!(server.received_requests().await.unwrap().len(), 2);
 }
+
+#[cfg(target_os = "macos")]
+#[tokio::test]
+async fn crew_plugin_and_mailbox_grants_change_only_the_named_account_then_reload() {
+    use super::{plugin_accounts, ReactiveCommand, ServerClient};
+    use bruhs_mock_http::{
+        matchers::{body_json, method, path},
+        Mock, MockServer, ResponseTemplate,
+    };
+    use bruhs_models::{
+        apps::AppsListing,
+        crew::{AppGrant, CREW_PROTOCOL},
+    };
+    let server = MockServer::start().await;
+    let client = ServerClient::new(server.uri(), server.uri())
+        .unwrap()
+        .local_owner_client()
+        .unwrap();
+    let expected = AppsListing {
+        protocol: CREW_PROTOCOL,
+        ..Default::default()
+    };
+    Mock::given(method("GET"))
+        .and(path("/api/apps"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(&expected))
+        .expect(3)
+        .mount(&server)
+        .await;
+    assert_eq!(plugin_accounts(&client, None).await.unwrap(), expected);
+    for (grant, on) in [
+        (
+            AppGrant::Token {
+                entry_id: "v1-figma".into(),
+            },
+            true,
+        ),
+        (
+            AppGrant::Mailbox {
+                mailbox_id: "mailbox-v1-gmail".into(),
+            },
+            false,
+        ),
+    ] {
+        Mock::given(method("POST"))
+            .and(path("/api/reactive/commands"))
+            .and(body_json(ReactiveCommand::SetAppGrant {
+                agent_id: "ada".into(),
+                grant: grant.clone(),
+                granted: on,
+            }))
+            .respond_with(ResponseTemplate::new(200))
+            .expect(1)
+            .mount(&server)
+            .await;
+        assert_eq!(
+            plugin_accounts(&client, Some(("ada", &grant, on)))
+                .await
+                .unwrap(),
+            expected
+        );
+    }
+    let requests = server.received_requests().await.unwrap();
+    let paths: Vec<_> = requests.iter().map(|request| request.url.path()).collect();
+    assert_eq!(
+        paths,
+        [
+            "/api/apps",
+            "/api/reactive/commands",
+            "/api/apps",
+            "/api/reactive/commands",
+            "/api/apps"
+        ]
+    );
+}

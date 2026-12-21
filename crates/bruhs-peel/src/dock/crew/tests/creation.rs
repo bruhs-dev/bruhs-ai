@@ -410,7 +410,7 @@ pub(super) fn orchard_vault() -> bruhs_models::vault::VaultListing {
     }
 }
 
-fn vault_profile() -> (Session<Sidebar>, Arc<Host>) {
+pub(super) fn vault_profile() -> (Session<Sidebar>, Arc<Host>) {
     let mut state = data();
     state.agents[0].model = bruhs_models::agent::AgentProvider::Claude
         .default_model()
@@ -498,11 +498,79 @@ fn crew_vault_retries_without_leaking_errors_and_rejects_ambiguous_entries() {
 }
 
 pub(super) fn finish_grants(ui: &mut Session<Sidebar>, jobs: &mut Vec<peel::Request<Action>>) {
-    if jobs.len() == 2 && jobs.iter().any(|job| job.key() == Some(MODELS)) {
-        let index = jobs
-            .iter()
-            .position(|job| job.key() == Some(create::vault::READ_VAULT))
-            .unwrap();
-        assert!(ui.complete(jobs.remove(index).run().unwrap()));
+    if jobs.len() > 1 && jobs.iter().any(|job| job.key() == Some(MODELS)) {
+        for key in [create::vault::READ_VAULT, create::plugins::READ_APPS] {
+            if let Some(i) = jobs.iter().position(|job| job.key() == Some(key)) {
+                assert!(ui.complete(jobs.remove(i).run().unwrap()));
+            }
+        }
     }
+}
+
+#[test]
+fn crew_plugins_switch_only_shared_accounts_immediately_without_committing_profile_edits() {
+    let (mut ui, host) = vault_profile();
+    let key = "crew-plugins";
+    let Some(node) = ui.node(key) else {
+        panic!("Crew Settings has no plugin and mailbox controls")
+    };
+    let Control::List { rows, .. } = &node.control else {
+        panic!("expected plugin rows")
+    };
+    assert_eq!(rows.items().len(), 3);
+    assert!(rows.items()[0].label.contains("GitHub"));
+    assert!(rows.items()[0].checked.is_none());
+    assert!(rows.items()[1].label.contains("Figma"));
+    assert_eq!(rows.items()[1].checked, Some(false));
+    assert!(rows.items()[2].label.contains("garden@example.test"));
+    let (own, account, mailbox) = (rows.items()[0].id, rows.items()[1].id, rows.items()[2].id);
+    write(&mut ui, "crew-name", "Jun");
+    assert!(!ui.input(key, Input::Check(own, true)));
+    assert!(ui.input(key, Input::Check(account, true)));
+    assert!(!ui.input(key, Input::Check(mailbox, true)));
+    finish(&mut ui);
+    let state = host.snapshot().unwrap();
+    assert_eq!(state.bruhs[0].apps, ["v1-figma"]);
+    assert!(state.bruhs[0].mail.is_empty());
+    assert_eq!(state.bruhs[0].name, "Ada");
+    assert_eq!(host.writes.lock().unwrap().len(), 1);
+    assert!(ui.input(key, Input::Open(mailbox)));
+    finish(&mut ui);
+    assert_eq!(host.snapshot().unwrap().bruhs[0].mail, ["mailbox-v1-gmail"]);
+    press(&mut ui, "crew-review");
+    assert!(doc(&ui, "crew-review-text").contains("Jun"));
+    confirm(&mut ui);
+    let saved = host.snapshot().unwrap();
+    assert_eq!(saved.bruhs[0].name, "Jun");
+    assert_eq!(saved.bruhs[0].apps, ["v1-figma"]);
+    assert_eq!(saved.bruhs[0].mail, ["mailbox-v1-gmail"]);
+    assert_eq!(host.writes.lock().unwrap().len(), 3);
+}
+
+#[test]
+fn crew_plugins_switch_invalidates_a_pending_computer_review() {
+    let mut before = data();
+    before.agents[0].model = bruhs_models::agent::AgentProvider::Claude
+        .default_model()
+        .unwrap()
+        .into();
+    before.bruhs[0].access.level = AccessLevel::Ask;
+    let mut fresh = before.clone();
+    fresh.agents[0].name = "Jun".to_owned();
+    fresh.bruhs[0].name = "Jun".to_owned();
+    let expected = current_settings(&fresh, "ada").unwrap();
+    assert_eq!(expected.access.level, AccessLevel::Ask);
+    fresh.bruhs[0].apps.push("v1-figma".into());
+    let host = Host::default();
+    *host.state.lock().unwrap() = fresh.clone();
+    let command = ReactiveCommand::SetComputer {
+        agent_id: "ada".into(),
+        on: true,
+    };
+    let result = service::finish_settings(&host, &before, &fresh, &expected, command);
+    assert!(
+        host.writes.lock().unwrap().is_empty(),
+        "Computer enabled after the reviewed plugin set changed"
+    );
+    assert!(result.err().unwrap().contains("Earlier changes"));
 }
