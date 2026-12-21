@@ -109,18 +109,14 @@ fn composer_notice(
     phone: bool,
     mode: ThemeMode,
     key: Key,
-    text: &'static str,
-    draft_failure: bool,
+    message: &'static str,
+    error: bool,
     bounds: Rect,
 ) -> View<Action> {
-    if phone && draft_failure {
-        draft_error(crate::appearance::theme_for(mode), text, bounds)
-    } else {
-        label(key, text).height(48)
+    if !phone {
+        return label(key, message).height(48);
     }
-}
-
-fn draft_error(theme: Theme, message: &str, bounds: Rect) -> View<Action> {
+    let theme = crate::appearance::theme_for(mode);
     let width = (bounds.width.min(760.) - 82.).max(1.);
     let size = phone::display(13).min(if bounds.height < 380. { 18 } else { 29 });
     let style = TextStyle { size, ..theme.body };
@@ -129,14 +125,12 @@ fn draft_error(theme: Theme, message: &str, bounds: Rect) -> View<Action> {
         .and_then(|n| u16::try_from(n).ok())
         .unwrap_or_else(|| review_lines(message, width, size, 8));
     let height = (lines * (size + 6) + 18).max(40);
-    let banner = notice(
-        theme,
-        message,
-        true,
-        ("draft-error-icon", "draft-mode"),
-        size,
-        height,
-    );
+    let icon = if error {
+        "draft-error-icon"
+    } else {
+        "command-info-icon"
+    };
+    let banner = notice(theme, message, error, (icon, key), size, height);
     row([spacer().width(16), banner, spacer().width(16)])
         .gap(0)
         .height(height)
@@ -386,7 +380,7 @@ impl Inbox {
                 self.mode,
                 "draft-mode",
                 notice,
-                draft_failure.is_some(),
+                draft_failure.is_some() || self.media_error.is_some(),
                 bounds,
             ));
         }

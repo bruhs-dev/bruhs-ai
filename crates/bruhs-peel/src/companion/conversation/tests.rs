@@ -60,3 +60,41 @@ fn composer_notice_retains_the_saved_draft_error_and_desktop_labels() {
         }
     }
 }
+
+#[test]
+fn phone_composer_notice_fits_offline_and_read_only_messages() {
+    for (key, text) in [
+        ("draft-mode", "Computer offline. You can queue a reply."),
+        (
+            "command-notice",
+            "Couldn’t confirm delivery. Check your computer.",
+        ),
+    ] {
+        let height = |width| {
+            let ui = Session::new(
+                Notice {
+                    width,
+                    phone: true,
+                    key,
+                    text,
+                    draft_failure: false,
+                },
+                width,
+                844.,
+            );
+            let label = ui.node(key).unwrap();
+            assert_eq!(label.control.name(), text);
+            let Control::Label {
+                style: Some(style), ..
+            } = &label.control
+            else {
+                panic!("offline composer notice ignores the readable banner layout")
+            };
+            assert!(style.wrap_label);
+            assert!(label.bounds.x >= 32. && label.bounds.x + label.bounds.width <= width - 16.);
+            assert!(label.bounds.height >= f64::from(style.text.size));
+            label.bounds.height
+        };
+        assert!(height(290.) > height(740.));
+    }
+}

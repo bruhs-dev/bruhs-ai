@@ -186,6 +186,7 @@ pub(super) fn check(root: &UIView) -> Option<&'static str> {
         assert_eq!(reads, 3);
         assert!(!CLOSED.get());
         assert_eq!(send, "Send");
+        assert!(control(root, "draft-mode").is_none());
         assert_eq!(text.matches(SNAPSHOT).count(), 1);
         assert_eq!(text.matches(DELTA).count(), 1);
         let y = verify_anchor(&history, anchor);
@@ -237,6 +238,12 @@ pub(super) fn check(root: &UIView) -> Option<&'static str> {
             "PEEL_RESUME fallback_ms={} selected_y={y} draft=true",
             FALLBACK_TIME.get().expect("observed fallback").as_millis()
         );
+        let font = review::verify_notice(
+            root,
+            "draft-mode",
+            "Computer offline. You can queue a reply.",
+        );
+        println!("PEEL_NOTICE font={font}");
         delegate.sceneWillResignActive(&scene);
         INACTIVE.set(Some(Instant::now()));
     }
