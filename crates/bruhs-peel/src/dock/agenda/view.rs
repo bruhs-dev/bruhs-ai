@@ -334,6 +334,7 @@ impl Agenda {
         toggle: View<Action>,
         docked: bool,
         can_plan: bool,
+        review: bool,
         width: f64,
         actions: &crate::workspace_parts::Agenda,
     ) -> View<Action> {
@@ -425,6 +426,7 @@ impl Agenda {
         })
         .width(if cfg!(target_os = "macos") { 34 } else { 146 })
         .height(34);
+        let rail = conflicts::panel(rail, review);
         bar.push(if docked && !self.rail_hidden {
             rail.background(theme.selection).corner_radius(8)
         } else {
@@ -464,20 +466,23 @@ impl Agenda {
             if theme.dark { 16 } else { 14 },
         );
         bar.push(
-            button("agenda-new", &actions.create, edit(Edit::New))
-                .control_style(ControlStyle {
-                    border: Some(appearance::overlay(
-                        tint,
-                        peel::Rgb::from_hex(palette.accent[3]),
-                        20,
-                    )),
-                    accessibility_label: Some(actions.create.clone()),
-                    ..action_style(palette.accent[1], appearance::icon(icons::PLUS, "").bytes)
-                })
-                .background(tint)
-                .corner_radius(8)
-                .width(actions.create_width)
-                .height(32),
+            conflicts::navigation(
+                button("agenda-new", &actions.create, edit(Edit::New)),
+                review,
+            )
+            .control_style(ControlStyle {
+                border: Some(appearance::overlay(
+                    tint,
+                    peel::Rgb::from_hex(palette.accent[3]),
+                    20,
+                )),
+                accessibility_label: Some(actions.create.clone()),
+                ..action_style(palette.accent[1], appearance::icon(icons::PLUS, "").bytes)
+            })
+            .background(tint)
+            .corner_radius(8)
+            .width(actions.create_width)
+            .height(32),
         );
         row(bar).gap(0).center_items()
     }
@@ -624,6 +629,7 @@ impl Sidebar {
         } else {
             a.range_title()
         };
+        let review = !meetings && !self.calendar_reviews().is_empty();
         let bar = if wide && meetings {
             let palette = appearance::prose().palette;
             row([
@@ -652,6 +658,7 @@ impl Sidebar {
                 self.dock_back(compact),
                 docked,
                 self.can_plan_today(),
+                review,
                 width,
                 actions,
             )
@@ -670,12 +677,15 @@ impl Sidebar {
             }
             if !meetings {
                 header.push(
-                    button("calendar-rail", "Panel", edit(Edit::Drawer(true)))
-                        .icon(appearance::icon(icons::PANEL_RIGHT, "").bytes)
-                        .width(if cfg!(target_os = "macos") { 34 } else { 64 }),
+                    conflicts::panel(
+                        button("calendar-rail", "Panel", edit(Edit::Drawer(true))),
+                        review,
+                    )
+                    .icon(appearance::icon(icons::PANEL_RIGHT, "").bytes)
+                    .width(if cfg!(target_os = "macos") { 34 } else { 64 }),
                 );
             }
-            header.push(
+            header.push(conflicts::navigation(
                 appearance::controls()
                     .button(
                         "agenda-new",
@@ -686,7 +696,8 @@ impl Sidebar {
                     )
                     .width(actions.create_width)
                     .height(28),
-            );
+                review,
+            ));
             row(header).gap(6).center_items()
         };
         let day_list = !meetings && a.mode == Mode::Day && a.narrow;

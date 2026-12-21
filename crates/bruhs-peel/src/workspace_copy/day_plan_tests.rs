@@ -562,3 +562,67 @@ fn agenda_week_card_reanchors_to_its_own_event_on_resize_and_reopen() {
     assert!(ui.dismiss_dialog());
     assert_eq!(ui.take_focus(), Some(find(&ui)));
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn agenda_conflict_keep_both_saves_an_editable_copy_and_preserves_provider_fields() {
+    let dir = bruhs_os::temp::tempdir().unwrap();
+    let root = dir.path();
+    let original = root.join("original");
+    let invite = json!({"id":"invite","title":"Field trip","notes":"Old","calendar_id":"primary","source":"google",
+        "google_event_id":"field","start_at_ms":100000,"end_at_ms":200000,
+        "all_day":false,"created_at":0,"updated_at":110,"future":"preserve"});
+    let local: bruhs_models::CalendarEvent = serde_json::from_value(invite.clone()).unwrap();
+    let remote = bruhs_models::CalendarEvent {
+        title: "Revised title".into(),
+        notes: Some("New".into()),
+        start_at_ms: 300000.,
+        end_at_ms: 400000.,
+        updated_at: 120,
+        ..local.clone()
+    };
+    let mut preferences = bruhs_models::SchedulingPreferences::default();
+    preferences
+        .conflicts
+        .push(bruhs_models::SchedulingConflict::detected(
+            &local, &remote, 120,
+        ));
+    preferences.updated_at_ms = 120;
+    let mut snapshot = json!({"threads":[{"id":"a","title":"A","project_name":"","messages":[]}],
+        "google_events":[invite],"scheduling_preferences":preferences});
+    snapshot["scheduling_preferences"]["conflicts"][0]["future"] = json!("ok");
+    fs::write(&original, snapshot.to_string()).unwrap();
+    let mut ui = Session::new(
+        create_copy(&original, &root.join("copy")).unwrap(),
+        390.,
+        740.,
+    );
+    assert!(ui.input("apps", Input::Activate));
+    assert!(ui.input("apps-list", Input::Open(2)));
+    assert!(ui.input("calendar-rail", Input::Activate));
+    assert!(
+        ui.node("calendar-conflict-both-0").is_some(),
+        "Calendar drawer offered no way to preserve both versions"
+    );
+    assert!(ui.input("calendar-conflict-both-0", Input::Activate));
+    assert!(!ui.input("calendar-conflict-both-0", Input::Activate));
+    drop(ui);
+    let data = saved(root);
+    let decision = &data["scheduling_preferences"]["conflicts"][0];
+    assert_eq!(decision["resolution"], "duplicate_local");
+    assert_eq!(decision["future"], "ok");
+    let invite = &data["google_events"][0];
+    assert_eq!(invite["title"], "Revised title");
+    assert_eq!(invite["notes"], "New");
+    assert_eq!(invite["google_event_id"], "field");
+    assert_eq!(invite["future"], "preserve");
+    let events = data["calendar_events"].as_array().unwrap();
+    assert_eq!(events.len(), 1);
+    let copy = &events[0];
+    assert_eq!(copy["title"], "Field trip (local copy)");
+    assert_eq!(copy["notes"], "Old");
+    assert_eq!(copy["start_at_ms"], 100000);
+    assert_ne!(copy["id"], "invite");
+    assert!(copy.get("google_event_id").is_none());
+    assert_eq!(fs::read_to_string(&original).unwrap(), snapshot.to_string());
+}

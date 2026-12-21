@@ -78,6 +78,7 @@ class PeelDevTests(unittest.TestCase):
             binary.touch()
             result = json.dumps({"executable": str(binary), "target": {"name": "appkit"}})
             variants = {
+                "calendar-conflict": ("local", "remote", "both"),
                 "transcript": ("wide", "narrow", "wide-tail", "narrow-tail"),
                 "composer-files": ("single", "multi", "many", "error"),
                 "workspace": ("empty", "general", "project"),

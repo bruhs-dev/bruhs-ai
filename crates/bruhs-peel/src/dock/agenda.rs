@@ -9,6 +9,7 @@ use bruhs_ui::calendar::{
 use std::{collections::HashSet, sync::Arc};
 mod booking;
 mod card;
+mod conflicts;
 mod day_plan;
 mod editor;
 use editor::Form;
@@ -29,6 +30,7 @@ const STORED: &str = "%Y-%m-%dT%H:%M:%S";
 pub(crate) enum Edit {
     DayPlan(day_plan::Command),
     Booking(booking::Command),
+    Conflict(conflicts::Command),
     Calendar,
     Meetings,
     Folder(folders::Command),
@@ -117,6 +119,8 @@ pub(crate) struct Agenda {
     #[cfg(any(test, feature = "test-support"))]
     pub(crate) test_now: Option<EpochMs>,
     rail: scheduling::Rail,
+    review: usize,
+    review_binding: peel::ButtonBinding,
     links: booking::Links,
     query: String,
     rows: Rows,
@@ -167,6 +171,8 @@ impl Default for Agenda {
                 EpochMs::new(ms).expect("planning instant")
             }),
             rail: Default::default(),
+            review: 0,
+            review_binding: Default::default(),
             links: Default::default(),
             query: String::new(),
             rows: Rows::default(),
@@ -181,27 +187,8 @@ impl Default for Agenda {
     }
 }
 
-fn wall(ms: i64) -> Option<DateTime> {
-    cal::wall_clock_from_instant(ms, offset)
-}
-fn instant(dt: DateTime) -> i64 {
-    cal::instant_from_wall_clock(dt, offset)
-}
-
-fn instants(a: &Appointment) -> Option<(i64, i64)> {
-    let (s, e) = match a.start_at_ms.zip(a.end_at_ms) {
-        Some(pair) => pair,
-        None => (
-            instant(DateTime::parse(&a.start_at, STORED).ok()?),
-            instant(DateTime::parse(&a.end_at, STORED).ok()?),
-        ),
-    };
-    (e > s).then_some((s, e))
-}
-fn times(a: &Appointment) -> Option<(DateTime, DateTime)> {
-    let (s, e) = instants(a)?;
-    Some((wall(s)?, wall(e)?))
-}
+mod time;
+use time::{instant, instants, times, wall};
 
 struct EventForm {
     quick: Option<Rect>,
@@ -285,6 +272,7 @@ impl Agenda {
     }
     pub(super) fn refresh(&mut self, meetings: bool, items: &[Arc<Task>]) {
         self.grid_binding = Default::default();
+        self.review_binding = Default::default();
         if meetings || self.mode == Mode::Month {
             self.time_offset = None;
             self.reveal_hour = None;
@@ -539,6 +527,9 @@ impl Sidebar {
             return;
         }
         match cmd {
+            Edit::Conflict(command) if !meetings && (a.drawer || !a.rail_hidden) => {
+                return self.resolve_invitation(command, cx)
+            }
             Edit::Retime(key, start, end, offset)
                 if !meetings && !a.drawer && a.mode != Mode::Month =>
             {
@@ -624,6 +615,7 @@ impl Sidebar {
                 a.browsing = None;
             }
             Edit::Drawer(show) if !meetings => {
+                a.review_binding = Default::default();
                 a.drawer = show;
                 cx.focus(if show {
                     "calendar-drawer-close"
@@ -634,6 +626,7 @@ impl Sidebar {
             }
             Edit::Rail => {
                 a.drawer = false;
+                a.review_binding = Default::default();
                 a.rail_hidden = !a.rail_hidden;
                 if let Some(copy) = &mut self.workspace_copy {
                     copy.save_calendar_rail(a.rail_hidden, cx);

@@ -75,3 +75,96 @@ pub(super) fn encode(
     }
     serde_json::to_vec(&records)
 }
+
+pub(super) fn scheduling_bytes(
+    raw: Option<&RawValue>,
+    prefs: &bruhs_models::SchedulingPreferences,
+) -> serde_json::Result<Vec<u8>> {
+    let Some(raw) = raw else {
+        return serde_json::to_vec(prefs);
+    };
+    let mut fields: Object = serde_json::from_str(raw.get())?;
+    let field = |key: &str| {
+        fields.get(key).map(|v| v.get()).ok_or_else(|| {
+            <serde_json::Error as serde::de::Error>::custom("Missing scheduling field")
+        })
+    };
+    let mut focus: Object = serde_json::from_str(field("focus")?)?;
+    let mut rules: Vec<Box<RawValue>> = serde_json::from_str(field("availability")?)?;
+    let mut links: Vec<Box<RawValue>> = serde_json::from_str(field("links")?)?;
+    if let Some(raw) = fields
+        .get("conflicts")
+        .filter(|_| !prefs.conflicts.is_empty())
+    {
+        let mut records: Vec<Box<RawValue>> = serde_json::from_str(raw.get())?;
+        for raw in &mut records {
+            let mut current: bruhs_models::SchedulingConflict = serde_json::from_str(raw.get())?;
+            if current.resolution.is_some() {
+                continue;
+            }
+            if let Some(next) = prefs
+                .conflicts
+                .iter()
+                .find(|c| c.id == current.id && c.resolution.is_some())
+            {
+                current.resolution = next.resolution;
+                if &current != next {
+                    return Err(serde::de::Error::custom("Calendar conflict changed"));
+                }
+                let mut item: Object = serde_json::from_str(raw.get())?;
+                item.insert("resolution".into(), to_raw_value(&next.resolution)?);
+                *raw = to_raw_value(&item)?;
+            }
+        }
+        fields.insert("conflicts".into(), to_raw_value(&records)?);
+    }
+    if let Some(new) = prefs
+        .links
+        .len()
+        .checked_sub(links.len())
+        .filter(|&n| n > 0)
+    {
+        let mut inserted = prefs.links[..new]
+            .iter()
+            .map(to_raw_value)
+            .collect::<serde_json::Result<Vec<_>>>()?;
+        inserted.append(&mut links);
+        fields.insert("links".into(), to_raw_value(&inserted)?);
+    }
+    if let Some(rule) = prefs.availability.first() {
+        let current = rules.first_mut().ok_or_else(|| {
+            <serde_json::Error as serde::de::Error>::custom("Missing working hours")
+        })?;
+        let mut first: Object = serde_json::from_str(current.get())?;
+        first.insert("start_minute".into(), to_raw_value(&rule.start_minute)?);
+        first.insert("end_minute".into(), to_raw_value(&rule.end_minute)?);
+        *current = to_raw_value(&first)?;
+        fields.insert("availability".into(), to_raw_value(&rules)?);
+    }
+    focus.insert("enabled".into(), to_raw_value(&prefs.focus.enabled)?);
+    fields.insert("focus".into(), to_raw_value(&focus)?);
+    fields.insert("updated_at_ms".into(), to_raw_value(&prefs.updated_at_ms)?);
+    serde_json::to_vec(&fields)
+}
+
+impl super::CopyWriter {
+    pub fn save_conflict(
+        &mut self,
+        preferences: std::sync::Arc<bruhs_models::SchedulingPreferences>,
+        remote: Option<&bruhs_models::CalendarEvent>,
+        local: Option<&bruhs_ui::calendar::PersistedCalendarEvent>,
+        cx: &mut peel::Context<crate::Action>,
+    ) {
+        if let Some(event) = remote {
+            let patch = serde_json::json!({
+                "title":event.title, "notes":event.notes,"start_at_ms":event.start_at_ms,
+                "end_at_ms":event.end_at_ms,"updated_at":event.updated_at
+            });
+            self.queue_record("google_events", &event.id, Some(&patch), false);
+        }
+        if let Some(copy) = local {
+            self.queue_record("calendar_events", &copy.id, Some(copy), true);
+        }
+        self.save_schedule(preferences, cx);
+    }
+}

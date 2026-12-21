@@ -25,6 +25,9 @@ mod branch;
 #[path = "appkit/calendar_card.rs"]
 mod calendar_card;
 #[cfg(target_os = "macos")]
+#[path = "appkit/calendar_conflict.rs"]
+mod calendar_conflict;
+#[cfg(target_os = "macos")]
 #[path = "appkit/calendar_sources.rs"]
 mod calendar_sources;
 #[cfg(target_os = "macos")]
@@ -311,6 +314,15 @@ fn main() -> std::io::Result<()> {
             }
             Some("--calendar-card") => {
                 return calendar_card::run(args.next().expect("capture directory").into())
+            }
+            Some("--calendar-conflict") => {
+                return calendar_conflict::run(
+                    args.next().expect("capture directory").into(),
+                    args.next()
+                        .expect("review action")
+                        .into_string()
+                        .expect("action"),
+                )
             }
             Some("--calendar-sources") => {
                 return calendar_sources::run(args.next().expect("capture directory").into())

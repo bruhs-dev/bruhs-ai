@@ -1372,3 +1372,83 @@ fn live_peel_recovery_rejects_a_session_without_its_owner() {
     fs::write(&file, bytes).unwrap();
     assert!(window(dir.path()).is_ok());
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn agenda_conflict_survives_restart_until_review_and_accepts_next_update() {
+    use crate::dock::{inbox::Edit, Event};
+    use bruhs_models::CalendarSyncEvent;
+    let dir = bruhs_os::temp::tempdir().unwrap();
+    let mut ui = window(dir.path()).unwrap();
+    let account = |synced| {
+        let mut b = bruhs_models::GoogleCalendarSyncState::connected(Some("b@example.test".into()))
+            .with_account("b");
+        b.last_synced_at = Some(synced);
+        Action::Dock(Event::Inbox(Edit::Received(Arc::new(
+            crate::chat::InboxData {
+                google: Some((vec![b], vec![])),
+                ..Default::default()
+            },
+        ))))
+    };
+    let change = |events| {
+        Action::Dock(Event::Inbox(Edit::Events(Some(Arc::new(
+            crate::chat::CalendarUpdates {
+                events,
+                unreadable: false,
+            },
+        )))))
+    };
+    let invite = |id: &str, title: &str, stamp: i64| CalendarSyncEvent::EventUpserted {
+        event: Box::new(
+            serde_json::from_value(serde_json::json!({
+                "id":id,"title":title,"notes":title,"calendar_id":format!("primary:{id}"),
+                "google_event_id":"shared","start_at_ms":100000,"end_at_ms":200000,
+                "all_day":false,"created_at":0,"updated_at":stamp
+            }))
+            .unwrap(),
+        ),
+    };
+    ui.dispatch(account(100));
+    ui.dispatch(change(vec![
+        invite("a", "Unrelated", 10),
+        invite("b", "Local", 110),
+        invite("b", "Remote", 120),
+        CalendarSyncEvent::SyncCompleted {
+            at_ms: 120.,
+            upserted: 1,
+            deleted: 0,
+            account: Some("b".into()),
+        },
+    ]));
+    assert!(
+        ui.model().dock.agenda.google_events[1].title == "Local",
+        "Calendar stream overwrote the local invitation before review"
+    );
+    drop(ui);
+    let mut ui = window(dir.path()).unwrap();
+    ui.resize(1440., 1400.);
+    ui.dispatch(account(120));
+    ui.dispatch(change(vec![invite("b", "Remote", 120)]));
+    assert_eq!(ui.model().dock.agenda.google_events[1].title, "Local");
+    assert!(ui.input("apps", Input::Activate));
+    assert!(ui.input("apps-list", Input::Open(2)));
+    for id in [
+        "calendar-conflict-local-0",
+        "calendar-conflict-both-0",
+        "calendar-conflict-remote-0",
+    ] {
+        assert!(ui.node(id).is_some(), "{id}");
+    }
+    assert!(ui.input("calendar-conflict-remote-0", Input::Activate));
+    assert!(ui.node("calendar-conflict-local-0").is_none());
+    let saved = &ui.model().dock.agenda.google_events;
+    assert_eq!(saved[0].title, "Unrelated");
+    assert_eq!(saved[1].title, "Remote");
+    assert_eq!(saved[1].notes.as_deref(), Some("Remote"));
+    ui.dispatch(change(vec![invite("b", "New", 130)]));
+    assert_eq!(ui.model().dock.agenda.google_events[1].title, "New");
+    drop(ui);
+    let ui = window(dir.path()).unwrap();
+    assert_eq!(ui.model().dock.agenda.google_events[1].title, "New");
+}

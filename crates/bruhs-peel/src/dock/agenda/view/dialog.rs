@@ -34,7 +34,10 @@ impl Agenda {
                 body: column([
                     row([
                         spacer(),
-                        button("calendar-drawer-close", "Close", close.clone()).width(76),
+                        conflicts::navigation(
+                            button("calendar-drawer-close", "Close", close.clone()).width(76),
+                            !sidebar.calendar_reviews().is_empty(),
+                        ),
                     ])
                     .height(32),
                     sidebar.calendar_panel(bounds, bounds.height - 32.),

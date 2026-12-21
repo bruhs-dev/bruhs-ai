@@ -1,9 +1,6 @@
 use super::*;
 use bruhs_models::{
-    calendar::sync::{
-        delete_google_event, google_account_of_calendar, merge_google_calendars,
-        upsert_google_event,
-    },
+    calendar::sync::{delete_google_event, google_account_of_calendar, merge_google_calendars},
     connections::ServiceConnection,
     inbox_accounts::*,
     time::{format_relative_ms, RelativeTimeStyle},
@@ -99,8 +96,8 @@ pub(crate) struct Inbox {
     reload: bool,
     error: Option<String>,
     mail: Vec<ServiceConnection>,
-    google: Vec<GoogleCalendarSyncState>,
-    calendars: Vec<Calendar>,
+    pub(super) google: Vec<GoogleCalendarSyncState>,
+    pub(super) calendars: Vec<Calendar>,
     accounts: Vec<InboxAccount>,
     overview: overview::Overview,
     account_rows: Rows,
@@ -232,7 +229,7 @@ impl Inbox {
     fn apply_batch(
         &mut self,
         batch: &[CalendarSyncEvent],
-        events: &mut Arc<Vec<CalendarEvent>>,
+        agenda: &mut super::agenda::Agenda,
     ) -> (bool, bool) {
         let mut changed = false;
         let mut accounts = false;
@@ -240,15 +237,16 @@ impl Inbox {
         for event in batch {
             match event {
                 CalendarSyncEvent::Disconnected { account } => {
-                    self.forget(account.as_deref(), events);
+                    self.forget(account.as_deref(), &mut agenda.google_events);
+                    agenda.remove_orphaned_conflicts();
                     accounts = true;
                     changed = true;
                     self.reload |= self.work != Work::Idle;
                 }
                 CalendarSyncEvent::EventUpserted { event } => {
-                    upsert_google_event(
-                        Arc::make_mut(events),
+                    agenda.receive_invitation(
                         &self.calendars,
+                        &self.google,
                         event.as_ref().clone(),
                     );
                     changed = true;
@@ -258,11 +256,12 @@ impl Inbox {
                     google_event_id,
                 } => {
                     delete_google_event(
-                        Arc::make_mut(events),
+                        Arc::make_mut(&mut agenda.google_events),
                         &self.calendars,
                         google_event_id,
                         calendar_id.as_deref(),
                     );
+                    agenda.remove_orphaned_conflicts();
                     changed = true;
                 }
                 CalendarSyncEvent::CalendarsRefreshed { calendars, account } => {
@@ -742,6 +741,7 @@ impl Sidebar {
                 let was_access = inbox.access.open;
                 if let Some(id) = data.disconnected.as_deref() {
                     inbox.forget(Some(id), &mut self.dock.agenda.google_events);
+                    self.dock.agenda.remove_orphaned_conflicts();
                 }
                 inbox.receive(&data);
                 if std::mem::take(&mut inbox.reload) {
@@ -780,8 +780,7 @@ impl Sidebar {
                 };
                 inbox.missed_updates |= batch.unreadable;
                 let confirming = inbox.confirming.is_some();
-                let (changed, accounts) =
-                    inbox.apply_batch(&batch.events, &mut self.dock.agenda.google_events);
+                let (changed, accounts) = inbox.apply_batch(&batch.events, &mut self.dock.agenda);
                 if restore_focus && confirming && inbox.confirming.is_none() {
                     cx.focus("settings-close");
                 }

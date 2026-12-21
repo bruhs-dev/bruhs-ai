@@ -970,3 +970,60 @@ fn calendar_sources_refresh_keeps_the_selected_identity_instead_of_toggling_a_ne
         );
     }
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn agenda_conflict_rejects_a_stale_choice_and_hides_paused_sources() {
+    let mut model = Sidebar::fixture();
+    model.dock.page = Page::Calendar;
+    model.visible = false;
+    let mut state = account("a");
+    state.last_synced_at = Some(100);
+    model.dock.inbox.google = vec![state.clone()];
+    let mut ui = Session::with_scroll_areas(model, 1280., 900.);
+    let change = |stamp: i64| {
+        edit(Edit::Events(Some(Arc::new(CalendarUpdates{
+        events:vec![CalendarSyncEvent::EventUpserted{event:Box::new(serde_json::from_value(serde_json::json!({
+            "id":"visit","title":format!("Visit {stamp}"),"calendar_id":"primary:a","source":"google",
+            "google_event_id":"field","start_at_ms":100000,"end_at_ms":200000,
+            "all_day":false,"created_at":0,"updated_at":stamp
+        })).unwrap())}],unreadable:false
+    }))))
+    };
+    ui.dispatch(change(110));
+    ui.dispatch(change(120));
+    let remote = "calendar-conflict-remote-0";
+    let button = ui
+        .node(remote)
+        .expect("Incoming change had no review action");
+    let peel::Control::Button { action, .. } = &button.control else {
+        panic!("review action")
+    };
+    let stale = action.clone();
+    ui.dispatch(change(130));
+    ui.dispatch(stale);
+    assert_eq!(ui.model().dock.agenda.google_events[0].title, "Visit 110");
+    let current = &ui.model().dock.agenda.preferences.conflicts;
+    assert_eq!(current.len(), 1);
+    assert_eq!(current[0].remote.as_ref().unwrap().title, "Visit 130");
+    let pause = |paused| {
+        let mut account = state.clone();
+        account.paused = paused;
+        edit(Edit::Received(Arc::new(InboxData {
+            google: Some((vec![account], vec![])),
+            ..Default::default()
+        })))
+    };
+    ui.dispatch(pause(true));
+    assert!(ui.node(remote).is_none());
+    ui.dispatch(pause(false));
+    assert!(ui.input("calendar-conflict-local-0", Input::Activate));
+    assert!(ui.node(remote).is_none());
+    ui.dispatch(change(130));
+    assert!(ui.node(remote).is_none());
+    assert_eq!(ui.model().dock.agenda.google_events[0].title, "Visit 110");
+    assert_eq!(
+        ui.model().dock.agenda.preferences.conflicts[0].resolution,
+        Some(bruhs_models::ConflictResolution::KeepLocal)
+    );
+}
