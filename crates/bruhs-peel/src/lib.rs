@@ -91,7 +91,7 @@ struct Sidebar {
     title_inset: u16,
     alerts: alerts::State,
     appearance: appearance::Desktop,
-    dock: dock::Dock,
+    dock: Box<dock::Dock>,
     terminal: terminal::Drawer,
     panel: panel::Panel,
     live: Option<chat::Live>,
