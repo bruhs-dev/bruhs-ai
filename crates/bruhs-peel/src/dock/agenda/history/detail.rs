@@ -8,6 +8,7 @@ use library::load::{meeting_records, workspace, Object};
 use serde::Deserialize;
 
 pub(super) const LOAD: Key = "meeting-transcript-read";
+pub(super) const SOURCES: Key = "meeting-decision-read";
 const FIND: Key = "meeting-find";
 const BODY: Key = "meeting-transcript";
 
@@ -26,6 +27,7 @@ struct Cache {
 }
 
 pub(crate) struct Recording {
+    pub(super) sources: links::Sources,
     pub(super) meeting: Arc<Meeting>,
     pub(super) segments: Arc<[TranscriptSegment]>,
 }
@@ -48,6 +50,7 @@ pub(super) fn load(path: &Path, id: &str, started: f64) -> Result<Arc<Recording>
     segments.retain(|s| !s.partial);
     segments.sort_by_key(|s| s.start_ms);
     Ok(Arc::new(Recording {
+        sources: links::Sources::new(&meeting, &segments),
         meeting: Arc::new(meeting),
         segments: segments.into(),
     }))
@@ -203,8 +206,11 @@ pub(in crate::dock::agenda) struct Detail {
     pub(super) showing: bool,
     pub(super) tasks: tasks::LinkedTasks,
     preview: Option<Preview>,
-    transcript: Option<Result<Transcript, ()>>,
-    pub(super) query: String,
+    transcript: Option<Result<Transcript, &'static str>>,
+    query: String,
+    sources: links::Sources,
+    target: Option<links::Passage>,
+    origin: Option<links::Passage>,
     hits: Vec<TextHit>,
     current: usize,
     pub(super) speakers_enabled: bool,
@@ -224,6 +230,9 @@ impl Detail {
             transcript: None,
             preview: None,
             query: String::new(),
+            sources: Default::default(),
+            target: None,
+            origin: None,
             hits: vec![],
             current: 0,
             speakers_enabled: false,
@@ -231,8 +240,13 @@ impl Detail {
         }
     }
     pub(super) fn set_record(&mut self, record: Arc<Record>) {
+        if record.summary != self.record.summary {
+            self.sources = Default::default();
+            self.origin = None;
+        }
         if let Some(Ok(transcript)) = &mut self.transcript {
             transcript.recording = Arc::new(Recording {
+                sources: self.sources.clone(),
                 meeting: record.source.clone(),
                 segments: transcript.recording.segments.clone(),
             });
@@ -242,8 +256,49 @@ impl Detail {
     }
     pub(super) fn preview_saved(&mut self, recording: &Recording) {
         if self.transcript.is_none() && !self.showing {
+            self.sources = recording.sources.clone();
             self.preview = Some(recording.preview());
         }
+    }
+    pub(super) fn inspect_entry(
+        &mut self,
+        library: &library::Library,
+        allowed: bool,
+        cx: &mut Context<Action>,
+    ) {
+        if allowed && library.meeting_host.is_some() {
+            self.inspect_saved(library, cx);
+        } else if let Some(path) = &library.source {
+            self.inspect_decisions(path, cx);
+        }
+    }
+    pub(super) fn inspect_decisions(&self, path: &Path, cx: &mut Context<Action>) {
+        if self
+            .record
+            .summary
+            .as_ref()
+            .is_none_or(|s| s.decisions.is_empty())
+        {
+            return;
+        }
+        let path = path.to_owned();
+        let record = self.record.clone();
+        cx.latest(SOURCES, move || {
+            command(Command::Sources(load(&path, &record.id, record.started)))
+        });
+    }
+    pub(super) fn decision(&mut self, key: u64, path: &Path, cx: &mut Context<Action>) {
+        if self.showing || !self.saved {
+            return;
+        }
+        if let Some(target) = self.sources.get(key) {
+            self.reveal(target, path, cx);
+        }
+    }
+    pub(super) fn reveal(&mut self, target: links::Passage, path: &Path, cx: &mut Context<Action>) {
+        self.target = Some(target);
+        self.transcript = None;
+        self.show(path, cx);
     }
     pub(super) fn show(&mut self, path: &Path, cx: &mut Context<Action>) {
         self.showing = true;
@@ -251,6 +306,7 @@ impl Detail {
             cx.focus(FIND);
             return;
         }
+        cx.cancel(SOURCES);
         let path = path.to_owned();
         let id = self.record.id.clone();
         let started = self.record.started;
@@ -276,28 +332,76 @@ impl Detail {
             format!("{} of {}", self.current + 1, self.hits.len())
         }
     }
+    fn loaded(&mut self, result: Result<Arc<Recording>, ()>, cx: &mut Context<Action>) {
+        let target = self.target.take();
+        let recording = match result {
+            Err(()) => Err("Couldn’t read this transcript. Select Transcript to retry."),
+            Ok(r)
+                if target.as_ref().is_some_and(|p| {
+                    !p.available(&r) || (p.decision && r.meeting.summary != self.record.summary)
+                }) =>
+            {
+                Err("This passage changed. Select Transcript to read the latest version.")
+            }
+            Ok(r) => Ok(r),
+        };
+        let recording = match recording {
+            Ok(r) => r,
+            Err(message) => {
+                self.transcript = Some(Err(message));
+                self.query.clear();
+                self.hits.clear();
+                self.preview = None;
+                self.sources = Default::default();
+                cx.announce(message);
+                cx.focus("meeting-transcript-tab");
+                return;
+            }
+        };
+        if recording.meeting.summary == self.record.summary {
+            self.sources = recording.sources.clone();
+        }
+        self.preview = Some(recording.preview());
+        self.transcript = Some(Ok(Transcript::render(&self.record, recording)));
+        if let Some(passage) = &target {
+            self.query.clone_from(&passage.quote);
+        }
+        self.find();
+        if let Some(passage) = target {
+            if let Some(index) = self
+                .hits
+                .iter()
+                .position(|hit| hit.source_id == passage.id())
+            {
+                self.current = index;
+                if passage.decision {
+                    self.origin = Some(passage);
+                    cx.focus(BODY);
+                    return;
+                }
+            } else {
+                self.hits.clear();
+                cx.announce("This passage has changed.");
+            }
+        }
+        cx.focus(FIND);
+    }
     pub(super) fn update(&mut self, cmd: Command, cx: &mut Context<Action>) {
         match cmd {
-            Command::Summary => {
+            Command::Summary if self.showing => {
                 self.showing = false;
+                let source = self.origin.take().or(self.target.take());
                 cx.cancel(LOAD);
-                cx.focus("meeting-summary");
+                if !source.is_some_and(|p| p.decision && self.sources.restore(&p, cx)) {
+                    cx.focus("meeting-summary");
+                }
             }
             Command::Transcript(result) if self.showing && self.transcript.is_none() => {
-                let ok = result.is_ok();
-                self.preview = result.as_ref().ok().map(|r| r.preview());
-                self.transcript =
-                    Some(result.map(|segments| Transcript::render(&self.record, segments)));
-                self.find();
-                if ok {
-                    if !self.query.is_empty() && self.hits.is_empty() {
-                        cx.announce("This passage has changed.");
-                    }
-                    cx.focus(FIND);
-                } else {
-                    cx.announce("Couldn’t read this transcript.");
-                    cx.focus("meeting-transcript-tab");
-                }
+                self.loaded(result, cx);
+            }
+            Command::Sources(Ok(recording)) if recording.meeting == self.record.source => {
+                self.sources = recording.sources.clone();
+                self.preview = Some(recording.preview());
             }
             Command::Find(value) if self.showing => {
                 self.query = value;
@@ -338,6 +442,7 @@ impl Detail {
                 self.record = Arc::new(record);
                 let data = Arc::new(Recording {
                     meeting,
+                    sources: self.sources.clone(),
                     segments: text.recording.segments.clone(),
                 });
                 self.preview = Some(data.preview());
@@ -431,10 +536,7 @@ impl Detail {
     fn transcript_section(&self, compact: bool, body: &mut Vec<View<Action>>) {
         match &self.transcript {
             None => body.push(label("meeting-transcript-loading", "Reading transcript…")),
-            Some(Err(())) => body.push(label(
-                "meeting-transcript-error",
-                "Couldn’t read this transcript. Select Transcript to retry.",
-            )),
+            Some(Err(message)) => body.push(label("meeting-transcript-error", *message)),
             Some(Ok(text)) => {
                 let field = peel::input(FIND, "Find in transcript", &self.query, |value| {
                     command(Command::Find(value))

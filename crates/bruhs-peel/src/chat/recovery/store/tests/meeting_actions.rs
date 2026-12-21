@@ -13,6 +13,7 @@ use std::sync::{
 struct Owner {
     path: PathBuf,
     calls: Mutex<Vec<String>>,
+    decisions: Vec<String>,
     fail: AtomicBool,
     replace: AtomicBool,
     foreign: Option<SummaryGenerationRequest>,
@@ -110,7 +111,7 @@ impl Host for Owner {
             fs::write(&self.path, data.to_string()).unwrap();
         }
         if matches!(action, Action::Generate { .. } | Action::LoadLatest) {
-            updated.summary=Some(serde_json::from_value(json!({"tldr":"Water the orchard","topics":[],"decisions":[],"action_items":[]})).unwrap());
+            updated.summary=Some(serde_json::from_value(json!({"tldr":"Water the orchard","topics":[],"decisions":self.decisions,"action_items":[]})).unwrap());
         }
         Ok(updated)
     }
@@ -521,5 +522,77 @@ fn meeting_owner_stale_failure_cannot_replace_a_reloaded_history_entry() {
     assert!(
         text.text().contains("Latest title"),
         "Old action restored an out-of-date meeting after reload"
+    );
+}
+
+#[test]
+fn meeting_owner_decision_timestamp_reveals_only_an_unambiguous_final_excerpt() {
+    let dir = bruhs_os::temp::tempdir().unwrap();
+    let owner = Arc::new(setup(dir.path()));
+    let mut data = read(&owner.path);
+    let cache = &mut data["meeting_cache"];
+    cache["records"]["april"]["summary"] = json!({"tldr":"Watering plan","decisions":["water this field on Friday","Three tiny words","Shared plan for today","This proposal is provisional"],"action_items":[],"topics":[]});
+    cache["transcripts"] = json!({"april":[
+        {"id":"intro","meeting_id":"april","text":"Shared plan for today. Three tiny words.","partial":false,"start_ms":100,"end_ms":200,"confidence":0.9},
+        {"id":"tentative","meeting_id":"april","text":"This proposal is provisional","partial":true,"start_ms":500,"end_ms":600,"confidence":0.9},
+        {"id":"decision","meeting_id":"april","text":"Shared plan for today. 🍊 Water this field on Friday.","partial":false,"start_ms":65000,"end_ms":66000,"confidence":0.9}
+    ]});
+    fs::write(&owner.path, data.to_string()).unwrap();
+    let mut ui = open_detail(dir.path(), &owner, &Sent::default());
+    let Control::List { rows, .. } = &ui
+        .node("meeting-decision-sources")
+        .expect("Summary decisions have no timestamp links to their transcript")
+        .control
+    else {
+        panic!()
+    };
+    assert_eq!(rows.items().len(), 1);
+    assert!(rows.items()[0].label.contains("1:05"));
+    press(&mut ui, "meeting-decision-sources");
+    step(&mut ui);
+    assert_eq!(ui.take_focus(), Some("meeting-transcript"));
+    let Control::Document { text, style, .. } = &ui.node("meeting-transcript").unwrap().control
+    else {
+        panic!()
+    };
+    let range = style.as_ref().unwrap().search_match.clone().unwrap();
+    assert_eq!(
+        text.text()
+            .chars()
+            .skip(range.start)
+            .take(range.len())
+            .collect::<String>(),
+        "Water this field on Friday"
+    );
+    press(&mut ui, "meeting-summary-tab");
+    assert_eq!(ui.take_focus(), Some("meeting-decision-sources"));
+    assert_eq!(read(&owner.path), data);
+}
+
+#[test]
+fn meeting_owner_return_to_summary_finds_a_new_decision_generated_during_transcript_review() {
+    let dir = bruhs_os::temp::tempdir().unwrap();
+    let owner = Arc::new(Owner {
+        decisions: vec!["Water this field on Friday".into()],
+        ..setup(dir.path())
+    });
+    let mut data = read(&owner.path);
+    data["meeting_cache"]["transcripts"] = json!({"april":[{"id":"decision","meeting_id":"april","text":"Water this field on Friday.","partial":false,"start_ms":65000,"end_ms":66000,"confidence":0.9}]});
+    fs::write(&owner.path, data.to_string()).unwrap();
+    let mut ui = open_detail(dir.path(), &owner, &Sent::default());
+    press(&mut ui, "meeting-generate");
+    let generate = ui.take_requests().pop().unwrap();
+    press(&mut ui, "meeting-transcript-tab");
+    step(&mut ui);
+    assert!(ui.node("meeting-transcript").is_some());
+    assert!(ui.complete(generate.run().unwrap()));
+    assert!(ui.node("meeting-transcript").is_some());
+    press(&mut ui, "meeting-summary-tab");
+    for job in ui.take_requests() {
+        assert!(ui.complete(job.run().unwrap()));
+    }
+    assert!(
+        ui.node("meeting-decision-sources").is_some(),
+        "A completed summary lost its timestamp while reading the transcript"
     );
 }

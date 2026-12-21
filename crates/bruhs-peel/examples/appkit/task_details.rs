@@ -1,5 +1,5 @@
 use super::{
-    creation::{capture, replace, type_field},
+    creation::{capture, replace, row_name, type_field},
     mac::{
         control, draft, enter, find_control, press, schedule_driver, send_key, shortcut,
         test_window,
@@ -125,7 +125,9 @@ impl Scene {
             "meeting-check",
             "meeting-unresolved",
             "meeting-generate",
-            "meeting-summary",
+            "meeting-decision-sources",
+            "meeting-transcript",
+            "meeting-decision-sources",
             "draft",
         ];
         if find_control(w, ready[step]).is_none() {
@@ -388,9 +390,40 @@ impl Scene {
                 }
                 assert!(w.firstResponder().as_deref() == Some(&*summary));
                 snap("latest");
-                press(w, "meeting-chat");
+                let list = table("meeting-decision-sources");
+                assert_eq!(list.numberOfRows(), 1);
+                assert!(row_name(&list, 0).contains("23:12"));
+                choose("meeting-decision-sources", 0);
             }
             32 => {
+                let transcript = control(w, "meeting-transcript")
+                    .downcast::<NSTextView>()
+                    .expect("saved transcript");
+                let text = transcript.string().to_string();
+                let (before, _) = text
+                    .split_once("Continue watering on Fridays.")
+                    .expect("decision in transcript");
+                assert!(before.ends_with("23:12  "));
+                assert!(w.firstResponder().as_deref() == Some(&*transcript));
+                assert_eq!(
+                    transcript.selectedRange().location,
+                    before.encode_utf16().count()
+                );
+                assert_eq!(
+                    transcript.selectedRange().length,
+                    "Continue watering on Fridays.".len()
+                );
+                assert!(transcript.visibleRect().origin.y > 0.);
+                snap("decision");
+                press(w, "meeting-summary-tab");
+            }
+            33 => {
+                let list = table("meeting-decision-sources");
+                assert_eq!(list.selectedRow(), 0);
+                assert!(w.firstResponder().as_deref() == Some(&*list));
+                press(w, "meeting-chat");
+            }
+            34 => {
                 let editor = draft(w);
                 assert!(editor.string().to_string().is_empty());
                 assert!(w.firstResponder().as_deref() == Some(&*editor));
@@ -465,6 +498,13 @@ pub(super) fn run(dir: PathBuf) -> std::io::Result<()> {
     let project = root.path().join("Orchard");
     fs::create_dir_all(&project)?;
     fs::create_dir_all(&dir)?;
+    let mut transcript = vec![
+        serde_json::json!({"id":"south","meeting_id":"other","speaker_id":"me","start_ms":1000,"end_ms":2300,"text":"South field — ready for planting.","confidence":0.98,"partial":false}),
+    ];
+    for row in 1..=45 {
+        transcript.push(serde_json::json!({"id":format!("row-{row}"),"meeting_id":"other","speaker_id":"me","start_ms":row*30000,"end_ms":row*30000+6000,"text":format!("Row {row} 🍎 needs a new drip line before the next harvest."),"confidence":0.95,"partial":false}));
+    }
+    transcript.push(serde_json::json!({"id":"decision","meeting_id":"other","speaker_id":"me","start_ms":1392000,"end_ms":1396000,"text":"Continue watering on Fridays.","confidence":0.98,"partial":false}));
     fs::write(
         &path,
         serde_json::to_vec(&serde_json::json!({
@@ -473,7 +513,7 @@ pub(super) fn run(dir: PathBuf) -> std::io::Result<()> {
             "meeting_cache":{"records":{
                 "other":{"id":"other","title":"Irrigation review","started_at_ms":1797534000000_u64,"ended_at_ms":1797535800000_u64,"status":"ended","created_at":2,"updated_at":2},
                 "walk":{"id":"walk","title":"Irrigation review","started_at_ms":1797447600000_u64,"ended_at_ms":1797449400000_u64,"status":"ended","created_at":1,"updated_at":1}
-            },"transcripts":{"other":[{"id":"south","meeting_id":"other","speaker_id":"me","start_ms":1000,"end_ms":2300,"text":"South field — ready for planting.","confidence":0.98,"partial":false}]}},
+            },"transcripts":{"other":transcript}},
             "work_items":[
                 {"id":"visit","title":"Inspect the irrigation lines","project_id":"garden","status":"todo",
                  "source":{"kind":"meeting","meeting_id":"walk","title":"Before rename"},

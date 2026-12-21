@@ -355,6 +355,9 @@ impl Detail {
                 })
                 .height(summary_height),
             );
+            if let Some(list) = self.sources.view() {
+                body.push(list);
+            }
             self.summary_controls(can_write, extract, narrow, &mut body);
             if let Some(list) = self.tasks.view() {
                 body.push(list);

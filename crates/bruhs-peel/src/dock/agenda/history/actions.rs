@@ -200,9 +200,15 @@ impl Sidebar {
                 });
                 state.foreign = outcome.foreign.clone();
                 let inspect = state.context.is_none() && !outcome.chat;
+                let regenerate = detail.record.summary != outcome.record.summary;
                 detail.set_record(outcome.record.clone());
                 if inspect {
                     detail.inspect_saved(&self.dock.library, cx);
+                }
+                if regenerate {
+                    if let Some(path) = &self.dock.library.source {
+                        detail.inspect_decisions(path, cx);
+                    }
                 }
                 if modal {
                     return;

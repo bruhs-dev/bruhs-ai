@@ -455,3 +455,174 @@ fn saved_transcript_resolves_speakers_without_moving_the_find_highlight() {
     assert!(ui.node("meeting-speakers").is_none());
     assert_eq!(fs::read(path).unwrap(), bytes);
 }
+
+#[test]
+fn workspace_search_transcript_reveals_the_selected_occurrence_even_for_identical_text() {
+    let root = bruhs_os::temp::tempdir().unwrap();
+    let path = root.path().join("workspace.json");
+    let mut data: serde_json::Value = serde_json::from_slice(&saved(&path)).unwrap();
+    data["meeting_cache"]["transcripts"]["m"] = json!([
+        {"id":"first","meeting_id":"m","start_ms":1000,"end_ms":2000,"text":"🍊 Escalation policy","confidence":1.0,"partial":false},
+        {"id":"later","meeting_id":"m","start_ms":65000,"end_ms":66000,"text":"🍊 Escalation policy","confidence":1.0,"partial":false}
+    ]);
+    let bytes = serde_json::to_vec(&data).unwrap();
+    fs::write(&path, &bytes).unwrap();
+    let mut ui = start(&path);
+    assert!(ui.input(QUERY, Input::Edit("escalation".into())));
+    complete(&mut ui);
+    let Control::List { rows, .. } = &ui.node(LIST).unwrap().control else {
+        panic!()
+    };
+    assert_eq!(rows.items().len(), 2);
+    let later = rows.items()[1].clone();
+    assert!(ui.input(LIST, Input::Open(later.id)));
+    complete(&mut ui);
+    complete(&mut ui);
+    let Control::Document { text, style, .. } = &ui.node("meeting-transcript").unwrap().control
+    else {
+        panic!()
+    };
+    let range = style.as_ref().unwrap().search_match.clone().unwrap();
+    assert!(
+        text.text()
+            .chars()
+            .take(range.start)
+            .collect::<String>()
+            .ends_with("1:05  "),
+        "Selected transcript result jumped to the first repeated phrase"
+    );
+    assert!(later.detail.as_deref().unwrap().contains("1:05"));
+    assert_eq!(ui.take_focus(), Some("meeting-find"));
+    assert!(ui.input("meeting-find-previous", Input::Activate));
+    assert!(ui.take_announcements().iter().any(|s| s.contains("1 of 2")));
+    assert_eq!(fs::read(path).unwrap(), bytes);
+}
+
+#[test]
+fn workspace_search_transcript_refuses_a_reused_id_or_passage_after_indexing() {
+    let root = bruhs_os::temp::tempdir().unwrap();
+    let path = root.path().join("workspace.json");
+    for replacement in ["recording", "segment", "timestamp", "wording"] {
+        let mut data: serde_json::Value = serde_json::from_slice(&saved(&path)).unwrap();
+        let mut ui = start(&path);
+        assert!(ui.input(QUERY, Input::Edit("escalation".into())));
+        complete(&mut ui);
+        let cache = &mut data["meeting_cache"];
+        match replacement {
+            "recording" => cache["records"]["m"]["started_at_ms"] = json!(777),
+            "segment" => cache["transcripts"]["m"][0]["id"] = json!("other"),
+            "timestamp" => cache["transcripts"]["m"][0]["start_ms"] = json!(2),
+            _ => cache["transcripts"]["m"][0]["text"] = json!("Escalation policy changed"),
+        }
+        fs::write(&path, data.to_string()).unwrap();
+        assert!(ui.input(QUERY, Input::Activate));
+        complete(&mut ui);
+        if ui.node("meeting-transcript-loading").is_some() {
+            complete(&mut ui);
+        }
+        assert!(
+            ui.node("meeting-transcript").is_none(),
+            "Stale transcript hit opened a replacement passage"
+        );
+        if replacement == "recording" {
+            assert_eq!(ui.take_focus(), Some("meeting-history"));
+        } else {
+            assert!(ui.node("meeting-transcript-error").is_some());
+            assert!(ui.input("meeting-transcript-tab", Input::Activate));
+            complete(&mut ui);
+            let Control::Document { style, .. } = &ui.node("meeting-transcript").unwrap().control
+            else {
+                panic!()
+            };
+            assert!(style.as_ref().unwrap().search_match.is_none());
+        }
+    }
+}
+
+#[test]
+fn workspace_search_command_palette_distinguishes_a_second_timestamp_and_keeps_the_draft() {
+    let root = bruhs_os::temp::tempdir().unwrap();
+    let path = root.path().join("workspace.json");
+    let mut data: serde_json::Value = serde_json::from_slice(&saved(&path)).unwrap();
+    let mut copy = data["meeting_cache"]["transcripts"]["m"][0].clone();
+    copy["id"] = json!("later");
+    copy["start_ms"] = json!(90000);
+    copy["end_ms"] = json!(91000);
+    data["meeting_cache"]["transcripts"]["m"]
+        .as_array_mut()
+        .unwrap()
+        .push(copy);
+    fs::write(&path, data.to_string()).unwrap();
+    let mut app = Sidebar::fixture();
+    app.dock.library.source = Some(path);
+    let mut ui = Session::new(app, 1160., 820.);
+    ui.take_requests();
+    assert!(ui.input("draft", Input::Edit("Preserve draft".into())));
+    assert!(ui.shortcut(Shortcut::character('k', false, false), Some("draft")));
+    assert!(ui.input("command-query", Input::Edit("escalation policy".into())));
+    complete(&mut ui);
+    let Control::List { rows, .. } = &ui.node("command-results").unwrap().control else {
+        panic!()
+    };
+    let later = rows
+        .items()
+        .iter()
+        .find(|row| {
+            row.detail
+                .as_deref()
+                .is_some_and(|text| text.contains("1:30"))
+        })
+        .unwrap()
+        .id;
+    assert!(ui.input("command-results", Input::Open(later)));
+    complete(&mut ui);
+    complete(&mut ui);
+    let Control::Document { text, style, .. } = &ui.node("meeting-transcript").unwrap().control
+    else {
+        panic!()
+    };
+    let range = style.as_ref().unwrap().search_match.clone().unwrap();
+    assert!(text
+        .text()
+        .chars()
+        .take(range.start)
+        .collect::<String>()
+        .ends_with("1:30  "));
+    assert_eq!(
+        ui.model().threads[&ui.model().current].draft,
+        "Preserve draft"
+    );
+}
+
+#[test]
+fn workspace_search_decision_refetches_unique_evidence_without_a_service_or_writes() {
+    let root = bruhs_os::temp::tempdir().unwrap();
+    let path = root.path().join("workspace.json");
+    let mut data: serde_json::Value = serde_json::from_slice(&saved(&path)).unwrap();
+    data["meeting_cache"]["records"]["m"]["summary"] = json!({"tldr":"Decisions about escalation","decisions":["Call the next person"],"action_items":[],"topics":[]});
+    data["meeting_cache"]["transcripts"]["m"][0]["text"] = json!("Call the next person in line");
+    fs::write(&path, data.to_string()).unwrap();
+    let mut ui = start(&path);
+    assert!(ui.input(QUERY, Input::Edit("workshop meeting".into())));
+    complete(&mut ui);
+    assert!(ui.input(QUERY, Input::Activate));
+    complete(&mut ui);
+    complete(&mut ui);
+    assert!(ui.node("meeting-decision-sources").is_some());
+    assert!(ui.node("meeting-chat").is_none());
+    let mut duplicate = data["meeting_cache"]["transcripts"]["m"][0].clone();
+    duplicate["id"] = json!("repeated");
+    data["meeting_cache"]["transcripts"]["m"]
+        .as_array_mut()
+        .unwrap()
+        .push(duplicate);
+    let bytes = serde_json::to_vec(&data).unwrap();
+    fs::write(&path, &bytes).unwrap();
+    assert!(ui.input("meeting-decision-sources", Input::Activate));
+    complete(&mut ui);
+    assert!(ui.node("meeting-transcript-error").is_some());
+    assert!(ui.node("meeting-transcript").is_none());
+    assert!(ui.input("meeting-summary-tab", Input::Activate));
+    assert!(ui.node("meeting-decision-sources").is_none());
+    assert_eq!(fs::read(path).unwrap(), bytes);
+}

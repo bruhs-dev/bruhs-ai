@@ -6,6 +6,8 @@ use std::{collections::HashMap, path::Path};
 mod actions;
 mod detail;
 mod filing;
+mod links;
+pub(in crate::dock) use links::MeetingKey;
 mod speakers;
 mod tasks;
 
@@ -48,6 +50,8 @@ pub(crate) enum Command {
     Task(u64),
     TaskPage(bool),
     Summary,
+    Decision(u64),
+    Sources(Result<Arc<detail::Recording>, ()>),
     ShowTranscript,
     Speaker(speakers::Edit),
     Transcript(Result<Arc<detail::Recording>, ()>),
@@ -250,7 +254,7 @@ pub(super) struct History {
     result: Option<Result<Arc<Results>, ()>>,
     next: u64,
     pub summary: Option<detail::Detail>,
-    pending: Option<(String, Option<String>)>,
+    pending: Option<links::Destination>,
 }
 
 impl History {
@@ -259,6 +263,7 @@ impl History {
             self.in_folder = false;
             self.filing = None;
             cx.cancel(READ);
+            cx.cancel(detail::SOURCES);
             cx.cancel(detail::LOAD);
             cx.cancel(actions::INSPECT);
             self.pending = None;
@@ -399,14 +404,36 @@ impl Sidebar {
     pub(in crate::dock) fn open_saved_meeting(
         &mut self,
         id: &str,
-        passage: Option<String>,
+        started: Option<f64>,
+        cx: &mut Context<Action>,
+    ) -> Result<(), String> {
+        self.open_meeting_destination(
+            links::Destination {
+                id: id.to_owned(),
+                started,
+                passage: None,
+            },
+            cx,
+        )
+    }
+    pub(in crate::dock) fn open_meeting_result(
+        &mut self,
+        key: &str,
+        passage: Option<&str>,
+        cx: &mut Context<Action>,
+    ) -> Result<(), String> {
+        self.open_meeting_destination(links::Destination::from_search(key, passage)?, cx)
+    }
+    fn open_meeting_destination(
+        &mut self,
+        target: links::Destination,
         cx: &mut Context<Action>,
     ) -> Result<(), String> {
         if self.dock.open() || !self.dock.library.available() {
             return Err("This meeting is no longer available.".into());
         }
         self.show_agenda(true, false, cx);
-        self.dock.agenda.history.pending = Some((id.to_owned(), passage));
+        self.dock.agenda.history.pending = Some(target);
         Ok(())
     }
 
@@ -471,6 +498,7 @@ impl Sidebar {
             Command::TaskPage(forward) if a.form.is_none() => h.page_tasks(forward, cx),
             Command::Task(key) if a.form.is_none() => self.follow_meeting_task(key, cx),
             Command::Close if h.summary.is_some() => {
+                cx.cancel(detail::SOURCES);
                 cx.cancel(detail::LOAD);
                 cx.cancel(actions::INSPECT);
                 if a.form.is_some() {
@@ -480,6 +508,11 @@ impl Sidebar {
                 }
                 if let Some(detail) = h.summary.take() {
                     h.close_row(detail.row, a.folders.compact, cx);
+                }
+            }
+            Command::Decision(key) if a.form.is_none() => {
+                if let (Some(detail), Some(path)) = (&mut h.summary, &self.dock.library.source) {
+                    detail.decision(key, path, cx);
                 }
             }
             Command::ShowTranscript if h.summary.is_some() => {
@@ -515,7 +548,12 @@ impl Sidebar {
                 let count = result.as_ref().map_or(0, |r| r.links.len());
                 h.next += count as u64;
                 h.result = Some(result);
-                if let Some((id, passage)) = h.pending.take().filter(|_| !modal) {
+                if let Some(links::Destination {
+                    id,
+                    started,
+                    passage,
+                }) = h.pending.take().filter(|_| !modal)
+                {
                     let entry = h
                         .result
                         .as_ref()
@@ -525,7 +563,10 @@ impl Sidebar {
                                 .iter()
                                 .enumerate()
                                 .find_map(|(i, link)| match link {
-                                    Link::Meeting(m) if m.id == id => {
+                                    Link::Meeting(m)
+                                        if m.id == id
+                                            && started.is_none_or(|time| m.started == time) =>
+                                    {
                                         Some((data.rows.items()[i].id, Arc::clone(m)))
                                     }
                                     _ => None,
@@ -534,14 +575,11 @@ impl Sidebar {
                     if let Some((row, record)) = entry {
                         let mut detail = h.with_tasks(record, row, &self.dock.board.items);
                         if let (Some(passage), Some(path)) = (passage, &self.dock.library.source) {
-                            detail.query = passage;
-                            detail.show(path, cx);
+                            detail.reveal(passage, path, cx);
                         } else {
                             cx.focus("meeting-summary");
                         }
-                        if allowed {
-                            detail.inspect_saved(library, cx);
-                        }
+                        detail.inspect_entry(library, allowed, cx);
                         h.summary = Some(detail);
                         return;
                     }
@@ -566,9 +604,7 @@ impl Sidebar {
                     Link::Meeting(record) => {
                         let mut detail =
                             h.with_tasks(Arc::clone(record), id, &self.dock.board.items);
-                        if allowed {
-                            detail.inspect_saved(library, cx);
-                        }
+                        detail.inspect_entry(library, allowed, cx);
                         h.summary = Some(detail);
                         cx.focus("meeting-summary");
                     }

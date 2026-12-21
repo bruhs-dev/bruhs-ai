@@ -105,9 +105,32 @@ impl Scene {
                 assert!(shortcut(w, "f", 3, true));
                 local_inbox::type_field(w, "search-query", "trellis");
             }
-            1 => enter(w),
+            1 => {
+                let results = table("search-results");
+                if results.numberOfRows() < 2 {
+                    return Some(step);
+                }
+                assert_eq!(results.numberOfRows(), 2);
+                assert!(w.makeFirstResponder(Some(&results)));
+                results.selectRowIndexes_byExtendingSelection(
+                    &objc2_foundation::NSIndexSet::indexSetWithIndex(1),
+                    false,
+                );
+                assert!(row_name(&results, 1).contains("1:05"));
+                snap("timestamp-results");
+                enter(w);
+            }
             2 => {
                 assert_eq!(text("meeting-transcript").matches("Speaker 1").count(), 2);
+                let view = control(w, "meeting-transcript")
+                    .downcast::<NSTextView>()
+                    .expect("saved transcript");
+                let body = view.string().to_string();
+                let (before, _) = body
+                    .rsplit_once("Yes. We should order the trellis")
+                    .expect("selected repeated passage");
+                assert!(before.ends_with("1:05  "));
+                assert_eq!(view.selectedRange().location, before.encode_utf16().count());
                 snap("transcript");
                 press(w, "meeting-speakers");
             }
@@ -247,7 +270,8 @@ pub(super) fn run(dir: PathBuf) -> std::io::Result<()> {
             },"transcripts":{"april":[
                 {"id":"a","meeting_id":"april","speaker_id":"them_1","start_ms":0,"end_ms":3000,"text":"Can we plant the new apple trees in April?","confidence":0.98,"speaker_confidence":0.78,"partial":false},
                 {"id":"b","meeting_id":"april","speaker_id":"me","start_ms":5000,"end_ms":9400,"text":"Yes. We should order the trellis before Friday.","confidence":0.96,"partial":false},
-                {"id":"c","meeting_id":"april","speaker_id":"them_1","start_ms":12000,"end_ms":16000,"text":"I’ll check the delivery schedule this afternoon.","confidence":0.99,"partial":false}
+                {"id":"repeat","meeting_id":"april","speaker_id":"me","start_ms":65000,"end_ms":69000,"text":"Yes. We should order the trellis before Friday.","confidence":0.96,"partial":false},
+                {"id":"c","meeting_id":"april","speaker_id":"them_1","start_ms":72000,"end_ms":76000,"text":"I’ll check the delivery schedule this afternoon.","confidence":0.99,"partial":false}
             ]}}
         }))?,
     )?;

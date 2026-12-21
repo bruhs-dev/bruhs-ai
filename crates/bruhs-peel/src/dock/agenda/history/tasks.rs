@@ -146,7 +146,11 @@ impl Sidebar {
             agenda.refresh(true, &self.dock.board.items);
         }
         agenda.history.section = Some(Section::All);
-        agenda.history.pending = Some((id.to_owned(), None));
+        agenda.history.pending = Some(links::Destination {
+            id: id.to_owned(),
+            started: Some(started),
+            passage: None,
+        });
         self.edit_history(Command::Loaded(Ok(data)), cx);
         true
     }
