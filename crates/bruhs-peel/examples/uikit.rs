@@ -114,7 +114,9 @@ fn main() -> std::io::Result<()> {
                         Ok(page)
                     },
                 );
-                if std::env::args().any(|arg| arg == "--capture-code") {
+                if std::env::args().any(|arg| arg == "--diff") {
+                    Ok(catalog.with_connection(diff::connection()))
+                } else if std::env::args().any(|arg| arg == "--capture-code") {
                     Ok(catalog.with_connection(ios::read_only()))
                 } else {
                     Ok(catalog)
@@ -128,6 +130,10 @@ fn main() -> std::io::Result<()> {
         peel::run("Peel checks", 390, 844, bruhs_peel::sidebar())
     }
 }
+
+#[cfg(target_os = "ios")]
+#[path = "uikit/diff.rs"]
+mod diff;
 
 #[cfg(target_os = "ios")]
 #[path = "uikit/sidebar.rs"]
@@ -834,6 +840,9 @@ mod ios {
         if control(&root, "directory").is_some() {
             check_directory(&root);
             return None;
+        }
+        if std::env::args().any(|arg| arg == "--diff") {
+            return super::diff::check(&root);
         }
         if std::env::args().any(|arg| arg == "--capture-code") {
             thread_local! { static OPENED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) }; }

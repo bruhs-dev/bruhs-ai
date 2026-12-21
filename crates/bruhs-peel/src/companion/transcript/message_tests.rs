@@ -935,3 +935,52 @@ fn phone_transcript_status_keeps_the_selection_and_stream_after_pagination() {
     assert_eq!(latest.remap_utf16(&changed, 0..2), Some(0..2));
     assert!(target(&ui, "Bruhs, streaming, **Hi**\n\n日本語 continued").is_some());
 }
+
+#[test]
+fn apple_diff_totals_follow_the_visible_page_and_exclude_file_headers() {
+    use crate::companion::pages::{Data, Request};
+    use bruhs_models::mobile::MobileTextPage;
+    let mut model = inbox(true, "keep draft");
+    let host = model.pages.connection.as_mut().unwrap();
+    host.device.scopes.insert(MobileScope::Diff);
+    host.read = Arc::new(|request| {
+        let Request::Text {
+            source: TextSource::Diff,
+            offset,
+            ..
+        } = request
+        else {
+            panic!("unexpected request");
+        };
+        let first = "diff --git a/a b/a\n--- a/a\n+++ b/a\n@@ -1 +1,2 @@\n-old\n+🍊\n+two\n";
+        Ok(Data::Text(MobileTextPage {
+            revision: "rev".into(),
+            text: if offset == 0 { first } else { "-three\n" }.into(),
+            offset,
+            next_offset: (offset == 0).then_some(first.len()),
+            source_truncated: false,
+        }))
+    });
+    let mut ui = Session::new(model, 390., 844.);
+    for (button, expected) in [
+        ("view-diff", "On this page  +2  −1"),
+        ("next", "On this page  +0  −1"),
+        ("previous", "On this page  +2  −1"),
+    ] {
+        assert!(ui.input(button, Input::Activate));
+        let work = ui
+            .take_requests()
+            .into_iter()
+            .find(|job| job.delay().is_none())
+            .unwrap();
+        assert!(ui.complete(work.run().unwrap()));
+        let totals = &ui.node("diff-totals").expect("missing page totals").control;
+        assert_eq!(totals.name(), expected);
+        let Control::Document { text, .. } = &ui.node("diff").unwrap().control else {
+            panic!()
+        };
+        assert!(!text.text().contains("On this page"));
+    }
+    assert!(ui.input("back", Input::Activate));
+    assert!(ui.node("diff-totals").is_none());
+}
