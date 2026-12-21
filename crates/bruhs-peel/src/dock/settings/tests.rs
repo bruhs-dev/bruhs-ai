@@ -292,3 +292,32 @@ fn connected_inbox_opens_account_settings_and_returns_to_the_draft() {
     assert_eq!(ui.take_focus(), Some("draft"));
     assert_eq!(ui.model().threads[&ui.model().current].draft, "unsent");
 }
+
+#[test]
+fn settings_word_wrap_search_and_choices_keep_code_and_diff_defaults_distinct() {
+    for width in [1100., 650.] {
+        let mut ui = open(width);
+        ui.dispatch(edit(Edit::Find));
+        assert!(ui.input("settings-search", Input::Edit("Word wrap".into())));
+        assert!(ui.input("settings-search", Input::Activate));
+        assert_eq!(
+            ui.take_focus(),
+            Some("wrap-default"),
+            "Word wrap is missing from Settings"
+        );
+        for (key, wrap) in [
+            ("wrap-off", false),
+            ("wrap-on", true),
+            ("wrap-default", false),
+        ] {
+            assert!(ui.input(key, Input::Activate));
+            let _theme = ui.model().appearance.enter();
+            assert_eq!(appearance::transcript().layout.unwrap().code.wrap, wrap);
+            assert!(ui.node(key).unwrap().control.name().contains('✓'));
+            ui.dispatch(edit(Edit::Find));
+            assert!(ui.input("settings-search", Input::Edit("Word wrap".into())));
+            assert!(ui.input("settings-search", Input::Activate));
+            assert_eq!(ui.take_focus(), Some(key));
+        }
+    }
+}

@@ -43,6 +43,7 @@ impl Sidebar {
                 .background(theme.surface)
                 .corner_radius(12)
                 .height(132),
+            self.wrap_settings(),
         ])
         .gap(8)
     }
@@ -226,6 +227,7 @@ impl Sidebar {
             } else if let Some(page) = settings.code {
                 self.code_page(page)
             } else {
+                lifted = Some(("appearance-scroll", "Appearance"));
                 self.appearance_settings()
             };
             let body = if keyboard.is_some() {

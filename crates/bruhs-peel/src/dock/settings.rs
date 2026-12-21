@@ -12,6 +12,7 @@ pub(super) use restore::button_while_customized as restore_button;
 mod sharing;
 pub(crate) mod trusted;
 pub(crate) mod voice;
+mod wrapping;
 use super::*;
 use bruhs_models::logic::settings_search;
 use peel::{input, Rgb, TextStyle};
@@ -57,6 +58,7 @@ const PROJECTS: u64 = 13;
 const SOURCE_CONTROL: u64 = 14;
 const WORKTREES: u64 = 15;
 const TRUSTED: u64 = 16;
+const WORD_WRAP: u64 = 17;
 const NOTICES: Key = "settings-notices";
 const SITE: Key = "settings-site";
 
@@ -93,6 +95,7 @@ use bruhs_models::logic::sidebar::ARCHIVED_THREADS_TITLE;
 pub(crate) enum Edit {
     Find,
     Query(String),
+    Wrap(Option<bool>),
     Clear,
     Collapse,
     Section(u64),
@@ -266,6 +269,7 @@ impl Settings {
                 "comfortable wide full",
             ),
             (APPEARANCE, "Appearance", "Appearance", "display"),
+            (WORD_WRAP, "Word wrap", "Appearance", "code diffs previews line wrapping"),
             (
                 PROVIDERS,
                 providers::TITLE,
@@ -682,6 +686,7 @@ impl Sidebar {
                     page.update(change, service, cx);
                 }
             }
+            Edit::Wrap(wrap) => self.set_word_wrap(wrap, cx),
             Edit::Restore => {
                 if self
                     .dock
@@ -821,12 +826,14 @@ impl Sidebar {
                         self.dock.diagnostics.start(cx);
                         cx.focus("settings-diagnostics");
                     }
-                    APPEARANCE | CHAT_WIDTH => {
+                    APPEARANCE | CHAT_WIDTH | WORD_WRAP => {
                         if inbox {
                             self.dock.inbox.back(cx);
                         }
                         self.show_appearance(origin, cx);
-                        if id == APPEARANCE {
+                        if id == WORD_WRAP {
+                            cx.focus(self.wrap_key());
+                        } else if id == APPEARANCE {
                             cx.focus("settings-appearance");
                         }
                     }

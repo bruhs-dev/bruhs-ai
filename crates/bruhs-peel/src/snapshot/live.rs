@@ -59,6 +59,18 @@ impl History {
         Some((question.content, question.files))
     }
 
+    pub(crate) fn reset_wrapping(&mut self) {
+        if !self.messages.is_empty()
+            && (self.text.get().is_some()
+                || self.messages.iter().any(|m| m.rendered.get().is_some()))
+        {
+            self.invalidate();
+            for message in &mut self.messages {
+                message.rendered.take();
+            }
+        }
+    }
+
     pub(super) fn invalidate(&mut self) {
         self.text.take();
         self.stream.take();

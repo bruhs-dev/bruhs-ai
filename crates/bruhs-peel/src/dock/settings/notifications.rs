@@ -139,7 +139,11 @@ pub(super) fn prompt(bounds: Rect, names: &[&str]) -> Dialog<Action> {
 
 impl Sidebar {
     pub(super) fn device_changes(&self) -> Vec<&'static str> {
-        changed(self.alerts.prefs, self.layout.width)
+        let mut names = changed(self.alerts.prefs, self.layout.width);
+        if self.appearance.wrap_code.is_some() {
+            names.push("Word wrap");
+        }
+        names
     }
 
     pub(super) fn restore_device_button(&self) -> View<Action> {
@@ -196,6 +200,9 @@ impl Sidebar {
                     self.layout.width = ChatWidth::default();
                     if let Some(copy) = &mut self.workspace_copy {
                         copy.save_width(ChatWidth::default(), cx);
+                    }
+                    if self.appearance.wrap_code.is_some() {
+                        self.set_word_wrap(None, cx);
                     }
                     self.change_alert_preferences(Preferences::default(), cx);
                     cx.focus(LINK);

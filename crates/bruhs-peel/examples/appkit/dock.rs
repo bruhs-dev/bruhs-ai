@@ -10,6 +10,8 @@ mod hours;
 mod inbox;
 #[path = "dock/language.rs"]
 mod language;
+#[path = "dock/wrapping.rs"]
+mod wrapping;
 
 use hours::{check_hour, check_hour_scroll};
 use inbox::check_notifications;
@@ -333,6 +335,7 @@ fn check(folder: Option<&std::path::Path>) {
     send_key(&window, "width", 13, Mod::empty());
     enter(&window);
     assert!(find_control(&window, "width-wide").is_some());
+    wrapping::check(&window, folder);
     press(&window, "settings-show-search");
     assert!(search().currentEditor().is_some());
     send_key(&window, "\u{1b}", 53, Mod::empty());

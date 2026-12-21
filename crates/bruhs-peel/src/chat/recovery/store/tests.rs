@@ -10,6 +10,7 @@ mod kiro;
 mod pulls;
 mod roles;
 mod scripts;
+mod wrapping;
 
 const FIXTURE: &[u8] =
     include_bytes!("../../../../../bruhs-desktop/tests/fixtures/workspace-state-2026-10-03.json");

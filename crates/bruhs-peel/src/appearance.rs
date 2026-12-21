@@ -12,6 +12,21 @@ pub(crate) mod fixture;
 #[cfg(test)]
 mod tests;
 
+#[derive(Clone, Copy, serde::Serialize, serde::Deserialize)]
+pub(crate) struct Wrapping {
+    pub(crate) wrap: Option<bool>,
+}
+
+impl crate::Sidebar {
+    pub(crate) fn apply_launch_appearance(&mut self, desktop: Desktop) {
+        self.appearance = self
+            .layout
+            .wrapping
+            .map_or(desktop, |prefs| desktop.with_code_wrap(prefs.wrap));
+        self.panel.set_default_wrap(self.appearance.wrap_code);
+    }
+}
+
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Desktop {
     mode: ThemeMode,

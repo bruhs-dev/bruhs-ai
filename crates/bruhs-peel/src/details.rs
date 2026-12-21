@@ -62,6 +62,7 @@ impl ChatWidth {
 #[derive(Default)]
 pub(super) struct Layout {
     pub(super) width: ChatWidth,
+    pub(super) wrapping: Option<crate::appearance::Wrapping>,
     pub(super) hidden: std::collections::BTreeSet<String>,
     pub(super) inline: bool,
     children: std::collections::HashMap<String, Vec<u64>>,

@@ -211,7 +211,10 @@ fn check(step: usize, attempts: usize) {
                 );
                 let scroll = doc.enclosingScrollView().expect("diff scroll");
                 let horizontal = super::scrollbars::track(&scroll, "peel-scroll-x");
-                assert!(!horizontal.isHidden(), "missing saved horizontal overflow");
+                assert!(
+                    doc.isHorizontallyResizable(),
+                    "saved diff unexpectedly wraps"
+                );
                 press(&window, "panel-wrap");
                 assert!(
                     horizontal.isHidden(),

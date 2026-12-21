@@ -713,14 +713,12 @@ impl Panel {
                     return column(full).padding_xy(4, 8).gap(4);
                 }
                 let document = document("panel-content", self.active.name(), text.clone());
-                if let Some(range) = &self.file_match {
-                    body.push(document.control_style(ControlStyle {
-                        search_match: Some(range.clone()),
-                        ..Default::default()
-                    }));
-                } else {
-                    body.push(document);
-                }
+                body.push(document.control_style(ControlStyle {
+                    search_match: self.file_match.clone(),
+                    horizontal_scroll: self.active == Tool::File
+                        && appearance::Desktop::current().wrap_code == Some(false),
+                    ..Default::default()
+                }));
             } else if !self.entries.is_empty() {
                 body.push(list_box(
                     "panel-files-list",

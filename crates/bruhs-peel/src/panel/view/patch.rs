@@ -26,6 +26,10 @@ pub(in crate::panel) struct Colors {
 }
 
 impl Panel {
+    pub(crate) fn set_default_wrap(&mut self, wrap: Option<bool>) {
+        self.unwrapped = wrap == Some(false);
+    }
+
     pub(crate) fn apply_diff_preferences(&mut self, saved: Option<&serde_json::Value>) {
         let enabled = |key: &str| {
             saved
@@ -33,7 +37,7 @@ impl Panel {
                 .and_then(serde_json::Value::as_bool)
                 .unwrap_or(false)
         };
-        self.unwrapped = appearance::Desktop::current().wrap_code == Some(false);
+        self.set_default_wrap(appearance::Desktop::current().wrap_code);
         self.blue_orange = enabled("blue_orange");
         self.hide_whitespace = enabled("hide_whitespace");
         self.collapsed = enabled("collapsed");
