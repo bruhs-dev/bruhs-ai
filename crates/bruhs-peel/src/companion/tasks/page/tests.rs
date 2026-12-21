@@ -538,3 +538,298 @@ fn task_history_and_review_open_at_the_beginning_of_the_document() {
     assert!(review(&ui, "task-request").contains("example.md"));
     assert!(ui.take_requests().is_empty());
 }
+
+#[test]
+fn task_host_periodically_updates_running_work_and_stops_when_hidden() {
+    let reads = Arc::new(AtomicUsize::new(0));
+    let calls = reads.clone();
+    let host = paired::Computer::task_host("Test server".into(), move || {
+        let count = calls.clone();
+        let mut initial = state(true);
+        Arc::get_mut(&mut initial.snapshot).unwrap().tasks[0].state =
+            bruhs_models::coordination::TaskState::Running;
+        Ok(Connection {
+            name: "Test server".into(),
+            initial,
+            drafts: Default::default(),
+            perform: Arc::new(move |request| {
+                assert!(matches!(request, Request::Refresh));
+                let mut fresh = state(true);
+                let first = &mut Arc::get_mut(&mut fresh.snapshot).unwrap().tasks[0];
+                first.live_output = format!("Progress {}", count.fetch_add(1, Ordering::SeqCst));
+                first.state = bruhs_models::coordination::TaskState::Running;
+                Ok(Outcome::Loaded(fresh))
+            }),
+            save_draft: Arc::new(|id, _| {
+                assert_eq!(id, "a");
+                Ok(())
+            }),
+        })
+    });
+    let mut ui = Session::new(
+        paired::Paired::new(|| Ok(vec![]))
+            .with_restore(move || Ok(paired::Launch::Resume(host.clone()))),
+        390.,
+        844.,
+    );
+    let next = |ui: &mut Session<paired::Paired>| {
+        let mut work = ui.take_requests();
+        assert_eq!(
+            work.len(),
+            1,
+            "task host did not schedule one bounded refresh"
+        );
+        work.pop().unwrap()
+    };
+    for _ in 0..2 {
+        let job = next(&mut ui);
+        assert!(ui.complete(job.run().unwrap()));
+    }
+    assert!(ui.input("tasks-list", Input::Open(0)));
+    for i in 0..4 {
+        let timer = next(&mut ui);
+        assert!(timer
+            .delay()
+            .is_some_and(|d| d >= std::time::Duration::from_secs(1)
+                && d <= std::time::Duration::from_secs(8)));
+        assert!(ui.complete(timer.run().unwrap()));
+        let read = next(&mut ui);
+        assert!(read.delay().is_none());
+        let value = format!("draft {i}");
+        assert!(ui.input("task-draft", Input::Edit(value.clone())));
+        assert!(!ui.input("task-send", Input::Activate));
+        assert!(ui.take_requests().is_empty());
+        assert!(ui.complete(read.run().unwrap()));
+        let Control::Editor {
+            value: retained, ..
+        } = &ui.node("task-draft").unwrap().control
+        else {
+            unreachable!()
+        };
+        assert_eq!(retained, &value);
+        let Control::Document { text, .. } = &ui.node("task-history").unwrap().control else {
+            unreachable!()
+        };
+        assert!(text.text().ends_with(&format!("Progress {i}")));
+    }
+    let timer = next(&mut ui);
+    ui.set_active(false);
+    assert!(timer.run().is_none());
+    assert!(ui.take_requests().is_empty());
+    ui.set_active(true);
+    let read = next(&mut ui);
+    assert!(read.delay().is_none());
+    let stale = read.run().unwrap();
+    ui.set_active(false);
+    assert!(!ui.complete(stale));
+    ui.set_active(true);
+    let read = next(&mut ui);
+    assert!(ui.complete(read.run().unwrap()));
+    let next_tick = next(&mut ui);
+    assert!(ui.input("tasks-back", Input::Activate));
+    assert!(ui.input("tasks-back", Input::Activate));
+    assert!(next_tick.run().is_none());
+    assert_eq!(reads.load(Ordering::SeqCst), 6);
+}
+
+#[test]
+fn task_host_resume_revalidates_role_without_confirming_pending_work() {
+    let host = paired::Computer::task_host("Test server".into(), || {
+        let current = || State {
+            pending: Some(Pending {
+                id: Uuid::from_u128(70),
+                description: "Send message".into(),
+                at: 12,
+            }),
+            ..state(true)
+        };
+        let step = AtomicUsize::new(0);
+        Ok(Connection {
+            name: "Test server".into(),
+            initial: current(),
+            drafts: Default::default(),
+            perform: Arc::new(move |request| {
+                assert!(matches!(request, Request::Refresh));
+                Ok(Outcome::Loaded(
+                    if step.fetch_add(1, Ordering::SeqCst) < 2 {
+                        current()
+                    } else {
+                        state(false)
+                    },
+                ))
+            }),
+            save_draft: Arc::new(|_, _| panic!("unexpected draft")),
+        })
+    });
+    let mut ui = Session::new(
+        paired::Paired::new(|| Ok(vec![]))
+            .with_restore(move || Ok(paired::Launch::Resume(host.clone()))),
+        390.,
+        844.,
+    );
+    let finish = |ui: &mut Session<paired::Paired>| {
+        let mut requests = ui.take_requests();
+        assert_eq!(
+            requests.len(),
+            1,
+            "resuming a task host skipped role revalidation"
+        );
+        let job = requests.pop().unwrap();
+        assert!(job.delay().is_none());
+        assert!(ui.complete(job.run().unwrap()));
+    };
+    finish(&mut ui);
+    finish(&mut ui);
+    ui.set_active(false);
+    ui.set_active(true);
+    finish(&mut ui);
+    assert!(ui.node("task-pending").is_some());
+    assert!(!ui.input("task-ack", Input::Activate));
+    assert!(ui.input("tasks-refresh", Input::Activate));
+    finish(&mut ui);
+    assert!(ui.node("task-ack").unwrap().control.is_enabled());
+    ui.set_active(false);
+    ui.set_active(true);
+    assert!(!ui.input("task-ack", Input::Activate));
+    finish(&mut ui);
+    assert!(ui.node("error").is_some());
+    assert!(ui.node("tasks-list").is_none());
+    assert!(ui.take_requests().is_empty());
+}
+
+fn watching(perform: Perform) -> Session<paired::Paired> {
+    let host = paired::Computer::task_host("Test server".into(), move || {
+        Ok(Connection {
+            name: "Test server".into(),
+            initial: state(true),
+            drafts: Default::default(),
+            perform: perform.clone(),
+            save_draft: Arc::new(|_, _| Ok(())),
+        })
+    });
+    let mut ui = Session::new(
+        paired::Paired::new(|| Ok(vec![]))
+            .with_restore(move || Ok(paired::Launch::Resume(host.clone()))),
+        390.,
+        844.,
+    );
+    advance_host(&mut ui, None);
+    advance_host(&mut ui, None);
+    ui
+}
+
+fn advance_host(ui: &mut Session<paired::Paired>, seconds: Option<u64>) {
+    let mut pending = ui.take_requests();
+    assert_eq!(pending.len(), 1);
+    let next = pending.pop().unwrap();
+    assert_eq!(next.delay(), seconds.map(std::time::Duration::from_secs));
+    assert!(ui.complete(next.run().unwrap()));
+}
+
+#[test]
+fn task_host_read_failure_retries_slowly_and_keeps_local_edits() {
+    let step = AtomicUsize::new(0);
+    let mut ui = watching(Arc::new(move |request| {
+        assert!(matches!(request, Request::Refresh));
+        if step.fetch_add(1, Ordering::SeqCst) == 0 {
+            return Err(Failure::Unavailable);
+        }
+        Ok(Outcome::Loaded(state(true)))
+    }));
+    assert!(ui.input("tasks-list", Input::Open(0)));
+    assert!(ui.input("task-draft", Input::Edit("A draft".into())));
+    advance_host(&mut ui, Some(4));
+    advance_host(&mut ui, None);
+    assert!(ui.node("task-notice").is_some());
+    assert!(!ui.input("task-send", Input::Activate));
+    assert!(ui.input("task-draft", Input::Edit("Edited offline".into())));
+    advance_host(&mut ui, Some(30));
+    advance_host(&mut ui, None);
+    assert!(ui.node("task-notice").is_none());
+    assert!(ui.node("task-send").unwrap().control.is_enabled());
+    assert!(
+        matches!(&ui.node("task-draft").unwrap().control,Control::Editor{value,..} if value=="Edited offline")
+    );
+}
+
+#[test]
+fn task_host_resume_stages_only_the_original_write_and_never_acknowledges_its_receipt() {
+    let step = AtomicUsize::new(0);
+    let mut ui = watching(Arc::new(move |request| {
+        let marker = Pending {
+            id: Uuid::from_u128(70),
+            description: "Send message".into(),
+            at: 70,
+        };
+        match (step.fetch_add(1, Ordering::SeqCst), request) {
+            (0, Request::Submit(Write::Command(command), _))
+                if matches!(*command, CoordinationCommand::Send { .. }) =>
+            {
+                Ok(Outcome::Uncertain(marker))
+            }
+            (1, Request::Refresh) => Ok(Outcome::Loaded(State {
+                pending: Some(marker),
+                ..state(true)
+            })),
+            _ => panic!("overlapping refresh, acknowledgement or duplicate write"),
+        }
+    }));
+    assert!(ui.input("tasks-list", Input::Open(0)));
+    assert!(ui.input("task-draft", Input::Edit("Keep this".into())));
+    assert!(ui.input("task-send", Input::Activate));
+    let send = ui.take_requests().pop().unwrap();
+    ui.set_active(false);
+    ui.set_active(true);
+    assert!(ui.take_requests().is_empty());
+    assert!(ui.complete(send.run().unwrap()));
+    advance_host(&mut ui, None);
+    assert!(ui.node("task-pending").is_some());
+    assert!(!ui.input("task-ack", Input::Activate));
+    assert!(!ui.input("task-send", Input::Activate));
+    assert!(
+        matches!(&ui.node("task-draft").unwrap().control,Control::Editor{value,..} if value=="Keep this")
+    );
+}
+
+#[test]
+fn task_host_rechecks_keep_form_edits_and_invalidate_replaced_approval_input() {
+    let step = AtomicUsize::new(0);
+    let mut ui = watching(Arc::new(move |request| {
+        assert!(matches!(request, Request::Refresh));
+        let mut next = state(true);
+        if step.fetch_add(1, Ordering::SeqCst) >= 2 {
+            Arc::get_mut(&mut next.snapshot).unwrap().tasks[0].approvals[0].input =
+                json!({"file":"changed.md"});
+        }
+        Ok(Outcome::Loaded(next))
+    }));
+    assert!(ui.input("task-new", Input::Activate));
+    assert!(ui.input("task-title", Input::Edit("Keep title".into())));
+    assert!(ui.input("task-prompt", Input::Edit("Keep prompt".into())));
+    assert!(ui.input("task-plan", Input::Activate));
+    ui.set_active(false);
+    ui.set_active(true);
+    assert!(!ui.input("task-create", Input::Activate));
+    advance_host(&mut ui, None);
+    assert!(
+        matches!(&ui.node("task-title").unwrap().control,Control::Field{value,..} if value=="Keep title")
+    );
+    assert!(
+        matches!(&ui.node("task-prompt").unwrap().control,Control::Editor{value,..} if value=="Keep prompt")
+    );
+    assert_eq!(ui.node("task-plan").unwrap().control.toggled(), Some(true));
+    assert!(ui.input("task-cancel", Input::Activate));
+    assert!(ui.input("tasks-list", Input::Open(0)));
+    assert!(ui.input("task-review", Input::Activate));
+    advance_host(&mut ui, Some(4));
+    advance_host(&mut ui, None);
+    let Control::Button { action, .. } = &ui.node("task-approve").unwrap().control else {
+        unreachable!()
+    };
+    let stale = action.clone();
+    advance_host(&mut ui, Some(4));
+    advance_host(&mut ui, None);
+    assert!(ui.node("task-request").is_none());
+    ui.dispatch(stale);
+    assert!(ui.take_requests().iter().all(|r| r.delay().is_some()));
+}

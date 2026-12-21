@@ -65,7 +65,7 @@ impl Board {
             .width(if root { 108 } else { 64 }),
             heading("tasks-header", title),
             button("tasks-refresh", "Refresh", action(Edit::Refresh))
-                .enabled(idle)
+                .enabled(idle && self.job.is_none())
                 .width(80),
         ])
         .height(44)

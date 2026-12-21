@@ -21,6 +21,7 @@ pub enum Edit {
     Open(u64),
     New,
     Refresh,
+    Tick,
     Acknowledge(Uuid),
     Draft(String),
     Review(usize),
@@ -48,6 +49,7 @@ enum Operation {
 }
 
 enum Job {
+    Observe,
     Refresh,
     Acknowledge,
     Write { sent: Option<(ThreadId, String)> },
@@ -65,6 +67,8 @@ pub(crate) struct Board {
     form: Option<form::Form>,
     job: Option<(Uuid, Job)>,
     foreground: bool,
+    watching: bool,
+    resume_after_write: bool,
     online: bool,
     checked: bool,
     notice: Option<&'static str>,
@@ -74,6 +78,25 @@ pub(crate) struct Board {
 
 fn active(task: &Task) -> bool {
     task.state.active() || task.state == TaskState::Ready
+}
+
+fn same_history(old: &Task, current: &Task) -> bool {
+    old.live_output == current.live_output
+        && old.error == current.error
+        && old.messages.len() == current.messages.len()
+        && old
+            .messages
+            .iter()
+            .zip(&current.messages)
+            .all(|(a, b)| a.at == b.at && a.role == b.role && a.text == b.text)
+}
+fn same_approvals(old: &Task, current: &Task) -> bool {
+    old.approvals.len() == current.approvals.len()
+        && old
+            .approvals
+            .iter()
+            .zip(&current.approvals)
+            .all(|(a, b)| a.id == b.id && a.tool == b.tool && a.input == b.input)
 }
 
 impl Board {
@@ -90,6 +113,8 @@ impl Board {
             form: None,
             job: None,
             foreground: true,
+            watching: false,
+            resume_after_write: false,
             online: true,
             checked: false,
             notice: None,
@@ -114,25 +139,67 @@ impl Board {
         self.drafts.get(task.id.as_str()).map_or("", String::as_str)
     }
 
-    pub(crate) fn activate(&mut self, active: bool, _: &mut Context<Action>) {
+    pub(crate) fn start(&mut self, foreground: bool, cx: &mut Context<Action>) {
+        self.watching = true;
+        self.foreground = foreground;
+        self.schedule(cx);
+    }
+
+    fn schedule(&self, cx: &mut Context<Action>) {
+        if !self.foreground || !self.watching || self.job.is_some() {
+            return;
+        }
+        let seconds = if !self.online {
+            30
+        } else if self.state.snapshot.tasks.iter().any(active) {
+            4
+        } else {
+            15
+        };
+        cx.after(
+            "tasks",
+            std::time::Duration::from_secs(seconds),
+            action(Edit::Tick),
+        );
+    }
+
+    pub(crate) fn activate(&mut self, active: bool, cx: &mut Context<Action>) {
+        if self.foreground == active {
+            return;
+        }
         self.foreground = active;
         if !active {
             self.checked = false;
+            if matches!(self.job, None | Some((_, Job::Observe | Job::Refresh))) {
+                cx.cancel("tasks");
+                self.job = None;
+            }
+        } else if self.watching {
+            if self.job.is_some() {
+                self.resume_after_write = true;
+            } else {
+                self.run(Request::Refresh, Job::Observe, cx);
+            }
         }
     }
 
     pub(crate) fn busy(&self) -> bool {
-        self.job.is_some()
+        matches!(
+            self.job,
+            Some((_, Job::Refresh | Job::Write { .. } | Job::Acknowledge))
+        )
     }
 
     fn writable(&self) -> bool {
-        self.foreground && self.online && self.state.pending.is_none() && !self.busy()
+        self.foreground && self.online && self.state.pending.is_none() && self.job.is_none()
     }
 
     fn run(&mut self, request: Request, job: Job, cx: &mut Context<Action>) {
         let token = Uuid::new_v4();
+        if !matches!(job, Job::Observe) {
+            self.notice = None;
+        }
         self.job = Some((token, job));
-        self.notice = None;
         self.checked = false;
         let perform = self.perform.clone();
         cx.latest("tasks", move || {
@@ -156,13 +223,12 @@ impl Board {
 
     fn access_changed(&mut self, cx: &mut Context<Action>) {
         self.online = false;
+        self.watching = false;
+        cx.cancel("tasks");
         cx.emit(Action::Connection(paired::Event::Failed(Failure::Access)));
     }
 
-    fn finish(&mut self, token: Uuid, result: &Result<Outcome, Failure>, cx: &mut Context<Action>) {
-        if !self.job.as_ref().is_some_and(|(id, _)| *id == token) {
-            return;
-        }
+    fn finish(&mut self, result: &Result<Outcome, Failure>, cx: &mut Context<Action>) {
         let (_, job) = self.job.take().expect("matching task request");
         match result {
             Err(Failure::Access) => self.access_changed(cx),
@@ -196,9 +262,28 @@ impl Board {
                 if !old.iter().map(|t| &t.id).eq(new.iter().map(|t| &t.id)) {
                     self.row_base = self.row_base.wrapping_add(old.len() as u64);
                 }
-                self.state = state.clone();
-                self.history.take();
-                self.review = None;
+                let previous = std::mem::replace(&mut self.state, state.clone());
+                let retained = self.task().and_then(|current| {
+                    previous
+                        .snapshot
+                        .tasks
+                        .iter()
+                        .find(|old| old.id == current.id)
+                        .map(|old| (old, current))
+                });
+                let keep_history =
+                    retained.is_some_and(|(old, current)| same_history(old, current));
+                if !matches!(job, Job::Observe)
+                    || !retained.is_some_and(|(old, current)| same_approvals(old, current))
+                {
+                    self.review = None;
+                }
+                if !keep_history {
+                    self.history.take();
+                }
+                if !self.online {
+                    self.notice = None;
+                }
                 self.online = true;
                 if self.task().is_none() {
                     self.selected = None;
@@ -225,7 +310,15 @@ impl Board {
 
     pub(crate) fn update(&mut self, edit: Edit, cx: &mut Context<Action>) {
         if let Edit::Finished(token, result) = edit {
-            self.finish(token, &result, cx);
+            if self.job.as_ref().is_some_and(|(id, _)| *id == token) {
+                self.finish(&result, cx);
+                if std::mem::take(&mut self.resume_after_write) && self.foreground && self.watching
+                {
+                    self.run(Request::Refresh, Job::Observe, cx);
+                } else {
+                    self.schedule(cx);
+                }
+            }
             return;
         }
         if !self.foreground || self.busy() {
@@ -246,9 +339,17 @@ impl Board {
                     cx.emit(Action::Connection(paired::Event::List));
                 }
             }
-            Edit::Refresh => self.run(Request::Refresh, Job::Refresh, cx),
+            Edit::Tick if self.watching && self.job.is_none() => {
+                if self.form.is_some() || self.state.pending.is_some() {
+                    self.schedule(cx);
+                } else {
+                    self.run(Request::Refresh, Job::Observe, cx);
+                }
+            }
+            Edit::Refresh if self.job.is_none() => self.run(Request::Refresh, Job::Refresh, cx),
             Edit::Acknowledge(id)
                 if self.checked
+                    && self.job.is_none()
                     && self.online
                     && self.state.pending.as_ref().is_some_and(|p| p.id == id) =>
             {

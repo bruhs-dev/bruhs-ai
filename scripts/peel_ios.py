@@ -67,6 +67,7 @@ def check_controls(uid, bundle, device, layout):
         ("paired", ["--paired"]),
         ("usage-off", ["--paired", "--grouped-directory", "--usage-off"]),
         ("connections", ["--connections"]),
+        ("task-live", ["--task-live"]),
         ("task-board", ["--task-board"]),
         ("task-guest", ["--task-guest"]),
         ("task-pending", ["--task-pending"]),

@@ -16,10 +16,19 @@ use objc2::{rc::Retained, MainThreadOnly};
 use objc2_foundation::NSString;
 use objc2_ui_kit::*;
 use serde_json::json;
-use std::{cell::Cell, sync::Arc};
+use std::{
+    cell::Cell,
+    sync::{
+        atomic::{AtomicUsize, Ordering},
+        Arc,
+    },
+    time::{Duration, Instant},
+};
+
+static READS: AtomicUsize = AtomicUsize::new(0);
 
 pub(super) fn mode() -> Option<&'static str> {
-    ["task-board", "task-guest", "task-pending"]
+    ["task-board", "task-guest", "task-pending", "task-live"]
         .into_iter()
         .find(|name| std::env::args().any(|a| a.strip_prefix("--") == Some(*name)))
 }
@@ -59,6 +68,18 @@ fn host(mode: &'static str) -> Computer {
             initial: state(mode),
             drafts: Default::default(),
             perform: Arc::new(move |request| match request {
+                Request::Refresh if mode == "task-live" => {
+                    let reads = READS.fetch_add(1, Ordering::SeqCst);
+                    let mut next = state(mode);
+                    let tasks = Arc::get_mut(&mut next.snapshot).expect("unique task fixture");
+                    match reads {
+                        0 => tasks.tasks[0].live_output = "Running sample".into(),
+                        1 => tasks.tasks[0].live_output = "Ready after resume".into(),
+                        2 => tasks.can_control = false,
+                        _ => panic!("unbounded task host refresh"),
+                    }
+                    Ok(Outcome::Loaded(next))
+                }
                 Request::Refresh => Ok(Outcome::Loaded(state(mode))),
                 Request::Acknowledge(id) => {
                     assert_eq!(mode, "task-pending");
@@ -205,6 +226,9 @@ fn approval(root: &UIView, tool: &str, position: u8, file: &str) {
 }
 
 pub(super) fn check(root: &UIView, mode: &'static str) -> Option<&'static str> {
+    if mode == "task-live" {
+        return lifecycle(root);
+    }
     thread_local! {static STAGE:Cell<Stage>=const{Cell::new(Stage::Board)};}
     let capture = |name| hold("TASK_READY", "--capture-tasks", name);
     let next = match STAGE.get() {
@@ -386,5 +410,98 @@ pub(super) fn check(root: &UIView, mode: &'static str) -> Option<&'static str> {
         }
     };
     STAGE.set(next);
+    None
+}
+
+fn lifecycle(root: &UIView) -> Option<&'static str> {
+    enum Step {
+        Open,
+        Edit,
+        Watch,
+        Inactive(Instant),
+        Resume,
+        Recheck,
+        Revoked,
+    }
+    thread_local! {static STEP:Cell<Step>=const{Cell::new(Step::Open)};}
+    let scene = root.window()?.windowScene()?;
+    let delegate = scene.delegate().expect("scene delegate");
+    let reads = READS.load(Ordering::SeqCst);
+    let current = STEP.replace(Step::Open);
+    let next = match current {
+        Step::Open => {
+            let list = control(root, "tasks-list")?
+                .downcast::<UITableView>()
+                .ok()?;
+            select(&list, 0);
+            Step::Edit
+        }
+        Step::Edit => {
+            write(root, "task-draft", "Message");
+            Step::Watch
+        }
+        Step::Watch => {
+            let draft = editor(root, "task-draft");
+            assert!(draft.isFirstResponder());
+            assert_eq!(draft.text().to_string(), DRAFT);
+            if !editor(root, "task-history")
+                .text()
+                .to_string()
+                .contains("Running sample")
+            {
+                Step::Watch
+            } else {
+                assert_eq!(reads, 1);
+                delegate.sceneWillResignActive(&scene);
+                Step::Inactive(Instant::now())
+            }
+        }
+        Step::Inactive(start) => {
+            assert_eq!(reads, 1, "task host refreshed while inactive");
+            assert!(control(root, "task-draft").is_none());
+            if start.elapsed() < Duration::from_millis(4250) {
+                Step::Inactive(start)
+            } else {
+                println!(
+                    "TASK_LIVE inactive_ms={} reads={reads}",
+                    start.elapsed().as_millis()
+                );
+                delegate.sceneDidBecomeActive(&scene);
+                Step::Resume
+            }
+        }
+        Step::Resume => {
+            if !editor(root, "task-history")
+                .text()
+                .to_string()
+                .contains("Ready after resume")
+            {
+                Step::Resume
+            } else {
+                assert_eq!(reads, 2);
+                assert_eq!(editor(root, "task-draft").text().to_string(), DRAFT);
+                assert!(button(root, "task-send").isEnabled());
+                delegate.sceneWillResignActive(&scene);
+                Step::Recheck
+            }
+        }
+        Step::Recheck => {
+            assert_eq!(reads, 2);
+            delegate.sceneDidBecomeActive(&scene);
+            Step::Revoked
+        }
+        Step::Revoked => {
+            if control(root, "error").is_some() {
+                assert_eq!(reads, 3);
+                for key in ["task-draft", "task-history", "tasks-list", "task-send"] {
+                    assert!(control(root, key).is_none());
+                }
+                println!("TASK_LIVE role_lost=true reads={reads} sends=0");
+                return Some("task-live");
+            }
+            Step::Revoked
+        }
+    };
+    STEP.set(next);
     None
 }

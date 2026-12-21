@@ -631,9 +631,7 @@ impl App for Paired {
             Event::TaskHost(connection) => {
                 if matches!(self.screen, Screen::Loading) {
                     let mut board = tasks::Board::new(Arc::unwrap_or_clone(connection));
-                    if !self.foreground {
-                        board.activate(false, cx);
-                    }
+                    board.start(self.foreground, cx);
                     self.screen = Screen::Tasks(Box::new(board));
                 }
             }

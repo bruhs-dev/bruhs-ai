@@ -86,7 +86,8 @@ impl Style {
                 "Refresh",
                 asset!("refresh-cw"),
                 Edit::Refresh,
-            ),
+            )
+            .enabled(board.foreground && board.job.is_none()),
         ])
         .gap(8)
         .center_items()
