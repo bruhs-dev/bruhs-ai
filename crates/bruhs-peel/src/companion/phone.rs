@@ -220,6 +220,7 @@ impl Inbox {
                     .control_style(ControlStyle {
                         text: p.body,
                         image: Some(asset!("pin")),
+                        svg_size: Some(display(16)),
                         icon_only: true,
                         fill: pinned.then_some(theme.selection),
                         radius: 22,

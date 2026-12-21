@@ -105,8 +105,19 @@ pub(super) fn notice(
         .height(height)
 }
 
-pub(super) fn pin_notice(_phone: bool, _mode: ThemeMode, _bounds: Rect) -> View<Action> {
-    label("pin-error", "Couldn’t update the pin.").height(32)
+pub(super) const PIN_FAILURE: &str = "Couldn’t update the pin.";
+
+pub(super) fn pin_notice(phone: bool, mode: ThemeMode, bounds: Rect) -> View<Action> {
+    if !phone {
+        return label("pin-error", PIN_FAILURE).height(32);
+    }
+    phone_notice(
+        mode,
+        ("pin-error-icon", "pin-error"),
+        PIN_FAILURE,
+        true,
+        bounds,
+    )
 }
 
 fn composer_notice(
@@ -120,6 +131,21 @@ fn composer_notice(
     if !phone {
         return label(key, message).height(48);
     }
+    let icon = if error {
+        "draft-error-icon"
+    } else {
+        "command-info-icon"
+    };
+    phone_notice(mode, (icon, key), message, error, bounds)
+}
+
+fn phone_notice(
+    mode: ThemeMode,
+    keys: (Key, Key),
+    message: &'static str,
+    error: bool,
+    bounds: Rect,
+) -> View<Action> {
     let theme = crate::appearance::theme_for(mode);
     let width = (bounds.width.min(760.) - 82.).max(1.);
     let size = phone::display(13).min(if bounds.height < 380. { 18 } else { 29 });
@@ -129,12 +155,7 @@ fn composer_notice(
         .and_then(|n| u16::try_from(n).ok())
         .unwrap_or_else(|| review_lines(message, width, size, 8));
     let height = (lines * (size + 6) + 18).max(40);
-    let icon = if error {
-        "draft-error-icon"
-    } else {
-        "command-info-icon"
-    };
-    let banner = notice(theme, message, error, (icon, key), size, height);
+    let banner = notice(theme, message, error, keys, size, height);
     row([spacer().width(16), banner, spacer().width(16)])
         .gap(0)
         .height(height)

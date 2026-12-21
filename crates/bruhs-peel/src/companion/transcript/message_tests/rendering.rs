@@ -156,3 +156,42 @@ fn phone_transcript_notices_are_distinct_from_the_selectable_reply_source() {
         assert!(desktop.text().contains(warning));
     }
 }
+
+#[test]
+fn failed_pin_is_announced_without_changing_the_saved_thread() {
+    use crate::companion::paired::Failure;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let mut model = inbox(true, "keep this draft");
+    model.read_only = true;
+    let attempts = AtomicUsize::new(0);
+    model.pages.connection.as_mut().unwrap().save_pin = Some(Arc::new(move |id, value| {
+        assert_eq!(id, "test");
+        let attempt = attempts.fetch_add(1, Ordering::Relaxed);
+        assert_eq!(value, attempt < 2);
+        match attempt {
+            0 => Err(Failure::Storage),
+            1 => Ok(()),
+            2 => Err(Failure::Storage),
+            _ => panic!("unexpected save attempt"),
+        }
+    }));
+    let mut ui = Session::new(model, 390., 844.);
+    for (failed, pinned) in [(true, false), (false, true), (true, true)] {
+        assert!(ui.input("pin", Input::Activate));
+        assert_eq!(ui.model().pins().contains("test"), pinned);
+        assert_eq!(ui.node("pin-error").is_some(), failed);
+        let announcements = ui.take_announcements();
+        if failed {
+            assert_eq!(
+                announcements,
+                ["Couldn’t update the pin."],
+                "failed pin change was silent"
+            );
+        } else {
+            assert!(announcements.is_empty());
+        }
+    }
+    ui.dispatch(Action::Back);
+    assert!(ui.node("pin-error").is_none());
+}

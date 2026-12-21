@@ -113,6 +113,8 @@ def check_controls(uid, bundle, device, layout):
         ("usage-history", ["--paired", "--grouped-directory", "--usage-history"]),
         ("usage-limits", ["--paired", "--grouped-directory", "--usage-limits"]),
         ("paired-search", ["--paired", "--grouped-directory", "--paired-search"]),
+        ("paired-navigation", ["--paired", "--grouped-directory", "--paired-navigation"]),
+        ("paired-pin", ["--paired", "--grouped-directory", "--paired-pin"]),
         ("paired-working", ["--paired", "--grouped-directory", "--paired-working"]),
         ("paired-projects", ["--paired", "--grouped-directory"]),
         ("paired-short-project", ["--paired", "--grouped-directory", "--short-project"]),
@@ -164,6 +166,8 @@ def check_controls(uid, bundle, device, layout):
             ("paired-offline-resume", ["--paired", "--offline-resume"]),
             ("queue-many", ["--queue-many"]),
             ("queue-retry", ["--queue-retry"]),
+            ("paired-navigation", ["--paired", "--grouped-directory", "--paired-navigation"]),
+            ("paired-pin", ["--paired", "--grouped-directory", "--paired-pin"]),
             ("paired-working", ["--paired", "--grouped-directory", "--paired-working"]),
             ("paired-accessibility", ["--paired", "--sizing", "--rotate", "--accessibility-size"]),
         ])

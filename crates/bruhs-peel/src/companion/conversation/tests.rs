@@ -98,3 +98,40 @@ fn phone_composer_notice_fits_offline_and_read_only_messages() {
         assert!(height(290.) > height(740.));
     }
 }
+
+#[test]
+fn phone_pin_error_has_a_readable_alert() {
+    struct Failure(bool);
+    impl App for Failure {
+        type Action = Action;
+        fn view(&self) -> View<Action> {
+            let bounds = Rect {
+                width: 280.,
+                height: 700.,
+                ..Default::default()
+            };
+            column([pin_notice(self.0, ThemeMode::Light, bounds), spacer()]).gap(0)
+        }
+        fn update(&mut self, _: Action, _: &mut Context<Action>) {}
+    }
+    for phone in [false, true] {
+        let ui = Session::new(Failure(phone), 280., 700.);
+        let label = ui.node("pin-error").unwrap();
+        assert_eq!(label.control.name(), "Couldn’t update the pin.");
+        if phone {
+            let Control::Label {
+                style: Some(style), ..
+            } = &label.control
+            else {
+                panic!("pin failure lacks an accessible alert layout");
+            };
+            assert!(style.wrap_label);
+            assert!(ui.node("pin-error-icon").is_some());
+            assert!(label.bounds.height >= f64::from(style.text.size));
+            assert!(label.bounds.x >= 32.);
+        } else {
+            assert_eq!(label.bounds.height, 32.);
+            assert!(matches!(&label.control, Control::Label { style: None, .. }));
+        }
+    }
+}

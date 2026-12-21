@@ -4,7 +4,7 @@ mod answers;
 #[path = "connections.rs"]
 pub(crate) mod connections;
 #[path = "keys.rs"]
-mod keys;
+pub(crate) mod keys;
 #[path = "linked.rs"]
 mod linked;
 #[path = "models.rs"]
@@ -268,6 +268,12 @@ pub(super) fn check_paired(root: &UIView) -> Option<&'static str> {
     }
     if usage::enabled() {
         return usage::check(root);
+    }
+    if keys::directory() {
+        return keys::navigate(root);
+    }
+    if keys::pin() {
+        return keys::check_pin(root);
     }
     if working::enabled() {
         return working::check(root);

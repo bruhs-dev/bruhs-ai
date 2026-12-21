@@ -858,6 +858,7 @@ impl App for Inbox {
                         }
                         Err(_) => {
                             self.pin_failed = true;
+                            cx.announce(conversation::PIN_FAILURE);
                             return;
                         }
                     }

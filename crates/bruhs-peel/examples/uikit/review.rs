@@ -155,7 +155,7 @@ fn elapsed(stage: &str) {
     }
 }
 
-pub(super) fn hold_at(stage: &str) -> bool {
+pub(crate) fn hold_at(stage: &str) -> bool {
     thread_local! {static SHOWN:Cell<bool>=const{Cell::new(false)};}
     if !std::env::args().any(|a| a == "--capture-review") {
         return false;
@@ -179,7 +179,7 @@ fn spoken(root: &UIView, key: &str) -> String {
         .to_string()
 }
 
-pub(super) fn verify_notice(root: &UIView, key: &str, expected: &str) -> f64 {
+pub(crate) fn verify_notice(root: &UIView, key: &str, expected: &str) -> f64 {
     let label = control(root, key)
         .expect("notice")
         .downcast::<UILabel>()

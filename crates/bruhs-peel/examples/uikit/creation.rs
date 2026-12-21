@@ -145,6 +145,7 @@ pub(super) fn catalog() -> Catalog {
     second.title = "Check the map".into();
     second.updated_at_ms = first.updated_at_ms.saturating_sub(60_000);
     let mut entries = vec![first.clone(), second];
+    crate::projects::keys::configure(&mut entries, &mut conn);
     if crate::projects::working::enabled() {
         crate::projects::working::append(&mut entries);
     }

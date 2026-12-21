@@ -28,7 +28,7 @@ mod recovery;
 #[path = "rendering.rs"]
 mod rendering;
 #[path = "review.rs"]
-mod review;
+pub(crate) mod review;
 #[path = "sizing.rs"]
 mod sizing;
 

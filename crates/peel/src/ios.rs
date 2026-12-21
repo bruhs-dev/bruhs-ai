@@ -191,6 +191,31 @@ struct Host<M: App> {
 }
 
 impl<M: App> Host<M> {
+    fn reveal_field_result(&self, field: Key) {
+        let Some(crate::Control::Field {
+            target: Some(list), ..
+        }) = self.ui.node(field).map(|node| &node.control)
+        else {
+            return;
+        };
+        if self
+            .mounted
+            .get(field)
+            .and_then(|control| control.view().downcast_ref::<UITextField>())
+            .is_some_and(|field| field.markedTextRange().is_some())
+        {
+            return;
+        }
+        if let (Some(table), Some(node)) = (
+            self.mounted
+                .get(list)
+                .and_then(|control| control.view().downcast_ref::<UITableView>()),
+            self.ui.node(list),
+        ) {
+            focus_row(table, node);
+        }
+    }
+
     fn handle(&mut self, event: Event) -> bool {
         let Some(root) = WINDOW
             .with_borrow(Clone::clone)
@@ -201,6 +226,7 @@ impl<M: App> Host<M> {
         };
         let mtm = root.mtm();
         let mut rescale = false;
+        let mut navigated = None;
         let old_limit = self.ui.model().bottom_safe_area_limit();
         match event {
             Event::Active(active) => self.ui.set_active(active),
@@ -259,6 +285,15 @@ impl<M: App> Host<M> {
                 if (rescale || keyboard_changed) && self.bounds == Some(bounds) {
                     self.ui.redraw();
                 }
+                if visible
+                    && self
+                        .bounds
+                        .is_some_and(|old| old.size.height > bounds.size.height)
+                {
+                    navigated = self.mounted.iter().find_map(|(&key, control)| {
+                        control.view().isFirstResponder().then_some(key)
+                    });
+                }
                 self.bounds = Some(bounds);
                 self.ui.resize(bounds.size.width, bounds.size.height);
             }
@@ -290,6 +325,9 @@ impl<M: App> Host<M> {
                 }
             }
             Event::Input(key, input) => {
+                if matches!(input, Input::Up | Input::Down | Input::Edit(_)) {
+                    navigated = Some(key);
+                }
                 if !self.ui.input(key, input) {
                     return false;
                 }
@@ -437,6 +475,9 @@ impl<M: App> Host<M> {
             }
         }
         groups::sync(self.ui.nodes(), &self.mounted, &self.scrolls, &root);
+        if let Some(field) = navigated {
+            self.reveal_field_result(field);
+        }
         if let Some((key, range)) = self.ui.take_editor_selection() {
             if let Some(control) = self.mounted.get(key) {
                 let view = control.view();
