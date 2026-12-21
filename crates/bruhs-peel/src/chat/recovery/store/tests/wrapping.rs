@@ -998,3 +998,137 @@ fn settings_zoom_reflow_keeps_the_active_snapshot_editor_across_the_sidebar_brea
     }
     assert_eq!(ui.model().window_zoom(), 1.);
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn settings_theme_editor_swatch_previews_and_restores_or_saves_the_current_palette() {
+    use peel::App;
+    let dir = bruhs_os::temp::tempdir().unwrap();
+    let path = fixture(dir.path());
+    let mut state = read(&path);
+    state["appearance"] = json!({"scheme":"dark","future":17});
+    fs::write(&path, serde_json::to_vec(&state).unwrap()).unwrap();
+    let mut ui = window(dir.path(), &path).unwrap();
+    assert!(ui.shortcut(peel::Shortcut::character(',', false, false), Some("draft")));
+    assert!(ui.input("settings-add-theme", Input::Activate));
+    assert!(ui.input("theme-editor-name", Input::Edit("Dawn".into())));
+    assert!(ui.input("theme-role-canvas", Input::Edit("#183052".into())));
+    let initial = ui.model().theme().unwrap();
+    assert!(
+        ui.input("theme-picker-canvas", Input::Activate),
+        "Background swatch must open the live color picker"
+    );
+    assert_eq!(ui.take_focus(), Some("theme-picker-saturation"));
+    assert!(ui.input("theme-picker-hex", Input::Edit("#998065".into())));
+    assert_eq!(
+        ui.model().theme().unwrap().window,
+        peel::Rgb::from_hex(0x998065)
+    );
+    assert!(ui.dismiss_dialog());
+    assert_eq!(ui.take_focus(), Some("theme-picker-canvas"));
+    assert!(ui.model().theme().unwrap() == initial);
+    assert!(ui.take_requests().is_empty());
+    assert!(ui.input("theme-picker-canvas", Input::Activate));
+    assert!(ui.input("theme-picker-rgb", Input::Edit("rgb(11, 32, 71)".into())));
+    let preview = ui.model().theme().unwrap().window;
+    assert_eq!(preview, peel::Rgb(11, 32, 71));
+    assert!(ui.input("theme-picker-rgb", Input::Edit("255, 300, 11".into())));
+    assert_eq!(ui.model().theme().unwrap().window, preview);
+    assert!(ui.input("theme-picker-rgb", Input::Edit("11 32 71".into())));
+    assert!(ui.input("theme-picker-done", Input::Activate));
+    assert_eq!(ui.take_focus(), Some("theme-role-canvas"));
+    assert!(ui.take_requests().is_empty());
+    assert!(ui.input("theme-editor-save", Input::Activate));
+    save(&mut ui);
+    drop(ui);
+    let after = read(&path);
+    assert_eq!(after["appearance"], state["appearance"]);
+    assert_eq!(after["custom_themes"]["themes"][0]["name"], "Dawn");
+    assert_eq!(
+        after["custom_themes"]["themes"][0]["modes"]["dark"]["canvas"],
+        "#0b2047"
+    );
+    let ui = window(dir.path(), &path).unwrap();
+    assert_eq!(ui.model().theme().unwrap().window, preview);
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn settings_theme_editor_advanced_swatch_preserves_alpha_and_rejects_stale_submissions() {
+    use bruhs_models::theme::Role;
+    use peel::{Control, DrawEvent};
+    let dir = bruhs_os::temp::tempdir().unwrap();
+    let path = fixture(dir.path());
+    let mut ui = window(dir.path(), &path).unwrap();
+    let action = |ui: &Session<Sidebar>, key: &str| {
+        let Control::Button { action, .. } = &ui.node(key).unwrap().control else {
+            panic!("{key}")
+        };
+        action.clone()
+    };
+    let value = |ui: &Session<Sidebar>, key: &str| {
+        let Control::Field { value, .. } = &ui.node(key).unwrap().control else {
+            panic!("{key}")
+        };
+        value.clone()
+    };
+    let key = |key: &str| DrawEvent::Key {
+        key: key.into(),
+        primary: false,
+        shift: false,
+    };
+    assert!(ui.shortcut(peel::Shortcut::character(',', false, false), Some("draft")));
+    assert!(ui.input("settings-add-theme", Input::Activate));
+    assert!(ui.input("theme-editor-name", Input::Edit("Lilac".into())));
+    assert!(ui.input("theme-editor-advanced", Input::Activate));
+    let id = Role::ALL
+        .into_iter()
+        .position(|r| r == Role::SidebarSelection)
+        .unwrap();
+    assert!(ui.input("theme-roles", Input::Open(id as u64)));
+    assert!(ui.input("theme-role-value", Input::Edit("#ff000080".into())));
+    let save = action(&ui, "theme-editor-save");
+    assert!(ui.input("theme-picker-role", Input::Activate));
+    let stale = action(&ui, "theme-picker-done");
+    assert_eq!(value(&ui, "theme-picker-hex"), "#ff0000");
+    assert!(ui.draw_input("theme-picker-hue", key("right")));
+    assert_eq!(value(&ui, "theme-picker-hex"), "#ff0400");
+    assert!(ui.draw_input("theme-picker-brightness", key("home")));
+    assert_eq!(value(&ui, "theme-picker-hex"), "#000000");
+    assert!(ui.dismiss_dialog());
+    assert_eq!(value(&ui, "theme-role-value"), "#ff000080");
+    assert!(ui.input("theme-picker-role", Input::Activate));
+    ui.dispatch(stale);
+    ui.dispatch(save);
+    assert!(ui.take_requests().is_empty());
+    assert!(ui.input("theme-picker-rgb", Input::Edit("100, 255, 255".into())));
+    assert!(ui.draw_input("theme-picker-saturation", key("end")));
+    assert_eq!(value(&ui, "theme-picker-hex"), "#00ffff");
+    assert!(ui.input("theme-picker-done", Input::Activate));
+    assert_eq!(value(&ui, "theme-role-value"), "#00ffff80");
+    assert_eq!(ui.take_focus(), Some("theme-role-value"));
+    assert!(ui.dismiss_dialog());
+    assert!(ui.take_requests().is_empty());
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn settings_theme_editor_keeps_the_scrollbar_clear_of_advanced_colors() {
+    let mut ui = Session::with_scroll_areas(Sidebar::fixture(), 430., 540.);
+    assert!(ui.shortcut(peel::Shortcut::character(',', false, false), Some("draft")));
+    assert!(ui.input("settings-add-theme", Input::Activate));
+    assert!(ui.input("theme-editor-advanced", Input::Activate));
+    assert!(ui.input("theme-role-filter", Input::Edit("sidebar-label".into())));
+    assert!(ui.input("theme-role-filter", Input::Activate));
+    let viewport = ui
+        .scroll_areas()
+        .iter()
+        .find(|s| s.key == "theme-editor-scroll")
+        .unwrap()
+        .viewport;
+    let field = ui.node("theme-role-value").unwrap().bounds;
+    assert!(
+        viewport.x + viewport.width - field.x - field.width >= 12.,
+        "leave the color field clear of the scrollbar"
+    );
+}

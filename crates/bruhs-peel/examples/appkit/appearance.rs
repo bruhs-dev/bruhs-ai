@@ -8,13 +8,186 @@ use super::{
 use bruhs_peel::chat::{desktop_with_files, DesktopServices, FileStore};
 use dispatch2::{DispatchQueue, DispatchTime};
 use objc2_app_kit::{
-    NSAccessibility, NSButton, NSEventModifierFlags as Mod, NSTableView, NSTextField,
+    NSAccessibility, NSButton, NSEvent, NSEventModifierFlags as Mod, NSEventType, NSTableView,
+    NSTextField, NSWindow,
 };
-use objc2_foundation::{NSIndexSet, NSSize};
+use objc2_foundation::{NSIndexSet, NSPoint, NSSize};
 use std::{
     path::PathBuf,
     time::{Duration, Instant},
 };
+
+fn check_picker(w: &NSWindow, capture: impl Fn(&str)) {
+    let field = |key| {
+        control(w, key)
+            .downcast::<NSTextField>()
+            .expect("theme field")
+    };
+    let focused = |key| {
+        assert!(
+            w.firstResponder().as_deref() == Some(&*control(w, key)),
+            "expected focus on {key}, got {:?}",
+            w.firstResponder()
+        )
+    };
+    let escape = || send_key(w, "\u{1b}", 53, Mod::empty());
+    let original = field("theme-role-canvas").stringValue();
+    capture("editor");
+    let read_swatch = |key, expected: [u8; 3]| {
+        let swatch = control(w, key);
+        let content = w.contentView().expect("content");
+        let rect = swatch.convertRect_toView(swatch.bounds(), Some(&content));
+        let rep = content
+            .bitmapImageRepForCachingDisplayInRect(rect)
+            .expect("swatch pixels");
+        content.cacheDisplayInRect_toBitmapImageRep(rect, &rep);
+        let sample = rep
+            .colorAtX_y(rep.pixelsWide() / 2, rep.pixelsHigh() / 2)
+            .expect("swatch center");
+        let [r, g, b] = expected.map(|v| f64::from(v) / 255.);
+        let reference = objc2_app_kit::NSColor::colorWithSRGBRed_green_blue_alpha(r, g, b, 1.)
+            .colorUsingColorSpace(&rep.colorSpace())
+            .expect("swatch color profile");
+        let channels = |color: &objc2_app_kit::NSColor| {
+            [
+                color.redComponent(),
+                color.greenComponent(),
+                color.blueComponent(),
+            ]
+        };
+        let got = channels(&sample);
+        let want = channels(&reference);
+        assert!(
+            got.into_iter()
+                .zip(want)
+                .all(|(a, b)| (a - b).abs() * 255. < 2.),
+            "{key} pixel {got:?}, expected {want:?}"
+        );
+    };
+    read_swatch("theme-picker-accent", [223, 104, 21]);
+    read_swatch("theme-picker-canvas", [20, 18, 16]);
+    w.setContentSize(NSSize::new(680., 720.));
+    capture("narrow-editor");
+    let swatch = control(w, "theme-picker-canvas")
+        .downcast::<NSButton>()
+        .expect("color picker");
+    assert!(swatch
+        .cell()
+        .expect("swatch cell")
+        .accessibilityLabel()
+        .expect("swatch label")
+        .to_string()
+        .contains("Choose Background color"));
+    assert!(w.makeFirstResponder(Some(&swatch)));
+    send_key(w, " ", 49, Mod::empty());
+    focused("theme-picker-saturation");
+    capture("narrow-picker");
+    w.setContentSize(NSSize::new(1152., 814.));
+    capture("picker");
+    for (key, title) in [
+        ("theme-picker-saturation", "Color saturation"),
+        ("theme-picker-brightness", "Color brightness"),
+        ("theme-picker-hue", "Color hue"),
+    ] {
+        let slider = control(w, key);
+        assert_eq!(
+            slider.accessibilityRole().expect("slider role").to_string(),
+            "AXSlider"
+        );
+        assert_eq!(
+            slider
+                .accessibilityLabel()
+                .expect("slider label")
+                .to_string(),
+            title
+        );
+        assert!(slider.visibleRect().size.height >= 20.);
+        let value = || {
+            slider
+                .accessibilityValueDescription()
+                .expect("spoken slider value")
+                .to_string()
+        };
+        let start = value();
+        assert!(slider.accessibilityPerformIncrement());
+        assert_ne!(value(), start);
+        assert!(slider.accessibilityPerformDecrement());
+        assert_eq!(value(), start);
+    }
+    focused("theme-picker-saturation");
+    send_key(w, "\u{f703}", 124, Mod::Function | Mod::Shift);
+    assert_ne!(field("theme-picker-hex").stringValue(), original);
+    send_key(w, "\t", 48, Mod::empty());
+    focused("theme-picker-brightness");
+    assert!(
+        control(w, "theme-picker-brightness")
+            .layer()
+            .expect("brightness layer")
+            .borderWidth()
+            > 0.
+    );
+    assert_eq!(
+        control(w, "theme-picker-saturation")
+            .layer()
+            .expect("saturation layer")
+            .borderWidth(),
+        0.
+    );
+    send_key(w, "\u{19}", 48, Mod::Shift);
+    focused("theme-picker-saturation");
+    send_key(w, "\t", 48, Mod::empty());
+    focused("theme-picker-brightness");
+    send_key(w, "\t", 48, Mod::empty());
+    focused("theme-picker-hue");
+    send_key(w, "\u{f729}", 115, Mod::Function);
+    let surface = control(w, "theme-picker-saturation");
+    let mouse = |kind, x, y| {
+        let point = surface.convertPoint_toView(NSPoint::new(x, y), None);
+        NSEvent::mouseEventWithType_location_modifierFlags_timestamp_windowNumber_context_eventNumber_clickCount_pressure(
+            kind,point,Mod::empty(),0.,w.windowNumber(),None,1,1,1.
+        ).expect("synthetic color drag")
+    };
+    surface.mouseDown(&mouse(NSEventType::LeftMouseDown, 0., 0.));
+    assert_eq!(
+        field("theme-picker-hex").stringValue().to_string(),
+        "#ffffff"
+    );
+    let right = surface.bounds().size.width;
+    surface.mouseDragged(&mouse(NSEventType::LeftMouseDragged, right, 0.));
+    surface.mouseUp(&mouse(NSEventType::LeftMouseUp, right, 0.));
+    assert_eq!(
+        field("theme-picker-hex").stringValue().to_string(),
+        "#ff0000"
+    );
+    type_field(w, "theme-picker-hex", "#292557");
+    super::fields::check_color(&w.backgroundColor(), [41, 37, 87], "live color");
+    assert_eq!(
+        field("theme-picker-rgb").stringValue().to_string(),
+        "41, 37, 87"
+    );
+    type_field(w, "theme-picker-rgb", "256, 18, 27");
+    assert!(!control(w, "theme-picker-done")
+        .downcast::<NSButton>()
+        .expect("Done button")
+        .isEnabled());
+    capture("invalid-rgb");
+    escape();
+    focused("theme-picker-canvas");
+    assert_eq!(field("theme-role-canvas").stringValue(), original);
+    super::fields::check_color(&w.backgroundColor(), [20, 18, 16], "cancelled color");
+    press(w, "theme-picker-canvas");
+    w.setContentSize(NSSize::new(430., 720.));
+    type_field(w, "theme-picker-rgb", "41 37 87");
+    capture("compact-picker");
+    enter(w);
+    assert!(field("theme-role-canvas").currentEditor().is_some());
+    read_swatch("theme-picker-canvas", [41, 37, 87]);
+    assert_eq!(
+        field("theme-role-canvas").stringValue().to_string(),
+        "#292557"
+    );
+    w.setContentSize(NSSize::new(1152., 814.));
+}
 
 struct Scene {
     dir: PathBuf,
@@ -87,8 +260,8 @@ impl Scene {
                     .downcast::<NSTextField>()
                     .expect("theme name");
                 assert!(field.currentEditor().is_some(), "Theme name is not focused");
+                check_picker(w, capture);
                 type_field(w, "theme-editor-name", "Cancel me");
-                type_field(w, "theme-role-canvas", "#292557");
             }
             3 => {
                 capture("preview");

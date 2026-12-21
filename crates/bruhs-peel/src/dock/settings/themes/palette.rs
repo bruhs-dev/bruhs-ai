@@ -2,6 +2,7 @@ use super::*;
 use crate::appearance::{choices::Choices, Desktop};
 use bruhs_models::theme::{self, Mode, Role, Tokens};
 use bruhs_ui::tokens::ThemeFamily;
+mod picker;
 mod view;
 
 const ADD: Key = "settings-add-theme";
@@ -30,6 +31,8 @@ pub(crate) enum Event {
     Advanced,
     Filter(String),
     Role(u64),
+    Swatch(Role, Key),
+    Picker(picker::Change),
     Save(u64),
 }
 
@@ -80,6 +83,7 @@ struct Draft {
     advanced: bool,
     filter: String,
     role: Option<Role>,
+    picker: Option<Box<picker::Picker>>,
 }
 
 fn nonce() -> u64 {
@@ -127,6 +131,7 @@ impl Draft {
             manual,
             filter: String::new(),
             role: None,
+            picker: None,
         }))
     }
 
@@ -283,6 +288,12 @@ impl Sidebar {
             }));
             return;
         };
+        if let Page::Draft(draft) = &mut editor.page {
+            if draft.picker.is_some() || matches!(event, Event::Swatch(..) | Event::Picker(_)) {
+                draft.picker_event(event, self.panel.bounds.width, cx);
+                return;
+            }
+        }
         editor.error = None;
         let result = match (&mut editor.page, event) {
             (Page::Detail { confirm: true, .. }, Event::Back) => {
