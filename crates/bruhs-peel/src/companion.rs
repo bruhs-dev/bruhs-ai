@@ -378,11 +378,22 @@ impl App for Inbox {
                     } else {
                         "Earlier messages"
                     };
-                    detail.push(
-                        button("earlier", name, Action::Earlier)
-                            .height(44)
-                            .enabled(!self.reading && !self.commands.busy()),
-                    );
+                    let theme = crate::appearance::theme_for(self.mode);
+                    let earlier = button("earlier", name, Action::Earlier)
+                        .height(44)
+                        .control_style(crate::appearance::outline(&theme, theme.window))
+                        .enabled(!self.reading && !self.commands.busy());
+                    if self.phone_layout() {
+                        detail.push(spacer().height(16));
+                        detail.push(
+                            row([spacer().width(16), earlier, spacer().width(16)])
+                                .gap(0)
+                                .height(44),
+                        );
+                        detail.push(spacer().height(8));
+                    } else {
+                        detail.push(earlier);
+                    }
                 }
                 detail.push(match history {
                     History::Loading => label("loading", "Loading messages…"),

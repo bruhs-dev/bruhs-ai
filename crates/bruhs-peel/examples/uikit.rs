@@ -64,7 +64,7 @@ fn main() -> std::io::Result<()> {
                 let reads = std::sync::atomic::AtomicUsize::new(0);
                 let mut threads = catalog::threads();
                 threads[4].title = "Review the navigation changes".into();
-                Ok(Catalog::new(
+                let catalog = Catalog::new(
                     threads,
                     ["phone-0".into()].into(),
                     move |id, before| {
@@ -84,7 +84,7 @@ fn main() -> std::io::Result<()> {
                             page.next_before = Some(1);
                             let reply = &mut page.messages[0];
                             reply.text.push_str(
-                                "\n\n1. Open **Settings** on your Mac.\n2. Select `Sharing & access` and pair again.\n\n- Keep both devices connected to the same wireless network while pairing.",
+                                "\n\n1. Open **Settings** on your Mac.\n2. Select `Sharing & access` and pair again.\n\n- Keep both devices connected to the same wireless network while pairing.\n\n```rs\nlet fruit = '🍊';\nlet n = 42;\n\n```",
                             );
                             reply.full_bytes = reply.text.len();
                             let tail = page.messages.last_mut().expect("fixture reply");
@@ -97,7 +97,12 @@ fn main() -> std::io::Result<()> {
                         }
                         Ok(page)
                     },
-                ))
+                );
+                if std::env::args().any(|arg| arg == "--capture-code") {
+                    Ok(catalog.with_connection(ios::read_only()))
+                } else {
+                    Ok(catalog)
+                }
             })])
         });
         peel::run("Peel checks", 390, 844, app)
@@ -322,6 +327,124 @@ mod ios {
                     .is_some_and(|s| s.to_string() == "Review the navigation changes")));
     }
 
+    pub(super) fn read_only() -> bruhs_peel::companion::pages::Connection {
+        use bruhs_models::mobile::{MobileDevice, MobileScope};
+        bruhs_peel::companion::pages::Connection {
+            host: "Test laptop".into(),
+            terminal: None,
+            device: MobileDevice {
+                id: bruhs_models::Uuid::from_u128(9),
+                name: "Test".into(),
+                scopes: [MobileScope::Read].into(),
+                revoked: false,
+                expires_at_ms: i64::MAX,
+                last_seen_ms: None,
+            },
+            answer_files: None,
+            device_inputs: None,
+            open_web: None,
+            read: std::sync::Arc::new(|_| panic!("unexpected read")),
+            model: None,
+            save_model: None,
+            save_pin: None,
+            appearance: None,
+            save_appearance: None,
+            saved: None,
+            submit: None,
+            drafts: None,
+        }
+    }
+
+    fn check_snippet(history: &UITextView, text: &str) -> bool {
+        assert!(!text.contains("Earlier messages omitted"));
+        let mtm = MainThreadMarker::new().expect("UIKit thread");
+        let copy = control(history, "copy-snippet-0")
+            .expect("missing code copy control")
+            .downcast::<UIButton>()
+            .expect("copy is a button");
+        let label = || {
+            copy.accessibilityLabel(mtm)
+                .expect("code action label")
+                .to_string()
+        };
+        assert_eq!(label(), "Copy Rust code");
+        let frame = copy.frame();
+        assert!(frame.size.height >= 44. && frame.size.width >= 44.);
+        assert!(frame.origin.x + frame.size.width <= history.bounds().size.width);
+        let caret = |word| {
+            let unit = text[..text.find(word).expect("fixture code")]
+                .encode_utf16()
+                .count();
+            let pos = history
+                .positionFromPosition_offset(
+                    &history.beginningOfDocument(),
+                    isize::try_from(unit).expect("UTF-16 offset"),
+                )
+                .expect("code position");
+            history.caretRectForPosition(&pos)
+        };
+        let first = caret("let fruit");
+        let second = caret("let n = 42");
+        assert!((frame.origin.y + frame.size.height - first.origin.y).abs() < 1.);
+        assert!(
+            (second.origin.y - first.origin.y - 21.).abs() < 1.,
+            "extra space inside code block"
+        );
+        let original = history.contentOffset();
+        let mut offset = original;
+        offset.y = (frame.origin.y - 80.).clamp(
+            0.,
+            (history.contentSize().height - history.bounds().size.height).max(0.),
+        );
+        history.setContentOffset(offset);
+        if std::env::args().any(|arg| arg == "--capture-code") {
+            thread_local! { static FRAMES: std::cell::Cell<u8> = const { std::cell::Cell::new(0) }; }
+            let frame = FRAMES.get();
+            if frame < 12 {
+                if frame == 0 {
+                    println!("PEEL_CODE_VISIBLE");
+                }
+                FRAMES.set(frame + 1);
+                return false;
+            }
+        }
+        let hit = history
+            .hitTest_withEvent(copy.center(), None)
+            .expect("copy hit");
+        assert_eq!(
+            &*hit,
+            copy.as_ref() as &UIView,
+            "message action intercepted Copy"
+        );
+        let selection = || {
+            history.selectedTextRange().map(|range| {
+                let first = history.beginningOfDocument();
+                (
+                    history.offsetFromPosition_toPosition(&first, &range.start()),
+                    history.offsetFromPosition_toPosition(&first, &range.end()),
+                )
+            })
+        };
+        let before = selection();
+        let board = UIPasteboard::pasteboardWithUniqueName();
+        // SAFETY: The synthetic control accepts a private pasteboard. Only this test accesses it.
+        unsafe {
+            let _: () = objc2::msg_send![&copy,peelUseTestBoard:&*board];
+            copy.sendActionsForControlEvents(UIControlEvents::TouchUpInside);
+            assert_eq!(
+                board.string().expect("private clipboard text").to_string(),
+                "let fruit = '🍊';\nlet n = 42;\n"
+            );
+            UIPasteboard::removePasteboardWithName(&board.name());
+        }
+        assert_eq!(label(), "Copied Rust code");
+        assert_eq!(selection(), before);
+        assert_eq!(history.contentOffset(), offset);
+        assert_eq!(history.text().to_string(), text);
+        history.setContentOffset(original);
+        true
+    }
+
     fn check_list(history: &UITextView, text: &str) {
         let frame = history.frame();
         let mut phone = frame;
@@ -386,9 +509,12 @@ mod ios {
             .expect("refresh")
             .downcast::<UIButton>()
             .expect("button");
-        if control(root, "disconnect").is_some() {
+        if std::env::args().any(|arg| arg == "--paired") {
             if control(root, "earlier").is_some() {
                 if refresh.isEnabled() {
+                    if !check_snippet(&history, &text) {
+                        return false;
+                    }
                     check_list(&history, &text);
                     assert!(!text.contains("Earlier question"));
                     press(root, "earlier");
@@ -510,6 +636,12 @@ mod ios {
             assert!(control(root, "computers").is_some());
             return true;
         }
+        if std::env::args().any(|arg| arg == "--capture-code") {
+            assert!(control(root, "project-only").is_none());
+            press(root, "back");
+            assert!(control(root, "history").is_none());
+            return true;
+        }
         press(root, "pin");
         press(root, "back");
         let results = control(root, "results")
@@ -625,7 +757,7 @@ mod ios {
         if control(&root, "history").is_some() {
             let mode = if std::env::args().any(|arg| arg == "--follow") {
                 "paired-follow"
-            } else if control(&root, "disconnect").is_some() {
+            } else if std::env::args().any(|arg| arg == "--paired") {
                 "paired"
             } else {
                 "companion"

@@ -1,7 +1,7 @@
 //! Shared companion message presentation. Preserve the literal source of partial
 //! messages and unsupported Markdown so destinations always remain visible.
 use crate::mobile::{
-    mobile_question_markdown, MobileMarkdownNode as Node, MobileMarkdownTag as Tag, MobileMessage,
+    markdown_with_languages, MobileMarkdownNode as Node, MobileMarkdownTag as Tag, MobileMessage,
     MobileThreadSnapshot,
 };
 use std::ops::Range;
@@ -57,12 +57,18 @@ impl Inline {
 pub enum Block {
     Heading(Inline),
     Paragraph(Inline),
-    Code(String),
+    Code {
+        language: Option<String>,
+        text: String,
+    },
     List(Vec<(String, Inline)>),
 }
 
 pub fn formatted(source: &str) -> Option<Vec<Block>> {
-    mobile_question_markdown(source)?
+    let mut languages = Vec::new();
+    let nodes = markdown_with_languages(source, |tag| languages.push(tag.map(str::to_owned)))?;
+    let mut languages = languages.into_iter();
+    nodes
         .into_iter()
         .map(|node| {
             let Node::Element {
@@ -94,12 +100,16 @@ pub fn formatted(source: &str) -> Option<Vec<Block>> {
                     Block::List(items)
                 }
                 Tag::Heading => Block::Heading(Inline::new(&children)?),
-                Tag::CodeBlock => Block::Code(
-                    Inline::new(&children)?
-                        .text
-                        .trim_end_matches('\n')
-                        .to_owned(),
-                ),
+                Tag::CodeBlock => {
+                    let mut text = Inline::new(&children)?.text;
+                    if text.ends_with('\n') {
+                        text.pop();
+                    }
+                    Block::Code {
+                        language: languages.next()?,
+                        text,
+                    }
+                }
                 Tag::Paragraph => Block::Paragraph(Inline::new(&children)?),
                 _ => return None,
             })

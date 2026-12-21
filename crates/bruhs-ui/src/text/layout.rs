@@ -100,6 +100,38 @@ impl Layout {
 }
 
 impl CodePanel {
+    /// Append highlighted source using the caller's paragraph geometry and text style.
+    pub fn append_snippet(
+        &self,
+        out: &mut TextBuffer,
+        language: Option<&str>,
+        text: &str,
+        partial: bool,
+        plain: TextStyle,
+    ) {
+        let mut tokens = Vec::new();
+        let syntax = language.and_then(crate::input::language::language);
+        if let Some(language) = syntax.filter(|l| !l.id.is_empty()) {
+            highlight_code(language.id, text, 0, &mut tokens);
+        }
+        out.push_snippet_with_status(
+            self.wrap,
+            partial,
+            syntax.map_or("Code", |l| l.label),
+            text,
+            plain,
+            tokens.into_iter().map(|(range, kind)| {
+                (
+                    range,
+                    TextStyle {
+                        foreground: Some(self.token_color(kind)),
+                        ..plain
+                    },
+                )
+            }),
+        );
+    }
+
     pub(crate) fn token_color(&self, kind: TokenKind) -> Rgb {
         self.syntax[match kind {
             TokenKind::Comment => 0,
@@ -339,26 +371,6 @@ impl Prose {
             foreground: Some(Rgb::from_hex(self.palette.text[2])),
             ..base
         };
-        let mut tokens = Vec::new();
-        let syntax = language.and_then(crate::input::language::language);
-        if let Some(language) = syntax.filter(|l| !l.id.is_empty()) {
-            highlight_code(language.id, text, 0, &mut tokens);
-        }
-        out.push_snippet_with_status(
-            panel.wrap,
-            partial,
-            syntax.map_or("Code", |l| l.label),
-            text,
-            plain,
-            tokens.into_iter().map(|(range, kind)| {
-                (
-                    range,
-                    TextStyle {
-                        foreground: Some(panel.token_color(kind)),
-                        ..plain
-                    },
-                )
-            }),
-        );
+        panel.append_snippet(out, language, text, partial, plain);
     }
 }

@@ -48,7 +48,7 @@ pub(super) fn body(blocks: Vec<Block>) -> AnyElement {
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(styled(line))
             }
-            Block::Code(code) => {
+            Block::Code { text: code, .. } => {
                 row = row
                     .font_family(theme::FontFace::Code)
                     .text_size(scaled(14.))

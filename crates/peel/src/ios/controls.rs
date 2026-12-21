@@ -16,6 +16,7 @@ use std::cell::{Cell, RefCell};
 mod anchors;
 mod copy;
 mod jump;
+mod snippets;
 
 fn padding(
     v: &UITextView,
@@ -407,7 +408,7 @@ enum Widget {
     Document(
         Retained<UITextView>,
         RefCell<Option<TextSnapshot>>,
-        anchors::Anchors,
+        Box<anchors::Anchors>,
     ),
     Divider(Retained<UIView>),
     Canvas(Retained<UIView>),
@@ -533,7 +534,7 @@ impl Mounted {
                 unsafe { view.setDelegate(Some(ProtocolObject::from_ref(&*target))) };
                 view.setEditable(false);
                 view.setSelectable(true);
-                Widget::Document(view, RefCell::default(), anchors::Anchors::default())
+                Widget::Document(view, RefCell::default(), Box::default())
             }
             Control::Divider { .. } => {
                 let view = UIView::new(mtm);
@@ -849,7 +850,9 @@ impl Mounted {
                     .map_or(0, |paragraph| paragraph.before);
                 padding(v, style.as_deref(), !actions.is_empty(), before);
                 let changed = shown.borrow().as_ref().is_none_or(|old| {
-                    text.appended_since(old).is_none() || old.utf16_len() != text.utf16_len()
+                    text.appended_since(old).is_none()
+                        || old.utf16_len() != text.utf16_len()
+                        || old.final_snippets_before != text.final_snippets_before
                 });
                 super::style::document(
                     v,

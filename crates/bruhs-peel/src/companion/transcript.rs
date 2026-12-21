@@ -245,9 +245,6 @@ fn render(
         font: prose.strong,
         ..body
     };
-    if snapshot.next_before.is_some() {
-        out.push_styled("Earlier messages omitted\n\n", theme.secondary);
-    }
     for (i, message) in snapshot.messages.iter().enumerate() {
         let user = message.role == "user";
         if i > 0 {
@@ -323,7 +320,7 @@ fn render(
                     bottom_padding = 0;
                     if phone {
                         let layout = match &block {
-                            Block::Code(_) => {
+                            Block::Code { .. } => {
                                 bottom_padding = 12;
                                 Paragraph {
                                     inset: 12,
@@ -351,7 +348,16 @@ fn render(
                     match block {
                         Block::Heading(line) => inline(&mut out, line, heading, mode),
                         Block::Paragraph(line) => inline(&mut out, line, body, mode),
-                        Block::Code(source) => out.push_styled(&source, code),
+                        Block::Code { language, text } => {
+                            appearance::code_panel(prose.palette, mode == ThemeMode::Dark, true)
+                                .append_snippet(
+                                    &mut out,
+                                    language.as_deref(),
+                                    &text,
+                                    actions::partial(message),
+                                    code,
+                                );
+                        }
                         Block::List(items) => {
                             for (j, (marker, line)) in items.into_iter().enumerate() {
                                 if j > 0 {

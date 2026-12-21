@@ -23,5 +23,7 @@ fn mobile_reply_handles_ordered_lists_code_and_nested_marks() {
     assert_eq!(items[1].0, "8.");
     let style = items[0].1.marks[0].1;
     assert!(style.strong && style.emphasis);
-    assert!(matches!(&blocks[2], Block::Code(code) if code == "a()"));
+    assert!(
+        matches!(&blocks[2], Block::Code {language, text} if language.as_deref() == Some("rs") && text == "a()")
+    );
 }

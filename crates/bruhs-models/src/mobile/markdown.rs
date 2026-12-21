@@ -71,6 +71,13 @@ fn events(input: &str) -> Parser<'_> {
 }
 
 pub fn mobile_question_markdown(input: &str) -> Option<MobileMarkdown> {
+    markdown_with_languages(input, |_| {})
+}
+
+pub(crate) fn markdown_with_languages(
+    input: &str,
+    mut on_code: impl FnMut(Option<&str>),
+) -> Option<MobileMarkdown> {
     use MobileMarkdownTag as M;
     let mut root = Vec::new();
     let mut stack = Vec::new();
@@ -90,7 +97,15 @@ pub fn mobile_question_markdown(input: &str) -> Option<MobileMarkdown> {
                     Tag::Paragraph => (M::Paragraph, None),
                     Tag::Heading { .. } => (M::Heading, None),
                     Tag::BlockQuote(_) => (M::Quote, None),
-                    Tag::CodeBlock(_) => (M::CodeBlock, None),
+                    Tag::CodeBlock(kind) => {
+                        on_code(match &kind {
+                            pulldown_cmark::CodeBlockKind::Fenced(info) => {
+                                info.split_whitespace().next()
+                            }
+                            pulldown_cmark::CodeBlockKind::Indented => None,
+                        });
+                        (M::CodeBlock, None)
+                    }
                     Tag::List(Some(_)) => (M::OrderedList, None),
                     Tag::List(None) => (M::List, None),
                     Tag::Item => (M::Item, None),

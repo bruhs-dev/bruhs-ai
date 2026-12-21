@@ -455,8 +455,6 @@ pub fn transcript() -> Prose {
     } else {
         Rgb(0, 0, 0)
     };
-    let panel = Rgb::from_hex(palette.surface[1]);
-    let syntax = |dark_hex, light_hex| Rgb::from_hex(if dark { dark_hex } else { light_hex });
     let base = prose();
     Prose {
         body: TextStyle {
@@ -477,26 +475,37 @@ pub fn transcript() -> Prose {
             chip_padding: 8,
             marker: Rgb::from_hex(palette.text[4]),
             chip: overlay(Rgb::from_hex(palette.surface[0]), ink, 5),
-            code: bruhs_ui::text::CodePanel {
-                wrap: CURRENT.get().wrap_code,
-                fill: panel,
-                border: Some(overlay(panel, ink, 5)),
-                radius: 14,
-                padding_x: 12,
-                padding_y: 9,
-                size: 12,
-                line_height: 19,
-                syntax: [
-                    Rgb::from_hex(palette.text[4]),
-                    syntax(bruhs_ui::tokens::PANDAN_400_DARK, 0x286924),
-                    syntax(0xa87fcc, 0x724c92),
-                    Rgb::from_hex(palette.accent[3]),
-                    syntax(0x5b9adf, 0x225b96),
-                    syntax(bruhs_ui::tokens::DURIAN_400_DARK, 0x7f5707),
-                ],
-            },
+            code: code_panel(palette, dark, colors.wrap_code),
         }),
         ..base
+    }
+}
+
+pub(crate) fn code_panel(palette: Palette, dark: bool, wrap: bool) -> bruhs_ui::text::CodePanel {
+    let panel = Rgb::from_hex(palette.surface[1]);
+    let ink = if dark {
+        Rgb(255, 255, 255)
+    } else {
+        Rgb(0, 0, 0)
+    };
+    let syntax = |dark_hex, light_hex| Rgb::from_hex(if dark { dark_hex } else { light_hex });
+    bruhs_ui::text::CodePanel {
+        wrap,
+        fill: panel,
+        border: Some(overlay(panel, ink, 5)),
+        radius: 14,
+        padding_x: 12,
+        padding_y: 9,
+        size: 12,
+        line_height: 19,
+        syntax: [
+            Rgb::from_hex(palette.text[4]),
+            syntax(bruhs_ui::tokens::PANDAN_400_DARK, 0x286924),
+            syntax(0xa87fcc, 0x724c92),
+            Rgb::from_hex(palette.accent[3]),
+            syntax(0x5b9adf, 0x225b96),
+            syntax(bruhs_ui::tokens::DURIAN_400_DARK, 0x7f5707),
+        ],
     }
 }
 

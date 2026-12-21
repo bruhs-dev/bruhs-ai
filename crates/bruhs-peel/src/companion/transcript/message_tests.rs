@@ -394,3 +394,103 @@ fn terminal_stale_screens_disappear_on_disconnect_and_revocation() {
 
 #[path = "message_tests/terminal.rs"]
 mod terminal;
+
+#[test]
+fn phone_reply_snippet_preserves_the_language_body_and_token_colors() {
+    let source =
+        "🍊\n\n```rs example\nlet item = 42;\n\tprintln!(\"🍊\");\n\n```\n\n~~~unknown\nplain\n~~~";
+    let page: MobileThreadSnapshot = serde_json::from_value(serde_json::json!({
+        "thread":{"id":"test","title":"Test","project":"local","state":"idle","updated_at_ms":1},
+        "messages":[{"index":0,"reference":"code","role":"assistant","at_ms":1,
+            "text":source,"full_bytes":source.len(),"byte_offset":0,"streaming":false}],
+        "model":"","queued_prompts":0,"laptop_action_required":false
+    }))
+    .unwrap();
+    for mode in [ThemeMode::Dark, ThemeMode::Light] {
+        let transcript = Transcript::new(Arc::new(page.clone()), mode, true, true);
+        let snapshot = transcript.snapshot();
+        let text = snapshot.text();
+        let units: Vec<_> = text.encode_utf16().collect();
+        let mut blocks = Vec::new();
+        snapshot.visit_snippets(0..units.len(), |_, s| {
+            blocks.push((s.label, String::from_utf16(&units[s.utf16]).unwrap()));
+        });
+        assert_eq!(blocks.len(), 2, "phone reply lost its code blocks");
+        assert_eq!(
+            blocks[0],
+            ("Rust", "let item = 42;\n\tprintln!(\"🍊\");\n".into())
+        );
+        assert_eq!(blocks[1], ("Code", "plain".into()));
+        let color = |needle: &str| {
+            let at = text.find(needle).unwrap();
+            snapshot
+                .runs()
+                .iter()
+                .find(|r| r.bytes.contains(&at))
+                .unwrap()
+                .style
+                .foreground
+        };
+        assert_ne!(color("let"), color("item"));
+        assert_ne!(color("42"), color("item"));
+        assert!(!text.contains("Copy"));
+    }
+
+    let mut page = page;
+    page.messages[0].full_bytes += 1;
+    let short = Transcript::new(Arc::new(page.clone()), ThemeMode::Dark, true, true);
+    let snapshot = short.snapshot();
+    let start = snapshot
+        .text()
+        .split("let item")
+        .next()
+        .unwrap()
+        .encode_utf16()
+        .count();
+    assert!(snapshot.snippet_at(start).unwrap().partial);
+    page.messages[0].byte_offset = 1;
+    let tail = Transcript::new(Arc::new(page), ThemeMode::Dark, true, true);
+    assert!(!tail.snapshot().has_snippets());
+}
+
+#[test]
+fn phone_earlier_messages_uses_the_bruhs_outline_in_both_themes() {
+    for mode in [ThemeMode::Dark, ThemeMode::Light] {
+        let mut model = inbox(false, "");
+        model.mode = mode;
+        let Some(History::Ready(page)) = &mut model.history else {
+            panic!("thread")
+        };
+        Arc::make_mut(&mut page.page).next_before = Some(1);
+        let ui = Session::new(model, 390., 844.);
+        let node = ui.node("earlier").expect("earlier messages");
+        let Control::Button { style, .. } = &node.control else {
+            panic!("button")
+        };
+        let theme = appearance::theme_for(mode);
+        let expected = appearance::outline(&theme, theme.window);
+        let actual = style
+            .as_ref()
+            .expect("earlier messages fell back to a stock button");
+        assert!(actual.text == expected.text);
+        assert_eq!(actual.border, expected.border);
+        assert_eq!(actual.radius, expected.radius);
+        assert!(node.bounds.height >= 44.);
+    }
+}
+
+#[test]
+fn phone_history_does_not_repeat_the_earlier_messages_action_in_the_reply() {
+    let model = inbox(false, "");
+    let Some(History::Ready(page)) = &model.history else {
+        panic!("thread")
+    };
+    let mut data = page.page.as_ref().clone();
+    data.next_before = Some(1);
+    let history = Transcript::new(Arc::new(data), ThemeMode::Dark, true, false);
+    assert_eq!(history.cursor(), Some(1));
+    assert!(
+        history.snapshot().text().starts_with("🍊"),
+        "pagination notice leaked into the transcript"
+    );
+}

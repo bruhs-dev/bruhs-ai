@@ -48,9 +48,10 @@ objc2-app-kit = { version = "0.3", default-features = false, features = ["std", 
 objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSString", "NSArray", "NSUndoManager", "NSData", "NSDictionary", "NSRunLoop"] }
 
 [target.'cfg(target_os = "ios")'.dev-dependencies]
+peel = { workspace = true, features = ["test-support"] }
 dispatch2 = { version = "0.3", default-features = false, features = ["std", "block2"] }
 objc2 = "0.6"
-objc2-ui-kit = { version = "0.3", default-features = false, features = ["std", "UIApplication", "UIWindowScene", "UITextField", "UITextView", "UITableView", "UIControl", "UIView", "UIAccessibilityIdentification", "NSIndexPath_UIKitAdditions"] }
+objc2-ui-kit = { version = "0.3", default-features = false, features = ["std", "UIApplication", "UIEvent", "UIWindowScene", "UITextField", "UITextView", "UITableView", "UIControl", "UIView", "UIAccessibilityIdentification", "NSIndexPath_UIKitAdditions"] }
 objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSString", "NSArray", "NSSet", "NSIndexPath"] }
 
 [target.'cfg(target_os = "linux")'.dev-dependencies]

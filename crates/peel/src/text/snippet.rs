@@ -16,7 +16,7 @@ pub struct Snippet {
 }
 
 impl Snippet {
-    pub const HEADER_HEIGHT: u16 = 30;
+    pub const HEADER_HEIGHT: u16 = if cfg!(target_os = "ios") { 44 } else { 30 };
 
     fn shifted(&self, by: usize, final_before: usize) -> Self {
         Self {
@@ -91,10 +91,11 @@ impl TextBuffer {
         let start = self.snapshot().utf16_len();
         let original = self.0.borrow().paragraph;
         let mut column = original.unwrap_or_default();
-        let mut first = cfg!(target_os = "macos");
+        let mut first = cfg!(any(target_os = "macos", target_os = "ios"));
         if first {
             column.header_height = Snippet::HEADER_HEIGHT;
             let mut header = column;
+            column.before = 0;
             header.before = header.before.saturating_add(Snippet::HEADER_HEIGHT);
             self.set_paragraph(Some(header));
         }

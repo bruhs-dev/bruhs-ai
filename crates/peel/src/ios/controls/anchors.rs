@@ -12,6 +12,7 @@ use std::cell::RefCell;
 #[derive(Default)]
 pub(super) struct Anchors {
     controls: RefCell<Vec<Retained<UIButton>>>,
+    headers: RefCell<Vec<super::snippets::Header>>,
     fills: RefCell<Vec<Retained<UIView>>>,
     marks: RefCell<Vec<Retained<UIImageView>>>,
     labels: RefCell<Vec<Retained<UIView>>>,
@@ -35,12 +36,13 @@ impl Anchors {
         if unchanged && !layout_changed {
             return;
         }
+        let accessible = actions.is_empty() && !text.has_snippets();
+        view.setIsAccessibilityElement(accessible, view.mtm());
         if !unchanged {
             for button in buttons.drain(..) {
                 button.removeFromSuperview();
             }
             let mtm = view.mtm();
-            view.setIsAccessibilityElement(actions.is_empty(), mtm);
             for a in actions {
                 let button = UIButton::buttonWithType(UIButtonType::Custom, mtm);
                 button.setTag(isize::try_from(a.id()).expect("action ID fits NSInteger"));
@@ -75,7 +77,7 @@ impl Anchors {
         for old in labels.drain(..) {
             old.removeFromSuperview();
         }
-        if !actions.is_empty() {
+        if !accessible {
             let source = view.textStorage().string();
             for range in crate::text::uncovered(actions, text.utf16_len()) {
                 let name = source.substringWithRange(NSRange::new(range.start, range.len()));
@@ -110,7 +112,17 @@ impl Anchors {
                 let Some(decoration) = p.decoration else {
                     continue;
                 };
-                let end = text_end(&view.textStorage().string(), range.clone());
+                let end = if p.header_height != 0 {
+                    let Some(block) = text.snippet_at(range.start) else {
+                        continue;
+                    };
+                    if range.start != block.utf16.start {
+                        continue;
+                    }
+                    block.utf16.end
+                } else {
+                    text_end(&view.textStorage().string(), range.clone())
+                };
                 let (Some(first), Some(last)) = (caret(range.start), caret(end)) else {
                     continue;
                 };
@@ -211,7 +223,7 @@ impl Anchors {
                         } - f64::from(padding_x);
                         let right =
                             (width - 5. - f64::from(p.end_inset) + f64::from(padding_x)).min(width);
-                        let y = first.origin.y - f64::from(padding_y);
+                        let y = first.origin.y - f64::from(padding_y) - f64::from(p.header_height);
                         let h = last.origin.y + last.size.height + f64::from(padding_y) - y;
                         (
                             CGRect::new(
@@ -276,6 +288,19 @@ impl Anchors {
             };
             button.setFrame(frame);
         }
+        let mut headers = self.headers.borrow_mut();
+        let mut count = 0;
+        text.visit_snippets(0..text.utf16_len(), |index, block| {
+            let Some(first) = caret(block.utf16.start) else {
+                return;
+            };
+            if headers.len() == count {
+                headers.push(super::snippets::Header::new(view, index, block.clone()));
+            }
+            headers[count].place(view, &block, first.origin.y);
+            count += 1;
+        });
+        headers.truncate(count);
     }
 }
 
