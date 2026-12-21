@@ -11,6 +11,7 @@ mod marks;
 mod search;
 #[cfg(test)]
 mod search_tests;
+mod selection;
 #[cfg(test)]
 mod tests;
 mod tooltips;
@@ -394,6 +395,7 @@ struct Data {
     buttons: Box<[RowButton]>,
     items: Vec<Item>,
     positions: HashMap<u64, usize>,
+    selection_keys: Option<Box<[String]>>,
     detailed: bool,
     checkable: bool,
     disclosures: bool,
@@ -579,6 +581,7 @@ impl Rows {
                 buttons: buttons.into(),
                 items,
                 positions,
+                selection_keys: None,
                 detailed,
                 checkable,
                 disclosures,

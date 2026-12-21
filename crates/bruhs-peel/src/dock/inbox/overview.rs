@@ -38,6 +38,22 @@ pub(super) fn calendar_status(c: &GoogleCalendarSyncState) -> String {
     }
 }
 
+pub(super) const RAIL_ROW: u16 = if cfg!(target_os = "macos") { 26 } else { 36 };
+
+pub(super) fn rail_cell(item: &Item, theme: peel::Theme) -> View<()> {
+    column([
+        spacer().height(4),
+        label("calendar-name", &*item.label).control_style(ControlStyle {
+            text: peel::TextStyle {
+                size: 12,
+                ..theme.body
+            },
+            ..Default::default()
+        }),
+    ])
+    .gap(0)
+}
+
 pub(super) fn calendar_item(id: u64, calendar: &Calendar) -> Item {
     let mut item = Item::new(id, calendar.name.as_str()).checked(calendar.sync_enabled);
     if let Some(tag) = calendar.color.as_deref() {

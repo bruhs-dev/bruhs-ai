@@ -337,13 +337,21 @@ impl Inbox {
             Item::new(self.row_id(i), a.address.as_str()).trailing(a.provider.name())
         }))
         .expect("unique accounts");
-        self.rail_rows = Rows::new(
-            self.calendars
-                .iter()
-                .enumerate()
-                .map(|(i, c)| overview::calendar_item(self.row_id(i), c)),
-        )
-        .expect("unique calendars");
+        self.rail_rows = Rows::new(self.calendars.iter().enumerate().map(|(i, c)| {
+            overview::calendar_item(self.row_id(i), c).check_label(format!("Show {}", c.name))
+        }))
+        .expect("unique calendars")
+        .with_selection_keys(self.calendars.iter().map(|calendar| {
+            let owner = bruhs_models::google_account(calendar.account.as_deref());
+            format!("{}:{owner}{}", owner.len(), calendar.id)
+        }));
+        if cfg!(target_os = "macos") {
+            self.rail_rows = self
+                .rail_rows
+                .clone()
+                .with_cells(overview::RAIL_ROW - 2, overview::rail_cell)
+                .with_plain_checks();
+        }
         self.select_calendars();
         self.refresh_overview();
     }
@@ -448,7 +456,7 @@ impl Inbox {
             .height(24);
         }
         Self::switches("calendar-accounts", &self.rail_rows)
-            .height(u16::try_from(self.calendars.len().min(4)).unwrap_or(4) * 36)
+            .height(u16::try_from(self.calendars.len().min(4)).unwrap_or(4) * overview::RAIL_ROW)
     }
 
     fn switches(key: Key, rows: &Rows) -> View<Action> {

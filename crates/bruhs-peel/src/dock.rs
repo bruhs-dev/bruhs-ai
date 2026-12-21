@@ -365,6 +365,7 @@ impl Sidebar {
                             self.local_writable()
                                 || self.dock.library.source.is_none()
                                 || self.workspace_copy.is_some(),
+                            self,
                         )
                     })
                     .or_else(|| self.dock.library.dialog(bounds))

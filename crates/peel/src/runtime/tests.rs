@@ -175,3 +175,45 @@ fn control_return_requires_an_opted_in_key_and_a_new_press_outside_dialogs() {
     assert!(!ui.control_return(Some("cancel"), false));
     assert_eq!(ui.model().0, 1);
 }
+
+#[test]
+fn regenerated_row_ids_only_preserve_a_unique_opted_in_selection() {
+    struct Model(crate::Rows, Option<crate::Rows>);
+    impl App for Model {
+        type Action = u64;
+        fn view(&self) -> View<u64> {
+            crate::list_box("list", "Sources", self.0.clone(), |id| id)
+        }
+        fn update(&mut self, _: u64, _: &mut Context<u64>) {
+            self.0 = self.1.take().unwrap();
+        }
+    }
+    let rows = |id, keys: Option<[&str; 2]>| {
+        let list = crate::Rows::new([
+            crate::Item::new(id, "Calendar"),
+            crate::Item::new(id + 1, "Calendar"),
+        ])
+        .unwrap();
+        if let Some(keys) = keys {
+            list.with_selection_keys(keys.map(String::from))
+        } else {
+            list
+        }
+    };
+    for (from, to, expected) in [
+        (Some(["x", "a"]), Some(["y", "a"]), 21),
+        (Some(["x", "a"]), Some(["a", "y"]), 20),
+        (Some(["a", "a"]), Some(["y", "a"]), 20),
+        (Some(["x", "a"]), Some(["a", "a"]), 20),
+        (Some(["x", "a"]), Some(["y", "b"]), 20),
+        (Some(["x", "a"]), None, 20),
+        (None, Some(["y", "a"]), 20),
+    ] {
+        let mut ui = Session::new(Model(rows(10, from), Some(rows(20, to))), 380., 240.);
+        assert!(ui.input("list", Input::Select(11)));
+
+        ui.dispatch(0);
+        assert_eq!(ui.node("list").unwrap().selected, Some(expected));
+        assert!(!ui.input("list", Input::Open(11)));
+    }
+}

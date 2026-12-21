@@ -117,6 +117,15 @@ impl<M: App> Session<M> {
                             .or(retained)
                             .filter(visible)
                             .or_else(|| {
+                                if explicit.is_some() || same_rows {
+                                    return None;
+                                }
+                                let Control::List { rows: old, .. } = &current?.control else {
+                                    return None;
+                                };
+                                rows.selection_from(old, retained?).filter(visible)
+                            })
+                            .or_else(|| {
                                 if viewport.as_ref()?.above.is_none() || explicit.is_some() || self.focused() != Some(key) {
                                     return None;
                                 }
