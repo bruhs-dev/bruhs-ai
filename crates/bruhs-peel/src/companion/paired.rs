@@ -364,6 +364,7 @@ impl Paired {
     fn select(&mut self, host: &Computer, cx: &mut Context<Action>) {
         if let Some(remember) = &host.remember {
             if let Err(reason) = remember() {
+                self.clear_link(cx);
                 self.screen = Screen::Error(reason);
                 return;
             }
@@ -489,11 +490,9 @@ impl App for Paired {
         self.foreground = active;
         if !active {
             self.pause_link(cx);
-        }
-        let active = active && self.incoming.is_none() && self.link.is_none();
-        if !active {
             self.pause_connect(cx);
         }
+        let active = active && self.incoming.is_none() && self.link.is_none();
         if let Screen::Relay(page) = &mut self.screen {
             if !active {
                 page.deactivate(cx);
@@ -638,6 +637,7 @@ impl App for Paired {
                     }
                 }
             }
+            Event::Manage if self.link.is_some() => {}
             Event::Manage => {
                 if let Screen::Choose(hosts, _) = &self.screen {
                     if hosts.iter().any(|h| h.manage.is_some()) {
@@ -673,10 +673,10 @@ impl App for Paired {
             Event::Setup(event) => self.setup_action(event, cx),
             Event::Disconnect => self.reset(cx),
             Event::Resume(host) => {
-                if host.task {
-                    self.clear_link(cx);
-                }
                 if matches!(self.screen, Screen::Loading) {
+                    if host.task {
+                        self.clear_link(cx);
+                    }
                     self.connect(&host, false, cx);
                 }
             }
@@ -704,15 +704,9 @@ impl App for Paired {
                 });
             }
             Event::Found(hosts) => {
-                self.link = None;
-                cx.cancel("linked-history");
-                let rows = Rows::new(hosts.iter().map(|host| {
-                    let key = self.next_host;
-                    self.next_host = self.next_host.wrapping_add(1);
-                    host.item(key)
-                }))
-                .expect("unique host identifiers");
-                self.screen = Screen::Choose(hosts, rows);
+                if matches!(self.screen, Screen::Loading) {
+                    self.show_hosts(hosts);
+                }
             }
             Event::Choose(key) => {
                 let Screen::Choose(hosts, rows) = &self.screen else {
@@ -724,11 +718,19 @@ impl App for Paired {
                 let Some(index) = rows.position(key) else {
                     return;
                 };
-                let host = hosts[index].clone();
+                let Some(host) = selection::eligible_hosts(hosts, self.link.is_some())
+                    .nth(index)
+                    .cloned()
+                else {
+                    return;
+                };
                 self.link_error = None;
                 self.select(&host, cx);
             }
             Event::Connected(catalog) => {
+                if matches!(self.screen, Screen::Choose(..)) {
+                    return;
+                }
                 let Catalog {
                     save_link,
                     management,
@@ -822,7 +824,9 @@ impl Paired {
             }
             Screen::Relay(page) => return page.view(self.mode),
             Screen::Management(page) => return page.view(self.mode, bounds),
-            Screen::Choose(hosts, rows) if cfg!(target_os = "ios") && !hosts.is_empty() => {
+            Screen::Choose(hosts, rows)
+                if (cfg!(target_os = "ios") || self.link.is_some()) && !hosts.is_empty() =>
+            {
                 return self.chooser(hosts, rows, bounds)
             }
             Screen::Choose(hosts, rows) => {

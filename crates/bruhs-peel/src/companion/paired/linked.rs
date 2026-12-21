@@ -12,6 +12,7 @@ mod view;
 
 pub type SaveLink = Arc<dyn Fn(&str, &str, &str) -> Result<(), Failure> + Send + Sync>;
 
+#[derive(Clone)]
 pub struct Offer {
     key: Uuid,
     epoch: u64,
@@ -19,6 +20,7 @@ pub struct Offer {
     prompt: Option<LinkedPrompt>,
 }
 
+#[derive(Clone)]
 enum Route {
     Existing(String),
     Create(MobileLinkTarget),
@@ -65,6 +67,14 @@ impl Review {
             error: None,
         }
     }
+    pub(super) fn can_choose(&self, hosts: &[Computer]) -> bool {
+        self.offer.can_choose(hosts)
+    }
+
+    pub(super) fn dismiss(&self) -> Event {
+        Event::Linked(Link::Dismiss(self.offer.key))
+    }
+
     pub(super) fn saving(&self) -> bool {
         matches!(self.phase, Phase::Saving | Phase::RefreshAfterSave)
     }
@@ -140,6 +150,10 @@ impl Offer {
         })
     }
 
+    fn can_choose(&self, hosts: &[Computer]) -> bool {
+        matches!(self.route, Route::Create(_)) && hosts.iter().any(|h| !h.task)
+    }
+
     fn thread(&self) -> Option<&str> {
         match &self.route {
             Route::Existing(id) => Some(id),
@@ -211,6 +225,7 @@ impl Paired {
         }
         match &self.screen {
             Screen::Open(inbox) => offer.destination(inbox).is_some(),
+            Screen::Choose(hosts, _) => self.recover_saved && offer.can_choose(hosts),
             Screen::Loading => self.recover_saved,
             Screen::Waiting(page) => page.connecting(),
             _ => false,
@@ -246,6 +261,9 @@ impl Paired {
     pub(super) fn attach_link(&mut self, inbox: &Inbox) {
         if let Some(review) = &mut self.link {
             if let Some(expected) = review.offer.destination(inbox) {
+                let offer = Arc::make_mut(&mut review.offer);
+                offer.epoch = self.next_retry;
+                offer.key = Uuid::new_v4();
                 review.expected = expected.to_owned();
             } else {
                 self.link = None;
@@ -294,6 +312,20 @@ impl Paired {
                     inbox.set_foreground(false, cx);
                 }
                 self.link = Some(Box::new(review));
+                if let Screen::Choose(hosts, _) = &self.screen {
+                    self.show_hosts(hosts.clone());
+                }
+            }
+            return;
+        }
+        if let (Screen::Choose(hosts, _), Link::Dismiss(id)) = (&self.screen, &event) {
+            if self
+                .link
+                .as_ref()
+                .is_some_and(|review| review.offer.key == *id)
+            {
+                self.link = None;
+                self.show_hosts(hosts.clone());
             }
             return;
         }

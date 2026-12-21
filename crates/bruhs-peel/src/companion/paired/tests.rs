@@ -236,3 +236,165 @@ fn reconnect_is_unavailable_for_denial_storage_and_task_hosts() {
         assert!(ui.take_requests().is_empty());
     }
 }
+
+#[test]
+fn phone_link_host_selection_requires_a_fresh_desktop_choice_and_hides_task_hosts() {
+    let choices = || {
+        vec![
+            Computer::task_host("Tasks".into(), || panic!("task connection")),
+            Computer::new("Laptop".into(), || panic!("wrong computer")),
+            Computer::new("Desktop".into(), || Err(Failure::Access)),
+        ]
+    };
+    for cold in [false, true] {
+        let app = Paired::new(|| panic!("unexpected lookup"))
+            .with_restore(move || Ok(Launch::Choose(choices())));
+        let mut ui = Session::with_scroll_areas(app, 390., 640.);
+        let link = "bruhs://new?pr=demo%2Fgarden%2342";
+        let ids = |ui: &Session<Paired>| {
+            let Control::List { rows, .. } = &ui.node("hosts").unwrap().control else {
+                unreachable!()
+            };
+            rows.items().iter().map(|item| item.id).collect::<Vec<_>>()
+        };
+        if cold {
+            assert!(ui.open_url(link));
+            complete_read(&mut ui);
+        } else {
+            complete_read(&mut ui);
+            assert!(!ui.open_url("bruhs://thread/test?prompt=Keep"));
+            let old = ids(&ui);
+            assert!(
+                ui.open_url(link),
+                "linked pull request unavailable on the computer chooser"
+            );
+            ui.dispatch(Action::Connection(Event::Choose(old[0])));
+        }
+        let offered = ids(&ui);
+        assert_eq!(
+            offered.len(),
+            2,
+            "task-only host offered for a linked draft"
+        );
+        assert!(ui.node("choose-link-host").is_some());
+        assert!(ui.node("prepare-linked-draft").is_none());
+        assert!(ui.take_requests().is_empty());
+        assert!(!ui.open_url(link));
+        let Control::Button { action, .. } = &ui.node("dismiss-link").unwrap().control else {
+            unreachable!()
+        };
+        let stale = action.clone();
+        assert!(ui.input("dismiss-link", Input::Activate));
+        assert_eq!(ids(&ui).len(), 3);
+        assert!(ui.open_url(link));
+        ui.dispatch(stale);
+        ui.dispatch(Action::Connection(Event::Choose(offered[1])));
+        assert!(ui.take_requests().is_empty());
+        let selected = ids(&ui)[1];
+        ui.set_active(false);
+        ui.dispatch(Action::Connection(Event::Choose(selected)));
+        assert!(ui.take_requests().is_empty());
+        ui.set_active(true);
+        assert!(ui.input("hosts", Input::Open(selected)));
+        complete_read(&mut ui);
+        assert!(ui.node("error").is_some());
+        assert!(ui.node("link-heading").is_none());
+        assert!(ui.take_requests().is_empty());
+    }
+}
+
+#[test]
+fn phone_link_host_foreground_activation_keeps_an_in_flight_connection_until_backgrounded() {
+    for pause in [false, true] {
+        let app = Paired::new(|| panic!("unexpected list")).with_restore(|| {
+            Ok(Launch::Resume(Computer::new("Laptop".into(), || {
+                Err(Failure::Access)
+            })))
+        });
+        let mut ui = Session::with_scroll_areas(app, 390., 844.);
+        assert!(ui.open_url("bruhs://new?prompt=New"));
+        complete_read(&mut ui);
+        let ready = ui.take_requests().pop().unwrap().run().unwrap();
+        if pause {
+            ui.set_active(false);
+        }
+        ui.set_active(true);
+        if pause {
+            assert!(!ui.complete(ready));
+            assert!(ui.input("reconnect", Input::Activate));
+            complete_read(&mut ui);
+        } else {
+            assert!(
+                ui.complete(ready),
+                "activation canceled an in-flight saved computer review"
+            );
+        }
+        assert!(ui.node("error").is_some());
+        assert!(ui.node("link-heading").is_none());
+        assert!(ui.take_requests().is_empty());
+    }
+}
+
+#[test]
+fn phone_link_host_chooser_stays_bound_to_the_offer_until_a_desktop_is_selected() {
+    let hosts = vec![
+        Computer::task_host("Tasks".into(), || panic!("task selected")),
+        Computer::new("Desktop".into(), || panic!("automatic selection")),
+    ];
+    let app =
+        Paired::new(|| panic!("unexpected list")).with_restore(move || Ok(Launch::Choose(hosts)));
+    let mut ui = Session::with_scroll_areas(app, 320., 260.);
+    assert!(ui.open_url("bruhs://new?prompt=Keep"));
+    complete_read(&mut ui);
+    let list = ui.node("hosts").unwrap().bounds;
+    let cancel = ui.node("dismiss-link").unwrap().bounds;
+    assert!(list.height >= 44. && cancel.height >= 44.);
+    assert!(list.y + list.height <= cancel.y && cancel.y + cancel.height <= 260.);
+    ui.dispatch(Action::Connection(Event::Resume(Computer::task_host(
+        "Other".into(),
+        || panic!("stale task host"),
+    ))));
+    assert!(
+        ui.node("choose-link-host").is_some(),
+        "stale resume cleared the linked computer choice"
+    );
+    ui.dispatch(Action::Connection(Event::Connected(Arc::new(
+        Catalog::new(vec![], Default::default(), |_, _| panic!("stale read")),
+    ))));
+    assert!(
+        ui.node("choose-link-host").is_some(),
+        "unselected computer replaced the chooser"
+    );
+    assert!(ui.take_requests().is_empty());
+}
+
+#[test]
+fn phone_link_host_never_forwards_thread_ids_or_prepares_a_task_only_draft() {
+    for tasks_only in [false, true] {
+        let mut hosts = vec![Computer::task_host("Tasks".into(), || {
+            panic!("task selected")
+        })];
+        if !tasks_only {
+            hosts.push(Computer::new("Desktop".into(), || {
+                panic!("automatic selection")
+            }));
+        }
+        let app = Paired::new(|| panic!("unexpected list"))
+            .with_restore(move || Ok(Launch::Choose(hosts)));
+        let mut ui = Session::with_scroll_areas(app, 390., 640.);
+        assert!(ui.open_url(if tasks_only {
+            "bruhs://new?prompt=Keep"
+        } else {
+            "bruhs://thread/test?prompt=Keep"
+        }));
+        complete_read(&mut ui);
+        assert!(ui.node("hosts").is_some());
+        assert!(ui.node("choose-link-host").is_none());
+        assert!(ui.node("prepare-linked-draft").is_none());
+        assert!(!ui.open_url("bruhs://thread/test?prompt=Keep"));
+        if tasks_only {
+            assert!(!ui.open_url("bruhs://new?prompt=Keep"));
+        }
+        assert!(ui.take_requests().is_empty());
+    }
+}

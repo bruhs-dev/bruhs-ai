@@ -7,12 +7,15 @@ use bruhs_peel::companion::{
     commands::Outcome,
     pages::{Data, Request},
 };
+use objc2::MainThreadOnly;
+use objc2_ui_kit::{NSObjectUIAccessibility, UITableView};
 
 const REPO:&str="https://bruhs.ai/prompt#/new?prompt=Review+the+garden+guide&repo=demo%2Fgarden&provider=codex&model=gpt-5";
 const PULL: &str = "bruhs://new?prompt=Review+the+garden+guide&pr=demo%2Fgarden%2342";
 const TEXT: &str = "Review the garden guide";
 const CREATED: &str = "created";
 const ID: Uuid = Uuid::from_u128(225);
+static SELECTED: AtomicUsize = AtomicUsize::new(0);
 static COMMANDS: AtomicUsize = AtomicUsize::new(0);
 static CHECKS: AtomicUsize = AtomicUsize::new(0);
 
@@ -26,9 +29,29 @@ fn value(repo: bool) -> String {
 
 pub(super) fn app(mode: &'static str) -> Paired {
     let repo = mode == "repo-link";
-    let no_text = mode == "pr-only";
+    let no_text = matches!(mode, "pr-only" | "pr-choose" | "pr-restore");
+    let choose = mode == "pr-choose";
+    let cold = choose || mode == "pr-restore";
+    let origin = if choose {
+        "https://desktop.invalid"
+    } else {
+        "https://test.invalid"
+    };
     Paired::new(|| panic!("unexpected switch")).with_restore(move || {
-        let host = Computer::new("Test laptop".into(), move || {
+        if cold {
+            let start = Instant::now();
+            while !RESTORE.load(Ordering::SeqCst) {
+                assert!(start.elapsed() < Duration::from_secs(15));
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        }
+        let name = if choose {
+            "Test desktop"
+        } else {
+            "Test laptop"
+        };
+        let host = Computer::new(name.into(), move || {
+            assert_eq!(SELECTED.load(Ordering::SeqCst), usize::from(choose));
             let mut connection = crate::ios::read_only();
             connection
                 .device
@@ -120,8 +143,21 @@ pub(super) fn app(mode: &'static str) -> Paired {
             }));
             Ok(catalog)
         })
-        .with_origin("https://test.invalid");
-        Ok(Launch::Resume(host))
+        .with_origin(origin)
+        .on_select(|| {
+            assert_eq!(SELECTED.fetch_add(1, Ordering::SeqCst), 0);
+            Ok(())
+        });
+        if choose {
+            let other = Computer::new("Test laptop".into(), || panic!("wrong laptop"))
+                .with_origin("https://test.invalid");
+            let task =
+                Computer::task_host("Test tasks".into(), || panic!("task host opened from link"))
+                    .with_origin("https://tasks.invalid");
+            Ok(Launch::Choose(vec![other, task, host]))
+        } else {
+            Ok(Launch::Resume(host))
+        }
     })
 }
 
@@ -131,7 +167,14 @@ pub(super) fn check(root: &UIView, mode: &'static str) -> Option<&'static str> {
     if mode == "invalid-link" {
         return invalid(root);
     }
-    let no_text = mode == "pr-only";
+    let no_text = matches!(mode, "pr-only" | "pr-choose" | "pr-restore");
+    let choose = mode == "pr-choose";
+    let cold = choose || mode == "pr-restore";
+    let origin = if choose {
+        "https://desktop.invalid"
+    } else {
+        "https://test.invalid"
+    };
     let url = if no_text {
         "bruhs://new?pr=demo%2Fgarden%2342"
     } else if repo {
@@ -179,6 +222,69 @@ pub(super) fn check(root: &UIView, mode: &'static str) -> Option<&'static str> {
         "confirm-checkout"
     };
     match step {
+        0 if cold => {
+            control(root, "loading")?;
+            assert!(peel::open_test_url(url));
+            RESTORE.store(true, Ordering::SeqCst);
+            STAGE.set(if choose { 5 } else { 1 });
+            return None;
+        }
+        5 | 6 => {
+            let list = control(root, "hosts")?
+                .downcast::<UITableView>()
+                .expect("saved computers");
+            assert!(list.indexPathForSelectedRow().is_none());
+            assert_eq!(list.numberOfRowsInSection(0), 2);
+            assert_eq!(
+                spoken(root, "choose-link-host"),
+                "Choose the computer for this linked draft."
+            );
+            let caption = control(root, "choose-link-host")?
+                .downcast::<UILabel>()
+                .expect("caption");
+            let mut size = caption.bounds().size;
+            size.height = f64::MAX;
+            assert!(
+                caption.sizeThatFits(size).height <= caption.bounds().size.height + 1.,
+                "clipped chooser explanation"
+            );
+            let label = |index| {
+                super::super::row(&list, index)
+                    .accessibilityLabel(root.mtm())
+                    .expect("computer name and origin")
+                    .to_string()
+            };
+            assert_eq!(label(0), "Test laptop, https://test.invalid");
+            assert_eq!(label(1), "Test desktop, https://desktop.invalid");
+            assert!(control(root, "prepare-linked-draft").is_none());
+            assert!(control(root, "manage-connections").is_none());
+            assert!(button(root, "dismiss-link").bounds().size.height >= 44.);
+            assert_eq!(SELECTED.load(Ordering::SeqCst), 0);
+            assert_eq!(COMMANDS.load(Ordering::SeqCst), 0);
+            assert!(!peel::open_test_url(url));
+            if step == 5 {
+                if capture("chooser") {
+                    return None;
+                }
+                activate(root, "dismiss-link");
+                STAGE.set(7);
+            } else {
+                super::super::connections::select(&list, 1);
+                STAGE.set(1);
+            }
+            return None;
+        }
+        7 => {
+            let list = control(root, "hosts")?
+                .downcast::<UITableView>()
+                .expect("saved computers");
+            assert_eq!(list.numberOfRowsInSection(0), 3);
+            assert!(control(root, "choose-link-host").is_none());
+            assert!(!peel::open_test_url("bruhs://thread/phone-1?prompt=No"));
+            assert!(peel::open_test_url(url));
+            STAGE.set(6);
+            return None;
+        }
         0 => {
             control(root, "results")?;
             assert!(peel::open_test_url("bruhs://new?prompt=Two&repo=bad"));
@@ -207,7 +313,7 @@ pub(super) fn check(root: &UIView, mode: &'static str) -> Option<&'static str> {
             } else {
                 assert_eq!(spoken(root, "linked-text"), TEXT);
             }
-            assert_eq!(spoken(root, "linked-host"), "https://test.invalid");
+            assert_eq!(spoken(root, "linked-host"), origin);
             assert!(spoken(root, "linked-target").contains(if repo {
                 "demo/garden"
             } else {
@@ -248,7 +354,7 @@ pub(super) fn check(root: &UIView, mode: &'static str) -> Option<&'static str> {
             } else {
                 assert_eq!(spoken(root, "linked-text"), TEXT);
             }
-            assert_eq!(spoken(root, "linked-host"), "https://test.invalid");
+            assert_eq!(spoken(root, "linked-host"), origin);
             assert!(button(root, "close-progress").isEnabled());
             show("without-project");
             show(choice);
@@ -268,6 +374,7 @@ pub(super) fn check(root: &UIView, mode: &'static str) -> Option<&'static str> {
             );
             assert!(button(root, "send").isEnabled());
             assert_eq!(spoken(root, "status"), "Garden");
+            assert_eq!(SELECTED.load(Ordering::SeqCst), usize::from(choose));
             assert_eq!(COMMANDS.load(Ordering::SeqCst), 2);
             let writes = usize::from(!no_text);
             assert_eq!(WRITES.load(Ordering::SeqCst), writes);

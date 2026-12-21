@@ -1398,3 +1398,67 @@ fn phone_pull_link_parser_errors_leave_the_draft_intact_and_hide_url_contents() 
         assert!(ui.take_requests().is_empty());
     }
 }
+
+#[test]
+fn phone_link_host_cold_restore_keeps_the_review_after_preparing_on_the_saved_computer() {
+    use crate::companion::{
+        commands::Outcome,
+        pages::{Data, Request},
+        paired::{Catalog, Computer, Launch},
+    };
+    use bruhs_models::mobile::{MobileAction, MobileLinkStatus, MobileLinkedDraft};
+
+    let app = Paired::new(|| panic!("unexpected host switch")).with_restore(|| {
+        let host = Computer::new("Laptop".into(), || {
+            let mut model = inbox(true, "Saved");
+            let mut connection = model.pages.connection.take().unwrap();
+            connection.device.scopes.insert(MobileScope::LinkedDrafts);
+            let link_id = Uuid::from_u128(86);
+            connection.submit = Some(Arc::new(move |action| {
+                assert!(matches!(action, MobileAction::OpenLinkedDraft { .. }));
+                Ok(Outcome::Opened(link_id))
+            }));
+            connection.drafts.as_mut().unwrap().save = Arc::new(|_, _| panic!("unconfirmed save"));
+            connection.read = Arc::new(move |request| {
+                assert!(matches!(request,Request::Link(id) if id==link_id));
+                Ok(Data::Linked(MobileLinkedDraft {
+                    link_id,
+                    state: MobileLinkStatus::Ready {
+                        thread_id: "test".into(),
+                        model: "gpt-5".into(),
+                        model_fallback: false,
+                        without_project: false,
+                    },
+                }))
+            });
+            Ok(Catalog::new(vec![], Default::default(), |_, _| {
+                panic!("unconfirmed read")
+            })
+            .with_connection(connection))
+        })
+        .with_origin("https://saved.invalid");
+        Ok(Launch::Resume(host))
+    });
+    let mut ui = Session::with_scroll_areas(app, 390., 844.);
+    assert!(ui.open_url("bruhs://new?prompt=Keep"));
+    let complete = |ui: &mut Session<Paired>| {
+        let mut requests = ui.take_requests();
+        assert_eq!(requests.len(), 1);
+        assert!(ui.complete(requests.pop().unwrap().run().unwrap()));
+    };
+    complete(&mut ui);
+    complete(&mut ui);
+    assert_eq!(
+        ui.node("linked-host").unwrap().control.name(),
+        "https://saved.invalid"
+    );
+    assert!(ui.take_requests().is_empty());
+    assert!(ui.input("prepare-linked-draft", Input::Activate));
+    complete(&mut ui);
+    complete(&mut ui);
+    let open = ui
+        .node("open-linked-draft")
+        .expect("saved computer dropped the prepared review after cold restore");
+    assert_eq!(open.control.name(), "Append to saved draft");
+    assert!(ui.take_requests().is_empty());
+}

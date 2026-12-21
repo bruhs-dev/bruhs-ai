@@ -183,15 +183,40 @@ pub(in crate::companion) fn task_rows(mode: ThemeMode, bounds: Rect, rows: Rows)
     .rows(rows, Some(asset!("list-checks")))
 }
 
+pub(super) fn eligible_hosts(hosts: &[Computer], linked: bool) -> impl Iterator<Item = &Computer> {
+    hosts.iter().filter(move |host| !linked || !host.task)
+}
+
 impl Paired {
+    pub(super) fn show_hosts(&mut self, hosts: Arc<Vec<Computer>>) {
+        self.link = self.link.take().filter(|review| review.can_choose(&hosts));
+        let rows = Rows::new(eligible_hosts(&hosts, self.link.is_some()).map(|host| {
+            let key = self.next_host;
+            self.next_host = self.next_host.wrapping_add(1);
+            host.item(key)
+        }))
+        .expect("unique host identifiers");
+        self.screen = Screen::Choose(hosts, rows)
+    }
+
     pub(super) fn chooser(&self, hosts: &[Computer], rows: &Rows, bounds: Rect) -> View<Action> {
-        let compact = bounds.height < 300.;
+        let linked = self.link.is_some();
+        let compact = bounds.height < if linked { 460. } else { 300. };
         let vertical = if compact { 4 } else { 16 };
         let gap = if compact { 4 } else { 8 };
-        let s = Layout::new(self.mode, bounds);
+        let s = Layout {
+            compact,
+            ..Layout::new(self.mode, bounds)
+        };
         let p = prose_for(self.mode);
         let title = s.heading("connections", "Connections");
-        let size = display(14).min(if compact { 16 } else { 20 });
+        let size = display(14).min(if compact {
+            16
+        } else if linked {
+            28
+        } else {
+            20
+        });
         let height = (size * 2 + 12).max(44);
         let action = |key, text: &str, icon, action| {
             button(key, text, Action::Connection(action))
@@ -205,7 +230,39 @@ impl Paired {
                     ..Default::default()
                 })
         };
-        let mut actions = vec![if self.present.is_some() {
+        let mut views = vec![title];
+        if linked {
+            let message = "Choose the computer for this linked draft.";
+            let size = if compact {
+                s.strong.size.min(16)
+            } else {
+                s.strong.size
+            };
+            let style = TextStyle {
+                size,
+                foreground: s.strong.foreground,
+                ..s.muted
+            };
+            let width = f64::from(s.width);
+            let lines = style
+                .wrapped_lines(message, width, 6)
+                .and_then(|n| u16::try_from(n).ok())
+                .unwrap_or_else(|| {
+                    crate::companion::conversation::review_lines(message, width, size, 6)
+                });
+            views.push(
+                label("choose-link-host", message)
+                    .height(lines * (size + 8))
+                    .control_style(ControlStyle {
+                        text: style,
+                        wrap_label: true,
+                        ..Default::default()
+                    }),
+            );
+        }
+        let mut actions = vec![if let Some(review) = &self.link {
+            action("dismiss-link", "Cancel", None, review.dismiss())
+        } else if self.present.is_some() {
             action(
                 "disconnect",
                 "Connect a computer",
@@ -215,7 +272,7 @@ impl Paired {
         } else {
             action("disconnect", "Back", None, Event::Disconnect)
         }];
-        if hosts.iter().any(|h| h.manage.is_some()) {
+        if self.link.is_none() && hosts.iter().any(|h| h.manage.is_some()) {
             actions.push(action(
                 "manage-connections",
                 "Manage connections",
@@ -225,7 +282,8 @@ impl Paired {
         }
         let free = bounds.height
             - f64::from(2 * vertical + gap * 2)
-            - title.natural_height()
+            - views.iter().map(|v| v.natural_height()).sum::<f64>()
+            - if linked { f64::from(gap) } else { 0. }
             - f64::from(height + gap) * f64::from(if actions.len() > 1 { 2u16 } else { 1u16 });
         let limit = free.max(44.).to_u16_saturating();
         let mut total = 0u16;
@@ -240,7 +298,7 @@ impl Paired {
         })
         .without_default_selection()
         .height(total.min(limit));
-        let mut views = vec![title, choices];
+        views.push(choices);
         views.extend(actions);
         views.push(spacer());
         column(views).padding_xy(16, vertical).gap(gap)

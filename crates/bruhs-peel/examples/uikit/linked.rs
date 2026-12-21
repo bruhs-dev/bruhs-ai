@@ -44,6 +44,8 @@ pub(super) fn mode() -> Option<&'static str> {
         "repo-link",
         "pull-link",
         "pr-only",
+        "pr-restore",
+        "pr-choose",
         "invalid-link",
     ]
     .into_iter()
@@ -59,7 +61,10 @@ fn expected(mode: &str) -> String {
 }
 
 pub(super) fn app(mode: &'static str) -> Paired {
-    if matches!(mode, "repo-link" | "pull-link" | "pr-only" | "invalid-link") {
+    if matches!(
+        mode,
+        "repo-link" | "pull-link" | "pr-only" | "pr-restore" | "pr-choose" | "invalid-link"
+    ) {
         return prepare::app(mode);
     }
     Paired::new(|| panic!("unexpected computer switch")).with_restore(move || {
@@ -121,7 +126,10 @@ pub(super) fn app(mode: &'static str) -> Paired {
 }
 
 pub(super) fn check(root: &UIView, mode: &'static str) -> Option<&'static str> {
-    if matches!(mode, "repo-link" | "pull-link" | "pr-only" | "invalid-link") {
+    if matches!(
+        mode,
+        "repo-link" | "pull-link" | "pr-only" | "pr-restore" | "pr-choose" | "invalid-link"
+    ) {
         return prepare::check(root, mode);
     }
     thread_local! {static STAGE:Cell<u8>=const{Cell::new(0)};}
