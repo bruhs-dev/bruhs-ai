@@ -770,3 +770,39 @@ fn inbox_sign_in_hint_cancel_reconnect_and_disconnect_are_scoped() {
         ]
     );
 }
+
+#[test]
+fn inbox_delayed_reconnect_cannot_switch_to_another_account() {
+    let requests = Rc::new(RefCell::new(Vec::new()));
+    let calls = requests.clone();
+    let mut ui = manage(InboxService::new(move |request| {
+        calls.borrow_mut().push(request);
+        std::future::ready(InboxData {
+            mail: Some(vec![
+                mail(InboxProvider::Google, "a"),
+                mail(InboxProvider::Microsoft, "b"),
+            ]),
+            ..Default::default()
+        })
+    }));
+    let peel::Control::Button { action, .. } = &ui.node("inbox-mail").unwrap().control else {
+        panic!("Expected Reconnect")
+    };
+    let stale = action.clone();
+    let id = ui.model().dock.inbox.row_id(1);
+    assert!(ui.input("inbox-accounts", Input::Open(id)));
+    ui.dispatch(stale);
+    assert!(
+        requests.borrow().as_slice() == [InboxRequest::List],
+        "Reconnect started for a different account"
+    );
+    assert!(ui.input("inbox-mail", Input::Activate));
+    assert_eq!(
+        requests.borrow().last(),
+        Some(&InboxRequest::Mail {
+            provider: InboxProvider::Microsoft,
+            reconnect: Some("b".into()),
+            hint: Some("b@example.test".into()),
+        })
+    );
+}

@@ -5,6 +5,13 @@ mod attachments;
 mod recovery;
 mod view;
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Update {
+    Event(MailStreamEvent),
+    Disconnected,
+    Unreadable,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Scope {
     pub host: String,
@@ -624,7 +631,7 @@ impl Inbox {
                 if self.browse.needs_accounts() {
                     self.browse_event(browse::Change::Refresh, cx);
                 } else {
-                    cx.focus(origin);
+                    cx.focus_first_available(vec![origin, "mail-back", "mail-refresh"]);
                 }
             }
         }

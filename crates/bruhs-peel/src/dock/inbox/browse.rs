@@ -9,6 +9,7 @@ use peel::TextSnapshot;
 mod compose_tests;
 #[cfg(test)]
 mod durability_tests;
+mod live;
 #[cfg(test)]
 mod tests;
 mod triage;
@@ -23,6 +24,7 @@ const REFRESH: Key = "mail-refresh";
 
 #[derive(Clone)]
 pub(crate) enum Change {
+    Live(live::Event),
     Manage(u64, triage::Command),
     Refresh,
     Account(u64),
@@ -53,6 +55,7 @@ pub(super) struct Browse {
     snapshot: Option<Arc<MailboxesSnapshot>>,
     preferred: Option<String>,
     triage: triage::State,
+    live: live::State,
     accounts: Rows,
     account: usize,
     query: String,
@@ -65,6 +68,7 @@ pub(super) struct Browse {
     resume: Option<ReaderPosition>,
     thread: Option<Arc<ConnectedMailThread>>,
     index: usize,
+    reply_scope: u64,
     document: Option<TextSnapshot>,
     copied: Option<bool>,
     request: Option<InboxRequest>,
@@ -77,6 +81,7 @@ impl Browse {
     }
 
     fn send(&mut self, service: &InboxService, request: InboxRequest, cx: &mut Context<Action>) {
+        self.interrupt_live(&request, cx);
         self.error = None;
         self.request = Some(request.clone());
         let result = (service.send)(request);
@@ -86,6 +91,7 @@ impl Browse {
     }
 
     fn clear_detail(&mut self) {
+        self.live.removed = false;
         self.selected = None;
         self.resume = None;
         self.thread = None;
@@ -251,13 +257,21 @@ impl Browse {
     }
 
     fn update(&mut self, event: Change, service: &InboxService, cx: &mut Context<Action>) {
-        if !matches!(event, Change::Manage(..) | Change::Loaded(_)) {
+        if !matches!(
+            event,
+            Change::Live(_) | Change::Manage(..) | Change::Loaded(_)
+        ) {
             self.dismiss_question();
         }
         match event {
             Change::Manage(scope, command) => self.manage(scope, command, service, cx),
-            Change::Loaded(data) => self.load_result(service, &data, cx),
+            Change::Live(event) => self.live_event(event, service, cx),
+            Change::Loaded(data) => {
+                self.load_result(service, &data, cx);
+                self.live_settled(service, cx);
+            }
             Change::Refresh => {
+                self.listen(service, cx);
                 self.send(service, InboxRequest::Mailboxes, cx);
                 cx.focus(REFRESH);
             }
@@ -277,6 +291,7 @@ impl Browse {
                     self.clear_detail();
                     self.error = None;
                     self.request = None;
+                    self.live_settled(service, cx);
                     cx.focus(if self.rows.items().is_empty() {
                         QUERY
                     } else {
@@ -364,6 +379,7 @@ impl Inbox {
         self.leave_local(cx);
         self.leave_composer();
         cx.cancel(READ);
+        self.browse.stop_listening(cx);
         self.browse = Browse {
             next_id: self.browse.next_id + 1,
             triage: self.browse.triage.leave(),

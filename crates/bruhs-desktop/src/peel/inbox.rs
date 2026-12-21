@@ -23,6 +23,8 @@ use tokio::{
 mod browse;
 #[path = "inbox/compose.rs"]
 mod compose;
+#[path = "inbox/live.rs"]
+mod live;
 
 const CALENDAR_ERROR: &str = "Can't reach Google Calendar. Check the Bruhs server and refresh.";
 const MAIL_ERROR: &str = "Can't read mail accounts. Check your keychain and refresh.";
@@ -64,6 +66,7 @@ pub(super) fn service(runtime: Handle, mail: Connections) -> InboxService {
             draft_store.flush(server.mail_compose_origin().into(), checkpoint);
         }
     });
+    let service = live::listen(service, runtime.clone(), server.clone());
     let events = Arc::new(Mutex::new(None));
     service.with_events(move || {
         let events = events.clone();
@@ -134,6 +137,7 @@ async fn execute(
     if matches!(
         request,
         InboxRequest::Mailboxes
+            | InboxRequest::MailCounts
             | InboxRequest::Browse { .. }
             | InboxRequest::Thread { .. }
             | InboxRequest::ResolveMail { .. }
@@ -214,6 +218,7 @@ async fn mutate(
     match request {
         InboxRequest::Compose(_)
         | InboxRequest::Mailboxes
+        | InboxRequest::MailCounts
         | InboxRequest::Browse { .. }
         | InboxRequest::Thread { .. }
         | InboxRequest::ResolveMail { .. }

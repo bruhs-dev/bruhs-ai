@@ -406,3 +406,50 @@ fn connected_inbox_restored_sends_offer_only_the_relevant_explicit_recovery() {
         assert!(ui.node("mail-attach").is_none());
     }
 }
+
+#[test]
+fn connected_inbox_delayed_reply_never_changes_its_message() {
+    for key in ["mail-reply", "mail-reply-all"] {
+        let mut ui = desktop(answer);
+        launch(&mut ui);
+        assert!(ui.input(THREADS, Input::Activate));
+        settle(&mut ui);
+        let Control::Button { action, .. } = &ui.node(key).unwrap().control else {
+            panic!("Expected a reply button")
+        };
+        let stale = action.clone();
+        assert!(ui.input("mail-older", Input::Activate));
+        ui.dispatch(stale);
+        assert!(
+            ui.node("mail-write-body").is_none(),
+            "A delayed reply targeted a different message"
+        );
+        assert!(ui.input(key, Input::Activate));
+        assert_eq!(ui.take_focus(), Some("mail-write-body"));
+    }
+}
+
+#[test]
+fn connected_inbox_ambiguous_sender_cannot_receive_a_reply() {
+    let mut ui = desktop(|request| {
+        let mut result = answer(request);
+        if let Some(thread) = &mut result.thread {
+            let messages = &mut Arc::make_mut(thread).connected_mail.messages;
+            let mut other = messages[1].clone();
+            other.envelope.from[0].address = "other@example.test".into();
+            messages.push(other);
+        }
+        result
+    });
+    launch(&mut ui);
+    assert!(ui.input(THREADS, Input::Activate));
+    settle(&mut ui);
+    assert!(body(&ui).text().ends_with(NEWEST));
+    assert!(
+        ui.node("mail-reply").is_none(),
+        "An ambiguous mail envelope offered a reply"
+    );
+    assert!(ui.node("mail-reply-all").is_none());
+    assert!(ui.input("mail-older", Input::Activate));
+    assert!(ui.node("mail-reply").is_some());
+}

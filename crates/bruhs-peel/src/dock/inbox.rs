@@ -35,7 +35,7 @@ pub(crate) enum Edit {
     Access(u64),
     Grant(u64, Option<bool>),
     Calendar,
-    Reconnect,
+    Reconnect(u64),
     Confirm,
     MailOnly,
     Keep,
@@ -618,7 +618,7 @@ impl Inbox {
                         } else {
                             "Connect mail"
                         },
-                        edit(Edit::Reconnect),
+                        edit(Edit::Reconnect(self.row_id(self.selected))),
                     )
                     .enabled(idle),
                     button("inbox-disconnect", DISCONNECT_ACCOUNT, edit(Edit::Confirm))
@@ -873,7 +873,10 @@ impl Sidebar {
                     Target::Mail if account.mail.is_some() => {
                         self.edit_inbox(Edit::MailOnly, cx);
                     }
-                    Target::Mail => self.edit_inbox(Edit::Reconnect, cx),
+                    Target::Mail => {
+                        let id = inbox.row_id(index);
+                        self.edit_inbox(Edit::Reconnect(id), cx);
+                    }
                     Target::Calendar => self.edit_inbox(Edit::Calendar, cx),
                     Target::Show(id) => {
                         if let Some(i) = inbox.calendars.iter().position(|c| c.id == *id) {
@@ -935,11 +938,18 @@ impl Sidebar {
                         None => InboxRequest::Calendar { hint },
                     },
                     Edit::Sync => InboxRequest::Sync,
-                    Edit::Reconnect => InboxRequest::Mail {
-                        provider: account.provider,
-                        reconnect: mail,
-                        hint,
-                    },
+                    Edit::Reconnect(id)
+                        if inbox.index(id) == Some(inbox.selected)
+                            && (inbox.overview.details || mail.is_none())
+                            && inbox.confirming.is_none()
+                            && !inbox.adding =>
+                    {
+                        InboxRequest::Mail {
+                            provider: account.provider,
+                            reconnect: mail,
+                            hint,
+                        }
+                    }
                     Edit::Confirm | Edit::MailOnly => {
                         let calendar = if matches!(change, Edit::Confirm) {
                             account.calendar.as_ref().map(|s| s.account_id().into())

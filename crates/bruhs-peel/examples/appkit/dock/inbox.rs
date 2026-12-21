@@ -214,6 +214,9 @@ fn inbox_step(step: usize, captures: Option<std::path::PathBuf>) {
                         fill_editor(&editor,"Tuesday works for me.");
                     }
                     7 => {
+                        let reply = control(&window, "mail-write-body").downcast::<NSTextView>().expect("open reply");
+                        assert!(window.firstResponder().as_deref() == Some(&*reply));
+                        assert_eq!(reply.string().to_string(), "Tuesday works for me.");
                         save("reply.png");
                         press(&window,"mail-review");
                     }
@@ -229,6 +232,15 @@ fn inbox_step(step: usize, captures: Option<std::path::PathBuf>) {
                         press(&window,"mail-write-back");
                         let body=control(&window,"mail-body").downcast::<NSTextView>().expect("reply origin");
                         assert!(body.string().to_string().ends_with("Older saved body"));
+                        let position = control(&window, "mail-position").downcast::<NSTextField>().expect("message position");
+                        assert_eq!(position.stringValue().to_string(), "Message 1 of 3");
+                        assert!(window.firstResponder().as_deref() == Some(&*control(&window,"mail-reply-all")));
+                        save("reconnected.png");
+                        press(&window, "mail-newer");
+                        press(&window, "mail-newer");
+                        let updated = control(&window, "mail-body").downcast::<NSTextView>().expect("new message");
+                        assert!(updated.string().to_string().ends_with("New mail after reconnect"));
+                        println!("AppKit reconnected mid-reply and preserved text, focus and the original message");
                         println!("AppKit saved a synthetic reply and returned from review without sending");
                         press(&window, "mail-back");
                         let list = control(&window, "mail-threads")

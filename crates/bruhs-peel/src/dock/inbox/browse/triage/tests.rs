@@ -269,3 +269,81 @@ fn connected_inbox_only_removes_a_confirmed_disconnected_mailbox() {
     assert_eq!(items(&ui, "mail-accounts").len(), 1);
     assert!(ui.node("mail-remove").is_none());
 }
+
+#[test]
+fn connected_inbox_disconnect_mid_sync_keeps_the_reader_until_an_explicit_retry() {
+    let sent = Rc::new(Cell::new(0));
+    let calls = sent.clone();
+    let mut ui = desktop(move |request| match request {
+        InboxRequest::ResolveMail {
+            provider: Gmail,
+            mailbox,
+        } => {
+            assert_eq!(mailbox.as_deref(), Some("a"));
+            let mut row = connection(Gmail, "a");
+            if calls.get() == 2 {
+                row.id = Some("reconnected".into());
+            }
+            InboxData {
+                mail: Some(vec![row]),
+                ..Default::default()
+            }
+        }
+        InboxRequest::SyncSaved {
+            host,
+            provider: Gmail,
+            mailbox,
+            connection,
+            restart,
+        } => {
+            assert_eq!(host, "host");
+            assert_eq!(mailbox.as_deref(), Some("a"));
+            assert!(!restart);
+            calls.set(calls.get() + 1);
+            match calls.get() {
+                1 => progress("host", "a", false),
+                2 => InboxData {
+                    error: Some("Reconnect this account.".into()),
+                    ..Default::default()
+                },
+                3 => {
+                    assert_eq!(connection, "reconnected");
+                    progress("host", "a", true)
+                }
+                _ => panic!("No automatic retry"),
+            }
+        }
+        InboxRequest::Mailboxes if calls.get() == 2 => InboxData {
+            error: Some("Offline".into()),
+            ..Default::default()
+        },
+        _ => answer(request),
+    });
+    launch(&mut ui);
+    assert!(ui.input(THREADS, Input::Activate));
+    settle(&mut ui);
+    assert!(ui.input("mail-sync", Input::Activate));
+    settle(&mut ui);
+    assert_eq!(sent.get(), 2);
+    assert!(
+        ui.node("mail-body").is_some(),
+        "A failed sync hid the saved reader before reconnect"
+    );
+    assert!(body(&ui).text().ends_with(NEWEST));
+    assert!(ui
+        .node("mail-notice")
+        .unwrap()
+        .control
+        .name()
+        .starts_with("Reconnect"));
+    assert!(ui.input("mail-sync", Input::Activate));
+    settle(&mut ui);
+    assert_eq!(sent.get(), 3);
+    assert!(body(&ui).text().ends_with(NEWEST));
+    assert!(ui
+        .node("mail-notice")
+        .unwrap()
+        .control
+        .name()
+        .contains("finished"));
+}

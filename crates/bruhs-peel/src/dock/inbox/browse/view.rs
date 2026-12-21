@@ -27,7 +27,14 @@ pub(in crate::dock::inbox) fn timestamp(ms: i64) -> String {
 impl Browse {
     pub(super) fn rebuild_accounts(&mut self) {
         let mailboxes = &self.snapshot.as_ref().expect("loaded snapshot").mailboxes;
-        self.accounts = Rows::new((self.next_id..).zip(mailboxes).map(|(id, mailbox)| {
+        let start = self.next_id;
+        self.next_id += mailboxes.len() as u64 + 1;
+        self.account_rows(start);
+    }
+
+    pub(super) fn account_rows(&mut self, start: u64) {
+        let mailboxes = &self.snapshot.as_ref().expect("loaded snapshot").mailboxes;
+        self.accounts = Rows::new((start..).zip(mailboxes).map(|(id, mailbox)| {
             let label = if mailbox.account_label.is_empty() {
                 mailbox.provider.name()
             } else {
@@ -40,11 +47,26 @@ impl Browse {
             ))
         }))
         .expect("unique saved accounts");
-        self.next_id += mailboxes.len() as u64 + 1;
     }
 
     pub(super) fn rebuild_rows(&mut self, page: &MailThreadsPage) {
-        self.rows = Rows::new((self.next_id..).zip(&page.rows).map(|(id, thread)| {
+        let previous: std::collections::HashMap<_, _> = self
+            .page
+            .iter()
+            .flat_map(|p| &p.rows)
+            .zip(self.rows.items())
+            .map(|(row, item)| (row.external_id.as_str(), item.id))
+            .collect();
+        let mut used = std::collections::HashSet::new();
+        self.rows = Rows::new(page.rows.iter().map(|thread| {
+            let id = previous
+                .get(thread.external_id.as_str())
+                .copied()
+                .filter(|id| used.insert(*id))
+                .unwrap_or_else(|| {
+                    self.next_id += 1;
+                    self.next_id - 1
+                });
             let card = &thread.card;
             let sender = if card.unread {
                 format!("Unread · {}", card.sender)
@@ -58,10 +80,33 @@ impl Browse {
                 .footer(timestamp(card.message_at_ms), None)
         }))
         .expect("unique mail rows");
-        self.next_id += page.rows.len() as u64;
+    }
+
+    pub(super) fn detail(&self) -> Option<&bruhs_models::mail::MailMessageDetail> {
+        Self::matching_detail(self.thread.as_ref()?, self.index)
+    }
+
+    pub(super) fn matching_detail(
+        thread: &ConnectedMailThread,
+        index: usize,
+    ) -> Option<&bruhs_models::mail::MailMessageDetail> {
+        let messages = &thread.conversation.messages;
+        let id = &messages.get(index)?.id;
+        if id.trim().is_empty() || messages.iter().filter(|m| m.id == *id).count() != 1 {
+            return None;
+        }
+        let mut matches = thread
+            .connected_mail
+            .messages
+            .iter()
+            .filter(|m| m.id == *id);
+        let detail = matches.next()?;
+        matches.next().is_none().then_some(detail)
     }
 
     pub(super) fn show_message(&mut self) {
+        self.reply_scope = self.next_id;
+        self.next_id += 1;
         self.copied = None;
         self.document = None;
         let Some(thread) = &self.thread else { return };
@@ -70,15 +115,11 @@ impl Browse {
         };
         let mut text = TextBuffer::default();
         text.push(&timestamp(message.sent_at_ms));
-        if let Some(detail) = thread
-            .connected_mail
-            .messages
-            .iter()
-            .find(|m| m.id == message.id)
-        {
+        if let Some(detail) = self.detail() {
             let envelope = &detail.envelope;
             for (field, values) in [
                 ("From", &envelope.from),
+                ("Reply to", &envelope.reply_to),
                 ("To", &envelope.to),
                 ("Cc", &envelope.cc),
             ] {
@@ -363,6 +404,7 @@ impl Sidebar {
                     }),
             );
         }
+        browse.live_controls(&mut parts);
         parts.push(if browse.selected.is_some() {
             browse.reader(narrow)
         } else {
