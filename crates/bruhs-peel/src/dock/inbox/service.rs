@@ -9,6 +9,7 @@ use std::{future::Future, pin::Pin};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum InboxRequest {
+    Compose(Box<mail::Request>),
     Mailboxes,
     Browse {
         host: String,
@@ -76,6 +77,7 @@ pub enum InboxRequest {
 
 #[derive(Default)]
 pub struct InboxData {
+    pub compose: Option<Box<mail::Result>>,
     pub mailboxes: Option<Arc<MailboxesSnapshot>>,
     pub page: Option<Arc<MailThreadsPage>>,
     pub thread: Option<Arc<ConnectedMailThread>>,

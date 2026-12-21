@@ -308,6 +308,9 @@ impl Inbox {
 
 impl Sidebar {
     pub(crate) fn inbox_view(&self, compact: bool, bounds: Rect) -> View<Action> {
+        if let Some(composer) = &self.dock.inbox.composer {
+            return composer.view(bounds.width < 530.);
+        }
         let browse = &self.dock.inbox.browse;
         let sidebar = self.visible && !compact;
         let width = bounds.width
@@ -349,6 +352,7 @@ impl Sidebar {
         } else {
             browse.list(narrow)
         });
+        browse.compose_controls(&mut parts);
         browse.operation_controls(&mut parts, width < 780.);
         let pane = column(parts).gap(8).padding_xy(16, 6);
         row(sidebar

@@ -6,6 +6,13 @@ pub fn inbox(captures: Option<std::path::PathBuf>) -> std::io::Result<()> {
     peel::run("Peel checks", 1280, 900, model)
 }
 
+fn fill_editor(editor: &NSTextView, value: &str) {
+    // SAFETY: This empty fixture editor is on the main thread.
+    unsafe {
+        editor.insertText_replacementRange(&NSString::from_str(value), NSRange::new(0, 0));
+    }
+}
+
 fn inbox_step(step: usize, captures: Option<std::path::PathBuf>) {
     let delay = DispatchTime::try_from(std::time::Duration::from_millis(150)).expect("Inbox delay");
     DispatchQueue::main()
@@ -153,10 +160,7 @@ fn inbox_step(step: usize, captures: Option<std::path::PathBuf>) {
                         press(&window, "settings-close");
                         let editor = draft(&window);
                         assert!(window.makeFirstResponder(Some(&editor)));
-                        // SAFETY: This empty fixture editor is on the main thread.
-                        unsafe {
-                            editor.insertText_replacementRange(&NSString::from_str("keep 🍊"), NSRange::new(0, 0));
-                        }
+                        fill_editor(&editor, "keep 🍊");
                         let text: &NSText = &editor;
                         text.setSelectedRange(NSRange::new(5, 2));
                         press(&window, "apps");
@@ -186,7 +190,7 @@ fn inbox_step(step: usize, captures: Option<std::path::PathBuf>) {
                         assert!(body().string().to_string().ends_with("Older saved body"));
                         press(&window, "mail-sync");
                     }
-                    _ => {
+                    6 => {
                         let notice = control(&window, "mail-notice")
                             .downcast::<NSTextField>().expect("sync status");
                         assert_eq!(notice.stringValue().to_string(), "Gmail sync finished. 2 threads updated.");
@@ -195,6 +199,31 @@ fn inbox_step(step: usize, captures: Option<std::path::PathBuf>) {
                         assert!(body.string().to_string().ends_with("Older saved body"));
                         save("saved-after-sync.png");
                         println!("AppKit synthetic sync preserved the selected message");
+                        press(&window,"mail-reply-all");
+                        let editor=control(&window,"mail-write-body").downcast::<NSTextView>().expect("reply editor");
+                        assert!(window.firstResponder().as_deref()==Some(&*editor));
+                        let recipient=control(&window,"mail-write-to").downcast::<NSTextField>().expect("recipient");
+                        assert_eq!(recipient.stringValue().to_string(),"second@example.test");
+                        assert!(find_control(&window,"mail-send").is_none());
+                        fill_editor(&editor,"Tuesday works for me.");
+                    }
+                    7 => {
+                        save("reply.png");
+                        press(&window,"mail-review");
+                    }
+                    _ => {
+                        let preview=control(&window,"mail-preview").downcast::<NSTextView>().expect("reviewed draft");
+                        assert!(preview.string().to_string().contains("To: second@example.test"));
+                        assert!(preview.string().to_string().ends_with("Tuesday works for me."));
+                        assert!(window.firstResponder().as_deref()==Some(&*control(&window,"mail-edit-review")));
+                        assert!(find_control(&window,"mail-send").is_some());
+                        save("review.png");
+                        press(&window,"mail-edit-review");
+                        assert!(find_control(&window,"mail-send").is_none());
+                        press(&window,"mail-write-back");
+                        let body=control(&window,"mail-body").downcast::<NSTextView>().expect("reply origin");
+                        assert!(body.string().to_string().ends_with("Older saved body"));
+                        println!("AppKit saved a synthetic reply and returned from review without sending");
                         press(&window, "mail-back");
                         let list = control(&window, "mail-threads")
                             .downcast::<objc2_app_kit::NSTableView>().expect("restored mail list");
@@ -211,7 +240,7 @@ fn inbox_step(step: usize, captures: Option<std::path::PathBuf>) {
                 }
             })
             .is_ok();
-            if !ok || step == 6 {
+            if !ok || step == 8 {
                 std::process::exit(i32::from(!ok));
             }
             inbox_step(step + 1, captures);

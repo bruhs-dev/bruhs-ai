@@ -21,6 +21,8 @@ use tokio::{
 
 #[path = "inbox/browse.rs"]
 mod browse;
+#[path = "inbox/compose.rs"]
+mod compose;
 
 const CALENDAR_ERROR: &str = "Can't reach Google Calendar. Check the Bruhs server and refresh.";
 const MAIL_ERROR: &str = "Can't read mail accounts. Check your keychain and refresh.";
@@ -116,6 +118,9 @@ async fn execute(
     server: Option<&ServerClient>,
     request: InboxRequest,
 ) -> InboxData {
+    if let InboxRequest::Compose(request) = request {
+        return compose::execute(server, *request).await;
+    }
     if matches!(
         request,
         InboxRequest::Mailboxes
@@ -197,7 +202,8 @@ async fn mutate(
     data: &mut InboxData,
 ) -> Result<(), Failure> {
     match request {
-        InboxRequest::Mailboxes
+        InboxRequest::Compose(_)
+        | InboxRequest::Mailboxes
         | InboxRequest::Browse { .. }
         | InboxRequest::Thread { .. }
         | InboxRequest::ResolveMail { .. }

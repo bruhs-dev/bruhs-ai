@@ -387,3 +387,88 @@ impl Inbox {
         }
     }
 }
+
+impl Browse {
+    pub(in crate::dock::inbox) fn needs_accounts(&self) -> bool {
+        self.snapshot.is_none()
+    }
+
+    pub(in crate::dock::inbox) fn begin(
+        &self,
+        scope: u64,
+        entry: mail::Entry,
+    ) -> Option<(
+        mail::Scope,
+        String,
+        Option<bruhs_models::mail::MailReplyTarget>,
+        bruhs_models::mail::MailComposeContent,
+    )> {
+        use bruhs_models::mail::{reply_content, MailComposeContent, MailReplyTarget};
+        if scope != self.scope()
+            || self.request.is_some()
+            || self.triage.pending.is_some()
+            || self.triage.confirming.is_some()
+        {
+            return None;
+        }
+        let account = self.mailbox()?;
+        let scope = mail::Scope {
+            host: self.snapshot.as_ref()?.host_id.clone(),
+            mailbox: account.mailbox_id.clone(),
+            provider: account.provider,
+        };
+        let mut reply = None;
+        let mut content = MailComposeContent::default();
+        if let mail::Entry::Reply(all) = entry {
+            let thread = self.thread.as_ref()?;
+            let message = thread.conversation.messages.get(self.index)?;
+            let detail = thread
+                .connected_mail
+                .messages
+                .iter()
+                .find(|m| m.id == message.id)?;
+            content = reply_content(detail, message.direction, &account.account_label, all);
+            reply = Some(MailReplyTarget {
+                external_thread_id: thread.connected_mail.external_thread_id.clone(),
+                message_id: message.id.clone(),
+            });
+        }
+        Some((scope, account.account_label.clone(), reply, content))
+    }
+
+    pub(super) fn compose_controls(&self, parts: &mut Vec<View<Action>>) {
+        if self.mailbox().is_none() || self.request.is_some() || self.triage.confirming.is_some() {
+            return;
+        }
+        let entry = |key, title: &'static str, kind| {
+            button(
+                key,
+                title,
+                mail::action(mail::Event::Start(self.scope(), kind)),
+            )
+            .enabled(self.triage.pending.is_none())
+        };
+        if self.selected.is_none() {
+            parts.push(
+                row([
+                    entry("mail-new", "New email", mail::Entry::New),
+                    entry("mail-drafts", "Drafts", mail::Entry::Drafts),
+                ])
+                .height(32),
+            );
+        } else if self.thread.as_ref().is_some_and(|t| {
+            t.conversation
+                .messages
+                .get(self.index)
+                .is_some_and(|m| t.connected_mail.messages.iter().any(|d| d.id == m.id))
+        }) {
+            parts.push(
+                row([
+                    entry("mail-reply", "Reply", mail::Entry::Reply(false)),
+                    entry("mail-reply-all", "Reply all", mail::Entry::Reply(true)),
+                ])
+                .height(32),
+            );
+        }
+    }
+}

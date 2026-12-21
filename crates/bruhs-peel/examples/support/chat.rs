@@ -599,6 +599,7 @@ fn saved_mail(request: &bruhs_peel::chat::InboxRequest) -> Option<bruhs_peel::ch
                 external_id: format!("{id}-{index}"),
                 label_ids: vec!["INBOX".into()],
                 envelope: MailEnvelope {
+                    subject: subject.into(),
                     from: vec![MailAddress {
                         name: sender.into(),
                         address: format!("{id}@example.test"),
@@ -624,6 +625,72 @@ fn saved_mail(request: &bruhs_peel::chat::InboxRequest) -> Option<bruhs_peel::ch
         }
     };
     match request {
+        InboxRequest::Compose(request) => {
+            use bruhs_peel::chat::mail as draft;
+            assert_eq!(request.scope.host, "host-a");
+            assert_eq!(request.scope.mailbox, "box-a");
+            assert_eq!(request.scope.provider, Gmail);
+            let expected = MailComposeContent {
+                to: "second@example.test".into(),
+                subject: "Native mail fixture".into(),
+                body: "Tuesday works for me.".into(),
+                ..Default::default()
+            };
+            let target = Some(MailReplyTarget {
+                external_thread_id: "second".into(),
+                message_id: "saved-second-0".into(),
+            });
+            let (client, review, revision) = match &request.operation {
+                draft::Operation::Save {
+                    client,
+                    reply,
+                    content,
+                    local: None,
+                } => {
+                    assert_eq!(content, &expected);
+                    assert_eq!(reply, &target);
+                    (client, None, 1)
+                }
+                draft::Operation::Review { client, local: 1 } => {
+                    let review = MailSendReview {
+                        host_id: "host-a".into(),
+                        mailbox_id: "box-a".into(),
+                        client_id: client.clone(),
+                        draft_id: "draft".into(),
+                        revision: 2,
+                        connection_id: "new-connection".into(),
+                        digest: "synthetic".into(),
+                        from: MailAddress {
+                            name: "Alex".into(),
+                            address: "a@example.test".into(),
+                        },
+                        content: expected.clone(),
+                        recipients: expected.validate_send().unwrap(),
+                        files: vec![],
+                        message_id: "message".into(),
+                        mime_size_bytes: 10,
+                        mime_sha256: "synthetic".into(),
+                    };
+                    (client, Some(review), 2)
+                }
+                _ => panic!("This synthetic probe only saves and previews a reply"),
+            };
+            data.compose = Some(Box::new(draft::Result {
+                draft: Some(draft::Draft {
+                    client: client.clone(),
+                    local: Some(revision),
+                    revision,
+                    reply: target,
+                    content: expected,
+                    dirty: false,
+                    consumed: false,
+                    pending: false,
+                    latest: None,
+                }),
+                review,
+                ..Default::default()
+            }));
+        }
         InboxRequest::ResolveMail {
             provider: Gmail,
             mailbox,

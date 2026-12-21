@@ -1,0 +1,526 @@
+use super::*;
+use bruhs_models::{connections::ServiceProvider, mail::*};
+
+mod view;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Scope {
+    pub host: String,
+    pub mailbox: String,
+    pub provider: ServiceProvider,
+}
+
+#[derive(Clone, PartialEq, Eq)]
+pub struct Request {
+    pub scope: Scope,
+    pub operation: Operation,
+}
+
+impl std::fmt::Debug for Request {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("MailRequest").finish_non_exhaustive()
+    }
+}
+
+#[derive(Clone, PartialEq, Eq)]
+pub enum Operation {
+    List {
+        page: u64,
+        revision: Option<i64>,
+    },
+    Open(String),
+    Save {
+        client: String,
+        local: Option<i64>,
+        reply: Option<MailReplyTarget>,
+        content: MailComposeContent,
+    },
+    Review {
+        client: String,
+        local: i64,
+    },
+    Approve {
+        client: String,
+        local: i64,
+        revision: i64,
+        draft: String,
+        connection: String,
+        digest: String,
+    },
+    Status {
+        client: String,
+        local: i64,
+    },
+}
+
+#[derive(Clone)]
+pub struct PageRow {
+    pub client: String,
+    pub subject: String,
+    pub recipients: String,
+    pub pending: bool,
+    pub device: bool,
+}
+
+pub struct Listing {
+    pub page: u64,
+    pub revision: Option<i64>,
+    pub more: bool,
+    pub rows: Vec<PageRow>,
+}
+
+#[derive(Clone)]
+pub struct Draft {
+    pub client: String,
+    pub local: Option<i64>,
+    pub revision: i64,
+    pub reply: Option<MailReplyTarget>,
+    pub content: MailComposeContent,
+    pub dirty: bool,
+    pub pending: bool,
+    pub consumed: bool,
+    pub latest: Option<MailSendStatus>,
+}
+
+#[derive(Default)]
+pub struct Result {
+    pub drafts: Option<Listing>,
+    pub draft: Option<Draft>,
+    pub review: Option<MailSendReview>,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum Entry {
+    New,
+    Drafts,
+    Reply(bool),
+}
+
+#[derive(Clone)]
+pub(crate) enum Event {
+    Start(u64, Entry),
+    Open(u64),
+    Page(bool),
+    Update(usize, String),
+    Retry,
+    Review,
+    Approve(u64),
+    Status,
+    Back,
+    Done(Arc<InboxData>),
+}
+
+pub(super) fn action(event: Event) -> Action {
+    edit(Edit::Compose(event))
+}
+
+pub(super) struct Composer {
+    scope: Scope,
+    account: String,
+    origin: Key,
+    generation: u64,
+    list: Option<Listing>,
+    rows: Rows,
+    draft: Option<Draft>,
+    review: Option<MailSendReview>,
+    pending: Option<Operation>,
+    changed: bool,
+    error: Option<String>,
+    closing: bool,
+}
+
+impl Draft {
+    fn locked(&self) -> bool {
+        self.pending || self.consumed
+    }
+
+    fn save(&self) -> Operation {
+        Operation::Save {
+            client: self.client.clone(),
+            local: self.local,
+            reply: self.reply.clone(),
+            content: self.content.clone(),
+        }
+    }
+}
+
+impl Composer {
+    fn request(&mut self, operation: Operation, service: &InboxService, cx: &mut Context<Action>) {
+        if self.pending.is_some() {
+            return;
+        }
+        self.pending = Some(operation.clone());
+        self.error = None;
+        let future = (service.send)(InboxRequest::Compose(Box::new(Request {
+            scope: self.scope.clone(),
+            operation,
+        })));
+        cx.local("mail-composition", async move {
+            action(Event::Done(Arc::new(future.await)))
+        });
+    }
+
+    fn editable(&self) -> bool {
+        self.draft.as_ref().is_some_and(|d| !d.locked())
+            && self.review.is_none()
+            && matches!(self.pending, None | Some(Operation::Save { .. }))
+            && !self.closing
+    }
+
+    fn submit(&mut self, service: &InboxService, cx: &mut Context<Action>) {
+        let Some(draft) = &self.draft else { return };
+        if self.pending.is_none() && !draft.locked() {
+            if let Err(error) = draft.content.validate_storage() {
+                self.error = Some(error.to_string());
+                self.closing = false;
+                return;
+            }
+            self.changed = false;
+            self.request(draft.save(), service, cx);
+        }
+    }
+
+    fn finish(
+        &mut self,
+        data: &InboxData,
+        service: &InboxService,
+        cx: &mut Context<Action>,
+        visible: bool,
+    ) -> bool {
+        let Some(sent) = self.pending.take() else {
+            return false;
+        };
+        self.error.clone_from(&data.error);
+        let result = data.compose.as_deref();
+        if let Some(list) = result.and_then(|r| r.drafts.as_ref()) {
+            self.generation += 1;
+            self.rows = Rows::new(list.rows.iter().enumerate().map(|(i, row)| {
+                let title = if row.subject.trim().is_empty() {
+                    "(No subject)"
+                } else {
+                    &row.subject
+                };
+                let status = if row.pending {
+                    "Check send"
+                } else if row.device {
+                    "On this device"
+                } else {
+                    "Server"
+                };
+                Item::new(self.generation + i as u64, title)
+                    .detail(format!("{status} · {}", row.recipients))
+            }))
+            .expect("unique draft row");
+            self.generation += list.rows.len() as u64;
+            self.list = Some(Listing {
+                page: list.page,
+                revision: list.revision,
+                more: list.more,
+                rows: list.rows.clone(),
+            });
+            if visible && !list.rows.is_empty() {
+                cx.focus("mail-draft-list");
+            }
+        } else if let Some(draft) = result.and_then(|r| r.draft.as_ref()) {
+            let expected = match &sent {
+                Operation::Open(id) => Some(id),
+                _ => self.draft.as_ref().map(|d| &d.client),
+            };
+            if expected != Some(&draft.client) {
+                self.error = Some("The saved draft changed. Reopen it before continuing.".into());
+                self.closing = false;
+                return false;
+            }
+            let mut next = draft.clone();
+            if self.changed {
+                if let Some(previous) = &self.draft {
+                    next.content.clone_from(&previous.content);
+                    next.dirty = true;
+                }
+            }
+            self.draft = Some(next);
+            if self.changed {
+                self.submit(service, cx);
+                return false;
+            }
+            if matches!(sent, Operation::Open(_)) {
+                self.generation += 1;
+                if visible {
+                    cx.focus("mail-write-body");
+                }
+            }
+            if visible && self.error.is_none() && matches!(sent, Operation::Review { .. }) {
+                let review = result.and_then(|r| r.review.as_ref());
+                if let Some(review) = review.filter(|r| {
+                    r.host_id == self.scope.host
+                        && r.mailbox_id == self.scope.mailbox
+                        && r.client_id == draft.client
+                        && r.revision == draft.revision
+                        && r.content == draft.content
+                        && !r.digest.is_empty()
+                        && !r.connection_id.is_empty()
+                }) {
+                    self.generation += 1;
+                    self.review = Some(review.clone());
+                    cx.focus("mail-edit-review");
+                } else {
+                    self.error = Some("The preview changed. Review the saved draft again.".into());
+                }
+            }
+        } else {
+            if matches!(sent, Operation::Save { .. }) {
+                self.changed = true;
+            }
+            self.error
+                .get_or_insert_with(|| "Couldn’t verify the saved draft. Reopen it.".into());
+        }
+        let close = self.closing && !self.changed;
+        self.closing = false;
+        close
+    }
+}
+
+impl Composer {
+    fn event(&mut self, event: Event, service: &InboxService, cx: &mut Context<Action>) -> bool {
+        match event {
+            Event::Back if self.review.is_some() => {
+                self.review = None;
+                cx.focus("mail-write-body");
+            }
+            Event::Back if self.changed || matches!(self.pending, Some(Operation::Save { .. })) => {
+                self.closing = true;
+                self.submit(service, cx);
+            }
+            Event::Back if self.pending.is_none() => {
+                if self.draft.is_some() && self.list.is_some() {
+                    self.draft = None;
+                    self.request(
+                        Operation::List {
+                            page: 0,
+                            revision: None,
+                        },
+                        service,
+                        cx,
+                    );
+                } else {
+                    return true;
+                }
+            }
+            Event::Update(index, text) if self.editable() => {
+                let Some(draft) = &mut self.draft else {
+                    return false;
+                };
+                let content = &mut draft.content;
+                let target = match index {
+                    0 => &mut content.to,
+                    1 => &mut content.cc,
+                    2 => &mut content.bcc,
+                    3 => &mut content.subject,
+                    4 => &mut content.body,
+                    _ => return false,
+                };
+                if text != *target {
+                    *target = text;
+                    self.changed = true;
+                    draft.dirty = true;
+                    self.submit(service, cx);
+                }
+            }
+            Event::Retry if self.editable() => self.submit(service, cx),
+            _ if self.pending.is_some() => {}
+            Event::Review if self.editable() && !self.changed => {
+                let Some(draft) = self.draft.as_ref().filter(|d| !d.dirty) else {
+                    return false;
+                };
+                let Some(local) = draft.local else {
+                    return false;
+                };
+                if let Err(error) = draft.content.validate_send() {
+                    self.error = Some(error.to_string());
+                    return false;
+                }
+                self.request(
+                    Operation::Review {
+                        client: draft.client.clone(),
+                        local,
+                    },
+                    service,
+                    cx,
+                );
+            }
+            Event::Approve(token) if token == self.generation => {
+                let Some(draft) = self.draft.as_ref().filter(|d| !d.locked() && !d.dirty) else {
+                    return false;
+                };
+                let Some(local) = draft.local else {
+                    return false;
+                };
+                let Some(review) = self.review.take() else {
+                    return false;
+                };
+                self.request(
+                    Operation::Approve {
+                        client: draft.client.clone(),
+                        local,
+                        revision: review.revision,
+                        draft: review.draft_id,
+                        connection: review.connection_id,
+                        digest: review.digest,
+                    },
+                    service,
+                    cx,
+                );
+                cx.focus("mail-write-back");
+            }
+            Event::Status => {
+                let Some(draft) = self.draft.as_ref().filter(|d| d.pending) else {
+                    return false;
+                };
+                let Some(local) = draft.local else {
+                    return false;
+                };
+                self.request(
+                    Operation::Status {
+                        client: draft.client.clone(),
+                        local,
+                    },
+                    service,
+                    cx,
+                );
+            }
+            Event::Open(id) if self.draft.is_none() => {
+                if let Some(row) = self
+                    .rows
+                    .position(id)
+                    .and_then(|i| self.list.as_ref()?.rows.get(i))
+                {
+                    self.request(Operation::Open(row.client.clone()), service, cx);
+                }
+            }
+            Event::Page(next) if self.draft.is_none() => {
+                if let Some(list) =
+                    self.list
+                        .as_ref()
+                        .filter(|l| if next { l.more } else { l.page > 0 })
+                {
+                    self.request(
+                        Operation::List {
+                            page: if next { list.page + 1 } else { list.page - 1 },
+                            revision: list.revision,
+                        },
+                        service,
+                        cx,
+                    );
+                }
+            }
+            Event::Retry if self.draft.is_none() => {
+                self.request(
+                    Operation::List {
+                        page: 0,
+                        revision: None,
+                    },
+                    service,
+                    cx,
+                );
+            }
+            _ => {}
+        }
+        false
+    }
+}
+
+impl Inbox {
+    pub(super) fn leave_composer(&mut self) {
+        if let Some(composer) = &mut self.composer {
+            composer.review = None;
+            if composer.pending.is_some() {
+                composer.closing = true;
+            } else if !composer.changed {
+                self.composer = None;
+            }
+        }
+    }
+
+    pub(super) fn compose(&mut self, event: Event, visible: bool, cx: &mut Context<Action>) {
+        let Some(service) = &self.service else { return };
+        if let Event::Start(scope, entry) = event {
+            if !visible || self.composer.is_some() {
+                return;
+            }
+            let Some((scope, account, reply, content)) = self.browse.begin(scope, entry) else {
+                return;
+            };
+            let origin = match entry {
+                Entry::Reply(true) => "mail-reply-all",
+                Entry::Reply(false) => "mail-reply",
+                Entry::New => "mail-new",
+                Entry::Drafts => "mail-drafts",
+            };
+            self.compose_serial += 1;
+            let mut composer = Composer {
+                scope,
+                account,
+                origin,
+                generation: self.compose_serial << 32,
+                list: None,
+                rows: Rows::default(),
+                draft: None,
+                review: None,
+                pending: None,
+                changed: false,
+                error: None,
+                closing: false,
+            };
+            if matches!(entry, Entry::Drafts) {
+                composer.request(
+                    Operation::List {
+                        page: 0,
+                        revision: None,
+                    },
+                    service,
+                    cx,
+                );
+                cx.focus("mail-write-back");
+            } else {
+                let reply_mode = reply.is_some();
+                composer.draft = Some(Draft {
+                    client: bruhs_models::Uuid::new_v4().to_string(),
+                    local: None,
+                    revision: 0,
+                    reply,
+                    content,
+                    dirty: true,
+                    pending: false,
+                    consumed: false,
+                    latest: None,
+                });
+                cx.focus(if reply_mode {
+                    "mail-write-body"
+                } else {
+                    "mail-write-to"
+                });
+            }
+            self.composer = Some(composer);
+            return;
+        }
+        let Some(composer) = &mut self.composer else {
+            return;
+        };
+        let close = match event {
+            Event::Done(data) => composer.finish(&data, service, cx, visible),
+            other if visible => composer.event(other, service, cx),
+            _ => false,
+        };
+        if close {
+            let origin = composer.origin;
+            self.composer = None;
+            if visible {
+                if self.browse.needs_accounts() {
+                    self.browse_event(browse::Change::Refresh, cx);
+                } else {
+                    cx.focus(origin);
+                }
+            }
+        }
+    }
+}

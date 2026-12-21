@@ -8,7 +8,7 @@ mod dictation;
 pub(crate) mod export;
 mod voice;
 pub use crate::dock::boards::{BoardSave, BoardStorage, OpenedBoard};
-pub use crate::dock::inbox::{CalendarUpdates, InboxData, InboxRequest, InboxService};
+pub use crate::dock::inbox::{mail, CalendarUpdates, InboxData, InboxRequest, InboxService};
 pub use crate::dock::keyboard::{KeymapDisk, KeymapFile};
 pub use crate::dock::settings::code::{CodeHost, CodePreferences};
 pub use crate::dock::settings::diagnostics::{Process, Resources};
