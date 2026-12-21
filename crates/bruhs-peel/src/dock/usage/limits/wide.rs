@@ -150,6 +150,9 @@ impl Pool {
 
 impl Usage {
     pub(in crate::dock) fn wide_dialog(&self, bounds: Rect) -> Option<Dialog<Action>> {
+        if self.prices.open {
+            return None;
+        }
         let limits = &self.limits;
         if !limits.active {
             return self.wide_history(bounds);

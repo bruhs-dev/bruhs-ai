@@ -30,6 +30,27 @@ struct Fixture {
     calls: Arc<Mutex<Vec<String>>>,
 }
 impl LimitHost for Fixture {
+    fn prices(&self, _: Option<&[String]>) -> bruhs_peel::chat::PriceBook {
+        let calls = self.calls.clone();
+        bruhs_peel::chat::PriceBook {
+            names: vec!["This computer".into(), "Lab".into()],
+            selected: [0, 1].into_iter().collect(),
+            warning: None,
+            read: Arc::new(|_| Ok(Default::default())),
+            write: Arc::new(move |a| {
+                let result = a.changes(a.rows.as_ref().expect("price baseline"));
+                let changes = result.as_ref().expect("staged changes");
+                assert_eq!(changes.len(), 1);
+                assert_eq!(changes[0].model, "Orchard");
+                assert_eq!(changes[0].edit.alias.as_deref(), Some("Orchard 2"));
+                calls
+                    .lock()
+                    .expect("activity")
+                    .push(format!("save {}", a.index));
+                (None, result)
+            }),
+        }
+    }
     fn sources(&self) -> Result<UsageSources, String> {
         let calls = self.calls.clone();
         Ok(UsageSources {
@@ -281,6 +302,17 @@ impl Scene {
             "usage-model-report",
             "usage-ranked-models",
             "usage-time-report",
+            "usage-prices",
+            "usage-price-add",
+            "usage-price-select",
+            "usage-price-add",
+            "usage-price-model",
+            "price-alias",
+            "usage-price-alias",
+            "usage-price-stage",
+            "usage-price-list",
+            "price-status",
+            "usage-limit-accounts",
         ][step];
         if find_control(w, key).is_none() {
             return Some(step);
@@ -500,7 +532,53 @@ impl Scene {
                 );
                 press(w, "usage-hub-back");
             }
-            31 => return None,
+            31 => {
+                press(w, "usage-limit-environment");
+                return Some(41);
+            }
+            41 => press(w, key),
+            42 => {
+                capture(w, &self.dir, "prices");
+                press(w, "usage-price-targets");
+            }
+            43 => {
+                capture(w, &self.dir, "price-destinations");
+                press(w, "price-select-done");
+            }
+            44 => press(w, key),
+            45 => {
+                type_field(w, key, "Model ID", "Orchard");
+            }
+            46 => {
+                capture(w, &self.dir, "price-rates");
+                press(w, key);
+            }
+            47 => {
+                assert!(w.makeFirstResponder(Some(&control(w, key))));
+                type_field(w, key, "Count as model ID", "Orchard 2");
+            }
+            48 => {
+                capture(w, &self.dir, "price-alias");
+                press(w, key);
+            }
+            49 => {
+                capture(w, &self.dir, "price-staged");
+                press(w, "usage-price-save");
+            }
+            50 => {
+                capture(w, &self.dir, "price-saved");
+                let writes = self
+                    .calls
+                    .lock()
+                    .expect("activity")
+                    .iter()
+                    .filter(|v| v.starts_with("save "))
+                    .cloned()
+                    .collect::<Vec<_>>();
+                assert_eq!(writes, ["save 0", "save 1"]);
+                send_key(w, "\u{1b}", 53, Mod::empty());
+            }
+            51 => return None,
             32 => {
                 capture(w, &self.dir, "history");
                 assert!(w.makeFirstResponder(Some(&control(w, key))));

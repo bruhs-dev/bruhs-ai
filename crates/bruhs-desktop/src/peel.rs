@@ -777,3 +777,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     peel::run("bruhs.ai", 1280, 900, window)?;
     Ok(())
 }
+
+#[cfg(target_os = "macos")]
+mod usage_pricing;

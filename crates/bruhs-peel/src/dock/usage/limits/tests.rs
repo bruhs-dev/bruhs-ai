@@ -6,8 +6,26 @@ use std::sync::Mutex;
 struct Fixture {
     id: Uuid,
     calls: Arc<Mutex<Vec<String>>>,
+    prices: Option<PriceBook>,
 }
 impl LimitHost for Fixture {
+    fn prices(&self, _: Option<&[String]>) -> PriceBook {
+        if let Some(book) = &self.prices {
+            return book.clone();
+        }
+        let calls = self.calls.clone();
+        PriceBook {
+            names: vec!["This computer".into(), "Lab".into()],
+            selected: [0, 1].into_iter().collect(),
+            warning: None,
+            read: Arc::new(|_| Ok(Default::default())),
+            write: Arc::new(move |a| {
+                let result = a.changes(a.rows.as_ref().unwrap());
+                calls.lock().unwrap().push(format!("save {}", a.index));
+                (None, result)
+            }),
+        }
+    }
     fn sources(&self) -> Result<UsageSources, String> {
         let calls = self.calls.clone();
         Ok(UsageSources {
@@ -104,7 +122,11 @@ impl LimitHost for Fixture {
     }
 }
 fn open() -> (Session<Sidebar>, Arc<Fixture>) {
+    dashboard(None)
+}
+fn dashboard(prices: Option<PriceBook>) -> (Session<Sidebar>, Arc<Fixture>) {
     let host = Arc::new(Fixture {
+        prices,
         id: Uuid::new_v4(),
         calls: Arc::default(),
     });
@@ -260,6 +282,7 @@ fn usage_limits_card_preserves_label_contrast_in_both_appearances() {
 fn usage_limits_wide_view_groups_accounts_and_preserves_disclosure_focus() {
     let mut model = Sidebar::fixture();
     let host = Arc::new(Fixture {
+        prices: None,
         id: Uuid::new_v4(),
         calls: Arc::default(),
     });
@@ -397,4 +420,155 @@ fn usage_source_writes_are_scoped_masked_and_require_current_confirmation() {
         host.calls.lock().unwrap().as_slice(),
         ["None None", "reference", "device", "remove", "None None"]
     );
+}
+
+#[test]
+fn usage_model_price_editor_returns_to_the_originating_dashboard() {
+    let (mut ui, host) = open();
+    assert!(ui.input("usage-limit-environment", Input::Activate));
+    assert!(
+        ui.input("usage-prices", Input::Activate),
+        "Usage has no model price editor"
+    );
+    assert!(!ui.model().dock.usage_keys_live());
+    finish(&mut ui);
+    assert!(ui.node("usage-price-add").is_some());
+    assert!(ui.dismiss_dialog());
+    assert_eq!(ui.take_focus(), Some("usage-limit-environment"));
+    assert!(ui.model().dock.usage_keys_live());
+    assert!(ui.node("usage-limits").is_some());
+    assert!(host
+        .calls
+        .lock()
+        .unwrap()
+        .iter()
+        .all(|log| !log.contains("save")));
+}
+
+fn price_action(ui: &mut Session<Sidebar>, key: Key) {
+    assert!(ui.input(key, Input::Activate), "{key}");
+}
+
+#[test]
+fn usage_price_retries_only_the_failed_destination_after_reviewing_a_conflict() {
+    use bruhs_models::agent_extensions::UsageModelPricing;
+    let calls = Arc::new(Mutex::new(Vec::new()));
+    let writes = calls.clone();
+    let reads = calls.clone();
+    let book = PriceBook {
+        names: vec!["This computer".into(), "Lab".into()],
+        selected: [0, 1].into_iter().collect(),
+        warning: None,
+        read: Arc::new(move |i| {
+            let prior = if i == 0 {
+                "original"
+            } else if reads.lock().unwrap().is_empty() {
+                "remote"
+            } else {
+                "edited"
+            };
+            Ok([(
+                "Orchard".to_owned(),
+                UsageModelPricing {
+                    price: None,
+                    alias: Some(prior.into()),
+                },
+            )]
+            .into())
+        }),
+        write: Arc::new(move |a| {
+            let mut writes = writes.lock().unwrap();
+            let changes = a.changes(a.rows.as_ref().unwrap()).unwrap();
+            assert_eq!(changes.len(), 1);
+            assert_eq!(changes[0].edit.alias.as_deref(), Some("Pear"));
+            writes.push((a.index, changes[0].expected.alias.clone().unwrap()));
+            if writes.len() == 2 {
+                (None, Err("Review the new row".into()))
+            } else {
+                (None, Ok(changes))
+            }
+        }),
+    };
+    let (mut ui, _) = dashboard(Some(book));
+    price_action(&mut ui, "usage-limit-environment");
+    price_action(&mut ui, "usage-prices");
+    finish(&mut ui);
+    let old = items(&ui, "usage-price-list")[0].id;
+    assert!(ui.input("usage-price-list", Input::Open(old)));
+    assert!(ui.node("price-differences").is_some());
+    assert!(ui.input("usage-price-alias", Input::Edit("Pear".into())));
+    price_action(&mut ui, "usage-price-stage");
+    ui.input("usage-price-list", Input::Open(old));
+    assert!(ui.node("usage-price-model").is_none());
+    assert!(!ui.input("usage-price-targets", Input::Activate));
+    price_action(&mut ui, "usage-price-save");
+    assert!(!ui.input("usage-close", Input::Activate));
+    assert!(!ui.input("usage-price-save", Input::Activate));
+    finish(&mut ui);
+    assert!(!ui.input("usage-price-add", Input::Activate));
+    price_action(&mut ui, "usage-price-refresh");
+    finish(&mut ui);
+    assert!(!ui.input("usage-price-save", Input::Activate));
+    price_action(&mut ui, "price-keep-draft");
+    price_action(&mut ui, "usage-price-save");
+    finish(&mut ui);
+    assert_eq!(
+        *calls.lock().unwrap(),
+        [
+            (0, "original".into()),
+            (1, "remote".into()),
+            (1, "edited".into())
+        ]
+    );
+    assert!(!ui.input("usage-price-save", Input::Activate));
+}
+
+#[test]
+fn usage_price_form_accepts_zero_rates_without_filling_other_fields_and_can_remove_fast() {
+    let (mut ui, host) = open();
+    price_action(&mut ui, "usage-limit-environment");
+    price_action(&mut ui, "usage-prices");
+    finish(&mut ui);
+    price_action(&mut ui, "usage-price-targets");
+    ui.input("usage-price-select", Input::Check(1, false));
+    price_action(&mut ui, "price-select-done");
+    finish(&mut ui);
+    price_action(&mut ui, "usage-price-add");
+    assert!(ui.input("usage-price-model", Input::Edit("Orchard".into())));
+    assert_eq!(
+        ui.node("standard-input")
+            .unwrap()
+            .control
+            .accessibility_label(),
+        Some("Standard Input per million tokens")
+    );
+    assert!(ui.input("standard-input", Input::Edit("0".into())));
+    price_action(&mut ui, "usage-price-stage");
+    assert!(ui.node("price-invalid").is_some());
+    for key in [
+        "standard-output",
+        "standard-read",
+        "standard-write",
+        "fast-input",
+        "fast-output",
+        "fast-read",
+        "fast-write",
+    ] {
+        assert!(ui.input(key, Input::Edit("1.4".into())));
+    }
+    price_action(&mut ui, "usage-price-stage");
+    let id = items(&ui, "usage-price-list")[0].id;
+    assert!(ui.input("usage-price-list", Input::Open(id)));
+    price_action(&mut ui, "price-drop-fast");
+    assert!(ui.node("fast-input").is_none());
+    price_action(&mut ui, "usage-price-stage");
+    price_action(&mut ui, "usage-price-save");
+    finish(&mut ui);
+    let entries = host.calls.lock().unwrap().clone();
+    let events = entries
+        .iter()
+        .map(String::as_str)
+        .filter(|v| v.starts_with("save "))
+        .collect::<Vec<_>>();
+    assert_eq!(events, ["save 0"]);
 }

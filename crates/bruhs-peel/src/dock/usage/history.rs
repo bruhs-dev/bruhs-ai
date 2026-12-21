@@ -21,8 +21,8 @@ pub(super) struct History {
     local: Option<Arc<UsageDashboardReport>>,
     linked: Option<Arc<UsageDashboardReport>>,
     environments: Vec<String>,
-    selected: Option<Vec<String>>,
-    chooser: Option<Rows>,
+    pub(super) selected: Option<Vec<String>>,
+    pub(super) chooser: Option<Rows>,
     keys: Vec<(u64, String)>,
     models: Option<Rows>,
     model_keys: Vec<(u64, ModelKey)>,
@@ -184,7 +184,7 @@ impl History {
             Some(names) => format!("{} environments", names.len()),
         }
     }
-    pub(super) fn page(&self) -> Option<View<Action>> {
+    pub(super) fn page(&self, prices: bool) -> Option<View<Action>> {
         let back = |key| button(key, "Back", self.dismiss()).height(34);
         if let Some(rows) = &self.chooser {
             return Some(column([
@@ -192,7 +192,10 @@ impl History {
                     send(Change::Select(id, None))
                 })
                 .on_check(|id, on| send(Change::Select(id, Some(on)))),
-                button("usage-environments-done", "Done", self.dismiss()).height(34),
+                prices::menu(
+                    button("usage-environments-done", "Done", self.dismiss()),
+                    prices,
+                ),
             ]));
         }
         if let Some((_, text)) = &self.detail {

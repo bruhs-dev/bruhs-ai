@@ -9,6 +9,31 @@ use std::sync::Arc;
 pub(super) struct Host(pub(super) tokio::runtime::Handle);
 
 impl LimitHost for Host {
+    fn prices(&self, scope: Option<&[String]>) -> bruhs_peel::chat::PriceBook {
+        use crate::usage_pricing::{initial_selection, PriceTarget};
+        let (targets, problem) = self.0.block_on(PriceTarget::discover());
+        let (selected, hint) = initial_selection(&targets, scope);
+        let names = targets.iter().map(|t| t.name().to_owned()).collect();
+        let targets = Arc::new(targets);
+        let reads = targets.clone();
+        let reader = self.0.clone();
+        let writer = self.0.clone();
+        bruhs_peel::chat::PriceBook {
+            names,
+            selected,
+            warning: hint.or(problem),
+            read: Arc::new(move |i| {
+                reader.block_on(reads.get(i).ok_or("Select an environment.")?.load())
+            }),
+            write: Arc::new(move |attempt| {
+                let Some(target) = targets.get(attempt.index) else {
+                    return (None, Err("Select an environment.".into()));
+                };
+                writer.block_on(target.apply(attempt))
+            }),
+        }
+    }
+
     fn sources(&self) -> Result<UsageSources, String> {
         let rows = api::list().map_err(|_| "Unable to read usage hubs.")?;
         let secrets = secret_sources::review_configuration()

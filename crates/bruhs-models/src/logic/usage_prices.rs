@@ -20,6 +20,9 @@
 //! [`edit_for`], to the row it held when the form read it. Validation runs
 //! for every chosen environment before anything is staged.
 
+/// Stage model prices across destinations and retry only failed writes.
+pub mod batch;
+
 use crate::agent_extensions::{
     valid_usage_model_id, ModelPrice, TokenPrice, UsageModelPricing, UsageModelPricingChange,
 };

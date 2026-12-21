@@ -1,5 +1,6 @@
 mod history;
 mod limits;
+mod prices;
 mod sources;
 use super::*;
 use bruhs_models::{
@@ -12,6 +13,7 @@ use bruhs_models::{
 };
 pub use limits::LimitHost;
 use peel::{document, TextBuffer, TextSnapshot};
+pub use prices::PriceBook;
 pub use sources::{HubEdit, UsageKey, UsageSources};
 use std::sync::Arc;
 
@@ -33,6 +35,7 @@ impl Default for Period {
 #[derive(Clone)]
 pub(crate) enum Edit {
     Limits(limits::Change),
+    Prices(prices::Change),
     Sources(sources::Change),
     History(history::Change),
     Period(Period),
@@ -46,6 +49,7 @@ pub(crate) enum Edit {
 #[derive(Default)]
 pub(crate) struct Usage {
     pub load: Option<Load>,
+    prices: Box<prices::Page>,
     sources: Box<sources::Sources>,
     period: Period,
     providers: Option<u8>,
@@ -79,6 +83,7 @@ impl Dock {
         matches!(self.overlay, Overlay::Usage(_))
             && self.usage.load.is_some()
             && !self.usage.sources.open
+            && !self.usage.prices.open
             && self.usage.filters.is_none()
             && !self.usage.limits.nested()
             && !self.usage.history.nested()
@@ -103,6 +108,9 @@ impl Dock {
 
 impl Usage {
     pub(super) fn dismiss(&self) -> Action {
+        if self.prices.open {
+            return prices::back();
+        }
         if self.sources.open {
             return self.sources.dismiss();
         }
@@ -170,7 +178,19 @@ impl Usage {
     }
 
     pub fn update(&mut self, event: Edit, cx: &mut Context<Action>) {
+        if self.prices.open
+            && !matches!(
+                event,
+                Edit::Prices(_)
+                    | Edit::Loaded(_)
+                    | Edit::Limits(limits::Change::Loaded(_))
+                    | Edit::History(history::Change::Linked(_))
+            )
+        {
+            return;
+        }
         match event {
+            Edit::Prices(e) => return self.price_event(e, cx),
             Edit::Sources(e) => return self.source_event(e, cx),
             Edit::History(e) => return self.history_event(e, cx),
             Edit::Limits(change) => return self.limits.update(change, cx),
@@ -266,6 +286,9 @@ impl Usage {
         (periods, providers, refresh)
     }
     pub fn view(&self, width: f64) -> View<Action> {
+        if self.prices.open {
+            return self.prices.view();
+        }
         if self.sources.open {
             return self.sources.page();
         }
@@ -278,7 +301,7 @@ impl Usage {
                 "Local usage is available in live desktop sessions.",
             );
         }
-        if let Some(page) = self.history.page() {
+        if let Some(page) = self.history.page(self.limits.available()) {
             return page;
         }
         if let Some(rows) = &self.filters {

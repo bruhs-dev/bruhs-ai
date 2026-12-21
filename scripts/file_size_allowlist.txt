@@ -54,7 +54,7 @@
 1120 crates/bruhs-desktop/src/views/terminal_view.rs
 1089 crates/bruhs-desktop/src/views/usage.rs
 1305 crates/bruhs-desktop/src/views/usage/history.rs
-1316 crates/bruhs-desktop/src/views/usage/pricing.rs
+1177 crates/bruhs-desktop/src/views/usage/pricing.rs
 2834 crates/bruhs-desktop/src/views/workspace.rs
 1351 crates/bruhs-desktop/src/views/workspace/appearance/editor.rs
 1734 crates/bruhs-desktop/src/views/workspace/apps_settings.rs

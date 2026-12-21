@@ -8,6 +8,8 @@ mod wide;
 
 /// The desktop usage service owns provider credentials and single-use credit offers.
 pub trait LimitHost: Send + Sync {
+    /// Discover price destinations and bind reads and edits to those identities.
+    fn prices(&self, scope: Option<&[String]>) -> PriceBook;
     /// Load the configured hubs and key sources for the current user.
     fn sources(&self) -> Result<UsageSources, String>;
     /// Read one consistent set of subscription windows for the selected filters.
@@ -91,11 +93,11 @@ pub(super) struct Limits {
     pending: bool,
     confirming: bool,
     revealed: bool,
-    filter: Option<Filter>,
+    pub(super) filter: Option<Filter>,
     choices: Rows,
     next_id: u64,
     provider: Option<String>,
-    environment: Option<String>,
+    pub(super) environment: Option<String>,
     providers: Vec<String>,
     environments: Vec<String>,
     data: Option<Arc<UsageLimitSnapshot>>,
@@ -113,9 +115,10 @@ impl Usage {
     }
 
     pub(in crate::dock) fn can_close(&self) -> bool {
-        !self.limits.pending && !self.sources.saving
+        !self.limits.pending && !self.sources.saving && !self.prices.saving
     }
     pub(in crate::dock) fn close(&mut self, cx: &mut Context<Action>) {
+        self.prices.close(cx);
         self.sources.close(cx);
         self.history.close(cx);
         cx.cancel(READ);
@@ -458,7 +461,10 @@ impl Limits {
                     send(Change::Choose(id))
                 })
                 .without_default_selection(),
-                button("usage-limit-back", "Back", self.back()).height(34),
+                prices::menu(
+                    button("usage-limit-back", "Back", self.back()),
+                    matches!(filter, Filter::Environment),
+                ),
             ]);
         }
         self.compact(width)
