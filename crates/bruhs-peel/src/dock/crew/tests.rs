@@ -1,0 +1,502 @@
+use super::*;
+use bruhs_models::delivery::writer_catalog::WriterCatalog;
+use peel::{Control, Input, Session, Shortcut};
+use std::sync::{
+    atomic::{AtomicBool, Ordering},
+    Mutex,
+};
+
+const PROJECT: &str = "/synthetic/orchard";
+#[derive(Default)]
+struct Host {
+    state: Mutex<ReactiveSnapshot>,
+    writes: Mutex<Vec<ReactiveCommand>>,
+    untrusted: AtomicBool,
+    fail: AtomicBool,
+    wrong_room: AtomicBool,
+}
+fn bruh(id: &str, name: &str) -> BruhState {
+    serde_json::from_value(
+        serde_json::json!({"agent_id":id,"name":name,"look":{},"access":{},"status":"asleep"}),
+    )
+    .unwrap()
+}
+fn data() -> ReactiveSnapshot {
+    let mut s = ReactiveSnapshot {
+        protocol: CREW_PROTOCOL,
+        ..Default::default()
+    };
+    for (id, name) in [("ada", "Ada"), ("sol", "Sol")] {
+        s.agents.push(ReactiveAgent {
+            id: id.into(),
+            name: name.into(),
+            instructions: "Review orchard notes.".into(),
+            memory: "Keep this.".into(),
+            model: WriterCatalog::saved_model_metadata().models[0].id.clone(),
+            project_path: PROJECT.into(),
+            enabled: true,
+        });
+        s.bruhs.push(bruh(id, name));
+    }
+    s.rooms.push(RoomState {
+        room: Room {
+            id: "orchard".into(),
+            name: "Orchard".into(),
+            members: vec!["ada".into(), "sol".into()],
+            lead: Some("ada".into()),
+        },
+        last_seq: 1,
+        working: Vec::new(),
+    });
+    s.proposals.push(ReactiveProposal {
+        id: "proposal".into(),
+        status: ProposalStatus::Pending,
+        created_at: 1,
+        change: ReactiveChange::SetMemory {
+            agent_id: "ada".into(),
+            memory: "New memory.".into(),
+        },
+    });
+    s
+}
+
+impl AutomationHost for Host {
+    fn snapshot(&self) -> Result<ReactiveSnapshot, String> {
+        Ok(self.state.lock().unwrap().clone())
+    }
+    fn trusted(&self, project: &str) -> bool {
+        project == PROJECT && !self.untrusted.load(Ordering::SeqCst)
+    }
+    fn models(&self, _: &str) -> Result<WriterCatalog, String> {
+        Ok(WriterCatalog::saved_model_metadata())
+    }
+    fn runs(&self, _: &str) -> Result<Vec<ReactiveRun>, String> {
+        Ok(Vec::new())
+    }
+    fn room_messages(&self, room: &str, before: Option<&str>) -> Result<Vec<RoomMessage>, String> {
+        let id = if self.wrong_room.load(Ordering::SeqCst) {
+            "intruder"
+        } else {
+            room
+        };
+        let range = if before.is_none() {
+            1..=HISTORY_LIMIT
+        } else {
+            0..=0
+        };
+        Ok(range
+            .rev()
+            .map(|seq| RoomMessage {
+                id: format!("message-{seq}"),
+                room_id: id.to_string(),
+                seq: seq as u64,
+                author: RoomAuthor::Owner,
+                text: format!("Orchard line {seq}."),
+                run_id: None,
+                outbox_id: None,
+                failed: false,
+                question: false,
+                created_at: 1,
+            })
+            .collect())
+    }
+    fn change(&self, command: ReactiveCommand) -> Result<ReactiveSnapshot, String> {
+        self.writes.lock().unwrap().push(command.clone());
+        if self.fail.load(Ordering::SeqCst) {
+            return Err("Couldn’t confirm this action. Refresh first.".into());
+        }
+        let mut s = self.state.lock().unwrap();
+        match command {
+            ReactiveCommand::CreateBruh { agent, access, .. } => {
+                assert_eq!(access, BruhAccess::default());
+                s.bruhs.push(bruh(&agent.id, &agent.name));
+                s.agents.push(agent);
+            }
+            ReactiveCommand::Apply {
+                change: ReactiveChange::SaveAgent { agent },
+            } => {
+                s.bruhs
+                    .iter_mut()
+                    .find(|b| b.agent_id == agent.id)
+                    .unwrap()
+                    .name
+                    .clone_from(&agent.name);
+                let i = s.agents.iter().position(|a| a.id == agent.id).unwrap();
+                s.agents[i] = agent;
+            }
+            ReactiveCommand::CreateRoom { room } => s.rooms.push(RoomState {
+                room,
+                last_seq: 0,
+                working: Vec::new(),
+            }),
+            ReactiveCommand::UpdateRoom { room } => {
+                let i = s.rooms.iter().position(|r| r.room.id == room.id).unwrap();
+                s.rooms[i].room = room;
+            }
+            ReactiveCommand::StopBruh { agent_id } => {
+                s.bruhs
+                    .iter_mut()
+                    .find(|b| b.agent_id == agent_id)
+                    .unwrap()
+                    .status = BruhStatus::Paused
+            }
+            ReactiveCommand::ResumeBruh { agent_id } => {
+                s.bruhs
+                    .iter_mut()
+                    .find(|b| b.agent_id == agent_id)
+                    .unwrap()
+                    .status = BruhStatus::Asleep
+            }
+            ReactiveCommand::DecideProposal { id, approve } => {
+                assert_eq!(id, s.proposals[0].id);
+                if approve {
+                    s.agents[0].memory = "New memory.".into();
+                }
+                s.proposals.clear();
+            }
+            ReactiveCommand::Chat { .. }
+            | ReactiveCommand::PostRoom { .. }
+            | ReactiveCommand::DecideApproval { .. }
+            | ReactiveCommand::AnswerOutbox { .. }
+            | ReactiveCommand::StopAll => {}
+            _ => panic!("unexpected synthetic service action"),
+        }
+        Ok(s.clone())
+    }
+}
+fn press(ui: &mut Session<Sidebar>, key: Key) {
+    assert!(ui.input(key, Input::Activate), "{key}")
+}
+fn write(ui: &mut Session<Sidebar>, key: Key, text: &str) {
+    assert!(ui.input(key, Input::Edit(text.to_owned())), "{key}")
+}
+fn finish(ui: &mut Session<Sidebar>) {
+    let mut jobs = ui.take_requests();
+    assert_eq!(jobs.len(), 1);
+    assert!(ui.complete(jobs.pop().unwrap().run().unwrap()));
+}
+fn doc(ui: &Session<Sidebar>, key: Key) -> String {
+    let Control::Document { text, .. } = &ui.node(key).unwrap().control else {
+        panic!("expected a document")
+    };
+    text.text()
+}
+fn open(state: ReactiveSnapshot, readonly: bool) -> (Session<Sidebar>, Arc<Host>) {
+    let mut model = Sidebar::fixture();
+    let host = Arc::new(Host::default());
+    *host.state.lock().unwrap() = state;
+    model.dock.automations.host = Some(host.clone());
+    if readonly {
+        model.dock.library.source = Some(bruhs_os::temp::tempdir().unwrap().path().join("empty"));
+    }
+    let mut ui = Session::new(model, 1200., 800.);
+    ui.take_requests();
+    assert!(ui.shortcut(Shortcut::character('b', true, false), Some("draft")));
+    finish(&mut ui);
+    if ui.model().dock.crew.selected.is_some() {
+        finish(&mut ui);
+    }
+    (ui, host)
+}
+fn select(ui: &mut Session<Sidebar>, index: u64) {
+    assert!(ui.input(LIST, Input::Open(ui.model().dock.crew.first + index)));
+    finish(ui);
+}
+fn confirm(ui: &mut Session<Sidebar>) {
+    press(ui, "crew-confirm");
+    assert!(!ui.input("crew-confirm", Input::Activate));
+    finish(ui);
+    finish(ui);
+}
+
+#[test]
+fn keyboard_opens_crew_and_cancel_preserves_each_draft_and_rejects_stale_rows() {
+    let (mut ui, host) = open(data(), false);
+    assert_eq!(ui.take_focus(), Some(WRITE));
+    let stale = ui.model().dock.crew.first;
+    write(&mut ui, WRITE, "Ada draft");
+    press(&mut ui, "crew-send");
+    assert!(doc(&ui, "crew-review-text").contains("Ada draft"));
+    assert!(ui.dismiss_dialog());
+    select(&mut ui, 1);
+    assert_eq!(ui.model().dock.crew.draft(), "");
+    write(&mut ui, WRITE, "Sol draft");
+    select(&mut ui, 0);
+    assert_eq!(ui.model().dock.crew.draft(), "Ada draft");
+    press(&mut ui, "crew-refresh");
+    finish(&mut ui);
+    finish(&mut ui);
+    assert!(!ui.input(LIST, Input::Open(stale + 1)));
+    assert!(host.writes.lock().unwrap().is_empty());
+    press(&mut ui, "crew-send");
+    confirm(&mut ui);
+    assert_eq!(ui.model().dock.crew.draft(), "");
+    assert!(
+        matches!(&host.writes.lock().unwrap()[..],[ReactiveCommand::Chat{agent_id,message,..}] if agent_id=="ada"&&message=="Ada draft")
+    );
+    select(&mut ui, 1);
+    assert_eq!(ui.model().dock.crew.draft(), "Sol draft");
+}
+
+#[test]
+fn room_membership_lead_and_mentions_are_reviewed_at_compact_width() {
+    let (mut ui, host) = open(data(), false);
+    ui.resize(390., 720.);
+    press(&mut ui, "crew-new-room");
+    write(&mut ui, "crew-name", "Harvest");
+    press(&mut ui, "crew-review");
+    assert!(ui.node("crew-dialog-error").is_some());
+    for i in [0, 1] {
+        assert!(ui.input("crew-members", Input::Open(i)));
+    }
+    press(&mut ui, "crew-lead");
+    press(&mut ui, "crew-review");
+    assert!(doc(&ui, "crew-review-text").contains("Lead\nAda"));
+    confirm(&mut ui);
+    assert_eq!(ui.model().dock.crew.room().unwrap().name, "Harvest");
+    press(&mut ui, "crew-edit");
+    press(&mut ui, "crew-lead");
+    press(&mut ui, "crew-review");
+    confirm(&mut ui);
+    assert_eq!(
+        ui.model().dock.crew.room().unwrap().lead.as_deref(),
+        Some("sol")
+    );
+    write(&mut ui, WRITE, "Harvest today.");
+    press(&mut ui, "crew-send");
+    assert!(doc(&ui, "crew-review-text").contains("Hand work to Sol"));
+    press(&mut ui, "crew-cancel");
+    write(&mut ui, WRITE, "@Ada Check the weather.");
+    press(&mut ui, "crew-send");
+    assert!(doc(&ui, "crew-review-text").contains("Hand work to Ada"));
+    confirm(&mut ui);
+    assert_eq!(host.writes.lock().unwrap().len(), 3);
+    assert_eq!(ui.model().dock.crew.draft(), "");
+}
+#[test]
+fn older_room_messages_merge_once_and_wrong_room_data_is_refused() {
+    let (mut ui, host) = open(data(), false);
+    select(&mut ui, 2);
+    assert!(!doc(&ui, "crew-transcript").contains("Orchard line 0."));
+    press(&mut ui, "crew-earlier");
+    finish(&mut ui);
+    assert_eq!(
+        doc(&ui, "crew-transcript")
+            .matches("Orchard line 0.")
+            .count(),
+        1
+    );
+    assert!(ui.node("crew-earlier").is_none());
+    host.wrong_room.store(true, Ordering::SeqCst);
+    select(&mut ui, 2);
+    assert!(ui.node("crew-error").is_some());
+    assert!(!doc(&ui, "crew-transcript").contains("Orchard line"));
+}
+#[test]
+fn stale_membership_untrusted_projects_and_failed_sends_keep_the_draft() {
+    for scenario in 0..3 {
+        let (mut ui, host) = open(data(), false);
+        select(&mut ui, 2);
+        write(&mut ui, WRITE, "@Sol Check the forecast");
+        press(&mut ui, "crew-send");
+        match scenario {
+            0 => host.state.lock().unwrap().rooms[0].room.lead = Some("sol".into()),
+            1 => host.untrusted.store(true, Ordering::SeqCst),
+            _ => host.fail.store(true, Ordering::SeqCst),
+        }
+        press(&mut ui, "crew-confirm");
+        finish(&mut ui);
+        assert!(ui.node("crew-error").is_some());
+        assert!(ui.node("crew-send").is_none());
+        assert_eq!(
+            host.writes.lock().unwrap().len(),
+            usize::from(scenario == 2)
+        );
+        press(&mut ui, "crew-refresh");
+        finish(&mut ui);
+        finish(&mut ui);
+        assert_eq!(ui.model().dock.crew.draft(), "@Sol Check the forecast");
+    }
+}
+#[test]
+fn proposals_present_full_text_and_warn_on_replacement_before_either_decision() {
+    for approve in [false, true] {
+        let (mut ui, host) = open(data(), false);
+        press(&mut ui, "crew-memory");
+        let detail = doc(&ui, "crew-transcript");
+        for expected in [
+            imports::MEMORY_CHANGED,
+            imports::PROPOSED_HINT,
+            "New memory.",
+            "Keep this.",
+        ] {
+            assert!(detail.contains(expected));
+        }
+        press(
+            &mut ui,
+            if approve {
+                "crew-approve"
+            } else {
+                "crew-decline"
+            },
+        );
+        assert!(doc(&ui, "crew-review-text").contains("New memory."));
+        assert!(host.writes.lock().unwrap().is_empty());
+        confirm(&mut ui);
+        assert!(
+            matches!(&host.writes.lock().unwrap()[..],[ReactiveCommand::DecideProposal{id,approve: choice}] if id=="proposal"&&*choice==approve)
+        );
+        assert_eq!(
+            ui.model().dock.crew.agent().unwrap().memory,
+            if approve { "New memory." } else { "Keep this." }
+        );
+    }
+}
+
+#[test]
+fn altered_reassigned_and_resolved_memory_proposals_never_execute() {
+    for scenario in 0..5 {
+        let (mut ui, host) = open(data(), false);
+        press(&mut ui, "crew-memory");
+        press(&mut ui, "crew-approve");
+        {
+            let mut s = host.state.lock().unwrap();
+            match scenario {
+                0 => s.proposals[0].id = "new".into(),
+                1 => {
+                    s.proposals[0].change = ReactiveChange::SetMemory {
+                        agent_id: "ada".into(),
+                        memory: "Changed.".into(),
+                    }
+                }
+                2 => {
+                    s.proposals[0].change = ReactiveChange::SetMemory {
+                        agent_id: "sol".into(),
+                        memory: "New memory.".into(),
+                    }
+                }
+                3 => s.proposals[0].status = ProposalStatus::Rejected,
+                _ => s.agents[0].memory = "Another edit.".into(),
+            }
+        }
+        press(&mut ui, "crew-confirm");
+        finish(&mut ui);
+        assert!(host.writes.lock().unwrap().is_empty());
+        assert!(ui.node("crew-error").is_some());
+    }
+}
+
+#[test]
+fn read_only_and_unsupported_versions_never_offer_changes() {
+    for readonly in [true, false] {
+        let mut s = data();
+        if !readonly {
+            s.protocol = 0;
+        }
+        let (mut ui, host) = open(s, readonly);
+        assert!(ui.node(WRITE).is_none());
+        for key in [
+            "crew-new-room",
+            "crew-new-bruh",
+            "crew-stop",
+            "crew-edit",
+            "crew-stop-all",
+        ] {
+            assert!(!ui.input(key, Input::Activate));
+        }
+        press(&mut ui, "crew-memory");
+        assert!(!ui.input("crew-approve", Input::Activate));
+        assert!(host.writes.lock().unwrap().is_empty());
+    }
+}
+
+#[test]
+fn new_bruh_starts_without_project_access_and_identity_edits_preserve_memory() {
+    let (mut ui, host) = open(
+        ReactiveSnapshot {
+            protocol: CREW_PROTOCOL,
+            ..Default::default()
+        },
+        false,
+    );
+    press(&mut ui, "crew-new-bruh");
+    finish(&mut ui);
+    write(&mut ui, "crew-name", "Jun");
+    write(&mut ui, "crew-job", "Check project notes.");
+    press(&mut ui, "crew-review");
+    assert!(doc(&ui, "crew-review-text").contains("Read only"));
+    press(&mut ui, "crew-cancel");
+    press(&mut ui, "crew-cancel");
+    assert!(ui.node("crew-discard").is_some());
+    press(&mut ui, "crew-cancel");
+    press(&mut ui, "crew-review");
+    confirm(&mut ui);
+    assert!(host.snapshot().unwrap().agents[0].project_path.is_empty());
+    host.state.lock().unwrap().agents[0].memory = "Retain this.".into();
+    press(&mut ui, "crew-refresh");
+    finish(&mut ui);
+    finish(&mut ui);
+    press(&mut ui, "crew-edit");
+    finish(&mut ui);
+    write(&mut ui, "crew-name", "Juniper");
+    press(&mut ui, "crew-review");
+    confirm(&mut ui);
+    let agent = &host.snapshot().unwrap().agents[0];
+    assert_eq!(agent.name, "Juniper");
+    assert_eq!(agent.memory, "Retain this.");
+}
+
+#[test]
+fn pause_resume_and_stop_all_require_distinct_confirmations() {
+    let (mut ui, host) = open(data(), false);
+    press(&mut ui, "crew-stop");
+    confirm(&mut ui);
+    assert!(ui.node(WRITE).is_none());
+    press(&mut ui, "crew-stop");
+    assert!(doc(&ui, "crew-review-text").contains("again"));
+    confirm(&mut ui);
+    assert!(ui.node(WRITE).is_some());
+    press(&mut ui, "crew-stop-all");
+    assert_eq!(host.writes.lock().unwrap().len(), 2);
+    confirm(&mut ui);
+    assert!(matches!(
+        host.writes.lock().unwrap().last(),
+        Some(ReactiveCommand::StopAll)
+    ));
+}
+#[test]
+fn requests_show_full_tool_details_and_changed_fingerprints_block_approval() {
+    let mut s = data();
+    let mut item:OutboxItem=serde_json::from_value(serde_json::json!({
+        "id":"question","agent_id":"ada","run_id":"task","title":"Harvest","message":"Which orchard?","kind":"ask","created_at":1
+    })).unwrap();
+    s.outbox.push(item.clone());
+    item.id = "approval".into();
+    item.approval = Some(ApprovalRequest {
+        tool: "Synthetic".into(),
+        summary: "Summary".into(),
+        fingerprint: "first".into(),
+        state: ApprovalState::Waiting,
+        detail: Some("Entire tool input".into()),
+    });
+    s.outbox.push(item);
+    let (mut ui, host) = open(s, false);
+    press(&mut ui, "crew-requests");
+    write(&mut ui, WRITE, "East");
+    press(&mut ui, "crew-approve");
+    confirm(&mut ui);
+    assert!(
+        matches!(&host.writes.lock().unwrap()[..],[ReactiveCommand::AnswerOutbox{id,message}] if id=="question"&&message=="East")
+    );
+    press(&mut ui, "crew-next");
+    press(&mut ui, "crew-approve");
+    assert!(doc(&ui, "crew-review-text").contains("Entire tool input"));
+    host.state.lock().unwrap().outbox[1]
+        .approval
+        .as_mut()
+        .unwrap()
+        .fingerprint = "different".into();
+    press(&mut ui, "crew-confirm");
+    finish(&mut ui);
+    assert_eq!(host.writes.lock().unwrap().len(), 1);
+}

@@ -49,6 +49,8 @@ pub mod launcher;
 mod logging;
 #[path = "peel/media.rs"]
 mod media;
+#[path = "peel/move_in.rs"]
+mod move_in;
 #[path = "peel/panel.rs"]
 mod panel;
 pub mod paths;
@@ -401,6 +403,10 @@ fn desktop_with_preferences(
             .with_scratch(worktrees::Scratch(runtime.clone()))
             .with_desktop_workspace(path.clone())
             .with_thread_imports(thread_import::Reader::local())
+            .with_move_in(
+                move_in::Host::new(runtime.clone()),
+                root.is_none() && matches!(path.try_exists(), Ok(false)),
+            )
             .with_live_store(path);
     }
     chat::desktop_with_files(

@@ -1,0 +1,491 @@
+use super::*;
+use bruhs_models::Uuid;
+use record::Request;
+
+pub(super) struct Review {
+    pub title: &'static str,
+    pub summary: TextSnapshot,
+    pub command: ReactiveCommand,
+}
+
+impl Review {
+    fn new(title: &'static str, body: String, command: ReactiveCommand) -> Self {
+        let mut text = TextBuffer::default();
+        text.push(&body);
+        Self {
+            title,
+            summary: text.snapshot().start_at_top(true),
+            command,
+        }
+    }
+}
+
+pub(super) struct Form {
+    pub id: String,
+    pub new: bool,
+    pub fields: RoomForm,
+    pub room: bool,
+    pub instructions: String,
+    pub project: String,
+    pub model: String,
+    pub choices: Vec<String>,
+    pub dirty: bool,
+    pub discarding: bool,
+}
+
+impl Crew {
+    pub(super) fn begin(
+        &mut self,
+        room: bool,
+        new: bool,
+        project: Option<String>,
+        host: Arc<dyn AutomationHost>,
+        cx: &mut Context<Action>,
+    ) {
+        let mut id = Uuid::new_v4().to_string();
+        let mut fields = RoomForm::default();
+        let mut instructions = String::new();
+        let mut model = String::new();
+        let mut path = project.unwrap_or_default();
+        self.rev += 1;
+        self.dialog_error = None;
+        if room {
+            if new_room_block(Some(self.snapshot.protocol), self.snapshot.bruhs.len()).is_some() {
+                return;
+            }
+            if !new {
+                let Some(r) = self.room() else { return };
+                id.clone_from(&r.id);
+                fields = room_form_for(Some(r), &self.snapshot.bruhs);
+            }
+        } else {
+            if !new {
+                let Some(agent) = self.agent() else { return };
+                id.clone_from(&agent.id);
+                fields.name.clone_from(&agent.name);
+                instructions.clone_from(&agent.instructions);
+                model.clone_from(&agent.model);
+                path.clone_from(&agent.project_path);
+            }
+            let check = path.clone();
+            let agent = id.clone();
+            let rev = self.rev;
+            cx.latest(MODELS, move || {
+                edit(Edit::Models(
+                    rev,
+                    service::models(host.as_ref(), &agent, &check).map(Arc::new),
+                ))
+            });
+        }
+        self.form = Some(Form {
+            id,
+            new,
+            fields,
+            room,
+            instructions,
+            model,
+            project: path,
+            choices: Vec::new(),
+            dirty: false,
+            discarding: false,
+        });
+        cx.focus("crew-name");
+    }
+
+    fn save_review(&self) -> Result<Review, &'static str> {
+        let form = self.form.as_ref().ok_or("No changes to review.")?;
+        let name = form.fields.name.trim().to_owned();
+        if name.is_empty() {
+            return Err("Enter a name.");
+        }
+        if form.room {
+            let eligible: Vec<_> = self
+                .snapshot
+                .bruhs
+                .iter()
+                .map(|b| b.agent_id.as_str())
+                .collect();
+            let existing = if form.new { None } else { self.room() };
+            let command = room_command(existing, &form.id, &form.fields, &eligible)?
+                .ok_or("Nothing changed.")?;
+            let (ReactiveCommand::CreateRoom { room } | ReactiveCommand::UpdateRoom { room }) =
+                &command
+            else {
+                unreachable!()
+            };
+            let members = members_line(room, &self.snapshot.bruhs);
+            let lead = room.lead.as_deref().map_or_else(
+                || NO_LEAD.to_string(),
+                |id| author_name(id, &self.snapshot.bruhs),
+            );
+            return Ok(Review::new(
+                if form.new { CREATE_ROOM } else { "Save room" },
+                format!("{name}\n\nMembers\n{members}\n\nLead\n{lead}"),
+                command,
+            ));
+        }
+        if form.instructions.trim().is_empty() {
+            return Err("Describe the bruh’s job.");
+        }
+        if !form.choices.contains(&form.model) {
+            return Err("Choose an available model.");
+        }
+        let draft = BruhDraft {
+            name: name.clone(),
+            instructions: form.instructions.clone(),
+            model: form.model.clone(),
+            effort: None,
+        };
+        let (command, access) = if form.new {
+            (
+                create_command(
+                    form.id.clone(),
+                    &draft,
+                    BruhLook::default(),
+                    Some(form.project.clone()),
+                ),
+                BruhAccess::default(),
+            )
+        } else {
+            let mut settings =
+                current_settings(&self.snapshot, &form.id).ok_or("This bruh was removed.")?;
+            settings.name = draft.name;
+            settings.instructions = draft.instructions;
+            settings.model = draft.model;
+            let state = self.bruh().ok_or("This bruh was removed.")?;
+            let agent = self.agent().ok_or("This bruh was removed.")?;
+            let changed = settings_commands(agent, state, &settings)
+                .into_iter()
+                .next()
+                .ok_or("Nothing changed.")?;
+            (changed, state.access.clone())
+        };
+        let project = if form.project.is_empty() {
+            "No project"
+        } else {
+            &form.project
+        };
+        let summary = format!(
+            "{name}\n{}\n{project}\nAccess · {}\n\nInstructions\n{}",
+            form.model,
+            access.level.label(),
+            form.instructions
+        );
+        Ok(Review::new(
+            if form.new { "Create bruh" } else { "Save bruh" },
+            summary,
+            command,
+        ))
+    }
+    fn review_action(&self, intent: Intent) -> Result<Review, &'static str> {
+        use ReactiveCommand::*;
+        let unavailable = "This action is no longer available.";
+        if matches!(intent, Intent::Save) {
+            return self.save_review();
+        }
+        if matches!(intent, Intent::StopAll) && !self.snapshot.bruhs.is_empty() {
+            let names = self
+                .snapshot
+                .bruhs
+                .iter()
+                .map(|b| b.name.as_str())
+                .collect::<Vec<_>>()
+                .join(", ");
+            return Ok(Review::new(
+                "Stop all",
+                format!("Pause every bruh and cancel running work.\n\n{names}"),
+                StopAll,
+            ));
+        }
+        if let Some(room) = self
+            .room()
+            .filter(|_| matches!(intent, Intent::Send) && self.block().is_none())
+        {
+            let recipients = service::addressed(room, self.draft(), &self.snapshot);
+            let names = recipients
+                .iter()
+                .map(|id| author_name(id, &self.snapshot.bruhs))
+                .collect::<Vec<_>>();
+            let note = if names.is_empty() {
+                "No bruh will be asked to reply.".to_string()
+            } else {
+                format!("Hand work to {}", names.join(", "))
+            };
+            let command = room_post(&room.id, self.draft(), &[]).ok_or("Write a message first.")?;
+            return Ok(Review::new(
+                "Post",
+                format!("{}\n{note}\n\n{}", room.name, self.draft()),
+                command,
+            ));
+        }
+        let b = self.bruh().ok_or(unavailable)?;
+        let agent_id = b.agent_id.clone();
+        let who = format!("{} · {}", b.name, b.access.level.label());
+        match intent {
+            Intent::Stop => {
+                if b.status == BruhStatus::Paused {
+                    Ok(Review::new(
+                        "Resume",
+                        format!("Allow {who} to work again."),
+                        ResumeBruh { agent_id },
+                    ))
+                } else {
+                    Ok(Review::new(
+                        "Stop",
+                        format!("Pause {who} and cancel its running work."),
+                        StopBruh { agent_id },
+                    ))
+                }
+            }
+            Intent::Send
+                if self.tab == Tab::Chat
+                    && !self.draft().trim().is_empty()
+                    && self.block().is_none() =>
+            {
+                let message = self.draft().to_owned();
+                Ok(Review::new(
+                    "Send",
+                    format!("{who}\n\n{message}"),
+                    Chat {
+                        agent_id,
+                        message,
+                        run_id: None,
+                    },
+                ))
+            }
+            Intent::Decide(approve) if self.tab == Tab::Memory => {
+                let proposals = self.proposals();
+                let p = proposals.get(self.index).ok_or(unavailable)?;
+                let current = &self.agent().ok_or(unavailable)?.memory;
+                let warning = if imports::memory_proposal_drops(current, p.memory) {
+                    imports::MEMORY_CHANGED
+                } else {
+                    ""
+                };
+                let title = if approve {
+                    imports::APPROVE_MEMORY
+                } else {
+                    "Decline memory"
+                };
+                let summary = format!(
+                    "{who}\n{warning}\n{}\n\n{}\n{}\n\nCurrent memory\n{current}",
+                    imports::PROPOSED_HINT,
+                    imports::PROPOSED_MEMORY,
+                    p.memory
+                );
+                Ok(Review::new(
+                    title,
+                    summary,
+                    DecideProposal {
+                        id: p.proposal_id.to_string(),
+                        approve,
+                    },
+                ))
+            }
+            Intent::Decide(approve) => match self.request().ok_or(unavailable)? {
+                Request::Run(run) => {
+                    let id = run.id.clone();
+                    Ok(Review::new(
+                        if approve { "Run" } else { "Dismiss" },
+                        format!("{who}\n\n{}", run.prompt),
+                        if approve {
+                            ApproveRun { id }
+                        } else {
+                            CancelRun { id }
+                        },
+                    ))
+                }
+                Request::Item(item) => {
+                    let id = item.id.clone();
+                    let mut detail = format!("{who}\n\n{}", record::card(item));
+                    let (title, command) = if item.approval.is_some() {
+                        (
+                            if approve { "Approve" } else { "Decline" },
+                            DecideApproval { id, approve },
+                        )
+                    } else if approve
+                        && self.question().is_some()
+                        && !self.draft().trim().is_empty()
+                    {
+                        detail.push_str(&format!("\n\nReply\n{}", self.draft()));
+                        (
+                            "Answer",
+                            AnswerOutbox {
+                                id,
+                                message: self.draft().to_owned(),
+                            },
+                        )
+                    } else if !approve {
+                        ("Dismiss", DismissOutbox { id })
+                    } else {
+                        return Err(unavailable);
+                    };
+                    Ok(Review::new(title, detail, command))
+                }
+            },
+            _ => Err(unavailable),
+        }
+    }
+    pub(super) fn prepare(&mut self, intent: Intent, cx: &mut Context<Action>) {
+        self.dialog_error = None;
+        match self.review_action(intent) {
+            Ok(review) => {
+                self.review = Some(review);
+                cx.focus("crew-cancel");
+            }
+            Err(e) if self.form.is_some() => self.dialog_error = Some(e.into()),
+            Err(e) => self.error = Some(e.into()),
+        }
+    }
+    fn close(&mut self, cx: &mut Context<Action>) {
+        cx.cancel(MODELS);
+        self.review = None;
+        self.form = None;
+        self.dialog_error = None;
+        self.focus(cx);
+    }
+    fn saved(
+        &mut self,
+        result: Result<Arc<ReactiveSnapshot>, String>,
+        host: Arc<dyn AutomationHost>,
+        cx: &mut Context<Action>,
+    ) {
+        self.saving = false;
+        let Some(review) = self.review.take() else {
+            return;
+        };
+        self.close(cx);
+        match result {
+            Ok(snapshot) => {
+                use ReactiveCommand::*;
+                match review.command {
+                    CreateRoom { room } => {
+                        self.tab = Tab::Chat;
+                        self.selected = Some(Target::Room(room.id));
+                    }
+                    CreateBruh { agent, .. } => {
+                        self.tab = Tab::Chat;
+                        self.selected = Some(Target::Bruh(agent.id));
+                    }
+                    Chat { .. } | PostRoom { .. } => {
+                        if let Some(target) = &self.selected {
+                            self.drafts.remove(target);
+                        }
+                    }
+                    AnswerOutbox { id, .. } | DismissOutbox { id } => {
+                        self.answers.remove(&id);
+                    }
+                    _ => {}
+                }
+                self.install(snapshot, host, cx);
+            }
+            Err(error) => {
+                self.error = Some(error);
+                self.refresh_needed = true;
+                cx.focus("crew-refresh");
+            }
+        }
+    }
+    pub(super) fn modal_event(
+        &mut self,
+        event: Edit,
+        host: Arc<dyn AutomationHost>,
+        cx: &mut Context<Action>,
+    ) {
+        if self.saving {
+            if let Edit::Saved(id, result) = event {
+                if id == self.rev {
+                    self.saved(result, host, cx);
+                }
+            }
+            return;
+        }
+        if self.review.is_some() {
+            match event {
+                Edit::Cancel => {
+                    self.review = None;
+                    if self.form.is_some() {
+                        cx.focus("crew-name");
+                    } else {
+                        self.close(cx);
+                    }
+                }
+                Edit::Confirm => {
+                    let Some(review) = self.review.as_ref() else {
+                        return;
+                    };
+                    let command = review.command.clone();
+                    let state = self.snapshot.clone();
+                    let rev = self.rev;
+                    self.saving = cx.submit(SAVE, move || {
+                        edit(Edit::Saved(
+                            rev,
+                            service::commit(host.as_ref(), &state, command),
+                        ))
+                    });
+                }
+                _ => {}
+            }
+            return;
+        }
+        let Some(form) = &mut self.form else { return };
+        match event {
+            Edit::Models(id, result) if id == self.rev => match result {
+                Ok(choices) => {
+                    form.choices = Arc::unwrap_or_clone(choices);
+                    if form.new {
+                        form.model.clone_from(&form.choices[0]);
+                    }
+                }
+                Err(e) => self.dialog_error = Some(e),
+            },
+            Edit::Cancel if form.discarding => {
+                form.discarding = false;
+                cx.focus("crew-name");
+            }
+            Edit::Cancel if form.dirty => {
+                form.discarding = true;
+                cx.focus("crew-cancel");
+            }
+            Edit::Cancel => self.close(cx),
+            Edit::Discard if form.discarding => self.close(cx),
+            _ if form.discarding => {}
+            Edit::Review(Intent::Save) => self.prepare(Intent::Save, cx),
+            _ => {
+                match event {
+                    Edit::Name(name) => form.fields.name = name,
+                    Edit::Instructions(value) if !form.room => form.instructions = value,
+                    Edit::Member(i) if form.room => {
+                        let Some(b) = usize::try_from(i)
+                            .ok()
+                            .and_then(|n| self.snapshot.bruhs.get(n))
+                        else {
+                            return;
+                        };
+                        form.fields.toggle_member(&b.agent_id);
+                    }
+                    Edit::Lead if form.room => {
+                        let choices = lead_choices(&form.fields, &self.snapshot.bruhs);
+                        let pos = choices
+                            .iter()
+                            .position(|(id, _)| Some(id) == form.fields.lead.as_ref())
+                            .unwrap_or_default();
+                        let id = &choices[(pos + 1) % choices.len()].0;
+                        form.fields.lead = (!id.is_empty()).then(|| id.clone());
+                    }
+                    Edit::NextModel if !form.choices.is_empty() => {
+                        let i = form
+                            .choices
+                            .iter()
+                            .position(|id| id == &form.model)
+                            .map_or(0, |i| (i + 1) % form.choices.len());
+                        form.model.clone_from(&form.choices[i]);
+                    }
+                    _ => return,
+                }
+                self.dialog_error = None;
+                form.dirty = true;
+            }
+        }
+    }
+}

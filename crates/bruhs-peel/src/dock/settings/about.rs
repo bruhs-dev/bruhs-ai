@@ -78,12 +78,23 @@ pub(super) fn view(version: &str, phone: bool, compact: bool, height: f64) -> Vi
                 ..Default::default()
             })
     };
-    let mut app = vec![label("about-version", format!("Bruhs version {version}"))
+    let version_label = label("about-version", format!("Bruhs version {version}"))
         .height(if short { 24 } else { 34 })
         .control_style(ControlStyle {
             text: theme.body,
             ..Default::default()
-        })];
+        });
+    let mut app = vec![row([
+        version_label,
+        button(
+            "about-open-welcome",
+            "Welcome",
+            action(Event::MoveIn(move_in::Edit::Welcome)),
+        )
+        .width(84),
+    ])
+    .height(if short { 24 } else { 34 })
+    .center_items()];
     if phone {
         app.push(destination(
             "about-open-mobile",

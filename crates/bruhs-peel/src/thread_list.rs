@@ -645,6 +645,8 @@ impl Sidebar {
         {
             let controls = if self.dock.page == dock::Page::Search {
                 self.search_sidebar()
+            } else if self.dock.page == dock::Page::Crew {
+                self.crew_sidebar()
             } else if self.dock.page == dock::Page::Automations {
                 self.automation_sidebar()
             } else if self.dock.page == dock::Page::Life {

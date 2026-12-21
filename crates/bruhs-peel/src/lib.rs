@@ -29,6 +29,7 @@ pub mod companion;
 mod details;
 mod dock;
 pub use dock::automations::AutomationHost;
+pub use dock::move_in::MoveInHost;
 mod folds;
 mod messaging;
 mod model_picker;

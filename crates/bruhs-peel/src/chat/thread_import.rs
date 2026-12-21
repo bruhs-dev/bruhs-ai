@@ -52,6 +52,8 @@ pub(crate) enum Edit {
     Loaded(Result<Arc<Review>, String>),
     Back,
     Import(u64),
+    Memory(u64),
+    NextMemory,
     Cancel,
 }
 
@@ -80,6 +82,7 @@ struct Form {
     picking: Option<u64>,
     batch: Option<Arc<dyn Batch>>,
     candidates: Arc<[ImportCandidate]>,
+    memory: std::collections::VecDeque<bruhs_models::imports::MemorySuggestion>,
     visible: Vec<usize>,
     rows: Rows,
     first: u64,
@@ -206,6 +209,19 @@ impl Sidebar {
             return;
         };
         match event {
+            Edit::Memory(id) if id == form.first && !form.loading && form.review.is_none() => {
+                let Some(suggestion) = form.memory.pop_front() else {
+                    return;
+                };
+                let origin = form.origin;
+                cx.cancel(READ);
+                picker.form = None;
+                self.open_move_in(origin, Some(suggestion), cx);
+            }
+            Edit::NextMemory if form.memory.len() > 1 => {
+                form.memory.rotate_left(1);
+                form.listed(live, &mut picker.serial, cx);
+            }
             Edit::Cancel => {
                 cx.cancel(READ);
                 cx.focus_first_available(vec![
@@ -274,6 +290,7 @@ impl Sidebar {
                     Ok(paths) => {
                         form.batch = None;
                         form.candidates = Arc::default();
+                        form.memory.clear();
                         form.query.clear();
                         form.begin("Opening the export…");
                         cx.latest(READ, move || edit(Edit::Reading(host.read(paths))));
@@ -311,6 +328,14 @@ impl Sidebar {
                 }
                 Ok(ImportJobState::Ready { batch }) => {
                     form.candidates = batch.candidates.clone().into();
+                    if self.dock.move_in.host.is_some() {
+                        form.memory = batch
+                            .memory
+                            .iter()
+                            .filter(|s| s.source.is_export() && !s.text.trim().is_empty())
+                            .cloned()
+                            .collect();
+                    }
                     form.notice = batch.warnings.join(" ");
                     form.listed(live, &mut picker.serial, cx);
                     cx.focus(QUERY);

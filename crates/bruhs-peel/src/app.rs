@@ -42,7 +42,7 @@ impl App for Sidebar {
         self.reconcile_widgets(cx);
         self.reconcile_pictures(cx);
         if self.live.is_some() {
-            cx.focus("draft");
+            cx.focus(self.dock.move_in.first_focus());
         }
     }
 
@@ -123,7 +123,7 @@ impl App for Sidebar {
                     .shortcut(shortcut)
                     .map(ShortcutPress::Action);
             }
-            if let Some(press) = self.dock.record_key(shortcut) {
+            if let Some(press) = self.dock.dialog_shortcut(shortcut, focus) {
                 return Some(ShortcutPress::Action(press));
             }
             if let Some(action) = self.settings_focus_key(shortcut, focus) {
@@ -176,7 +176,7 @@ impl App for Sidebar {
                 Action::Navigate(navigation::Event::Close),
             ));
         }
-        if let Some(action) = Self::workspace_focus_key(command, focus) {
+        if let Some(action) = self.workspace_focus_key(command, focus) {
             return Some(ShortcutPress::Action(action));
         }
         if ctx.calendar_page_open {

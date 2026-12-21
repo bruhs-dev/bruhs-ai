@@ -407,3 +407,38 @@ fn general_chat_home_is_not_a_scheduled_project_even_when_it_has_an_absolute_pat
     assert!(ui.take_requests().is_empty());
     assert_eq!(host.sent.load(Ordering::SeqCst), 0);
 }
+
+#[test]
+fn apple_crew_apps_picker_opens_the_first_bruh_without_sending_or_changing_the_chat() {
+    let mut state = fixture();
+    state.protocol = bruhs_models::crew::CREW_PROTOCOL;
+    state.agents[0].enabled = true;
+    state.bruhs.push(
+        serde_json::from_value(serde_json::json!({
+            "agent_id":state.agents[0].id,"name":state.agents[0].name,
+            "look":{},"access":{},"status":"asleep"
+        }))
+        .unwrap(),
+    );
+    let host = Arc::new(Host::default());
+    *host.snapshot.lock().unwrap() = state;
+    let mut ui = ui(&host, false);
+    press(&mut ui, "settings-close");
+    change(&mut ui, "draft", "keep the chat draft");
+    press(&mut ui, "apps");
+    assert!(
+        ui.input("apps-list", Input::Open(13)),
+        "missing Crew app destination"
+    );
+    finish(&mut ui);
+    finish(&mut ui);
+    assert!(doc(&ui, "crew-transcript").contains("The orchard is ready."));
+    assert!(ui.node("crew-write").is_some());
+    press(&mut ui, "crew-chat");
+    assert_eq!(ui.take_focus(), Some("draft"));
+    assert_eq!(
+        ui.model().threads[&ui.model().current].draft,
+        "keep the chat draft"
+    );
+    assert_eq!(host.sent.load(Ordering::SeqCst), 0);
+}

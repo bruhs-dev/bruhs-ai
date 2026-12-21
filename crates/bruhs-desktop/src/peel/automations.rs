@@ -8,29 +8,83 @@ use std::path::Path;
 
 pub(super) struct Host(pub(super) tokio::runtime::Handle);
 
+pub(super) fn owner() -> Result<ServerClient, String> {
+    let client = ServerClient::workbench_client();
+    client
+        .workbench_app_url()
+        .ok_or("A local owner service is required.")?;
+    Ok(client)
+}
+
+fn private_work(db: &Path, id: &str, project: &Path) -> bool {
+    if bruhs_models::ids::validate_id(id).is_err() {
+        return false;
+    }
+    let Ok(file) = db.canonicalize() else {
+        return false;
+    };
+    let Some(home) = file.parent() else {
+        return false;
+    };
+    let tree = home.join("bruhs").join(id);
+    let work = tree.join("work");
+    let marker = tree.join(".bruhs-owned");
+    project == work
+        && work
+            .canonicalize()
+            .is_ok_and(|actual| actual == work && actual.is_dir())
+        && marker
+            .symlink_metadata()
+            .is_ok_and(|meta| meta.is_file() && meta.len() <= 1024)
+        && std::fs::read(marker).is_ok_and(|value| value == id.as_bytes())
+}
+
+#[cfg(test)]
+#[path = "automations/tests.rs"]
+mod tests;
+
 impl AutomationHost for Host {
     fn snapshot(&self) -> Result<ReactiveSnapshot, String> {
-        self.0
-            .block_on(ServerClient::workbench_client().reactive_snapshot())
-            .map_err(|_| {
-                "Couldn’t load schedules. Check the background service and refresh.".into()
-            })
+        self.0.block_on(owner()?.reactive_snapshot()).map_err(|_| {
+            "Couldn’t load schedules. Check the background service and refresh.".into()
+        })
     }
 
     fn trusted(&self, project: &str) -> bool {
         bruhs_core::workspace_trust::is_trusted(Path::new(project))
     }
 
+    fn trusted_bruh(&self, agent: &str, project: &str) -> bool {
+        self.trusted(project)
+            || bruhs_core::reactive::ReactiveRuntime::default_path()
+                .is_ok_and(|db| private_work(&db, agent, Path::new(project)))
+    }
+
     fn runs(&self, agent: &str) -> Result<Vec<ReactiveRun>, String> {
+        self.run_page(agent, None)
+    }
+
+    fn room_messages(
+        &self,
+        room: &str,
+        before: Option<&str>,
+    ) -> Result<Vec<bruhs_models::crew::room::RoomMessage>, String> {
+        bruhs_models::ids::validate_id(room).map_err(|_| "Invalid room ID.")?;
+        self.0
+            .block_on(owner()?.room_messages(room, before))
+            .map_err(|_| "Couldn’t load this room.".into())
+    }
+
+    fn run_page(&self, agent: &str, before: Option<&str>) -> Result<Vec<ReactiveRun>, String> {
         bruhs_models::ids::validate_id(agent).map_err(|_| "Invalid agent ID.")?;
         self.0
-            .block_on(ServerClient::workbench_client().agent_runs(agent, None))
+            .block_on(owner()?.agent_runs(agent, before))
             .map_err(|_| "Couldn’t load run history. Showing recent records only.".into())
     }
 
     fn models(&self, project: &str) -> Result<WriterCatalog, String> {
         self.0
-            .block_on(ServerClient::workbench_client().task_models(project))
+            .block_on(owner()?.task_models(project))
             .map_err(|_| "Couldn’t load models for this project.".into())
     }
 
@@ -42,11 +96,28 @@ impl AutomationHost for Host {
                 destination: None,
                 ..
             } | ReactiveCommand::SetAutomationEnabled { .. }
+                | ReactiveCommand::Chat { .. }
+                | ReactiveCommand::StopBruh { .. }
+                | ReactiveCommand::ResumeBruh { .. }
+                | ReactiveCommand::StopAll
+                | ReactiveCommand::Apply {
+                    change: bruhs_models::reactive::ReactiveChange::SaveAgent { .. }
+                }
+                | ReactiveCommand::CreateRoom { .. }
+                | ReactiveCommand::UpdateRoom { .. }
+                | ReactiveCommand::PostRoom { .. }
+                | ReactiveCommand::DecideProposal { .. }
+                | ReactiveCommand::DecideApproval { .. }
+                | ReactiveCommand::ApproveRun { .. }
+                | ReactiveCommand::CancelRun { .. }
+                | ReactiveCommand::AnswerOutbox { .. }
+                | ReactiveCommand::DismissOutbox { .. }
+        ) && !matches!(&command, ReactiveCommand::CreateBruh { access, .. } if *access == bruhs_models::crew::BruhAccess::default()
         ) {
             return Err("Unsupported automation change.".into());
         }
         self.0
-            .block_on(ServerClient::workbench_client().reactive_command(&command))
+            .block_on(owner()?.reactive_command(&command))
             .map_err(|_| "Couldn’t confirm the change. Refresh before trying again.".into())
     }
 }

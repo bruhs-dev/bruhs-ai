@@ -154,6 +154,28 @@ impl Picker {
             } else {
                 "Choose a thread to review before importing.".into()
             }));
+            if let Some(memory) = form.memory.front().filter(|_| !form.loading) {
+                use bruhs_models::imports::{memory_found_line, USE_AS_MEMORY};
+                let mut controls = vec![label(
+                    "thread-import-memory-found",
+                    memory_found_line(memory.source),
+                )];
+                if form.memory.len() > 1 {
+                    controls.push(
+                        button("thread-import-memory-next", "Next", edit(Edit::NextMemory))
+                            .width(60),
+                    );
+                }
+                controls.push(
+                    button(
+                        "thread-import-memory",
+                        USE_AS_MEMORY,
+                        edit(Edit::Memory(form.first)),
+                    )
+                    .width(230),
+                );
+                body.push(row(controls).gap(6).height(34).center_items());
+            }
             if !form.rows.items().is_empty() && !form.loading {
                 body.push(
                     list_box(LIST, "Conversations", form.rows.clone(), |id| {
