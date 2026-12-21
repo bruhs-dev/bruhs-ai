@@ -113,12 +113,15 @@ impl Review {
                     })
             }
         };
-        let mut parts = vec![description("linked-text", &self.offer.prompt.text)];
-        if self.offer.prompt.removed_hidden_characters {
-            parts.push(description(
-                "link-warning",
-                "Hidden characters were removed.",
-            ));
+        let mut parts = Vec::new();
+        if let Some(prompt) = &self.offer.prompt {
+            parts.push(description("linked-text", &prompt.text));
+            if prompt.removed_hidden_characters {
+                parts.push(description(
+                    "link-warning",
+                    "Hidden characters were removed.",
+                ));
+            }
         }
         if let Some(connection) = &inbox.pages.connection {
             parts.push(description(
@@ -214,6 +217,8 @@ impl Review {
                 "Saving draft…"
             } else if self.phase == Phase::Reading {
                 "Opening…"
+            } else if self.offer.prompt.is_none() {
+                "Open thread"
             } else if self.expected.is_empty() {
                 "Open draft"
             } else {
@@ -246,5 +251,52 @@ impl Review {
         .gap(0)
         .width(760);
         row([spacer(), page, spacer()]).gap(0)
+    }
+}
+
+impl Paired {
+    pub(in crate::companion::paired) fn link_notice(
+        &self,
+        error: PromptLinkError,
+        mut bounds: Rect,
+    ) -> View<Action> {
+        let theme = theme_for(self.mode);
+        let message = error.to_string();
+        let width = (bounds.width - 110.).max(1.);
+        let size = display(13).min(if bounds.height < 480. { 16 } else { 24 });
+        let style = TextStyle { size, ..theme.body };
+        let lines = style
+            .wrapped_lines(&message, width, 18)
+            .and_then(|n| u16::try_from(n).ok())
+            .unwrap_or_else(|| review_lines(&message, width, size, 18));
+        let height = (lines * (size + 6) + 18).max(44);
+        let notice = crate::companion::conversation::notice(
+            theme,
+            &message,
+            true,
+            ("invalid-link-icon", "invalid-link"),
+            size,
+            height,
+        );
+        let close = button(
+            "dismiss-invalid-link",
+            "Dismiss link error",
+            action(Link::DismissError),
+        )
+        .width(44)
+        .height(44)
+        .control_style(ControlStyle {
+            image: Some(asset!("x")),
+            icon_only: true,
+            text: style,
+            ..Default::default()
+        });
+        let banner = row([notice, close])
+            .gap(4)
+            .center_items()
+            .padding(6)
+            .height(height + 12);
+        bounds.height = (bounds.height - f64::from(height + 12)).max(1.);
+        column([banner, self.page(bounds)]).gap(0)
     }
 }

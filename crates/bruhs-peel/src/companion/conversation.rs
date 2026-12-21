@@ -41,7 +41,7 @@ pub(super) fn review_notice(
 
 pub(super) fn notice(
     theme: Theme,
-    message: &'static str,
+    message: &str,
     error: bool,
     (key, title): (Key, Key),
     size: u16,

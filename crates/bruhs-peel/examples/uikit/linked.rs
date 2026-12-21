@@ -43,6 +43,8 @@ pub(super) fn mode() -> Option<&'static str> {
         "replaced-link",
         "repo-link",
         "pull-link",
+        "pr-only",
+        "invalid-link",
     ]
     .into_iter()
     .find(|name| std::env::args().any(|arg| arg.strip_prefix("--") == Some(*name)))
@@ -57,8 +59,8 @@ fn expected(mode: &str) -> String {
 }
 
 pub(super) fn app(mode: &'static str) -> Paired {
-    if matches!(mode, "repo-link" | "pull-link") {
-        return prepare::app(mode == "repo-link");
+    if matches!(mode, "repo-link" | "pull-link" | "pr-only" | "invalid-link") {
+        return prepare::app(mode);
     }
     Paired::new(|| panic!("unexpected computer switch")).with_restore(move || {
         if mode == "thread-link" {
@@ -119,7 +121,7 @@ pub(super) fn app(mode: &'static str) -> Paired {
 }
 
 pub(super) fn check(root: &UIView, mode: &'static str) -> Option<&'static str> {
-    if matches!(mode, "repo-link" | "pull-link") {
+    if matches!(mode, "repo-link" | "pull-link" | "pr-only" | "invalid-link") {
         return prepare::check(root, mode);
     }
     thread_local! {static STAGE:Cell<u8>=const{Cell::new(0)};}
@@ -132,8 +134,13 @@ pub(super) fn check(root: &UIView, mode: &'static str) -> Option<&'static str> {
                 RESTORE.store(true, Ordering::SeqCst);
             } else {
                 control(root, "results")?;
+                assert!(peel::open_test_url(
+                    "bruhs://thread/phone-1?prompt=a&prompt=b"
+                ));
+                assert!(spoken(root, "invalid-link").contains("more than one prompt"));
+                assert!(control(root, "link-heading").is_none());
+                activate(root, "dismiss-invalid-link");
                 for url in [
-                    "bruhs://thread/phone-1?prompt=a&prompt=b",
                     "bruhs://thread/other?prompt=Wrong",
                     "bruhs://thread/phone-1?prompt=Other&host=wrong.invalid",
                     "https://wrong.invalid/prompt#thread/phone-1?prompt=Wrong",

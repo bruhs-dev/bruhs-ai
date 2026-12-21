@@ -1,7 +1,9 @@
 use super::*;
 use crate::companion::pages::{Data, Request, Tab};
 use bruhs_models::{
-    logic::app_link::{parse_prompt_link, LinkedPrompt, PromptDestination},
+    logic::app_link::{
+        parse_prompt_link, LinkedPrompt, PromptDestination, PromptLink, PromptLinkError,
+    },
     mobile::{MobileLinkStatus, MobileLinkTarget, MobileLinkedDraft, MobileScope, RESPONSE_BYTES},
     EpochMs, Uuid,
 };
@@ -14,7 +16,7 @@ pub struct Offer {
     key: Uuid,
     epoch: u64,
     route: Route,
-    prompt: LinkedPrompt,
+    prompt: Option<LinkedPrompt>,
 }
 
 enum Route {
@@ -26,6 +28,8 @@ enum Route {
 #[derive(Clone)]
 pub enum Link {
     Review(Arc<Offer>),
+    Invalid(PromptLinkError),
+    DismissError,
     Prepare(Uuid),
     Open(Uuid),
     Dismiss(Uuid),
@@ -67,12 +71,16 @@ impl Review {
 }
 
 impl Offer {
-    fn parse(url: &str, epoch: u64) -> Option<Self> {
-        let parsed = parse_prompt_link(url).ok()??;
-        let prompt = parsed.prompt?;
+    fn parse(url: &str, epoch: u64, parsed: PromptLink) -> Option<Self> {
+        if parsed.prompt.is_none()
+            && !matches!(parsed.destination, PromptDestination::PullRequest(_))
+        {
+            return None;
+        }
+        let prompt = parsed.prompt;
         let encoded = url.split_once('?')?.1;
         if encoded.contains('#')
-            || prompt.text.contains('\u{fffd}')
+            || prompt.as_ref().is_some_and(|p| p.text.contains('\u{fffd}'))
             || encoded.split('%').skip(1).any(|s| {
                 s.as_bytes()
                     .get(..2)
@@ -113,7 +121,7 @@ impl Offer {
         for field in encoded.split('&') {
             let (key, value) = field.split_once('=')?;
             let present = match (key, &route) {
-                ("prompt", _) => true,
+                ("prompt", _) => prompt.is_some(),
                 ("repo", Route::Create(t)) => t.repository.is_some(),
                 ("model", Route::Create(t)) => t.model.is_some(),
                 ("provider", Route::Create(t)) => t.provider.is_some(),
@@ -210,9 +218,29 @@ impl Paired {
     }
 
     pub(super) fn prompt_link(&self, url: &str) -> Option<Action> {
-        let offer = Offer::parse(url, self.next_retry)?;
+        let parsed = match parse_prompt_link(url) {
+            Ok(link) => link?,
+            Err(error) => {
+                return self
+                    .can_report_link_error()
+                    .then(|| action(Link::Invalid(error)))
+            }
+        };
+        let offer = Offer::parse(url, self.next_retry, parsed)?;
         self.can_offer(&offer)
             .then(|| action(Link::Review(Arc::new(offer))))
+    }
+
+    fn can_report_link_error(&self) -> bool {
+        self.link.is_none()
+            && self.incoming.is_none()
+            && match &self.screen {
+                Screen::Open(inbox) => inbox.opening.is_none() && inbox.commands.terminal.is_none(),
+                Screen::Loading => self.recover_saved,
+                Screen::Waiting(page) => page.connecting(),
+                Screen::Choose(_, _) => true,
+                _ => false,
+            }
     }
 
     pub(super) fn attach_link(&mut self, inbox: &Inbox) {
@@ -239,12 +267,24 @@ impl Paired {
 
     pub(super) fn clear_link(&mut self, cx: &mut Context<Action>) {
         self.link = None;
+        self.link_error = None;
         cx.cancel("linked-history");
     }
 
     pub(super) fn link_action(&mut self, event: Link, cx: &mut Context<Action>) {
+        if let Link::Invalid(error) = event {
+            if self.can_report_link_error() {
+                self.link_error = Some(error);
+            }
+            return;
+        }
+        if matches!(event, Link::DismissError) {
+            self.link_error = None;
+            return;
+        }
         if let Link::Review(offer) = event {
             if self.can_offer(&offer) {
+                self.link_error = None;
                 let mut review = Review::new(offer);
                 if let Screen::Open(inbox) = &mut self.screen {
                     let Some(previous) = review.offer.destination(inbox) else {
@@ -347,11 +387,15 @@ impl Paired {
                     review.error = Some("The saved draft changed. Reopen the link to review it.");
                     return;
                 }
+                let Some(prompt) = &offer.prompt else {
+                    self.finish_link(page, false, cx);
+                    return;
+                };
                 let mut text = review.expected.clone();
                 if !text.is_empty() {
                     text.push('\n');
                 }
-                text.push_str(&offer.prompt.text);
+                text.push_str(&prompt.text);
                 if text.len() > RESPONSE_BYTES {
                     review.error =
                         Some("The combined draft is too long. Shorten it and try again.");
@@ -413,19 +457,31 @@ impl Paired {
                     return;
                 };
                 drafts.values.insert(page.thread.id.clone(), text);
-                let index = inbox.include_thread(&page.thread);
-                self.link = None;
-                inbox.close(cx);
-                inbox.opened = Some(index);
-                if refresh {
-                    inbox.reading = true;
-                } else {
-                    inbox.apply_snapshot(index, page, cx);
-                    cx.focus("message");
-                }
-                inbox.set_foreground(self.foreground, cx);
+                self.finish_link(page, refresh, cx);
             }
             _ => {}
         }
+    }
+
+    fn finish_link(
+        &mut self,
+        page: Arc<MobileThreadSnapshot>,
+        refresh: bool,
+        cx: &mut Context<Action>,
+    ) {
+        let Screen::Open(inbox) = &mut self.screen else {
+            return;
+        };
+        let index = inbox.include_thread(&page.thread);
+        self.link = None;
+        inbox.close(cx);
+        inbox.opened = Some(index);
+        if refresh {
+            inbox.reading = true;
+        } else {
+            inbox.apply_snapshot(index, page, cx);
+            cx.focus("message");
+        }
+        inbox.set_foreground(self.foreground, cx);
     }
 }

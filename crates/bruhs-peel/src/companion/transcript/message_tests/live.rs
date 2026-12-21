@@ -770,7 +770,17 @@ fn phone_thread_link_refuses_invalid_or_untrusted_targets_without_leaving_the_co
             "bruhs://thread/unknown?prompt=valid",
             "https://wrong.invalid/prompt#thread/test?prompt=valid",
         ] {
-            assert!(!ui.open_url(link), "unexpectedly accepted {link}");
+            let malformed = bruhs_models::logic::app_link::parse_prompt_link(link).is_err();
+            assert_eq!(
+                ui.open_url(link),
+                malformed,
+                "unexpected handling for {link}"
+            );
+            assert_eq!(ui.node("invalid-link").is_some(), malformed);
+            if malformed {
+                assert!(ui.input("dismiss-invalid-link", Input::Activate));
+            }
+            assert!(ui.node("link-heading").is_none());
         }
         if access != "allowed" {
             assert!(!ui.open_url("bruhs://thread/test?prompt=valid"));
@@ -1116,10 +1126,23 @@ fn phone_new_draft_link_denies_ambiguous_targets_and_limited_grants() {
             "bruhs://new?prompt=Bad&pr=demo/garden%23",
             "bruhs://new?prompt=Bad&repo=../../garden",
             "bruhs://new?prompt=Bad&project_id=foreign",
-            "bruhs://new?pr=demo%2Fgarden%2342",
+            "bruhs://new?pr=demo%2Fgarden%2342&prompt=+",
             "https://other.invalid/prompt#/new?prompt=Bad",
         ] {
-            assert!(!ui.open_url(invalid), "accepted {invalid}");
+            let malformed = bruhs_models::logic::app_link::parse_prompt_link(invalid).is_err();
+            assert_eq!(
+                ui.open_url(invalid),
+                malformed,
+                "unexpected handling for {invalid}"
+            );
+            assert_eq!(ui.node("invalid-link").is_some(), malformed);
+            if malformed {
+                assert!(ui.input("dismiss-invalid-link", Input::Activate));
+            }
+            assert!(ui.node("link-heading").is_none());
+        }
+        if missing.is_some() {
+            assert!(!ui.open_url("bruhs://new?pr=demo%2Fgarden%2342"));
         }
         assert_eq!(ui.open_url(valid), missing.is_none());
         if missing.is_none() {
@@ -1260,6 +1283,118 @@ fn phone_new_draft_link_rechecks_access_after_backgrounding_without_repeating_se
         }
         assert_eq!(submissions.load(Ordering::SeqCst), 1);
         assert!(ui.node("message").is_none());
+        assert!(ui.take_requests().is_empty());
+    }
+}
+
+#[test]
+fn phone_pull_link_without_prompt_preserves_saved_drafts_and_requires_review() {
+    use crate::companion::{
+        commands::Outcome,
+        pages::{Data, Request},
+    };
+    use bruhs_models::mobile::{MobileAction, MobileLinkStatus, MobileLinkedDraft};
+    for draft in ["Keep 東京 🍊\n", ""] {
+        let mut model = inbox(true, draft);
+        let Some(History::Ready(page)) = &model.history else {
+            unreachable!()
+        };
+        let page = page.source().clone();
+        model.reader = Some(Arc::new(move |id, _| {
+            assert_eq!(id, "test");
+            Ok(page.clone())
+        }));
+        let connection = model.pages.connection.as_mut().unwrap();
+        connection.device.scopes.insert(MobileScope::LinkedDrafts);
+        let link_id = Uuid::from_u128(85);
+        connection.submit = Some(Arc::new(move |action| {
+            let MobileAction::OpenLinkedDraft { target } = action else {
+                panic!("a link cannot send a prompt")
+            };
+            assert_eq!(target.pull_request.as_deref(), Some("demo/garden#42"));
+            Ok(Outcome::Opened(link_id))
+        }));
+        connection.drafts.as_mut().unwrap().save =
+            Arc::new(|_, _| panic!("unexpected draft write"));
+        connection.read = Arc::new(move |request| {
+            assert!(matches!(request, Request::Link(id) if id==link_id));
+            Ok(Data::Linked(MobileLinkedDraft {
+                link_id,
+                state: MobileLinkStatus::Ready {
+                    thread_id: "test".into(),
+                    model: "gpt-5".into(),
+                    model_fallback: false,
+                    without_project: false,
+                },
+            }))
+        });
+        let mut ui = Session::with_scroll_areas(Paired::with_test_inbox(model), 390., 680.);
+        let url = "bruhs://new?pr=demo%2Fgarden%2342";
+        assert!(
+            ui.open_url(url),
+            "pull request without a prompt lost before review"
+        );
+        assert!(ui.node("linked-text").is_none());
+        assert_eq!(
+            ui.node("linked-target").unwrap().control.name(),
+            "demo/garden#42"
+        );
+        assert!(ui.input("dismiss-link", Input::Activate));
+        assert!(ui.take_requests().is_empty());
+        assert!(ui.open_url(url));
+        assert!(ui.input("prepare-linked-draft", Input::Activate));
+        for _ in 0..2 {
+            let ready = ui.take_requests().pop().unwrap().run().unwrap();
+            assert!(ui.complete(ready));
+        }
+        assert!(ui.take_requests().is_empty());
+        assert_eq!(
+            ui.node("open-linked-draft").unwrap().control.name(),
+            "Open thread"
+        );
+        assert!(ui.input("open-linked-draft", Input::Activate));
+        let ready = ui.take_requests().pop().unwrap().run().unwrap();
+        assert!(ui.complete(ready));
+        let Control::Editor { value, .. } = &ui.node("message").unwrap().control else {
+            unreachable!()
+        };
+        assert_eq!(value, draft);
+        assert!(ui.take_requests().is_empty());
+    }
+}
+
+#[test]
+fn phone_pull_link_parser_errors_leave_the_draft_intact_and_hide_url_contents() {
+    let mut model = inbox(true, "Keep");
+    model.reader = Some(Arc::new(|_, _| panic!("unexpected read")));
+    let connection = model.pages.connection.as_mut().unwrap();
+    connection.submit = Some(Arc::new(|_| panic!("unexpected command")));
+    connection.drafts.as_mut().unwrap().save = Arc::new(|_, _| panic!("unexpected save"));
+    let mut ui = Session::with_scroll_areas(Paired::with_test_inbox(model), 320., 400.);
+    for (link, warning) in [
+        ("bruhs://new?pr=secret", "unreadable pull request"),
+        (
+            "bruhs://new?repo=secret&prompt=secret",
+            "unreadable repository",
+        ),
+        (
+            "bruhs://thread/test?prompt=secret&prompt=secret",
+            "more than one prompt",
+        ),
+    ] {
+        ui.open_url(link);
+        let error = ui
+            .node("invalid-link")
+            .expect("missing malformed link explanation");
+        assert!(error.control.name().contains(warning));
+        assert!(!error.control.name().contains("secret"));
+        assert!(ui.node("link-heading").is_none());
+        assert!(ui.input("dismiss-invalid-link", Input::Activate));
+        assert!(ui.node("invalid-link").is_none());
+        let Control::Editor { value, .. } = &ui.node("message").unwrap().control else {
+            unreachable!()
+        };
+        assert_eq!(value, "Keep");
         assert!(ui.take_requests().is_empty());
     }
 }

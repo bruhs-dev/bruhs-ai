@@ -274,6 +274,7 @@ pub struct Paired {
     next_retry: u64,
     recover_saved: bool,
     link: Option<Box<linked::Review>>,
+    link_error: Option<bruhs_models::logic::app_link::PromptLinkError>,
     save_link: Option<SaveLink>,
     relay: Option<relay::Read>,
     foreground: bool,
@@ -333,6 +334,7 @@ impl Paired {
             next_retry: 0,
             recover_saved: cfg!(target_os = "ios"),
             link: None,
+            link_error: None,
             save_link: None,
             screen: Screen::Start,
             relay: None,
@@ -543,82 +545,14 @@ impl App for Paired {
     }
 
     fn view_for(&self, bounds: peel::Rect) -> View<Action> {
-        if let Screen::Open(inbox) = &self.screen {
-            if let Some(review) = &self.link {
-                return review.view(inbox, self.foreground, self.mode, bounds);
-            }
-            if let Some(offer) = inbox.opening.as_ref().and_then(|o| o.external.as_ref()) {
-                if let Some(view) = inbox.creation_access.view() {
-                    return view;
-                }
-                return linked::Review::new(offer.clone()).view(
-                    inbox,
-                    self.foreground,
-                    self.mode,
-                    bounds,
-                );
+        if let Some(error) = self.link_error {
+            if self.incoming.is_none()
+                && matches!(&self.screen, Screen::Open(_) | Screen::Choose(_, _))
+            {
+                return self.link_notice(error, bounds);
             }
         }
-        if let Some(page) = &self.incoming {
-            return self.setup_view(page, bounds);
-        }
-        let leave =
-            |title| button("disconnect", title, Action::Connection(Event::Disconnect)).height(44);
-        let list = |title| button("computers", title, Action::Connection(Event::List)).height(44);
-        let mut views = vec![heading("connections", "Paired computers")];
-        match &self.screen {
-            Screen::Setup(page) => return self.setup_view(page, bounds),
-            Screen::Start => {
-                views.push(label("mode", "Choose a computer to view conversations."));
-                views.push(list("Show saved computers"));
-            }
-            Screen::Waiting(page) => return page.view(self.foreground, self.mode, bounds),
-            Screen::Loading => {
-                views.push(label("loading", "Loading…"));
-                views.push(leave("Cancel"));
-            }
-            Screen::Error(error) => {
-                views.push(label("error", error.message()));
-                views.push(list("Try again"));
-                views.push(leave("Back"));
-            }
-            Screen::Relay(page) => return page.view(self.mode),
-            Screen::Management(page) => return page.view(self.mode, bounds),
-            Screen::Choose(hosts, rows) if cfg!(target_os = "ios") && !hosts.is_empty() => {
-                return self.chooser(hosts, rows, bounds)
-            }
-            Screen::Choose(hosts, rows) => {
-                if rows.items().is_empty() {
-                    views.push(label("empty", "No paired computers on this device."));
-                    views.push(list("Refresh"));
-                } else {
-                    views.push(list_box("hosts", "Computers", rows.clone(), |key| {
-                        Action::Connection(Event::Choose(key))
-                    }));
-                    if hosts.iter().any(|host| host.manage.is_some()) {
-                        views.push(
-                            button(
-                                "manage-connections",
-                                "Manage connections",
-                                Action::Connection(Event::Manage),
-                            )
-                            .height(44),
-                        );
-                    }
-                }
-                views.push(leave("Back"));
-            }
-            Screen::Open(inbox) if inbox.opened().is_some() && !inbox.phone_layout() => {
-                return column([
-                    leave("Disconnect").enabled(!inbox.commands.busy()),
-                    inbox.view_for(bounds),
-                ])
-                .gap(0)
-            }
-            Screen::Open(inbox) => return inbox.view_for(bounds),
-            Screen::Tasks(board) => return board.view_for_mode(bounds, self.mode),
-        }
-        column(views).padding(16)
+        self.page(bounds)
     }
 
     fn update(&mut self, action: Action, cx: &mut Context<Action>) {
@@ -707,6 +641,7 @@ impl App for Paired {
             Event::Manage => {
                 if let Screen::Choose(hosts, _) = &self.screen {
                     if hosts.iter().any(|h| h.manage.is_some()) {
+                        self.link_error = None;
                         self.screen = Screen::Management(management::Page::new(hosts));
                         cx.focus("managed-hosts");
                     }
@@ -769,7 +704,8 @@ impl App for Paired {
                 });
             }
             Event::Found(hosts) => {
-                self.clear_link(cx);
+                self.link = None;
+                cx.cancel("linked-history");
                 let rows = Rows::new(hosts.iter().map(|host| {
                     let key = self.next_host;
                     self.next_host = self.next_host.wrapping_add(1);
@@ -789,6 +725,7 @@ impl App for Paired {
                     return;
                 };
                 let host = hosts[index].clone();
+                self.link_error = None;
                 self.select(&host, cx);
             }
             Event::Connected(catalog) => {
@@ -839,5 +776,86 @@ impl App for Paired {
                 self.screen = Screen::Error(reason);
             }
         }
+    }
+}
+
+impl Paired {
+    fn page(&self, bounds: peel::Rect) -> View<Action> {
+        if let Screen::Open(inbox) = &self.screen {
+            if let Some(review) = &self.link {
+                return review.view(inbox, self.foreground, self.mode, bounds);
+            }
+            if let Some(offer) = inbox.opening.as_ref().and_then(|o| o.external.as_ref()) {
+                if let Some(view) = inbox.creation_access.view() {
+                    return view;
+                }
+                return linked::Review::new(offer.clone()).view(
+                    inbox,
+                    self.foreground,
+                    self.mode,
+                    bounds,
+                );
+            }
+        }
+        if let Some(page) = &self.incoming {
+            return self.setup_view(page, bounds);
+        }
+        let leave =
+            |title| button("disconnect", title, Action::Connection(Event::Disconnect)).height(44);
+        let list = |title| button("computers", title, Action::Connection(Event::List)).height(44);
+        let mut views = vec![heading("connections", "Paired computers")];
+        match &self.screen {
+            Screen::Setup(page) => return self.setup_view(page, bounds),
+            Screen::Start => {
+                views.push(label("mode", "Choose a computer to view conversations."));
+                views.push(list("Show saved computers"));
+            }
+            Screen::Waiting(page) => return page.view(self.foreground, self.mode, bounds),
+            Screen::Loading => {
+                views.push(label("loading", "Loading…"));
+                views.push(leave("Cancel"));
+            }
+            Screen::Error(error) => {
+                views.push(label("error", error.message()));
+                views.push(list("Try again"));
+                views.push(leave("Back"));
+            }
+            Screen::Relay(page) => return page.view(self.mode),
+            Screen::Management(page) => return page.view(self.mode, bounds),
+            Screen::Choose(hosts, rows) if cfg!(target_os = "ios") && !hosts.is_empty() => {
+                return self.chooser(hosts, rows, bounds)
+            }
+            Screen::Choose(hosts, rows) => {
+                if rows.items().is_empty() {
+                    views.push(label("empty", "No paired computers on this device."));
+                    views.push(list("Refresh"));
+                } else {
+                    views.push(list_box("hosts", "Computers", rows.clone(), |key| {
+                        Action::Connection(Event::Choose(key))
+                    }));
+                    if hosts.iter().any(|host| host.manage.is_some()) {
+                        views.push(
+                            button(
+                                "manage-connections",
+                                "Manage connections",
+                                Action::Connection(Event::Manage),
+                            )
+                            .height(44),
+                        );
+                    }
+                }
+                views.push(leave("Back"));
+            }
+            Screen::Open(inbox) if inbox.opened().is_some() && !inbox.phone_layout() => {
+                return column([
+                    leave("Disconnect").enabled(!inbox.commands.busy()),
+                    inbox.view_for(bounds),
+                ])
+                .gap(0)
+            }
+            Screen::Open(inbox) => return inbox.view_for(bounds),
+            Screen::Tasks(board) => return board.view_for_mode(bounds, self.mode),
+        }
+        column(views).padding(16)
     }
 }

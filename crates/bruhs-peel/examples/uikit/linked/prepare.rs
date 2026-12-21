@@ -24,7 +24,9 @@ fn value(repo: bool) -> String {
     }
 }
 
-pub(super) fn app(repo: bool) -> Paired {
+pub(super) fn app(mode: &'static str) -> Paired {
+    let repo = mode == "repo-link";
+    let no_text = mode == "pr-only";
     Paired::new(|| panic!("unexpected switch")).with_restore(move || {
         let host = Computer::new("Test laptop".into(), move || {
             let mut connection = crate::ios::read_only();
@@ -88,13 +90,14 @@ pub(super) fn app(repo: bool) -> Paired {
                 };
                 Ok(Data::Linked(MobileLinkedDraft { link_id: ID, state }))
             });
-            let old = if repo { DRAFT } else { "" };
+            let old = if repo || no_text { DRAFT } else { "" };
             connection.drafts = Some(Drafts {
                 values: [(CREATED.into(), old.into())].into(),
                 save: Arc::new(|_, _| panic!("unchecked write")),
             });
             let mut page = history(threads().remove(1));
             page.thread.id = CREATED.into();
+            page.thread.project = "Garden".into();
             page.thread.title = "Review the garden guide".into();
             page.thread.state = MobileThreadState::Idle;
             page.model = "gpt-5-mini".into();
@@ -108,6 +111,7 @@ pub(super) fn app(repo: bool) -> Paired {
             })
             .with_connection(connection);
             catalog.set_link_writer(Arc::new(move |id, previous, new| {
+                assert!(!no_text, "no draft writes for a bare pull request");
                 assert_eq!(id, CREATED);
                 assert_eq!(previous, old);
                 assert_eq!(new, value(repo));
@@ -124,7 +128,17 @@ pub(super) fn app(repo: bool) -> Paired {
 pub(super) fn check(root: &UIView, mode: &'static str) -> Option<&'static str> {
     thread_local! {static STAGE:Cell<u8>=const{Cell::new(0)};}
     let repo = mode == "repo-link";
-    let url = if repo { REPO } else { PULL };
+    if mode == "invalid-link" {
+        return invalid(root);
+    }
+    let no_text = mode == "pr-only";
+    let url = if no_text {
+        "bruhs://new?pr=demo%2Fgarden%2342"
+    } else if repo {
+        REPO
+    } else {
+        PULL
+    };
     let step = STAGE.get();
     let show = |key| {
         super::super::connections::reveal(root, key);
@@ -167,9 +181,12 @@ pub(super) fn check(root: &UIView, mode: &'static str) -> Option<&'static str> {
     match step {
         0 => {
             control(root, "results")?;
+            assert!(peel::open_test_url("bruhs://new?prompt=Two&repo=bad"));
+            assert!(spoken(root, "invalid-link").contains("unreadable repository"));
+            assert!(control(root, "prepare-linked-draft").is_none());
+            activate(root, "dismiss-invalid-link");
             for invalid in [
                 "bruhs://new?prompt=One&host=other",
-                "bruhs://new?prompt=Two&repo=bad",
                 "bruhs://new?pr=demo%2Fgarden%2342&prompt=Three&repo=demo%2Fgarden",
                 "https://other.invalid/prompt#/new?prompt=Four",
             ] {
@@ -185,7 +202,11 @@ pub(super) fn check(root: &UIView, mode: &'static str) -> Option<&'static str> {
                 "open-linked-draft"
             };
             control(root, key)?;
-            assert_eq!(spoken(root, "linked-text"), TEXT);
+            if no_text {
+                assert!(control(root, "linked-text").is_none());
+            } else {
+                assert_eq!(spoken(root, "linked-text"), TEXT);
+            }
             assert_eq!(spoken(root, "linked-host"), "https://test.invalid");
             assert!(spoken(root, "linked-target").contains(if repo {
                 "demo/garden"
@@ -199,6 +220,8 @@ pub(super) fn check(root: &UIView, mode: &'static str) -> Option<&'static str> {
                     "Prepare on computer"
                 } else if repo {
                     "Append to saved draft"
+                } else if no_text {
+                    "Open thread"
                 } else {
                     "Open draft"
                 }
@@ -220,7 +243,11 @@ pub(super) fn check(root: &UIView, mode: &'static str) -> Option<&'static str> {
             assert_eq!(COMMANDS.load(Ordering::SeqCst), 1);
             assert_eq!(CHECKS.load(Ordering::SeqCst), 1);
             assert!(!peel::open_test_url(url));
-            assert_eq!(spoken(root, "linked-text"), TEXT);
+            if no_text {
+                assert!(control(root, "linked-text").is_none());
+            } else {
+                assert_eq!(spoken(root, "linked-text"), TEXT);
+            }
             assert_eq!(spoken(root, "linked-host"), "https://test.invalid");
             assert!(button(root, "close-progress").isEnabled());
             show("without-project");
@@ -235,13 +262,18 @@ pub(super) fn check(root: &UIView, mode: &'static str) -> Option<&'static str> {
             if capture("open") {
                 return None;
             }
-            assert_eq!(editor(root, "message").text().to_string(), value(repo));
+            assert_eq!(
+                editor(root, "message").text().to_string(),
+                if no_text { DRAFT.into() } else { value(repo) }
+            );
             assert!(button(root, "send").isEnabled());
+            assert_eq!(spoken(root, "status"), "Garden");
             assert_eq!(COMMANDS.load(Ordering::SeqCst), 2);
-            assert_eq!(WRITES.load(Ordering::SeqCst), 1);
+            let writes = usize::from(!no_text);
+            assert_eq!(WRITES.load(Ordering::SeqCst), writes);
             assert_eq!(READS.load(Ordering::SeqCst), 1);
             println!(
-                "PREPARE_RESULT {mode} commands=2 prompt_sends=0 link_checks=4 reads=1 writes=1"
+                "PREPARE_RESULT {mode} commands=2 prompt_sends=0 link_checks=4 reads=1 writes={writes}"
             );
             return Some(mode);
         }
@@ -249,4 +281,43 @@ pub(super) fn check(root: &UIView, mode: &'static str) -> Option<&'static str> {
     }
     STAGE.set(step + 1);
     None
+}
+
+fn invalid(root: &UIView) -> Option<&'static str> {
+    thread_local! {static SHOWN:Cell<bool>=const{Cell::new(false)};}
+    control(root, "results")?;
+    if !SHOWN.replace(true) {
+        let start = Instant::now();
+        assert!(peel::open_test_url("bruhs://new?pr=invalid"));
+        println!("INVALID_PRESENT elapsed_us={}", start.elapsed().as_micros());
+        return None;
+    }
+    assert_eq!(spoken(root, "dismiss-invalid-link"), "Dismiss link error");
+    assert_eq!(spoken(root,"invalid-link"),"The link has an unreadable pull request. Use a GitHub pull request URL or owner/repository#number.");
+    let label = control(root, "invalid-link")?
+        .downcast::<UILabel>()
+        .expect("feedback caption");
+    let mut size = label.bounds().size;
+    let height = size.height;
+    size.height = f64::MAX;
+    assert!(
+        label.sizeThatFits(size).height <= height + 1.,
+        "clipped feedback"
+    );
+    assert!(button(root, "dismiss-invalid-link").bounds().size.height >= 44.);
+    assert!(control(root, "prepare-linked-draft").is_none());
+    if hold("PREPARE_READY", "--capture-prepare", "error") {
+        return None;
+    }
+    activate(root, "dismiss-invalid-link");
+    assert!(control(root, "invalid-link").is_none());
+    assert!(control(root, "results").is_some());
+    assert_eq!(COMMANDS.load(Ordering::SeqCst), 0);
+    assert_eq!(CHECKS.load(Ordering::SeqCst), 0);
+    assert_eq!(READS.load(Ordering::SeqCst), 0);
+    assert_eq!(WRITES.load(Ordering::SeqCst), 0);
+    println!(
+        "PREPARE_RESULT invalid-link commands=0 prompt_sends=0 link_checks=0 reads=0 writes=0"
+    );
+    Some("invalid-link")
 }
