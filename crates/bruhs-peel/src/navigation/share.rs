@@ -7,8 +7,6 @@ use bruhs_models::{
 };
 use std::sync::Arc;
 
-/// A panel, checkout or session can change while the palette has focus.
-/// Only retain the targets offered by this query, never the draft or transcript.
 #[derive(Default)]
 pub(super) struct Targets {
     owner: u64,

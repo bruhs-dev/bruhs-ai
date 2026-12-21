@@ -68,8 +68,6 @@ impl Browse {
         let Some(message) = thread.conversation.messages.get(self.index) else {
             return;
         };
-        // Only the plain-text projection. No remote resources, link activation
-        // or rendering of an HTML or Markdown body.
         let mut text = TextBuffer::default();
         text.push(&timestamp(message.sent_at_ms));
         if let Some(detail) = thread

@@ -8,7 +8,6 @@ mod tests;
 
 const OFFLINE: &str = "Can’t reach the mail server. Retry when it’s available.";
 
-// Avoid surfacing response bodies, request URLs or private searches in errors.
 fn message(error: ServerError) -> &'static str {
     match error {
         ServerError::Status { code, .. } => match code.as_u16() {
@@ -50,8 +49,6 @@ pub(super) async fn read(server: Option<&ServerClient>, request: InboxRequest) -
                 query,
                 filter,
                 page,
-                // Each server page is consistent even when the next sync
-                // advances the revision since we loaded the mailbox list.
                 expected_revision: None,
             };
             client

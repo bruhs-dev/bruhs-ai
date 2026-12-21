@@ -1,4 +1,3 @@
-//! Exercise the palette against a private workspace and an in-memory project board.
 use super::mac::{
     control, draft, enter, find_control, press, save_view, schedule_driver, send_key, shortcut,
     test_window,

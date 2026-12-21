@@ -1,5 +1,3 @@
-//! Browse the server's saved mail. Local account settings and agent mailbox
-//! grants never substitute for a server-authorized snapshot.
 use super::*;
 use bruhs_models::{
     mail::{ConnectedMailThread, MailThreadsPage, MailboxSummary, MailboxesSnapshot},
@@ -72,8 +70,6 @@ impl Browse {
         self.error = None;
         self.request = Some(request.clone());
         let result = (service.send)(request);
-        // One replaceable read across account, page and thread changes. A
-        // cancelled result must not repaint a different account or the chat.
         cx.local(READ, async move {
             change(Change::Loaded(Arc::new(result.await)))
         });

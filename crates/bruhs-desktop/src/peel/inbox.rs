@@ -116,8 +116,6 @@ async fn execute(
     server: Option<&ServerClient>,
     request: InboxRequest,
 ) -> InboxData {
-    // Saved mail belongs to the server. Do not enumerate local keychain
-    // accounts, calendars or agent grants when browsing the cache.
     if matches!(
         request,
         InboxRequest::Mailboxes | InboxRequest::Browse { .. } | InboxRequest::Thread { .. }
