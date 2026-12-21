@@ -282,11 +282,32 @@ impl Sidebar {
     pub(crate) fn open_bruh(&mut self, id: String, cx: &mut Context<Action>) {
         self.show_crew(Some(Target::Bruh(id)), Tab::Memory, false, cx);
     }
+    pub(super) fn switch_agents(&mut self, page: Page, cx: &mut Context<Action>) {
+        if self.dock.open() || !self.crew_available() || !cfg!(target_os = "macos") {
+            return;
+        }
+        match (self.dock.page, page) {
+            (Page::Crew, Page::Automations) => {
+                cx.cancel(READ);
+                cx.cancel(HISTORY);
+                self.open_automations(false, cx);
+            }
+            (Page::Automations, Page::Crew) => self.focus_crew(cx),
+            _ => {}
+        }
+    }
     pub(super) fn open_crew(&mut self, cx: &mut Context<Action>) {
-        self.show_crew(None, Tab::Chat, false, cx);
+        let prior = if cfg!(target_os = "macos") {
+            None
+        } else {
+            self.dock.crew.selected.clone()
+        };
+        self.show_crew(prior, Tab::Chat, false, cx);
     }
     pub(super) fn focus_crew(&mut self, cx: &mut Context<Action>) {
-        if self.dock.page == Page::Crew {
+        if !cfg!(target_os = "macos") {
+            self.open_crew(cx);
+        } else if self.dock.page == Page::Crew {
             self.dock.crew.focus_rail(cx);
         } else {
             self.show_crew(None, Tab::Chat, true, cx);
@@ -311,6 +332,10 @@ impl Sidebar {
         self.dock.crew.load(host, rail, cx);
     }
     fn enter_crew(&mut self, cx: &mut Context<Action>) {
+        if self.dock.page == Page::Automations {
+            cx.cancel(automations::READ);
+            cx.cancel(automations::HISTORY);
+        }
         if self.panel.overlay {
             self.close_panel(cx);
         }

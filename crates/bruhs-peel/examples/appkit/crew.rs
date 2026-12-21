@@ -99,14 +99,16 @@ enum Step {
     Chat,
     Crew,
     Room,
+    Workflows,
+    Returned,
 }
 fn advance(step: Step, directory: &Path, _: &Host) -> Option<Step> {
     let window = test_window();
     let window = &*window;
-    let ready = if matches!(step, Step::Chat) {
-        "draft"
-    } else {
-        "crew-write"
+    let ready = match step {
+        Step::Chat => "draft",
+        Step::Workflows => "automation-reload",
+        _ => "crew-write",
     };
     if find_control(window, ready).is_none() || find_control(window, "crew-loading").is_some() {
         return Some(step);
@@ -280,6 +282,20 @@ fn advance(step: Step, directory: &Path, _: &Host) -> Option<Step> {
                 .to_string()
                 .contains("scheduled for Friday"));
             capture(window, directory, "room-focus");
+            press(window, "agents-workflows");
+            Some(Step::Workflows)
+        }
+        Step::Workflows => {
+            if find_control(window, "automation-loading").is_some() {
+                return Some(step);
+            }
+            capture(window, directory, "workflows");
+            press(window, "agents-crew");
+            Some(Step::Returned)
+        }
+        Step::Returned => {
+            assert_eq!(field("crew-write").string().to_string(), MESSAGE);
+            capture(window, directory, "returned");
             press(window, "crew-chat");
             assert_eq!(draft(window).string().to_string(), DRAFT);
             None

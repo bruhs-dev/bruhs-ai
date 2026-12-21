@@ -99,9 +99,14 @@ impl Sidebar {
             .collect()
     }
     pub(crate) fn automation_sidebar(&self) -> View<Action> {
-        column(self.automation_tabs(true).into_iter().chain([spacer()]))
+        let controls = column(self.automation_tabs(true).into_iter().chain([spacer()]))
             .gap(4)
-            .padding(8)
+            .padding(8);
+        if let Some(tabs) = self.agents_tabs() {
+            column([tabs, controls]).gap(4)
+        } else {
+            controls
+        }
     }
 
     pub(in crate::dock) fn automation_view(&self, compact: bool) -> View<Action> {
@@ -117,6 +122,7 @@ impl Sidebar {
         .height(if compact { 44 } else { 32 })
         .center_items()];
         if compact || !self.visible {
+            children.extend(self.agents_tabs());
             let mut tabs = self.automation_tabs(false);
             while !tabs.is_empty() {
                 children.push(row(tabs.drain(..2.min(tabs.len()))).height(32).gap(6));

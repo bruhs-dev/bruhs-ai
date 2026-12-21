@@ -238,9 +238,11 @@ fn confirm(ui: &mut Session<Sidebar>) {
 #[test]
 fn keyboard_opens_crew_and_cancel_preserves_each_draft_and_rejects_stale_rows() {
     let (mut ui, host) = open(data(), false);
-    assert_eq!(ui.take_focus(), Some(LIST));
-    assert!(ui.input(LIST, Input::Activate));
-    finish(&mut ui);
+    if cfg!(target_os = "macos") {
+        assert_eq!(ui.take_focus(), Some(LIST));
+        assert!(ui.input(LIST, Input::Activate));
+        finish(&mut ui);
+    }
     assert_eq!(ui.take_focus(), Some(WRITE));
     let stale = ui.model().dock.crew.first;
     write(&mut ui, WRITE, "Ada draft");
@@ -854,6 +856,7 @@ fn crew_sidebar_fits_a_control_and_gap_per_entry_and_names_unread_counts() {
     assert_eq!(rows.items()[2].label.as_ref(), "Orchard");
 }
 
+#[cfg(target_os = "macos")]
 #[test]
 fn crew_sidebar_shortcut_focuses_the_first_priority_row_then_leaves_an_open_room_alone() {
     let mut state = data();
@@ -933,4 +936,32 @@ fn crew_resume_all_issues_one_command_and_keeps_the_unsent_conversation() {
     ));
     assert_eq!(ui.model().dock.crew.draft(), "Unsaved draft");
     assert!(!ui.input("crew-resume-all", Input::Activate));
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn crew_and_workflows_tabs_share_the_agents_sidebar_and_keep_drafts_when_switching() {
+    let (mut ui, host) = open(data(), false);
+    write(&mut ui, WRITE, "Do not send");
+    assert!(
+        ui.input("agents-workflows", Input::Activate),
+        "Crew is missing the Workflows tab"
+    );
+    assert!(ui.node("automation-reload").is_some());
+    finish(&mut ui);
+    assert!(ui.node("crew-list").is_none());
+    ui.resize(390., 720.);
+    press(&mut ui, "agents-crew");
+    finish(&mut ui);
+    finish(&mut ui);
+    assert_eq!(ui.model().dock.crew.draft(), "Do not send");
+    assert_eq!(ui.take_focus(), Some(LIST));
+    press(&mut ui, "agents-workflows");
+    let stale = ui.take_requests().pop().unwrap().run().unwrap();
+    press(&mut ui, "agents-crew");
+    assert!(!ui.complete(stale));
+    finish(&mut ui);
+    finish(&mut ui);
+    assert_eq!(ui.model().dock.crew.draft(), "Do not send");
+    assert!(host.writes.lock().unwrap().is_empty());
 }

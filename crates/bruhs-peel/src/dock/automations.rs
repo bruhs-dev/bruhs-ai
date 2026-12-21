@@ -10,8 +10,8 @@ use editor::{Editor, Field, Timing};
 mod record;
 mod view;
 
-const READ: Key = "automation-read";
-const HISTORY: Key = "automation-runs";
+pub(super) const READ: Key = "automation-read";
+pub(super) const HISTORY: Key = "automation-runs";
 const MODELS: Key = "automation-models";
 const SAVE: Key = "automation-save";
 const LIST: Key = "automation-list";

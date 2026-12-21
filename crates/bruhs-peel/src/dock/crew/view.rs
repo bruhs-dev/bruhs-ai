@@ -459,14 +459,36 @@ impl Crew {
 }
 
 impl Sidebar {
+    pub(in crate::dock) fn agents_tabs(&self) -> Option<View<Action>> {
+        (cfg!(target_os = "macos") && self.crew_available()).then(|| {
+            appearance::controls().segmented(
+                "agents-tabs",
+                appearance::theme().surface,
+                [
+                    (
+                        "agents-crew",
+                        "Crew",
+                        action(Event::AgentsTab(Page::Crew)),
+                        self.dock.page == Page::Crew,
+                    ),
+                    (
+                        "agents-workflows",
+                        "Workflows",
+                        action(Event::AgentsTab(Page::Automations)),
+                        self.dock.page == Page::Automations,
+                    ),
+                ],
+            )
+        })
+    }
     pub(crate) fn crew_sidebar(&self) -> View<Action> {
         let page = &self.dock.crew;
         let enabled = self.can_change_automations() && page.writable();
-        if cfg!(target_os = "macos") {
-            return column([page.toolbar(enabled), page.list()]).gap(4);
+        if let Some(tabs) = self.agents_tabs() {
+            return column([tabs, page.toolbar(enabled), page.list()]).gap(4);
         }
         column([page.controls(enabled), page.list(), page.stop_all(enabled)])
-            .padding_xy(0, 8)
+            .padding(8)
             .gap(6)
     }
     pub(in crate::dock) fn crew_view(&self, compact: bool) -> View<Action> {
@@ -484,6 +506,7 @@ impl Sidebar {
         .height(if compact { 42 } else { 32 })
         .center_items()];
         if !side {
+            parts.extend(self.agents_tabs());
             parts.push(if cfg!(target_os = "macos") {
                 page.toolbar(enabled)
             } else {
