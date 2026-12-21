@@ -13,7 +13,7 @@ use std::sync::Arc;
 
 mod access;
 mod browse;
-mod local;
+pub(super) mod local;
 pub mod mail;
 mod service;
 pub use service::{CalendarUpdates, InboxData, InboxRequest, InboxService};

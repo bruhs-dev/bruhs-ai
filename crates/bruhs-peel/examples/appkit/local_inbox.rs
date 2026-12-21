@@ -1,5 +1,6 @@
 use super::mac::{
-    control, draft, enter, find_control, press, save_view, schedule_driver, shortcut, test_window,
+    control, draft, enter, find_control, press, save_view, schedule_driver, send_key, shortcut,
+    test_window,
 };
 use bruhs_peel::chat::{desktop_with_files, DesktopServices, FileStore};
 use dispatch2::{DispatchQueue, DispatchTime};
@@ -51,6 +52,8 @@ fn advance(step: usize, dir: &Path, path: &Path) -> Option<usize> {
         "draft",
         "local-from",
         "local-reply",
+        "people-profile",
+        "local-open-person",
         "local-threads",
         "search-results",
         "local-reply",
@@ -103,9 +106,48 @@ fn advance(step: usize, dir: &Path, path: &Path) -> Option<usize> {
             assert!(w.makeFirstResponder(Some(&editor)));
             write(&editor, REPLY);
             capture("reply");
-            press(w, "local-back");
+            let open = control(w, "local-open-person")
+                .downcast::<objc2_app_kit::NSButton>()
+                .expect("open linked person");
+            assert_eq!(
+                objc2_app_kit::NSAccessibility::accessibilityLabel(&*open)
+                    .expect("accessible link")
+                    .to_string(),
+                "Open Avery in People"
+            );
+            assert!(w.makeFirstResponder(Some(&open)));
+            send_key(w, " ", 49, objc2_app_kit::NSEventModifierFlags::empty());
         }
         3 => {
+            let profile = control(w, "people-profile")
+                .downcast::<NSTextView>()
+                .expect("linked profile");
+            assert!(profile.string().to_string().contains("Avery"));
+            assert!(w.firstResponder().as_deref() == Some(&*profile));
+            let record = disk();
+            assert_eq!(
+                record["inbox_conversations"][0]["messages"][1]["send_state"],
+                "draft"
+            );
+            capture("profile");
+            send_key(
+                w,
+                "\u{1b}",
+                53,
+                objc2_app_kit::NSEventModifierFlags::empty(),
+            );
+        }
+        4 => {
+            let editor = control(w, "local-reply")
+                .downcast::<NSTextView>()
+                .expect("restored draft");
+            assert_eq!(editor.string().to_string(), REPLY);
+            assert!(w.firstResponder().as_deref() == Some(&*control(w, "local-open-person")));
+            capture("returned");
+            println!("AppKit linked conversation opened People and restored the saved reply and keyboard focus");
+            press(w, "local-back");
+        }
+        5 => {
             let saved = disk();
             let msg = &saved["inbox_conversations"][0]["messages"][1];
             assert_eq!(msg["body"], REPLY);
@@ -114,10 +156,10 @@ fn advance(step: usize, dir: &Path, path: &Path) -> Option<usize> {
             assert!(shortcut(w, "f", 3, true));
             type_field(w, "search-query", "greenhouse");
         }
-        4 => {
+        6 => {
             enter(w);
         }
-        5 => {
+        7 => {
             let editor = control(w, "local-reply")
                 .downcast::<NSTextView>()
                 .expect("saved reply");
@@ -125,7 +167,7 @@ fn advance(step: usize, dir: &Path, path: &Path) -> Option<usize> {
             assert!(w.firstResponder().as_deref() == Some(&*editor));
             assert!(shortcut(w, "\r", 36, false));
         }
-        6 => {
+        8 => {
             let disk = disk();
             let row = &disk["inbox_conversations"][0];
             assert_eq!(
@@ -140,7 +182,7 @@ fn advance(step: usize, dir: &Path, path: &Path) -> Option<usize> {
             capture("logged");
             press(w, "local-back");
         }
-        7 => {
+        9 => {
             press(w, "local-chat");
             assert_eq!(draft(w).string().to_string(), "Keep this chat draft");
             return None;
@@ -177,6 +219,14 @@ pub(super) fn run(dir: PathBuf) -> std::io::Result<()> {
     fs::create_dir(&project)?;
     fs::create_dir_all(&dir)?;
     let path = root.path().join("desktop.json");
+    let person = bruhs_models::PersonProfile {
+        id: "avery".into(),
+        ..bruhs_models::PersonProfile::new("Avery")
+    };
+    fs::write(
+        &path,
+        serde_json::to_vec(&serde_json::json!({"threads":[],"people_cache":{"records":[person]}}))?,
+    )?;
     let services = DesktopServices::from(FileStore::new(|_, _| unreachable!(), |_| false))
         .with_desktop_workspace(path.clone())
         .with_live_store(path);
@@ -192,5 +242,5 @@ pub(super) fn run(dir: PathBuf) -> std::io::Result<()> {
     schedule_driver(true, move || {
         drive(root, dir, 0, Instant::now() + Duration::from_secs(14))
     });
-    peel::run("Peel checks", 1120, 760, model)
+    peel::run("Peel checks", 1280, 900, model)
 }

@@ -6,6 +6,8 @@ use bruhs_models::{
 use std::path::PathBuf;
 use store::{Catalog, Change, Submission};
 
+mod profile;
+pub(in crate::dock) use profile::Origin;
 mod store;
 #[cfg(test)]
 mod tests;
@@ -53,6 +55,8 @@ pub(crate) enum Command {
     Important,
     Snooze,
     Person,
+    OpenPerson(u64),
+    PersonLoaded(u64, Result<Arc<crate::dock::library::Content>, ()>),
     Link(u64),
     Delete,
     Confirm,
@@ -68,6 +72,7 @@ enum Next {
     List,
     Detail(String),
     Switch(String),
+    Profile(Arc<PersonProfile>),
 }
 
 struct Import {
@@ -112,6 +117,7 @@ pub(super) struct Local {
     reply: String,
     generation: u64,
     row_id: u64,
+    returning: Option<Arc<Origin>>,
 }
 
 impl Local {
@@ -189,6 +195,7 @@ impl Local {
                     Next::Detail(id) => self.show(&id, false, cx),
                     Next::Switch(id) => self.show(&id, true, cx),
                     Next::List => self.back(cx),
+                    Next::Profile(person) => self.lookup_person(person, cx),
                 }
             }
             Err(error) => {
@@ -255,6 +262,12 @@ impl Local {
         let mut route = Next::Detail(row.id.clone());
         match cmd {
             Command::Back => route = Next::List,
+            Command::OpenPerson(_) => {
+                let Some(person) = self.linked_person() else {
+                    return;
+                };
+                route = Next::Profile(Arc::new(person.clone()));
+            }
             Command::Open(id) => {
                 let Some(index) = self.rows.position(id) else {
                     return;
@@ -304,6 +317,9 @@ impl Local {
             _ => return,
         }
         if &next == row {
+            if let Next::Profile(person) = route {
+                return self.lookup_person(person, cx);
+            }
             self.menu = Menu::None;
             cx.focus(REPLY);
             return;
@@ -328,13 +344,23 @@ impl Local {
                 };
                 self.data = data;
                 self.rebuild(cx);
-                if let Some(id) = self.selected.clone() {
+                if let Some(origin) = self.returning.take() {
+                    self.restore_profile_source(&origin, cx);
+                } else if let Some(id) = self.selected.clone() {
                     self.show(&id, true, cx);
                 } else {
                     cx.focus(QUERY);
                 }
             }
             _ if self.loading => {}
+            Command::OpenPerson(generation)
+                if generation == self.generation
+                    && self.menu == Menu::None
+                    && self.import.is_none() =>
+            {
+                self.change(cmd, cx)
+            }
+            Command::OpenPerson(_) => {}
             Command::Refresh if self.import.is_none() && !self.dirty() => self.load(cx),
             Command::Discard if self.error.is_some() && self.current().is_some() => {
                 self.reply = self.current().expect("selected").draft_body().to_owned();
@@ -595,6 +621,9 @@ impl Sidebar {
             return;
         };
         match cmd {
+            Command::PersonLoaded(generation, result) => {
+                self.received_profile(generation, result, cx)
+            }
             Command::Connected
                 if self.dock.inbox.available()
                     && local.selected.is_none()

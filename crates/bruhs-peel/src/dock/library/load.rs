@@ -131,50 +131,71 @@ pub(super) fn read(source: &Path, page: Page) -> Result<Content, ()> {
                 sources,
             }))
         }
-        Page::People => {
-            let data: People = workspace(source)?;
-            let cache = data.people_cache.0;
-            let people = records(cache.records, |person| &person.id)?;
-            let profiles = records(data.relationships, |profile| &profile.person_id)?;
-            let mut suggestions = std::collections::HashMap::<String, Vec<String>>::new();
-            for suggestion in bruhs_models::suggested_follow_ups(
-                &profiles,
-                &data.inbox_conversations,
-                bruhs_models::EpochMs::now().as_millis(),
-            ) {
-                suggestions
-                    .entry(suggestion.person_id)
-                    .or_default()
-                    .push(suggestion.reason);
-            }
-            let profiles = profiles
-                .into_iter()
-                .map(Arc::new)
-                .map(|profile| (profile.person_id.clone(), profile))
-                .collect();
-            let metadata = people::Metadata {
-                suggestions,
-                pending: cache.pending_creates,
-                redirects: cache
-                    .merge_archives
-                    .into_iter()
-                    .map(|(id, link)| (id, link.target_id))
-                    .collect(),
-            };
-            if people
-                .iter()
-                .any(|person| metadata.redirects.contains_key(&person.id))
-            {
-                return Err(());
-            }
-            Ok(Content::People(
-                people,
-                Arc::new(profiles),
-                Arc::new(metadata),
-            ))
-        }
+        Page::People => directory(source, None),
         _ => Err(()),
     }
+}
+
+pub(in crate::dock) fn linked_person(
+    source: &Path,
+    row: &bruhs_models::InboxConversation,
+    profile: &PersonProfile,
+) -> Result<Content, ()> {
+    directory(source, Some((row, profile)))
+}
+
+fn directory(
+    source: &Path,
+    link: Option<(&bruhs_models::InboxConversation, &PersonProfile)>,
+) -> Result<Content, ()> {
+    let data: People = workspace(source)?;
+    let cache = data.people_cache.0;
+    let people = records(cache.records, |person| &person.id)?;
+    if let Some((row, profile)) = link {
+        if row.linked_person_id() != Some(profile.id.as_str())
+            || !data.inbox_conversations.contains(row)
+            || !people.iter().any(|p| p.as_ref() == profile)
+        {
+            return Err(());
+        }
+    }
+    let profiles = records(data.relationships, |profile| &profile.person_id)?;
+    let mut suggestions = std::collections::HashMap::<String, Vec<String>>::new();
+    for suggestion in bruhs_models::suggested_follow_ups(
+        &profiles,
+        &data.inbox_conversations,
+        bruhs_models::EpochMs::now().as_millis(),
+    ) {
+        suggestions
+            .entry(suggestion.person_id)
+            .or_default()
+            .push(suggestion.reason);
+    }
+    let profiles = profiles
+        .into_iter()
+        .map(Arc::new)
+        .map(|profile| (profile.person_id.clone(), profile))
+        .collect();
+    let metadata = people::Metadata {
+        suggestions,
+        pending: cache.pending_creates,
+        redirects: cache
+            .merge_archives
+            .into_iter()
+            .map(|(id, link)| (id, link.target_id))
+            .collect(),
+    };
+    if people
+        .iter()
+        .any(|person| metadata.redirects.contains_key(&person.id))
+    {
+        return Err(());
+    }
+    Ok(Content::People(
+        people,
+        Arc::new(profiles),
+        Arc::new(metadata),
+    ))
 }
 
 #[derive(Default, Deserialize)]

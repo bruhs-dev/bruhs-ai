@@ -337,10 +337,44 @@ impl Local {
     }
 
     fn detail(&self, item: &Conversation, narrow: bool, ask: bool) -> View<Action> {
-        let mut body = vec![
-            heading("local-subject-title", &item.subject).height(28),
-            label("local-participants", item.source_and_participants()).height(22),
-        ];
+        let mut body = vec![heading("local-subject-title", &item.subject).height(28)];
+        let participants = label("local-participants", item.source_and_participants());
+        let mut links = vec![];
+        if self.menu == Menu::None {
+            let person = self.linked_person();
+            if self.writable {
+                let title = person.map_or("Link person", |p| p.display_name.as_str());
+                links.push(
+                    control("local-person", title, Command::Person)
+                        .width(137)
+                        .enabled(!item.participants.is_empty()),
+                );
+            }
+            if let Some(person) = person {
+                links.push(
+                    control(
+                        "local-open-person",
+                        "Open",
+                        Command::OpenPerson(self.generation),
+                    )
+                    .width(62)
+                    .accessibility(format!("Open {} in People", person.display_name)),
+                );
+            }
+        }
+        if links.is_empty() {
+            body.push(participants.height(22));
+        } else if narrow {
+            body.push(participants.height(22));
+            body.push(row(links).gap(6).height(30));
+        } else {
+            body.push(
+                row(std::iter::once(participants).chain(links))
+                    .gap(6)
+                    .height(30)
+                    .center_items(),
+            );
+        }
         if self.menu == Menu::Delete {
             body.push(heading("local-delete-title", DELETE_CONVERSATION_TITLE).height(30));
             body.push(message("local-delete-text", DELETE_CONVERSATION_DETAIL).height(52));
@@ -379,7 +413,7 @@ impl Local {
             return column(body).gap(8);
         }
         if self.writable {
-            let mut bar = vec![
+            let bar = vec![
                 control(
                     "local-archive",
                     if item.archived {
@@ -404,17 +438,6 @@ impl Local {
                     },
                 ),
             ];
-            let linked = item
-                .linked_person_id()
-                .and_then(|id| self.data.people.iter().find(|p| p.id == id))
-                .map_or("Link person", |p| p.display_name.as_str());
-            let link = control("local-person", linked, Command::Person)
-                .enabled(!item.participants.is_empty());
-            if !narrow {
-                bar.push(link);
-            } else {
-                body.push(link.height(30));
-            }
             body.push(row(bar).height(32).gap(6));
             if self.menu == Menu::Actions {
                 let active = item.snoozed_until_ms.is_some_and(|ms| ms > now());

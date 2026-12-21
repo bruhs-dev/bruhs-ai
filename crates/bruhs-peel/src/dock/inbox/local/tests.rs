@@ -442,3 +442,117 @@ fn dispatch_inbox_and_knowledge_respect_availability_and_keep_the_chat_draft() {
     assert_eq!(ui.take_focus(), Some("draft"));
     assert_eq!(ui.model().threads[&ui.model().current].draft, "Unsent");
 }
+
+#[test]
+fn local_inbox_opens_the_linked_profile_and_returns_to_the_saved_reply() {
+    let dir = bruhs_os::temp::tempdir().unwrap();
+    let path = dir.path().join("desktop.json");
+    let person = PersonProfile {
+        aliases: vec!["orchard team".into()],
+        ..PersonProfile::new("Ada")
+    };
+    let mut conversation = row("source");
+    conversation.link_person(Some(person.id.clone()));
+    fs::write(&path,json!({"threads":[],"people_cache":{"records":[PersonProfile::new("Ada"),person]},"inbox_conversations":[conversation],"future":{"keep":true}}).to_string()).unwrap();
+    let mut ui = open(&path, true);
+    assert!(ui.input(QUERY, Input::Edit("orchard".into())));
+    select(&mut ui, 0);
+    let button = "local-open-person";
+    assert!(
+        ui.node(button).is_some(),
+        "The linked conversation omitted Open in People"
+    );
+    assert!(ui.input(REPLY, Input::Edit("Plan tomorrow".into())));
+    activate(&mut ui, button);
+    assert_eq!(ui.take_focus(), Some("people-profile"));
+    let Control::Document { text, .. } = &ui.node("people-profile").unwrap().control else {
+        panic!("Expected profile document")
+    };
+    assert!(text.text().contains("orchard team"));
+    let disk = read(&path);
+    assert_eq!(disk["future"]["keep"], true);
+    assert_eq!(
+        disk["inbox_conversations"][0]["messages"][1]["send_state"],
+        "draft"
+    );
+    assert_eq!(
+        disk["inbox_conversations"][0]["messages"][1]["body"],
+        "Plan tomorrow"
+    );
+    activate(&mut ui, "people-return-inbox");
+    assert_eq!(local(&ui).selected.as_deref(), Some("source"));
+    assert_eq!(local(&ui).query, "orchard");
+    assert_eq!(local(&ui).reply, "Plan tomorrow");
+    assert_eq!(ui.take_focus(), Some(button));
+    assert_eq!(read(&path), disk);
+}
+
+#[test]
+fn local_inbox_refuses_a_changed_link_before_opening_a_read_only_profile() {
+    let dir = bruhs_os::temp::tempdir().unwrap();
+    let path = dir.path().join("desktop.json");
+    let person = PersonProfile::new("Ada");
+    let mut conversation = row("source");
+    conversation.link_person(Some(person.id.clone()));
+    let mut disk = json!({"threads":[],"people_cache":{"records":[person]},"inbox_conversations":[conversation]});
+    fs::write(&path, disk.to_string()).unwrap();
+    let mut ui = open(&path, false);
+    select(&mut ui, 0);
+    let button = "local-open-person";
+    assert!(
+        ui.node(button).is_some(),
+        "Read-only conversations hid their linked person"
+    );
+    assert!(ui.node("local-person").is_none());
+    disk["inbox_conversations"][0]["participants"][0]["person_id"] = Value::Null;
+    fs::write(&path, disk.to_string()).unwrap();
+    activate(&mut ui, button);
+    assert!(ui.node("people-profile").is_none());
+    assert!(ui.node("local-error").is_some());
+    assert_eq!(read(&path), disk);
+}
+
+#[test]
+fn local_inbox_read_only_profile_never_reopens_a_replaced_conversation() {
+    let dir = bruhs_os::temp::tempdir().unwrap();
+    let path = dir.path().join("desktop.json");
+    let person = PersonProfile::new("Ada");
+    let mut conversation = row("source");
+    conversation.link_person(Some(person.id.clone()));
+    let mut disk = json!({"threads":[],"people_cache":{"records":[person]},"inbox_conversations":[conversation]});
+    fs::write(&path, disk.to_string()).unwrap();
+    let mut ui = open(&path, false);
+    select(&mut ui, 0);
+    activate(&mut ui, "local-open-person");
+    assert_eq!(ui.take_focus(), Some("people-profile"));
+    assert_eq!(read(&path), disk);
+    disk["inbox_conversations"][0]["subject"] = json!("Replacement");
+    fs::write(&path, disk.to_string()).unwrap();
+    activate(&mut ui, "people-return-inbox");
+    assert!(ui.node("local-transcript").is_none());
+    assert!(ui.node("local-error").is_some());
+    assert_eq!(ui.take_focus(), Some(QUERY));
+    assert_eq!(read(&path), disk);
+}
+
+#[test]
+fn local_inbox_person_lookup_keeps_the_reply_if_the_conversation_changed() {
+    let dir = bruhs_os::temp::tempdir().unwrap();
+    let path = dir.path().join("desktop.json");
+    let person = PersonProfile::new("Ada");
+    let mut conversation = row("source");
+    conversation.link_person(Some(person.id.clone()));
+    let mut disk = json!({"threads":[],"people_cache":{"records":[person]},"inbox_conversations":[conversation]});
+    fs::write(&path, disk.to_string()).unwrap();
+    let mut ui = open(&path, true);
+    select(&mut ui, 0);
+    assert!(ui.input(REPLY, Input::Edit("Keep my words".into())));
+    disk["inbox_conversations"][0]["subject"] = json!("Another writer");
+    fs::write(&path, disk.to_string()).unwrap();
+    activate(&mut ui, "local-open-person");
+    assert!(ui.node("people-profile").is_none());
+    assert!(ui.node("local-error").is_some());
+    assert_eq!(ui.take_focus(), Some(REPLY));
+    assert_eq!(local(&ui).reply, "Keep my words");
+    assert_eq!(read(&path), disk);
+}
