@@ -28,7 +28,6 @@ pub struct InlineButton {
     pub width: Option<u16>,
     pub style: crate::ControlStyle,
 }
-
 impl<A> TextAction<A> {
     pub fn new(utf16: Range<usize>, name: impl Into<String>, action: A) -> Self {
         use std::sync::atomic::{AtomicU64, Ordering};
@@ -74,6 +73,7 @@ pub struct Paragraph {
     /// leading tab right-aligns the marker to end this many points before
     /// the inset, and the next tab starts the item's text at the inset.
     pub marker_gap: Option<u16>,
+    pub trailing_tab: Option<u16>,
     /// Points of horizontal padding inside the background of each run that
     /// has its own, as an inline code chip has. AppKit draws the padding;
     /// other hosts keep the background tight around the text.

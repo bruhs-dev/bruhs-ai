@@ -267,21 +267,31 @@ impl Local {
     }
 }
 
-pub(super) fn messages(text: TextSnapshot, width: Option<f64>) -> View<Action> {
-    let compact = width.filter(|_| text.byte_len() <= 2048).map(|width| {
-        let advance = f64::from(appearance::theme().body.size) * 0.7;
-        let lines = text
-            .text()
-            .trim_end()
-            .lines()
-            .map(|line| appearance::wrapped_lines(line, width - 40., advance))
-            .fold(0u16, u16::saturating_add);
-        lines.saturating_mul(21).saturating_add(24)
-    });
-    let doc = document("local-transcript", "Conversation messages", text);
-    if let Some(height) = compact.filter(|&height| height <= 320) {
-        column([doc.height(height), spacer()]).gap(0)
-    } else {
-        doc
-    }
+pub(super) fn separator() -> View<Action> {
+    spacer()
+        .height(1)
+        .background(peel::Rgb::from_hex(appearance::prose().palette.surface[2]))
+}
+
+pub(super) fn flags(item: &Conversation) -> Option<View<Action>> {
+    let title = match (
+        item.labels.iter().any(|v| v == "important"),
+        item.snoozed_until_ms.is_some_and(|ms| ms > now()),
+    ) {
+        (true, true) => "Important · Snoozed",
+        (true, false) => "Important",
+        (false, true) => "Snoozed",
+        (false, false) => return None,
+    };
+    Some(
+        label("local-message-state", title)
+            .control_style(ControlStyle {
+                text: peel::TextStyle {
+                    foreground: Some(peel::Rgb::from_hex(appearance::prose().palette.accent[2])),
+                    ..appearance::small_action()
+                },
+                ..Default::default()
+            })
+            .height(20),
+    )
 }

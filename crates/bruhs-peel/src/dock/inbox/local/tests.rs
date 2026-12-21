@@ -742,3 +742,123 @@ fn local_inbox_empty_actions_restore_search_and_respect_workspace_access() {
     assert_eq!(local(&ui).filter, InboxFilter::All);
     assert_eq!(fs::read_to_string(&path).unwrap(), bytes);
 }
+
+#[test]
+fn local_inbox_short_reader_scrolls_without_compressing_reply_or_losing_the_draft() {
+    let dir = bruhs_os::temp::tempdir().unwrap();
+    let path = dir.path().join("desktop.json");
+    fs::write(
+        &path,
+        json!({"threads":[],"inbox_conversations":[row("one")]}).to_string(),
+    )
+    .unwrap();
+    let mut ui = Session::with_scroll_areas(sidebar(&path, true), 1160., 750.);
+    ui.take_requests();
+    launch(&mut ui);
+    select(&mut ui, 0);
+    assert!(ui.input(REPLY, Input::Edit("Water tomorrow".into())));
+    for (width, height) in [(440., 360.), (1160., 380.)] {
+        ui.resize(width, height);
+        let editor = ui.node(REPLY).unwrap();
+        assert!(
+            editor.scroll.is_some(),
+            "A short window left the reply outside a scroll area"
+        );
+        assert!(editor.bounds.height >= 76.);
+        assert!(ui.node("local-transcript").unwrap().bounds.height >= 120.);
+        assert_eq!(ui.node("local-log").unwrap().scroll, editor.scroll);
+        let area = ui
+            .scroll_areas()
+            .iter()
+            .find(|area| Some(area.key) == editor.scroll)
+            .unwrap();
+        assert!(area.content_height > area.viewport.height);
+        assert_eq!(area.label, "Conversation");
+    }
+    ui.resize(1280., 900.);
+    assert!(ui.node(REPLY).unwrap().scroll.is_none());
+    assert_eq!(local(&ui).reply, "Water tomorrow");
+    activate(&mut ui, BACK);
+    assert_eq!(
+        read(&path)["inbox_conversations"][0]["messages"][1]["body"],
+        "Water tomorrow"
+    );
+}
+
+#[test]
+fn local_inbox_message_directions_share_one_selectable_document_across_resizes() {
+    let dir = bruhs_os::temp::tempdir().unwrap();
+    let path = dir.path().join("desktop.json");
+    let mut item = row("one");
+    item.upsert_draft("Arrive at noon 🍐", 3);
+    assert!(item.send_draft(4));
+    item.upsert_draft("Unpublished", 5);
+    fs::write(
+        &path,
+        json!({"threads":[],"inbox_conversations":[item]}).to_string(),
+    )
+    .unwrap();
+    let mut ui = open(&path, true);
+    select(&mut ui, 0);
+    let mut original = None;
+    for width in [1160., 1280., 570.] {
+        ui.resize(width, 750.);
+        let Control::Document { text, .. } = &ui.node("local-transcript").unwrap().control else {
+            panic!("Missing conversation transcript")
+        };
+        let shown = text.text();
+        assert!(!shown.contains("Unpublished"));
+        assert!(shown.contains("Logged locally"));
+        let style = |value: &str| {
+            let at = shown.find(value).unwrap();
+            let layout = text
+                .runs()
+                .into_iter()
+                .find(|run| run.bytes.contains(&at))
+                .and_then(|run| run.paragraph)
+                .expect("Local messages lost their directional bubbles");
+            assert!(matches!(
+                layout.decoration,
+                Some(peel::TextDecoration::Background { .. })
+            ));
+            layout
+        };
+        let received = style("Inspect the orchard");
+        let sent = style("Arrive at noon 🍐");
+        assert!(received.end_inset > received.inset);
+        assert!(sent.inset > sent.end_inset);
+        let first = original.get_or_insert_with(|| text.clone());
+        assert_eq!(shown, first.text());
+        assert!(text.same_document(first));
+    }
+}
+
+#[test]
+fn local_inbox_reader_exposes_important_and_snoozed_state_after_menu_actions() {
+    let dir = bruhs_os::temp::tempdir().unwrap();
+    let path = dir.path().join("desktop.json");
+    fs::write(
+        &path,
+        json!({"threads":[],"inbox_conversations":[row("one")]}).to_string(),
+    )
+    .unwrap();
+    let mut ui = open(&path, true);
+    select(&mut ui, 0);
+    activate(&mut ui, "local-more");
+    activate(&mut ui, "local-important");
+    assert!(
+        ui.node("local-message-state").is_some(),
+        "The reader omitted its saved triage state"
+    );
+    activate(&mut ui, "local-more");
+    activate(&mut ui, "local-snooze");
+    let state = ui.node("local-message-state").unwrap().control.name();
+    assert!(state.contains("Important") && state.contains("Snoozed"));
+    assert!(ui.node("local-empty").is_some());
+    activate(&mut ui, "local-more");
+    activate(&mut ui, "local-snooze");
+    assert_eq!(
+        ui.node("local-message-state").unwrap().control.name(),
+        "Important"
+    );
+}

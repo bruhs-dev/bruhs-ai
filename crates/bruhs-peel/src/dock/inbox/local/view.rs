@@ -1,43 +1,10 @@
 use super::*;
 mod panes;
 use bruhs_models::{
-    MessageSendState, DELETE_CONVERSATION_DETAIL, DELETE_CONVERSATION_TITLE, INBOX_LOADING,
+    num::ToIntSaturating, DELETE_CONVERSATION_DETAIL, DELETE_CONVERSATION_TITLE, INBOX_LOADING,
     INBOX_LOAD_FAILED, INBOX_LOAD_FAILED_DETAIL, REPLY_HINT,
 };
-use peel::{document, editor, input, TextBuffer, TextSnapshot};
-
-pub(super) fn transcript(row: &Conversation) -> TextSnapshot {
-    let mut text = TextBuffer::default();
-    let theme = appearance::theme();
-    let mut first = true;
-    for msg in &row.messages {
-        if msg.send_state == MessageSendState::Draft {
-            continue;
-        }
-        if !first {
-            text.push("\n\n");
-        }
-        first = false;
-        let note = if msg.logged_locally() {
-            " · Logged locally"
-        } else {
-            ""
-        };
-        text.push_styled(
-            &format!(
-                "{}   {}{note}\n",
-                msg.sender_name,
-                browse::timestamp(msg.sent_at_ms)
-            ),
-            theme.secondary,
-        );
-        text.push(&msg.body);
-    }
-    if first {
-        text.push("Draft only");
-    }
-    text.snapshot().start_at_top(true)
-}
+use peel::{editor, input};
 
 fn control(key: Key, name: &str, cmd: Command) -> View<Action> {
     button(key, name, command(cmd)).control_style(appearance::outline(
@@ -363,11 +330,15 @@ impl Local {
     fn detail(
         &self,
         item: &Conversation,
-        narrow: bool,
+        width: f64,
         ask: bool,
-        reader_width: Option<f64>,
+        split: bool,
+        short: bool,
     ) -> View<Action> {
-        let split = reader_width.is_some();
+        let narrow = width < 548.;
+        let reader_width = width.floor().to_u16_saturating();
+        let inset = reader_width.saturating_sub(768) / 2;
+        let reader_width = reader_width - 2 * inset;
         let mut body = vec![heading("local-subject-title", &item.subject).height(28)];
         let participants = panes::participants(item);
         let mut links = vec![];
@@ -377,7 +348,16 @@ impl Local {
                 let title = person.map_or("Link person", |p| p.display_name.as_str());
                 links.push(
                     control("local-person", title, Command::Person)
-                        .width(137)
+                        .control_style(ControlStyle {
+                            accessory: Some((appearance::icon(icons::CHEVRON_DOWN, "").bytes, 12)),
+                            ..panes::plain(icons::USER_PLUS)
+                        })
+                        .accessibility(format!("Linked person, {title}"))
+                        .width(
+                            appearance::small_action_width(title, 14)
+                                .saturating_add(62)
+                                .min(160),
+                        )
                         .enabled(!item.participants.is_empty()),
                 );
             }
@@ -388,6 +368,11 @@ impl Local {
                         "Open",
                         Command::OpenPerson(self.generation),
                     )
+                    .control_style(ControlStyle {
+                        text: appearance::theme().body,
+                        centered: true,
+                        ..Default::default()
+                    })
                     .width(62)
                     .accessibility(format!("Open {} in People", person.display_name)),
                 );
@@ -406,6 +391,10 @@ impl Local {
                     .center_items(),
             );
         }
+        if let Some(flags) = panes::flags(item) {
+            body.push(flags);
+        }
+        body.push(panes::separator());
         if self.menu == Menu::Delete {
             body.push(heading("local-delete-title", DELETE_CONVERSATION_TITLE).height(30));
             body.push(message("local-delete-text", DELETE_CONVERSATION_DETAIL).height(52));
@@ -486,20 +475,27 @@ impl Local {
                 );
             }
         }
-        body.push(panes::messages(
-            self.document.clone().expect("open conversation"),
-            reader_width,
-        ));
+        body.push(
+            self.document
+                .as_ref()
+                .expect("open conversation")
+                .view(item, reader_width, short)
+                .padding_xy(inset, 0),
+        );
         if self.writable && self.menu == Menu::None {
-            body.push(
+            body.push(panes::separator());
+            let mut reply = vec![];
+            let editor_height = if split { 76 } else { 90 };
+            let controls_height = if narrow { 68 } else { 40 };
+            reply.push(
                 editor(REPLY, "Reply draft", self.generation, &self.reply, |s| {
                     command(Command::Reply(s))
                 })
-                .height(if split { 76 } else { 90 })
-                .control_style(appearance::outline(
-                    &appearance::theme(),
-                    appearance::theme().surface,
-                )),
+                .height(editor_height)
+                .control_style(ControlStyle {
+                    editor_reveal_below: if short { controls_height } else { 0 },
+                    ..appearance::outline(&appearance::theme(), appearance::theme().surface)
+                }),
             );
             let hint = if split && !narrow {
                 let controls = appearance::controls();
@@ -520,7 +516,7 @@ impl Local {
             };
             let mut actions = vec![];
             if narrow {
-                body.push(hint.height(20));
+                reply.push(hint.height(20));
             } else {
                 actions.push(hint);
             }
@@ -537,14 +533,24 @@ impl Local {
                     .width(102)
                     .enabled(!self.reply.trim().is_empty()),
             );
-            body.push(row(actions).gap(8).height(32).center_items());
+            reply.push(row(actions).gap(8).height(32).center_items());
+            body.push(
+                column(reply)
+                    .padding_xy(inset, 0)
+                    .gap(8)
+                    .height(editor_height + controls_height),
+            );
         } else if !self.writable && !item.draft_body().is_empty() {
-            body.push(message(
-                "local-read-only-draft",
-                item.draft_body().to_owned(),
-            ));
+            body.push(message("local-read-only-draft", item.draft_body().to_owned()).height(76));
         }
-        column(body).gap(7)
+        let detail = column(body).gap(8);
+        if short {
+            detail
+                .scroll_y_fit("local-conversation-scroll")
+                .scroll_label("Conversation")
+        } else {
+            detail
+        }
     }
 }
 
@@ -574,10 +580,22 @@ impl Sidebar {
             && local.import.is_none();
         let ask = self.can_append_workspace_prompt();
         let mut bar = vec![self.dock_back(compact), heading("local-title", "Inbox")];
+        let chat = || button("local-chat", "Chat", action(Event::Chat)).enabled(!busy);
+        if split {
+            bar.push(
+                chat()
+                    .height(32)
+                    .width(42)
+                    .icon(appearance::icon(icons::MESSAGE_SQUARE, "").bytes)
+                    .accessibility("Return to chat"),
+            );
+        }
         if split && local.writable {
             let [ask, archive, more] = local.actions(local.current().expect("split reader"), ask);
             bar.extend([
-                ask.control_style(panes::plain(icons::BOT)).width(114),
+                ask.control_style(panes::plain(icons::BOT))
+                    .width(114)
+                    .accessibility("Ask agent about this conversation"),
                 archive
                     .control_style(ControlStyle {
                         border: Some(appearance::theme().surface),
@@ -591,11 +609,20 @@ impl Sidebar {
                     .control_style(ControlStyle {
                         text: appearance::theme().body,
                         ..Default::default()
-                    }),
+                    })
+                    .accessibility("More conversation actions"),
             ]);
         }
         let mut body = Vec::new();
-        if local.current().is_some() && !busy {
+        if split {
+            bar.push(
+                button(BACK, "Back", command(Command::Back))
+                    .height(32)
+                    .width(36)
+                    .icon(appearance::icon(icons::CLOSE, "").bytes)
+                    .accessibility("Close conversation"),
+            );
+        } else if local.current().is_some() && !busy {
             bar.push(
                 control(
                     BACK,
@@ -629,11 +656,12 @@ impl Sidebar {
                 bar.extend(buttons.into_iter().map(|button| button.width(85)));
             }
         }
-        bar.push(
-            button("local-chat", "Chat", action(Event::Chat))
-                .width(60)
-                .enabled(!busy),
-        );
+        if !split {
+            bar.push(chat().width(60));
+        }
+        if split {
+            body.insert(0, panes::separator());
+        }
         body.insert(
             0,
             row(bar)
@@ -665,22 +693,18 @@ impl Sidebar {
         } else if let Some(import) = &local.import {
             import.view(local.generation, narrow)
         } else if let Some(item) = local.current() {
+            let short = bounds.height < 560.;
             if split {
                 row([
                     local
                         .list(true, sidebar, self.dock.inbox.available())
                         .width(LIST_WIDTH),
                     spacer().width(1).background(appearance::theme().surface),
-                    local.detail(
-                        item,
-                        width < 905.,
-                        ask,
-                        Some(width - f64::from(LIST_WIDTH) - 65.),
-                    ),
+                    local.detail(item, width - f64::from(LIST_WIDTH) - 65., ask, true, short),
                 ])
                 .gap(16)
             } else {
-                local.detail(item, narrow, ask, None)
+                local.detail(item, width - 32., ask, false, short)
             }
         } else {
             local.list(narrow, sidebar, false)

@@ -5,7 +5,7 @@ use super::mac::{
 use bruhs_peel::chat::{desktop_with_files, DesktopServices, FileStore, InboxService};
 use dispatch2::{DispatchQueue, DispatchTime};
 use objc2_app_kit::{NSTextField, NSTextInputClient, NSTextView, NSWindow};
-use objc2_foundation::{NSRange, NSString};
+use objc2_foundation::{NSRange, NSSize, NSString};
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -128,6 +128,23 @@ fn advance(step: usize, dir: &Path, path: &Path) -> Option<usize> {
             );
             assert!(find_control(w, "local-connected").is_some());
             capture("reply");
+            let visible = editor.selectedRange();
+            w.setContentSize(NSSize::new(760., 380.));
+            assert_eq!(editor.selectedRange(), visible);
+            assert_eq!(editor.string().to_string(), REPLY);
+            assert!(w.firstResponder().as_deref() == Some(&*editor));
+            let region = frame("local-reply");
+            assert!(
+                region.origin.y >= 0. && region.origin.y + region.size.height <= 380.,
+                "Focused reply is clipped {region:?}"
+            );
+            let action = frame("local-log");
+            assert!(
+                action.origin.y >= 0. && action.origin.y + action.size.height <= 380.,
+                "Focused reply actions are clipped {action:?}"
+            );
+            capture("short");
+            w.setContentSize(NSSize::new(1280., 900.));
             type_field(w, "local-search", "greenhouse");
             let unread = control(w, "local-unread");
             assert!(w.makeFirstResponder(Some(&unread)));
@@ -240,6 +257,31 @@ fn advance(step: usize, dir: &Path, path: &Path) -> Option<usize> {
             assert_eq!(row["messages"][1]["send_state"], "sent");
             assert!(row["messages"][1]["external_id"].is_null());
             capture("logged");
+            let transcript = || {
+                control(w, "local-transcript")
+                    .downcast::<NSTextView>()
+                    .expect("selectable messages")
+            };
+            let doc = transcript();
+            let messages = doc.string();
+            assert!(messages.to_string().contains("Logged locally"));
+            assert!(messages.to_string().contains(REPLY));
+            assert!(messages.to_string().contains(BODY));
+            assert_eq!(
+                objc2_app_kit::NSAccessibility::accessibilityLabel(&*doc)
+                    .expect("named transcript")
+                    .to_string(),
+                "Conversation messages"
+            );
+            assert!(w.makeFirstResponder(Some(&doc)));
+            let selected = NSRange::new(0, messages.length());
+            doc.setSelectedRange(selected);
+            w.setContentSize(NSSize::new(940., 760.));
+            assert_eq!(transcript().selectedRange(), selected);
+            w.setContentSize(NSSize::new(1280., 900.));
+            assert_eq!(transcript().selectedRange(), selected);
+            capture("selection");
+            println!("AppKit retained the focused draft in a short window and native message selection through resize");
             press(w, "local-back");
         }
         11 => {

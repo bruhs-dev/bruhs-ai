@@ -6,6 +6,7 @@ use bruhs_models::{
 use std::path::PathBuf;
 use store::{Catalog, Change, Submission};
 
+mod messages;
 mod profile;
 pub(in crate::dock) use profile::Origin;
 mod store;
@@ -119,7 +120,7 @@ pub(super) struct Local {
     ids: Vec<String>,
     selected: Option<String>,
     menu: Menu,
-    document: Option<peel::TextSnapshot>,
+    document: Option<messages::Transcript>,
     reply: String,
     generation: u64,
     row_id: u64,
@@ -232,7 +233,7 @@ impl Local {
             return;
         };
         self.reply = row.draft_body().to_owned();
-        self.document = Some(view::transcript(row));
+        self.document = Some(messages::Transcript::default());
         self.generation += 1;
         self.selected = Some(id.to_owned());
         self.menu = Menu::None;

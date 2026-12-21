@@ -853,7 +853,8 @@ impl<M: App> Host<M> {
                 }
                 mounted
             });
-            if moved(control.view()) {
+            let reparented = moved(control.view());
+            if reparented {
                 parent.addSubview(control.view());
             }
             control.sync(
@@ -865,6 +866,13 @@ impl<M: App> Host<M> {
             );
             if let Widget::Editor(editor) = &control.widget {
                 editor.pass_file_drops(self.ui.in_drop_zone(node.key));
+                if reparented
+                    && node.scroll.is_some()
+                    && super::editor::reveal_below(control.responder()) > 0
+                    && control.focused(self.window.firstResponder().as_deref())
+                {
+                    area::reveal(control.responder());
+                }
             }
             #[cfg(feature = "reference-appkit")]
             if restore {

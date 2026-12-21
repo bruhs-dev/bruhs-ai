@@ -119,9 +119,23 @@ define_class!(
     }
 );
 
+pub(super) fn reveal_below(view: &NSView) -> u16 {
+    let Some(delegate) = view
+        .downcast_ref::<EditorText>()
+        .and_then(|editor| editor.delegate())
+    else {
+        return 0;
+    };
+    let object: &objc2::runtime::AnyObject = (*delegate).as_ref();
+    object
+        .downcast_ref::<Delegate>()
+        .map_or(0, |editor| editor.ivars().reveal_below.get())
+}
+
 struct State {
     completion: completion::Preview,
     offset: Cell<f64>,
+    reveal_below: Cell<u16>,
     headers: headers::Headers,
     paint: Retained<presentation::LayoutDelegate>,
     key: Key,
@@ -396,6 +410,7 @@ impl Editor {
         let this = Delegate::alloc(mtm).set_ivars(State {
             completion: Default::default(),
             offset: Cell::new(0.),
+            reveal_below: Cell::new(0),
             headers: Default::default(),
             paint: presentation::LayoutDelegate::new(),
             key,
@@ -576,6 +591,10 @@ impl Editor {
     ) {
         let previous = self.surface.get();
         self.style(style);
+        self.delegate
+            .ivars()
+            .reveal_below
+            .set(style.map_or(0, |value| value.editor_reveal_below));
         let description = style
             .and_then(|s| s.accessibility_label.as_deref())
             .filter(|s| !s.is_empty())

@@ -15,7 +15,9 @@ mod live;
 mod tests;
 mod triage;
 mod view;
-pub(super) use view::{card_date, timestamp};
+pub(super) use view::card_date;
+#[cfg(test)]
+use view::timestamp;
 
 pub(super) const SPLIT_WIDTH: f64 = 1024.;
 const READ: Key = "mail-read";

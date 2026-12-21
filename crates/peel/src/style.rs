@@ -200,6 +200,7 @@ pub struct ControlStyle {
     pub text_padding: Option<(u16, u16)>,
     /// AppKit editor space below the final row. Defaults to the vertical text padding.
     pub editor_bottom_padding: Option<u16>,
+    pub editor_reveal_below: u16,
     pub fill: Option<Rgb>,
     /// Text shown when an editable control has no value.
     pub placeholder: Option<Rgb>,
