@@ -10,6 +10,7 @@ const CURRENT: &str = "@@ -1 +1 @@\n-lemon\n+lime\n";
 static READ: AtomicUsize = AtomicUsize::new(0);
 thread_local! {
     static STEP:Cell<u8>=const{Cell::new(0)};
+    static RETURNED:Cell<Option<Instant>>=const{Cell::new(None)};
     static POSITION:Cell<Option<f64>>=const{Cell::new(None)};
     static START:Cell<Option<Instant>>=const{Cell::new(None)};
 }
@@ -355,21 +356,44 @@ pub(super) fn check(root: &UIView) -> Option<&'static str> {
             history.setSelectedTextRange(None);
             STEP.set(8);
         }
-        8 => open(root, "view-diff", 9),
-        10 => {
+        8 => {
+            assert!(history.selectedTextRange().is_none_or(|s| s.isEmpty()));
+            let before = screen_y();
             assert!(
-                (screen_y() - POSITION.get()?).abs() <= 2.,
-                "missing unselected anchor"
+                (before - POSITION.get()?).abs() <= 2.,
+                "clearing selection shifted the viewport to {before}"
+            );
+            println!("REVIEW_UNSELECTED before={before}");
+            open(root, "view-diff", 9);
+        }
+        10 => {
+            let actual = screen_y();
+            assert!(
+                (actual - POSITION.get()?).abs() <= 2.,
+                "missing unselected anchor at {actual}"
             );
             assert!(history.selectedTextRange().is_none_or(|s| s.isEmpty()));
+            let Some(returned) = RETURNED.get() else {
+                println!("REVIEW_UNSELECTED initial={actual}");
+                RETURNED.set(Some(Instant::now()));
+                return None;
+            };
+            if returned.elapsed() < Duration::from_millis(150)
+                || std::env::args().any(|a| a == "--capture-remount") && hold_at("unselected")
+            {
+                return None;
+            }
+            println!("REVIEW_UNSELECTED returned={actual}");
             let mut offset = history.contentOffset();
             offset.y = bottom();
             history.setContentOffset(offset);
             open(root, "view-diff", 11);
         }
         12 => {
-            assert!((history.contentOffset().y - bottom()).abs() <= 2.);
             let waker = WAITER.take()?;
+            let distance = history.contentOffset().y - bottom();
+            println!("REVIEW_TAIL returned={distance}");
+            assert!(distance.abs() <= 2.);
             let mut page = PROBE.with_borrow(|p| p.page.clone())?;
             let reply = &mut page.messages[2];
             reply.text.push_str("\n\nFinished the walk.");
@@ -382,10 +406,12 @@ pub(super) fn check(root: &UIView) -> Option<&'static str> {
             if !text.contains("Finished the walk.") {
                 return None;
             }
-            assert!(
-                (history.contentOffset().y - bottom()).abs() <= 2.,
-                "return lost follow mode"
-            );
+            if std::env::args().any(|a| a == "--capture-remount") && hold_at("tail") {
+                return None;
+            }
+            let distance = history.contentOffset().y - bottom();
+            println!("REVIEW_TAIL live={distance}");
+            assert!(distance.abs() <= 2., "return lost follow mode");
             assert_eq!(READ.load(Ordering::SeqCst), 7);
             select_range(&history, range);
             assert_eq!(selected(&history), range);

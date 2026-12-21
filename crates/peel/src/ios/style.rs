@@ -168,6 +168,10 @@ impl Suspended {
                     anchor,
                     offset: saved.offset,
                 };
+                if reading.selection.is_none() {
+                    Reading::set_offset(view, reading.offset);
+                    view.layoutIfNeeded();
+                }
                 reading.restore(view);
                 if anchor.is_some() {
                     view.layoutIfNeeded();
@@ -242,6 +246,10 @@ impl Reading {
                 offset.y = view.caretRectForPosition(&pos).origin.y - dy;
             }
         }
+        Self::set_offset(view, offset);
+    }
+
+    fn set_offset(view: &UITextView, mut offset: CGPoint) {
         let bottom = (view.contentSize().height - view.bounds().size.height).max(0.);
         offset.y = offset.y.clamp(0., bottom);
         view.setContentOffset(offset);
