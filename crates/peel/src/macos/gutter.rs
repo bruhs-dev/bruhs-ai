@@ -22,6 +22,7 @@ pub(super) struct Layout {
     numbers: Rc<LineNumbers>,
     dividers: Vec<Divider>,
     available: Cell<Option<f64>>,
+    measured: Cell<Option<f64>>,
     spacing: f64,
 }
 
@@ -106,6 +107,7 @@ impl Gutter {
                 );
             }
         }
+        paired_layout(storage, numbers, &paragraph);
         storage.endEditing();
         let dividers = numbers
             .dividers
@@ -138,6 +140,7 @@ impl Gutter {
             numbers: numbers.clone(),
             dividers,
             available: Cell::new(None),
+            measured: Cell::new(None),
             spacing,
         });
         // SAFETY: NSView's designated initializer accepts a frame in parent coordinates.
@@ -149,6 +152,40 @@ impl Gutter {
         );
         view.addSubview(&gutter);
         gutter
+    }
+
+    pub(super) fn unwrapped_width(&self, storage: &NSTextStorage) -> Option<f64> {
+        let layout = self.ivars();
+        if let Some(width) = layout.measured.get() {
+            return (width > 0.).then_some(width);
+        }
+        let numbers = &layout.numbers;
+        let mut width = 0_f64;
+        for (i, line) in numbers.lines.iter().enumerate() {
+            if line.side.is_none() {
+                continue;
+            }
+            let end = numbers
+                .lines
+                .get(i + 1)
+                .map_or_else(|| storage.length(), |next| next.utf16);
+            let range = NSRange::new(line.utf16, end - line.utf16);
+            let text = NSMutableAttributedString::initWithAttributedString(
+                NSMutableAttributedString::alloc(),
+                &storage.attributedSubstringFromRange(range),
+            );
+            // SAFETY: The copied fragment covers exactly the indexed logical line.
+            unsafe {
+                text.removeAttribute_range(
+                    NSParagraphStyleAttributeName,
+                    NSRange::new(0, range.length),
+                );
+            }
+            width =
+                width.max(2. * (text.size().width.ceil() + f64::from(numbers.column_width) + 12.));
+        }
+        layout.measured.set(Some(width));
+        (width > 0.).then_some(width)
     }
 
     pub(super) fn layout_dividers(&self, view: &NSTextView, width: f64) {
@@ -282,7 +319,10 @@ impl Gutter {
                     std::ptr::null_mut(),
                 )
             };
-            if let Some(bg) = bg.and_then(|v| v.downcast::<NSColor>().ok()) {
+            if let Some(bg) = bg
+                .filter(|_| line.side.is_none())
+                .and_then(|v| v.downcast::<NSColor>().ok())
+            {
                 bg.setFill();
                 let top = origin.y + row.origin.y;
                 let margin = origin.x
@@ -313,7 +353,15 @@ impl Gutter {
             let baseline = row.origin.y + layout.locationForGlyphAtIndex(range.location).y;
             let y = origin.y + baseline - layout.defaultBaselineOffsetForFont(&face);
             let mut right = origin.x - 8.;
-            for value in line.columns {
+            let values = if let Some(side) = line.side {
+                if side == 1 {
+                    right += container.size().width / 2.;
+                }
+                [line.columns[side], None]
+            } else {
+                line.columns
+            };
+            for value in values {
                 right += f64::from(numbers.column_width);
                 let Some(n) = value else { continue };
                 let text = NSMutableAttributedString::initWithString(
@@ -329,6 +377,66 @@ impl Gutter {
                 let x = right - text.size().width;
                 text.drawAtPoint(NSPoint::new(x, y));
             }
+        }
+    }
+}
+
+fn paired_layout(storage: &NSTextStorage, numbers: &LineNumbers, paragraph: &NSParagraphStyle) {
+    use objc2_app_kit::{
+        NSTextBlock, NSTextBlockValueType, NSTextTable, NSTextTableBlock,
+        NSTextTableLayoutAlgorithm,
+    };
+    use objc2_foundation::NSArray;
+    let mut group = None;
+    for (i, line) in numbers.lines.iter().enumerate() {
+        let Some(side) = line.side else {
+            group = None;
+            continue;
+        };
+        let (first, table) = group.get_or_insert_with(|| {
+            let table = NSTextTable::new();
+            table.setNumberOfColumns(2);
+            table.setLayoutAlgorithm(NSTextTableLayoutAlgorithm::FixedLayoutAlgorithm);
+            table.setContentWidth_type(100., NSTextBlockValueType::PercentageValueType);
+            (i, table)
+        });
+        let cell = NSTextTableBlock::initWithTable_startingRow_rowSpan_startingColumn_columnSpan(
+            NSTextTableBlock::alloc(),
+            table,
+            ((i - *first) / 2).try_into().expect("text row"),
+            1,
+            if side == 0 { 0 } else { 1 },
+            1,
+        );
+        cell.setContentWidth_type(50., NSTextBlockValueType::PercentageValueType);
+        // SAFETY: Each UTF-16 offset indexes the installed text, and no output range is requested.
+        let background = unsafe {
+            storage.attribute_atIndex_effectiveRange(
+                NSBackgroundColorAttributeName,
+                line.utf16,
+                std::ptr::null_mut(),
+            )
+        }
+        .and_then(|value| value.downcast::<NSColor>().ok());
+        cell.setBackgroundColor(background.as_deref());
+        let block: &NSTextBlock = &cell;
+        let style = NSMutableParagraphStyle::new();
+        style.setParagraphStyle(paragraph);
+        style.setTextBlocks(&NSArray::from_slice(&[block]));
+        let indent = f64::from(numbers.column_width);
+        style.setFirstLineHeadIndent(paragraph.firstLineHeadIndent() - indent);
+        style.setHeadIndent(paragraph.headIndent() - indent);
+        let end = numbers
+            .lines
+            .get(i + 1)
+            .map_or_else(|| storage.length(), |next| next.utf16);
+        // SAFETY: Both offsets delimit a full paragraph in the same storage.
+        unsafe {
+            storage.addAttribute_value_range(
+                NSParagraphStyleAttributeName,
+                &style,
+                NSRange::new(line.utf16, end - line.utf16),
+            );
         }
     }
 }

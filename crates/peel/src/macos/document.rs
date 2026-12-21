@@ -686,6 +686,25 @@ impl Document {
             }
             text.setSelectedRange(selected);
         }
+        if horizontal && (wrap_changed || !unchanged || resize) {
+            // SAFETY: The view owns this TextKit container and its storage.
+            if let (Some(container), Some(storage)) =
+                unsafe { (self.view.textContainer(), self.view.textStorage()) }
+            {
+                let limit = text.maxSize().height;
+                let width = self
+                    .gutter
+                    .borrow()
+                    .as_ref()
+                    .and_then(|g| g.unwrapped_width(&storage))
+                    .map_or(limit, |width| {
+                        width.max(self.scroll.contentSize().width).min(limit)
+                    });
+                if container.size().width != width {
+                    container.setContainerSize(NSSize::new(width, limit));
+                }
+            }
+        }
         self.place_presses(actions, relink, resize || !unchanged);
         if resize || !unchanged {
             let from = if resize {

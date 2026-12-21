@@ -7,7 +7,7 @@ pub fn run(capture: bool) -> std::io::Result<()> {
     let root = bruhs_os::temp::tempdir()?;
     let model = super::chat::turn_diff_with(root.path(), |services| {
         let scheme = if option("--light") { "light" } else { "dark" };
-        let preferences = serde_json::json!({ "blue_orange": option("--blue-orange") });
+        let preferences = serde_json::json!({ "blue_orange": option("--blue-orange"), "split": option("--split") });
         services
             .with_appearance(&serde_json::json!({ "scheme": scheme }))
             .with_diff_preferences(Some(&preferences))
@@ -213,17 +213,56 @@ fn check(step: usize, attempts: usize) {
                     doc.textContainer().expect("container"),
                 )
             };
+            if option("--split") {
+                let position = |needle| {
+                    let at = patch.find(needle).expect("split source");
+                    let glyph =
+                        layout.glyphIndexForCharacterAtIndex(patch[..at].encode_utf16().count());
+                    layout
+                        .boundingRectForGlyphRange_inTextContainer(
+                            NSRange::new(glyph, 1),
+                            &container,
+                        )
+                        .origin
+                };
+                let left = position(if git { "-fn original" } else { "-old" });
+                let right = position(if git { "+fn changed" } else { "+historical" });
+                save(if git {
+                    "review-split-git.png"
+                } else {
+                    "review-split-turn.png"
+                });
+                assert!(
+                    (left.y - right.y).abs() < 2. && right.x - left.x > 250.,
+                    "misaligned split cells {left:?} {right:?}"
+                );
+                if !git {
+                    press(&window, "panel-scope");
+                    send_key(&window, "\u{f700}", 126, NSEventModifierFlags::Function);
+                    enter(&window);
+                    return schedule(3, 0);
+                }
+                let next = position(" fn next");
+                let last = position("+    finish");
+                assert!(
+                    next.y > right.y + 50. && last.y > next.y,
+                    "wrapped rows overlap"
+                );
+                println!("AppKit split turn, working tree and asymmetric wrap passed");
+            }
             let glyph = layout.glyphIndexForCharacterAtIndex(start);
             let x = layout
                 .boundingRectForGlyphRange_inTextContainer(NSRange::new(glyph, 1), &container)
                 .origin
                 .x;
             assert!(
-                x >= 80.,
+                x >= if option("--split") { 40. } else { 80. },
                 "missing old and new line columns, text starts at {x}"
             );
             if git {
-                super::chat::check_git_review(&patch);
+                if !option("--split") {
+                    super::chat::check_git_review(&patch);
+                }
                 save("review-git.png");
                 for (action, expected) in [
                     ("Show raw patch", super::chat::git_patch()),
@@ -305,6 +344,7 @@ fn check(step: usize, attempts: usize) {
                 );
                 check_gap();
                 assert!(pos(last).x > doc.visibleRect().size.width);
+                assert!(pos(last).x < 10000., "unbounded line width {:?}", pos(last));
                 assert!(!horizontal.isHidden(), "long line lost its horizontal bar");
                 assert!(!scroll.hasHorizontalScroller());
                 let before = doc.visibleRect().origin;
@@ -415,6 +455,10 @@ fn check(step: usize, attempts: usize) {
                 assert_eq!(NSTextInputClient::selectedRange(&*doc), original);
                 press(&window, "panel-wrap");
                 println!("AppKit diff find, UTF-16 selection, scrolling and focus passed");
+                if option("--split") {
+                    window.close();
+                    return;
+                }
             }
             let count = || {
                 control(&window, "panel-viewed")
