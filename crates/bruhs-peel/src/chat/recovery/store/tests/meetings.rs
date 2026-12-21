@@ -1,4 +1,6 @@
 use super::*;
+#[path = "recording.rs"]
+mod recording;
 use bruhs_models::api::{MeetingAudioAccess as Access, MeetingAudioMode as Mode};
 
 fn open_settings(ui: &mut Session<Sidebar>) {
@@ -199,4 +201,40 @@ fn meeting_settings_calendar_steps_clamp_and_commit_on_enter_or_blur() {
     let settings = &saved["meeting_prefs"]["auto_record"];
     assert_eq!(settings["min_attendees"], 50);
     assert_eq!(settings["stop_delay_secs"], 600);
+}
+
+#[test]
+fn meeting_recording_manual_setup_keeps_automatic_recording_off() {
+    let dir = bruhs_os::temp::tempdir().unwrap();
+    let path = fixture(dir.path());
+    let calls = Arc::new(Mutex::new(Vec::new()));
+    let requests = calls.clone();
+    let mut ui = launch_with(dir.path(), &path, None, &Sent::default(), move |model| {
+        model.dock.meetings.audio = Some(Arc::new(move |mode| {
+            requests.lock().unwrap().push(mode);
+            Ok(Access {
+                microphone: true,
+                system_audio: false,
+            })
+        }));
+    })
+    .unwrap();
+    open_settings(&mut ui);
+    assert!(
+        ui.input("meetings-setup-audio", Input::Activate),
+        "Manual meeting audio requires enabling automatic recording"
+    );
+    assert!(ui.take_requests().is_empty());
+    assert!(ui.dismiss_dialog());
+    assert!(calls.lock().unwrap().is_empty());
+    press(&mut ui, "meetings-setup-audio");
+    press(&mut ui, "meetings-audio-microphone");
+    step(&mut ui);
+    save(&mut ui);
+    assert_eq!(*calls.lock().unwrap(), [Some(Mode::MicrophoneOnly)]);
+    let state = read(&path);
+    assert_eq!(state["meeting_prefs"]["audio_mode"], "microphone_only");
+    assert_eq!(state["meeting_prefs"]["auto_record"]["enabled"], false);
+    assert!(ui.node("meetings-ask").is_none());
+    assert!(ui.take_requests().is_empty());
 }

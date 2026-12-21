@@ -424,7 +424,7 @@ pub fn desktop_with_files(
     let dock = &mut sidebar.dock;
     dock.voice.attach(services.voice, services.voice_devices);
     dock.maintenance.host = services.maintenance;
-    dock.meetings.audio = services.meeting_audio;
+    dock.install_recording(services.meeting_audio, services.meeting_recorder);
     if let Some(rules) = services
         .shortcuts
         .filter(|_| sidebar.keybindings.saved().is_none())

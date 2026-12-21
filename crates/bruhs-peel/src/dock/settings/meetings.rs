@@ -36,6 +36,7 @@ pub(crate) enum Menu {
     Final,
     Live,
     Audio,
+    Manual,
 }
 impl Menu {
     fn focus(self) -> Key {
@@ -44,6 +45,7 @@ impl Menu {
             Self::Final => "meetings-final-model",
             Self::Live => "meetings-live-model",
             Self::Audio => AUTO,
+            Self::Manual => "meetings-setup-audio",
         }
     }
 }
@@ -148,7 +150,7 @@ impl Capture {
         };
         self.request += 1;
         let id = self.request;
-        page.menu = Some(Menu::Audio);
+        page.menu.get_or_insert(Menu::Audio);
         page.checking = Some(id);
         cx.latest(AUDIO, move || {
             act(Change::Checked(id, mode, host(ask.then_some(mode))))
@@ -191,7 +193,12 @@ impl Sidebar {
             return;
         }
         match change {
-            Change::Menu(menu) if menu != Menu::Audio => {
+            Change::Menu(Menu::Manual) if store.audio.is_some() => {
+                page.menu = Some(Menu::Manual);
+                page.notice = None;
+                cx.focus("meetings-cancel-audio");
+            }
+            Change::Menu(menu @ (Menu::Provider | Menu::Live | Menu::Final)) => {
                 page.menu = Some(menu);
                 page.notice = None;
                 cx.focus(MODELS);
@@ -216,7 +223,7 @@ impl Sidebar {
                             p.whisper_model = choice
                         }
                     }
-                    Menu::Audio => return,
+                    Menu::Audio | Menu::Manual => return,
                 }
                 page.menu = None;
                 cx.focus(menu.focus());
@@ -237,7 +244,7 @@ impl Sidebar {
                 page.menu = Some(Menu::Audio);
                 cx.focus("meetings-cancel-audio");
             }
-            Change::Audio(mode) if page.menu == Some(Menu::Audio) && !p.auto_record.enabled => {
+            Change::Audio(mode) if matches!(page.menu, Some(Menu::Audio | Menu::Manual)) => {
                 page.notice = None;
                 return store.check(page, mode, true, cx);
             }
@@ -246,10 +253,13 @@ impl Sidebar {
                 match result {
                     Ok(grants) if grants.allows(mode) => {
                         p.audio_mode = Some(mode);
-                        p.auto_record.enabled = true;
-                        page.menu = None;
+                        if page.menu == Some(Menu::Audio) {
+                            p.auto_record.enabled = true;
+                        }
+                        if let Some(menu) = page.menu.take() {
+                            cx.focus(menu.focus());
+                        }
                         page.notice = None;
-                        cx.focus(AUTO);
                     }
                     Ok(grants) if !grants.microphone => {
                         page.notice = Some(

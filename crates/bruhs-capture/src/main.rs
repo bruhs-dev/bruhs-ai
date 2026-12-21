@@ -87,6 +87,11 @@ fn router(state: Arc<state::CaptureState>, token: auth::DaemonToken) -> Router {
             get(routes::activity_monitor::status).post(routes::activity_monitor::command),
         )
         .route("/capture/start", post(routes::capture::start_capture))
+        .route(
+            "/capture/session",
+            get(routes::capture::session).post(routes::capture::start_session),
+        )
+        .route("/capture/session/stop", post(routes::capture::stop_session))
         .route("/capture/stop", post(routes::capture::stop_capture))
         .route(
             "/dictation",

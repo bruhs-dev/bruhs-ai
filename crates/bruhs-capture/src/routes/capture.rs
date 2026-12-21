@@ -5,7 +5,7 @@ use axum::{
     http::StatusCode,
     Json,
 };
-use bruhs_models::{MeetingEvent, MeetingStatus, WhisperModel};
+use bruhs_models::{api::CaptureSession, MeetingEvent, MeetingStatus, WhisperModel};
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
@@ -47,6 +47,8 @@ pub struct StartRequest {
 
 #[derive(Debug, Serialize)]
 pub struct StartResponse {
+    #[serde(skip)]
+    generation: bruhs_models::Uuid,
     pub meeting_id: String,
     pub wav_path: String,
 }
@@ -342,6 +344,7 @@ fn start_capture_blocking(
     }
 
     Ok(Json(StartResponse {
+        generation,
         meeting_id: req.meeting_id,
         wav_path: mixed_wav_path.to_string_lossy().into_owned(),
     }))
@@ -350,13 +353,54 @@ fn start_capture_blocking(
 #[cfg(test)]
 mod tests;
 
+pub async fn session(State(state): State<Arc<CaptureState>>) -> Json<Option<CaptureSession>> {
+    let _reservation = state.lifecycle.enter().await;
+    Json(state.with_current(|slot| {
+        slot.map(|current| CaptureSession {
+            meeting_id: current.meeting_id.clone(),
+            generation: current.generation,
+        })
+    }))
+}
+
+pub async fn start_session(
+    state: State<Arc<CaptureState>>,
+    body: Result<Json<StartRequest>, JsonRejection>,
+) -> Result<Json<CaptureSession>, (StatusCode, String)> {
+    if body
+        .as_ref()
+        .is_ok_and(|Json(request)| request.audio_mode.is_none())
+    {
+        return Err((StatusCode::BAD_REQUEST, "Choose an audio source.".into()));
+    }
+    let Json(start) = start_capture(state, body).await?;
+    Ok(Json(CaptureSession {
+        meeting_id: start.meeting_id,
+        generation: start.generation,
+    }))
+}
+
+pub async fn stop_session(
+    State(state): State<Arc<CaptureState>>,
+    Json(expected): Json<CaptureSession>,
+) -> Result<Json<StopResponse>, (StatusCode, String)> {
+    stop(state, Some(expected)).await
+}
+
 /// POST /capture/stop
 pub async fn stop_capture(
     State(state): State<Arc<CaptureState>>,
 ) -> Result<Json<StopResponse>, (StatusCode, String)> {
+    stop(state, None).await
+}
+
+async fn stop(
+    state: Arc<CaptureState>,
+    expected: Option<CaptureSession>,
+) -> Result<Json<StopResponse>, (StatusCode, String)> {
     let lifecycle = state.lifecycle.clone();
     lifecycle
-        .run(move || stop_capture_blocking(state))
+        .run(move || stop_capture_blocking(state, expected))
         .await
         .map_err(|error| {
             (
@@ -368,10 +412,16 @@ pub async fn stop_capture(
 
 fn stop_capture_blocking(
     state: Arc<CaptureState>,
+    expected: Option<CaptureSession>,
 ) -> Result<Json<StopResponse>, (StatusCode, String)> {
     let session = state
         .with_current(|cur| cur.cloned())
         .ok_or((StatusCode::CONFLICT, "not recording".into()))?;
+    if expected.is_some_and(|id| {
+        id.generation != session.generation || id.meeting_id != session.meeting_id
+    }) {
+        return Err((StatusCode::CONFLICT, "recording changed".into()));
+    }
     let mic_recorder = state.take_mic_recorder();
     let sys_recorder = state.take_sys_recorder();
 

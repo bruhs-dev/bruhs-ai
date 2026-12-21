@@ -310,6 +310,13 @@ impl History {
 }
 
 impl Sidebar {
+    pub(in crate::dock) fn refresh_recording_history(&mut self, cx: &mut Context<Action>) {
+        if self.dock.agenda.history.section == Some(Section::All) {
+            self.edit_history(Command::Show(Section::All), cx);
+        } else {
+            cx.focus("meeting-record");
+        }
+    }
     pub(super) fn edit_history(&mut self, cmd: Command, cx: &mut Context<Action>) {
         let modal = self.dock.open();
         let a = &mut self.dock.agenda;

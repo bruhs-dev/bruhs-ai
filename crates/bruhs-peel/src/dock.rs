@@ -15,6 +15,7 @@ pub(crate) mod inbox;
 pub(crate) mod library;
 mod life;
 pub(crate) mod move_in;
+pub(crate) mod recording;
 pub(crate) mod search;
 mod workbench;
 mod workspace_edit;
@@ -35,6 +36,7 @@ pub(super) enum Event {
     Crew(crew::Edit),
     Automation(automations::Edit),
     Capture(capture::Edit),
+    Recording(recording::Edit),
     Search(search::Edit),
     Chat,
     Pick(u64),
@@ -99,6 +101,7 @@ pub(super) struct Dock {
     settings: settings::Settings,
     keyboard: Option<keyboard::Keyboard>,
     pub(crate) voice: settings::voice::Voice,
+    pub(crate) recording: recording::Recorder,
     pub(crate) maintenance: settings::maintenance::State,
     pub(crate) meetings: settings::meetings::Capture,
     pub(crate) code: settings::code::Code,
@@ -156,6 +159,7 @@ impl Dock {
     pub fn open(&self) -> bool {
         self.overlay != Overlay::Closed
             || self.capture.is_some()
+            || self.recording.reviewing()
             || self.workbench.reviewing()
             || self.imports.open()
             || self.move_in.open()
@@ -326,6 +330,9 @@ impl Sidebar {
                 if let Some(dialog) = self.dock.automations.dialog(bounds) {
                     return Some(dialog);
                 }
+                if let Some(dialog) = self.dock.recording.dialog(bounds) {
+                    return Some(dialog);
+                }
                 if let Some(form) = &self.dock.capture {
                     return Some(form.dialog(bounds));
                 }
@@ -393,6 +400,7 @@ impl Sidebar {
             Event::Automation(change) => self.automation_event(change, cx),
             Event::Workbench(change) => self.workbench_event(change, cx),
             Event::OpenSearch => self.open_search(cx),
+            Event::Recording(edit) => self.recording_event(edit, cx),
             Event::Capture(edit) => self.capture_event(edit, cx),
             Event::Search(edit) => self.search_event(edit, cx),
             Event::Apps => {

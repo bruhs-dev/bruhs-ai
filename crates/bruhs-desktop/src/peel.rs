@@ -63,6 +63,9 @@ mod phone;
 mod providers;
 #[path = "peel/quota.rs"]
 mod quota;
+#[cfg(target_os = "macos")]
+#[path = "peel/recording.rs"]
+mod recording;
 #[path = "peel/runtime_models.rs"]
 mod runtime_models;
 #[expect(
@@ -330,7 +333,7 @@ fn desktop_with_preferences(
         .take()
         .unwrap_or_else(|| serde_json::json!({}));
     let voice = dictation::import(&preferences);
-    let meeting_audio = runtime.clone();
+
     let code_preferences = chat::CodePreferences::from_desktop(
         preferences.project_start_folder.as_deref(),
         preferences.maintenance.as_ref().map(|m| m.auto_pull),
@@ -347,14 +350,6 @@ fn desktop_with_preferences(
     .with_appearance(&appearance)
     .with_diff_preferences(preferences.diff_preferences.as_ref())
     .with_saved_fonts(preferences.fonts.as_ref())
-    .with_meeting_audio(move |request| {
-        meeting_audio
-            .block_on(automations::owner()?.meeting_audio_access(request))
-            .map_err(|_| {
-                "Couldn’t check audio permissions. Check the local capture service and try again."
-                    .into()
-            })
-    })
     .with_voice_devices(dictation::Devices {
         runtime: runtime.clone(),
         preferences,
@@ -365,6 +360,7 @@ fn desktop_with_preferences(
     #[cfg(target_os = "macos")]
     {
         services = services.with_maintenance(maintenance::Host(runtime.clone()));
+        services = recording::Host::install(services, runtime.clone());
     }
     if let Some(voice) = voice {
         services = services.with_voice(voice);

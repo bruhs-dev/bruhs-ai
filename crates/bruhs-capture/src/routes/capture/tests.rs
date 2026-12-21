@@ -548,3 +548,60 @@ async fn out_of_range_start_options_are_bad_requests() {
         assert_eq!(error.0, StatusCode::CONFLICT, "{options}");
     }
 }
+
+#[tokio::test]
+async fn meeting_recording_guarded_stop_preserves_a_replacement_with_the_same_meeting_id() {
+    let (_dir, state) = isolated_state();
+    let retired = session();
+    let active = session();
+    let current = active.generation;
+    state.with_current_mut(|slot| *slot = Some(active));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let (app, client) = crate::test_router(state.clone());
+    let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let stop = |id: &str, generation| {
+        client
+            .post(format!("{base}/capture/session/stop"))
+            .json(&serde_json::json!({
+                "meeting_id":id, "generation": generation
+            }))
+    };
+    for request in [
+        stop(&retired.meeting_id, retired.generation),
+        stop("different-meeting", current),
+    ] {
+        assert_eq!(
+            request.send().await.unwrap().status(),
+            StatusCode::CONFLICT,
+            "Capture lacks an atomic stop bound to the recording generation"
+        );
+        assert!(state.is_current_generation(current));
+        assert!(state.lifecycle.try_enter().is_some());
+    }
+    let identity = client
+        .get(format!("{base}/capture/session"))
+        .send()
+        .await
+        .unwrap()
+        .json::<serde_json::Value>()
+        .await
+        .unwrap();
+    assert_eq!(
+        identity,
+        serde_json::json!({"meeting_id":retired.meeting_id, "generation":current})
+    );
+    let response = stop(&retired.meeting_id, current).send().await.unwrap();
+    assert_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR);
+    assert_eq!(response.text().await.unwrap(), "mic recorder missing");
+    assert!(state.with_current(|slot| slot.is_none()));
+    assert_eq!(
+        stop(&retired.meeting_id, current)
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::CONFLICT
+    );
+    server.abort();
+}

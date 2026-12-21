@@ -23,6 +23,9 @@ mod imports;
 mod mail;
 #[path = "server_client/mail_compose.rs"]
 mod mail_compose;
+#[path = "server_client/recording.rs"]
+mod recording;
+pub use recording::capture_start_body;
 #[path = "server_client/reactive.rs"]
 mod reactive;
 #[path = "server_client/rich_response_io.rs"]
@@ -228,7 +231,11 @@ impl ServerClient {
     }
 
     fn local_owner_base(&self) -> Result<reqwest::Url, ServerError> {
-        let url = reqwest::Url::parse(&self.base)
+        Self::local_base(&self.base)
+    }
+
+    fn local_base(base: &str) -> Result<reqwest::Url, ServerError> {
+        let url = reqwest::Url::parse(base)
             .map_err(|_| ServerError::Invalid("Invalid local server URL"))?;
         if url.scheme() != "http"
             || !matches!(url.host_str(), Some("127.0.0.1" | "[::1]"))
@@ -1133,26 +1140,6 @@ impl ServerClient {
         )
         .await?;
         Self::decode(response, "Meeting audio setup").await
-    }
-
-    /// The daemon is spoken to directly for start/stop, with its token.
-    pub async fn capture_start(&self, body: CaptureStartBody) -> Result<(), ServerError> {
-        let url = format!("{}/capture/start", self.capture.base_url());
-        let request = self
-            .capture
-            .authorize(self.http()?.post(url).json(&body))
-            .await;
-        Self::check(request.send().await, "POST /capture/start")
-            .await
-            .map(|_| ())
-    }
-
-    pub async fn capture_stop(&self) -> Result<(), ServerError> {
-        let url = format!("{}/capture/stop", self.capture.base_url());
-        let request = self.capture.authorize(self.http()?.post(url)).await;
-        Self::check(request.send().await, "POST /capture/stop")
-            .await
-            .map(|_| ())
     }
 
     // ── Server-sent events ──────────────────────────────────────────────
