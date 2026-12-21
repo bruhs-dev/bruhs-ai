@@ -19,6 +19,18 @@ impl MaintenanceHost for Host {
         })
     }
 
+    fn worktree_reuse(&self, enabled: Option<bool>) -> Result<bool, String> {
+        use bruhs_core::git::checkout_cache;
+        if let Some(on) = enabled {
+            self.0
+                .block_on(checkout_cache::set_enabled(on))
+                .map_err(|_| {
+                    "Couldn’t change worktree file reuse. Check the cache folder and retry."
+                })?;
+        }
+        Ok(checkout_cache::enabled())
+    }
+
     fn capture_retention(&self, days: Option<u16>) -> Result<u16, String> {
         self.0
             .block_on(automations::owner()?.browser_capture_retention(days))

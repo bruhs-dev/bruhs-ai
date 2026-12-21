@@ -422,3 +422,43 @@ fn settings_maintenance_holds_one_assertion_per_turn_and_releases_on_close() {
     drop(ui);
     assert_eq!(*host.0.lock().unwrap(), [true, false, true, false]);
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn settings_labs_preserves_unknown_switches_and_task_models_across_restarts() {
+    let dir = bruhs_os::temp::tempdir().unwrap();
+    let path = fixture(dir.path());
+    let mut state = read(&path);
+    state["labs_flags"] = json!({"guest_links":true,"simlock_hosts":false,"future":42});
+    state["task_models"] =
+        json!({"suggestion_model":"codex/fixture","summary":"claude/fixture","other":7});
+    fs::write(&path, serde_json::to_vec(&state).unwrap()).unwrap();
+    let mut ui = window(dir.path(), &path).unwrap();
+    assert!(ui.shortcut(peel::Shortcut::character(',', false, false), Some("draft")));
+    assert!(ui.input("settings-search", Input::Edit("guest links".into())));
+    assert!(
+        ui.input("settings-search", Input::Activate),
+        "missing Labs settings search"
+    );
+    for key in [
+        "labs-enable-guest-links",
+        "labs-enable-simlock-hosts",
+        "labs-enable-suggestions",
+    ] {
+        assert!(ui.input(key, Input::Activate), "{key}");
+        save(&mut ui);
+    }
+    drop(ui);
+    state["labs_flags"]["guest_links"] = json!(false);
+    state["labs_flags"]["simlock_hosts"] = json!(true);
+    state["task_models"]["prompt_suggestions"] = json!(false);
+    assert_eq!(read(&path)["labs_flags"], state["labs_flags"]);
+    assert_eq!(read(&path)["task_models"], state["task_models"]);
+    let mut ui = window(dir.path(), &path).unwrap();
+    assert!(ui.shortcut(peel::Shortcut::character(',', false, false), Some("draft")));
+    assert!(ui.input("settings-labs", Input::Activate));
+    assert!(ui.input("labs-enable-guest-links", Input::Activate));
+    save(&mut ui);
+    state["labs_flags"]["guest_links"] = json!(true);
+    assert_eq!(read(&path)["labs_flags"], state["labs_flags"]);
+}

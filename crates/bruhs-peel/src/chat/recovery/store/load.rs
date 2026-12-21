@@ -164,6 +164,17 @@ pub(super) fn restore(
         sidebar.panel.preferred_width = Some(width);
     }
     sidebar.panel.folder_opener = field(&root, "thread_folder_opener");
+    sidebar.dock.labs.flags = if present(root.get("labs_flags")).is_some() {
+        field(&root, "labs_flags")
+    } else {
+        Some(Default::default())
+    };
+    sidebar.dock.simlock_hosts = sidebar.dock.labs.flags.is_some_and(|p| p.simlock_hosts);
+    sidebar.dock.labs.suggestions = if present(root.get("task_models")).is_some() {
+        field::<bruhs_models::roles::TaskModels>(&root, "task_models").map(|p| p.prompt_suggestions)
+    } else {
+        Some(true)
+    };
     sidebar.dock.maintenance.loaded = true;
     sidebar.dock.maintenance.prefs = if present(root.get("maintenance")).is_some() {
         field(&root, "maintenance")

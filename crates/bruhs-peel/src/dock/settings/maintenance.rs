@@ -10,6 +10,9 @@ const JOB: Key = "settings-maintenance-request";
 pub trait MaintenanceHost: Send + Sync {
     /// Acquire one assertion and return its main-thread release action.
     fn prevent_idle_sleep(&self) -> Box<dyn FnOnce()>;
+    fn worktree_reuse(&self, _enabled: Option<bool>) -> Result<bool, String> {
+        Err("Worktree file reuse is unavailable in this window.".into())
+    }
     fn capture_retention(&self, days: Option<u16>) -> Result<u16, String>;
     fn cleanup(&self, logs: u16, captures: u16) -> Result<String, String>;
 }

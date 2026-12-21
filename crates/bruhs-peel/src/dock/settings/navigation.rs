@@ -110,6 +110,7 @@ impl Settings {
                     && self.sharing.is_none()
                     && self.about.is_none()
                     && self.notifications.is_none()
+                    && self.labs.is_none()
                     && self.maintenance.is_none()
                     && self.meetings.is_none()
                     && self.browser.is_none()
@@ -242,6 +243,15 @@ impl Settings {
                 ARCHIVED,
                 archived,
             ));
+            if Offered::of(dock).has(LABS) {
+                content.push(link(
+                    "settings-labs",
+                    "Labs",
+                    icons::FLASK_CONICAL,
+                    LABS,
+                    self.labs.is_some(),
+                ));
+            }
             if dock.about.is_some() {
                 content.push(link(
                     "settings-about",

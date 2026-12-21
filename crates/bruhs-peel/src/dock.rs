@@ -102,6 +102,8 @@ pub(super) struct Dock {
     keyboard: Option<keyboard::Keyboard>,
     pub(crate) voice: settings::voice::Voice,
     pub(crate) recording: recording::Recorder,
+    pub(crate) labs: settings::labs::State,
+    pub(crate) simlock_hosts: bool,
     pub(crate) maintenance: settings::maintenance::State,
     pub(crate) meetings: settings::meetings::Capture,
     pub(crate) code: settings::code::Code,

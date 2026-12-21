@@ -85,6 +85,8 @@ impl Sidebar {
         let voice_page = settings.voice && self.dock.voice.available();
         let close = if let Some(back) = keyboard.and_then(keyboard::Keyboard::cancel) {
             back
+        } else if let Some(back) = settings.labs.as_ref().and_then(labs::Page::back) {
+            back
         } else if let Some(back) = settings
             .maintenance
             .as_ref()
@@ -139,6 +141,8 @@ impl Sidebar {
                 notifications::TITLE
             } else if voice_page {
                 voice::TITLE
+            } else if settings.labs.is_some() {
+                "Labs"
             } else if settings.maintenance.is_some() {
                 "Maintenance"
             } else if settings.meetings.is_some() {
@@ -250,6 +254,9 @@ impl Sidebar {
                 let (page, scroll) = self.providers_page(page_width);
                 lifted = scroll;
                 page
+            } else if let Some(page) = &settings.labs {
+                lifted = Some(("settings-labs-scroll", "Labs"));
+                page.view(self)
             } else if let Some(page) = &settings.maintenance {
                 lifted = Some(("settings-maintenance-scroll", "Maintenance"));
                 page.view(self)

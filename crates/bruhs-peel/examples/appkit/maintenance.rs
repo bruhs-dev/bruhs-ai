@@ -15,10 +15,17 @@ use std::{
 };
 
 #[derive(Default, Clone)]
-struct Fixture(Arc<Mutex<Vec<(u16, u16)>>>);
+struct Fixture(Arc<Mutex<Vec<(u16, u16)>>>, Arc<Mutex<Vec<bool>>>);
 impl MaintenanceHost for Fixture {
     fn prevent_idle_sleep(&self) -> Box<dyn FnOnce()> {
         unreachable!("no running turns")
+    }
+    fn worktree_reuse(&self, enabled: Option<bool>) -> Result<bool, String> {
+        let mut edits = self.1.lock().expect("reuse");
+        if let Some(on) = enabled {
+            edits.push(on);
+        }
+        Ok(edits.last().copied().unwrap_or(true))
     }
     fn capture_retention(&self, days: Option<u16>) -> Result<u16, String> {
         assert_eq!(days, None);
@@ -58,6 +65,12 @@ impl Scene {
             "settings-delete-expired-logs",
             "settings-cleanup-confirm",
             "maintenance-status",
+            "labs-toggle-worktree-reuse",
+            "labs-keep-copies",
+            "labs-toggle-worktree-reuse",
+            "labs-remove-copies",
+            "labs-toggle-worktree-reuse",
+            "labs-enable-guest-links",
             "draft",
         ];
         if find_control(w, ready[step]).is_none() {
@@ -97,14 +110,37 @@ impl Scene {
             8 => press(w, "settings-cleanup-confirm"),
             9 => {
                 capture("result");
-                press(w, "settings-close");
+                press(w, "settings-labs");
             }
             10 => {
+                capture("labs");
+                press(w, "labs-toggle-worktree-reuse");
+            }
+            11 => {
+                capture("labs-remove");
+                send_key(w, "\u{1b}", 53, Mod::empty());
+            }
+            12 => {
+                assert!(self.calls.1.lock().expect("reuse").is_empty());
+                press(w, "labs-toggle-worktree-reuse");
+            }
+            13 => press(w, "labs-remove-copies"),
+            14 => {
+                assert_eq!(*self.calls.1.lock().expect("reuse"), [false]);
+                press(w, "labs-enable-guest-links");
+            }
+            15 => {
+                capture("labs-updated");
+                press(w, "settings-close");
+            }
+            16 => {
                 let saved: serde_json::Value = serde_json::from_slice(
                     &fs::read(self.root.path().join("desktop.json")).expect("file"),
                 )
                 .expect("state");
-                if saved["maintenance"]["retention_days"] != 7 {
+                if saved["maintenance"]["retention_days"] != 7
+                    || saved["labs_flags"]["guest_links"] != false
+                {
                     return Some(step);
                 }
                 assert_eq!(saved["maintenance"]["keep_awake"], true);
