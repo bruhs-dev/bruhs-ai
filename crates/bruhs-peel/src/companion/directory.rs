@@ -31,7 +31,9 @@ impl Inbox {
         if let Some(notice) = self.commands.notice {
             views.push(inset(label("command-notice", notice)).height(48));
         }
-        if self.pages.tab != Tab::Threads {
+        if self.pages.tab == Tab::Usage && cfg!(target_os = "ios") {
+            views.push(inset(self.usage_page(bounds)));
+        } else if self.pages.tab != Tab::Threads {
             views.push(inset(
                 self.pages
                     .view(!self.commands.busy(), self.capture.active()),

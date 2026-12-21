@@ -3,6 +3,8 @@ use super::ios::{control, press};
 mod keys;
 #[path = "search.rs"]
 mod search;
+#[path = "usage.rs"]
+pub(crate) mod usage;
 #[path = "working.rs"]
 pub(crate) mod working;
 use objc2::{rc::Retained, sel, MainThreadOnly};
@@ -198,6 +200,9 @@ pub(super) fn check_paired(root: &UIView) -> Option<&'static str> {
     thread_local! {
         static STAGE: Cell<usize> = const {Cell::new(0)};
         static START: Cell<Option<Instant>>=const {Cell::new(None)};
+    }
+    if usage::enabled() {
+        return usage::check(root);
     }
     if working::enabled() {
         return working::check(root);

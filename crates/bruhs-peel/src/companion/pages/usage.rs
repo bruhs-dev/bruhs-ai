@@ -9,6 +9,8 @@ use bruhs_models::{
     },
 };
 use std::collections::BTreeSet;
+mod limits;
+mod phone;
 
 #[derive(Clone)]
 pub enum Edit {
@@ -186,7 +188,7 @@ impl Report {
         options
     }
 
-    pub fn view(&self, views: &mut Vec<View<Action>>) {
+    pub fn view(&self, views: &mut Vec<View<Action>>, loading: bool) {
         if self.pending.is_some() {
             let options = self.options();
             let mut checked = BTreeSet::new();
@@ -239,6 +241,7 @@ impl Report {
                     },
                     Edit::Refresh,
                 )
+                .enabled(!loading)
                 .width(142),
             ])
             .height(44),
@@ -270,6 +273,10 @@ impl Report {
                 .height(44),
             );
         }
+        self.report(views, None);
+    }
+
+    fn report(&self, views: &mut Vec<View<Action>>, mobile_width: Option<u16>) {
         let Some(data) = &self.data else {
             views.push(spacer());
             return;
@@ -280,44 +287,28 @@ impl Report {
                 if d.partial {
                     views.push(label("partial", "Some readings are unavailable.").height(40));
                 }
-                let rows = Rows::new(
-                    (0u64..)
-                        .zip(&d.rows)
-                        .filter(|(_, r)| {
-                            self.applied
-                                .limit_provider
-                                .as_ref()
-                                .is_none_or(|p| p == &r.provider)
-                        })
-                        .map(|(id, r)| {
-                            Item::new(
-                                id,
-                                format!(
-                                    "{}, {}, {}% left",
-                                    r.provider,
-                                    r.name,
-                                    100u8.saturating_sub(r.used_percent)
-                                ),
-                            )
-                        }),
-                )
-                .expect("unique limits")
-                .with_cells(56, |item, theme| {
-                    label("quota", item.label.as_ref())
-                        .height(56)
-                        .control_style(ControlStyle {
-                            text: theme.body,
-                            ..Default::default()
-                        })
-                });
+                let now = bruhs_models::EpochMs::now().as_millis() / 1000;
+                let rows =
+                    limits::windows(d, self.applied.limit_provider.as_deref(), now, mobile_width);
                 if rows.items().is_empty() {
-                    views.push(label("no-limits", "No limits available."));
+                    let explanation = if self.applied.filtered(Metric::Limits) {
+                        "No limits match these filters."
+                    } else {
+                        "No providers reported subscription limits."
+                    };
+                    views.push(label("no-limits", explanation).height(64));
+                    return;
                 } else {
-                    views.push(list_box("usage-data", "Usage report", rows, |id| {
+                    views.push(list_box("usage-data", "Usage report", rows.clone(), |id| {
                         Action::Page(Event::Usage(Edit::Limit(id)))
                     }));
                 }
-                if let Some(r) = self.selected.and_then(|i| d.rows.get(i)) {
+                let selected = self.selected.filter(|i| {
+                    u64::try_from(*i)
+                        .ok()
+                        .is_some_and(|id| rows.position(id).is_some())
+                });
+                if let Some(r) = selected.and_then(|i| d.rows.get(i)) {
                     let reset = r.resets_at.map_or_else(
                         || "Reset time unavailable".into(),
                         |at| {
