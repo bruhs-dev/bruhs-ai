@@ -14,7 +14,16 @@ use std::{
 mod tests;
 
 fn profile_uuid(id: [u8; 16]) -> Retained<NSUUID> {
-    NSUUID::from_bytes(id)
+    let hex = format!("{:032x}", u128::from_be_bytes(id));
+    let value = format!(
+        "{}-{}-{}-{}-{}",
+        &hex[..8],
+        &hex[8..12],
+        &hex[12..16],
+        &hex[16..20],
+        &hex[20..]
+    );
+    NSUUID::from_string(&NSString::from_str(&value)).expect("canonical profile UUID")
 }
 
 #[derive(Clone, Default)]
@@ -34,8 +43,7 @@ impl WebSession {
             if let Some(id) = self.options().profile {
                 // SAFETY: WebSession::new requires macOS 14+ and a nonzero identifier.
                 unsafe {
-                    let store =
-                        WKWebsiteDataStore::dataStoreForIdentifier(&profile_uuid(id), mtm);
+                    let store = WKWebsiteDataStore::dataStoreForIdentifier(&profile_uuid(id), mtm);
                     config.setWebsiteDataStore(&store);
                 }
             }
