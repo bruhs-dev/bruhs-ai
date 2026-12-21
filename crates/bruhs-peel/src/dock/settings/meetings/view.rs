@@ -113,6 +113,10 @@ impl Number {
                 };
                 input(keys[2], title, value, edit)
                     .select_on_focus()
+                    .on_arrows(
+                        act(Change::Adjust(self, true)),
+                        act(Change::Adjust(self, false)),
+                    )
                     .on_blur(act(Change::Commit(self)))
                     .on_submit(act(Change::Commit(self)))
                     .enabled(active)

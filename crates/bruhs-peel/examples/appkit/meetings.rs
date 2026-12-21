@@ -11,7 +11,12 @@ use bruhs_models::{
 };
 use bruhs_peel::chat::{desktop_with_files, DesktopServices, FileStore};
 use dispatch2::{DispatchQueue, DispatchTime};
-use objc2_app_kit::NSEventModifierFlags as Mod;
+use objc2::sel;
+use objc2_app_kit::{
+    NSControlTextEditingDelegate, NSEventModifierFlags as Mod, NSTextField, NSTextInputClient,
+    NSTextView,
+};
+use objc2_foundation::{NSRange, NSString};
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -92,8 +97,35 @@ impl Scene {
                 press(w, "meetings-audio-microphone");
             }
             8 => {
-                press(w, "meetings-attendees-plus");
-                press(w, "meetings-delay-plus");
+                type_field(w, "meetings-attendees", "4");
+                let field = control(w, "meetings-attendees")
+                    .downcast::<NSTextField>()
+                    .expect("attendees field");
+                let editor = field
+                    .currentEditor()
+                    .expect("focused field")
+                    .downcast::<NSTextView>()
+                    .expect("field editor");
+                let delegate = field.delegate().expect("field delegate");
+                assert_eq!(editor.string().to_string(), "4");
+                // SAFETY: Mark the single UTF-16 unit and pass standard selectors to the focused field's delegate on the AppKit thread.
+                unsafe {
+                    editor.setMarkedText_selectedRange_replacementRange(
+                        &NSString::from_str("4"),
+                        NSRange::new(1, 0),
+                        NSRange::new(0, 1),
+                    );
+                    for arrow in [sel!(moveDown:), sel!(moveUp:)] {
+                        assert!(NSTextInputClient::hasMarkedText(&*editor));
+                        assert!(
+                            !delegate.control_textView_doCommandBySelector(&field, &editor, arrow)
+                        );
+                    }
+                    NSTextInputClient::unmarkText(&*editor);
+                }
+                send_key(w, "\u{f701}", 125, Mod::Function);
+                type_field(w, "meetings-delay", "60");
+                send_key(w, "\u{f700}", 126, Mod::Function);
                 reveal("meetings-remove-exclusion");
             }
             9 => {

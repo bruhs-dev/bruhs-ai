@@ -289,6 +289,7 @@ fn field<A>(key: Key, name: String, value: String, change: crate::FieldChange<A>
             cancel: None,
             submit: None,
             shift_submit: None,
+            arrows: None,
             blur: None,
             row_title: None,
             select_on_focus: false,

@@ -280,6 +280,7 @@ pub enum Control<A> {
         cancel: Option<A>,
         submit: Option<Box<A>>,
         shift_submit: Option<Box<A>>,
+        arrows: Option<Box<[A; 2]>>,
         blur: Option<Box<A>>,
         row_title: Option<(Key, u64)>,
         select_on_focus: bool,

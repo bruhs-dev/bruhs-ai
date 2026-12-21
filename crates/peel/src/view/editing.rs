@@ -76,11 +76,21 @@ impl<A> View<A> {
         self
     }
 
-    /// Route unmodified desktop Up and Down to a visible suggestion menu.
+    /// Bind unmodified desktop Up and Down in an editor or a plain text field.
+    /// A linked list takes precedence over these actions.
     /// Omit the binding to keep native caret movement.
     pub fn on_arrows(mut self, up: A, down: A) -> Self {
-        let Kind::Leaf(_, Control::Editor { arrows, .. }) = &mut self.kind else {
-            panic!("on_arrows requires an editor")
+        let arrows = match &mut self.kind {
+            Kind::Leaf(
+                _,
+                Control::Editor { arrows, .. }
+                | Control::Field {
+                    arrows,
+                    change: crate::FieldChange::Text(_),
+                    ..
+                },
+            ) => arrows,
+            _ => panic!("on_arrows requires an editor or text input"),
         };
         *arrows = Some(Box::new([up, down]));
         self

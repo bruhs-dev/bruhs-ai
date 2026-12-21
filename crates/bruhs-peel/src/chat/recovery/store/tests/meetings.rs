@@ -191,7 +191,9 @@ fn meeting_settings_calendar_steps_clamp_and_commit_on_enter_or_blur() {
     assert!(!ui.input("meetings-attendees-plus", Input::Activate));
     assert!(ui.input("meetings-delay", Input::Edit("604".into())));
     press(&mut ui, "meetings-delay");
-    press(&mut ui, "meetings-delay-minus");
+    assert!(ui.input("meetings-delay", Input::Down));
+    assert!(ui.input("meetings-attendees", Input::Down));
+    assert!(ui.input("meetings-attendees", Input::Up));
     save(&mut ui);
     let saved = read(&path);
     let settings = &saved["meeting_prefs"]["auto_record"];
