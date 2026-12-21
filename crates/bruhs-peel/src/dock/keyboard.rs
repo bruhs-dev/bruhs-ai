@@ -567,6 +567,18 @@ impl Keyboard {
 }
 
 impl Dock {
+    pub(crate) fn record_character(&self, ch: char, focus: Option<Key>) -> Option<Action> {
+        if !cfg!(target_os = "macos") || focus != Some(RECORD) || !ch.is_ascii_graphic() {
+            return None;
+        }
+        self.keyboard
+            .as_ref()?
+            .draft
+            .as_ref()?
+            .recording
+            .then(|| change(Edit::Key(ch.to_string())))
+    }
+
     pub(crate) fn record_key(
         &self,
         shortcut: Shortcut,

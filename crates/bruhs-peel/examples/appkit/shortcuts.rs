@@ -120,6 +120,11 @@ impl Scene {
             "keyboard-capture-1",
             "keyboard-capture-1",
             "keyboard-capture-1",
+            "keyboard-record",
+            "keyboard-search",
+            "draft",
+            "project-filter",
+            "draft",
         ];
         if find_control(w, ready[step]).is_none() {
             return Some(step);
@@ -300,6 +305,53 @@ impl Scene {
                     "Change Toggle sidebar shortcut, Command + B",
                 );
                 capture("reset");
+                select(&menu(), "Add another shortcut");
+            }
+            36 => {
+                press(w, "keyboard-record");
+                send_key(w, "/", 44, Mod::empty());
+                assert_eq!(text("keyboard-key"), "/");
+                assert!(field("keyboard-when").currentEditor().is_some());
+                type_field(w, "keyboard-when", "composerDraft && !editableFocus");
+                capture("plain-binding");
+                press(w, "keyboard-save");
+            }
+            37 => {
+                let file = self.disk.0.lock().expect("file");
+                if file.writes < 5 {
+                    return Some(step);
+                }
+                assert_eq!(file.rules.last().expect("shortcut").key, "/");
+                drop(file);
+                press(w, "settings-close");
+            }
+            38 => {
+                let chat = draft(w);
+                assert!(w.makeFirstResponder(Some(&chat)));
+                chat.setSelectedRange(NSRange::new(DRAFT.len(), 0));
+                send_key(w, "/", 44, Mod::empty());
+                assert_eq!(chat.string().to_string(), format!("{DRAFT}/"));
+                assert!(find_control(w, "filter").is_some());
+                assert!(w.makeFirstResponder(None));
+                send_key(w, "/", 44, Mod::empty());
+                assert!(find_control(w, "filter").is_none());
+                assert!(w.makeFirstResponder(None));
+                send_key(w, "/", 44, Mod::empty());
+                assert!(find_control(w, "filter").is_some());
+                capture("plain-dispatch");
+                press(w, "project-crumb");
+            }
+            39 => {
+                type_field(w, "project-filter", "orchard");
+                assert!(!shortcut(w, "k", 40, false));
+                assert!(!shortcut(w, "b", 11, false));
+                assert_eq!(text("project-filter"), "orchard");
+                assert!(field("project-filter").currentEditor().is_some());
+                capture("chooser-guard");
+                escape();
+            }
+            40 => {
+                assert_eq!(draft(w).string().to_string(), format!("{DRAFT}/"));
                 return None;
             }
             2 => {

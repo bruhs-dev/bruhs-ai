@@ -120,7 +120,7 @@ impl Draft {
     ) -> String {
         if self.recording {
             return if cfg!(target_os = "macos") {
-                "Press a shortcut with Command or Option."
+                "Press a letter, number, symbol, function key or key combination. Esc cancels."
             } else {
                 "Press a shortcut with Ctrl or Alt."
             }
@@ -132,24 +132,28 @@ impl Draft {
         };
         let mac = cfg!(target_os = "macos");
         let primary = target.command == mac && target.ctrl != mac;
-        let plain = (Sidebar::calendar_key(&rule.command).is_some()
-            || matches!(
+        let plain =
+            (mac && !matches!(
                 rule.command.as_str(),
-                "task.new"
-                    | "composer.focus"
-                    | "view.knowledge"
-                    | "view.inbox"
-                    | "navigation.back"
-                    | "navigation.forward"
-                    | "thread.continueInWorkbench"
-                    | "agents.stopAll"
-            )
-            || rule.command.starts_with("usage."))
-            && !target.command
-            && !target.ctrl
-            && !target.shift
-            && !target.alt
-            && target.key.len() == 1;
+                "draft.stash" | "voice.dictate" | "dialog.dismiss"
+            ) || Sidebar::calendar_key(&rule.command).is_some()
+                || matches!(
+                    rule.command.as_str(),
+                    "task.new"
+                        | "composer.focus"
+                        | "view.knowledge"
+                        | "view.inbox"
+                        | "navigation.back"
+                        | "navigation.forward"
+                        | "thread.continueInWorkbench"
+                        | "agents.stopAll"
+                )
+                || rule.command.starts_with("usage."))
+                && !target.command
+                && !target.ctrl
+                && !target.shift
+                && !target.alt
+                && target.key.len() == 1;
         if !target.command && !target.ctrl && target.alt {
             return "Alt shortcuts leave text editing to the system.".into();
         }
