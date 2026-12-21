@@ -60,6 +60,13 @@ impl Host {
 }
 
 impl CodeHost for Host {
+    fn create_project_folder(&self, path: &Path, home: &Path) -> Result<PathBuf, String> {
+        assert!(path.starts_with(home));
+        self.chosen.lock().unwrap().push(path.to_owned());
+        std::fs::create_dir(path).map_err(|error| error.to_string())?;
+        Ok(path.to_owned())
+    }
+
     fn clone_project(&self, base: &Path, remote: &str, grouped: bool) -> Result<PathBuf, String> {
         self.chosen.lock().unwrap().push(base.to_owned());
         if remote != "https://example.invalid/team/orchard.git" {
@@ -1173,4 +1180,108 @@ fn projects_clone_success_and_dismissed_completion_never_retarget_a_different_pi
             assert_eq!(ui.take_focus(), Some("draft"));
         }
     }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn projects_picker_creates_only_the_submitted_child_and_preserves_the_draft() {
+    let home = bruhs_os::BaseDirs::new().unwrap();
+    let dir = bruhs_os::temp::tempdir_in(home.home_dir()).unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let host = Host::new();
+    let mut ui = window(Some(&host));
+    assert!(ui.input("draft", Input::Edit("Retain this".into())));
+    settings(&mut ui);
+    assert!(ui.input(PROJECTS_LINK, Input::Activate));
+    assert!(ui.input(START_FOLDER, Input::Edit(root.display().to_string())));
+    assert!(ui.input(ADD_PROJECT, Input::Activate));
+    run(&mut ui);
+    let child = root.join("Café 🍊");
+    assert!(ui.input("project-path", Input::Edit(child.display().to_string())));
+    run(&mut ui);
+    assert_eq!(
+        spoken(&ui, "use-folder"),
+        "Create & Add",
+        "missing project creation affordance"
+    );
+    assert!(!child.exists());
+    assert!(ui.input("project-path", Input::Activate));
+    run(&mut ui);
+    assert!(child.is_dir());
+    let model = ui.model();
+    let thread = &model.threads[&model.current];
+    assert_eq!(thread.draft, "Retain this");
+    assert_eq!(
+        Path::new(&model.projects[thread.project.unwrap()].path),
+        child
+    );
+    assert_eq!(ui.take_focus(), Some("draft"));
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn projects_picker_never_creates_on_cancel_stale_or_unknown_parent() {
+    let home = bruhs_os::BaseDirs::new().unwrap();
+    let dir = bruhs_os::temp::tempdir_in(home.home_dir()).unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let host = Host::new();
+    let mut ui = open(&host, PROJECTS_LINK);
+    assert!(ui.input(START_FOLDER, Input::Edit(root.display().to_string())));
+    assert!(ui.input(ADD_PROJECT, Input::Activate));
+    run(&mut ui);
+    let child = root.join("missing");
+    assert!(ui.input("project-path", Input::Edit(child.display().to_string())));
+    assert!(
+        ui.node("folder-create").is_some(),
+        "creation needs an explicit keyboard hint"
+    );
+    let Control::Button { action, .. } = &ui.node("use-folder").unwrap().control else {
+        panic!("create button missing");
+    };
+    let stale = action.clone();
+    assert!(ui.input(
+        "project-path",
+        Input::Edit(root.join("replacement").display().to_string())
+    ));
+    ui.dispatch(stale);
+    run(&mut ui);
+    assert!(host.chosen.lock().unwrap().is_empty());
+    assert!(!child.exists() && !root.join("replacement").exists());
+    assert!(ui.input(
+        "project-path",
+        Input::Edit(child.join("nested").display().to_string())
+    ));
+    assert!(ui.node("folder-create").is_none());
+    run(&mut ui);
+    assert!(ui.node("folder-create").is_none());
+    assert!(ui.input("project-path", Input::Edit(child.display().to_string())));
+    run(&mut ui);
+    assert!(ui.node("folder-create").is_some());
+    assert!(ui.dismiss_dialog());
+    run(&mut ui);
+    assert!(!child.exists());
+    assert!(host.chosen.lock().unwrap().is_empty());
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn projects_picker_search_arrows_include_folder_and_clone_sources() {
+    let host = Host::new();
+    let mut ui = window(Some(&host));
+    assert!(ui.input("project-crumb", Input::Activate));
+    assert!(
+        ui.input("project-filter", Input::Down),
+        "search arrows skipped project sources"
+    );
+    assert!(ui.input("project-filter", Input::Down));
+    assert!(ui.input("project-filter", Input::Activate));
+    assert_eq!(ui.take_focus(), Some("project-clone-remote"));
+    assert!(ui.dismiss_dialog());
+    assert!(ui.input("project-recents", Input::Activate));
+    assert!(ui.input("project-filter", Input::Down));
+    assert!(ui.input("project-filter", Input::Activate));
+    assert_eq!(ui.take_focus(), Some("project-path"));
+    assert!(ui.input("project-path", Input::Cancel));
+    assert_eq!(ui.take_focus(), Some("draft"));
+    assert!(host.chosen.lock().unwrap().is_empty());
 }

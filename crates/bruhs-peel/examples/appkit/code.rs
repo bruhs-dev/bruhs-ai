@@ -30,6 +30,17 @@ fn preferences() -> DeliveryPreferences {
 }
 
 impl CodeHost for Fixture {
+    fn create_project_folder(&self, path: &Path, home: &Path) -> Result<PathBuf, String> {
+        assert!(path.starts_with(home));
+        assert!(path
+            .parent()
+            .expect("creation parent")
+            .join("desktop.json")
+            .is_file());
+        std::fs::create_dir(path).map_err(|error| error.to_string())?;
+        Ok(path.to_owned())
+    }
+
     fn clone_project(&self, base: &Path, remote: &str, grouped: bool) -> Result<PathBuf, String> {
         assert!(grouped);
         assert!(base.join("desktop.json").exists());

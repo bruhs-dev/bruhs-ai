@@ -329,3 +329,17 @@ pub(super) fn check_covered_edge(focused: &[[u8; 3]], covered: &[[u8; 3]]) {
         "project menu retained the composer's focus ring"
     );
 }
+
+pub(super) fn button_sample(window: &NSWindow, key: &str) -> [u8; 3] {
+    let button = super::mac::control(window, key);
+    let (left, top, right, bottom) = pixel_bounds(window, &button);
+    let x = left + (right - left) * 3 / 4;
+    let y = top + (bottom - top) / 2;
+    pixels(
+        window,
+        Area {
+            outer: (x, y, x + 1, y + 1),
+            inner: (0, 0, 0, 0),
+        },
+    )[0]
+}

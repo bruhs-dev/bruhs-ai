@@ -948,3 +948,52 @@ fn workspace_hero_groups_restore_their_expansion_and_reject_filtered_or_stale_ac
     assert!(second.model().live.as_ref().unwrap().read_only_store());
     assert!(second.node("hero-clear-project").is_none());
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn projects_picker_scratch_opens_a_separate_chat_without_moving_the_draft() {
+    let dir = bruhs_os::temp::tempdir().unwrap();
+    let sent = Sent::default();
+    let mut ui = scratch_window(dir.path(), &sent);
+    let origin = ui.model().current.clone();
+    assert!(ui.input("draft", Input::Edit("keep my text".into())));
+    assert!(ui.input("project-crumb", Input::Activate));
+    assert!(
+        ui.input("new-scratch-chat", Input::Activate),
+        "missing scratch option in project picker"
+    );
+    finish_jobs(&mut ui);
+    let model = ui.model();
+    assert!(model.picker.is_none());
+    assert_ne!(model.current, origin);
+    assert!(model.threads[&model.current].is_scratch());
+    assert_eq!(model.threads[&origin].draft, "keep my text");
+    assert!(model.threads[&model.current].draft.is_empty());
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn projects_picker_reserves_space_for_wide_project_titles() {
+    let dir = bruhs_os::temp::tempdir().unwrap();
+    let path = dir.path().join("desktop-state.json");
+    let widths = |name: &str| {
+        let project = dir.path().canonicalize().unwrap().join(name);
+        fs::create_dir(&project).unwrap();
+        let state = json!({"active_thread_id":"new","threads":[{
+            "id":"new", "title":"New thread", "project_name":name,
+            "project_path":project, "model_id":"codex/fixture", "messages":[]
+        }]});
+        fs::write(&path, state.to_string()).unwrap();
+        let ui = window(dir.path(), &path).unwrap();
+        (
+            ui.node("hero-project").unwrap().bounds.width,
+            ui.node("project-crumb").unwrap().bounds.width,
+        )
+    };
+    let single = widths("Café A");
+    let wide = widths("Café 🍊");
+    assert!(
+        wide.0 > single.0 && wide.1 > single.1,
+        "wide project names lost their last glyph"
+    );
+}

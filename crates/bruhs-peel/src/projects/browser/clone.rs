@@ -25,13 +25,12 @@ fn send(event: Change) -> Action {
     Action::Folder(Event::Clone(event))
 }
 
+pub(in crate::projects) fn open_action() -> Action {
+    send(Change::Open)
+}
+
 pub(in crate::projects) fn open() -> View<Action> {
-    button(
-        "project-clone-show",
-        "Clone repository…",
-        send(Change::Open),
-    )
-    .height(32)
+    button("project-clone-show", "Clone repository…", open_action()).height(32)
 }
 
 pub(in crate::projects) fn cancel() -> Action {

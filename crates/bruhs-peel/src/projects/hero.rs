@@ -257,6 +257,7 @@ impl Sidebar {
         };
         self.picker = Some(Picker {
             query: String::new(),
+            choice: None,
             rows: menu.rows(self, ""),
             browser: None,
             links: None,

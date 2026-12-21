@@ -2,12 +2,14 @@ pub(super) mod art;
 mod browser;
 mod hero;
 pub mod links;
+mod sources;
 use super::{appearance, icons, tokens, Action, Sidebar, Thread};
 pub(super) use browser::{Event, READ};
 use peel::{
     button, column, heading, input, label, list_box, row, spacer, Context, ControlStyle, Dialog,
     Item, Rect, Rows, View,
 };
+use unicode_width::UnicodeWidthStr;
 
 #[derive(Clone, serde::Deserialize, serde::Serialize)]
 pub(super) struct Project {
@@ -17,6 +19,7 @@ pub(super) struct Project {
 
 pub(super) struct Picker {
     query: String,
+    choice: Option<sources::Choice>,
     hero: Option<Box<hero::Menu>>,
     rows: Rows,
     browser: Option<browser::Browser>,
@@ -51,6 +54,7 @@ impl Picker {
         Self {
             query,
             rows,
+            choice: None,
             hero: None,
             browser: None,
             links: None,
@@ -139,10 +143,26 @@ impl Sidebar {
             return Some(menu.dialog(picker, bounds));
         }
         let form = picker.browser.as_ref().and_then(|b| b.clone_form.as_ref());
-        let width = (bounds.width - 24.).clamp(0., if form.is_some() { 576. } else { 640. });
-        let height =
-            (bounds.height - 36.).clamp(0., form.map_or(460., browser::clone::Form::height));
         let tasks = self.dock.page == crate::dock::Page::Tasks;
+        let sources = (cfg!(target_os = "macos")
+            && !tasks
+            && picker.browser.is_none()
+            && picker.links.is_none())
+        .then(|| self.sources());
+        let width = (bounds.width - 24.).clamp(
+            0.,
+            if form.is_some() || sources.is_some() {
+                576.
+            } else {
+                640.
+            },
+        );
+        let desired = if let Some(options) = &sources {
+            Self::sources_height(picker, options.len())
+        } else {
+            form.map_or(460., browser::clone::Form::height)
+        };
+        let height = (bounds.height - 36.).clamp(0., desired);
         let can_clear =
             tasks || self.allows_general_chat() && self.threads[&self.current].project.is_some();
         Some(Dialog {
@@ -158,6 +178,8 @@ impl Sidebar {
                     picker.view(false, false, false, false),
                 ])
                 .gap(10)
+            } else if let Some(options) = sources {
+                Self::project_sources(picker, options, height, desired)
             } else if let Some(page) = &picker.links {
                 page.view()
             } else {
@@ -263,7 +285,7 @@ impl Sidebar {
                 .icon(icon);
         }
         let width = if cfg!(target_os = "macos") {
-            22 + 8 * u16::try_from(title.chars().count().min(20)).expect("bounded")
+            26 + 8 * u16::try_from(title.width().min(20)).expect("bounded")
         } else if narrow {
             104
         } else {
@@ -310,7 +332,7 @@ impl Sidebar {
 
     fn live_heading(&self, thread: &Thread, name: &str, pane_width: f64) -> View<Action> {
         let available = (pane_width - 24.).min(f64::from(tokens::TRANSCRIPT_MAX_WIDTH));
-        let stacked = available < 360. || (available < 440. && name.chars().count() > 8);
+        let stacked = available < 360. || (available < 440. && name.width() > 8);
         let text = peel::TextStyle {
             size: if stacked { 18 } else { tokens::CHAT_HERO_SIZE },
             ..appearance::theme().heading
@@ -330,11 +352,11 @@ impl Sidebar {
             .width(16)
             .height(26);
         let text_width = |label: &str| {
-            let chars = u32::try_from(label.chars().take(64).count()).expect("bounded");
+            let chars = u32::try_from(label.width().min(64)).expect("bounded");
             u16::try_from((chars * u32::from(text.size) * 62).div_ceil(100))
                 .expect("bounded heading width")
         };
-        let width = (text_width(name) + 2).max(44);
+        let width = (text_width(name) + 4).max(44);
         let prefix_width = if stacked {
             0
         } else {

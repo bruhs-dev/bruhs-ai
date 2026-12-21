@@ -38,6 +38,10 @@ impl Scene {
             "project-clone-remote",
             "project-clone-error",
             "draft",
+            "browse-project",
+            "folders",
+            "folder-create",
+            "draft",
         ];
         if find_control(w, ready[step]).is_none() {
             return Some(step);
@@ -140,7 +144,20 @@ impl Scene {
             }
             9 => {
                 capture(w, &self.dir, "folders");
-                press(w, "project-clone-show");
+                let clone_pixel = || super::composer::button_sample(w, "project-clone-show");
+                let idle = clone_pixel();
+                send_key(w, "\u{f700}", 126, Mod::empty());
+                send_key(w, "\u{f700}", 126, Mod::empty());
+                capture(w, &self.dir, "clone-selected");
+                let active = clone_pixel();
+                println!("Project source keyboard highlight {idle:?} to {active:?}");
+                assert!(
+                    idle.iter()
+                        .zip(active)
+                        .any(|(old, new)| old.abs_diff(new) > 12),
+                    "keyboard focus was invisible in project sources"
+                );
+                enter(w);
             }
             10 => {
                 capture(w, &self.dir, "clone");
@@ -164,6 +181,32 @@ impl Scene {
                     .is_dir());
                 assert!(find_control(w, "project-clone-remote").is_none());
                 capture(w, &self.dir, "cloned");
+                press(w, "project-crumb");
+            }
+            13 => {
+                press(w, "browse-project");
+            }
+            14 => {
+                let path = self._root.path().join("Café 🍊");
+                assert!(!path.exists());
+                type_field(w, "project-path", path.to_str().expect("fixture path"));
+            }
+            15 => {
+                assert!(!self._root.path().join("Café 🍊").exists());
+                let submit = control(w, "use-folder")
+                    .downcast::<objc2_app_kit::NSButton>()
+                    .expect("project action");
+                assert_eq!(submit.title().to_string(), "Create & Add");
+                capture(w, &self.dir, "create");
+                enter(w);
+            }
+            16 => {
+                assert!(self._root.path().join("Café 🍊").is_dir());
+                let crumb = control(w, "project-crumb")
+                    .downcast::<objc2_app_kit::NSButton>()
+                    .expect("project action");
+                assert_eq!(crumb.title().to_string(), "Café 🍊");
+                capture(w, &self.dir, "created");
                 return None;
             }
             _ => unreachable!(),

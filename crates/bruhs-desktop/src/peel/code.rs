@@ -22,6 +22,11 @@ impl Host {
 
 impl CodeHost for Host {
     #[cfg(target_os = "macos")]
+    fn create_project_folder(&self, path: &Path, home: &Path) -> Result<PathBuf, String> {
+        bruhs_core::files::create_project_folder(path, home).map_err(|error| error.to_string())
+    }
+
+    #[cfg(target_os = "macos")]
     fn clone_project(&self, base: &Path, remote: &str, grouped: bool) -> Result<PathBuf, String> {
         self.runtime
             .block_on(bruhs_core::git::clone_project(base, remote, grouped))

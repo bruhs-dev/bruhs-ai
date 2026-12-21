@@ -1,4 +1,5 @@
 pub(super) mod clone;
+mod create;
 use super::{Action, Project, Sidebar};
 use bruhs_models::logic::project_picker::{directory_input, matches_folder, split_path};
 use peel::{button, column, input, label, list_box, row, Context, Item, Rows, View};
@@ -19,6 +20,9 @@ pub(crate) enum Event {
     Clone(clone::Change),
     Linked(super::links::Change),
     Browse,
+    Scratch,
+    MoveSource(bool),
+    Create(peel::ButtonBinding),
     Edit(String),
     Enter(u64),
     Choose,
@@ -116,6 +120,7 @@ pub(super) struct Browser {
     entries: Rows,
     error: Option<String>,
     selecting: bool,
+    creation: Option<peel::ButtonBinding>,
     pub(super) clone_form: Option<clone::Form>,
 }
 
@@ -143,9 +148,19 @@ impl Browser {
     }
 
     fn refresh(&mut self, cx: &mut Context<Action>) {
+        self.creation = None;
         self.entries = Rows::default();
         let Some(list) = &self.listing else { return };
         let (_, prefix) = split_path(&self.path, WINDOWS);
+        if self.clone_form.is_none()
+            && bruhs_models::logic::project_picker::needs_folder(
+                &self.path,
+                WINDOWS,
+                list.children.iter().map(|p| p.name.as_str()),
+            )
+        {
+            self.creation = Some(peel::ButtonBinding::default());
+        }
         let mut items = Vec::new();
         if prefix.is_empty() {
             items.push(
@@ -184,23 +199,48 @@ impl Browser {
             })
             .wrap_navigation()
         };
+        let mut submit = button("use-folder", "Use folder", Action::Folder(Event::Choose))
+            .enabled(!self.path.trim().is_empty() && !self.selecting)
+            .width(112);
+        let mut path = input("project-path", "Folder path", &self.path, |value| {
+            Action::Folder(Event::Edit(value))
+        })
+        .on_cancel(Action::CloseProjects)
+        .height(32);
+        let mut hint = None;
+        if let Some(binding) = self
+            .creation
+            .as_ref()
+            .filter(|_| can_clone && !self.selecting && self.error.is_none())
+        {
+            let create = Action::Folder(Event::Create(binding.clone()));
+            submit = button("use-folder", "Create & Add", create.clone())
+                .button_binding(binding)
+                .width(132);
+            let message = if self.entries.items().is_empty() {
+                path = path.on_submit(create);
+                "Enter creates this folder and adds it as a project."
+            } else {
+                "Choose Create & Add to make a new folder with this name."
+            };
+            hint = Some(label("folder-create", message).height(28));
+        }
+        if !self.entries.items().is_empty() || hint.is_none() {
+            path = path.navigates("folders");
+        }
         let mut controls = vec![
-            input("project-path", "Folder path", &self.path, |value| {
-                Action::Folder(Event::Edit(value))
-            })
-            .on_cancel(Action::CloseProjects)
-            .navigates("folders")
-            .height(32),
+            path,
             body,
             row([
                 button("project-recents", "Recent projects", Action::Projects).width(146),
                 peel::spacer(),
-                button("use-folder", "Use folder", Action::Folder(Event::Choose))
-                    .enabled(!self.path.trim().is_empty() && !self.selecting)
-                    .width(112),
+                submit,
             ])
             .height(32),
         ];
+        if let Some(hint) = hint {
+            controls.insert(2, hint);
+        }
         if can_clone {
             controls.insert(1, clone::open());
         }
@@ -210,6 +250,24 @@ impl Browser {
 
 impl Sidebar {
     pub(crate) fn folder(&mut self, event: Event, cx: &mut Context<Action>) {
+        if let Event::MoveSource(down) = event {
+            return self.move_source(down, cx);
+        }
+        if let Event::Create(binding) = event {
+            return self.create_folder(binding, cx);
+        }
+        if matches!(event, Event::Scratch) {
+            if self.picker_scratch()
+                && self
+                    .picker
+                    .as_ref()
+                    .is_some_and(|p| p.browser.is_none() && p.hero.is_none() && p.links.is_none())
+            {
+                self.close_picker(cx);
+                self.new_scratch(cx);
+            }
+            return;
+        }
         if let Event::Clone(change) = event {
             return self.clone_event(change, cx);
         }
@@ -226,6 +284,7 @@ impl Sidebar {
                 entries: Rows::default(),
                 error: None,
                 selecting: false,
+                creation: None,
                 clone_form: None,
             };
             let start = self.dock.code.prefs.start_folder().map_or_else(
@@ -241,7 +300,12 @@ impl Sidebar {
             return;
         };
         match event {
-            Event::Browse | Event::Linked(_) | Event::Clone(_) => unreachable!(),
+            Event::Browse
+            | Event::MoveSource(_)
+            | Event::Scratch
+            | Event::Create(_)
+            | Event::Linked(_)
+            | Event::Clone(_) => unreachable!(),
             Event::Edit(path) if browser.clone_form.is_some() => {
                 if let Some(form) = &mut browser.clone_form {
                     if !form.running {
@@ -262,6 +326,9 @@ impl Sidebar {
                 cx.focus("project-path");
             }
             Event::Enter(id) => {
+                if !browser.entries.items().iter().any(|item| item.id == id) {
+                    return;
+                }
                 let Some(list) = &browser.listing else { return };
                 let Some(offset) = id.checked_sub(list.first_id) else {
                     return;
