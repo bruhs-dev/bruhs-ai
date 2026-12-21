@@ -66,7 +66,7 @@ fn full_color(icon: &peel::SvgIcon) -> bool {
         .any(|provider| std::ptr::eq(icon, crate::model_picker::provider_mark(provider)))
 }
 
-fn editor_cell(item: &Item, theme: peel::Theme, side: u16) -> View<()> {
+pub(super) fn picker_cell(item: &Item, theme: peel::Theme, side: u16) -> View<()> {
     row([
         label("folder-editor-icon", "")
             .control_style(ControlStyle {
@@ -284,7 +284,7 @@ impl Sidebar {
         }))
         .expect("distinct editor choices")
         .with_cells(row_height - 2, move |item, theme| {
-            editor_cell(item, theme, icon)
+            picker_cell(item, theme, icon)
         });
         p.folder.picker = Some(Picker {
             source,

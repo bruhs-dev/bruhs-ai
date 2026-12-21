@@ -7,6 +7,7 @@ use std::path::Path;
 pub(crate) struct Preferences {
     pub(super) environment: bool,
     pub(crate) open_in: bool,
+    pub(crate) scripts: bool,
     pub(super) branch: bool,
     git_actions: bool,
     changes: bool,
@@ -17,6 +18,7 @@ impl Default for Preferences {
         Self {
             environment: true,
             open_in: true,
+            scripts: true,
             branch: true,
             git_actions: true,
             changes: true,

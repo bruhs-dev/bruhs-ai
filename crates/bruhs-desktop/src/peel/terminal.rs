@@ -104,9 +104,22 @@ pub(super) fn launcher(
                 cols: Some(location.cols),
                 rows: Some(location.rows),
             };
-            let info = match location.prefill {
-                Some(command) => manager.create_prefilled(spec, &command),
-                None => manager.create(spec),
+            let info = match (location.prefill, location.script) {
+                (Some(command), None) => manager.create_prefilled(spec, &command),
+                (None, None) => manager.create(spec),
+                (None, Some(command))
+                    if spec.cwd.is_some()
+                        && !command.trim().is_empty()
+                        && !command.chars().any(char::is_control) =>
+                {
+                    let info = manager.create(spec).map_err(|e| e.to_string())?;
+                    if let Err(error) = manager.write(&info.id, format!("{command}\r").as_bytes()) {
+                        manager.close(&info.id);
+                        return Err(error.to_string());
+                    }
+                    Ok(info)
+                }
+                _ => return Err("Invalid project command.".into()),
             }
             .map_err(|e| e.to_string())?;
             Ok(Owner {

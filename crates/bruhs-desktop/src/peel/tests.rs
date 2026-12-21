@@ -1,6 +1,8 @@
 use super::*;
 #[path = "tests/reads.rs"]
 mod reads;
+#[path = "tests/scripts.rs"]
+mod scripts;
 use peel::{edit, App, Control, Input, Session};
 use reads::{complete_folder_read, submit, take_work, wait_for, wait_setup};
 use std::{
@@ -9,10 +11,8 @@ use std::{
     process::Command,
     time::{Duration, Instant},
 };
-
 #[path = "picker_tests.rs"]
 mod picker;
-
 const FIXTURE: &str = include_str!("../../../../bench/workbench/fixture_codex.py");
 fn recording_fixture() -> String {
     FIXTURE.replace(

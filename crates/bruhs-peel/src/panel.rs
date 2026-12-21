@@ -7,6 +7,7 @@ mod file;
 mod folder;
 pub(crate) mod lifecycle;
 mod links;
+pub(crate) mod scripts;
 pub(crate) use links::reply_links;
 mod preferences;
 #[cfg(test)]
@@ -179,6 +180,7 @@ pub(super) enum Event {
     Review(u64, peel::Key),
     Editor(editor::Command),
     FolderEditor(folder::Command),
+    Script(scripts::Command),
     Up,
     Entry(u64),
     Attachment(Arc<Attachment>),
@@ -223,6 +225,7 @@ pub(super) struct Panel {
     changes: review::Changes,
     editor: editor::Editor,
     folder: folder::State,
+    pub(crate) scripts: scripts::State,
     pub(super) folder_opener: Option<String>,
     pub(super) editor_id: Option<String>,
     pub(super) viewed: Arc<bruhs_models::logic::review::ViewedBook>,
@@ -648,6 +651,7 @@ impl Sidebar {
         let changed = p.root != root || p.checkout != checkout;
         if switched || changed {
             p.change_folder(cx);
+            p.scripts.change_checkout(cx);
             p.review = diff::Review::for_thread(thread.key);
         }
         if !changed {
@@ -873,6 +877,7 @@ impl Sidebar {
                     self.panel.filter_files(filter);
                 }
             }
+            Event::Script(command) => self.script_event(command, cx),
             Event::FolderEditor(command) => self.folder_event(command, cx),
             Event::Editor(command) => self.editor_command(command, service, cx),
             Event::Review(id, "open-with") => {

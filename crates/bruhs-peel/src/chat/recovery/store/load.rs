@@ -164,6 +164,19 @@ pub(super) fn restore(
         sidebar.panel.preferred_width = Some(width);
     }
     sidebar.panel.folder_opener = field(&root, "thread_folder_opener");
+    #[derive(serde::Deserialize)]
+    struct Browser {
+        auto_show_floating_preview: Option<bool>,
+    }
+    sidebar.panel.scripts.suppress_preview = present(root.get("browser_preferences")).is_some()
+        && field::<Browser>(&root, "browser_preferences")
+            .is_none_or(|prefs| prefs.auto_show_floating_preview == Some(false));
+    let actions = field(&root, "project_actions");
+    let preferred = field(&root, "thread_preferred_scripts");
+    sidebar.panel.scripts.invalid = (actions.is_none()
+        && present(root.get("project_actions")).is_some())
+        || (preferred.is_none() && present(root.get("thread_preferred_scripts")).is_some());
+    sidebar.panel.scripts.restore(actions, preferred);
     sidebar.panel.editor_id =
         field(&root, "editor_id").or_else(|| sidebar.panel.folder_opener.clone());
     if present(root.get("thread_notifications")).is_some() {

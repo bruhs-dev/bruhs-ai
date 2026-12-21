@@ -154,6 +154,9 @@ impl App for Sidebar {
                 .shortcut(shortcut, command)
                 .map(ShortcutPress::Action);
         }
+        if command.is_none() && self.picker.is_none() && self.menu.is_none() {
+            return self.script_shortcut(shortcut).map(ShortcutPress::Action);
+        }
         let command = command?;
         if self.picker.is_some() {
             return (command == "command.palette")

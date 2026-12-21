@@ -5,6 +5,8 @@ use std::{collections::BTreeSet, sync::Arc};
 
 #[derive(Default)]
 pub(super) struct View {
+    pub(super) actions: Option<Arc<crate::panel::scripts::Book>>,
+    pub(super) preferred: Option<Arc<std::collections::BTreeMap<String, String>>>,
     pub(super) root: Map<String, Value>,
     pub(super) shortcuts: Option<Arc<Vec<bruhs_models::logic::keybindings::Keybinding>>>,
     pub(super) titles: std::collections::BTreeMap<String, crate::titles::Pending>,
@@ -36,6 +38,8 @@ impl View {
             .collect::<serde_json::Result<_>>()?;
         Ok(Self {
             root: root(state)?,
+            actions: state.project_actions.clone(),
+            preferred: state.thread_preferred_scripts.clone(),
             shortcuts: state.peel_shortcuts.clone(),
             titles: state
                 .store

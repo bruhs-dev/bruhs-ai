@@ -106,7 +106,8 @@ impl Sidebar {
     }
 
     pub(super) fn details_modal(&self) -> bool {
-        self.panel.folder_picker_open()
+        self.panel.scripts.open()
+            || self.panel.folder_picker_open()
             || self
                 .details
                 .as_ref()
@@ -259,6 +260,9 @@ impl Sidebar {
     }
 
     pub(super) fn details_dialog(&self, bounds: Rect) -> Option<Dialog<Action>> {
+        if let Some(dialog) = self.script_dialog(bounds) {
+            return Some(dialog);
+        }
         if let Some(dialog) = self.panel.folder_dialog(bounds) {
             return Some(dialog);
         }
@@ -352,6 +356,10 @@ impl Sidebar {
         }
         if let Some(open) = self.folder_editor_row() {
             items.push(open);
+            height += 32;
+        }
+        if let Some(scripts) = self.script_row() {
+            items.push(scripts);
             height += 32;
         }
         self.checkout_rows(card, &mut items, &mut height);

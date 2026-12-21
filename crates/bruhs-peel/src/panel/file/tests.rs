@@ -635,3 +635,33 @@ fn thread_details_editor_offers_the_installed_editor_without_an_empty_dropdown()
     assert!(ui.model().panel.editor_id.is_none());
     assert_eq!(host.opened.load(Ordering::Relaxed), 0);
 }
+
+#[test]
+fn thread_details_scripts_open_the_project_editor_without_running_a_command() {
+    let mut app = model(&Arc::new(Host::default()));
+    app.terminal.launch = Some(Box::new(|_| panic!("editing a script launched a shell")));
+    let mut ui = Session::new(app, 1280., 740.);
+    assert!(ui.input("draft", Input::Edit("keep this prompt".into())));
+    assert!(ui.input("details-toggle", Input::Activate));
+    assert!(
+        ui.node("detail-add-script").is_some(),
+        "thread details omitted Add project script"
+    );
+    assert!(ui.node("detail-script-picker").is_none());
+    assert!(ui.input("detail-add-script", Input::Activate));
+    assert_eq!(ui.take_focus(), Some("script-name"));
+    assert!(ui.input("script-name", Input::Edit("Check".into())));
+    assert!(ui.input("script-command", Input::Edit("pwd".into())));
+    assert!(ui.input("script-save", Input::Activate));
+    assert!(ui.input("script-close", Input::Activate));
+    assert!(ui.input("details-toggle", Input::Activate));
+    assert_eq!(
+        ui.node("detail-run-script").unwrap().control.name(),
+        "Run Check"
+    );
+    assert!(ui.input("detail-run-script", Input::Cancel));
+    let Control::Editor { value, .. } = &ui.node("draft").unwrap().control else {
+        panic!("missing draft")
+    };
+    assert_eq!(value, "keep this prompt");
+}

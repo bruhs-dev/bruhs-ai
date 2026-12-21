@@ -232,6 +232,64 @@ fn details(step: usize, directory: PathBuf) {
     );
     assert_eq!(label(&window, "detail-changes"), "3 changed files");
     save_window(&window, &directory.join("thread-details.png"));
+    assert_eq!(label(&window, "detail-run-script"), "Run Build");
+    press(&window, "detail-script-picker");
+    after(0, move |step| script_picker(step, directory));
+}
+
+fn script_picker(step: usize, directory: PathBuf) {
+    if step < 10 {
+        return after(step, move |step| script_picker(step, directory));
+    }
+    let window = test_window();
+    let list = control(&window, "detail-script-options");
+    assert!(window.firstResponder().as_deref() == Some(&*list));
+    save_window(&window, &directory.join("thread-scripts.png"));
+    super::mac::send_key(
+        &window,
+        "\u{1b}",
+        53,
+        objc2_app_kit::NSEventModifierFlags::empty(),
+    );
+    let picker = control(&window, "detail-script-picker");
+    assert!(window.firstResponder().as_deref() == Some(&*picker));
+    press(&window, "detail-script-picker");
+    super::mac::send_key(
+        &window,
+        "\u{f701}",
+        125,
+        objc2_app_kit::NSEventModifierFlags::Function,
+    );
+    super::mac::enter(&window);
+    after(0, move |step| script_manager(step, directory));
+}
+
+fn script_manager(step: usize, directory: PathBuf) {
+    if step < 10 {
+        return after(step, move |step| script_manager(step, directory));
+    }
+    let window = test_window();
+    let list = control(&window, "script-list");
+    assert!(window.firstResponder().as_deref() == Some(&*list));
+    super::mac::enter(&window);
+    after(0, move |step| script_form(step, directory));
+}
+
+fn script_form(step: usize, directory: PathBuf) {
+    if step < 10 {
+        return after(step, move |step| script_form(step, directory));
+    }
+    let window = test_window();
+    let field = control(&window, "script-name");
+    let field = field
+        .downcast_ref::<objc2_app_kit::NSTextField>()
+        .expect("script name field");
+    assert_eq!(field.stringValue().to_string(), "Build");
+    assert!(field.currentEditor().is_some());
+    save_window(&window, &directory.join("thread-script-editor.png"));
+    press(&window, "script-cancel");
+    press(&window, "script-close");
+    press(&window, "details-toggle");
     press(&window, "detail-editor-picker");
     after(0, move |step| editor_picker(step, directory));
 }
@@ -392,6 +450,10 @@ pub fn run(directory: PathBuf) -> std::io::Result<()> {
     let store = root.path().join("desktop-state.json");
     let state = serde_json::json!({
         "active_thread_id": "branch",
+        "project_actions": {
+            "":[{"id":"lint","name":"Lint","command":"pwd"}],
+            (project.to_str().expect("project")):[{"id":"build","name":"Build","command":"pwd"}]
+        },
         "threads": [{
             "id": "branch", "title": "Composer chips", "project_name": "Orchard",
             "project_path": project, "model_id": "claude-sonnet-4-6",

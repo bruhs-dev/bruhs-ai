@@ -59,6 +59,10 @@ struct Workspace {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     thread_folder_opener: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    project_actions: Option<Arc<crate::panel::scripts::Book>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    thread_preferred_scripts: Option<Arc<BTreeMap<String, String>>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     chat_width: Option<crate::details::ChatWidth>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     thread_notifications: Option<crate::alerts::Preferences>,
@@ -258,6 +262,8 @@ impl Workspace {
             diff_collapsed: sidebar.panel.collapsed,
             editor_id: sidebar.panel.editor_id.clone(),
             thread_folder_opener: sidebar.panel.folder_opener.clone(),
+            project_actions: sidebar.panel.scripts.book.clone(),
+            thread_preferred_scripts: sidebar.panel.scripts.preferred.clone(),
             peel_shortcuts: sidebar.keybindings.saved(),
             peel_voice: sidebar.dock.voice.saved(),
             peel_code: sidebar.dock.code.saved_preferences(),
@@ -456,6 +462,10 @@ impl Workspace {
         sidebar.dock.agenda.load_folders(self.meeting_folders)?;
         sidebar.panel.editor_id = self.editor_id.or_else(|| self.thread_folder_opener.clone());
         sidebar.panel.folder_opener = self.thread_folder_opener;
+        sidebar
+            .panel
+            .scripts
+            .restore(self.project_actions, self.thread_preferred_scripts);
         sidebar.panel.preferred_width = self.right_panel_width.filter(|width| {
             width.is_finite() && *width >= bruhs_models::logic::layout::RIGHT_PANEL_MIN_WIDTH
         });
@@ -833,6 +843,12 @@ impl Live {
             .as_ref()
             .is_some_and(|s| !s.dirty && !matches!(s.phase, Phase::Writing | Phase::Failed))
     }
+    pub(crate) fn read_only_store(&self) -> bool {
+        self.recovery
+            .as_ref()
+            .is_some_and(|s| s.read_only.is_some())
+    }
+
     pub(crate) fn failed_save(&self) -> bool {
         self.recovery
             .as_ref()

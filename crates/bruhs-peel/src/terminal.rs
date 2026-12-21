@@ -26,6 +26,8 @@ pub struct Location {
     pub title: Option<String>,
     /// One line typed at the prompt and left for the user to run.
     pub prefill: Option<String>,
+    /// A saved project command explicitly requested in a new terminal tab.
+    pub script: Option<String>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -98,6 +100,7 @@ pub(super) enum Event {
     Input(DocumentKey),
     Scroll(i32),
     Update(u64, Result<Status, String>),
+    Script(Location),
     Prefilled { title: String, command: String },
 }
 
@@ -175,7 +178,12 @@ impl Drawer {
             }
             Event::Hide => return,
             Event::Toggle | Event::Show if !self.tabs.is_empty() => {}
-            Event::New | Event::Repeat | Event::Toggle | Event::Show | Event::Prefilled { .. } => {
+            Event::New
+            | Event::Repeat
+            | Event::Toggle
+            | Event::Show
+            | Event::Script(_)
+            | Event::Prefilled { .. } => {
                 let mut location = if matches!(event, Event::Repeat) {
                     self.tabs
                         .get(self.active)
@@ -189,9 +197,11 @@ impl Drawer {
                 };
                 (location.cols, location.rows) = self.grid;
                 self.serial += 1;
+                let shell = launch(location.clone());
+                location.script = None;
                 let tab = Tab {
                     id: self.serial,
-                    shell: Rc::new(RefCell::new(launch(location.clone()))),
+                    shell: Rc::new(RefCell::new(shell)),
                     location,
                     status: Status::Starting,
                     error: None,
@@ -437,6 +447,7 @@ impl Sidebar {
             }
         }
         let prefilled = match &event {
+            Event::Script(location) => Some(location.clone()),
             Event::Prefilled { title, command } => Some(Location {
                 title: Some(title.clone()),
                 prefill: Some(command.clone()),

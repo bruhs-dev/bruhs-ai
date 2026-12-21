@@ -9,6 +9,7 @@ use std::{
     sync::Arc,
 };
 
+mod scripts;
 mod shortcuts;
 
 pub(super) fn apply(doc: &str, base: &View, next: &View) -> Result<String, StoreError> {
@@ -31,6 +32,7 @@ pub(super) fn apply(doc: &str, base: &View, next: &View) -> Result<String, Store
     }
     let mut edit = ObjectEdit::new();
     let root = Object::parse(&doc)?;
+    scripts::write(&root, base, next, &mut edit)?;
     merge(Some(&base.root), &next.root, Some(&root), &mut edit)?;
     if !Arc::ptr_eq(&base.pulls, &next.pulls) {
         for (id, pull) in next.pulls.iter() {
