@@ -75,7 +75,18 @@ impl<M: App> Session<M> {
         {
             return None;
         }
-        self.model.shortcut_press(shortcut, focus, selection)
+        let press = self.model.shortcut_press(shortcut, focus, selection);
+        if self.dialog.is_some()
+            && matches!(&press, Some(ShortcutPress::Action(action)) if self.model.page_only(action))
+        {
+            return None;
+        }
+        press.or_else(|| {
+            let (_, dismiss) = self.dialog.as_ref()?;
+            self.model
+                .dismiss_shortcut(shortcut, focus)
+                .then(|| ShortcutPress::Action(dismiss.clone()))
+        })
     }
 
     /// Simulate a tap, with the caret at the end for headless editors.

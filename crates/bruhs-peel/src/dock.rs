@@ -11,6 +11,7 @@ pub(crate) mod automations;
 pub(crate) mod boards;
 mod capture;
 mod crew;
+mod dispatch;
 pub(crate) mod inbox;
 pub(crate) mod library;
 mod life;
@@ -30,6 +31,7 @@ pub(crate) use usage::Load;
 #[derive(Clone)]
 pub(super) enum Event {
     Apps,
+    Dispatch(dispatch::Command),
     OpenSearch,
     Workbench(workbench::Edit),
     OpenCrew,
@@ -86,6 +88,7 @@ pub(super) struct Dock {
     pub(crate) phone: crate::phone::Status,
     pub(crate) host: Option<crate::phone::Service>,
     overlay: Overlay,
+    history: bruhs_models::logic::pages::PageHistory,
     pub page: Page,
     pub agenda: Agenda,
     pub board: tasks::Board,
@@ -412,6 +415,7 @@ impl Sidebar {
     pub(super) fn workspace_action(&mut self, event: Event, cx: &mut Context<Action>) {
         let archived = self.dock.archived();
         match event {
+            Event::Dispatch(key) => self.dispatch_command(key, cx),
             Event::OpenCrew => self.open_crew(cx),
             Event::Crew(change) => self.crew_event(change, cx),
             Event::Automation(change) => self.automation_event(change, cx),

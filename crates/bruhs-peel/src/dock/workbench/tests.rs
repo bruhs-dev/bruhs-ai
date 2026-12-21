@@ -175,3 +175,25 @@ fn ambiguous_task_response_prevents_resubmission_and_keeps_the_original_chat() {
     assert_eq!(host.tasks.lock().unwrap().len(), 1);
     assert!(ui.node("workbench-page").is_none());
 }
+
+#[test]
+fn dispatch_custom_workbench_key_preserves_review_and_cancellation() {
+    let (host, mut app) = fixture(BASE);
+    let mut rules = bruhs_models::logic::keybindings::default_keybindings();
+    rules
+        .iter_mut()
+        .find(|r| r.command == "thread.continueInWorkbench")
+        .unwrap()
+        .key = "mod+r".into();
+    app.keybindings = crate::dock::keyboard::Shortcuts::custom(rules);
+    let mut ui = Session::new(app, 1280., 780.);
+    assert!(ui.input("draft", Input::Edit("Unsent".into())));
+    assert!(
+        ui.shortcut(Shortcut::character('r', false, false), Some("draft")),
+        "Workbench shortcut bypassed the existing review route"
+    );
+    assert_eq!(ui.take_focus(), Some("workbench-cancel"));
+    assert!(ui.dismiss_dialog());
+    assert_eq!(ui.take_focus(), Some("draft"));
+    assert!(host.tasks.lock().unwrap().is_empty());
+}

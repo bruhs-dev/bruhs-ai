@@ -743,3 +743,60 @@ fn mentions_use_editor_selection_preserve_unicode_and_disambiguate_members() {
     assert!(doc(&ui, "crew-review-text").contains("Hand work to Lee (@sol)"));
     assert!(host.writes.lock().unwrap().is_empty());
 }
+
+#[test]
+fn dispatch_stop_requires_crew_review_and_rejects_scope_changes() {
+    let stop = Shortcut::character('.', false, false);
+    let (mut ui, host) = open(data(), false);
+    write(&mut ui, WRITE, "Keep this unsent");
+    assert!(
+        ui.shortcut(stop, Some(WRITE)),
+        "Stop All did not open Crew review"
+    );
+    assert!(doc(&ui, "crew-review-text").contains("Ada"));
+    assert!(!ui.shortcut(stop, Some("crew-confirm")));
+    assert!(ui.dismiss_dialog());
+    assert!(host.writes.lock().unwrap().is_empty());
+    assert!(ui.shortcut(stop, Some(WRITE)));
+    host.state.lock().unwrap().bruhs[0].name = "Changed".into();
+    press(&mut ui, "crew-confirm");
+    finish(&mut ui);
+    assert!(host.writes.lock().unwrap().is_empty());
+    let (mut ui, _) = open(data(), true);
+    assert!(!ui.shortcut(stop, Some("crew-refresh")));
+}
+
+#[test]
+fn dispatch_stop_from_chat_ignores_late_navigation_and_requires_an_explicit_review() {
+    let host = Arc::new(Host::default());
+    *host.state.lock().unwrap() = data();
+    let mut model = Sidebar::fixture();
+    model.dock.automations.host = Some(host.clone());
+    let mut ui = Session::new(model, 1200., 800.);
+    ui.take_requests();
+    write(&mut ui, "draft", "Keep this chat draft");
+    let stop = Shortcut::character('.', false, false);
+    assert!(ui.shortcut(stop, Some("draft")));
+    let stale = ui.take_requests().pop().unwrap().run().unwrap();
+    press(&mut ui, "apps");
+    assert!(ui.input("apps-list", Input::Open(1)));
+    assert!(!ui.complete(stale));
+    assert!(ui.node("task-new").is_some());
+    assert!(ui.shortcut(Shortcut::character('[', false, false), Some("task-new")));
+    assert!(ui.shortcut(stop, Some("draft")));
+    finish(&mut ui);
+    assert!(doc(&ui, "crew-review-text").contains("Sol"));
+    assert_eq!(ui.take_focus(), Some("crew-cancel"));
+    assert!(host.writes.lock().unwrap().is_empty());
+    finish(&mut ui);
+    confirm(&mut ui);
+    assert!(matches!(
+        host.writes.lock().unwrap().as_slice(),
+        [ReactiveCommand::StopAll]
+    ));
+    assert!(ui.shortcut(Shortcut::character('[', false, false), Some(WRITE)));
+    assert_eq!(
+        ui.model().threads[&ui.model().current].draft,
+        "Keep this chat draft"
+    );
+}

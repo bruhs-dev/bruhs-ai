@@ -160,7 +160,16 @@ pub trait App: 'static {
     fn cancel(&self, _focus: Key) -> Option<Self::Action> {
         None
     }
-    /// A fresh, unmodified ASCII letter or digit outside text input, local
+    fn page_punctuation(&self) -> bool {
+        false
+    }
+    fn page_only(&self, _: &Self::Action) -> bool {
+        false
+    }
+    fn dismiss_shortcut(&self, _: Shortcut, _: Option<ShortcutFocus>) -> bool {
+        false
+    }
+    /// A fresh ASCII letter, digit or opted-in punctuation outside text input, local
     /// access-key groups and dialogs. Return None to preserve native behavior.
     fn page_key(&self, _ch: char, _focus: Option<Key>) -> Option<Self::Action> {
         None

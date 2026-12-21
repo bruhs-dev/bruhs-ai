@@ -17,6 +17,7 @@ mod view;
 use form::{Form, Review};
 use service::History;
 
+pub(super) const STOP_REVIEW: Key = "crew-stop-review";
 const READ: Key = "crew-snapshot";
 const HISTORY: Key = "crew-history";
 const MODELS: Key = "crew-models";
@@ -54,6 +55,7 @@ pub(crate) enum Intent {
 pub(crate) enum Edit {
     Reload,
     Loaded(Result<Arc<ReactiveSnapshot>, String>),
+    StopReview(u64, Result<Arc<ReactiveSnapshot>, String>),
     Select(u64),
     Earlier,
     History(Target, Result<Arc<History>, String>),
@@ -276,6 +278,12 @@ impl Sidebar {
         let Some(host) = self.dock.automations.host.clone() else {
             return;
         };
+        self.enter_crew(cx);
+        self.dock.crew.selected = target;
+        self.dock.crew.tab = tab;
+        self.dock.crew.load(host, cx);
+    }
+    fn enter_crew(&mut self, cx: &mut Context<Action>) {
         if self.panel.overlay {
             self.close_panel(cx);
         }
@@ -283,11 +291,55 @@ impl Sidebar {
         self.dock.agenda.drawer = false;
         self.compact_detail = true;
         self.dock.page = Page::Crew;
-        self.dock.crew.selected = target;
-        self.dock.crew.tab = tab;
-        self.dock.crew.load(host, cx);
+    }
+    pub(super) fn can_review_stop(&self) -> bool {
+        self.can_change_automations()
+            && (self.dock.page != Page::Crew
+                || (self.dock.crew.writable() && !self.dock.crew.snapshot.bruhs.is_empty()))
+    }
+    pub(super) fn review_crew_stop(&mut self, owner: u64, cx: &mut Context<Action>) {
+        if !self.can_review_stop() {
+            return;
+        }
+        if self.dock.page == Page::Crew {
+            self.dock.crew.prepare(Intent::StopAll, cx);
+        } else if let Some(host) = self.dock.automations.host.clone() {
+            cx.latest(STOP_REVIEW, move || {
+                edit(Edit::StopReview(owner, service::load(host.as_ref())))
+            });
+        }
     }
     pub(super) fn crew_event(&mut self, event: Edit, cx: &mut Context<Action>) {
+        if let Edit::StopReview(owner, result) = event {
+            if owner != self.threads[&self.current].key
+                || self.dock.open()
+                || self.menu.is_some()
+                || self.picker.is_some()
+                || !self.can_change_automations()
+            {
+                return;
+            }
+            match result {
+                Ok(state) if state.bruhs.is_empty() => cx.announce("No active Crew members."),
+                Ok(state) if crew_commands_ready(state.protocol) => {
+                    let Some(host) = self.dock.automations.host.clone() else {
+                        return;
+                    };
+                    cx.cancel(READ);
+                    self.enter_crew(cx);
+                    let crew = &mut self.dock.crew;
+                    crew.tab = Tab::Chat;
+                    crew.loading = false;
+                    crew.install(state, host, cx);
+                    crew.prepare(Intent::StopAll, cx);
+                }
+                Ok(_) => {
+                    self.chat_feedback("Cannot stop Crew with this version of the service.", cx)
+                }
+                Err(error) => self.chat_feedback(&error, cx),
+            }
+            return;
+        }
         if self.dock.page != Page::Crew {
             return;
         }

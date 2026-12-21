@@ -1408,3 +1408,23 @@ fn embedded_expressions_match_in_drafts_and_partial_replies() {
         assert_eq!(draft(&ui), fence);
     }
 }
+
+#[test]
+fn dispatch_stop_interrupts_only_the_active_turn_and_holds_the_queue() {
+    let (mut ui, log) = window();
+    send(&mut ui, "already running");
+    send(&mut ui, "queued");
+    assert!(ui.input("draft", Input::Edit("Unsent".into())));
+    let stop = peel::Shortcut::character('.', false, false);
+    assert!(
+        ui.shortcut(stop, Some("draft")),
+        "Stop All did not interrupt the active turn"
+    );
+    assert!(log.borrow()[0].borrow().dropped);
+    assert_eq!(log.borrow().len(), 1);
+    assert_eq!(queued(&ui).len(), 1);
+    assert_eq!(draft(&ui), "Unsent");
+    assert!(!ui.shortcut(stop, Some("draft")));
+    assert!(ui.input("draft", Input::Edit(String::new())));
+    assert_eq!(ui.node("send").unwrap().control.name(), "Resume");
+}

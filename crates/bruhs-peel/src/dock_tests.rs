@@ -112,3 +112,167 @@ fn dock_keyboard_switch_and_settings_keep_the_current_draft() {
     assert_eq!(ui.model().current, current);
     assert_eq!(ui.model().threads[&current].draft, "keep 🍊");
 }
+
+#[test]
+fn dispatch_composer_and_task_keys_leave_editors_and_overlays_alone() {
+    let mut ui = Session::new(Sidebar::fixture(), 1100., 750.);
+    assert!(ui.input("draft", Input::Edit("keep this draft".into())));
+    assert!(!ui.character('/', Some("draft")));
+    assert!(!ui.character('/', Some("filter")));
+    assert!(!ui.character('c', Some("threads")));
+    assert!(
+        ui.character('/', Some("threads")),
+        "Slash did not focus the chat composer"
+    );
+    assert_eq!(ui.take_focus(), Some("draft"));
+    assert!(ui.input("apps", Input::Activate));
+    assert!(!ui.character('/', Some("apps-list")));
+    assert!(ui.input("apps-list", Input::Open(1)));
+    assert!(!ui.character('/', Some("task-new")));
+    assert!(
+        ui.character('c', Some("task-new")),
+        "Task creation shortcut did not open the task form"
+    );
+    assert_eq!(ui.take_focus(), Some("task-title"));
+    assert!(ui.input("task-title", Input::Edit("crop".into())));
+    assert!(!ui.character('c', Some("task-title")));
+    assert!(!ui.character('c', None));
+    assert!(!ui.shortcut(Shortcut::character('[', false, false), Some("task-title")));
+    assert!(ui.node("task-title").is_some());
+    assert!(ui.dismiss_dialog());
+    assert_eq!(
+        ui.model().threads[&ui.model().current].draft,
+        "keep this draft"
+    );
+}
+
+#[test]
+fn dispatch_navigation_replays_visited_pages_and_discards_abandoned_forward_history() {
+    let mut ui = Session::new(Sidebar::fixture(), 1100., 750.);
+    let back = Shortcut::character('[', false, false);
+    let forward = Shortcut::character(']', false, false);
+    assert!(!ui.shortcut(back, Some("draft")));
+    assert!(!ui.shortcut(forward, Some("draft")));
+    assert!(ui.input("draft", Input::Edit("keep this draft".into())));
+    for id in [1, 2] {
+        assert!(ui.input("apps", Input::Activate));
+        assert!(ui.input("apps-list", Input::Open(id)));
+    }
+    assert!(
+        ui.shortcut(back, Some("agenda-new")),
+        "Back did not revisit Tasks"
+    );
+    assert_eq!(ui.take_focus(), Some("task-new"));
+    assert!(ui.shortcut(back, None));
+    assert_eq!(ui.take_focus(), Some("draft"));
+    assert!(!ui.shortcut(back, None));
+    assert!(ui.shortcut(forward, Some("draft")));
+    assert_eq!(ui.take_focus(), Some("task-new"));
+    assert!(ui.shortcut(forward, None));
+    assert_eq!(ui.take_focus(), Some("agenda-new"));
+    assert!(!ui.shortcut(forward, None));
+    assert!(ui.shortcut(back, None));
+    assert!(ui.input("apps", Input::Activate));
+    assert!(ui.input("apps-list", Input::Open(0)));
+    assert!(!ui.shortcut(forward, Some("draft")));
+    assert_eq!(
+        ui.model().threads[&ui.model().current].draft,
+        "keep this draft"
+    );
+}
+
+#[test]
+fn dispatch_custom_dismiss_respects_the_top_dialog_and_key_recorder() {
+    use bruhs_models::logic::keybindings::default_keybindings;
+    let mut model = Sidebar::fixture();
+    let mut rules = default_keybindings();
+    rules
+        .iter_mut()
+        .find(|row| row.command == "dialog.dismiss")
+        .unwrap()
+        .key = "mod+r".into();
+    model.keybindings = dock::keyboard::Shortcuts::custom(rules);
+    let mut ui = Session::new(model, 1100., 750.);
+    let dismiss = Shortcut::character('r', false, false);
+    assert!(!ui.shortcut(dismiss, Some("draft")));
+    assert!(ui.input("settings", Input::Activate));
+    assert!(ui.input("settings-keyboard", Input::Activate));
+    assert!(ui.input("keyboard-search", Input::Edit("Pin thread".into())));
+    assert!(ui.input("keyboard-search", Input::Activate));
+    assert!(
+        ui.shortcut(dismiss, Some("keyboard-key")),
+        "Custom dismiss did not close the shortcut editor"
+    );
+    assert!(ui.node("keyboard-key").is_none());
+    assert!(ui.input("keyboard-search", Input::Activate));
+    assert!(ui.input("keyboard-record", Input::Activate));
+    assert!(ui.shortcut(dismiss, Some("keyboard-record")));
+    assert!(ui.node("keyboard-key").is_some());
+    assert!(ui.dismiss_dialog());
+    assert!(ui.shortcut(dismiss, Some("keyboard-search")));
+    assert_eq!(ui.take_focus(), Some("settings"));
+}
+
+#[test]
+fn dispatch_usage_keys_follow_the_visible_overlay_and_pause_in_provider_selection() {
+    let mut model = Sidebar::fixture();
+    model.dock.usage.load = Some(std::sync::Arc::new(|_| Ok(Default::default())));
+    let mut ui = Session::new(model, 1100., 750.);
+    assert!(ui.input("usage", Input::Activate));
+    assert!(
+        ui.character('c', Some("usage-close")),
+        "C did not switch the Usage dialog to Cost"
+    );
+    assert!(!ui.input("usage-cost", Input::Activate));
+    assert!(ui.character('t', Some("usage-close")));
+    assert!(!ui.input("usage-tokens", Input::Activate));
+    for (digit, key) in [
+        ('1', "usage-day"),
+        ('2', "usage-week"),
+        ('3', "usage-month"),
+        ('4', "usage-quarter"),
+    ] {
+        assert!(ui.shortcut(Shortcut::character(digit, true, false), Some("usage-close")));
+        assert!(!ui.input(key, Input::Activate));
+    }
+    assert!(ui.shortcut(Shortcut::character('!', true, false), Some("usage-close")));
+    assert!(!ui.input("usage-day", Input::Activate));
+    assert!(ui.input("usage-providers", Input::Activate));
+    assert!(!ui.character('c', Some("usage-provider-list")));
+    assert!(!ui.shortcut(
+        Shortcut::character('3', true, false),
+        Some("usage-provider-list")
+    ));
+    assert!(ui.dismiss_dialog());
+    assert!(!ui.input("usage-day", Input::Activate));
+    assert!(ui.dismiss_dialog());
+    assert!(!ui.character('t', Some("threads")));
+}
+
+#[test]
+fn dispatch_custom_plain_keys_obey_context_and_precedence() {
+    use bruhs_models::logic::keybindings::{default_keybindings, Keybinding};
+    let mut model = Sidebar::fixture();
+    let mut bindings = default_keybindings();
+    bindings
+        .iter_mut()
+        .find(|row| row.command == "composer.focus")
+        .unwrap()
+        .key = "f".into();
+    bindings.push(Keybinding {
+        key: "f".into(),
+        command: "task.new".into(),
+        when: Some("composerDraft && !editableFocus".into()),
+    });
+    model.keybindings = dock::keyboard::Shortcuts::custom(bindings);
+    let mut ui = Session::new(model, 1100., 750.);
+    assert!(!ui.character('/', Some("threads")));
+    assert!(ui.character('f', Some("threads")));
+    assert_eq!(ui.take_focus(), Some("draft"));
+    assert!(ui.input("draft", Input::Edit("unsent".into())));
+    assert!(!ui.character('f', Some("threads")));
+    assert!(ui.input("apps", Input::Activate));
+    assert!(ui.input("apps-list", Input::Open(1)));
+    assert!(ui.character('f', Some("task-new")));
+    assert_eq!(ui.take_focus(), Some("task-title"));
+}

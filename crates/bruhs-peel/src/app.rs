@@ -29,6 +29,7 @@ impl App for Sidebar {
         let _appearance = self.appearance.enter();
         #[cfg(all(feature = "live-components", debug_assertions))]
         self.start_component_updates(cx);
+        self.visit_page();
         self.arm_snooze(cx);
         self.observe_script_shelves(cx);
         self.panel_project_changed(cx);
@@ -89,16 +90,22 @@ impl App for Sidebar {
         self.cancel_chat_input(focus)
     }
 
-    fn dialog_key(&self, ch: char, _: Option<Key>) -> Option<Action> {
-        self.dock.settings_find(ch == '/')
+    fn page_punctuation(&self) -> bool {
+        true
     }
-
+    fn page_only(&self, action: &Action) -> bool {
+        matches!(action, Action::Dock(dock::Event::Dispatch(_)))
+    }
+    fn dismiss_shortcut(&self, key: Shortcut, focus: Option<ShortcutFocus>) -> bool {
+        self.shortcut_command(key, focus) == Some("dialog.dismiss")
+    }
+    fn dialog_key(&self, ch: char, focus: Option<Key>) -> Option<Action> {
+        self.dock
+            .settings_find(ch == '/')
+            .or_else(|| self.usage_character(ch, focus))
+    }
     fn page_key(&self, ch: char, focus: Option<Key>) -> Option<Action> {
-        if !self.calendar_keys_live() {
-            return None;
-        }
-        let ctx = self.binding_context(focus, false);
-        Self::calendar_key(self.keybindings.map.unmodified(ch, &ctx)?)
+        self.page_character(ch, focus)
     }
 
     fn shortcut_press(
@@ -128,6 +135,9 @@ impl App for Sidebar {
             if let Some(action) = self.settings_focus_key(shortcut, focus) {
                 return Some(ShortcutPress::Action(action));
             }
+            if let Some(action) = self.usage_shortcut(shortcut, focus) {
+                return Some(ShortcutPress::Action(action));
+            }
             let find = shortcut == Shortcut::character('f', false, false);
             return self.dock.settings_find(find).map(ShortcutPress::Action);
         }
@@ -146,13 +156,7 @@ impl App for Sidebar {
             return Some(ShortcutPress::Action(action));
         }
         let ctx = self.binding_context(focus, editable);
-        let command = self.keybindings.map.modified(
-            shortcut.key.name(&mut [0; 4])?,
-            shortcut.primary,
-            shortcut.shift,
-            shortcut.alt,
-            &ctx,
-        );
+        let command = self.command_for(shortcut, &ctx);
         if self.models.is_open() {
             if command == Some("effort.menu") {
                 return self.effort_shortcut(focus).map(ShortcutPress::Action);
@@ -178,10 +182,8 @@ impl App for Sidebar {
         if let Some(action) = self.workspace_focus_key(command, focus) {
             return Some(ShortcutPress::Action(action));
         }
-        if ctx.calendar_page_open {
-            if let Some(action) = Self::calendar_key(command) {
-                return Some(ShortcutPress::Action(action));
-            }
+        if let Some(action) = self.page_command(command, focus, &ctx) {
+            return Some(ShortcutPress::Action(action));
         }
         if self.dock.page.away()
             && !matches!(
@@ -933,12 +935,7 @@ impl App for Sidebar {
                     | Action::Model(_)
                     | Action::NewThread { .. }
             );
-        let in_search = self.dock.page == dock::Page::Search;
-        let in_meetings = self.dock.page == dock::Page::Meetings;
-        let in_library = self.dock.page.library();
-        let in_boards = self.dock.page == dock::Page::Boards;
-        let in_inbox = self.dock.page == dock::Page::Inbox;
-        let in_life = self.dock.page == dock::Page::Life;
+        let previous = self.dock.page;
         let check_branches = matches!(
             action,
             Action::Archive(_)
@@ -970,22 +967,23 @@ impl App for Sidebar {
         }
         self.reconcile_widgets(cx);
         self.reconcile_pictures(cx);
-        if in_search && self.dock.page != dock::Page::Search {
+        self.record_page_change(previous, cx);
+        if previous == dock::Page::Search && self.dock.page != previous {
             self.dock.search.leave(cx);
         }
-        if in_boards && self.dock.page != dock::Page::Boards {
+        if previous == dock::Page::Boards && self.dock.page != previous {
             self.dock.boards.leave(cx);
         }
-        if in_inbox && self.dock.page != dock::Page::Inbox {
+        if previous == dock::Page::Inbox && self.dock.page != previous {
             self.dock.inbox.leave(cx);
         }
-        if in_life && self.dock.page != dock::Page::Life {
+        if previous == dock::Page::Life && self.dock.page != previous {
             self.dock.life.leave(cx);
         }
-        if in_meetings && self.dock.page != dock::Page::Meetings {
+        if previous == dock::Page::Meetings && self.dock.page != previous {
             self.dock.agenda.leave_history(cx);
         }
-        if in_library && !self.dock.page.library() {
+        if previous.library() && !self.dock.page.library() {
             self.dock.library.leave(cx);
         }
         if self.dock.phone.offering && !self.sharing_open() {
