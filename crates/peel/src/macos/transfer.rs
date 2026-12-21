@@ -115,36 +115,41 @@ pub(super) fn drop(view: &NSView, info: &ProtocolObject<dyn NSDraggingInfo>) -> 
     send(Event::DropFiles(x, y, files(&info.draggingPasteboard())))
 }
 
+#[cfg(test)]
+fn one_thread_at_a_time_with_private_pasteboard(test: impl FnOnce(&NSPasteboard)) {
+    static TURN: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _turn = TURN.lock().unwrap_or_else(|failed| failed.into_inner());
+    objc2::rc::autoreleasepool(|_| test(&NSPasteboard::pasteboardWithUniqueName()));
+}
+
 #[test]
 fn clipboard_round_trip_on_a_private_pasteboard() {
-    objc2::rc::autoreleasepool(|_| {
-        let board = NSPasteboard::pasteboardWithUniqueName();
+    one_thread_at_a_time_with_private_pasteboard(|board| {
         let value = "Example 🍊\n選択";
-        assert!(copy_text(&board, value));
+        assert!(copy_text(board, value));
         // SAFETY: The string type is a constant supplied by AppKit.
         let read = board.stringForType(unsafe { NSPasteboardTypeString });
         assert_eq!(read.unwrap().to_string(), value);
-        assert_eq!(files(&board), Vec::<PathBuf>::new());
-        assert_eq!(image(&board), None);
+        assert_eq!(files(board), Vec::<PathBuf>::new());
+        assert_eq!(image(board), None);
         board.clearContents();
     });
 }
 
 #[test]
 fn copied_files_and_images_read_from_a_private_pasteboard() {
-    objc2::rc::autoreleasepool(|_| {
-        let board = NSPasteboard::pasteboardWithUniqueName();
+    one_thread_at_a_time_with_private_pasteboard(|board| {
         board.clearContents();
         let url = NSString::from_str("file:///tmp/peel%20notes.txt");
         // SAFETY: AppKit exports these immutable pasteboard type constants.
         let (file, png) = unsafe { (NSPasteboardTypeFileURL, NSPasteboardTypePNG) };
         assert!(board.setString_forType(&url, file));
-        assert_eq!(files(&board), [PathBuf::from("/tmp/peel notes.txt")]);
+        assert_eq!(files(board), [PathBuf::from("/tmp/peel notes.txt")]);
         board.clearContents();
         let bytes = objc2_foundation::NSData::with_bytes(&[0x89, b'P', b'N', b'G']);
         assert!(board.setData_forType(Some(&bytes), png));
         assert_eq!(
-            image(&board),
+            image(board),
             Some(PastedImage {
                 bytes: vec![0x89, b'P', b'N', b'G'],
                 format: ImageFormat::Png,
@@ -156,17 +161,16 @@ fn copied_files_and_images_read_from_a_private_pasteboard() {
 
 #[test]
 fn copied_text_with_an_image_rendering_pastes_as_text() {
-    objc2::rc::autoreleasepool(|_| {
-        let board = NSPasteboard::pasteboardWithUniqueName();
+    one_thread_at_a_time_with_private_pasteboard(|board| {
         board.clearContents();
         // SAFETY: AppKit exports these immutable pasteboard type constants.
         let (string, png) = unsafe { (NSPasteboardTypeString, NSPasteboardTypePNG) };
         let bytes = objc2_foundation::NSData::with_bytes(&[0x89, b'P', b'N', b'G']);
         assert!(board.setData_forType(Some(&bytes), png));
-        assert!(transfer(&board).image.is_some(), "an image alone pastes");
+        assert!(transfer(board).image.is_some(), "an image alone pastes");
         assert!(board.setString_forType(&NSString::from_str("A1\tB1 🍊"), string));
         assert!(board.dataForType(png).is_some());
-        assert_eq!(transfer(&board), Transfer::default());
+        assert_eq!(transfer(board), Transfer::default());
         board.clearContents();
     });
 }
