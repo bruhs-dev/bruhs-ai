@@ -1,4 +1,7 @@
-use super::{phone::scaled, *};
+use super::{
+    phone::{display, scaled},
+    *,
+};
 use bruhs_models::{
     agent::AgentProvider,
     logic::{
@@ -72,7 +75,7 @@ impl Inbox {
                 .control_style(ControlStyle {
                     text: TextStyle {
                         font: p.heading,
-                        size: scaled(15),
+                        size: display(15),
                         foreground: Some(Rgb::from_hex(p.palette.text[0])),
                         ..p.body
                     },
@@ -249,13 +252,18 @@ impl Inbox {
         } else {
             rows.with_cells(73, layout)
         };
+        let rows = if sidebar {
+            rows
+        } else {
+            rows.with_dynamic_type_limit(220)
+        };
         Snapshot { rows, groups }
     }
 }
 
 fn group_row(title: &str, count: usize, order: u8, expanded: Option<bool>, p: &Prose) -> View<()> {
     let muted = TextStyle {
-        size: scaled(12),
+        size: display(12),
         foreground: Some(Rgb::from_hex(p.palette.text[3])),
         ..p.body
     };
@@ -267,15 +275,18 @@ fn group_row(title: &str, count: usize, order: u8, expanded: Option<bool>, p: &P
     let count = count.to_string();
     let mut line = vec![
         icon("folder", image, muted, 16),
-        label("group", title).control_style(ControlStyle {
-            text: TextStyle {
-                size: scaled(p.body.size),
-                font: p.strong,
-                ..p.body
-            },
-            ..Default::default()
-        }),
+        label("group", title)
+            .height(display(20))
+            .control_style(ControlStyle {
+                text: TextStyle {
+                    size: display(p.body.size),
+                    font: p.strong,
+                    ..p.body
+                },
+                ..Default::default()
+            }),
         label("count", &count)
+            .height(display(20))
             .width(crate::appearance::small_action_width(&count, muted.size))
             .control_style(ControlStyle {
                 text: muted,
@@ -294,7 +305,10 @@ fn group_row(title: &str, count: usize, order: u8, expanded: Option<bool>, p: &P
             15,
         ));
     }
-    row(line).gap(8).padding_xy(4, 0)
+    row(line)
+        .gap(display(8))
+        .center_items()
+        .padding_xy(display(4), 0)
 }
 
 fn middle(child: View<()>, width: u16) -> View<()> {
@@ -329,11 +343,11 @@ impl Thread {
         let red = color(0xf8a09c, 0x8f2930);
         let colors = [Rgb::from_hex(p.palette.accent[3]), green, blue, gold, red];
         let muted = TextStyle {
-            size: scaled(12),
+            size: display(12),
             foreground: Some(Rgb::from_hex(p.palette.text[3])),
             ..p.body
         };
-        let mark = if !self.show_mark {
+        let mark = if !self.show_mark || display(10) >= 15 {
             None
         } else if self.location.is_empty() {
             Some(middle(
@@ -401,6 +415,7 @@ impl Thread {
                     .or(self.preview.as_deref())
                     .unwrap_or_else(|| directory::project_name(&self.location)),
             )
+            .height(scaled(18))
             .control_style(ControlStyle {
                 text: if self.preview.is_some() {
                     TextStyle {
@@ -413,12 +428,13 @@ impl Thread {
                 ..Default::default()
             }),
         );
+        let stacked = scaled(20) >= 25;
         let title = label("title", item.label.as_ref())
-            .height(scaled(20) * u16::from(lines))
+            .height(scaled(if stacked { 22 } else { 20 }) * u16::from(lines))
             .control_style(ControlStyle {
                 cell_lines: Some(lines),
                 text: TextStyle {
-                    size: scaled(15),
+                    size: display(15),
                     font: p.strong,
                     foreground: Some(Rgb::from_hex(p.palette.text[0])),
                     ..p.body
@@ -461,13 +477,17 @@ impl Thread {
         };
         let active = self.context.is_none() && !matches!(self.status, Status::Idle | Status::Done);
         let height = scaled(if active { 21 } else { 17 });
-        let stacked = scaled(20) >= 25;
         let mut details = Vec::new();
         let mut line = if stacked {
-            details.push(row(detail).gap(8).height(scaled(17)));
+            details.push(
+                row(detail)
+                    .gap(display(6))
+                    .height(scaled(18))
+                    .center_items(),
+            );
             Vec::new()
         } else {
-            vec![row(detail).gap(8), spacer().width(8)]
+            vec![row(detail).gap(8).center_items(), spacer().width(8)]
         };
         if let Some(icon_image) = badge {
             line.push(icon(
@@ -510,7 +530,7 @@ impl Thread {
             line.push(spacer());
         }
         let main = column(
-            [spacer(), title, spacer().height(4)]
+            [spacer(), title, spacer().height(display(4))]
                 .into_iter()
                 .chain(details)
                 .chain([row(line).gap(0).height(height), spacer()]),

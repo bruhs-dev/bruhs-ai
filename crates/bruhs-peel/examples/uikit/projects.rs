@@ -181,3 +181,149 @@ pub(super) fn check(root: &UIView) {
     press(root, "cancel-search");
     keys::check(root);
 }
+
+pub(super) fn paired() -> bool {
+    std::env::args().any(|arg| arg == "--grouped-directory")
+}
+
+pub(super) fn check_paired(root: &UIView) -> Option<&'static str> {
+    use std::{
+        cell::Cell,
+        time::{Duration, Instant},
+    };
+    thread_local! {
+        static STAGE: Cell<usize> = const {Cell::new(0)};
+        static START: Cell<Option<Instant>>=const {Cell::new(None)};
+    }
+    let stage = STAGE.get();
+    let filter = control(root, "filter")?;
+    let name = ["paired-directory", "project-filter", "grouped", "collapsed"][stage];
+    if std::env::args().any(|v| v == "--capture-groups") {
+        if let Some(time) = START.get() {
+            if time.elapsed() < Duration::from_millis(2500) {
+                return None;
+            }
+        } else {
+            let host = control(root, "disconnect")?;
+            println!(
+                "GROUPS_READY {name} host={:?} filter={:?}",
+                host.frame(),
+                filter.frame()
+            );
+            START.set(Some(Instant::now()));
+            return None;
+        }
+    }
+    let table = || {
+        control(root, "results")
+            .expect("thread list")
+            .downcast::<UITableView>()
+            .expect("thread table")
+    };
+    let toggle = |expanded| {
+        let table = table();
+        assert_eq!(table.numberOfRowsInSection(0), if expanded { 3 } else { 1 });
+        let group = row(&table, 0);
+        check_state(&group, Some(expanded));
+        assert_eq!(
+            group
+                .accessibilityLabel(root.mtm())
+                .expect("group name")
+                .to_string(),
+            "Garden, 2 threads"
+        );
+        visible_label(&group, "Garden");
+        visible_label(&group, "2");
+        super::ios::select_first(&table);
+    };
+    match stage {
+        0 => {
+            let table = table();
+            assert_eq!(table.numberOfRowsInSection(0), 2);
+            let first = row(&table, 0);
+            let height = first.bounds().size.height;
+            println!("DIRECTORY_TYPE scale={} h={height}", peel::ios_text_scale());
+            if peel::ios_text_scale() >= 2. {
+                assert!(
+                    height >= 146.,
+                    "directory rows were capped below the requested text scale"
+                );
+                let host = control(root, "disconnect")?;
+                assert!(
+                    filter.frame().origin.y >= host.frame().origin.y + host.frame().size.height
+                );
+            } else if peel::ios_text_scale() == 1. {
+                assert_eq!(height, 73.);
+            }
+            press(root, "filter");
+        }
+        1 => press(root, "projects"),
+        2 => toggle(true),
+        _ => {
+            toggle(false);
+            assert_eq!(table().numberOfRowsInSection(0), 3);
+            let mtm = root.mtm();
+            let expansion = |status| {
+                let filter = control(root, "filter").expect("project picker");
+                assert_eq!(
+                    filter
+                        .accessibilityLabel(mtm)
+                        .expect("project picker name")
+                        .to_string(),
+                    "Filter projects, All projects"
+                );
+                if filter.respondsToSelector(sel!(accessibilityExpandedStatus)) {
+                    assert_eq!(
+                        filter.accessibilityExpandedStatus(mtm),
+                        status,
+                        "project filter has no disclosure state"
+                    );
+                }
+            };
+            expansion(UIAccessibilityExpandedStatus::Collapsed);
+            press(root, "filter");
+            expansion(UIAccessibilityExpandedStatus::Expanded);
+            // SAFETY: UIKit owns this process-lifetime trait.
+            let selected = unsafe { UIAccessibilityTraitSelected };
+            for (key, active) in [("recent", false), ("projects", true), ("all", true)] {
+                let item = control(root, key).expect("project choice");
+                assert_eq!(item.accessibilityTraits(mtm) & selected != 0, active);
+                assert!(item.bounds().size.height >= 44.);
+            }
+            let projects = control(root, "project-list")
+                .expect("project choices")
+                .downcast::<UITableView>()
+                .expect("project choices list");
+            let viewport = projects
+                .superview()
+                .expect("picker container")
+                .downcast::<UIScrollView>()
+                .expect("scrollable project choices");
+            viewport.scrollRectToVisible_animated(projects.frame(), false);
+            let hit = viewport.convertPoint_toView(projects.center(), Some(root));
+            assert!(
+                root.hitTest_withEvent(hit, None)
+                    .is_some_and(|v| v.isDescendantOfView(&projects)),
+                "project is not reachable by scrolling"
+            );
+            let first = row(&projects, 0);
+            visible_label(&first, "2 threads");
+            super::ios::select_first(&projects);
+            let chosen = control(root, "filter").expect("selected project");
+            assert_eq!(
+                chosen
+                    .accessibilityLabel(mtm)
+                    .expect("filter project")
+                    .to_string(),
+                "Filter projects, Garden"
+            );
+            press(root, "filter");
+            press(root, "all");
+            expansion(UIAccessibilityExpandedStatus::Collapsed);
+            return Some("paired-projects");
+        }
+    }
+    STAGE.set(stage + 1);
+    START.set(None);
+    None
+}

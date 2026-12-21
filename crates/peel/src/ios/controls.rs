@@ -19,10 +19,6 @@ mod field;
 mod jump;
 mod snippets;
 
-fn row_height(points: u16) -> f64 {
-    (f64::from(points) * super::text_scale().clamp(1., 1.8)).ceil()
-}
-
 fn padding(
     v: &UITextView,
     style: Option<&crate::ControlStyle>,
@@ -153,7 +149,7 @@ define_class!(
                 let rows = self.ivars().rows.borrow();
                 if self.ivars().theme.get().is_some() {
                     if let Some(height) = rows.cell_height_at(index) {
-                        return row_height(height);
+                        return rows.scaled_cell_height(height,super::text_scale());
                     }
                 }
                 if rows.disclosure_at(index).is_some() {
@@ -272,7 +268,7 @@ impl Target {
                     layout,
                     &rows.items()[index],
                     theme,
-                    row_height(height),
+                    rows.scaled_cell_height(height, super::text_scale()),
                     self.ivars().shows_selection.get(),
                 );
             }
@@ -815,7 +811,9 @@ impl Mounted {
                     || !self.target.ivars().rows.borrow().same_snapshot(rows)
                 {
                     v.setRowHeight(
-                        custom.map_or(if rows.has_details() { 70. } else { 44. }, row_height),
+                        custom.map_or(if rows.has_details() { 70. } else { 44. }, |height| {
+                            rows.scaled_cell_height(height, super::text_scale())
+                        }),
                     );
                     v.setSeparatorStyle(if custom.is_some() {
                         UITableViewCellSeparatorStyle::None

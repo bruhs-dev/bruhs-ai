@@ -1,6 +1,22 @@
 use std::collections::HashMap;
 use std::ops::Range;
 
+impl super::Rows {
+    /// Limit UIKit's Dynamic Type scaling of custom cell heights. A value of
+    /// 100 keeps the base height and the default is 180 percent. The cell
+    /// template still controls its own type and spacing.
+    pub fn with_dynamic_type_limit(mut self, percent: u16) -> Self {
+        self.dynamic_type_limit = (percent != 180).then_some(percent.max(100));
+        self
+    }
+
+    #[cfg(any(test, target_os = "ios"))]
+    pub(crate) fn scaled_cell_height(&self, points: u16, scale: f64) -> f64 {
+        let limit = f64::from(self.dynamic_type_limit.unwrap_or(180)) / 100.;
+        (f64::from(points) * scale.clamp(1., limit)).ceil()
+    }
+}
+
 /// Variable-height list geometry in whole logical points. Both representations
 /// use Fenwick trees. Seeks and single height corrections are logarithmic.
 pub struct Heights(Storage);

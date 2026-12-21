@@ -28,7 +28,7 @@ def main():
     for name in ("camera", "chevron-right", "copy", "shield-check", "search", "square-pen",
                  "message-square", "gauge", "settings", "monitor", "git-branch", "chevron-down", "pin",
                  "check", "loader", "circle-alert", "message-circle-question", "folder",
-                 "chevron-left", "file-diff", "ellipsis", "arrow-up", "refresh-cw", "clock", "help-circle",
+                 "chevron-left", "file-diff", "ellipsis", "arrow-up", "refresh-cw", "clock", "activity", "folder-tree", "help-circle",
                  "mic", "square", "x", "paperclip", "lock-keyhole"):
         match = re.search(rf'"{name}\.svg"\s*=>\s*br#"(.*?)"#;', icons, re.S)
         svg = match[1] if match else (CRATES / f"bruhs-ui/assets/icons/{name}.svg").read_text()
