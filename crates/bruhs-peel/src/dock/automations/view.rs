@@ -1,0 +1,454 @@
+use super::*;
+use peel::{document, input};
+
+pub(super) fn rows(items: Vec<Item>) -> Rows {
+    Rows::new(items)
+        .expect("unique automation rows")
+        .with_cells(60, |item, theme| {
+            let text = |key, value: &str, style| {
+                label(key, value).control_style(ControlStyle {
+                    text: style,
+                    ..Default::default()
+                })
+            };
+            column([
+                row([
+                    text("workflow-name", &item.label, theme.body),
+                    text(
+                        "workflow-state",
+                        item.trailing.as_deref().unwrap_or_default(),
+                        theme.secondary,
+                    )
+                    .width(90),
+                ])
+                .gap(8)
+                .height(20),
+                text(
+                    "workflow-trigger",
+                    item.detail.as_deref().unwrap_or_default(),
+                    theme.secondary,
+                )
+                .height(20),
+            ])
+            .padding_xy(12, 8)
+            .gap(4)
+        })
+}
+
+fn note(key: Key, value: impl Into<String>) -> View<Action> {
+    label(key, value.into()).control_style(ControlStyle {
+        text: appearance::theme().secondary,
+        wrap_label: true,
+        ..Default::default()
+    })
+}
+
+impl Tab {
+    fn info(self) -> (Key, &'static str, &'static str) {
+        match self {
+            Self::Local => ("automation-tab-local", "Workflows", icons::LIST_CHECKS),
+            Self::Scheduled => ("automation-tab-scheduled", "Scheduled tasks", icons::CLOCK),
+            Self::Agents => ("automation-tab-agents", "Other triggers", icons::ACTIVITY),
+            Self::Grants => ("automation-tab-grants", "Permissions", icons::USERS),
+        }
+    }
+    fn empty(self) -> &'static str {
+        match self {
+            Self::Local => "No saved workflows in this workspace.",
+            Self::Scheduled => "No scheduled tasks yet.",
+            Self::Agents => "No other triggers configured.",
+            Self::Grants => "No permissions available.",
+        }
+    }
+}
+
+impl Sidebar {
+    fn automation_tabs(&self, sidebar: bool) -> Vec<View<Action>> {
+        let page = &self.dock.automations;
+        let theme = appearance::theme();
+        [Tab::Local, Tab::Scheduled, Tab::Agents, Tab::Grants]
+            .into_iter()
+            .filter(|tab| match tab {
+                Tab::Local | Tab::Grants => self.dock.library.available(),
+                _ => page.host.is_some(),
+            })
+            .map(|tab| {
+                let (key, title, icon) = tab.info();
+                let control = button(key, title, edit(Edit::Tab(tab)))
+                    .height(32)
+                    .enabled(!page.loading)
+                    .control_style(ControlStyle {
+                        text: if sidebar {
+                            theme.body
+                        } else {
+                            appearance::small_action()
+                        },
+                        leading: sidebar,
+                        centered: !sidebar,
+                        svg: sidebar.then(|| appearance::icon(icon, "").bytes),
+                        svg_spacing: 8,
+                        text_padding: sidebar.then_some((8, 0)),
+                        ..Default::default()
+                    });
+                if tab == page.tab {
+                    control.background(theme.selection).corner_radius(7)
+                } else {
+                    control
+                }
+            })
+            .collect()
+    }
+    pub(crate) fn automation_sidebar(&self) -> View<Action> {
+        column(self.automation_tabs(true).into_iter().chain([spacer()]))
+            .gap(4)
+            .padding(8)
+    }
+
+    pub(in crate::dock) fn automation_view(&self, compact: bool) -> View<Action> {
+        let page = &self.dock.automations;
+        let mut children = vec![row([
+            self.dock_back(compact),
+            heading("automation-heading", page.tab.info().1),
+            button("automation-reload", "Refresh", edit(Edit::Reload))
+                .width(74)
+                .enabled(!page.loading),
+            button("automation-chat", "Chat", action(Event::Chat)).width(48),
+        ])
+        .height(if compact { 44 } else { 32 })
+        .center_items()];
+        if compact || !self.visible {
+            let mut tabs = self.automation_tabs(false);
+            while !tabs.is_empty() {
+                children.push(row(tabs.drain(..2.min(tabs.len()))).height(32).gap(6));
+            }
+        }
+        let writable = page.tab == Tab::Scheduled
+            && page.data.remote.is_some()
+            && self.can_change_automations();
+        if page.loading || page.fetching {
+            children.push(
+                note(
+                    "automation-loading",
+                    if page.loading {
+                        "Loading workflows…"
+                    } else {
+                        "Loading run history…"
+                    },
+                )
+                .height(26),
+            );
+        }
+        if let Some(error) = page.error.as_ref().or(page.data.error.as_ref()) {
+            children.push(note("automation-error", error).height(44));
+        }
+        if page.loading {
+            children.push(spacer());
+        } else if let Some(detail) = &page.detail {
+            if page.active.is_some() {
+                let mut controls = vec![
+                    button("automation-back", "Back", edit(Edit::Back)),
+                    button(
+                        "automation-history",
+                        if page.history { "Details" } else { "History" },
+                        edit(Edit::History),
+                    ),
+                ];
+                if let Some(task) = page.task().filter(|_| writable && !page.history) {
+                    if !matches!(task.source.kind, SourceKind::Webhook) {
+                        controls.push(button("automation-edit", "Edit", edit(Edit::Modify)));
+                    }
+                    controls.push(button(
+                        "automation-toggle",
+                        if task.enabled() { "Pause" } else { "Resume" },
+                        edit(Edit::Toggle),
+                    ));
+                }
+                children.push(row(controls).height(34).gap(6));
+            }
+            children.push(document(
+                "automation-detail",
+                if page.history { "History" } else { "Details" },
+                detail.clone(),
+            ));
+        } else {
+            if writable {
+                let project = self.threads[&self.current].reply.project_path();
+                let available = std::path::Path::new(project).is_absolute();
+                children.push(
+                    row([
+                        note(
+                            "automation-project",
+                            if available {
+                                project
+                            } else {
+                                "Choose a project in Chat to create a task."
+                            },
+                        ),
+                        button("automation-new", "New task", edit(Edit::New))
+                            .width(104)
+                            .enabled(available)
+                            .background(appearance::theme().selection)
+                            .corner_radius(7),
+                    ])
+                    .center_items()
+                    .gap(10)
+                    .height(if compact { 48 } else { 34 }),
+                );
+            }
+            if page.rows.items().is_empty() {
+                if page.data.error.is_none() {
+                    children.push(note("automation-empty", page.tab.empty()).height(38));
+                }
+                children.push(spacer());
+            } else {
+                children.push(
+                    list_box(LIST, page.tab.info().1, page.rows.clone(), |key| {
+                        edit(Edit::Open(key))
+                    })
+                    .initial_selection(page.first)
+                    .wrap_navigation(),
+                );
+            }
+        }
+        let main = column(children)
+            .gap(10)
+            .padding(if compact { 10 } else { 18 });
+        row((self.visible && !compact)
+            .then(|| self.sidebar(false))
+            .into_iter()
+            .chain([main]))
+        .gap(0)
+    }
+}
+
+impl Editor {
+    fn fields(&self) -> Vec<View<Action>> {
+        let theme = appearance::theme();
+        let mut children = vec![
+            heading(
+                "automation-dialog-title",
+                if self.new {
+                    "New scheduled task"
+                } else {
+                    "Edit scheduled task"
+                },
+            )
+            .height(26),
+            note(
+                "automation-folder",
+                std::path::Path::new(&self.original.agent.project_path)
+                    .file_name()
+                    .and_then(|name| name.to_str())
+                    .unwrap_or(&self.original.agent.project_path),
+            )
+            .height(22),
+            input("automation-title", "Task title", &self.title, |text| {
+                edit(Edit::Field(Field::Title, text))
+            })
+            .height(34),
+            note(
+                "automation-prompt-label",
+                if self.locked {
+                    "Task instructions · shared agent stays unchanged"
+                } else {
+                    "Agent instructions"
+                },
+            )
+            .height(24),
+            peel::editor(
+                "automation-prompt",
+                "Task prompt",
+                self.id,
+                &self.prompt,
+                |text| edit(Edit::Field(Field::Prompt, text)),
+            )
+            .control_style(ControlStyle {
+                text_padding: Some((10, 8)),
+                fill: Some(theme.surface),
+                ..appearance::outline(&theme, theme.surface)
+            }),
+        ];
+        let options = [
+            (Timing::Keep, "automation-keep", "Keep"),
+            (Timing::Every, "automation-every", "Interval"),
+            (Timing::Daily, "automation-daily", "Daily"),
+            (Timing::Once, "automation-once", "Once"),
+        ];
+        children.push(
+            row(options
+                .into_iter()
+                .filter(|(choice, ..)| *choice != Timing::Keep || !self.new)
+                .map(|(choice, key, title)| {
+                    let selected = self.timing == choice;
+                    let control = button(key, title, edit(Edit::Timing(choice)))
+                        .radio_group("automation-timing", selected);
+                    if selected {
+                        control.background(theme.selection).corner_radius(7)
+                    } else {
+                        control
+                    }
+                }))
+            .gap(5)
+            .height(32),
+        );
+        if self.timing == Timing::Keep {
+            children.push(
+                note(
+                    "automation-existing",
+                    record::schedule(&self.original.source.kind),
+                )
+                .height(34),
+            );
+        } else {
+            let caption = match self.timing {
+                Timing::Every => "Every (minutes)",
+                Timing::Daily => "At (HH:MM)",
+                _ => "UTC (YYYY-MM-DD HH:MM)",
+            };
+            let mut timing = vec![
+                note("automation-time-label", caption),
+                input("automation-time", caption, self.schedule(), |text| {
+                    edit(Edit::Field(Field::Schedule, text))
+                }),
+            ];
+            if self.timing == Timing::Daily {
+                timing.push(input("automation-zone", "Time zone", &self.zone, |text| {
+                    edit(Edit::Field(Field::Zone, text))
+                }));
+            }
+            children.push(row(timing).gap(6).height(34).center_items());
+        }
+        children.push(
+            button(
+                if self.checking {
+                    "automation-model-load"
+                } else {
+                    "automation-model"
+                },
+                if self.checking {
+                    "Loading models…".into()
+                } else {
+                    format!("Model · {}", self.model)
+                },
+                edit(Edit::NextModel),
+            )
+            .enabled(
+                !self.locked
+                    && !self.models.is_empty()
+                    && (self.models.len() > 1 || !self.models.contains(&self.model)),
+            )
+            .height(32),
+        );
+        children
+    }
+}
+
+impl Automations {
+    pub(in crate::dock) fn dialog(&self, bounds: Rect) -> Option<Dialog<Action>> {
+        let form = self.editor.as_ref()?;
+        let snapshot = self.data.remote.as_ref()?;
+        let theme = appearance::theme();
+        let width = (bounds.width - 24.).clamp(0., 560.);
+        let height = (bounds.height - 24.).clamp(0., if form.discard { 185. } else { 560. });
+        let mut children = Vec::new();
+        let (cancel, submit, key, event, enabled) = if form.discard {
+            children.push(heading("automation-dialog-title", "Discard changes?").height(32));
+            children.push(note(
+                "automation-discard-message",
+                "Your changes to this task haven’t been saved.",
+            ));
+            (
+                "Keep editing",
+                "Discard",
+                "automation-discard",
+                Edit::Discard,
+                true,
+            )
+        } else if let Some(intent) = &form.plan {
+            let (task, title, confirm, back) = match intent {
+                Intent::Save(task) => (
+                    task.as_ref(),
+                    if task.enabled() {
+                        "Review changes to active task"
+                    } else {
+                        "Review paused task"
+                    },
+                    "Save task",
+                    "Back",
+                ),
+                Intent::Toggle(true) => {
+                    (&form.original, "Resume scheduled task?", "Resume", "Cancel")
+                }
+                Intent::Toggle(false) => {
+                    (&form.original, "Pause scheduled task?", "Pause", "Cancel")
+                }
+            };
+            children.push(heading("automation-dialog-title", title).height(32));
+            children.push(document(
+                "automation-review-detail",
+                "Review scheduled task",
+                record::task(snapshot, task, true),
+            ));
+            (back, confirm, "automation-confirm", Edit::Confirm, true)
+        } else {
+            children = form.fields();
+            (
+                "Cancel",
+                "Review",
+                "automation-review",
+                Edit::Review,
+                !form.checking && form.models.contains(&form.model),
+            )
+        };
+        if let Some(error) = form
+            .access_error
+            .as_ref()
+            .or(form.error.as_ref())
+            .filter(|_| !form.discard)
+        {
+            children.push(note("automation-form-error", error).height(42));
+        } else if form.plan.is_none() && !form.discard {
+            let hint = if !form.checking && !form.models.contains(&form.model) {
+                "Select an available model before saving."
+            } else if form.new {
+                "Starts paused. Each event needs approval before it runs."
+            } else {
+                "Review the schedule and access before saving."
+            };
+            children.push(note("automation-form-hint", hint).height(38));
+        }
+        children.push(
+            row([
+                spacer(),
+                button("automation-cancel", cancel, edit(Edit::Cancel))
+                    .width(116)
+                    .enabled(!form.saving),
+                button(
+                    key,
+                    if form.saving { "Saving…" } else { submit },
+                    edit(event),
+                )
+                .width(104)
+                .enabled(enabled && !form.saving)
+                .background(theme.selection)
+                .corner_radius(8),
+            ])
+            .gap(8)
+            .height(34),
+        );
+        Some(Dialog {
+            bounds: Rect {
+                x: (bounds.width - width) * 0.5,
+                y: (bounds.height - height) * 0.5,
+                width,
+                height,
+            },
+            body: column(children)
+                .gap(9)
+                .padding(18)
+                .background(theme.surface)
+                .corner_radius(14),
+            dismiss: edit(Edit::Cancel),
+        })
+    }
+}

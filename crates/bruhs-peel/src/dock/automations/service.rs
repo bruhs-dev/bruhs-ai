@@ -1,0 +1,289 @@
+use super::*;
+use bruhs_models::{
+    crew::agent_run_level, delivery::writer_catalog::WriterCatalog, ids::validate_id,
+};
+use serde::Deserialize;
+use std::{collections::HashSet, path::Path};
+
+/// Access to the owner's background service. All calls run off the UI thread.
+pub trait AutomationHost: Send + Sync {
+    /// Load the current agents, sources, subscriptions and recent run receipts.
+    fn snapshot(&self) -> Result<ReactiveSnapshot, String>;
+    /// Load a page of run history for a saved agent.
+    fn runs(&self, agent: &str) -> Result<Vec<ReactiveRun>, String>;
+    /// Inspect existing workspace trust without granting access.
+    fn trusted(&self, project: &str) -> bool;
+    /// Discover the models the owner can select for this project.
+    fn models(&self, project: &str) -> Result<WriterCatalog, String>;
+    /// Commit one reviewed schedule change and return the server's resulting snapshot.
+    fn change(&self, command: ReactiveCommand) -> Result<ReactiveSnapshot, String>;
+}
+
+impl crate::chat::DesktopServices {
+    /// Offer service-backed scheduled tasks alongside saved local workflows.
+    #[must_use]
+    pub fn with_automations(mut self, host: impl AutomationHost + 'static) -> Self {
+        self.automations = Some(Arc::new(host));
+        self
+    }
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Local {
+    automation_state: library::load::Object<AutomationState>,
+}
+
+#[derive(Default)]
+pub(crate) struct Data {
+    pub(super) local: Arc<AutomationState>,
+    pub(super) local_loaded: bool,
+    pub(super) remote: Option<ReactiveSnapshot>,
+    pub(super) error: Option<String>,
+}
+
+fn unique<'a>(mut ids: impl Iterator<Item = &'a str>) -> bool {
+    let mut seen = HashSet::new();
+    ids.all(|id| !id.trim().is_empty() && !id.chars().any(char::is_control) && seen.insert(id))
+}
+
+pub(super) fn validate(snapshot: ReactiveSnapshot) -> Result<ReactiveSnapshot, String> {
+    if !unique(snapshot.agents.iter().map(|a| a.id.as_str()))
+        || !unique(snapshot.sources.iter().map(|a| a.id.as_str()))
+        || !unique(snapshot.subscriptions.iter().map(|a| a.id.as_str()))
+        || snapshot.subscriptions.iter().any(|s| {
+            validate_id(&s.id).is_err()
+                || validate_id(&s.agent_id).is_err()
+                || validate_id(&s.source_id).is_err()
+                || !snapshot.agents.iter().any(|a| a.id == s.agent_id)
+                || !snapshot.sources.iter().any(|a| a.id == s.source_id)
+        })
+    {
+        return Err("The background service returned ambiguous automation records.".into());
+    }
+    Ok(snapshot)
+}
+
+pub(super) fn load(path: Option<&Path>, host: Option<&dyn AutomationHost>) -> Data {
+    let mut data = Data::default();
+    let mut errors = Vec::new();
+    if let Some(path) = path {
+        match library::load::workspace::<Local>(path) {
+            Ok(local)
+                if unique(
+                    local
+                        .automation_state
+                        .0
+                        .workflows
+                        .iter()
+                        .map(|w| w.id.as_str()),
+                ) =>
+            {
+                data.local = Arc::new(local.automation_state.0);
+                data.local_loaded = true;
+            }
+            _ => errors.push("Couldn’t read local workflows.".to_owned()),
+        }
+    }
+    if let Some(host) = host {
+        match host.snapshot().and_then(validate) {
+            Ok(snapshot) => data.remote = Some(snapshot),
+            Err(error) => errors.push(error),
+        }
+    }
+    if !errors.is_empty() {
+        data.error = Some(errors.join(" "));
+    }
+    data
+}
+
+pub(super) fn models(host: &dyn AutomationHost, project: &str) -> Result<Vec<String>, String> {
+    if !Path::new(project).is_absolute() || !host.trusted(project) {
+        return Err("Choose a trusted project folder before setting up a schedule.".into());
+    }
+    let models = host
+        .models(project)?
+        .models
+        .into_iter()
+        .filter(|m| !m.provider.is_external() && !m.is_legacy)
+        .map(|m| m.id)
+        .collect::<Vec<_>>();
+    if models.is_empty() {
+        Err("Enable a Claude or Codex model for this project in Providers.".into())
+    } else {
+        Ok(models)
+    }
+}
+
+#[derive(Clone)]
+pub(super) enum Intent {
+    Save(Box<AutomationSetup>),
+    Toggle(bool),
+}
+
+pub(super) fn setup(snapshot: &ReactiveSnapshot, id: &str) -> Option<AutomationSetup> {
+    let sub = snapshot.subscriptions.iter().find(|sub| sub.id == id)?;
+    AutomationSetup::from_subscription(snapshot, sub)
+}
+
+pub(super) fn destination<'a>(
+    snapshot: &'a ReactiveSnapshot,
+    task: &AutomationSetup,
+) -> Option<&'a TaskThreadChoice> {
+    snapshot
+        .selected_task_threads
+        .as_ref()?
+        .get(&task.subscription.id)
+}
+
+pub(super) fn model<'a>(snapshot: &'a ReactiveSnapshot, task: &'a AutomationSetup) -> &'a str {
+    destination(snapshot, task)
+        .and_then(|dest| {
+            dest.desktop_model
+                .as_deref()
+                .or(dest.agent_model.as_deref())
+        })
+        .unwrap_or(&task.agent.model)
+}
+
+pub(super) fn shared(snapshot: &ReactiveSnapshot, setup: &AutomationSetup) -> bool {
+    destination(snapshot, setup).is_some()
+        || snapshot
+            .bruhs
+            .iter()
+            .any(|bruh| bruh.agent_id == setup.agent.id)
+        || snapshot
+            .subscriptions
+            .iter()
+            .any(|s| s.id != setup.subscription.id && s.agent_id == setup.agent.id)
+}
+
+pub(super) fn commit(
+    host: &dyn AutomationHost,
+    before: &ReactiveSnapshot,
+    id: &str,
+    intent: Intent,
+) -> Result<ReactiveSnapshot, String> {
+    let current = validate(host.snapshot()?)?;
+    let old = setup(before, id);
+    let conflict = "This automation changed. Cancel and refresh before editing it.";
+    if setup(&current, id) != old
+        || before.task_threads.get(id) != current.task_threads.get(id)
+        || before
+            .selected_task_threads
+            .as_ref()
+            .and_then(|m| m.get(id))
+            != current
+                .selected_task_threads
+                .as_ref()
+                .and_then(|m| m.get(id))
+        || old.as_ref().is_some_and(|task| {
+            agent_run_level(Some(before), &task.agent.id, model(before, task))
+                != agent_run_level(Some(&current), &task.agent.id, model(&current, task))
+        })
+    {
+        return Err(conflict.into());
+    }
+    let (command, expected) = match intent {
+        Intent::Save(mut task) => {
+            if task.subscription.id != id || !task.source.kind.is_scheduled_task() {
+                return Err(conflict.into());
+            }
+            if let Some(original) = &old {
+                if task.agent.id != original.agent.id
+                    || task.agent.project_path != original.agent.project_path
+                    || task.subscription.auto_run != original.subscription.auto_run
+                    || (shared(&current, original) && task.agent != original.agent)
+                {
+                    return Err(conflict.into());
+                }
+                if task.source != original.source
+                    && current
+                        .subscriptions
+                        .iter()
+                        .any(|sub| sub.id != id && sub.source_id == task.source.id)
+                {
+                    task.source.id = bruhs_models::Uuid::new_v4().to_string();
+                    task.subscription.source_id.clone_from(&task.source.id);
+                }
+            } else if current.agents.iter().any(|a| a.id == task.agent.id)
+                || current.sources.iter().any(|s| s.id == task.source.id)
+                || task.enabled()
+                || task.subscription.auto_run
+            {
+                return Err(conflict.into());
+            }
+            check_access(host, &current, &task)?;
+            let enabled = old.as_ref().is_some_and(AutomationSetup::enabled);
+            let mut expected = (*task).clone();
+            expected.subscription.enabled = enabled;
+            (
+                ReactiveCommand::SaveScheduledTask {
+                    automation: task,
+                    enabled,
+                    signing_secret: None,
+                    destination: None,
+                },
+                expected,
+            )
+        }
+        Intent::Toggle(enabled) => {
+            let task = old.as_ref().ok_or(conflict)?;
+            if enabled == task.enabled() {
+                return Err(conflict.into());
+            }
+            if enabled {
+                if !task.source.kind.is_scheduled_task() {
+                    return Err(
+                        "Review this trigger in advanced settings before enabling it.".into(),
+                    );
+                }
+                check_access(host, &current, task)?;
+            }
+            let mut expected = task.clone();
+            expected.subscription.enabled = enabled;
+            if enabled {
+                expected.agent.enabled = true;
+                expected.source.enabled = true;
+            }
+            (
+                ReactiveCommand::SetAutomationEnabled {
+                    id: id.to_owned(),
+                    enabled,
+                },
+                expected,
+            )
+        }
+    };
+    let after = validate(host.change(command)?)?;
+    if setup(&after, id).as_ref() != Some(&expected) {
+        return Err("The change wasn’t confirmed. Refresh to check the saved state.".into());
+    }
+    Ok(after)
+}
+
+fn check_access(
+    host: &dyn AutomationHost,
+    snapshot: &ReactiveSnapshot,
+    task: &AutomationSetup,
+) -> Result<(), String> {
+    if destination(snapshot, task).is_some_and(|d| {
+        d.checkout != task.subscription.task_checkout || d.agent_id != task.agent.id
+    }) {
+        return Err("Review the selected conversation before enabling this task.".into());
+    }
+    if matches!(task.source.kind,SourceKind::Once{due_at} if due_at<=EpochMs::now()) {
+        return Err("Choose a future time before saving or resuming this task.".into());
+    }
+    task.subscription.task_checkout.validate()?;
+    if let TaskCheckout::Existing { path } = &task.subscription.task_checkout {
+        if !Path::new(path).is_absolute() || !host.trusted(path) {
+            return Err("The selected checkout is not trusted.".into());
+        }
+    }
+    let choices = models(host, &task.agent.project_path)?;
+    if !choices.iter().any(|id| id == model(snapshot, task)) {
+        return Err("The selected model isn’t available for this project.".into());
+    }
+    Ok(())
+}

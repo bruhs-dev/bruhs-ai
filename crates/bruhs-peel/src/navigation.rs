@@ -245,9 +245,11 @@ impl Sidebar {
                     Command::NavKnowledge | Command::NavPeople | Command::NavLife => {
                         self.dock.library.available()
                     }
+                    Command::NavAutomations => self.automations_available(),
                     Command::ReportBug => self.dock.about.is_some(),
                     Command::Capture => self.can_capture(),
-                    Command::NavInbox => self.dock.inbox.available(),
+                    Command::NavInbox => self.inbox_available(),
+                    Command::ImportConversation => self.can_import_conversation(),
                     Command::NewDocument | Command::NewWebClip => self.can_create_knowledge(),
                     Command::NewWhiteboard => {
                         board_project = self.new_board_project().map(str::to_owned);
@@ -620,11 +622,13 @@ impl Sidebar {
                             }
                         }
                     }
+                    Target::Command(Command::NavAutomations) => self.open_automations(false, cx),
                     Target::Command(Command::NavSearch) => self.open_search(cx),
                     Target::Command(Command::Capture) => {
                         cx.emit(self.capture_shortcut(Some(menu.restore)))
                     }
                     Target::Command(Command::NavInbox) => self.open_inbox(cx),
+                    Target::Command(Command::ImportConversation) => self.start_inbox_import(cx),
                     Target::Command(Command::NewDocument) => {
                         self.create_knowledge(Creation::Document, cx)
                     }

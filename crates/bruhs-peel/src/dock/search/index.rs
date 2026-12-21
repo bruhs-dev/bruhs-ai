@@ -153,14 +153,14 @@ struct Saved {
 #[derive(Default)]
 pub(crate) struct Catalog {
     pub(super) index: SearchIndex,
-    pub(super) captured_notes: HashSet<String>,
+    pub(super) captures: HashSet<(Kind, String)>,
     pub(super) large: bool,
 }
 
 pub(super) fn read(path: &Path) -> Result<Catalog, ()> {
     let saved: Saved = workspace(path)?;
     let mut docs = Vec::new();
-    let mut captured_notes = HashSet::new();
+    let mut captures = HashSet::new();
     for person in records(saved.people_cache.0.records, |p| &p.id)? {
         let count = person.observations.len();
         docs.push(Record::new(
@@ -182,13 +182,11 @@ pub(super) fn read(path: &Path) -> Result<Catalog, ()> {
             continue;
         }
         let (kind, label) = match capture.kind {
-            CaptureKind::Note => {
-                captured_notes.insert(capture.id.clone());
-                (Kind::Document, "Captured note")
-            }
+            CaptureKind::Note => (Kind::Document, "Captured note"),
             CaptureKind::MessageDraft => (Kind::Conversation, "Message draft"),
             _ => continue,
         };
+        captures.insert((kind, capture.id.clone()));
         docs.push(Record::new(
             capture.id,
             kind,
@@ -199,6 +197,9 @@ pub(super) fn read(path: &Path) -> Result<Catalog, ()> {
         ));
     }
     for item in records(saved.inbox_conversations, |c| &c.id)? {
+        if captures.contains(&(Kind::Conversation, item.id.clone())) {
+            return Err(());
+        }
         let names = item
             .participants
             .into_iter()
@@ -215,7 +216,7 @@ pub(super) fn read(path: &Path) -> Result<Catalog, ()> {
         ));
     }
     for doc in records(saved.knowledge_documents, |d| &d.id)? {
-        if captured_notes.contains(&doc.id) {
+        if captures.contains(&(Kind::Document, doc.id.clone())) {
             return Err(());
         }
         docs.push(Record::new(
@@ -252,7 +253,7 @@ pub(super) fn read(path: &Path) -> Result<Catalog, ()> {
     Ok(Catalog {
         large: super::pool::large(&docs, 0),
         index: SearchIndex::new(docs),
-        captured_notes,
+        captures,
     })
 }
 

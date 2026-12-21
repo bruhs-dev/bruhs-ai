@@ -1,0 +1,179 @@
+use super::mac::{
+    control, draft, enter, find_control, press, save_view, schedule_driver, shortcut, test_window,
+};
+use bruhs_peel::chat::{desktop_with_files, DesktopServices, FileStore};
+use dispatch2::{DispatchQueue, DispatchTime};
+use objc2_app_kit::{NSTextField, NSTextInputClient, NSTextView, NSWindow};
+use objc2_foundation::{NSRange, NSString};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    time::{Duration, Instant},
+};
+
+const TOPIC: &str = "Orchard inspection";
+const BODY: &str = "Will the greenhouse be open on Thursday?";
+const REPLY: &str = "Yes, we should arrive by noon.";
+
+fn write(editor: &NSTextView, text: &str) {
+    // SAFETY: This main-thread fixture owns the focused editor and replaces its full UTF-16 range.
+    unsafe {
+        editor.insertText_replacementRange(
+            &NSString::from_str(text),
+            NSRange::new(0, editor.string().length()),
+        );
+    }
+}
+
+fn type_field(window: &NSWindow, key: &str, text: &str) {
+    let field = control(window, key)
+        .downcast::<NSTextField>()
+        .expect("input");
+    assert!(window.makeFirstResponder(Some(&field)));
+    let editor = field
+        .currentEditor()
+        .expect("focused field")
+        .downcast::<NSTextView>()
+        .expect("text input");
+    write(&editor, text);
+}
+
+fn advance(step: usize, dir: &Path, path: &Path) -> Option<usize> {
+    let window = test_window();
+    let w = &*window;
+    let capture = |name: &str| {
+        save_view(
+            &w.contentView().expect("content"),
+            &dir.join(format!("{name}.png")),
+        )
+    };
+    let ready = [
+        "draft",
+        "local-from",
+        "local-reply",
+        "local-threads",
+        "search-results",
+        "local-reply",
+        "local-reply",
+        "local-threads",
+    ];
+    if find_control(w, ready[step]).is_none() {
+        assert!(
+            find_control(w, "local-error").is_none(),
+            "could not save conversation"
+        );
+        return Some(step);
+    }
+    let disk = || serde_json::from_slice::<serde_json::Value>(&fs::read(path).unwrap()).unwrap();
+    match step {
+        0 => {
+            let chat = draft(w);
+            assert!(w.makeFirstResponder(Some(&chat)));
+            write(&chat, "Keep this chat draft");
+            assert!(shortcut(w, "k", 40, false));
+            type_field(w, "command-query", "Import conversation");
+            enter(w);
+        }
+        1 => {
+            assert!(control(w, "local-from")
+                .downcast::<NSTextField>()
+                .unwrap()
+                .currentEditor()
+                .is_some());
+            type_field(w, "local-from", "Avery");
+            type_field(w, "local-address", "avery@example.test");
+            type_field(w, "local-subject", TOPIC);
+            let editor = control(w, "local-body").downcast::<NSTextView>().unwrap();
+            assert!(w.makeFirstResponder(Some(&editor)));
+            write(&editor, BODY);
+            capture("import");
+            press(w, "local-import-save");
+        }
+        2 => {
+            let editor = control(w, "local-reply").downcast::<NSTextView>().unwrap();
+            assert!(w.makeFirstResponder(Some(&editor)));
+            write(&editor, REPLY);
+            capture("reply");
+            press(w, "local-back");
+        }
+        3 => {
+            let saved = disk();
+            let msg = &saved["inbox_conversations"][0]["messages"][1];
+            assert_eq!(msg["body"], REPLY);
+            assert_eq!(msg["send_state"], "draft");
+            capture("list");
+            assert!(shortcut(w, "f", 3, true));
+            type_field(w, "search-query", "greenhouse");
+        }
+        4 => {
+            enter(w);
+        }
+        5 => {
+            let editor = control(w, "local-reply").downcast::<NSTextView>().unwrap();
+            assert_eq!(editor.string().to_string(), REPLY);
+            assert!(w.firstResponder().as_deref() == Some(&*editor));
+            assert!(shortcut(w, "\r", 36, false));
+        }
+        6 => {
+            let disk = disk();
+            let row = &disk["inbox_conversations"][0];
+            assert_eq!(row["messages"].as_array().unwrap().len(), 2);
+            assert_eq!(row["messages"][1]["send_state"], "sent");
+            assert!(row["messages"][1]["external_id"].is_null());
+            capture("logged");
+            press(w, "local-back");
+        }
+        7 => {
+            press(w, "local-chat");
+            assert_eq!(draft(w).string().to_string(), "Keep this chat draft");
+            return None;
+        }
+        _ => unreachable!(),
+    }
+    Some(step + 1)
+}
+
+fn drive(root: bruhs_os::temp::TempDir, dir: PathBuf, step: usize, deadline: Instant) {
+    let result = std::panic::catch_unwind(|| {
+        assert!(Instant::now() < deadline, "local Inbox stalled at {step}");
+        advance(step, &dir, &root.path().join("desktop.json"))
+    });
+    if let Ok(Some(next)) = result {
+        DispatchQueue::main()
+            .after(
+                DispatchTime::try_from(Duration::from_millis(100)).unwrap(),
+                move || drive(root, dir, next, deadline),
+            )
+            .expect("schedule local Inbox step");
+        return;
+    }
+    drop(root);
+    if result.is_ok() {
+        println!("AppKit local Inbox passed");
+    }
+    std::process::exit(i32::from(result.is_err()));
+}
+
+pub(super) fn run(dir: PathBuf) -> std::io::Result<()> {
+    let root = bruhs_os::temp::tempdir()?;
+    let project = root.path().join("Orchard");
+    fs::create_dir(&project)?;
+    fs::create_dir_all(&dir)?;
+    let path = root.path().join("desktop.json");
+    let services = DesktopServices::from(FileStore::new(|_, _| unreachable!(), |_| false))
+        .with_desktop_workspace(path.clone())
+        .with_live_store(path);
+    let model = desktop_with_files(
+        Some(root.path()),
+        Some(&project),
+        "codex/fixture".into(),
+        |_| unreachable!(),
+        None,
+        services,
+        |_| unreachable!(),
+    )?;
+    schedule_driver(true, move || {
+        drive(root, dir, 0, Instant::now() + Duration::from_secs(14))
+    });
+    peel::run("Peel checks", 1120, 760, model)
+}

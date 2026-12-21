@@ -1327,3 +1327,52 @@ fn apple_command_records_revalidate_a_document_before_opening_a_saved_link() {
     assert!(ui.node("knowledge-detail").is_none());
     assert_eq!(std::fs::read(path).unwrap(), removed);
 }
+
+#[test]
+fn apple_agent_workflows_palette_reads_saved_steps_and_audit_without_starting_a_job() {
+    let mut state = bruhs_models::AutomationState::default();
+    let (id, _) =
+        state.create_workflow_preview("Focus block", bruhs_models::focus_workflow_operations(1), 1);
+    assert!(state
+        .audit
+        .iter()
+        .any(|entry| entry.workflow_id.as_deref() == Some(&id)));
+    let dir = bruhs_os::temp::tempdir().unwrap();
+    let path = dir.path().join("desktop.json");
+    let bytes =
+        serde_json::to_vec(&serde_json::json!({"threads":[],"automation_state":state})).unwrap();
+    std::fs::write(&path, &bytes).unwrap();
+    let mut app = Sidebar::fixture();
+    app.dock.library.source = Some(path.clone());
+    let mut ui = Session::new(app, 1280., 760.);
+    ui.take_requests();
+    assert!(ui.input("draft", Input::Edit("keep this".into())));
+    assert!(ui.shortcut(primary(), Some("draft")));
+    assert!(ui.input(
+        "command-query",
+        Input::Edit("permissions, jobs & audit".into())
+    ));
+    assert!(
+        ui.input("command-query", Input::Activate),
+        "missing Agent workflows destination"
+    );
+    let job = ui.take_requests().pop().unwrap();
+    assert!(ui.complete(job.run().unwrap()));
+    assert!(ui.input("automation-list", Input::Activate));
+    let Control::Document { text, .. } = &ui.node("automation-detail").unwrap().control else {
+        panic!()
+    };
+    assert!(text.text().contains("Focus block"));
+    assert!(text.text().contains("Protected focus"));
+    assert!(ui.input("automation-history", Input::Activate));
+    let Control::Document { text, .. } = &ui.node("automation-detail").unwrap().control else {
+        panic!()
+    };
+    assert!(text.text().contains(&state.audit[0].message));
+    assert!(ui.node("automation-new").is_none());
+    assert!(ui.input("automation-chat", Input::Activate));
+    assert_eq!(ui.take_focus(), Some("draft"));
+    assert_eq!(ui.model().threads[&ui.model().current].draft, "keep this");
+    assert!(ui.take_requests().is_empty());
+    assert_eq!(std::fs::read(path).unwrap(), bytes);
+}

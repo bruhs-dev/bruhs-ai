@@ -6,6 +6,7 @@ fn destinations(
     library: bool,
     boards: bool,
     inbox: bool,
+    automations: bool,
 ) -> impl Iterator<Item = (u64, &'static str, Page)> {
     [
         (0, "Chat", Page::Chat),
@@ -21,6 +22,7 @@ fn destinations(
     .chain(library.then_some((6, "People", Page::People)))
     .chain(terminal.then_some((4, "Terminal", Page::Terminal)))
     .chain([(10, "Search", Page::Search)])
+    .chain(automations.then_some((11, "Agent workflows", Page::Automations)))
 }
 
 impl Sidebar {
@@ -32,7 +34,8 @@ impl Sidebar {
             terminal,
             self.dock.library.available(),
             self.dock.boards.storage.is_some(),
-            self.dock.inbox.available(),
+            self.inbox_available(),
+            self.automations_available(),
         )
         .find(|(_, _, target)| *target == self.dock.page)
         .expect("current workspace page")
@@ -42,7 +45,8 @@ impl Sidebar {
                 terminal,
                 self.dock.library.available(),
                 self.dock.boards.storage.is_some(),
-                self.dock.inbox.available(),
+                self.inbox_available(),
+                self.automations_available(),
             )
             .map(|(id, name, _)| {
                 let item = Item::new(id, name);
@@ -110,7 +114,8 @@ impl Sidebar {
             self.terminal.available(),
             self.dock.library.available(),
             self.dock.boards.storage.is_some(),
-            self.dock.inbox.available(),
+            self.inbox_available(),
+            self.automations_available(),
         )
         .find(|(key, _, _)| *key == id) else {
             return;
@@ -118,6 +123,7 @@ impl Sidebar {
         self.dock.overlay = Overlay::Closed;
         match destination {
             page @ (Page::Knowledge | Page::People) => self.open_library(page, cx),
+            Page::Automations => self.open_automations(false, cx),
             Page::Search => self.open_search(cx),
             Page::Boards => self.open_boards(cx),
             Page::Inbox => self.open_inbox(cx),

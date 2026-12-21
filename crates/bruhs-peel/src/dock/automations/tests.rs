@@ -1,0 +1,383 @@
+use super::*;
+use bruhs_models::delivery::writer_catalog::WriterCatalog;
+use peel::{Control, Input, Session, Shortcut};
+use std::sync::{
+    atomic::{AtomicBool, AtomicUsize, Ordering},
+    Mutex,
+};
+
+const PROJECT: &str = "/synthetic/orchard";
+
+#[derive(Default)]
+struct Host {
+    snapshot: Mutex<ReactiveSnapshot>,
+    untrusted: AtomicBool,
+    unavailable: AtomicBool,
+    fail: AtomicBool,
+    sent: AtomicUsize,
+}
+
+impl AutomationHost for Host {
+    fn snapshot(&self) -> Result<ReactiveSnapshot, String> {
+        Ok(self.snapshot.lock().unwrap().clone())
+    }
+    fn models(&self, project: &str) -> Result<WriterCatalog, String> {
+        assert_eq!(project, PROJECT);
+        Ok(if self.unavailable.load(Ordering::SeqCst) {
+            WriterCatalog::default()
+        } else {
+            WriterCatalog::saved_model_metadata()
+        })
+    }
+    fn trusted(&self, project: &str) -> bool {
+        project == PROJECT && !self.untrusted.load(Ordering::SeqCst)
+    }
+    fn runs(&self, agent: &str) -> Result<Vec<ReactiveRun>, String> {
+        let snapshot = self.snapshot.lock().unwrap();
+        let id = &snapshot.subscriptions[0].id;
+        assert_eq!(agent, snapshot.agents[0].id);
+        let run = |subscription: &str, result: &str| {
+            serde_json::from_value(serde_json::json!({
+            "id":subscription,"agent_id":agent,"subscription_id":subscription,
+            "status":"completed","thread_id":"synthetic-thread","prompt":"never show private payload",
+            "created_at":1000,"updated_at":2000,"not_before":1000,"result":result
+        })).unwrap()
+        };
+        Ok(vec![
+            run(id, "The orchard is ready."),
+            run("other", "private sibling result"),
+        ])
+    }
+    fn change(&self, command: ReactiveCommand) -> Result<ReactiveSnapshot, String> {
+        self.sent.fetch_add(1, Ordering::SeqCst);
+        if self.fail.load(Ordering::SeqCst) {
+            return Err("Not saved".into());
+        }
+        let mut data = self.snapshot.lock().unwrap();
+        match command {
+            ReactiveCommand::SaveScheduledTask {
+                automation,
+                enabled,
+                signing_secret: None,
+                destination: None,
+            } => {
+                assert_eq!(enabled, automation.enabled());
+                assert!(!automation.subscription.auto_run);
+                data.agents = vec![automation.agent];
+                data.sources = vec![automation.source];
+                data.subscriptions = vec![automation.subscription];
+            }
+            ReactiveCommand::SetAutomationEnabled { id, enabled } => {
+                assert_eq!(id, data.subscriptions[0].id);
+                data.subscriptions[0].enabled = enabled;
+                if enabled {
+                    data.agents[0].enabled = true;
+                    data.sources[0].enabled = true;
+                }
+            }
+            _ => panic!("unexpected service action"),
+        }
+        Ok(data.clone())
+    }
+}
+
+fn ui(host: &Arc<Host>, readonly: bool) -> Session<Sidebar> {
+    let mut model = Sidebar::fixture();
+    model
+        .threads
+        .get_mut(&model.current)
+        .unwrap()
+        .reply
+        .set_project_path(Some(PROJECT.into()));
+    model.dock.automations.host = Some(host.clone());
+    if readonly {
+        model.dock.library.source = Some(bruhs_os::temp::tempdir().unwrap().path().join("empty"));
+    }
+    let mut ui = Session::new(model, 1200., 800.);
+    ui.take_requests();
+    assert!(ui.shortcut(Shortcut::character(',', false, false), Some("draft")));
+    ui
+}
+fn finish(ui: &mut Session<Sidebar>) {
+    let mut work = ui.take_requests();
+    assert_eq!(work.len(), 1);
+    assert!(ui.complete(work.pop().unwrap().run().unwrap()));
+}
+fn press(ui: &mut Session<Sidebar>, key: Key) {
+    assert!(ui.input(key, Input::Activate), "{key}");
+}
+fn change(ui: &mut Session<Sidebar>, key: Key, text: &str) {
+    assert!(ui.input(key, Input::Edit(text.into())), "{key}");
+}
+fn doc(ui: &Session<Sidebar>, key: Key) -> String {
+    let Control::Document { text, .. } = &ui.node(key).unwrap().control else {
+        panic!("missing detail")
+    };
+    text.text()
+}
+fn open(host: &Arc<Host>) -> Session<Sidebar> {
+    let mut ui = ui(host, false);
+    press(&mut ui, "settings-scheduled");
+    finish(&mut ui);
+    ui
+}
+fn start(ui: &mut Session<Sidebar>) {
+    press(ui, "automation-new");
+    finish(ui);
+    change(ui, "automation-title", "Orchard report");
+    change(ui, "automation-prompt", "Review the harvest.");
+    press(ui, "automation-review");
+}
+fn fixture() -> ReactiveSnapshot {
+    let mut form = Editor::new(
+        1,
+        &ReactiveSnapshot::default(),
+        None,
+        PROJECT.into(),
+        WriterCatalog::saved_model_metadata().models[0].id.clone(),
+    );
+    form.models.push(form.model.clone());
+    form.change(Field::Title, "Harvest".into());
+    form.change(Field::Prompt, "Check apples".into());
+    let Intent::Save(task) = form.build().unwrap() else {
+        panic!()
+    };
+    ReactiveSnapshot {
+        agents: vec![task.agent],
+        sources: vec![task.source],
+        subscriptions: vec![task.subscription],
+        ..Default::default()
+    }
+}
+
+#[test]
+fn settings_and_apps_open_the_same_list_and_restore_keyboard_navigation() {
+    let host = Arc::new(Host::default());
+    let mut ui = ui(&host, false);
+    if cfg!(target_os = "macos") {
+        assert!(ui.input("settings-browser", Input::Down));
+        assert_eq!(ui.take_focus(), Some("settings-scheduled"));
+        assert!(ui.input("settings-scheduled", Input::Up));
+        assert_eq!(ui.take_focus(), Some("settings-browser"));
+    }
+    assert!(ui.input("settings-scheduled", Input::Down));
+    assert_eq!(ui.take_focus(), Some("settings-projects"));
+    assert!(ui.input("settings-projects", Input::Up));
+    assert_eq!(ui.take_focus(), Some("settings-scheduled"));
+    change(&mut ui, "settings-search", "recurring jobs");
+    press(&mut ui, "settings-results");
+    finish(&mut ui);
+    assert!(ui.node("automation-new").is_some());
+    press(&mut ui, "automation-tab-agents");
+    assert!(ui.node("automation-new").is_none());
+    ui.resize(390., 720.);
+    press(&mut ui, "automation-tab-scheduled");
+    assert!(ui.node("automation-new").is_some());
+    ui.resize(1200., 800.);
+    press(&mut ui, "automation-chat");
+    press(&mut ui, "apps");
+    assert!(ui.input("apps-list", Input::Up));
+    assert_eq!(ui.node("apps-list").unwrap().selected, Some(11));
+    press(&mut ui, "apps-list");
+    finish(&mut ui);
+    assert!(ui.node("automation-empty").is_some());
+    assert_eq!(host.sent.load(Ordering::SeqCst), 0);
+}
+
+#[test]
+fn schedule_create_review_edit_resume_pause_and_history_are_isolated() {
+    let host = Arc::new(Host::default());
+    let mut ui = open(&host);
+    start(&mut ui);
+    let review = doc(&ui, "automation-review-detail");
+    assert!(review.contains("Orchard report") && review.contains("Every hour"));
+    assert!(review.contains("Each event waits for your review"));
+    assert!(ui.dismiss_dialog());
+    assert_eq!(ui.take_focus(), Some("automation-title"));
+    assert!(ui.dismiss_dialog());
+    assert!(ui.node("automation-discard").is_some());
+    press(&mut ui, "automation-cancel");
+    press(&mut ui, "automation-daily");
+    change(&mut ui, "automation-time", "25:99");
+    press(&mut ui, "automation-review");
+    assert!(ui.node("automation-form-error").is_some());
+    change(&mut ui, "automation-time", "09:10");
+    change(&mut ui, "automation-zone", "America/Chicago");
+    press(&mut ui, "automation-review");
+    let review = doc(&ui, "automation-review-detail");
+    assert!(review.contains("Every day at 09:10 (America/Chicago)"));
+    assert_eq!(host.sent.load(Ordering::SeqCst), 0);
+    press(&mut ui, "automation-confirm");
+    assert!(!ui.input("automation-confirm", Input::Activate));
+    finish(&mut ui);
+    assert_eq!(
+        ui.node("automation-toggle").unwrap().control.name(),
+        "Resume"
+    );
+    let id = host.snapshot().unwrap().subscriptions[0].id.clone();
+    press(&mut ui, "automation-toggle");
+    assert!(ui.dismiss_dialog());
+    assert_eq!(host.sent.load(Ordering::SeqCst), 1);
+    press(&mut ui, "automation-toggle");
+    press(&mut ui, "automation-confirm");
+    finish(&mut ui);
+    assert_eq!(
+        ui.node("automation-toggle").unwrap().control.name(),
+        "Pause"
+    );
+    press(&mut ui, "automation-edit");
+    finish(&mut ui);
+    change(&mut ui, "automation-prompt", "Updated harvest.");
+    press(&mut ui, "automation-review");
+    press(&mut ui, "automation-confirm");
+    finish(&mut ui);
+    let updated = host.snapshot().unwrap();
+    let task = service::setup(&updated, &id).unwrap();
+    assert!(task.enabled());
+    assert_eq!(task.agent.instructions, "Updated harvest.");
+    assert_eq!(
+        record::schedule(&task.source.kind),
+        "Every day at 09:10 (America/Chicago)"
+    );
+    press(&mut ui, "automation-history");
+    finish(&mut ui);
+    let history = doc(&ui, "automation-detail");
+    assert!(history.contains("The orchard is ready."));
+    assert!(!history.contains("private"));
+    press(&mut ui, "automation-history");
+    host.untrusted.store(true, Ordering::SeqCst);
+    press(&mut ui, "automation-toggle");
+    press(&mut ui, "automation-confirm");
+    finish(&mut ui);
+    assert_eq!(
+        ui.node("automation-toggle").unwrap().control.name(),
+        "Resume"
+    );
+    assert_eq!(host.sent.load(Ordering::SeqCst), 4);
+    press(&mut ui, "automation-toggle");
+    press(&mut ui, "automation-confirm");
+    finish(&mut ui);
+    assert!(ui.node("automation-form-error").is_some());
+    assert_eq!(host.sent.load(Ordering::SeqCst), 4);
+}
+
+#[test]
+fn stale_or_untrusted_schedules_never_reach_the_service_and_preserve_drafts() {
+    let host = Arc::new(Host::default());
+    *host.snapshot.lock().unwrap() = fixture();
+    let mut ui = open(&host);
+    press(&mut ui, LIST);
+    press(&mut ui, "automation-edit");
+    finish(&mut ui);
+    change(&mut ui, "automation-prompt", "Unsent change");
+    press(&mut ui, "automation-review");
+    let saved = host.snapshot().unwrap();
+    host.snapshot.lock().unwrap().subscriptions[0].auto_run = true;
+    press(&mut ui, "automation-confirm");
+    finish(&mut ui);
+    assert!(ui.node("automation-form-error").is_some());
+    assert!(doc(&ui, "automation-review-detail").contains("Unsent change"));
+    *host.snapshot.lock().unwrap() = saved;
+    host.unavailable.store(true, Ordering::SeqCst);
+    press(&mut ui, "automation-confirm");
+    finish(&mut ui);
+    host.unavailable.store(false, Ordering::SeqCst);
+    host.untrusted.store(true, Ordering::SeqCst);
+    press(&mut ui, "automation-confirm");
+    finish(&mut ui);
+    assert_eq!(host.sent.load(Ordering::SeqCst), 0);
+    host.untrusted.store(false, Ordering::SeqCst);
+    host.fail.store(true, Ordering::SeqCst);
+    press(&mut ui, "automation-confirm");
+    finish(&mut ui);
+    assert!(doc(&ui, "automation-review-detail").contains("Unsent change"));
+    press(&mut ui, "automation-cancel");
+    assert!(ui.dismiss_dialog());
+    press(&mut ui, "automation-discard");
+    assert!(doc(&ui, "automation-detail").contains("Check apples"));
+    assert_eq!(host.sent.load(Ordering::SeqCst), 1);
+}
+
+#[test]
+fn read_only_snapshot_and_duplicate_records_do_not_offer_edits() {
+    let host = Arc::new(Host::default());
+    let mut snapshot = fixture();
+    *host.snapshot.lock().unwrap() = snapshot.clone();
+    let mut ui = ui(&host, true);
+    press(&mut ui, "settings-scheduled");
+    finish(&mut ui);
+    assert!(ui.node("automation-new").is_none());
+    press(&mut ui, LIST);
+    assert!(ui.node("automation-edit").is_none());
+    assert!(ui.node("automation-toggle").is_none());
+    snapshot.agents.push(snapshot.agents[0].clone());
+    *host.snapshot.lock().unwrap() = snapshot;
+    press(&mut ui, "automation-reload");
+    finish(&mut ui);
+    assert!(ui.node(LIST).is_none());
+    assert!(ui.node("automation-error").is_some());
+    assert_eq!(host.sent.load(Ordering::SeqCst), 0);
+}
+
+#[test]
+fn linked_task_review_uses_the_destination_model_and_keeps_the_agent_unchanged() {
+    let host = Arc::new(Host::default());
+    let mut saved = fixture();
+    let id = saved.subscriptions[0].id.clone();
+    let agent = saved.agents[0].clone();
+    let model = WriterCatalog::saved_model_metadata().models[1].id.clone();
+    let choice = TaskThreadChoice {
+        thread_id: bruhs_models::ids::ThreadId::try_from("synthetic-thread").unwrap(),
+        title: "Harvest conversation".into(),
+        checkout: TaskCheckout::Project,
+        agent_id: agent.id.clone(),
+        desktop_model: Some(model.clone()),
+        agent_model: None,
+    };
+    saved.selected_task_threads = Some([(id, choice)].into());
+    *host.snapshot.lock().unwrap() = saved;
+    let mut ui = open(&host);
+    press(&mut ui, LIST);
+    press(&mut ui, "automation-edit");
+    finish(&mut ui);
+    assert!(!ui.input("automation-model", Input::Activate));
+    change(
+        &mut ui,
+        "automation-prompt",
+        "Updated task instructions only",
+    );
+    press(&mut ui, "automation-review");
+    let review = doc(&ui, "automation-review-detail");
+    assert!(review.contains(&model) && review.contains("Harvest conversation"));
+    press(&mut ui, "automation-confirm");
+    finish(&mut ui);
+    let saved = host.snapshot().unwrap();
+    assert_eq!(saved.agents[0], agent);
+    assert_eq!(
+        saved.subscriptions[0].instructions,
+        "Updated task instructions only"
+    );
+}
+
+#[test]
+fn untrusted_project_explanation_survives_typing_and_stale_model_checks() {
+    let host = Arc::new(Host::default());
+    let mut ui = open(&host);
+    press(&mut ui, "automation-new");
+    let stale = ui.take_requests().pop().unwrap().run().unwrap();
+    assert!(ui.dismiss_dialog());
+    host.untrusted.store(true, Ordering::SeqCst);
+    press(&mut ui, "automation-new");
+    finish(&mut ui);
+    assert!(!ui.complete(stale));
+    change(&mut ui, "automation-title", "Harvest review");
+    press(&mut ui, "automation-once");
+    assert!(ui
+        .node("automation-form-error")
+        .unwrap()
+        .control
+        .name()
+        .contains("trusted"));
+    assert!(!ui.input("automation-review", Input::Activate));
+    assert_eq!(host.sent.load(Ordering::SeqCst), 0);
+}

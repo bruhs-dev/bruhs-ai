@@ -11,7 +11,7 @@ fn subject(value: &str) -> &str {
     }
 }
 
-fn timestamp(ms: i64) -> String {
+pub(in crate::dock::inbox) fn timestamp(ms: i64) -> String {
     calendar::wall_clock_from_instant(ms, calendar::local_offset_minutes_east).map_or_else(
         || "Unknown date".into(),
         |date| {
@@ -299,6 +299,9 @@ impl Browse {
 
 impl Inbox {
     pub(crate) fn sidebar(&self) -> View<Action> {
+        if let Some(local) = &self.local {
+            return local.sidebar();
+        }
         column([
             heading("mail-account-title", "Saved accounts").height(32),
             self.browse.accounts(),
@@ -308,6 +311,9 @@ impl Inbox {
 
 impl Sidebar {
     pub(crate) fn inbox_view(&self, compact: bool, bounds: Rect) -> View<Action> {
+        if let Some(local) = &self.dock.inbox.local {
+            return self.local_inbox_view(local, compact, bounds);
+        }
         if let Some(composer) = &self.dock.inbox.composer {
             return composer.view(bounds.width < 530.);
         }
@@ -323,6 +329,16 @@ impl Sidebar {
         let settings = button("mail-settings", "Accounts", open("mail-settings")).width(96);
         let refresh = button(REFRESH, "Refresh", change(Change::Refresh)).width(82);
         let mut header = vec![self.dock_back(compact), heading("mail-title", "Inbox")];
+        if self.dock.library.available() {
+            header.push(
+                button(
+                    "mail-local",
+                    "Local",
+                    edit(Edit::Local(local::Command::Local)),
+                )
+                .width(62),
+            );
+        }
         let mut parts = Vec::new();
         if narrow {
             parts.push(row([settings, spacer(), refresh]).height(32));

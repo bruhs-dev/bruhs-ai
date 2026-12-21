@@ -406,11 +406,8 @@ pub fn desktop_with_files(
         sidebar.titles.host = services.titles;
         sidebar.refresh();
     }
-    sidebar
-        .dock
-        .trusted
-        .host
-        .clone_from(&services.workspace_trust);
+    sidebar.dock.trusted.host = services.workspace_trust.clone();
+    sidebar.dock.automations.host = services.automations;
     sidebar.trust.host = services.workspace_trust;
     sidebar.dock.inbox.service = services.inbox;
     sidebar.layout.pictures.host = services.media;

@@ -188,6 +188,7 @@ impl Sidebar {
             Receipt::Saved(Kind::Note) if page == Page::Knowledge => {
                 self.library_event(library::Edit::Reload, cx)
             }
+            Receipt::Saved(Kind::MessageDraft) => self.local_captured(cx),
             Receipt::Saved(_) => {}
         }
         if page.agenda() && matches!(receipt, Receipt::Task(_) | Receipt::Event(_)) {
