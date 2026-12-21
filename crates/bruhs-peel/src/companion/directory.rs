@@ -7,6 +7,10 @@ fn inset(view: View<Action>) -> View<Action> {
 
 impl Inbox {
     pub(super) fn directory(&self, bounds: Rect) -> View<Action> {
+        #[cfg(target_os = "ios")]
+        if self.pages.tab == Tab::Create && self.phone_layout() {
+            return self.new_thread(bounds);
+        }
         let p = crate::appearance::prose_for(self.mode);
         let text = |index| TextStyle {
             size: scaled(p.body.size).min(18),

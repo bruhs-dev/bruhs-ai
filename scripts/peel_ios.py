@@ -70,6 +70,7 @@ def check_controls(uid, bundle, device, layout):
         ("paired-live", ["--paired", "--live"]),
         ("paired-recovery", ["--paired", "--recovery"]),
         ("pairing", ["--pairing"]),
+        ("paired-creation", ["--paired", "--creation"]),
         ("paired-sizing", ["--paired", "--sizing", "--rotate"]),
     )
     check_flows(uid, device, flows)

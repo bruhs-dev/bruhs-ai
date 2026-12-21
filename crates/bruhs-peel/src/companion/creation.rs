@@ -11,6 +11,8 @@ use paired::Failure;
 
 #[derive(Clone)]
 pub enum Event {
+    Verify,
+    Verified(Result<(), Failure>),
     Start,
     Reserved(Result<Outcome, Failure>),
     Check,
@@ -25,6 +27,43 @@ pub enum Event {
     Close,
 }
 
+#[derive(Default, PartialEq, Eq)]
+pub(super) enum Access {
+    #[default]
+    Ready,
+    Suspended,
+    Checking,
+    Retry,
+}
+
+impl Access {
+    pub(super) fn view(&self) -> Option<View<Action>> {
+        match self {
+            Self::Ready => None,
+            Self::Suspended => Some(spacer()),
+            Self::Checking => Some(label("creation-check", "Checking access…")),
+            Self::Retry => Some(
+                column([
+                    label("creation-offline", "Reconnect to continue your draft."),
+                    button(
+                        "retry-creation",
+                        "Try again",
+                        Action::Creation(Event::Verify),
+                    )
+                    .height(44),
+                    button(
+                        "disconnect",
+                        "Disconnect",
+                        Action::Connection(paired::Event::Disconnect),
+                    )
+                    .height(44),
+                ])
+                .padding(16),
+            ),
+        }
+    }
+}
+
 #[derive(Default)]
 pub(super) struct Opening {
     link: Option<Uuid>,
@@ -35,6 +74,7 @@ pub(super) struct Opening {
     review: Option<Arc<MobileLinkedDraft>>,
     continuing: bool,
     recovered: bool,
+    interrupted: bool,
     without_project: bool,
     error: Option<&'static str>,
     retry: bool,
@@ -208,7 +248,74 @@ impl Inbox {
         cx.emit(Action::Creation(Event::Received(Ok(link))));
     }
 
+    pub(super) fn creation_foreground(&mut self, active: bool, cx: &mut Context<Action>) {
+        if (self.pages.tab != pages::Tab::Create && self.opening.is_none())
+            || self.pages.connection.is_none()
+        {
+            return;
+        }
+        if active {
+            cx.emit(Action::Creation(Event::Verify));
+        } else {
+            cx.cancel("page");
+            cx.cancel("opening");
+            self.creation_access = Access::Suspended;
+            if let Some(opening) = &mut self.opening {
+                opening.interrupted = true;
+            }
+        }
+    }
+
     pub(super) fn create(&mut self, event: Event, cx: &mut Context<Action>) {
+        match event {
+            Event::Verify => {
+                if !self.foreground
+                    || !matches!(self.creation_access, Access::Retry | Access::Suspended)
+                {
+                    return;
+                }
+                let Some(connection) = &self.pages.connection else {
+                    return;
+                };
+                let read = connection.read.clone();
+                self.creation_access = Access::Checking;
+                cx.latest("opening", move || {
+                    let result = match read(pages::Request::CheckCreation) {
+                        Ok(pages::Data::CreationAllowed) => Ok(()),
+                        Ok(_) => Err(Failure::Unavailable),
+                        Err(reason) => Err(reason),
+                    };
+                    Action::Creation(Event::Verified(result))
+                });
+                return;
+            }
+            Event::Verified(result) => {
+                if !self.foreground || self.creation_access != Access::Checking {
+                    return;
+                }
+                match result {
+                    Ok(()) => {
+                        self.creation_access = Access::Ready;
+                        if let Some(opening) = &self.opening {
+                            if opening.link.is_some()
+                                && !opening.continuing
+                                && opening.error.is_none()
+                            {
+                                cx.emit(Action::Creation(Event::Check));
+                            }
+                        } else {
+                            self.pages.resume_creation(cx);
+                        }
+                    }
+                    Err(Failure::Unavailable) => self.creation_access = Access::Retry,
+                    Err(reason) => cx.emit(Action::Connection(paired::Event::Failed(reason))),
+                }
+                return;
+            }
+            Event::Reserved(_) | Event::Continued(_, _) => {}
+            _ if self.creation_access != Access::Ready => return,
+            _ => {}
+        }
         let recovering = self
             .opening
             .as_ref()
@@ -261,7 +368,7 @@ impl Inbox {
             return;
         }
         match event {
-            Event::Start => {}
+            Event::Verify | Event::Verified(_) | Event::Start => {}
             Event::Continue(link, choice) => {
                 if !self.foreground || !pending.reviewing(&link) {
                     return;
@@ -461,6 +568,7 @@ impl Inbox {
                 let selected = self.pages.draft.model.as_ref();
                 let matches = selected.is_none_or(|v| v.id.is_empty() || v.id == *model);
                 let confirmed = matches
+                    && !pending.interrupted
                     && !model_fallback
                     && !without_project
                     && !pending.without_project

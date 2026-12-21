@@ -247,6 +247,7 @@ impl Inbox {
             return;
         }
         self.foreground = active;
+        self.creation_foreground(active, cx);
         if let Some(queue) = &mut self.outbox {
             queue.activate(active);
         }

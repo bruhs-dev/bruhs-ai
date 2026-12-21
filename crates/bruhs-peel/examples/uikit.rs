@@ -836,7 +836,7 @@ mod ios {
         if std::env::args().any(|arg| arg == "--pairing") {
             return check_pairing(&root);
         }
-        if control(&root, "computers").is_some() {
+        if control(&root, "computers").is_some() && !super::live::expect_revoked() {
             assert!(control(&root, "error").is_none());
             assert!(control(&root, "empty").is_none());
             press(&root, "computers");

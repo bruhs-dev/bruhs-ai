@@ -353,6 +353,10 @@ fn catalog_with_feeds<
                     return Err(Failure::Access);
                 }
                 let data = match request {
+                    Request::CheckCreation => {
+                        thread::expiry(&initial, &before, client.host().expires_at_ms)?;
+                        return Ok(Data::CreationAllowed);
+                    }
                     Request::CheckPreview => {
                         thread::expiry(&initial, &before, client.host().expires_at_ms)?;
                         return Ok(Data::PreviewAllowed);

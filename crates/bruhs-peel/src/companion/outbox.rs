@@ -214,7 +214,9 @@ impl Inbox {
             && !self.reading
             && !self.commands.loading
             && !self.capture.active()
-            && !self.draft_failed
+            && self
+                .opened()
+                .is_some_and(|thread| !self.draft_errors.contains_key(&thread.id))
             && !text.trim().is_empty()
             && (state == SendState::Queue || (state == SendState::Send && !self.commands.review))
     }
@@ -499,6 +501,8 @@ impl Inbox {
                                         .is_some_and(|d| d.trim() == text)
                                     {
                                         drafts.values.remove(thread_id);
+                                        self.draft_errors.remove(thread_id);
+                                        self.refresh();
                                     }
                                 }
                                 if self.opened().is_some_and(|t| t.id == *thread_id)

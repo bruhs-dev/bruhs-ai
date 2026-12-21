@@ -16,6 +16,8 @@ use std::{
     time::{Duration, Instant},
 };
 
+#[path = "creation.rs"]
+mod creation;
 #[path = "recovery.rs"]
 mod recovery;
 #[path = "sizing.rs"]
@@ -37,11 +39,23 @@ thread_local! {
     static CLOSED: Cell<bool> = const { Cell::new(false) };
 }
 
+pub(super) fn expect_revoked() -> bool {
+    creation::expect_revoked()
+}
+
 pub(super) fn enabled() -> bool {
-    std::env::args().any(|arg| matches!(arg.as_str(), "--live" | "--recovery" | "--sizing"))
+    std::env::args().any(|arg| {
+        matches!(
+            arg.as_str(),
+            "--live" | "--recovery" | "--sizing" | "--creation"
+        )
+    })
 }
 
 pub(super) fn catalog() -> Catalog {
+    if creation::enabled() {
+        return creation::catalog();
+    }
     if sizing::enabled() {
         return sizing::catalog();
     }
@@ -118,6 +132,9 @@ struct Probe {
 }
 
 pub(super) fn check(root: &UIView) -> Option<&'static str> {
+    if creation::enabled() {
+        return creation::check(root);
+    }
     if sizing::enabled() {
         return sizing::check(root);
     }

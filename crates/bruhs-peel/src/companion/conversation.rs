@@ -136,8 +136,8 @@ impl Inbox {
             .connection
             .as_ref()
             .is_some_and(|c| c.submit.is_some());
-        let notice = if self.draft_failed {
-            Some("Couldn’t save this draft.")
+        let notice = if let Some(error) = self.draft_errors.get(&thread.id) {
+            Some(*error)
         } else if self.media_error.is_some() {
             self.media_error
         } else if enabled {

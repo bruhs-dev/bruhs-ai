@@ -1068,3 +1068,92 @@ fn phone_project_search_navigates_from_the_first_thread_with_an_empty_query() {
 
 #[path = "message_tests/live.rs"]
 mod live;
+
+#[test]
+fn failed_draft_stays_blocked_when_returning_to_its_thread() {
+    use crate::companion::paired::Failure;
+    let mut model = inbox(true, "");
+    let connection = model.pages.connection.as_mut().unwrap();
+    connection.submit = Some(Arc::new(|_| panic!("local edits only")));
+    connection.drafts.as_mut().unwrap().save = Arc::new(|thread, text| {
+        if thread == "test" && text == "Unsaved café" {
+            Err(Failure::Storage)
+        } else {
+            Ok(())
+        }
+    });
+    let Some(History::Ready(transcript)) = &model.history else {
+        panic!("loaded thread")
+    };
+    let first = transcript.source().clone();
+    let mut second = first.clone();
+    second.thread = model.threads[1].clone();
+    let mut ui = Session::new(model, 834., 1210.);
+    assert!(ui.input("message", Input::Edit("Unsaved café".into())));
+    assert!(!ui.input("send", Input::Activate));
+    assert!(ui.input("thread-sidebar", Input::Open(1)));
+    ui.dispatch(Action::Read(1, None, Some(Arc::new(second))));
+    assert!(ui.input("message", Input::Edit("Other message".into())));
+    assert!(ui.node("draft-mode").is_none());
+    assert!(ui.input("thread-sidebar", Input::Open(0)));
+    ui.dispatch(Action::Read(0, None, Some(Arc::new(first))));
+    assert!(
+        matches!(&ui.node("message").unwrap().control, Control::Editor{value,..} if value=="Unsaved café")
+    );
+    assert!(
+        ui.node("draft-mode").is_some(),
+        "switching threads forgot the failed draft save"
+    );
+    assert!(!ui.input("send", Input::Activate));
+    assert!(ui.input("message", Input::Edit("Saved".into())));
+    assert!(ui.node("draft-mode").is_none());
+    assert!(ui.node("send").unwrap().control.is_enabled());
+    assert!(ui.take_requests().is_empty());
+}
+
+#[test]
+fn draft_access_loss_closes_the_paired_session() {
+    use crate::companion::paired::{Failure, Paired};
+    let mut model = inbox(true, "Keep");
+    model
+        .pages
+        .connection
+        .as_mut()
+        .unwrap()
+        .drafts
+        .as_mut()
+        .unwrap()
+        .save = Arc::new(|_, _| Err(Failure::Access));
+    let mut ui = Session::new(Paired::with_test_inbox(model), 390., 844.);
+    assert!(ui.input("message", Input::Edit("Another line".into())));
+    assert!(
+        ui.node("error").is_some(),
+        "lost draft access left the thread visible"
+    );
+    assert!(ui.node("history").is_none());
+    assert!(ui.node("message").is_none());
+    assert!(ui.take_requests().is_empty());
+}
+
+#[test]
+fn accepted_prompt_keeps_the_draft_if_clearing_storage_fails() {
+    use crate::companion::{commands::Outcome, paired::Failure};
+    let mut model = inbox(true, "Ready");
+    let connection = model.pages.connection.as_mut().unwrap();
+    connection.submit = Some(Arc::new(|_| Ok(Outcome::Accepted)));
+    connection.drafts.as_mut().unwrap().save = Arc::new(|_, value| {
+        assert!(value.is_empty());
+        Err(Failure::Storage)
+    });
+    let mut ui = Session::new(model, 390., 844.);
+    assert!(ui.input("send", Input::Activate));
+    let receipt = ui.take_requests().pop().unwrap().run().unwrap();
+    assert!(ui.complete(receipt));
+    assert!(
+        matches!(&ui.node("message").unwrap().control,Control::Editor{value,..} if value=="Ready"),
+        "failed storage clear erased the local draft"
+    );
+    assert!(ui.node("draft-mode").is_some());
+    assert!(!ui.input("send", Input::Activate));
+    assert!(ui.take_requests().is_empty());
+}

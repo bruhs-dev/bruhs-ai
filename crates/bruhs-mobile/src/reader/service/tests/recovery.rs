@@ -270,3 +270,80 @@ fn reader_active_preview_rechecks_the_session_without_reloading_the_diff() {
     }
     assert!(ui.take_requests().is_empty());
 }
+
+fn creating(fake: &Fake) -> Session<Paired> {
+    {
+        let mut state = fake.0.lock().unwrap();
+        state.commands = Some(vec![]);
+        state.diff = true;
+    }
+    let mut ui = connect(fake);
+    assert!(ui.input("new-thread", Input::Activate));
+    finish(&mut ui);
+    assert!(ui.input("draft", Input::Edit("Keep café".into())));
+    ui
+}
+
+#[test]
+fn background_creation_rechecks_grants_before_resuming() {
+    let fake = Fake::default();
+    let mut ui = creating(&fake);
+    ui.set_active(false);
+    assert!(
+        ui.node("draft").is_none(),
+        "inactive creation exposed the draft"
+    );
+    assert!(ui.take_requests().is_empty());
+    ui.set_active(true);
+    assert!(ui.node("create-send").is_none());
+    finish_session_check(&mut ui, &fake);
+    assert!(
+        matches!(&ui.node("draft").unwrap().control,Control::Editor{value,..} if value=="Keep café")
+    );
+    ui.set_active(false);
+    fake.0.lock().unwrap().offline = true;
+    ui.set_active(true);
+    finish_session_check(&mut ui, &fake);
+    assert!(ui.node("draft").is_none());
+    fake.0.lock().unwrap().offline = false;
+    assert!(ui.input("retry-creation", Input::Activate));
+    finish_session_check(&mut ui, &fake);
+    assert!(
+        matches!(&ui.node("draft").unwrap().control,Control::Editor{value,..} if value=="Keep café")
+    );
+    ui.set_active(false);
+    fake.0.lock().unwrap().diff = false;
+    ui.set_active(true);
+    finish_session_check(&mut ui, &fake);
+    assert!(ui.node("error").is_some());
+    assert!(ui.node("draft").is_none());
+    assert!(ui.take_requests().is_empty());
+    assert!(fake.0.lock().unwrap().commands.as_ref().unwrap().is_empty());
+}
+
+#[test]
+fn interrupted_creation_resumes_without_sending_the_first_prompt() {
+    let fake = Fake::default();
+    let mut ui = creating(&fake);
+    assert!(ui.input("create-send", Input::Activate));
+    finish(&mut ui);
+    let late = ui.take_requests().pop().unwrap().run().unwrap();
+    ui.set_active(false);
+    assert!(
+        !ui.complete(late),
+        "inactive creation accepted a stale link"
+    );
+    assert!(ui.take_requests().is_empty());
+    ui.set_active(true);
+    finish_session_check(&mut ui, &fake);
+    finish(&mut ui);
+    finish(&mut ui);
+    assert!(ui.take_requests().is_empty());
+    assert!(
+        matches!(&ui.node("message").unwrap().control,Control::Editor{value,..} if value=="Keep café")
+    );
+    assert!(ui.node("draft-mode").is_some());
+    let state = fake.0.lock().unwrap();
+    assert_eq!(state.commands.as_ref().unwrap().len(), 1);
+    assert_eq!(state.drafts["created"], "Keep café");
+}
