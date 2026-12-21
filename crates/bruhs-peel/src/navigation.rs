@@ -3,6 +3,7 @@ use bruhs_models::logic::palette::{self, PaletteActionId as Command, PALETTE_ACT
 use bruhs_models::workspace_bridge::LowercaseQuery;
 use peel::{button, column, input, label, list_box, row, Context, Dialog, Item, Key, Rect, Rows};
 
+mod results;
 mod servers;
 #[cfg(test)]
 mod tests;
@@ -102,8 +103,16 @@ impl Menu {
             }
         };
         let theme = super::appearance::theme();
-        let width = (bounds.width - 24.).clamp(0., if scope { 360. } else { 640. });
-        let height = (bounds.height - 48.).clamp(0., if scope { 380. } else { 460. });
+        let commands = self.page == Page::Commands && self.servers.is_none();
+        let (max_width, max_height) = if commands {
+            (576., results::height(&self.rows))
+        } else if scope {
+            (360., 380.)
+        } else {
+            (640., 460.)
+        };
+        let width = (bounds.width - 24.).clamp(0., max_width);
+        let height = (bounds.height - 48.).clamp(0., max_height);
         let x = if scope && bounds.width >= bruhs_models::logic::layout::SM_BREAKPOINT {
             172.
         } else {
@@ -130,6 +139,9 @@ impl Menu {
             .height(32),
             results,
         ];
+        if commands {
+            contents.push(results::keys(self.rows.items().is_empty(), width));
+        }
         if scope {
             contents.push(label("scope-hint", "Shift + Return to toggle a project").height(24));
         }
@@ -176,7 +188,12 @@ impl Sidebar {
     fn menu_for(&self, page: Page, restore: Key, query: String) -> Menu {
         let mut rows = Vec::new();
         let mut targets = Vec::new();
-        let mut push = |row, target| {
+        let mut previous = None;
+        let mut push = |mut row: Item, target, group: &'static str| {
+            if page == Page::Commands && previous != Some(group) {
+                row = row.leading(group);
+                previous = Some(group);
+            }
             rows.push(row);
             targets.push(target);
         };
@@ -217,28 +234,32 @@ impl Sidebar {
                         .iter()
                         .position(|a| a.id == action.id)
                         .expect("catalog entry");
-                    push(
+                    let item =
                         Item::new(u64::try_from(key).expect("command index") * 4, action.label)
-                            .detail(action.group),
-                        Target::Command(action.action),
-                    );
+                            .detail(action.hint);
+                    push(item, Target::Command(action.action), action.group);
                 }
             }
         }
         if page == Page::Scope && needle.is_empty() {
-            push(Item::new(3, "All projects"), Target::All);
+            push(Item::new(3, "All projects"), Target::All, "Projects");
         }
         if page == Page::NewThread && needle.is_empty() {
             push(
                 Item::new(7, "Start without a project"),
                 Target::WithoutProject,
+                "Projects",
             );
         }
         if page == Page::NewThread
             && self.supports_scratch()
             && (needle.is_empty() || palette::text_matches_query("New scratch chat", needle))
         {
-            push(Item::new(11, "New scratch chat"), Target::Scratch);
+            push(
+                Item::new(11, "New scratch chat"),
+                Target::Scratch,
+                "Projects",
+            );
         }
         if page != Page::Commands || (!needle.is_empty() && link.is_none() && self.live.is_none()) {
             let lower = needle.to_lowercase();
@@ -260,7 +281,7 @@ impl Sidebar {
                     if page == Page::Scope && self.scope.contains(&index) {
                         item = item.trailing("✓");
                     }
-                    push(item, Target::Project(index));
+                    push(item, Target::Project(index), "Projects");
                 }
             }
         }
@@ -294,14 +315,20 @@ impl Sidebar {
                     Item::new(thread.key * 4 + 2, thread.title.as_str())
                         .detail(if place.is_empty() { "Chat" } else { place }),
                     Target::Thread(thread.key),
+                    "Threads",
                 );
             }
         }
+        let rows = Rows::new(rows).expect("unique navigation targets");
         Menu {
             page,
             restore,
             query,
-            rows: Rows::new(rows).expect("unique navigation targets"),
+            rows: if page == Page::Commands {
+                results::grouped(rows)
+            } else {
+                rows
+            },
             targets,
             servers: None,
         }
