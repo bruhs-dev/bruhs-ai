@@ -72,3 +72,32 @@ fn frozen_links_keep_their_utf16_ranges_across_pending_and_materialized_fragment
     assert_eq!(first.links()[0].utf16, 0..2);
     assert_eq!(frozen.links()[0].utf16, 3..5);
 }
+
+#[test]
+fn explicit_prepend_maps_repeated_unicode_to_the_retained_suffix() {
+    let id = DocumentId::default();
+    let snapshot = |value: &str| {
+        let mut buffer = TextBuffer::for_document(&id);
+        buffer.push(value);
+        buffer.snapshot()
+    };
+    let value = "🍊 café 東京 👩🏽‍💻";
+    let original = snapshot(value);
+    let combined = snapshot(&format!("{value}\n{value}"));
+    assert_eq!(combined.remap_utf16(&original, 0..2), Some(0..2));
+    let earlier = combined.start_at_top(true);
+    let start = original.utf16_len() + 1;
+    assert_eq!(
+        earlier.remap_utf16(&original, 0..2),
+        Some(start..start + 2),
+        "repeated Unicode mapped to the newly inserted copy"
+    );
+    let end = original.utf16_len();
+    assert_eq!(
+        earlier.remap_utf16(&original, end - 7..end),
+        Some(start + end - 7..start + end)
+    );
+    let changed = snapshot("🍊 different").start_at_top(true);
+    assert_eq!(changed.remap_utf16(&original, 0..2), Some(0..2));
+    assert_eq!(changed.remap_utf16(&original, 0..end), None);
+}

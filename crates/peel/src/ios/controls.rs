@@ -870,6 +870,16 @@ impl Mounted {
                     .first()
                     .and_then(|r| r.paragraph)
                     .map_or(0, |paragraph| paragraph.before);
+                let history_anchor = shown
+                    .borrow()
+                    .as_ref()
+                    .filter(|old| {
+                        text.starts_at_top()
+                            && text.utf16_len() > old.utf16_len()
+                            && text.same_document(old)
+                    })
+                    .and_then(|_| super::style::selected_line(v))
+                    .filter(|y| (0.0..v.bounds().size.height).contains(y));
                 let old_top = v.textContainerInset().top;
                 padding(
                     v,
@@ -903,6 +913,16 @@ impl Mounted {
                     text,
                     changed || resized || restyle || shifted,
                 );
+                if let Some(delta) = history_anchor
+                    .and_then(|before| super::style::selected_line(v).map(|after| after - before))
+                {
+                    let mut offset = v.contentOffset();
+                    let bottom = (v.contentSize().height - v.bounds().size.height).max(0.);
+                    offset.y = (offset.y + delta).clamp(0., bottom);
+                    v.setContentOffset(offset);
+                    v.layoutIfNeeded();
+                    buttons.sync(v, &self.target, actions, text, true);
+                }
                 self.target
                     .sync_jump(v, style.as_ref().and_then(|s| s.scroll_to_end), restyle);
             }

@@ -1157,3 +1157,36 @@ fn accepted_prompt_keeps_the_draft_if_clearing_storage_fails() {
     assert!(!ui.input("send", Input::Activate));
     assert!(ui.take_requests().is_empty());
 }
+
+#[test]
+fn phone_history_prepend_keeps_selection_on_the_original_repeated_message() {
+    for phone in [true, false] {
+        let mut model = inbox(false, "");
+        let Some(History::Ready(current)) = model.history.take() else {
+            panic!("loaded transcript")
+        };
+        let mut recent = current.source().clone();
+        recent.next_before = Some(5);
+        let mut earlier = recent.clone();
+        earlier.next_before = None;
+        for message in &mut earlier.messages {
+            message.index -= 2;
+            message.reference.push_str("-earlier");
+        }
+        let mut history = Transcript::new(Arc::new(recent), model.mode, phone, false);
+        let before = history.snapshot();
+        assert!(history.prepend(Arc::new(earlier)));
+        let after = history.snapshot();
+        assert!(after.starts_at_top());
+        if phone {
+            let shifted = after.utf16_len() - before.utf16_len();
+            assert_eq!(
+                after.remap_utf16(&before, 0..2),
+                Some(shifted..shifted + 2),
+                "pagination lost the selected reply"
+            );
+        } else {
+            assert!(!after.same_document(&before));
+        }
+    }
+}

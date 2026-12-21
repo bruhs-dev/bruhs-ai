@@ -578,6 +578,10 @@ impl TextSnapshot {
         let skip = shared.map_or(0, |(bytes, _)| bytes);
         let old = previous.range(0..previous.end - skip);
         let new = self.range(0..self.end - skip);
+        if self.from_start && self.units > previous.units && new.ends_with(&*old) {
+            let shift = self.units - previous.units;
+            return Some(range.start + shift..range.end + shift);
+        }
         let prefix: usize = old
             .chars()
             .zip(new.chars())
