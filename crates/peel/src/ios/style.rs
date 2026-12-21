@@ -412,10 +412,22 @@ pub fn button(view: &UIButton, name: &str, style: &ControlStyle) {
             label.setFont(Some(&font(style.text)));
         }
     }
-    let icon = style
-        .image
-        .and_then(image)
-        .map(|i| i.imageWithRenderingMode(UIImageRenderingMode::AlwaysTemplate));
+    let icon = style.image.and_then(image).map(|mut icon| {
+        if let Some(width) = style.svg_size.filter(|v| *v > 0) {
+            // SAFETY: The PNG and its retained CGImage are immutable on this thread.
+            unsafe {
+                if let Some(pixels) = icon.CGImage() {
+                    let scale = icon.size().width * icon.scale() / f64::from(width);
+                    icon = UIImage::imageWithCGImage_scale_orientation(
+                        &pixels,
+                        scale,
+                        icon.imageOrientation(),
+                    );
+                }
+            }
+        }
+        icon.imageWithRenderingMode(UIImageRenderingMode::AlwaysTemplate)
+    });
     view.setImage_forState(icon.as_deref(), normal);
     view.setSemanticContentAttribute(if style.trailing {
         UISemanticContentAttribute::ForceRightToLeft

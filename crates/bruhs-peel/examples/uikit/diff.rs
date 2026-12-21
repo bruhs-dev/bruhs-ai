@@ -91,7 +91,11 @@ pub(super) fn check(root: &UIView) -> Option<&'static str> {
             .downcast::<UILabel>()
             .expect("diff label");
         assert_eq!(
-            value.text().expect("visible diff totals").to_string(),
+            value
+                .text()
+                .expect("visible diff totals")
+                .to_string()
+                .replace('\n', " "),
             visible
         );
         assert_eq!(
@@ -119,7 +123,24 @@ pub(super) fn check(root: &UIView) -> Option<&'static str> {
             .to_string(),
         "Copy diff page"
     );
-    assert!(copy.currentImage().is_some());
+    let image = copy.currentImage().expect("copy glyph");
+    let title = control(root, "changes-title")?
+        .downcast::<UILabel>()
+        .expect("changes title");
+    let face = title.font().expect("title font");
+    // SAFETY: These read-only metrics belong to UIKit objects on the main thread.
+    let (font, icon) = unsafe { (face.pointSize(), image.size().width) };
+    println!(
+        "DIFF_TYPE scale={} font={font} icon={icon} header_h={} note_h={}",
+        peel::ios_text_scale(),
+        title.bounds().size.height,
+        totals.bounds().size.height
+    );
+    if peel::ios_text_scale() >= 2. {
+        assert!(font >= 34., "diff title capped below the requested scale");
+        assert!(icon >= 32., "diff copy glyph ignored Dynamic Type");
+        assert!(title.bounds().size.height >= 60.);
+    }
     assert!(copy.bounds().size.width >= 44. && copy.bounds().size.height >= 44.);
     assert_eq!(
         &*root

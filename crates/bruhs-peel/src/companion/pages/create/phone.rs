@@ -3,7 +3,7 @@ use crate::{
     appearance::{overlay, prose_for, small_action_width, theme_for},
     companion::{
         creation,
-        phone::{inline_composer, scaled},
+        phone::{display, inline_composer, scaled},
         rows, Inbox,
     },
 };
@@ -45,6 +45,20 @@ impl Inbox {
             foreground: Some(ink),
             ..p.body
         };
+        let spacious = bounds.height >= 480.;
+        let selector = if spacious {
+            TextStyle {
+                size: display(14),
+                ..small
+            }
+        } else {
+            small
+        };
+        let selector_height = if spacious {
+            (selector.size * 2 + 4).max(44)
+        } else {
+            44
+        };
         let idle = !self.capture.active() && !self.pages.loading;
         let choose = Action::Page(Event::Create(Edit::Choose));
         let selected = draft.selected();
@@ -81,7 +95,7 @@ impl Inbox {
             ..Default::default()
         };
         let max_width = (bounds.width * 0.58).to_u16_saturating();
-        let host_width = small_action_width(host, small.size)
+        let host_width = small_action_width(host, selector.size)
             .saturating_add(58)
             .clamp(44, max_width.max(44));
         let mut views = vec![
@@ -100,16 +114,20 @@ impl Inbox {
                 )
                 .enabled(idle)
                 .width(host_width)
-                .height(44)
+                .height(selector_height)
                 .control_style(ControlStyle {
                     image: Some(asset!("chevron-down")),
                     accessory: Some((asset!("monitor").png, 18)),
                     fill: Some(theme.surface),
                     border: Some(Rgb::from_hex(p.palette.surface[2])),
-                    radius: 22,
+                    radius: selector_height / 2,
                     trailing: true,
                     text: TextStyle {
-                        size: scaled(13).min(small.size),
+                        size: if spacious {
+                            display(13)
+                        } else {
+                            scaled(13).min(small.size)
+                        },
                         ..small
                     },
                     centered: true,
@@ -123,7 +141,8 @@ impl Inbox {
                     .enabled(draft.ready && idle),
                 spacer().width(8),
             ])
-            .height(44)
+            .height(selector_height)
+            .center_items()
             .gap(8),
             spacer(),
         ];
@@ -162,12 +181,12 @@ impl Inbox {
         }
         views.push(
             button("change-project", &name, choose)
-                .height(44)
+                .height(selector_height)
                 .enabled(draft.ready && idle)
                 .control_style(ControlStyle {
                     image: Some(asset!("chevron-down")),
                     trailing: true,
-                    text: small,
+                    text: selector,
                     accessibility_label: Some(format!("Change project, {spoken}")),
                     accessory: branch.map(|_| (asset!("git-branch").png, 16)),
                     ..Default::default()

@@ -19,8 +19,16 @@ fn text_scale() -> f64 {
 }
 
 pub(super) fn scaled(value: u16) -> u16 {
+    scaled_up_to(value, 1.8)
+}
+
+pub(super) fn display(value: u16) -> u16 {
+    scaled_up_to(value, 2.2)
+}
+
+fn scaled_up_to(value: u16, limit: f64) -> u16 {
     use bruhs_models::num::ToIntSaturating;
-    (f64::from(value) * text_scale().clamp(1., 1.8))
+    (f64::from(value) * text_scale().clamp(1., limit))
         .round()
         .to_u16_saturating()
 }

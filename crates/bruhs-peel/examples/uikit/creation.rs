@@ -460,6 +460,26 @@ pub(super) fn check(root: &UIView) -> Option<&'static str> {
                 assert_eq!(spoken.to_string(), title);
                 let visual = button.currentAttributedTitle().expect("decorated selector");
                 let text = visual.string().to_string();
+                if peel::ios_text_scale() >= 2. && size.height >= 480. {
+                    assert!(
+                        button.bounds().size.height >= 60.,
+                        "selector height ignored enlarged text"
+                    );
+                    // SAFETY: Every selector title has a non-empty first run with a native font.
+                    let size = unsafe {
+                        visual
+                            .attribute_atIndex_effectiveRange(
+                                NSFontAttributeName,
+                                0,
+                                std::ptr::null_mut(),
+                            )
+                            .expect("selector font")
+                            .downcast::<UIFont>()
+                            .expect("native font")
+                            .pointSize()
+                    };
+                    assert!(size >= 26.);
+                }
                 let prefix = text.split_once('\u{fffc}').expect("selector mark").0;
                 // SAFETY: The object replacement character is present at this UTF-16 index.
                 let icon = unsafe {

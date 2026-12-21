@@ -320,6 +320,7 @@ impl Changes {
                             .width(44)
                             .control_style(ControlStyle {
                                 image: Some(icon),
+                                svg_size: Some(phone::display(16)),
                                 icon_only: true,
                                 text: crate::appearance::theme_for(mode).secondary,
                                 ..Default::default()
@@ -361,32 +362,36 @@ impl Changes {
             return content.padding(16);
         }
         let p = crate::appearance::prose_for(mode);
+        let size = phone::display(17);
+        let height = (size * 19 / 10).max(44);
         let header = row([
             command("back", "Back", Change::Close)
                 .width(44)
                 .control_style(ControlStyle {
                     image: Some(asset!("chevron-left")),
+                    svg_size: Some(phone::display(16)),
                     icon_only: true,
                     text: p.body,
                     ..Default::default()
                 }),
             heading("changes-title", title)
-                .height(44)
+                .height(height)
                 .control_style(ControlStyle {
                     text: TextStyle {
-                        size: phone::scaled(17),
-                        font: p.strong,
+                        size,
+                        font: p.heading,
                         ..p.body
                     },
                     ..Default::default()
                 }),
         ])
-        .gap(6)
-        .padding_xy(16, 4)
-        .height(52);
+        .gap(phone::display(8))
+        .center_items()
+        .padding_xy(14, 4)
+        .height(height + 8);
         let center = |pane: View<Action>| row([spacer(), pane.width(760), spacer()]).gap(0);
         column([
-            center(header).height(52),
+            center(header).height(height + 8),
             spacer()
                 .height(1)
                 .background(Rgb::from_hex(p.palette.surface[2])),
@@ -407,6 +412,8 @@ fn render(text: &str, mode: ThemeMode, width: f64) -> (TextSnapshot, View<Action
         font: p.code,
         ..p.body
     };
+    let gutter = phone::display(8);
+    let edge = gutter - 5;
     let mut hunk = Hunk::default();
     let mut lines = text.lines();
     let dark = mode == ThemeMode::Dark;
@@ -419,15 +426,15 @@ fn render(text: &str, mode: ThemeMode, width: f64) -> (TextSnapshot, View<Action
             #[cfg(target_os = "ios")]
             if decorated {
                 out.set_paragraph(Some(Paragraph {
-                    inset: 27,
-                    end_inset: 3,
+                    inset: edge + 16 + gutter,
+                    end_inset: edge,
                     line_height: 20,
-                    before: 8,
-                    after: 8,
+                    before: gutter,
+                    after: gutter + (gutter - 8) / 2,
                     decoration: Some(TextDecoration::RasterIcon(
                         asset!("file-diff").png,
                         16,
-                        8,
+                        gutter,
                         Rgb::from_hex(p.palette.text[3]),
                     )),
                     ..Default::default()
@@ -436,7 +443,7 @@ fn render(text: &str, mode: ThemeMode, width: f64) -> (TextSnapshot, View<Action
             out.push_styled(
                 &format!("{path}\n"),
                 TextStyle {
-                    font: p.strong,
+                    font: if phone { p.code } else { p.strong },
                     ..body
                 },
             );
@@ -461,23 +468,24 @@ fn render(text: &str, mode: ThemeMode, width: f64) -> (TextSnapshot, View<Action
             p.palette.text[1]
         };
         if decorated {
-            let indent = number.map_or(3, |n| {
-                11 + crate::appearance::small_action_width(&n.to_string(), phone::scaled(13))
-                    .max(28)
+            let indent = number.map_or(edge, |n| {
+                edge + gutter
+                    + crate::appearance::small_action_width(&n.to_string(), phone::display(13))
+                        .max(28)
             });
             let backdrop =
                 (!file && line.starts_with(['+', '-', '@'])).then(|| TextDecoration::Background {
                     color: crate::appearance::overlay(theme.surface, Rgb::from_hex(ink), 10),
                     radius: 0,
                     padding_x: indent + 5,
-                    padding_y: 5,
+                    padding_y: phone::display(4).max(5),
                     border: None,
                 });
             out.set_paragraph(Some(Paragraph {
                 inset: indent,
-                first_line_inset: number.map(|_| 3),
-                marker_gap: number.map(|_| 8),
-                end_inset: 3,
+                first_line_inset: number.map(|_| edge),
+                marker_gap: number.map(|_| gutter),
+                end_inset: edge,
                 line_height: 20,
                 before: 2,
                 after: 2,
@@ -514,14 +522,24 @@ fn render(text: &str, mode: ThemeMode, width: f64) -> (TextSnapshot, View<Action
         );
     }
     if phone {
-        let size = phone::scaled(13);
+        let size = phone::display(13);
         let plus = format!("+{added}");
         let minus = format!("−{removed}");
         let caption = "On this page";
         let measure = |value: &str| crate::appearance::small_action_width(value, size);
-        let needed = measure(&plus) + measure(&minus) + measure(caption) + 32 + 44 + 24;
-        let stacked = f64::from(needed) > width;
-        let height = if stacked { 32 } else { 44 };
+        let available =
+            (width.min(760.) - 84. - f64::from(2 * gutter + measure(&plus) + measure(&minus)))
+                .max(0.);
+        let stacked = available < f64::from(measure("On this"));
+        let wrapped = !stacked && available < f64::from(measure(caption) + size);
+        let line = size * 15 / 8;
+        let height = if stacked {
+            line
+        } else if wrapped {
+            line * 2
+        } else {
+            line.max(44)
+        };
         let count = |key, value: &str, color, spoken| {
             label(key, value.to_owned())
                 .width(measure(value))
@@ -536,15 +554,19 @@ fn render(text: &str, mode: ThemeMode, width: f64) -> (TextSnapshot, View<Action
                     ..Default::default()
                 })
         };
-        let heading = label("diff-totals", caption)
-            .height(height)
-            .control_style(ControlStyle {
-                text: TextStyle {
-                    size,
-                    ..theme.secondary
-                },
-                ..Default::default()
-            });
+        let heading = label(
+            "diff-totals",
+            if wrapped { "On this\npage" } else { caption },
+        )
+        .height(height)
+        .control_style(ControlStyle {
+            accessibility_label: Some(caption.to_owned()),
+            text: TextStyle {
+                size,
+                ..theme.secondary
+            },
+            ..Default::default()
+        });
         let plus = count("diff-added", &plus, green, format!("{added} added"));
         let minus = count("diff-removed", &minus, red, format!("{removed} removed"));
         let totals = if stacked {
@@ -552,7 +574,7 @@ fn render(text: &str, mode: ThemeMode, width: f64) -> (TextSnapshot, View<Action
                 .height(height * 2)
                 .gap(0)
         } else {
-            row([heading, plus, minus]).height(height).gap(8)
+            row([heading, plus, minus]).height(height).gap(gutter)
         };
         return (
             out.snapshot().start_at_top(true),
