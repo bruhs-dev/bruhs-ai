@@ -1,4 +1,7 @@
 #[cfg(target_os = "macos")]
+#[path = "appkit/api.rs"]
+mod api;
+#[cfg(target_os = "macos")]
 #[path = "appkit/automations.rs"]
 mod automations;
 #[cfg(target_os = "macos")]
@@ -195,6 +198,7 @@ fn main() -> std::io::Result<()> {
             Some("--workbench") => {
                 return embedded::run(args.next().expect("capture directory").into())
             }
+            Some("--api") => return api::run(args.next().expect("capture directory").into()),
             Some("--database") => {
                 return database::run(args.next().expect("capture directory").into())
             }

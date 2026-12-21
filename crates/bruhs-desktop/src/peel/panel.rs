@@ -1,3 +1,5 @@
+#[path = "panel/api.rs"]
+mod api;
 #[path = "panel/database.rs"]
 mod database;
 use super::{AppState, Arc, Handle, Path};
@@ -92,6 +94,16 @@ fn review(pull: bruhs_core::PullRef) -> bruhs_peel::chat::PullRequest {
 }
 
 impl Backend for Tools {
+    fn supports_api(&self) -> bool {
+        true
+    }
+    fn api(
+        &self,
+        project: &str,
+        request: bruhs_peel::panel::api::Command,
+    ) -> Result<bruhs_peel::panel::api::Reply, String> {
+        api::run(self, project, request)
+    }
     fn supports_databases(&self) -> bool {
         true
     }

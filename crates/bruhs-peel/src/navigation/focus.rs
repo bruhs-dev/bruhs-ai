@@ -71,7 +71,10 @@ impl Area {
             "terminal" => Self::Terminal,
             _ if key.starts_with("terminal-") => Self::Terminal,
             _ if key.starts_with("detail-") => Self::Details,
+            "files-mode" | "databases-mode" => Self::Panel,
             _ if key.starts_with("panel-")
+                || key.starts_with("api-")
+                || key.starts_with("database-")
                 || key.starts_with("preview-")
                 || key.starts_with("pull-") =>
             {

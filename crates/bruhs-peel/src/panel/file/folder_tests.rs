@@ -330,3 +330,60 @@ fn apple_palette_system_terminal_cancels_pending_launch_when_thread_changes() {
         before
     );
 }
+
+#[test]
+fn apple_api_client_project_mode_imports_curl_for_review_without_sending() {
+    let host = Arc::new(Host::default());
+    let mut ui = Session::new(model(&host), 1280., 740.);
+    run(&mut ui, "worktree-repo-defaults");
+    assert!(ui.input("draft", Input::Edit("Keep my report".into())));
+    ui.dispatch(Action::Panel(Event::Open(Tool::Files)));
+    run(&mut ui, READ);
+    assert!(
+        ui.input("api-mode", Input::Activate),
+        "missing API project mode"
+    );
+    run(&mut ui, "api-read");
+    assert!(ui.input("api-import", Input::Activate));
+    assert!(ui.input(
+        "api-curl",
+        Input::Edit("curl https://orchard.invalid/fruit".into())
+    ));
+    assert!(ui.input("api-import-confirm", Input::Activate));
+    assert!(ui.input("api-send", Input::Activate));
+    let peel::Control::Document { text, .. } = &ui.node("api-review-text").unwrap().control else {
+        panic!("missing review")
+    };
+    assert!(text.text().contains("GET https://orchard.invalid/fruit"));
+    assert!(ui.dismiss_dialog());
+    assert!(ui.take_requests().is_empty());
+    assert_eq!(
+        ui.model().threads[&ui.model().current].draft,
+        "Keep my report"
+    );
+}
+
+#[test]
+fn apple_project_data_focus_returns_to_the_last_panel_control() {
+    let host = Arc::new(Host::default());
+    let mut ui = Session::new(model(&host), 1280., 740.);
+    run(&mut ui, "worktree-repo-defaults");
+    ui.dispatch(Action::Panel(Event::Open(Tool::Files)));
+    run(&mut ui, READ);
+    let f6 = |shift| Shortcut {
+        key: peel::ShortcutKey::Function(6),
+        primary: false,
+        shift,
+        alt: false,
+    };
+    for key in ["databases-mode", "files-mode", "api-mode"] {
+        assert!(ui.shortcut(f6(false), Some(key)));
+        assert_eq!(
+            ui.take_focus(),
+            Some("filter"),
+            "project data was treated as chat content"
+        );
+        assert!(ui.shortcut(f6(true), Some("filter")));
+        assert_eq!(ui.take_focus(), Some(key));
+    }
+}
