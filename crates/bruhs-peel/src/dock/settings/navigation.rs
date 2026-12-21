@@ -112,6 +112,7 @@ impl Settings {
                     && self.notifications.is_none()
                     && self.labs.is_none()
                     && self.maintenance.is_none()
+                    && self.vault.is_none()
                     && self.backup.is_none()
                     && self.meetings.is_none()
                     && self.devices.is_none()
@@ -226,6 +227,15 @@ impl Settings {
                     icons::SMARTPHONE,
                     SHARING,
                     self.sharing.is_some(),
+                ));
+            }
+            if Offered::of(dock).has(VAULT) {
+                content.push(link(
+                    "settings-vault",
+                    "Vault",
+                    icons::LOCK_KEYHOLE,
+                    VAULT,
+                    self.vault.is_some(),
                 ));
             }
             if !rail && height >= 410. {

@@ -224,6 +224,8 @@ fn settings_arrow_navigation_moves_focus_without_activating_an_account() {
     assert_eq!(ui.take_focus(), Some("settings-inbox"));
     assert!(ui.input("settings-inbox", Input::Down));
     if cfg!(target_os = "macos") {
+        assert_eq!(ui.take_focus(), Some("settings-vault"));
+        assert!(ui.input("settings-vault", Input::Down));
         assert_eq!(ui.take_focus(), Some("settings-backup"));
         assert!(ui.input("settings-backup", Input::Down));
     }
@@ -236,6 +238,8 @@ fn settings_arrow_navigation_moves_focus_without_activating_an_account() {
     if cfg!(target_os = "macos") {
         assert_eq!(ui.take_focus(), Some("settings-backup"));
         assert!(ui.input("settings-backup", Input::Up));
+        assert_eq!(ui.take_focus(), Some("settings-vault"));
+        assert!(ui.input("settings-vault", Input::Up));
     }
     assert_eq!(ui.take_focus(), Some("settings-inbox"));
     assert!(ui.input("settings-inbox", Input::Up));
@@ -379,5 +383,33 @@ fn settings_restore_search_preserves_archived_threads_before_backup() {
         );
         assert!(ui.input(SEARCH, Input::Edit("backup".into())));
         assert_eq!(ui.node(RESULTS).unwrap().selected, Some(BACKUP));
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn settings_vault_search_never_offers_secret_actions_without_an_owner_service() {
+    for width in [1100., 650.] {
+        let mut ui = open(width);
+        ui.dispatch(edit(Edit::Find));
+        assert!(ui.input(SEARCH, Input::Edit("Vault".into())));
+        assert!(
+            ui.node(RESULTS).is_some(),
+            "Vault is missing from Settings search"
+        );
+        assert!(ui.input(SEARCH, Input::Activate));
+        assert!(
+            ui.node("vault-unavailable").is_some(),
+            "Vault is missing from Settings search"
+        );
+        assert!(ui.node("vault-new").is_none());
+        assert!(ui.node("vault-check").is_none());
+        assert!(ui.node("vault-password").is_none());
+        assert!(ui
+            .take_requests()
+            .iter()
+            .all(|r| r.key() != Some("vault-request")));
+        assert!(ui.input("settings-close", Input::Activate));
+        assert_eq!(ui.take_focus(), Some("draft"));
     }
 }

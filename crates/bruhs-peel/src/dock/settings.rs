@@ -19,11 +19,18 @@ pub(super) use restore::button_while_customized as restore_button;
 mod sharing;
 mod themes;
 pub(crate) mod trusted;
+pub(crate) mod vault;
 pub(crate) mod voice;
 mod wrapping;
 use super::*;
 use bruhs_models::logic::settings_search;
 use peel::{input, Rgb, TextStyle};
+
+#[derive(Default)]
+pub(crate) struct OwnerServices {
+    pub(crate) backup: Option<Arc<dyn crate::BackupHost>>,
+    pub(crate) vault: Option<Arc<dyn crate::VaultHost>>,
+}
 
 const SEARCH: Key = "settings-search";
 const RESULTS: Key = "settings-results";
@@ -33,6 +40,7 @@ const CHAT_WIDTH: u64 = 2;
 const INBOX: u64 = 3;
 const ARCHIVED: u64 = 4;
 const KEYBOARD: u64 = 5;
+const VAULT: u64 = 31;
 const BACKUP: u64 = 30;
 const DIAGNOSTICS: u64 = 6;
 pub(super) const SHARING: u64 = 7;
@@ -117,6 +125,7 @@ pub(crate) enum Edit {
     Devices(devices::Change),
     Labs(labs::Change),
     Maintenance(maintenance::Change),
+    Vault(vault::Change),
     Backup(backup::Change),
     Meetings(meetings::Change),
     Theme(themes::Change),
@@ -187,7 +196,7 @@ impl Offered {
             SCHEDULED => self.scheduled,
             LABS | MAINTENANCE => self.maintenance,
             MEETINGS => self.meetings,
-            BACKUP | BROWSER | THEME | TYPEFACES => cfg!(target_os = "macos"),
+            VAULT | BACKUP | BROWSER | THEME | TYPEFACES => cfg!(target_os = "macos"),
             SHARING => self.phone || self.trusted,
             VOICE => self.voice,
             PROVIDERS => self.runtimes,
@@ -212,6 +221,7 @@ pub(super) struct Settings {
     pub(super) devices: Option<Box<devices::Page>>,
     labs: Option<labs::Page>,
     maintenance: Option<maintenance::Page>,
+    vault: Option<Box<vault::Page>>,
     backup: Option<Box<backup::Page>>,
     meetings: Option<meetings::Page>,
     restoring: bool,
@@ -260,6 +270,7 @@ impl AboutPage {
 
 impl Settings {
     pub(super) fn leave_about(&mut self, cx: &mut Context<Action>) {
+        self.vault = None;
         self.backup = None;
         if self.about.take().is_some() {
             cx.cancel(NOTICES);
@@ -268,6 +279,9 @@ impl Settings {
     }
 
     fn expand_search(&mut self) {
+        if let Some(vault) = &mut self.vault {
+            vault.hide_form();
+        }
         if let Some(backup) = &mut self.backup {
             backup.hide_form();
         }
@@ -300,6 +314,7 @@ impl Settings {
             (BROWSER, "Browser", "Browser", "preview links search engine default profile page zoom appearance viewport recording frame rate fps key presses mouse clicks holds"),
             (LABS,"Labs","Labs","experimental guest links suggest next prompt suggestions simlock device hosts reuse worktree files checkout cache"),
             (MAINTENANCE,"Maintenance","Maintenance","agent work prevent sleep while threads run keep awake cleanup rotated log retention browser capture retention delete expired logs"),
+            (VAULT,"Vault","Vault","saved credentials encrypted login key password manager one-time code totp keychain 1password bitwarden"),
             (MEETINGS,"Meetings","Meetings","recording transcription speakers people whisper diarize transcription provider final transcript live preview server model auto record calendar meetings minimum attendees stop after the event ends ask before recording detect audio activity excluded from auto recording separate remote max speakers read participant names from video link voices across meetings linking threshold save notes by speaker"),
             trusted::search_entry(),
             (
@@ -468,6 +483,9 @@ impl Sidebar {
         if let Edit::Labs(event) = change {
             return self.edit_labs(event, cx);
         }
+        if let Edit::Vault(event) = change {
+            return self.edit_vault(event, cx);
+        }
         if let Edit::Backup(event) = change {
             return self.edit_backup(event, cx);
         }
@@ -538,7 +556,9 @@ impl Sidebar {
             Edit::Devices(event) => self.edit_devices(event, cx),
             Edit::Browser(event) => self.edit_browser(event, cx),
             Edit::Theme(event) => self.theme_event(event, cx),
-            Edit::Labs(_) | Edit::Backup(_) | Edit::Maintenance(_) => unreachable!(),
+            Edit::Labs(_) | Edit::Vault(_) | Edit::Backup(_) | Edit::Maintenance(_) => {
+                unreachable!()
+            }
             Edit::Meetings(event) => self.edit_meetings(event, cx),
             Edit::Restore => {
                 if self
@@ -618,6 +638,12 @@ impl Sidebar {
                             self.dock.inbox.back(cx);
                         }
                         self.open_maintenance(origin, cx);
+                    }
+                    VAULT => {
+                        if inbox {
+                            self.dock.inbox.back(cx);
+                        }
+                        self.open_vault(origin, cx);
                     }
                     BACKUP => {
                         if inbox {

@@ -93,6 +93,12 @@ impl Sidebar {
             .and_then(maintenance::Page::back)
         {
             back
+        } else if let Some(back) = settings
+            .vault
+            .as_deref()
+            .and_then(|page| page.back(&self.dock.vault))
+        {
+            back
         } else if let Some(back) = settings.backup.as_deref().and_then(backup::Page::back) {
             back
         } else if let Some(back) = settings.meetings.as_ref().and_then(meetings::Page::back) {
@@ -149,6 +155,8 @@ impl Sidebar {
                 "Labs"
             } else if settings.maintenance.is_some() {
                 "Maintenance"
+            } else if settings.vault.is_some() {
+                "Vault"
             } else if settings.backup.is_some() {
                 "Backup"
             } else if settings.meetings.is_some() {
@@ -268,6 +276,9 @@ impl Sidebar {
             } else if let Some(page) = &settings.maintenance {
                 lifted = Some(("settings-maintenance-scroll", "Maintenance"));
                 page.view(self)
+            } else if let Some(page) = &settings.vault {
+                lifted = Some(("settings-vault-scroll", "Vault"));
+                page.view(&self.dock.vault, page_width)
             } else if let Some(page) = &settings.backup {
                 lifted = Some(("settings-backup-scroll", "Backup"));
                 page.view(&self.dock.backup, page_width)

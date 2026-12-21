@@ -97,6 +97,9 @@ mod trust;
 #[path = "peel/turn_events.rs"]
 mod turn_events;
 #[cfg(target_os = "macos")]
+#[path = "peel/vault.rs"]
+mod vault;
+#[cfg(target_os = "macos")]
 #[path = "peel/widgets.rs"]
 mod widgets;
 #[path = "peel/workbench.rs"]
@@ -382,7 +385,11 @@ fn desktop_with_preferences(
                     .ok()
             });
         services = recording::Host::install(services, runtime.clone())
-            .with_backup(backup::Host(runtime.clone()));
+            .with_backup(backup::Host(runtime.clone()))
+            .with_vault(vault::Host {
+                runtime: runtime.clone(),
+                app: app.clone(),
+            });
     }
     if let Some(voice) = voice {
         services = services.with_voice(voice);
