@@ -547,7 +547,7 @@ pub struct CardSegment {
 }
 
 struct Measurements {
-    measure: fn(&Item) -> u16,
+    measure: Arc<dyn Fn(&Item) -> u16 + Send + Sync>,
     values: Box<[AtomicU16]>,
 }
 
@@ -682,12 +682,12 @@ impl Rows {
 
     /// UIKit may query heights for offscreen rows. Keep measurement independent
     /// of building the view and use the estimate until a row is measured.
-    /// The measurement must depend only on the immutable item. Clones share
+    /// Measure only from the item and immutable snapshot data. Clones share
     /// heights until the template or snapshot is replaced.
     pub fn with_variable_cells(
         mut self,
         estimate: u16,
-        measure: fn(&Item) -> u16,
+        measure: impl Fn(&Item) -> u16 + Send + Sync + 'static,
         layout: impl Fn(&Item, crate::Theme) -> crate::View<()> + Send + Sync + 'static,
     ) -> Self {
         self.cells = Some(Arc::new(Cells {
@@ -698,7 +698,7 @@ impl Rows {
             full_width: false,
             selection: None,
             measure: Some(Measurements {
-                measure,
+                measure: Arc::new(measure),
                 values: (0..self.items().len()).map(|_| AtomicU16::new(0)).collect(),
             }),
             layout: Arc::new(layout),
@@ -726,7 +726,7 @@ impl Rows {
             full_width: cells.full_width,
             selection: cells.selection,
             measure: cells.measure.as_ref().map(|m| Measurements {
-                measure: m.measure,
+                measure: m.measure.clone(),
                 values: (0..self.items().len()).map(|_| AtomicU16::new(0)).collect(),
             }),
         }));
@@ -781,7 +781,7 @@ impl Rows {
             full_width: cells.full_width,
             selection: cells.selection,
             measure: cells.measure.as_ref().map(|m| Measurements {
-                measure: m.measure,
+                measure: m.measure.clone(),
                 values: (0..self.items().len()).map(|_| AtomicU16::new(0)).collect(),
             }),
         }));
@@ -808,7 +808,7 @@ impl Rows {
             full_width: cells.full_width,
             selection: cells.selection,
             measure: cells.measure.as_ref().map(|m| Measurements {
-                measure: m.measure,
+                measure: m.measure.clone(),
                 values: (0..self.items().len()).map(|_| AtomicU16::new(0)).collect(),
             }),
         }));
@@ -835,7 +835,7 @@ impl Rows {
             full_width: true,
             selection: cells.selection,
             measure: cells.measure.as_ref().map(|m| Measurements {
-                measure: m.measure,
+                measure: m.measure.clone(),
                 values: (0..self.items().len()).map(|_| AtomicU16::new(0)).collect(),
             }),
         }));
@@ -867,7 +867,7 @@ impl Rows {
             full_width: cells.full_width,
             selection: Some(style),
             measure: cells.measure.as_ref().map(|m| Measurements {
-                measure: m.measure,
+                measure: m.measure.clone(),
                 values: (0..self.items().len()).map(|_| AtomicU16::new(0)).collect(),
             }),
         }));

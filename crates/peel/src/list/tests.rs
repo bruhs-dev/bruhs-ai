@@ -275,3 +275,58 @@ fn dynamic_type_limits_are_per_snapshot_and_leave_measured_rows_unscaled() {
         73.
     );
 }
+
+#[test]
+fn list_search_keeps_the_snapshot_dynamic_type_limit() {
+    let rows = Rows::new([Item::new(1, "One"), Item::new(2, "Two")])
+        .unwrap()
+        .with_variable_cells(50, |_| 58, |_, _| crate::spacer())
+        .with_dynamic_type_limit(100);
+    let mut search = rows.searchable(str::to_lowercase, |item| item.label.to_string());
+    assert!(search.set_query("two"));
+    for rows in [search.rows().clone(), search.rows().map_items(Clone::clone)] {
+        let height = rows.cell_height_at(0).unwrap();
+        assert_eq!(
+            rows.scaled_cell_height(height, 2.),
+            58.,
+            "filtering changed the list's Dynamic Type limit"
+        );
+    }
+}
+
+#[test]
+fn measured_rows_capture_snapshot_geometry_and_invalidate_after_remapping() {
+    let calls = Arc::new(AtomicU16::new(0));
+    let measured = calls.clone();
+    let line = 19;
+    let rows = Rows::new([Item::new(1, "First"), Item::new(2, "Next")])
+        .unwrap()
+        .with_variable_cells(
+            30,
+            move |item| {
+                measured.fetch_add(1, Ordering::Relaxed);
+                line * u16::try_from(item.label.lines().count()).unwrap()
+            },
+            |_, _| crate::spacer(),
+        );
+    let clone = rows.clone();
+    assert_eq!(rows.cell_height_at(1), Some(19));
+    assert_eq!(clone.cell_height_at(1), Some(19));
+    let mut search = rows
+        .clone()
+        .searchable(str::to_lowercase, |item| item.label.to_string());
+    assert!(search.set_query("next"));
+    assert_eq!(search.rows().cell_height_at(0), Some(19));
+    assert_eq!(calls.load(Ordering::Relaxed), 1);
+    let changed = rows.map_items(|item| Item::new(item.id, format!("{}\nMore", item.label)));
+    let geometry = Heights::new((0..2).map(|i| u32::from(changed.cell_height_at(i).unwrap())));
+    assert_eq!(geometry.top(2), 76);
+    assert_eq!(geometry.at(38), 1);
+    assert_eq!(calls.load(Ordering::Relaxed), 3);
+    let replacement = changed
+        .clone()
+        .with_variable_cells(30, |_| 51, |_, _| crate::spacer());
+    assert!(!replacement.same_snapshot(&changed));
+    assert_eq!(replacement.cell_height_at(1), Some(51));
+    assert_eq!(changed.cell_height_at(1), Some(38));
+}
