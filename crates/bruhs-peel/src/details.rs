@@ -4,8 +4,12 @@ use peel::{
     View,
 };
 
+mod checkout;
+pub(crate) use checkout::Preferences;
+
 #[derive(Clone)]
 pub(super) enum Event {
+    Checkout(checkout::Command),
     Open,
     Close,
     Activity,
@@ -26,6 +30,7 @@ pub(super) struct Card {
     owner: u64,
     parent: Option<u64>,
     children: Rows,
+    picker: Option<checkout::Picker>,
 }
 
 const CARD_WIDTH: u16 = 280;
@@ -101,7 +106,9 @@ impl Sidebar {
     }
 
     pub(super) fn details_modal(&self) -> bool {
-        !self.layout.inline && self.details.is_some()
+        self.details
+            .as_ref()
+            .is_some_and(|card| !self.layout.inline || card.picker.is_some())
     }
 
     pub(super) fn prepare_details(&mut self, bounds: Rect) {
@@ -142,6 +149,7 @@ impl Sidebar {
             owner: active.key,
             parent,
             children,
+            picker: None,
         }
     }
 
@@ -176,6 +184,7 @@ impl Sidebar {
 
     pub(super) fn details_event(&mut self, event: Event, cx: &mut Context<Action>) {
         match event {
+            Event::Checkout(command) => self.checkout_event(command, cx),
             Event::Open if self.layout.inline => self.toggle_inline(cx),
             Event::Close if self.layout.inline => {
                 if self.details.is_some() {
@@ -248,10 +257,14 @@ impl Sidebar {
     }
 
     pub(super) fn details_dialog(&self, bounds: Rect) -> Option<Dialog<Action>> {
+        let card = self.details.as_ref()?;
+        if let Some(picker) = &card.picker {
+            return Some(picker.dialog(bounds));
+        }
         if self.layout.inline {
             return None;
         }
-        let (body, height) = self.card_body(self.details.as_ref()?);
+        let (body, height) = self.card_body(card);
         let width = (bounds.width - 2. * f64::from(RIGHT)).clamp(0., f64::from(CARD_WIDTH));
         let y = (bounds.height - f64::from(height) - 8.).clamp(8., f64::from(TOOLBAR + TOP));
         Some(Dialog {
@@ -261,7 +274,12 @@ impl Sidebar {
                 width,
                 height: f64::from(height).min((bounds.height - y - 8.).max(0.)),
             },
-            body,
+            body: if f64::from(height) > bounds.height - y - 8. {
+                body.scroll_y("detail-scroll", height)
+                    .scroll_label("Thread details")
+            } else {
+                body
+            },
             dismiss: Action::Details(Event::Close),
         })
     }
@@ -303,41 +321,16 @@ impl Sidebar {
 
     fn card_body(&self, card: &Card) -> (View<Action>, u16) {
         let current = &self.threads[&self.current];
-        let environment = current.project.map_or_else(
-            || "Local environment".to_owned(),
-            |index| format!("{} (local checkout)", self.projects[index].name),
-        );
+        let prefs = self.appearance.detail_rows;
         let palette = appearance::prose().palette;
         let secondary = peel::TextStyle {
             foreground: Some(peel::Rgb::from_hex(palette.text[3])),
             ..appearance::small_label()
         };
-        let mut location = vec![
-            label("detail-location-icon", "")
-                .control_style(ControlStyle {
-                    text: appearance::small_label(),
-                    svg: Some(
-                        appearance::icon(
-                            if current.project.is_some() {
-                                icons::FOLDER
-                            } else {
-                                icons::TERMINAL
-                            },
-                            "",
-                        )
-                        .bytes,
-                    ),
-                    ..Default::default()
-                })
-                .width(14)
-                .height(14),
-            label("detail-environment", environment)
-                .control_style(ControlStyle {
-                    text: secondary,
-                    ..Default::default()
-                })
-                .height(14),
-        ];
+        let mut location = Vec::new();
+        if prefs.environment {
+            location.push(self.environment(secondary));
+        }
         if !cfg!(target_os = "macos") && !self.layout.inline {
             location.push(
                 button("details-close", "Close", Action::Details(Event::Close))
@@ -346,12 +339,13 @@ impl Sidebar {
                     .icon(appearance::icon(icons::CLOSE, "").bytes),
             );
         }
-        let mut items = vec![
-            row([spacer().width(8), row(location).gap(6).center_items()])
-                .gap(0)
-                .height(28),
-        ];
-        let mut height = 42;
+        let mut items = Vec::new();
+        let mut height = 12;
+        if !location.is_empty() {
+            items.push(row(location).gap(6).center_items().height(28));
+            height += 30;
+        }
+        self.checkout_rows(card, &mut items, &mut height);
         let base = peel::Rgb::from_hex(palette.surface[2]);
         let surface = appearance::overlay(base, peel::Rgb::from_hex(palette.surface[3]), 10);
         let divider = || {
@@ -361,7 +355,7 @@ impl Sidebar {
             .height(9)
             .padding(4)
         };
-        if let Some((title, action)) = self.panel.detail_pull() {
+        if let Some((title, action)) = self.panel.detail_pull().filter(|_| prefs.branch) {
             items.push(
                 button("detail-pull", title, action)
                     .height(30)

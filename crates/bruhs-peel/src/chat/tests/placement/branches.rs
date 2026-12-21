@@ -322,3 +322,151 @@ fn the_active_checkout_requests_its_review_without_waiting_for_a_link() {
         "the checkout summary never requested its branch review"
     );
 }
+
+#[test]
+fn thread_details_checkout_switches_the_branch_and_preserves_the_draft() {
+    let (mut ui, _, _, git) = with_git(None);
+    assert!(ui.input("draft", Input::Edit("keep".into())));
+    assert!(ui.input("details-toggle", Input::Activate));
+    assert!(
+        ui.node("detail-branch").is_some(),
+        "thread details omitted the active checkout branch"
+    );
+    assert_eq!(ui.node("detail-branch").unwrap().control.name(), "main");
+    assert!(ui.input("detail-branch", Input::Activate));
+    assert_eq!(ui.take_focus(), Some("detail-branches"));
+    assert!(ui.input("detail-branches", Input::Cancel));
+    assert_eq!(ui.take_focus(), Some("detail-branch"));
+    assert!(git.switched.lock().unwrap().is_empty());
+    assert!(ui.input("detail-branch", Input::Activate));
+    run(&mut ui, "git-summary");
+    assert!(ui.input("detail-branches", Input::Open(1)));
+    assert_eq!(ui.take_focus(), Some("detail-branch"));
+    run(&mut ui, "git-switch");
+    run(&mut ui, "git-summary");
+    assert_eq!(
+        *git.switched.lock().unwrap(),
+        vec![(PathBuf::from(ROOT), "release".to_owned())]
+    );
+    assert_eq!(ui.node("detail-branch").unwrap().control.name(), "release");
+    assert!(ui.input("detail-branch", Input::Cancel));
+    assert_eq!(draft(&ui), "keep");
+}
+
+#[test]
+fn thread_details_checkout_tracks_the_worktree_and_opens_its_own_changes() {
+    let (mut model, _, _) = model(None, Ok(()));
+    model.live.as_mut().unwrap().places.git.host = Some(Arc::new(Arc::new(Git::default())));
+    model.panel.service = Some(Arc::new(crate::panel::tests::TestPanel));
+    let mut ui = Session::new(model, 1280., 740.);
+    run(&mut ui, "git-summary");
+    assert!(ui.input("details-toggle", Input::Activate));
+    assert_eq!(
+        ui.node("detail-environment")
+            .unwrap()
+            .control
+            .accessibility_label(),
+        Some("App, Local checkout")
+    );
+    assert_eq!(
+        ui.node("detail-changes")
+            .unwrap()
+            .control
+            .accessibility_label(),
+        Some("2 changed files")
+    );
+    assert!(ui.input("detail-environment", Input::Activate));
+    assert_eq!(ui.take_focus(), Some(strip::MENU));
+    assert!(ui.input(strip::MENU, Input::Cancel));
+    choose(&mut ui, WorkspaceChoice::NewWorktree);
+    send(&mut ui, "fix the login");
+    run(&mut ui, "worktree-place");
+    run(&mut ui, "git-summary");
+    assert!(ui.input("details-toggle", Input::Activate));
+    assert_eq!(
+        ui.node("detail-environment")
+            .unwrap()
+            .control
+            .accessibility_label(),
+        Some("bruhs-1, Worktree")
+    );
+    assert_eq!(
+        ui.node("detail-branch").unwrap().control.name(),
+        "bruhs/fix-login"
+    );
+    assert_eq!(
+        ui.node("detail-changes")
+            .unwrap()
+            .control
+            .accessibility_label(),
+        Some("1 changed file")
+    );
+    assert!(ui.input("detail-changes", Input::Activate));
+    assert_eq!(ui.take_focus(), Some("panel-close"));
+    assert!(ui.node("detail-branch").is_none());
+    assert_eq!(
+        ui.node("panel-scope").unwrap().control.name(),
+        "Uncommitted"
+    );
+}
+
+#[test]
+fn thread_details_checkout_preserves_an_explicit_previous_worktree() {
+    let (mut ui, _, _, _) = with_git(Some(RememberedWorktree {
+        path: "/worktrees/app/old".into(),
+        branch: "bruhs/old".into(),
+        label: "App".into(),
+    }));
+    choose(&mut ui, WorkspaceChoice::PreviousWorktree);
+    assert!(ui.input("details-toggle", Input::Activate));
+    let node = ui.node("detail-branch").unwrap();
+    assert_eq!(node.control.name(), "bruhs/old");
+    assert!(matches!(node.control, Control::Label { .. }));
+}
+
+#[test]
+fn thread_details_checkout_respects_saved_visibility_and_read_only_branches() {
+    let (mut model, _, _) = model(None, Ok(()));
+    model.live.as_mut().unwrap().places.git.host = Some(Arc::new(Arc::new(Git::default())));
+    model.panel.service = Some(Arc::new(crate::panel::tests::TestPanel));
+    model.appearance = crate::appearance::Desktop::from_saved(&serde_json::json!({
+        "thread_details": {"environment":false, "git_actions":false, "changes":false}
+    }));
+    let mut ui = Session::new(model, 1280., 740.);
+    run(&mut ui, "git-summary");
+    assert!(ui.input("details-toggle", Input::Activate));
+    assert!(ui.node("detail-environment").is_none());
+    assert!(ui.node("detail-changes").is_none());
+    assert!(matches!(
+        ui.node("detail-branch").unwrap().control,
+        Control::Label { .. }
+    ));
+}
+
+#[test]
+fn thread_details_checkout_keeps_the_inline_branch_identity_during_refresh() {
+    let (mut ui, _, _, git) = with_git(None);
+    ui.resize(1720., 920.);
+    assert!(ui.dialog_bounds().is_none());
+    assert!(ui.input("detail-branch", Input::Activate));
+    assert!(ui.dialog_bounds().is_some());
+    ui.dispatch(Action::Placement(crate::chat::placement::Event::Branch(
+        branches::Event::Loaded(
+            ROOT.into(),
+            GitSummary {
+                current: Some("main".into()),
+                branches: vec!["main".into(), "different".into()],
+                dirty: 0,
+            },
+        ),
+    )));
+    assert!(ui.input("detail-branches", Input::Open(1)));
+    assert!(ui.dialog_bounds().is_none());
+    assert_eq!(ui.take_focus(), Some("detail-branch"));
+    assert!(!ui
+        .take_requests()
+        .iter()
+        .any(|job| job.key() == Some("git-switch")));
+    assert!(git.switched.lock().unwrap().is_empty());
+    assert!(ui.node("draft").is_some());
+}

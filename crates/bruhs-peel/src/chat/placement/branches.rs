@@ -75,7 +75,7 @@ pub(crate) struct Chip<'a> {
 }
 
 impl State {
-    fn summary(&self, thread: &Thread) -> Option<&GitSummary> {
+    pub(crate) fn summary(&self, thread: &Thread) -> Option<&GitSummary> {
         self.info.get(thread.reply.project_path())
     }
 
@@ -165,38 +165,86 @@ impl Service {
         if !self.git.open(thread.key) {
             return None;
         }
+        Some(self.branch_options(thread).view(MENU, |id| {
+            Action::Placement(PlaceEvent::Branch(Event::Pick(id)))
+        }))
+    }
+
+    pub(crate) fn branch_options(&self, thread: &Thread) -> Options {
         let branches = self
             .git
             .summary(thread)
             .map(|info| info.branches.as_slice())
             .unwrap_or_default();
-        let list = if branches.is_empty() {
+        let rows = Rows::new(
+            (0u64..)
+                .zip(branches)
+                .map(|(id, name)| Item::new(id, name.as_str())),
+        )
+        .expect("one row per branch");
+        let selected = self
+            .marked(thread)
+            .and_then(|mark| branches.iter().position(|name| name == mark))
+            .and_then(|index| u64::try_from(index).ok());
+        Options { rows, selected }
+    }
+
+    pub(crate) fn choose_branch(
+        &mut self,
+        thread: &Thread,
+        branch: String,
+        cx: &mut Context<Action>,
+    ) {
+        if self.branch_chip(thread).is_none_or(|chip| !chip.menu)
+            || !self
+                .git
+                .summary(thread)
+                .is_some_and(|info| info.branches.contains(&branch))
+        {
+            return;
+        }
+        let started = thread.reply.place().has_place();
+        match self.choice(thread) {
+            WorkspaceChoice::NewWorktree if !started => {
+                self.git.base = Some((thread.reply.settings_path().to_owned(), branch));
+            }
+            WorkspaceChoice::PreviousWorktree if !started => {}
+            _ => {
+                let dir = PathBuf::from(thread.reply.project_path());
+                self.git.switch(dir, branch, cx);
+            }
+        }
+    }
+}
+
+pub(crate) struct Options {
+    rows: Rows,
+    selected: Option<u64>,
+}
+
+impl Options {
+    pub(crate) fn name(&self, id: u64) -> Option<String> {
+        let index = self.rows.position(id)?;
+        Some(self.rows.items().get(index)?.label.to_string())
+    }
+
+    pub(crate) fn view(&self, key: Key, activate: fn(u64) -> Action) -> (View<Action>, u16) {
+        let len = self.rows.items().len();
+        let list = if len == 0 {
             label("branch-menu-empty", EMPTY).height(MENU_ROW)
         } else {
-            let rows = Rows::new(
-                (0u64..)
-                    .zip(branches)
-                    .map(|(id, name)| Item::new(id, name.as_str())),
-            )
-            .expect("one row per branch");
-            let mut list = list_box(MENU, NAME, rows, |id| {
-                Action::Placement(PlaceEvent::Branch(Event::Pick(id)))
-            })
-            .wrap_navigation();
-            if let Some(index) = self
-                .marked(thread)
-                .and_then(|mark| branches.iter().position(|name| name == mark))
-            {
-                list = list.initial_selection(u64::try_from(index).unwrap_or(u64::MAX));
+            let mut list = list_box(key, NAME, self.rows.clone(), activate).wrap_navigation();
+            if let Some(index) = self.selected {
+                list = list.initial_selection(index);
             }
             list
         };
-        let count = u16::try_from(branches.len().max(1)).unwrap_or(u16::MAX);
+        let count = u16::try_from(len.max(1)).unwrap_or(u16::MAX);
         let height = MENU_ROW
             .saturating_mul(count)
             .saturating_add(12)
             .min(MENU_MAX);
-        Some((
+        (
             column([list])
                 .padding(6)
                 .background(appearance::theme().surface)
@@ -204,7 +252,7 @@ impl Service {
                 .width(MENU_WIDTH)
                 .height(height),
             height,
-        ))
+        )
     }
 }
 
@@ -291,17 +339,7 @@ impl Sidebar {
                 else {
                     return;
                 };
-                let started = thread.reply.place().has_place();
-                match places.choice(thread) {
-                    WorkspaceChoice::NewWorktree if !started => {
-                        places.git.base = Some((thread.reply.settings_path().to_owned(), branch));
-                    }
-                    WorkspaceChoice::PreviousWorktree if !started => {}
-                    _ => {
-                        let dir = PathBuf::from(thread.reply.project_path());
-                        places.git.switch(dir, branch, cx);
-                    }
-                }
+                places.choose_branch(thread, branch, cx);
             }
             Event::Switched(dir) => {
                 if let Some((dir, branch)) = places.git.pending.take() {

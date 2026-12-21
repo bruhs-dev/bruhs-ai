@@ -22,6 +22,7 @@ pub(crate) struct Desktop {
     fields: FieldRoles,
     composer: FieldColors,
     wrap_code: bool,
+    pub(crate) detail_rows: crate::details::Preferences,
     pub(crate) effort_bars: Option<EffortIndicator>,
 }
 
@@ -107,6 +108,7 @@ impl Desktop {
             sidebar_selection: color(Role::SidebarSelection, rail).map(Rgb::from_hex),
             fields,
             wrap_code: false,
+            detail_rows: Default::default(),
             effort_bars: None,
             composer: fields.resolve(&palette, mode, draft, palette.text[0], Some(ring)),
         }
@@ -145,6 +147,7 @@ impl Desktop {
             theme::resolve(&roles, &reference(mode)).into(),
             &roles,
         )
+        .with_detail_rows(self.detail_rows)
         .with_effort_bars(self.effort_bars.is_some())
         .with_code_wrap(self.wrap_code)
     }
@@ -156,6 +159,11 @@ impl Desktop {
                 .and_then(serde_json::Value::as_bool)
                 == Some(true),
         )
+    }
+
+    fn with_detail_rows(mut self, rows: crate::details::Preferences) -> Self {
+        self.detail_rows = rows;
+        self
     }
 
     fn with_code_wrap(mut self, enabled: bool) -> Self {
@@ -184,12 +192,19 @@ impl Desktop {
             .get(key)
             .and_then(|value| ThemeFamily::deserialize(value).ok())
             .unwrap_or_default();
-        Self::builtin(mode, family).with_effort_bars(
-            value
-                .get("effort_label")
-                .and_then(serde_json::Value::as_bool)
-                == Some(false),
-        )
+        Self::builtin(mode, family)
+            .with_detail_rows(
+                value
+                    .get("thread_details")
+                    .and_then(|v| crate::details::Preferences::deserialize(v).ok())
+                    .unwrap_or_default(),
+            )
+            .with_effort_bars(
+                value
+                    .get("effort_label")
+                    .and_then(serde_json::Value::as_bool)
+                    == Some(false),
+            )
     }
 
     fn system_mode() -> ThemeMode {

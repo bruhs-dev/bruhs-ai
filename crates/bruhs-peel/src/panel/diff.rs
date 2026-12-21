@@ -98,6 +98,11 @@ impl Sidebar {
         }
     }
 
+    pub(crate) fn open_working_changes(&mut self, cx: &mut Context<Action>) {
+        self.panel.review.requested = Some(Scope::Working);
+        self.show_tool(Tool::Diff, cx);
+    }
+
     pub(super) fn show_completed_diff(&mut self, message: usize, cx: &mut Context<Action>) {
         self.panel.review.requested = Some(Scope::Turn(message));
         self.present_tool(Tool::Diff, false, cx);

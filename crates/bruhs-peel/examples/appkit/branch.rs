@@ -1,7 +1,9 @@
 use super::mac::{control, draft, find_control, press, save_window, schedule_driver, test_window};
+use bruhs_models::logic::run_place::WorkspaceChoice;
 use bruhs_peel::chat::{
-    desktop_with_files, ComposerHints, DesktopServices, FileStore, GitHost, GitSummary,
-    PullRequest, PullRequests, Skill,
+    desktop_with_files, CleanupOutcome, CleanupRequest, ComposerHints, CreatedWorktree,
+    DesktopServices, FileStore, GitHost, GitSummary, PullRequest, PullRequests, Skill,
+    WorktreeHost, WorktreeRequest,
 };
 use objc2::{msg_send, rc::Retained, sel};
 use objc2_app_kit::{NSAccessibility, NSApplication, NSTextInputClient, NSTextView, NSWindow};
@@ -9,6 +11,27 @@ use objc2_foundation::{MainThreadMarker, NSRange, NSString};
 use std::path::{Path, PathBuf};
 
 struct Fake;
+
+impl WorktreeHost for Fake {
+    fn repo_placement(&self, _: &Path) -> Option<WorkspaceChoice> {
+        None
+    }
+    fn current_branch(&self, _: &Path) -> Option<String> {
+        Some("main".into())
+    }
+    fn create(&self, _: &WorktreeRequest) -> Result<CreatedWorktree, String> {
+        panic!("unexpected worktree creation")
+    }
+    fn reuse(&self, _: &Path, _: &Path) -> Result<Option<String>, String> {
+        panic!("unexpected worktree reuse")
+    }
+    fn capture_cleanup(&self, _: &CleanupRequest) -> Option<serde_json::Value> {
+        None
+    }
+    fn cleanup_results(&self) -> Vec<CleanupOutcome> {
+        Vec::new()
+    }
+}
 
 impl GitHost for Fake {
     fn summary(&self, _: &Path) -> GitSummary {
@@ -129,6 +152,73 @@ fn chip(step: usize, directory: PathBuf) {
         "branch menu should report collapsed"
     );
     save_window(&window, &directory.join("composer-branch.png"));
+    press(&window, "details-toggle");
+    after(0, move |step| details(step, directory));
+}
+
+fn details(step: usize, directory: PathBuf) {
+    if step < 10 {
+        return after(step, move |step| details(step, directory));
+    }
+    let window = test_window();
+    assert_eq!(label(&window, "detail-branch"), "Choose branch, main");
+    assert_eq!(
+        label(&window, "detail-environment"),
+        "Orchard, Local checkout"
+    );
+    assert_eq!(label(&window, "detail-changes"), "3 changed files");
+    save_window(&window, &directory.join("thread-details.png"));
+    press(&window, "detail-branch");
+    after(0, move |step| picker(step, directory));
+}
+
+fn picker(step: usize, directory: PathBuf) {
+    if step < 10 {
+        return after(step, move |step| picker(step, directory));
+    }
+    let window = test_window();
+    let list = control(&window, "detail-branches");
+    assert!(find_control(&window, "branch-menu").is_none());
+    assert!(list.window().is_some());
+    save_window(&window, &directory.join("thread-branches.png"));
+    let escape = || {
+        super::mac::send_key(
+            &window,
+            "\u{1b}",
+            53,
+            objc2_app_kit::NSEventModifierFlags::empty(),
+        )
+    };
+    escape();
+    assert!(find_control(&window, "detail-branches").is_none());
+    let button = control(&window, "detail-branch");
+    assert!(
+        window.firstResponder().as_deref() == Some(&*button),
+        "Escape should return to the branch button"
+    );
+    press(&window, "detail-changes");
+    after(0, move |step| changes(step, directory));
+}
+
+fn changes(step: usize, directory: PathBuf) {
+    if step < 20 {
+        return after(step, move |step| changes(step, directory));
+    }
+    let window = test_window();
+    assert!(find_control(&window, "detail-branch").is_none());
+    assert!(find_control(&window, "panel-scope").is_some());
+    save_window(&window, &directory.join("thread-changes.png"));
+    press(&window, "panel-close");
+    press(&window, "details-toggle");
+    press(&window, "detail-environment");
+    assert!(find_control(&window, "workspace-menu").is_some());
+    super::mac::send_key(
+        &window,
+        "\u{1b}",
+        53,
+        objc2_app_kit::NSEventModifierFlags::empty(),
+    );
+    assert!(find_control(&window, "workspace-menu").is_none());
     press(&window, "composer-branch");
     after(0, move |step| menu(step, directory));
 }
@@ -204,10 +294,14 @@ pub fn run(directory: PathBuf) -> std::io::Result<()> {
         "claude-sonnet-4-6".into(),
         |_| panic!("unexpected catalog request"),
         None,
-        DesktopServices::from(FileStore::new(|_, _| Err("no uploads"), |_| false))
-            .with_live_store(store)
-            .with_git(Fake)
-            .with_composer_hints(Fake),
+        super::chat::with_tools(DesktopServices::from(FileStore::new(
+            |_, _| Err("no uploads"),
+            |_| false,
+        )))
+        .with_worktrees(Fake)
+        .with_live_store(store)
+        .with_git(Fake)
+        .with_composer_hints(Fake),
         |_| panic!("unexpected submission"),
     )?;
     schedule_driver(true, move || chip(0, directory));
