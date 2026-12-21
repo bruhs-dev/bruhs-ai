@@ -94,6 +94,25 @@ fn check_match_frame(text: &NSTextView, active: bool) {
     }
 }
 
+fn click_reply(window: &NSWindow, needle: &str) {
+    let doc = control(window, "reply")
+        .downcast::<NSTextView>()
+        .expect("reply view");
+
+    let value = doc.string().to_string();
+    let at = value[..value.rfind(needle).expect("inline change summary")]
+        .encode_utf16()
+        .count();
+    // SAFETY: The index is in the mounted text view's UTF-16 storage.
+    unsafe {
+        let storage = doc.textStorage().expect("reply storage");
+        let link = storage
+            .attribute_atIndex_effectiveRange(NSLinkAttributeName, at, std::ptr::null_mut())
+            .expect("inline action");
+        doc.clickedOnLink_atIndex(&link, at);
+    }
+}
+
 fn check(step: usize, attempts: usize) {
     let window = test_window();
     let directory = std::env::args_os()
@@ -141,6 +160,7 @@ fn check(step: usize, attempts: usize) {
         "panel-editor-choices",
         "panel-editor-status",
         "panel-editor-status",
+        "panel-viewed",
     ][step];
     if find_control(&window, key).is_none()
         || (step == 1
@@ -188,24 +208,7 @@ fn check(step: usize, attempts: usize) {
                 let doc = control(&window, "reply")
                     .downcast::<NSTextView>()
                     .expect("reply view");
-                let click = |needle: &str| {
-                    let value = doc.string().to_string();
-                    let at = value[..value.rfind(needle).expect("inline change summary")]
-                        .encode_utf16()
-                        .count();
-                    // SAFETY: The index is in the mounted text view's UTF-16 storage.
-                    unsafe {
-                        let storage = doc.textStorage().expect("reply storage");
-                        let link = storage
-                            .attribute_atIndex_effectiveRange(
-                                NSLinkAttributeName,
-                                at,
-                                std::ptr::null_mut(),
-                            )
-                            .expect("inline action");
-                        doc.clickedOnLink_atIndex(&link, at);
-                    }
-                };
+                let click = |needle| click_reply(&window, needle);
                 click("changed file");
                 assert!(doc.string().to_string().contains("›"));
                 click("changed file");
@@ -697,6 +700,12 @@ fn check(step: usize, attempts: usize) {
                 println!("AppKit file review filters, marks, keyboard folds and focus passed");
             }
             if step == 4 {
+                let list = control(&window, "panel-review")
+                    .downcast::<NSTableView>()
+                    .expect("review table");
+                assert!(window.makeFirstResponder(Some(&list)));
+                send_key(&window, " ", 49, NSEventModifierFlags::empty());
+                assert_eq!(count(), "1 of 1 viewed");
                 press(&window, "panel-close");
                 let editor = draft(&window);
                 assert_eq!(editor.string().to_string(), "keep 🍊");
@@ -706,8 +715,8 @@ fn check(step: usize, attempts: usize) {
                 );
                 assert!(window.firstResponder().as_deref() == Some(&*editor));
                 println!("AppKit recorded turn, working tree, keyboard scope, draft selection and focus passed");
-                window.close();
-                return;
+                click_reply(&window, "Open diff");
+                return schedule(8, 0);
             }
             let open = control(&window, "panel-open-editor")
                 .downcast::<NSButton>()
@@ -777,6 +786,16 @@ fn check(step: usize, attempts: usize) {
             assert_eq!(table.selectedRow(), if git { 1 } else { 0 });
             enter(&window);
             return schedule(if git { 4 } else { 3 }, 0);
+        }
+        8 => {
+            let count = control(&window, key)
+                .downcast::<NSTextField>()
+                .expect("reopened count");
+            assert_eq!(count.stringValue().to_string(), "1 of 1 viewed");
+            save("review-reopened.png");
+            println!("AppKit reopened the same turn with its viewed mark");
+            window.close();
+            return;
         }
         _ => unreachable!(),
     }

@@ -1119,3 +1119,39 @@ fn panel_turn_diff_compact_review_keeps_totals_and_actions_on_two_lines() {
         assert!(content(&ui).contains("historical 🍊"));
     }
 }
+
+#[test]
+fn panel_turn_diff_keeps_the_viewed_mark_when_reopening_the_same_reply() {
+    let (mut ui, log) = window();
+    send(&mut ui, "Review");
+    deliver(
+        &mut ui,
+        &log,
+        [
+            edit("a", "demo.rs", "old", "historical 🍊"),
+            output("a", false),
+            Event::Done,
+        ],
+    );
+    assert!(open_latest(&mut ui));
+    patch(&mut ui);
+    let id = review_id(&ui, "demo.rs");
+    assert!(ui.input("panel-review", Input::Check(id, true)));
+    assert!(ui.input("panel-close", Input::Activate));
+    assert!(ui.node("panel-review").is_none());
+    assert!(open_latest(&mut ui));
+    if ui.node("panel-content").is_none() {
+        patch(&mut ui);
+    }
+    assert_eq!(
+        ui.node("panel-viewed").unwrap().control.name(),
+        "1 of 1 viewed",
+        "Reopening the same reply lost its viewed mark"
+    );
+    let updated = review_id(&ui, "demo.rs");
+    assert!(ui.input("panel-review", Input::Check(updated, false)));
+    assert_eq!(
+        ui.node("panel-viewed").unwrap().control.name(),
+        "0 of 1 viewed"
+    );
+}
