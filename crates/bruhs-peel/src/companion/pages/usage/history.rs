@@ -425,8 +425,6 @@ impl Report {
     }
 }
 
-// Mobile history is bounded to 90 days, 24 hours or 64 ranked models. Keep
-// native identities independent of labels returned by the paired computer.
 macro_rules! entry_keys {
     ($($n:literal),*)=> {[$(concat!("usage-entry-",stringify!($n))),*]};
 }

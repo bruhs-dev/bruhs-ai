@@ -253,7 +253,6 @@ fn fill(points: Vec<Point>, ink: Rgb, alpha: u8) -> DrawItem {
 
 fn ribbon(path: &mut Vec<Point>, point: Point) {
     if let Some(&(x, y)) = path.last() {
-        // The reference uses a cubic with both control points at the midpoint x.
         for i in 1..12 {
             let t = f64::from(i) / 12.;
             let u = 1. - t;

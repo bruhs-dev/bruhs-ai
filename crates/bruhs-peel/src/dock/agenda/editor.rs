@@ -1,7 +1,6 @@
 use super::*;
 
 impl Agenda {
-    /// Represent an absent recording explicitly so a field-wise patch can unlink it.
     pub(crate) fn note_patch(note: &MeetingNote) -> serde_json::Value {
         let mut value = serde_json::json!(note);
         if note.recording_id.is_none() {
