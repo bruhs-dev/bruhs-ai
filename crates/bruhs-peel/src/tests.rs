@@ -208,10 +208,16 @@ fn sidebar_shortcuts_use_current_rows_and_preserve_unclaimed_editor_keys() {
     let mut ui = Session::new(Sidebar::fixture(), 1280., 640.);
     let primary = |ch| Shortcut::character(ch, false, false);
     let revision = ui.revision();
-    for key in ['c', 'v', 'z', 'a', '0'] {
+    for key in ['c', 'v', 'z', 'a'] {
         assert!(!ui.shortcut(primary(key), Some("draft")));
     }
     assert_eq!(revision, ui.revision());
+    let current = ui.model().current.clone();
+    assert_eq!(
+        ui.shortcut(primary('0'), Some("draft")),
+        cfg!(target_os = "macos")
+    );
+    assert_eq!(ui.model().current, current);
     let order = ui.model().groups.flattened(ui.model().folds);
     for (index, digit) in ('1'..='9').enumerate() {
         assert!(ui.shortcut(primary(digit), Some("draft")));
