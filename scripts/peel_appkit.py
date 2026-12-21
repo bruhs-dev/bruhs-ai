@@ -14,6 +14,7 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 SCENES = {
+    "thread-find": "AppKit per-thread Find and focus passed",
     "queue": "AppKit queue, Return, edit, row remove and draft recovery passed",
     "composer": "AppKit composer focus and drops passed",
     "reader": "AppKit live Markdown, selection, position, focus, tool and completion passed",

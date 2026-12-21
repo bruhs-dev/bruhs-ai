@@ -73,6 +73,9 @@ mod environments;
 #[path = "appkit/fields.rs"]
 mod fields;
 #[cfg(target_os = "macos")]
+#[path = "appkit/find_thread.rs"]
+mod find_thread;
+#[cfg(target_os = "macos")]
 #[path = "appkit/folders.rs"]
 mod folders;
 #[cfg(target_os = "macos")]
@@ -421,6 +424,9 @@ fn main() -> std::io::Result<()> {
             let directory = std::path::PathBuf::from(args.next().expect("capture directory"));
             let workspace = std::path::PathBuf::from(args.next().expect("desktop workspace"));
             return shelves::run(directory, &workspace);
+        }
+        if option == "--thread-find" {
+            return find_thread::run(args.next().expect("output directory").into());
         }
         if option == "--queue" {
             return mac::queue(args.next().map(Into::into));

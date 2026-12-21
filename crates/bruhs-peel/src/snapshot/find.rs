@@ -12,7 +12,7 @@ pub(crate) enum FindEvent {
 }
 
 #[derive(Default)]
-pub(crate) struct Search {
+pub(super) struct Search {
     open: bool,
     query: String,
     index: usize,
@@ -20,6 +20,22 @@ pub(crate) struct Search {
 }
 
 impl Search {
+    fn hits(&self, messages: &[Message]) -> Vec<TextHit> {
+        if self.query.is_empty() {
+            return Vec::new();
+        }
+        let owned: Vec<(String, String)> = messages
+            .iter()
+            .enumerate()
+            .map(|(index, message)| (index.to_string(), searchable_text(message)))
+            .collect();
+        let pairs: Vec<(&str, &str)> = owned
+            .iter()
+            .map(|(id, text)| (id.as_str(), text.as_str()))
+            .collect();
+        search_texts(&self.query, &pairs)
+    }
+
     fn count(&self, hits: usize) -> String {
         if self.query.is_empty() {
             String::new()
@@ -105,23 +121,6 @@ fn scalar_at(text: &str, units: usize) -> usize {
 }
 
 impl History {
-    fn find_hits(&self, query: &str) -> Vec<TextHit> {
-        if query.is_empty() {
-            return Vec::new();
-        }
-        let owned: Vec<(String, String)> = self
-            .messages
-            .iter()
-            .enumerate()
-            .map(|(index, message)| (index.to_string(), searchable_text(message)))
-            .collect();
-        let pairs: Vec<(&str, &str)> = owned
-            .iter()
-            .map(|(id, text)| (id.as_str(), text.as_str()))
-            .collect();
-        search_texts(query, &pairs)
-    }
-
     fn find_range(&self, search: &Search, hits: &[TextHit]) -> Option<Range<usize>> {
         if hits.is_empty() {
             return None;
@@ -189,7 +188,11 @@ impl History {
 
 impl Sidebar {
     pub(crate) fn find_event(&mut self, event: FindEvent, cx: &mut Context<crate::Action>) {
-        let search = &mut self.layout.find;
+        let Some(thread) = self.threads.get_mut(&self.current) else {
+            return;
+        };
+        let history = &mut thread.reply;
+        let search = history.find.get_or_insert_default();
         match event {
             FindEvent::Open(origin) => {
                 if !search.open {
@@ -204,19 +207,14 @@ impl Sidebar {
                 search.index = 0;
             }
             FindEvent::Step(forward) => {
-                let hits = self.threads[&self.current]
-                    .reply
-                    .find_hits(&search.query)
-                    .len();
+                let hits = search.hits(&history.messages).len();
                 search.index = cycle(hits, search.index, forward);
                 cx.focus(FIND_FIELD);
             }
             FindEvent::Close => {
                 search.open = false;
                 cx.focus(match search.origin.take() {
-                    Some("reply") if self.threads[&self.current].reply.text.get().is_some() => {
-                        "reply"
-                    }
+                    Some("reply") if history.text.get().is_some() => "reply",
                     _ => "draft",
                 });
             }
@@ -224,16 +222,14 @@ impl Sidebar {
     }
 
     pub(crate) fn thread_found(&self) -> Option<Found> {
-        let search = &self.layout.find;
-        search
-            .open
-            .then(|| Found(self.threads[&self.current].reply.find_hits(&search.query)))
+        let history = &self.threads[&self.current].reply;
+        let search = history.find.as_deref()?;
+        search.open.then(|| Found(search.hits(&history.messages)))
     }
 
     pub(crate) fn find_match(&self, found: Option<&Found>) -> Option<Range<usize>> {
-        self.threads[&self.current]
-            .reply
-            .find_range(&self.layout.find, &found?.0)
+        let history = &self.threads[&self.current].reply;
+        history.find_range(history.find.as_deref()?, &found?.0)
     }
 
     pub(crate) fn find_bar(
@@ -241,7 +237,7 @@ impl Sidebar {
         width: f64,
         found: Option<&Found>,
     ) -> Option<View<crate::Action>> {
-        let search = &self.layout.find;
+        let search = self.threads[&self.current].reply.find.as_deref()?;
         let hits = found?.0.len();
         let action = |event| crate::Action::Find(event);
         let count = search.count(hits);

@@ -139,3 +139,43 @@ fn a_match_in_the_answer_is_selected_there_even_when_a_tool_row_above_holds_the_
     assert_eq!(around, "Use cargo");
     let _ = ui.take_focus();
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn find_keeps_the_query_and_active_match_in_the_owning_chat() {
+    let bytes=serde_json::to_vec(&json!({"active_thread_id":"a","threads":[
+        {"id":"a","updated_at_ms":4102444800000_i64,"title":"Apples","project_name":"","messages":[{"role":"assistant","content":"🧑‍🌾 Apple, apple and orange"}]},
+        {"id":"b","updated_at_ms":4102444799000_i64,"title":"Oranges","project_name":"","messages":[{"role":"assistant","content":"🍊 Apple, apple and orange"}]}
+    ]})).unwrap();
+    let mut ui = Session::new(decode(&bytes, EpochMs::now()).unwrap(), 1120., 760.);
+    let first = ui.model().threads["a"].key;
+    let second = ui.model().threads["b"].key;
+    assert_eq!(ui.model().current, "a");
+    let open = Shortcut::character('f', false, false);
+    assert!(ui.shortcut(open, Some("draft")));
+    assert!(ui.input(FIND_FIELD, Input::Edit("apple".into())));
+    assert!(ui.input(FIND_FIELD, Input::Activate));
+    assert_eq!(count(&ui), "2 of 2");
+    assert_eq!(selected(&ui).as_deref(), Some("apple"));
+    assert!(ui.input("threads", Input::Open(second)));
+    assert_eq!(ui.model().current, "b");
+    assert!(
+        ui.node(FIND_FIELD).is_none(),
+        "Find followed a different conversation"
+    );
+    assert!(selected(&ui).is_none());
+    assert!(ui.shortcut(open, Some("reply")));
+    assert_eq!(count(&ui), "");
+    assert!(ui.input(FIND_FIELD, Input::Edit("orange".into())));
+    assert_eq!(count(&ui), "1 of 1");
+    assert!(ui.input("threads", Input::Open(first)));
+    assert_eq!(ui.model().current, "a");
+    assert_eq!(count(&ui), "2 of 2");
+    assert_eq!(selected(&ui).as_deref(), Some("apple"));
+    assert!(ui.input("thread-find-close", Input::Activate));
+    assert_eq!(ui.take_focus(), Some("draft"));
+    assert!(ui.input("threads", Input::Open(second)));
+    assert_eq!(selected(&ui).as_deref(), Some("orange"));
+    assert!(ui.input("thread-find-close", Input::Activate));
+    assert_eq!(ui.take_focus(), Some("reply"));
+}
