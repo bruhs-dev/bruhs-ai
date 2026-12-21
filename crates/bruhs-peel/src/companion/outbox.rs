@@ -107,8 +107,16 @@ impl Outbox {
         Ok(())
     }
 
+    fn idle(&self) -> bool {
+        self.state.pending.is_none() && self.state.next().is_none()
+    }
+
     pub(super) fn accepts_draft_link(&self) -> bool {
-        !self.open && !self.offline && self.state.pending.is_none() && self.state.next().is_none()
+        !self.open && !self.offline && self.idle()
+    }
+
+    pub(super) fn needs_foreground_read(&self) -> bool {
+        !self.open && self.offline && self.idle()
     }
 
     pub(super) fn set_offline(&mut self, offline: bool) {
@@ -185,11 +193,7 @@ impl Inbox {
     }
 
     pub(super) fn can_change_model(&self) -> bool {
-        self.can_queue()
-            && self
-                .outbox
-                .as_ref()
-                .is_none_or(|q| !q.offline && q.state.pending.is_none() && q.state.next().is_none())
+        self.can_queue() && self.outbox.as_ref().is_none_or(|q| !q.offline && q.idle())
     }
 
     fn can_submit(&self, scope: MobileScope) -> bool {

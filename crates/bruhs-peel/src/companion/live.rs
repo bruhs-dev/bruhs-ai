@@ -99,7 +99,10 @@ impl Inbox {
             };
             stream.listen(cx);
             self.live.stream = Some(stream);
-        } else if thread.state == MobileThreadState::Running {
+        } else if thread.state == MobileThreadState::Running
+            || cooldown.is_some()
+                && (thread.state != MobileThreadState::Idle || thread.needs_answer)
+        {
             cx.after("follow", Duration::from_millis(REFRESH_MS), Action::Follow);
         } else if let Some(delay) = cooldown {
             cx.after("follow", delay, Action::Follow);
