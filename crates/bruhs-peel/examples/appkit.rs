@@ -19,6 +19,9 @@ mod boards;
 #[path = "appkit/branch.rs"]
 mod branch;
 #[cfg(target_os = "macos")]
+#[path = "appkit/calendar_card.rs"]
+mod calendar_card;
+#[cfg(target_os = "macos")]
 #[path = "appkit/calendar_sources.rs"]
 mod calendar_sources;
 #[cfg(target_os = "macos")]
@@ -299,6 +302,9 @@ fn main() -> std::io::Result<()> {
             }
             Some("--thread-import") => {
                 return thread_import::run(args.next().expect("capture directory").into())
+            }
+            Some("--calendar-card") => {
+                return calendar_card::run(args.next().expect("capture directory").into())
             }
             Some("--calendar-sources") => {
                 return calendar_sources::run(args.next().expect("capture directory").into())

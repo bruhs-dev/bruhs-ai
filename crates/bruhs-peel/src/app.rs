@@ -308,6 +308,7 @@ impl App for Sidebar {
             || self.languages.is_open()
             || self.hero_picker_open()
             || self.dock.agenda.drawer
+            || self.dock.agenda.event_card_open()
             || self.dock.board.calendar_open()
             || (self.snooze.open() && !self.snooze.custom())
             || self.details_modal()

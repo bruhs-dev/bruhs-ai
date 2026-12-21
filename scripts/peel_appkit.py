@@ -2,6 +2,7 @@
 """Check desktop workflows and keyboard focus after a normal Mac application launch."""
 
 import argparse
+from datetime import datetime
 import json
 import os
 from pathlib import Path
@@ -52,6 +53,7 @@ SCENES = {
     "meeting-dock": "AppKit meeting dock passed",
     "meetings": "AppKit Meetings settings passed",
     "thread-import": "AppKit thread import passed",
+    "calendar-card": "AppKit Calendar event previews passed",
     "calendar-sources": "AppKit Calendar sources passed",
     "local-inbox": "AppKit local Inbox passed",
     "inbox": "AppKit saved Inbox passed",
@@ -145,6 +147,8 @@ def main():
         folder = ROOT / "target/peel-dev" / options.scene
         folder.mkdir(parents=True, exist_ok=True)
         print(f"Captures in {folder}", flush=True)
+    if options.scene == "calendar-card":
+        features = ["--features", "test-support"]
     if options.reference:
         features = ["--features", "test-support"]
         probes = [(f"--{host}-{mode}", "AppKit reference controls passed")
@@ -195,7 +199,10 @@ def main():
             if options.scene in ("workspace", "composer-files", "transcript"):
                 args.append(marker.split()[-1])
                 renderer.extend(["--env", f"HOME={root}", "--env", f"CFFIXED_USER_HOME={root}"])
-            if background_library or options.scene in ("workspace", "composer-files", "transcript", "task-details", "workbench", "notes", "people", "plugins", "devices", "api", "database", "crew", "project-settings", "provider-setup", "automations", "creation", "inbox", "inbox-split", "knowledge", "capture", "calendar-sources", "local-inbox", "thread-import", "move-in", "prediction", "maintenance", "notifications", "terminal-workspace", "shortcuts", "diagnostics", "usage-limits", "appearance", "zoom", "vault", "environments", "backup", "meetings", "meeting-dock", "meeting-speakers"):
+            if options.scene == "calendar-card":
+                clock = datetime.now().replace(hour=10, minute=15, second=0, microsecond=0)
+                renderer.extend(["--env", f"BRUHS_VISUAL_PLAN_MS={int(clock.timestamp()) * 1000}"])
+            if background_library or options.scene in ("workspace", "composer-files", "transcript", "task-details", "workbench", "notes", "people", "plugins", "devices", "api", "database", "crew", "project-settings", "provider-setup", "automations", "creation", "inbox", "inbox-split", "knowledge", "capture", "calendar-card", "calendar-sources", "local-inbox", "thread-import", "move-in", "prediction", "maintenance", "notifications", "terminal-workspace", "shortcuts", "diagnostics", "usage-limits", "appearance", "zoom", "vault", "environments", "backup", "meetings", "meeting-dock", "meeting-speakers"):
                 renderer.extend(["-g", "--env", "PEEL_CAPTURE_BACKGROUND=1"])
             subprocess.run(["open", "-nW", *renderer, "--stdout", stdout, "--stderr", stderr,
                             app, "--args", action, *args], check=True, timeout=60 if options.dock or options.scene == "dock" else 30)

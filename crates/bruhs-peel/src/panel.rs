@@ -285,7 +285,7 @@ pub(super) struct Panel {
     pub overlay: bool,
 }
 
-fn valid_preview_url(raw: &str) -> bool {
+pub(crate) fn valid_preview_url(raw: &str) -> bool {
     if bruhs_models::local_tools::validate_browser_url(raw).is_err() {
         return false;
     }

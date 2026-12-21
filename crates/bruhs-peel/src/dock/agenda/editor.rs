@@ -12,8 +12,14 @@ impl Agenda {
         self.editor_id += 1;
         self.confirm = false;
         self.error = None;
-        cx.focus(if matches!(&form,Form::Event(e) if e.read_only) {
-            "agenda-cancel"
+        cx.focus(if let Form::Event(e) = &form {
+            if let Some(preview) = e.preview() {
+                preview.primary()
+            } else if e.read_only {
+                "agenda-cancel"
+            } else {
+                "agenda-title"
+            }
         } else {
             "agenda-title"
         });
@@ -61,6 +67,9 @@ impl Agenda {
             Form::Event(f) => {
                 self.upcoming = None;
                 let id = &f.event.id;
+                if f.card.as_ref().is_some_and(|p| !p.current(self)) {
+                    return Err("Event changed. Close and reopen it before saving.");
+                }
                 if f.read_only
                     || id.is_empty()
                     || self.events.iter().filter(|e| &e.id == id).count() != usize::from(f.existing)
@@ -92,13 +101,21 @@ impl Agenda {
         Ok(())
     }
     pub(super) fn finish_editor(&mut self, cx: &mut Context<Action>) {
-        self.form = None;
+        let origin = match self.form.take() {
+            Some(Form::Event(f)) => f
+                .card
+                .filter(|p| p.current(self) && !self.confirm)
+                .map(|p| p.origin),
+            _ => None,
+        };
         self.confirm = false;
         self.error = None;
         let returning = self.link.editing();
         self.link.clear(cx);
         if returning {
             self.history.restore_focus(cx);
+        } else if let Some(origin) = origin {
+            cx.focus_first_available(vec![origin, "agenda-new"]);
         } else {
             cx.focus("agenda-new");
         }
@@ -106,6 +123,9 @@ impl Agenda {
 }
 impl Sidebar {
     pub(super) fn update_form(&mut self, cmd: Edit, meetings: bool, cx: &mut Context<Action>) {
+        if self.handle_calendar_card(&cmd, cx) {
+            return;
+        }
         let writable = self.local_writable();
         let source = self.dock.library.source.clone();
         let read_only = !writable && source.is_some() && self.workspace_copy.is_none();

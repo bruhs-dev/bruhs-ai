@@ -42,6 +42,11 @@ impl Agenda {
         }
         let form = self.form.as_ref()?;
         if let Form::Event(f) = form {
+            if !self.confirm {
+                if let Some(card) = f.preview() {
+                    return Some(card.dialog(self, bounds, sidebar.panel.service.is_some()));
+                }
+            }
             if let Some(anchor) = f.quick {
                 return Some(f.quick_dialog(bounds, anchor, self.error));
             }
