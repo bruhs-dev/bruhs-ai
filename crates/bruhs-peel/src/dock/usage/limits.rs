@@ -8,6 +8,10 @@ mod wide;
 
 /// The desktop usage service owns provider credentials and single-use credit offers.
 pub trait LimitHost: Send + Sync {
+    /// Subscribe while the token or cost history is open.
+    fn watch(&self) -> Option<UsageFeed> {
+        None
+    }
     /// Discover price destinations and bind reads and edits to those identities.
     fn prices(&self, scope: Option<&[String]>) -> PriceBook;
     /// Load the configured hubs and key sources for the current user.
@@ -120,6 +124,7 @@ impl Usage {
     pub(in crate::dock) fn close(&mut self, cx: &mut Context<Action>) {
         self.prices.close(cx);
         self.sources.close(cx);
+        self.watch.stop(cx);
         self.history.close(cx);
         cx.cancel(READ);
         self.refreshing = false;

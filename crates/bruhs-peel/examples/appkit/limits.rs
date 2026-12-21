@@ -25,11 +25,36 @@ use std::{
 fn now() -> i64 {
     EpochMs::now().as_millis() / 1000
 }
+#[derive(Default)]
+struct Journal {
+    dirty: bool,
+    listener: Option<std::task::Waker>,
+    linked: usize,
+    before: Option<(String, usize)>,
+}
+type Revisions = Arc<Mutex<Journal>>;
 struct Fixture {
+    events: Revisions,
     id: Uuid,
     calls: Arc<Mutex<Vec<String>>>,
 }
 impl LimitHost for Fixture {
+    fn watch(&self) -> Option<bruhs_peel::chat::UsageFeed> {
+        let events = self.events.clone();
+        Some(Box::new(move || {
+            let events = events.clone();
+
+            Box::pin(std::future::poll_fn(move |cx| {
+                let mut state = events.lock().unwrap();
+                if std::mem::take(&mut state.dirty) {
+                    return std::task::Poll::Ready(true);
+                }
+
+                state.listener = Some(cx.waker().clone());
+                std::task::Poll::Pending
+            }))
+        }))
+    }
     fn prices(&self, _: Option<&[String]>) -> bruhs_peel::chat::PriceBook {
         let calls = self.calls.clone();
         bruhs_peel::chat::PriceBook {
@@ -150,7 +175,7 @@ impl LimitHost for Fixture {
         true
     }
 }
-fn history(request: UsageDashboardRequest, local: bool) -> UsageDashboardReport {
+fn history(request: UsageDashboardRequest, local: bool, changed: bool) -> UsageDashboardReport {
     let mut data = UsageDashboardReport {
         last_24h_ending_at: request.period.last_24h_ending_at,
         has_source: true,
@@ -182,7 +207,9 @@ fn history(request: UsageDashboardRequest, local: bool) -> UsageDashboardReport 
     };
     let mut detail = UsageModelHistory::default();
     for &delta in offsets {
-        let input = if local {
+        let input = if changed && delta == 0 {
+            9000
+        } else if local {
             500 + (delta * 83) % 460
         } else {
             200 + (delta * 217) % 520
@@ -251,6 +278,7 @@ fn history(request: UsageDashboardRequest, local: bool) -> UsageDashboardReport 
     data
 }
 struct Scene {
+    events: Revisions,
     _root: bruhs_os::temp::TempDir,
     calls: Arc<Mutex<Vec<String>>>,
     dir: PathBuf,
@@ -591,7 +619,27 @@ impl Scene {
                     .stringValue()
                     .to_string();
                 assert!(text.contains("Codex") && text.contains("tokens"), "{text}");
-                capture(w, &self.dir, "interval");
+                let mut events = self.events.lock().unwrap();
+                if let Some((previous, linked)) = &events.before {
+                    assert_eq!(events.linked, *linked);
+                    if text == *previous {
+                        return Some(step);
+                    }
+                    assert!(text.contains("Codex 27,092 tokens"), "{text}");
+                    events.before = None;
+                    drop(events);
+                    capture(w, &self.dir, "journal");
+                } else {
+                    let Some(listener) = events.listener.take() else {
+                        return Some(step);
+                    };
+                    capture(w, &self.dir, "interval");
+                    events.dirty = true;
+                    events.before = Some((text, events.linked));
+                    drop(events);
+                    listener.wake();
+                    return Some(step);
+                }
                 press(w, "usage-cost");
             }
             34 => {
@@ -675,10 +723,17 @@ pub(super) fn run(dir: PathBuf) -> io::Result<()> {
     let root = bruhs_os::temp::tempdir()?;
     fs::create_dir_all(&dir)?;
     let calls = Arc::new(Mutex::new(Vec::new()));
+    let events = Revisions::default();
+    let local = events.clone();
+    let remote = events.clone();
     let services = DesktopServices::from(FileStore::new(|_, _| unreachable!(), |_| false))
-        .with_usage_history(|q| Ok(history(q, true)))
-        .with_linked_usage(|q| history(q, false))
+        .with_usage_history(move |q| Ok(history(q, true, local.lock().unwrap().before.is_some())))
+        .with_linked_usage(move |q| {
+            remote.lock().unwrap().linked += 1;
+            history(q, false, false)
+        })
         .with_usage_limits(Fixture {
+            events: events.clone(),
             id: Uuid::new_v4(),
             calls: calls.clone(),
         });
@@ -694,6 +749,7 @@ pub(super) fn run(dir: PathBuf) -> io::Result<()> {
     peel::assume_key_window(true);
     schedule_driver(false, move || {
         Scene {
+            events,
             _root: root,
             calls,
             dir,

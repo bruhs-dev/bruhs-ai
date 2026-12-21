@@ -4,11 +4,23 @@ use peel::{Control, Input, Session};
 use std::sync::Mutex;
 
 struct Fixture {
+    revisions: bool,
     id: Uuid,
     calls: Arc<Mutex<Vec<String>>>,
     prices: Option<PriceBook>,
 }
 impl LimitHost for Fixture {
+    fn watch(&self) -> Option<UsageFeed> {
+        if !self.revisions {
+            return None;
+        }
+        let remaining = std::cell::Cell::new(4);
+        Some(Box::new(move || {
+            let n = remaining.get();
+            remaining.set(n - 1);
+            Box::pin(async move { n > 0 })
+        }))
+    }
     fn prices(&self, _: Option<&[String]>) -> PriceBook {
         if let Some(book) = &self.prices {
             return book.clone();
@@ -126,6 +138,7 @@ fn open() -> (Session<Sidebar>, Arc<Fixture>) {
 }
 fn dashboard(prices: Option<PriceBook>) -> (Session<Sidebar>, Arc<Fixture>) {
     let host = Arc::new(Fixture {
+        revisions: false,
         prices,
         id: Uuid::new_v4(),
         calls: Arc::default(),
@@ -282,6 +295,7 @@ fn usage_limits_card_preserves_label_contrast_in_both_appearances() {
 fn usage_limits_wide_view_groups_accounts_and_preserves_disclosure_focus() {
     let mut model = Sidebar::fixture();
     let host = Arc::new(Fixture {
+        revisions: false,
         prices: None,
         id: Uuid::new_v4(),
         calls: Arc::default(),
@@ -571,4 +585,51 @@ fn usage_price_form_accepts_zero_rates_without_filling_other_fields_and_can_remo
         .filter(|v| v.starts_with("save "))
         .collect::<Vec<_>>();
     assert_eq!(events, ["save 0"]);
+}
+
+#[test]
+fn usage_journal_burst_refreshes_only_local_history_while_a_linked_read_is_slow() {
+    let host = Arc::new(Fixture {
+        revisions: true,
+        prices: None,
+        id: Uuid::new_v4(),
+        calls: Arc::default(),
+    });
+    let mut model = Sidebar::fixture();
+    model.dock.usage.attach_limits(Some(host));
+    model.dock.usage.load = Some(Arc::new(|_| Ok(Default::default())));
+    model
+        .dock
+        .usage
+        .attach_linked_usage(Some(Arc::new(|_| Ok(Default::default()))));
+    let mut ui = Session::new(model, 410., 600.);
+    ui.take_requests();
+    assert!(ui.input("usage", Input::Activate));
+    finish(&mut ui);
+    assert!(ui.input("usage-tokens", Input::Activate));
+    let mut jobs: Vec<_> = ui
+        .take_requests()
+        .into_iter()
+        .filter(|r| r.delay().is_none())
+        .collect();
+    assert_eq!(jobs.len(), 2);
+    let local = jobs.remove(jobs.iter().position(|r| r.key() == Some(READ)).unwrap());
+    for _ in 0..8 {
+        ui.poll_local(|| {});
+    }
+    assert!(ui.take_requests().is_empty());
+    assert!(ui.complete(local.run().unwrap()));
+    let mut again = ui.take_requests();
+    assert_eq!(again.len(), 1);
+    let request = again.remove(0);
+    assert_eq!(request.key(), Some(READ));
+    assert!(ui.complete(request.run().unwrap()));
+    assert!(ui.complete(jobs.remove(0).run().unwrap()));
+    assert!(ui.take_requests().is_empty());
+    assert!(ui.input("usage-limits", Input::Activate));
+    finish(&mut ui);
+    for _ in 0..6 {
+        ui.poll_local(|| {});
+    }
+    assert!(ui.take_requests().is_empty());
 }

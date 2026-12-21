@@ -2,6 +2,7 @@ mod history;
 mod limits;
 mod prices;
 mod sources;
+mod watch;
 use super::*;
 use bruhs_models::{
     agent::AgentProvider,
@@ -16,6 +17,7 @@ use peel::{document, TextBuffer, TextSnapshot};
 pub use prices::PriceBook;
 pub use sources::{HubEdit, UsageKey, UsageSources};
 use std::sync::Arc;
+pub use watch::UsageFeed;
 
 pub(crate) const READ: &str = "usage-load";
 pub(crate) type Load =
@@ -34,6 +36,8 @@ impl Default for Period {
 
 #[derive(Clone)]
 pub(crate) enum Edit {
+    Reconcile,
+    Journal(bool),
     Limits(limits::Change),
     Prices(prices::Change),
     Sources(sources::Change),
@@ -48,6 +52,7 @@ pub(crate) enum Edit {
 
 #[derive(Default)]
 pub(crate) struct Usage {
+    watch: watch::Watch,
     pub load: Option<Load>,
     prices: Box<prices::Page>,
     sources: Box<sources::Sources>,
@@ -156,6 +161,10 @@ impl Usage {
         self.read_history(cx);
     }
     fn read_history(&mut self, cx: &mut Context<Action>) {
+        self.load_history(true, cx);
+    }
+    fn load_history(&mut self, linked: bool, cx: &mut Context<Action>) {
+        self.watch.dirty = false;
         self.error = None;
         self.refreshing = self.load.is_some();
         let Some(load) = self.load.clone() else {
@@ -171,13 +180,14 @@ impl Usage {
             provider: None,
             providers: self.providers,
         };
-        let request = self.history.request(period, cx);
+        self.start_watch(cx);
+        let request = self.history.request(period, linked, cx);
         cx.latest(READ, move || {
             edit(Edit::Loaded(load(request).map(Arc::new)))
         });
     }
 
-    pub fn update(&mut self, event: Edit, cx: &mut Context<Action>) {
+    fn dispatch(&mut self, event: Edit, cx: &mut Context<Action>) {
         if self.prices.open
             && !matches!(
                 event,
@@ -190,6 +200,7 @@ impl Usage {
             return;
         }
         match event {
+            Edit::Reconcile | Edit::Journal(_) => return,
             Edit::Prices(e) => return self.price_event(e, cx),
             Edit::Sources(e) => return self.source_event(e, cx),
             Edit::History(e) => return self.history_event(e, cx),

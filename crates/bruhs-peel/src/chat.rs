@@ -17,7 +17,7 @@ pub use crate::dock::settings::providers::{
 };
 pub use crate::dock::settings::{devices, maintenance::MaintenanceHost, plugins, About, Component};
 pub use crate::dock::tasks::handoff::WorkbenchHost;
-pub use crate::dock::usage::{HubEdit, LimitHost, PriceBook, UsageKey, UsageSources};
+pub use crate::dock::usage::{HubEdit, LimitHost, PriceBook, UsageFeed, UsageKey, UsageSources};
 pub use crate::model_picker::RuntimeModelHost;
 pub use crate::task_threads::TaskThreadHost;
 pub use crate::titles::{FirstTitleFailure, TitleHost, TitleRequest, TitleSource, TitleTurn};

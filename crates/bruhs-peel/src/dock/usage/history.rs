@@ -16,7 +16,7 @@ const MODELS: Key = "usage-model-list";
 #[derive(Default)]
 pub(super) struct History {
     pub(super) load: Option<Load>,
-    local_pending: bool,
+    pub(super) local_pending: bool,
     linked_pending: bool,
     local: Option<Arc<UsageDashboardReport>>,
     linked: Option<Arc<UsageDashboardReport>>,
@@ -84,6 +84,7 @@ impl History {
     pub(super) fn request(
         &mut self,
         period: UsageHistoryPeriod,
+        linked: bool,
         cx: &mut Context<Action>,
     ) -> UsageDashboardRequest {
         let request = UsageDashboardRequest {
@@ -91,6 +92,9 @@ impl History {
             environments: self.selected.clone(),
         };
         self.local_pending = true;
+        if !linked {
+            return request;
+        }
         self.linked_pending = self.load.is_some();
         if let Some(read) = self.load.clone() {
             let query = request.clone();
@@ -344,7 +348,7 @@ impl Usage {
             (local, remote) => local.clone().or_else(|| remote.clone()),
         };
         if let Some(report) = &self.data {
-            state.chart = chart::Chart::new(report, self.period);
+            state.chart.refresh(report, self.period);
         }
         self.render_history();
     }

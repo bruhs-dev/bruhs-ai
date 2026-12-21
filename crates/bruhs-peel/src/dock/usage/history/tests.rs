@@ -337,3 +337,36 @@ fn usage_costs_separate_cli_reports_fast_rates_and_unpriced_turns() {
     assert!(!body(&ui, "usage-body").contains("$4.75"));
     assert!(pending(&mut ui).is_empty());
 }
+
+#[test]
+fn usage_visible_history_reconciles_after_thirty_seconds_and_stops_on_close() {
+    let mut ui = board();
+    let mut jobs = ui.take_requests();
+    let due = jobs
+        .iter()
+        .position(|r| r.delay() == Some(std::time::Duration::from_secs(30)))
+        .expect("visible history has no 30 second reconciliation");
+    let tick = jobs.remove(due);
+    for r in jobs.into_iter().filter(|r| r.delay().is_none()) {
+        assert!(ui.complete(r.run().unwrap()));
+    }
+    assert!(body(&ui, "usage-body").contains("143 tokens"));
+    assert!(ui.complete(tick.run().unwrap()));
+    let mut jobs = ui.take_requests();
+    let i = jobs
+        .iter()
+        .position(|r| r.delay() == Some(std::time::Duration::from_secs(30)))
+        .unwrap();
+    let next = jobs.remove(i);
+    assert_eq!(jobs.len(), 2);
+    assert!(body(&ui, "usage-body").contains("143 tokens"));
+    assert!(ui.complete(next.run().unwrap()));
+    let mut jobs2 = ui.take_requests();
+    assert_eq!(jobs2.len(), 1);
+    assert!(jobs2[0].delay().is_some());
+    assert!(ui.input("usage-close", Input::Activate));
+    for r in jobs.into_iter().chain(jobs2.drain(..)) {
+        assert!(r.run().is_none_or(|completion| !ui.complete(completion)));
+    }
+    assert!(ui.node("usage-body").is_none());
+}

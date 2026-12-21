@@ -3,12 +3,41 @@ use bruhs_core::{
     usage_hubs::{self as api, ManagementKey},
 };
 use bruhs_models::{agent_extensions::UsageLimitSnapshot, Uuid};
-use bruhs_peel::chat::{HubEdit, LimitHost, UsageKey, UsageSources};
+use bruhs_peel::chat::{HubEdit, LimitHost, UsageFeed, UsageKey, UsageSources};
 use std::sync::Arc;
 
 pub(super) struct Host(pub(super) tokio::runtime::Handle);
 
+#[cfg(test)]
+mod tests;
+
+fn subscribe(
+    runtime: &tokio::runtime::Handle,
+    directory: impl FnOnce() -> std::io::Result<std::path::PathBuf> + Send + 'static,
+) -> UsageFeed {
+    use bruhs_core::agent_extensions::{watch_usage_at, UsageChanges};
+    let start = runtime.spawn_blocking(move || directory().ok().map(watch_usage_at));
+    let state = Arc::new(tokio::sync::Mutex::new((Some(start), None::<UsageChanges>)));
+    Box::new(move || {
+        let state = state.clone();
+        Box::pin(async move {
+            let mut state = state.lock().await;
+            if let Some(start) = state.0.take() {
+                state.1 = start.await.ok().flatten();
+            }
+            match state.1.as_mut() {
+                Some(listener) => listener.next().await.is_some(),
+                None => false,
+            }
+        })
+    })
+}
+
 impl LimitHost for Host {
+    fn watch(&self) -> Option<UsageFeed> {
+        Some(subscribe(&self.0, bruhs_core::agent_extensions::directory))
+    }
+
     fn prices(&self, scope: Option<&[String]>) -> bruhs_peel::chat::PriceBook {
         use crate::usage_pricing::{initial_selection, PriceTarget};
         let (targets, problem) = self.0.block_on(PriceTarget::discover());

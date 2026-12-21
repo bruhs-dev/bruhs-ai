@@ -49,6 +49,13 @@ impl Chart {
     pub(super) fn visible(&self) -> bool {
         !self.data.series.is_empty()
     }
+    pub(super) fn refresh(&mut self, report: &UsageDashboardReport, period: Period) {
+        let mut next = Self::new(report, period);
+        if let Some(label) = self.selected.and_then(|i| self.data.labels.get(i)) {
+            next.selected = next.data.labels.iter().position(|item| item == label);
+        }
+        *self = next;
+    }
     pub(super) fn new(report: &UsageDashboardReport, period: Period) -> Self {
         let breakdown = &report.report.breakdown;
         let mut chart = Self {
