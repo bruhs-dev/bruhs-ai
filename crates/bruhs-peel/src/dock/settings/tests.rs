@@ -224,6 +224,8 @@ fn settings_arrow_navigation_moves_focus_without_activating_an_account() {
     assert_eq!(ui.take_focus(), Some("settings-inbox"));
     assert!(ui.input("settings-inbox", Input::Down));
     if cfg!(target_os = "macos") {
+        assert_eq!(ui.take_focus(), Some("settings-environments"));
+        assert!(ui.input("settings-environments", Input::Down));
         assert_eq!(ui.take_focus(), Some("settings-vault"));
         assert!(ui.input("settings-vault", Input::Down));
         assert_eq!(ui.take_focus(), Some("settings-backup"));
@@ -240,6 +242,8 @@ fn settings_arrow_navigation_moves_focus_without_activating_an_account() {
         assert!(ui.input("settings-backup", Input::Up));
         assert_eq!(ui.take_focus(), Some("settings-vault"));
         assert!(ui.input("settings-vault", Input::Up));
+        assert_eq!(ui.take_focus(), Some("settings-environments"));
+        assert!(ui.input("settings-environments", Input::Up));
     }
     assert_eq!(ui.take_focus(), Some("settings-inbox"));
     assert!(ui.input("settings-inbox", Input::Up));
@@ -464,4 +468,24 @@ fn apple_plugins_settings_explain_an_unavailable_owner_without_loading_credentia
     assert!(ui.input("settings-search", Input::Edit("plugins".into())));
     assert!(ui.input("settings-search", Input::Activate));
     assert!(ui.node("plugins-unavailable").is_some());
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn settings_environments_follow_inbox_without_activating_the_service() {
+    let mut ui = open(1100.);
+    ui.take_requests();
+    assert!(ui.input("settings-inbox", Input::Down));
+    assert_eq!(
+        ui.take_focus(),
+        Some("settings-environments"),
+        "Environments belongs in Connections after Inbox"
+    );
+    assert!(ui.input("settings-environments", Input::Up));
+    assert_eq!(ui.take_focus(), Some("settings-inbox"));
+    assert!(!ui
+        .take_requests()
+        .iter()
+        .any(|r| r.key() == Some("environment-load")));
+    assert!(ui.node("width-wide").is_some());
 }

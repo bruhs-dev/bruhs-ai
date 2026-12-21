@@ -144,6 +144,37 @@ impl Settings {
                     self.voice,
                 ));
             }
+            let group = |key, title: &'static str| {
+                column([
+                    spacer().height(GROUP_LABEL_TOP),
+                    label(key, title)
+                        .height(GROUP_LABEL_LINE)
+                        .control_style(ControlStyle {
+                            text: appearance::sidebar_label(),
+                            ..Default::default()
+                        }),
+                ])
+                .gap(0)
+                .padding_xy(GROUP_LABEL_INSET, 0)
+                .height(GROUP_LABEL_TOP + GROUP_LABEL_LINE)
+            };
+            let agents = |content: &mut Vec<View<Action>>| {
+                if dock.runtimes.available() {
+                    if !rail && height >= 410. {
+                        content.push(group("settings-agents", "Agents"));
+                    }
+                    content.push(link(
+                        providers::LINK,
+                        providers::TITLE,
+                        icons::BOT,
+                        PROVIDERS,
+                        self.providers,
+                    ));
+                }
+            };
+            if cfg!(target_os = "macos") {
+                agents(&mut content);
+            }
             if cfg!(target_os = "macos") {
                 content.push(link(
                     browser::LINK,
@@ -162,24 +193,6 @@ impl Settings {
                     self.devices.is_some(),
                 ));
             }
-            if Offered::of(dock).has(ENVIRONMENTS) {
-                content.push(link(
-                    "settings-environments",
-                    "Environments",
-                    icons::MONITOR,
-                    ENVIRONMENTS,
-                    self.environments.is_some(),
-                ));
-            }
-            if Offered::of(dock).has(MEETINGS) {
-                content.push(link(
-                    "settings-meetings",
-                    "Meetings",
-                    icons::CALENDAR,
-                    MEETINGS,
-                    self.meetings.is_some(),
-                ));
-            }
             if dock.automations.host.is_some() {
                 content.push(link(
                     "settings-scheduled",
@@ -189,31 +202,8 @@ impl Settings {
                     false,
                 ));
             }
-            let group = |key, title: &'static str| {
-                column([
-                    spacer().height(GROUP_LABEL_TOP),
-                    label(key, title)
-                        .height(GROUP_LABEL_LINE)
-                        .control_style(ControlStyle {
-                            text: appearance::sidebar_label(),
-                            ..Default::default()
-                        }),
-                ])
-                .gap(0)
-                .padding_xy(GROUP_LABEL_INSET, 0)
-                .height(GROUP_LABEL_TOP + GROUP_LABEL_LINE)
-            };
-            if dock.runtimes.available() {
-                if !rail && height >= 410. {
-                    content.push(group("settings-agents", "Agents"));
-                }
-                content.push(link(
-                    providers::LINK,
-                    providers::TITLE,
-                    icons::BOT,
-                    PROVIDERS,
-                    self.providers,
-                ));
+            if !cfg!(target_os = "macos") {
+                agents(&mut content);
             }
             if !rail && height >= 410. {
                 content.push(group("settings-code", "Code"));
@@ -236,16 +226,16 @@ impl Settings {
             if !rail && height >= 410. {
                 content.push(group("settings-connections", "Connections"));
             }
-            if cfg!(target_os = "macos") && live {
+            content.push(link("settings-inbox", "Inbox", icons::INBOX, INBOX, inbox));
+            if Offered::of(dock).has(ENVIRONMENTS) {
                 content.push(link(
-                    plugins::LINK,
-                    plugins::TITLE,
-                    icons::PLUG,
-                    PLUGINS,
-                    self.plugins.is_some(),
+                    "settings-environments",
+                    "Environments",
+                    icons::MONITOR,
+                    ENVIRONMENTS,
+                    self.environments.is_some(),
                 ));
             }
-            content.push(link("settings-inbox", "Inbox", icons::INBOX, INBOX, inbox));
             if phone || dock.trusted.available() {
                 content.push(link(
                     sharing::LINK,
@@ -262,6 +252,24 @@ impl Settings {
                     icons::LOCK_KEYHOLE,
                     VAULT,
                     self.vault.is_some(),
+                ));
+            }
+            if cfg!(target_os = "macos") && live {
+                content.push(link(
+                    plugins::LINK,
+                    plugins::TITLE,
+                    icons::PLUG,
+                    PLUGINS,
+                    self.plugins.is_some(),
+                ));
+            }
+            if Offered::of(dock).has(MEETINGS) {
+                content.push(link(
+                    "settings-meetings",
+                    "Meetings",
+                    icons::CALENDAR,
+                    MEETINGS,
+                    self.meetings.is_some(),
                 ));
             }
             if !rail && height >= 410. {
@@ -292,13 +300,8 @@ impl Settings {
                 DIAGNOSTICS,
                 self.diagnostics,
             ));
-            content.push(link(
-                archive::LINK,
-                "Archive",
-                icons::ARCHIVE,
-                ARCHIVED,
-                archived,
-            ));
+            let archive = link(archive::LINK, "Archive", icons::ARCHIVE, ARCHIVED, archived);
+            let last = content.len();
             if Offered::of(dock).has(LABS) {
                 content.push(link(
                     "settings-labs",
@@ -316,6 +319,11 @@ impl Settings {
                     ABOUT,
                     self.about.is_some(),
                 ));
+            }
+            if cfg!(target_os = "macos") {
+                content.push(archive);
+            } else {
+                content.insert(last, archive);
             }
         }
         let header = header.height(HEADER_HEIGHT).padding_xy(8, 6);

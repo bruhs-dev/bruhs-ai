@@ -200,7 +200,11 @@ fn grouped_filters_and_failed_tests_preserve_identity_and_moves_between_inbox_an
     assert!(ui.node("plugin-attention").is_some());
     assert!(ui.dismiss_dialog());
     assert_eq!(items(&ui, LIST)[0].label.as_ref(), apps::ATTENTION_GROUP);
-    assert!(ui.input(LINK, Input::Down));
+    assert!(ui.input(LINK, Input::Up));
+    assert_eq!(ui.take_focus(), Some("settings-vault"));
+    assert!(ui.input("settings-vault", Input::Up));
+    assert_eq!(ui.take_focus(), Some("settings-environments"));
+    assert!(ui.input("settings-environments", Input::Up));
     assert_eq!(ui.take_focus(), Some("settings-inbox"));
     press(&mut ui, "settings-inbox");
     assert!(ui.node(FILTER).is_none());
