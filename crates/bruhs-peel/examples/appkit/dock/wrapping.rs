@@ -165,6 +165,32 @@ fn browser(window: &NSWindow, folder: Option<&std::path::Path>) {
         }
         if name == "Light" {
             press(window, "settings-close");
+            use bruhs_ui::tokens::{ThemeFamily, ThemeMode};
+            use objc2_app_kit::{NSColor, NSForegroundColorAttributeName, NSTextView};
+            let reply = control(window, "reply")
+                .downcast::<NSTextView>()
+                .expect("restored transcript");
+            let value = reply.string().to_string();
+            let offset = value[..value.find("A short saved result").expect("saved text")]
+                .encode_utf16()
+                .count();
+            // SAFETY: The attribute key is an AppKit constant and offset is in this displayed string.
+            let ink = unsafe {
+                reply
+                    .textStorage()
+                    .expect("reply storage")
+                    .attribute_atIndex_effectiveRange(
+                        NSForegroundColorAttributeName,
+                        offset,
+                        std::ptr::null_mut(),
+                    )
+                    .expect("reply ink")
+                    .downcast::<NSColor>()
+                    .expect("color")
+            };
+            let peel::Rgb(r, g, b) =
+                peel::Rgb::from_hex(ThemeFamily::Ocean.palette(ThemeMode::Light).text[1]);
+            super::super::fields::check_color(&ink, [r, g, b], "restored reply");
             let editor = super::draft(window);
             assert!(window.firstResponder().as_deref() == Some(&*editor));
             if let Some(dir) = folder {
