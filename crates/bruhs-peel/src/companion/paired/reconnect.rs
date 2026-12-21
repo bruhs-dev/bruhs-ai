@@ -251,3 +251,68 @@ impl Waiting {
         row([spacer(), body, spacer()]).gap(0)
     }
 }
+
+impl Paired {
+    pub(super) fn connection_error(&self, error: Failure, bounds: Rect) -> View<Action> {
+        let p = prose_for(self.mode);
+        let width = (bounds.width.min(600.) - 36.).max(1.);
+        let body = TextStyle {
+            size: display(14).min(28),
+            foreground: Some(Rgb::from_hex(p.palette.text[1])),
+            ..p.body
+        };
+        let text = |view: View<Action>, title: &str, face: TextStyle| {
+            let lines = face
+                .wrapped_lines(title, width, 32)
+                .and_then(|n| u16::try_from(n).ok())
+                .unwrap_or_else(|| wrapped_lines(title, width, f64::from(face.size) * 0.65));
+            view.height(lines * (face.size + 8))
+                .control_style(ControlStyle {
+                    text: face,
+                    wrap_label: true,
+                    ..Default::default()
+                })
+        };
+        let title = "Paired computers";
+        let heading = text(
+            heading("connections", title),
+            title,
+            TextStyle {
+                font: p.strong,
+                size: display(22).min(32),
+                foreground: Some(Rgb::from_hex(p.palette.text[0])),
+                ..body
+            },
+        );
+        let message = text(label("error", error.message()), error.message(), body);
+        let action = |key: peel::Key, title: &str, event: Event, primary: bool| {
+            button(key, title, Action::Connection(event))
+                .height((body.size * 2 + 8).max(44))
+                .control_style(ControlStyle {
+                    text: TextStyle {
+                        foreground: Some(Rgb::from_hex(if primary {
+                            p.palette.surface[0]
+                        } else {
+                            p.palette.text[2]
+                        })),
+                        ..body
+                    },
+                    fill: primary.then(|| Rgb::from_hex(p.palette.accent[4])),
+                    radius: 8,
+                    ..Default::default()
+                })
+        };
+        let content = column([
+            heading,
+            message,
+            action("computers", "Try again", Event::List, true),
+            action("disconnect", "Back", Event::Disconnect, false),
+        ])
+        .gap(14)
+        .padding(16)
+        .scroll_y_fit("pairing-recovery")
+        .scroll_label(title)
+        .width(600);
+        row([spacer(), content, spacer()]).gap(0)
+    }
+}

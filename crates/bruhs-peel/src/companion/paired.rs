@@ -860,11 +860,7 @@ impl Paired {
                 views.push(label("loading", "Loading…"));
                 views.push(leave("Cancel"));
             }
-            Screen::Error(error) => {
-                views.push(label("error", error.message()));
-                views.push(list("Try again"));
-                views.push(leave("Back"));
-            }
+            Screen::Error(error) => return self.connection_error(*error, bounds),
             Screen::Relay(page) => return page.view(self.mode),
             Screen::Management(page) => return page.view(self.mode, bounds),
             Screen::Choose(hosts, rows)

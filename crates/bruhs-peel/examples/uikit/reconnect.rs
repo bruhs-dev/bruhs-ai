@@ -299,11 +299,22 @@ fn check_cached(root: &UIView, mode: &'static str) -> Option<&'static str> {
                 let mut offered = frame;
                 offered.height = f64::MAX;
                 let need = reason.sizeThatFits(offered);
+                let font = crate::live::review::verify_notice(
+                    root,
+                    "error",
+                    "Access changed. Check the pairing on your computer.",
+                );
                 println!(
-                    "CACHED_DENIED width={} height={} needed_width={} needed_height={}",
+                    "CACHED_DENIED width={} height={} needed_width={} needed_height={} font={font}",
                     frame.width, frame.height, need.width, need.height
                 );
-                assert!(spoken(root, "error").contains("Check the pairing"));
+                assert!(need.width <= frame.width + 1.);
+                for (key, title) in [("computers", "Try again"), ("disconnect", "Back")] {
+                    let action = button(root, key);
+                    assert_eq!(spoken(root, key), title);
+                    assert!(action.isEnabled());
+                    assert!(action.bounds().size.height >= 44.);
+                }
                 assert!(control(root, "results").is_none());
             } else {
                 if control(root, "reconnect").is_some() || hold_at("online") {
