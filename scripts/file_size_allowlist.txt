@@ -114,7 +114,7 @@
 1020 crates/bruhs-os/src/temp.rs
 1036 crates/bruhs-peel/examples/appkit/dock.rs
 1671 crates/bruhs-peel/src/chat/tests.rs
-1156 crates/bruhs-peel/src/dock/agenda.rs
+1150 crates/bruhs-peel/src/dock/agenda.rs
 1301 crates/bruhs-peel/src/workspace_copy.rs
 1401 crates/bruhs-server/src/service.rs
 1526 crates/bruhs-server/src/service/tests.rs

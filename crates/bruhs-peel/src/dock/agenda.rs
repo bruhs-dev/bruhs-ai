@@ -59,6 +59,7 @@ pub(crate) enum Edit {
     Open(u64),
     Block(u64, Key, peel::ButtonBinding),
     GridList(Key),
+    MonthCreate(Date, Key),
     Card(u64, card::Command),
     New,
     Title(String),
@@ -354,13 +355,6 @@ impl Agenda {
             self.provider.push(a);
         }
     }
-    fn range(&self) -> (Date, i64) {
-        match self.mode {
-            Mode::Month => (cal::month_grid_start(self.anchor), 42),
-            Mode::Week => (cal::week_start(self.anchor), 7),
-            Mode::Day => (self.anchor, 1),
-        }
-    }
     pub(super) fn refresh(&mut self, meetings: bool, items: &[Arc<Task>]) {
         self.grid_binding = Default::default();
         if meetings || self.mode == Mode::Month {
@@ -573,7 +567,7 @@ impl Sidebar {
         }
         let meetings = self.dock.page == Page::Meetings;
         let a = &mut self.dock.agenda;
-        if a.grid_list.is_some() || matches!(cmd, Edit::GridList(_)) {
+        if a.grid_list.is_some() || matches!(cmd, Edit::GridList(_) | Edit::MonthCreate(_, _)) {
             return self.grid_command(cmd, cx);
         }
         if let Edit::Link(command) = cmd {

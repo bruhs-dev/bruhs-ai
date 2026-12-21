@@ -600,3 +600,200 @@ fn agenda_calendar_partial_hours_show_intact_labels_with_the_full_accessible_tim
         "Review"
     );
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn agenda_month_exposes_provider_preview_and_the_selected_date_without_a_duplicate_strip() {
+    let mut ui = review_week(9 * 60, 60, true);
+    assert!(ui.input("calendar-month", Input::Activate));
+    let button = ui
+        .node("calendar-record-8-0")
+        .expect("Month hid the invitation behind a count");
+    assert!(button.bounds.height >= 24.);
+    assert_eq!(button.control.name(), "Review");
+    assert!(button
+        .control
+        .accessibility_label()
+        .unwrap()
+        .contains("Open Google event Review, read only"));
+    assert!(ui.node("agenda-list").is_none());
+    assert!(ui.input("calendar-record-8-0", Input::Activate));
+    assert!(ui.node("calendar-card-details").is_some());
+    assert!(ui.node("calendar-card-delete").is_none());
+    assert!(ui.dismiss_dialog());
+    assert_eq!(ui.take_focus(), Some("calendar-record-8-0"));
+    assert!(ui.input("calendar-cell-8", Input::Activate));
+    assert_eq!(ui.take_focus(), Some("agenda-list"));
+    assert_eq!(
+        ui.node("grid-events-title").unwrap().control.name(),
+        "Monday, May 4"
+    );
+    assert!(ui.input("agenda-list", Input::Activate));
+    assert!(ui.node("agenda-details").is_some());
+    assert!(ui.node("agenda-save").is_none());
+    assert!(ui.dismiss_dialog());
+    assert_eq!(ui.take_focus(), Some("calendar-cell-8"));
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn agenda_month_empty_cell_starts_a_nine_am_draft_and_restores_its_date() {
+    let mut ui = review_week(9 * 60, 60, false);
+    assert!(ui.input("calendar-month", Input::Activate));
+    assert!(ui.input("calendar-cell-9", Input::Activate));
+    assert!(
+        ui.node("calendar-composer-when").is_some(),
+        "Selecting an empty Month cell left the page instead of starting an event"
+    );
+    assert_eq!(ui.take_focus(), Some("agenda-title"));
+    assert!(ui.input("agenda-title", Input::Edit("Prune".into())));
+    assert!(ui.dismiss_dialog());
+    assert_eq!(ui.take_focus(), Some("calendar-cell-9"));
+    assert_eq!(ui.model().dock.agenda.events.len(), 1);
+    assert!(ui.input("calendar-cell-9", Input::Activate));
+    assert!(ui.input("agenda-title", Input::Edit("Water".into())));
+    assert!(ui.input("calendar-composer-more", Input::Activate));
+    let Some(Form::Event(f)) = &ui.model().dock.agenda.form else {
+        panic!("new event")
+    };
+    assert_eq!(f.start, "2026-05-05T09:00");
+    assert_eq!(f.end, "2026-05-05T10:00");
+    assert!(ui.input("agenda-save", Input::Activate));
+    assert_eq!(
+        ui.node("calendar-record-9-0").unwrap().control.name(),
+        "Water"
+    );
+    assert_eq!(ui.take_focus(), Some("calendar-cell-9"));
+    assert!(ui.input("month-create-9", Input::Activate));
+    assert!(ui.node("calendar-composer-when").is_some());
+    assert!(ui.dismiss_dialog());
+    assert_eq!(ui.take_focus(), Some("month-create-9"));
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn agenda_month_overflow_respects_cell_height_and_keeps_due_tasks_reachable() {
+    let mut model = Sidebar::fixture();
+    let day = Date::new(2026, 5, 12).unwrap();
+    let a = &mut model.dock.agenda;
+    a.anchor = day;
+    for (name, hour) in [
+        ("Late", 19),
+        ("Morning", 9),
+        ("All day", 0),
+        ("Afternoon", 13),
+    ] {
+        let mut f = EventForm::at(cal::at_hour(day, hour));
+        f.event.title = name.into();
+        f.event.all_day = hour == 0;
+        Arc::make_mut(&mut a.events).push(f.prepare().unwrap().0);
+    }
+    let task = |id: &str, title: &str, due_date: &str| {
+        Arc::new(serde_json::from_value::<Task>(serde_json::json!({
+        "id":id,"title":title,"status":"todo","priority":"medium","due_date":due_date,"updated_at":0
+    })).unwrap())
+    };
+    model.dock.board.items = Arc::new(vec![
+        task("due", "Harvest", "2026-05-12"),
+        task("later", "Deliver", "2026-05-13"),
+    ]);
+    let mut ui = Session::new(model, 1280., 900.);
+    assert!(ui.input("apps", Input::Activate));
+    assert!(ui.input("apps-list", Input::Open(2)));
+    let more = ui
+        .node("calendar-more-16")
+        .expect("Month had no per-day overflow action");
+    assert_eq!(more.control.name(), "+3 more");
+    assert_eq!(
+        more.control.accessibility_label(),
+        Some("Show 5 records on Tuesday, May 12")
+    );
+    assert_eq!(
+        ui.node("calendar-record-16-0").unwrap().control.name(),
+        "All day"
+    );
+    assert_eq!(
+        ui.node("calendar-record-16-1").unwrap().control.name(),
+        "Morning"
+    );
+    assert!(ui.node("calendar-record-16-2").is_none());
+    assert!(ui.input("calendar-more-16", Input::Activate));
+    let peel::Control::List { rows, .. } = &ui.node("agenda-list").unwrap().control else {
+        panic!("day list")
+    };
+    assert_eq!(
+        rows.items()
+            .iter()
+            .map(|item| item.label.as_ref())
+            .collect::<Vec<_>>(),
+        ["All day", "Morning", "Afternoon", "Late", "Harvest"]
+    );
+    assert!(ui.dismiss_dialog());
+    assert_eq!(ui.take_focus(), Some("calendar-more-16"));
+    ui.resize(1280., 520.);
+    assert!(ui.node("calendar-record-16-0").is_none());
+    assert_eq!(
+        ui.node("calendar-more-16").unwrap().control.name(),
+        "+5 more"
+    );
+    assert!(ui.input("calendar-more-16", Input::Activate));
+    ui.resize(1280., 365.);
+    assert!(ui.dismiss_dialog());
+    assert_eq!(ui.take_focus(), Some("calendar-cell-16"));
+
+    assert!(ui.node("calendar-more-16").is_none());
+    assert!(ui.input("calendar-cell-16", Input::Activate));
+    assert!(ui.dismiss_dialog());
+    ui.resize(1280., 900.);
+    assert_eq!(
+        ui.node("calendar-record-17-0")
+            .unwrap()
+            .control
+            .accessibility_label(),
+        Some("Open task Deliver, due this day")
+    );
+    assert!(ui.input("calendar-record-17-0", Input::Activate));
+    assert!(ui.node("task-body").is_some());
+    assert!(
+        matches!(&ui.node("task-detail-title").unwrap().control,peel::Control::Field{value,..} if value=="Deliver")
+    );
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn agenda_month_long_day_list_stops_continuing_events_at_midnight() {
+    let mut model = Sidebar::fixture();
+    let start = Date::new(2026, 5, 12).unwrap();
+    let a = &mut model.dock.agenda;
+    a.anchor = start;
+    for i in 0..18 {
+        let mut form = EventForm::at(cal::at_hour(start, 20));
+        form.event.title = format!("Overnight {i:02}");
+        form.end = "2026-05-14T00:00".into();
+        Arc::make_mut(&mut a.events).push(form.prepare().unwrap().0);
+    }
+    let mut ui = Session::new(model, 1280., 900.);
+    assert!(ui.input("apps", Input::Activate));
+    assert!(ui.input("apps-list", Input::Open(2)));
+    assert!(ui.node("calendar-record-18-0").is_none());
+    assert!(ui.input("calendar-cell-17", Input::Activate));
+    let Some(peel::Control::List { rows, .. }) = ui.node("agenda-list").map(|node| &node.control)
+    else {
+        panic!("Month did not list continuing events")
+    };
+    assert_eq!(rows.items().len(), 18);
+    assert_eq!(
+        rows.items()[0].leading.as_deref(),
+        Some("Continues"),
+        "Month did not list continuing events"
+    );
+    let last = rows.items()[17].id;
+    ui.resize(640., 380.);
+    assert!(ui.dialog_bounds().unwrap().height <= 380.);
+    assert!(ui.input("agenda-list", Input::Open(last)));
+    assert!(
+        matches!(&ui.node("agenda-title").unwrap().control,peel::Control::Field{value,..} if value=="Overnight 17")
+    );
+    assert!(ui.dismiss_dialog());
+    assert_eq!(ui.take_focus(), Some("calendar-cell-17"));
+}

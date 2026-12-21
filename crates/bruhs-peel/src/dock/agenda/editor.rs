@@ -117,12 +117,16 @@ impl Agenda {
         } else if let Some(key) = self.grid_return.take() {
             cx.focus_first_available(vec![
                 key,
-                "calendar-grid-events",
+                Self::month_date_origin(key).unwrap_or("calendar-grid-events"),
                 "agenda-list",
                 "agenda-new",
             ]);
         } else if let Some(origin) = origin {
-            cx.focus_first_available(vec![origin, "agenda-new"]);
+            cx.focus_first_available(vec![
+                origin,
+                Self::month_date_origin(origin).unwrap_or("agenda-new"),
+                "agenda-new",
+            ]);
         } else {
             cx.focus("agenda-new");
         }

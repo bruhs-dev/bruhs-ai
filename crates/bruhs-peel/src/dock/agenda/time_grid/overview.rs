@@ -173,7 +173,7 @@ impl Agenda {
         headers
     }
 
-    fn record_order(&self, id: u64) -> Option<DayOrder<'_>> {
+    pub(super) fn record_order(&self, id: u64) -> Option<DayOrder<'_>> {
         let target = self
             .targets
             .get(usize::try_from(id.checked_sub(self.first_key)?).ok()?)?;
@@ -330,6 +330,12 @@ impl Agenda {
     }
 
     fn visible_grid_rows(&self) -> (Option<Date>, &Rows) {
+        if let Some((date, rows)) = self
+            .grid_list
+            .and_then(|key| self.blocks.month.list(key, self))
+        {
+            return (Some(date), rows);
+        }
         self.blocks
             .overflow
             .iter()
@@ -343,11 +349,17 @@ impl Agenda {
             || "Events and tasks".to_string(),
             |d| d.format("%A, %B %-d").to_string(),
         );
-        let mut list = list_box("agenda-list", "Events and tasks", rows.clone(), |id| {
-            edit(Edit::Open(id))
-        });
+        let name = if self.mode == Mode::Month {
+            "Calendar day"
+        } else {
+            "Events and tasks"
+        };
+        let mut list = list_box("agenda-list", name, rows.clone(), |id| edit(Edit::Open(id)));
         if let Some(first) = rows.items().first() {
             list = list.initial_selection(first.id);
+        }
+        if self.mode == Mode::Month && date.is_some() {
+            return month::day_dialog(bounds, title, list, rows.items().len());
         }
         let width = (bounds.width - 24.).clamp(0., 530.);
         let height = (bounds.height - 24.).clamp(0., 490.);
@@ -380,22 +392,28 @@ impl Sidebar {
     pub(in crate::dock::agenda) fn grid_command(&mut self, cmd: Edit, cx: &mut Context<Action>) {
         let a = &mut self.dock.agenda;
         match cmd {
+            Edit::MonthCreate(date, key) if self.dock.page == Page::Calendar => {
+                a.create_on_date(date, key, cx)
+            }
             Edit::GridList(key)
                 if self.dock.page == Page::Calendar
                     && !a.editing()
                     && !a.drawer
-                    && a.mode != Mode::Month
+                    && (a.mode != Mode::Month || a.blocks.month.list(key, a).is_some())
                     && !a.rows.items().is_empty() =>
             {
                 a.grid_list = Some(key);
                 cx.focus("agenda-list");
             }
-            Edit::Cancel => cx.focus_first_available(vec![
-                a.grid_list.take().unwrap_or(LIST),
-                LIST,
-                "agenda-list",
-                "agenda-new",
-            ]),
+            Edit::Cancel => {
+                let key = a.grid_list.take().unwrap_or(LIST);
+                cx.focus_first_available(vec![
+                    key,
+                    Agenda::month_date_origin(key).unwrap_or(LIST),
+                    "agenda-list",
+                    "agenda-new",
+                ]);
+            }
             Edit::Open(id) if a.visible_grid_rows().1.position(id).is_some() => {
                 let origin = a.grid_list.take();
                 self.open_agenda_row(id, None, false, cx);

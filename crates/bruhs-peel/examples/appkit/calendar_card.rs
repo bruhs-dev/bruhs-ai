@@ -51,6 +51,7 @@ fn check(dir: PathBuf) {
     press(w, "mini-cell-16");
     press(w, "calendar-week");
     press(w, "toggle");
+    check_month(w, &dir);
     check_grid(w, &dir);
     let local = block("Orchard review");
     assert!(label(&local).starts_with("Open event Orchard review,"));
@@ -306,4 +307,179 @@ fn check_grid(w: &objc2_app_kit::NSWindow, dir: &std::path::Path) {
     press(w, "agenda-confirm");
     assert!(label("all-day-2-1").contains("Review delivery"));
     press(w, "calendar-prev");
+}
+
+fn check_month(w: &objc2_app_kit::NSWindow, dir: &std::path::Path) {
+    use objc2_app_kit::NSTableView;
+    use objc2_foundation::NSPoint;
+    let root = w.contentView().expect("content");
+    let escape = || send_key(w, "\u{1b}", 53, NSEventModifierFlags::empty());
+    let focused = |key| w.firstResponder().as_deref() == Some(&*control(w, key));
+    let label = |key| {
+        let button = control(w, key)
+            .downcast::<NSButton>()
+            .expect("Month button");
+        NSAccessibility::accessibilityLabel(&*button)
+            .expect("calendar action label")
+            .to_string()
+    };
+    let keyboard = |key| {
+        let view = control(w, key);
+        assert!(w.makeFirstResponder(Some(&view)));
+        send_key(w, " ", 49, NSEventModifierFlags::empty());
+    };
+    let hit = |key, blank| {
+        let v = control(w, key);
+        root.layoutSubtreeIfNeeded();
+        let frame = v.convertRect_toView(v.bounds(), None);
+        let point = NSPoint::new(
+            frame.origin.x + frame.size.width * 0.5,
+            frame.origin.y + if blank { 6. } else { frame.size.height * 0.5 },
+        );
+        let target = root.hitTest(point).expect("Month hit target");
+        assert!(target.isDescendantOf(&v), "{key} obstructed at {point:?}");
+    };
+    let field = |key| {
+        control(w, key)
+            .downcast::<NSTextField>()
+            .expect("calendar text")
+            .stringValue()
+            .to_string()
+    };
+    let snap = |name| capture(w, dir, name);
+    press(w, "calendar-month");
+    assert!(find_control(w, "agenda-list").is_none());
+    assert_eq!(
+        label("calendar-cell-16"),
+        "Show 3 records on Tuesday, May 12"
+    );
+    assert_eq!(label("calendar-record-16-0"), "Open event Orchard review");
+    assert_eq!(
+        label("calendar-record-16-1"),
+        "Open Google event Field trip, read only"
+    );
+    assert_eq!(
+        label("calendar-record-23-2"),
+        "Open task Review delivery, due this day"
+    );
+    snap("month-base");
+    for key in [
+        "calendar-cell-16",
+        "calendar-record-16-0",
+        "calendar-record-16-1",
+        "calendar-record-16-2",
+        "calendar-record-23-2",
+    ] {
+        assert!(control(w, key).bounds().size.height >= 24.);
+        hit(key, false);
+    }
+    hit("month-create-16", true);
+    keyboard("calendar-record-16-0");
+    assert_eq!(field("calendar-card-title"), "Orchard review");
+    snap("month-local");
+    escape();
+    assert!(focused("calendar-record-16-0"));
+    press(w, "calendar-record-16-1");
+    assert!(find_control(w, "calendar-card-delete").is_none());
+    press(w, "calendar-card-details");
+    control(w, "agenda-details");
+    press(w, "agenda-cancel");
+    assert!(focused("calendar-record-16-1"));
+    keyboard("calendar-cell-23");
+    let list = control(w, "agenda-list")
+        .downcast::<NSTableView>()
+        .expect("date list");
+    assert_eq!(list.numberOfRows(), 3);
+    assert!(super::creation::row_name(&list, 0).contains("Planting day"));
+    assert!(super::creation::row_name(&list, 2).contains("Review delivery"));
+    snap("month-date");
+    assert!(
+        list.visibleRect().size.height >= 3. * (list.rowHeight() + list.intercellSpacing().height),
+        "three entries should fit the Calendar day dialog"
+    );
+    escape();
+    assert!(focused("calendar-cell-23"));
+    hit("calendar-cell-17", false);
+    keyboard("calendar-cell-17");
+    assert!(field("calendar-composer-when").contains("May 13"));
+    snap("month-draft");
+    press(w, "calendar-composer-more");
+    assert_eq!(field("event-start"), "2026-05-13T09:00");
+    assert_eq!(field("event-end"), "2026-05-13T10:00");
+    press(w, "agenda-cancel");
+    assert!(focused("calendar-cell-17"));
+    w.setContentSize(NSSize::new(1280., 520.));
+    assert_eq!(
+        label("calendar-more-16"),
+        "Show 3 records on Tuesday, May 12"
+    );
+    assert!(find_control(w, "calendar-record-16-0").is_none());
+    hit("calendar-more-16", false);
+    snap("month-short");
+    keyboard("calendar-more-16");
+    control(w, "agenda-list");
+    escape();
+    assert!(focused("calendar-more-16"));
+    w.setContentSize(NSSize::new(640., 380.));
+    assert!(find_control(w, "calendar-more-16").is_none());
+    assert_eq!(
+        label("calendar-cell-16"),
+        "Show 3 records on Tuesday, May 12"
+    );
+    snap("month-compact");
+    press(w, "calendar-cell-16");
+    control(w, "agenda-list");
+    escape();
+    w.setContentSize(NSSize::new(1280., 900.));
+    press(w, "month-create-16");
+    type_field(w, "agenda-title", "Seed shipment");
+    press(w, "agenda-save");
+    assert_eq!(
+        label("calendar-more-16"),
+        "Show 4 records on Tuesday, May 12"
+    );
+    press(w, "month-create-16");
+    type_field(w, "agenda-title", "Tray shipment");
+    press(w, "agenda-save");
+    press(w, "calendar-more-16");
+    w.setContentSize(NSSize::new(1280., 250.));
+    let short = control(w, "agenda-list")
+        .downcast::<NSTableView>()
+        .expect("short day");
+    assert_eq!(short.numberOfRows(), 5);
+    for _ in 0..4 {
+        send_key(w, "\u{f701}", 125, NSEventModifierFlags::Function);
+    }
+    assert_eq!(short.selectedRow(), 4);
+    assert!(
+        short.visibleRect().origin.y > 0.,
+        "last record should scroll into view"
+    );
+    assert!(super::creation::row_name(&short, 4).contains("Order seedlings"));
+    snap("month-scrolled");
+    w.setContentSize(NSSize::new(1280., 900.));
+    escape();
+    press(w, "calendar-more-16");
+    for _ in 0..2 {
+        send_key(w, "\u{f701}", 125, NSEventModifierFlags::Function);
+    }
+    enter(w);
+    assert_eq!(field("agenda-title"), "Tray shipment");
+    press(w, "agenda-delete");
+    press(w, "agenda-confirm");
+    press(w, "calendar-more-16");
+    let list = control(w, "agenda-list")
+        .downcast::<NSTableView>()
+        .expect("updated date");
+    assert_eq!(list.numberOfRows(), 4);
+    assert!(super::creation::row_name(&list, 1).contains("Seed shipment"));
+    send_key(w, "\u{f701}", 125, NSEventModifierFlags::Function);
+    enter(w);
+    assert_eq!(field("agenda-title"), "Seed shipment");
+    press(w, "agenda-delete");
+    press(w, "agenda-confirm");
+    assert!(find_control(w, "calendar-more-16").is_none());
+    assert!(focused("calendar-cell-16"));
+    press(w, "calendar-week");
+    println!("AppKit Calendar Month, date list, quick event and overflow passed");
 }

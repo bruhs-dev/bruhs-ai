@@ -3,6 +3,7 @@ use bruhs_models::calendar::{assign_lanes, HOUR_PX_DEFAULT};
 use bruhs_ui::clock_format;
 use peel::{input, vertical_viewport, Rgb, TextStyle};
 
+mod month;
 mod overview;
 
 impl Sidebar {
@@ -153,6 +154,7 @@ impl EventForm {
 #[derive(Default)]
 pub(super) struct Schedule {
     events: Vec<Block>,
+    month: month::Month,
     headers: Vec<Vec<overview::Entry>>,
     overflow: Vec<(Key, Date, Rows)>,
     gaps: Vec<[(f64, f64); 24]>,
@@ -216,8 +218,22 @@ fn points(seconds: i64) -> f64 {
 }
 
 impl Agenda {
+    pub(super) fn range(&self) -> (Date, i64) {
+        match self.mode {
+            Mode::Month => (cal::month_grid_start(self.anchor), 42),
+            Mode::Week => (cal::week_start(self.anchor), 7),
+            Mode::Day => (self.anchor, 1),
+        }
+    }
     pub(super) fn rebuild_blocks(&mut self, meetings: bool, tasks: &[Arc<Task>]) {
         self.blocks = Arc::default();
+        if cfg!(target_os = "macos") && !meetings && self.mode == Mode::Month {
+            self.blocks = Arc::new(Schedule {
+                month: self.month_entries(tasks),
+                ..Default::default()
+            });
+            return;
+        }
         if meetings || self.mode == Mode::Month {
             return;
         }

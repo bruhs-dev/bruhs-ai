@@ -136,7 +136,9 @@ impl Agenda {
             if let Some(card) = f.card.as_deref_mut() {
                 card.anchor = opener.map(|(_, rect)| rect);
                 card.origin = opener.map_or(
-                    if self.narrow && self.mode == Mode::Day {
+                    if self.mode == Mode::Month {
+                        Self::month_date_origin(card.origin).unwrap_or("agenda-new")
+                    } else if self.narrow && self.mode == Mode::Day {
                         "agenda-list"
                     } else {
                         "calendar-grid-events"

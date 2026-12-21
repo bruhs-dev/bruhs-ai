@@ -156,6 +156,13 @@ fn agenda_palette_reaches_new_note_calendar_and_meetings() {
     assert!(ui.input("agenda-calendar", Input::Activate));
     assert!(ui.input("calendar-cell-10", Input::Activate));
     assert!(ui.node("calendar-cell-10").is_none());
+    #[cfg(target_os = "macos")]
+    {
+        assert!(ui.node("calendar-composer-when").is_some());
+        assert!(ui.dismiss_dialog());
+        assert!(ui.input("calendar-day", Input::Activate));
+        assert!(ui.node("calendar-day-header-0").is_some());
+    }
     assert!(ui.input("calendar-today", Input::Activate));
 }
 
@@ -280,6 +287,22 @@ fn agenda_backing_out_of_delete_preserves_unsaved_event_notes() {
     assert!(ui.input("agenda-new", Input::Activate));
     assert!(ui.input("agenda-title", Input::Edit("Test".into())));
     assert!(ui.input("agenda-save", Input::Activate));
+    #[cfg(target_os = "macos")]
+    {
+        let key = ui
+            .nodes()
+            .iter()
+            .find(|node| {
+                node.key.starts_with("calendar-cell-")
+                    && node
+                        .control
+                        .accessibility_label()
+                        .is_some_and(|label| label.starts_with("Show 1 record on "))
+            })
+            .expect("populated month day")
+            .key;
+        assert!(ui.input(key, Input::Activate));
+    }
     assert!(ui.input("agenda-list", Input::Activate));
     assert!(ui.input("agenda-body", Input::Edit("unsaved 🍊".into())));
     assert!(ui.input("agenda-delete", Input::Activate));
@@ -402,6 +425,22 @@ fn agenda_task_board_respects_status_identity_filters_and_workspace_preferences(
     assert_eq!(ids(&ui, "board-todo"), [1, 5]);
     assert!(ui.input("apps", Input::Activate));
     assert!(ui.input("apps-list", Input::Open(2)));
+    #[cfg(target_os = "macos")]
+    {
+        let key = ui
+            .nodes()
+            .iter()
+            .find(|node| {
+                node.key.starts_with("calendar-cell-")
+                    && node
+                        .control
+                        .accessibility_label()
+                        .is_some_and(|label| label.starts_with("Show 1 record on "))
+            })
+            .expect("populated month day")
+            .key;
+        assert!(ui.input(key, Input::Activate));
+    }
     assert!(ui.input("agenda-list", Input::Activate));
     assert!(ui.node("task-body").is_some());
     assert_eq!(ui.take_focus(), Some("task-todo"));
