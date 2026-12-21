@@ -3,7 +3,7 @@ use access::Choice;
 use bruhs_models::agent::AgentProvider;
 use bruhs_models::num::ToIntSaturating;
 
-fn title(id: Key, text: Key) -> View<Action> {
+pub(super) fn title(id: Key, text: Key) -> View<Action> {
     label(id, text)
         .control_style(ControlStyle {
             text: peel::TextStyle {
@@ -15,7 +15,7 @@ fn title(id: Key, text: Key) -> View<Action> {
         .height(20)
 }
 
-fn section(fields: impl IntoIterator<Item = View<Action>>) -> View<Action> {
+pub(super) fn section(fields: impl IntoIterator<Item = View<Action>>) -> View<Action> {
     let theme = appearance::theme();
     let ring = appearance::surface_ring(theme.window, 10);
     let inner = column(fields)
@@ -241,6 +241,7 @@ impl Profile {
             who,
             section([title("crew-how", "How it runs"), controls]),
             self.permissions(f, crew.snapshot.protocol, narrow),
+            self.vault_section(&f.model, narrow),
             section([title("crew-face-label", "Face"), self.face_editor(narrow)]),
         ];
         if let Some(message) = &crew.dialog_error {
@@ -276,7 +277,7 @@ impl Profile {
     }
 }
 
-fn wrapped(id: Key, text: &str, height: u16) -> View<Action> {
+pub(super) fn wrapped(id: Key, text: &str, height: u16) -> View<Action> {
     label(id, text)
         .control_style(ControlStyle {
             text: appearance::theme().secondary,

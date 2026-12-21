@@ -98,7 +98,12 @@ struct Host {
     browser: Arc<Mutex<ComputerState>>,
     commands: Arc<Mutex<Vec<ComputerRequest>>>,
 }
+#[path = "crew/grants.rs"]
+mod grants;
 impl AutomationHost for Host {
+    fn crew_vault(&self) -> Result<bruhs_models::vault::VaultListing, String> {
+        Ok(grants::orchard_vault())
+    }
     fn feed_connector(&self) -> Option<FeedConnector> {
         let page = self.page.clone();
         let file = self.frame.clone();
@@ -441,6 +446,11 @@ fn advance(step: Step, directory: &Path, host: &Host) -> Option<Step> {
             computer.scrollRectToVisible(computer.bounds());
             assert!(computer.visibleRect().size.height >= 18.);
             capture(window, directory, "settings-access");
+            let Some(vault) = find_control(window, "crew-vault") else {
+                return Some(step);
+            };
+            let list = vault.downcast::<NSTableView>().expect("Vault switches");
+            grants::review(window, directory, &list);
             let review = control(window, "crew-review");
             review.scrollRectToVisible(review.bounds());
             assert!(review.visibleRect().size.height >= 30.);
@@ -452,6 +462,7 @@ fn advance(step: Step, directory: &Path, host: &Host) -> Option<Step> {
             let text = field("crew-review-text").string().to_string();
             assert!(text.contains(bruhs_models::crew::BruhColor::ALL[2].label()));
             assert!(text.contains("Effort · high"));
+            assert!(text.contains("Grant · Deploy") && !text.contains("Hidden"));
             capture(window, directory, "settings-review");
             esc();
             esc();

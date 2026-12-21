@@ -62,7 +62,44 @@ async fn notification_preferences(
 #[cfg(target_os = "macos")]
 #[path = "automations/screen.rs"]
 mod screen;
+#[cfg(target_os = "macos")]
+fn crew_owner(client: ServerClient) -> Result<ServerClient, String> {
+    let unavailable = "A local owner service is required.";
+    client
+        .local_owner_client()
+        .ok()
+        .filter(|client| client.owner_token().is_some())
+        .ok_or_else(|| unavailable.to_owned())
+}
+
+#[cfg(target_os = "macos")]
+async fn set_vault(
+    client: &ServerClient,
+    id: &str,
+    entries: Vec<String>,
+) -> Result<ReactiveSnapshot, String> {
+    let command = ReactiveCommand::SetVault {
+        agent_id: id.to_owned(),
+        entries,
+    };
+    client
+        .reactive_command(&command)
+        .await
+        .map_err(|_| "Couldn’t verify Vault access. Refresh before trying again.".into())
+}
+
 impl AutomationHost for Host {
+    #[cfg(target_os = "macos")]
+    fn crew_vault(&self) -> Result<bruhs_models::vault::VaultListing, String> {
+        self.0
+            .block_on(crew_owner(owner()?)?.vault_listing())
+            .map_err(|_| "Couldn’t load the Vault.".into())
+    }
+    #[cfg(target_os = "macos")]
+    fn set_crew_vault(&self, id: &str, entries: Vec<String>) -> Result<ReactiveSnapshot, String> {
+        self.0
+            .block_on(set_vault(&crew_owner(owner()?)?, id, entries))
+    }
     #[cfg(target_os = "macos")]
     fn feed_connector(&self) -> Option<bruhs_peel::FeedConnector> {
         Some(screen::connector(self.0.clone()))
@@ -73,12 +110,7 @@ impl AutomationHost for Host {
         id: &str,
         request: Option<bruhs_models::local_tools::ComputerRequest>,
     ) -> Result<bruhs_models::local_tools::ComputerState, String> {
-        let client = owner()?
-            .local_owner_client()
-            .map_err(|_| "A local owner service is required.")?;
-        if client.owner_token().is_none() {
-            return Err("A local owner service is required.".into());
-        }
+        let client = crew_owner(owner()?)?;
         match request {
             None => self.0.block_on(client.computer_state(id)),
             Some(request) => self.0.block_on(client.computer_request(id, &request)),
@@ -94,12 +126,7 @@ impl AutomationHost for Host {
         &self,
         edit: Option<bruhs_models::reactive::NotificationSettings>,
     ) -> Result<bruhs_models::reactive::NotificationSettings, String> {
-        let client = owner()?
-            .local_owner_client()
-            .map_err(|_| "A local owner service is required.")?;
-        if client.owner_token().is_none() {
-            return Err("A local owner service is required.".into());
-        }
+        let client = crew_owner(owner()?)?;
         self.0.block_on(notification_preferences(&client, edit))
     }
     fn snapshot(&self) -> Result<ReactiveSnapshot, String> {

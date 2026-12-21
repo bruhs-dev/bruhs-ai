@@ -54,6 +54,14 @@ pub trait AutomationHost: Send + Sync {
         };
         Ok(snapshot.notification_settings)
     }
+    #[cfg(target_os = "macos")]
+    fn crew_vault(&self) -> Result<bruhs_models::vault::VaultListing, String> {
+        Err("Vault is unavailable.".into())
+    }
+    #[cfg(target_os = "macos")]
+    fn set_crew_vault(&self, _id: &str, _entries: Vec<String>) -> Result<ReactiveSnapshot, String> {
+        Err("Vault is unavailable.".into())
+    }
     /// Load the current agents, sources, subscriptions and recent run receipts.
     fn snapshot(&self) -> Result<ReactiveSnapshot, String>;
     /// Load a page of run history for a saved agent.

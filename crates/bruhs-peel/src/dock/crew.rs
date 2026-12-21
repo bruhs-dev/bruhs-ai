@@ -90,6 +90,10 @@ pub(crate) enum Edit {
     Profile(create::Change),
     Modify,
     Models(u64, Result<Arc<Vec<String>>, String>),
+    #[cfg(target_os = "macos")]
+    RetryVault,
+    #[cfg(target_os = "macos")]
+    VaultReady(u64, Result<Arc<bruhs_models::vault::VaultListing>, ()>),
     Name(String),
     Instructions(String),
     NextModel,

@@ -1,5 +1,6 @@
 mod editor;
 mod panel;
+pub(super) mod vault;
 use super::*;
 use bruhs_models::logic::run_place::CLAUDE_EFFORTS;
 use bruhs_models::{agent::DEFAULT_AGENT_MODEL, roles::ResolvedRole};
@@ -10,6 +11,7 @@ use peel::{Rgb, RowMark};
 pub(crate) enum Change {
     Folder(String),
     Permission(access::Choice),
+    Vault(u64, Option<bool>),
     Effort(u64),
     Expand(Option<Picker>),
     Model(u64),
@@ -31,6 +33,7 @@ pub(super) struct Profile {
     access: BruhAccess,
     computer: bool,
     protocol: u32,
+    pub(super) grants: vault::Grants,
     look: BruhLook,
     previews: Previews,
 }
@@ -72,6 +75,11 @@ pub(super) fn apply(form: &mut Form, ev: Change, cx: &mut Context<Action>) -> bo
         return false;
     };
     match ev {
+        Change::Vault(i, on) => {
+            if form.new || !create.grant(&form.id, &form.model, i, on) {
+                return false;
+            }
+        }
         Change::Permission(choice) => {
             if form.new || !create.permission(choice, &form.model, create.protocol) {
                 return false;
@@ -145,6 +153,7 @@ pub(super) fn apply(form: &mut Form, ev: Change, cx: &mut Context<Action>) -> bo
             create.previews = Previews::new(&create.look);
         }
     }
+    create.reset_disabled_grants(&form.model, &form.id);
     form.dirty = true;
     true
 }
@@ -159,6 +168,7 @@ impl Profile {
         profile.access.clone_from(&state.access);
         profile.computer = state.computer;
         profile.protocol = protocol;
+        profile.grants = vault::Grants::existing(&state.vault);
         profile
     }
 
@@ -171,6 +181,7 @@ impl Profile {
             access: BruhAccess::default(),
             computer: false,
             protocol: 0,
+            grants: Default::default(),
             role: None,
             effort,
         }

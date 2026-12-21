@@ -15,6 +15,8 @@ struct Host {
     fail: AtomicBool,
     wrong_room: AtomicBool,
     #[cfg(target_os = "macos")]
+    listing: Mutex<Option<bruhs_models::vault::VaultListing>>,
+    #[cfg(target_os = "macos")]
     browser: Mutex<bruhs_models::local_tools::ComputerState>,
     #[cfg(target_os = "macos")]
     feed: Mutex<Option<Arc<Feed>>>,
@@ -67,6 +69,21 @@ fn data() -> ReactiveSnapshot {
 }
 
 impl AutomationHost for Host {
+    #[cfg(target_os = "macos")]
+    fn crew_vault(&self) -> Result<bruhs_models::vault::VaultListing, String> {
+        self.listing
+            .lock()
+            .unwrap()
+            .clone()
+            .ok_or_else(|| "private synthetic error".into())
+    }
+    #[cfg(target_os = "macos")]
+    fn set_crew_vault(&self, id: &str, entries: Vec<String>) -> Result<ReactiveSnapshot, String> {
+        self.change(ReactiveCommand::SetVault {
+            agent_id: id.to_owned(),
+            entries,
+        })
+    }
     #[cfg(target_os = "macos")]
     fn feed_connector(&self) -> Option<crate::FeedConnector> {
         let feed = self.feed.lock().unwrap().clone()?;
@@ -146,6 +163,14 @@ impl AutomationHost for Host {
         }
         let mut s = self.state.lock().unwrap();
         match command {
+            #[cfg(target_os = "macos")]
+            ReactiveCommand::SetVault { agent_id, entries } => {
+                s.bruhs
+                    .iter_mut()
+                    .find(|b| b.agent_id == agent_id)
+                    .unwrap()
+                    .vault = entries;
+            }
             ReactiveCommand::ResumeAll => {
                 for b in &mut s.bruhs {
                     if b.status == BruhStatus::Paused {
@@ -237,6 +262,8 @@ fn write(ui: &mut Session<Sidebar>, key: Key, text: &str) {
 }
 fn finish(ui: &mut Session<Sidebar>) {
     let mut jobs = ui.take_requests();
+    #[cfg(target_os = "macos")]
+    creation::finish_grants(ui, &mut jobs);
     assert_eq!(jobs.len(), 1);
     assert!(ui.complete(jobs.pop().unwrap().run().unwrap()));
 }
@@ -249,6 +276,10 @@ fn doc(ui: &Session<Sidebar>, key: Key) -> String {
 fn open(state: ReactiveSnapshot, readonly: bool) -> (Session<Sidebar>, Arc<Host>) {
     let mut model = Sidebar::fixture();
     let host = Arc::new(Host::default());
+    #[cfg(target_os = "macos")]
+    {
+        *host.listing.lock().unwrap() = Some(creation::orchard_vault());
+    }
     *host.state.lock().unwrap() = state;
     model.dock.automations.host = Some(host.clone());
     if readonly {

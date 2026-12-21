@@ -169,6 +169,7 @@ impl Profile {
         settings.model.clone_from(&f.model);
         settings.look.clone_from(&self.look);
         settings.effort.clone_from(&self.effort);
+        let vault_summary = self.review_grants(&mut settings)?;
         let mut commands =
             settings_commands_for(Some(crew.snapshot.protocol), agent, state, &settings)
                 .into_iter();
@@ -176,7 +177,7 @@ impl Profile {
         let mut review = Review::new(
             "Save bruh",
             format!(
-                "{name}\n{}\n{}\nEffort · {}\nAccess · {}\nFace · {} · {} · {}\n\nJob\n{}",
+                "{name}\n{}\n{}\nEffort · {}\nAccess · {}\nFace · {} · {} · {}{vault_summary}\n\nJob\n{}",
                 f.model,
                 if f.project.is_empty() {
                     "Private folder"
@@ -198,6 +199,7 @@ impl Profile {
         );
         for next in commands {
             let mut expected = settings.clone();
+            expected.vault.clone_from(&state.vault);
             expected.computer = state.computer;
             match &next {
                 ReactiveCommand::SetBruh { .. } => {
@@ -206,6 +208,7 @@ impl Profile {
                     expected.effort.clone_from(&state.effort);
                 }
                 ReactiveCommand::SetComputer { .. } => {}
+                ReactiveCommand::SetVault { .. } => expected.computer = settings.computer,
                 _ => return Err("Refresh before saving these changes."),
             }
             review.follow_up.push((expected, next));

@@ -73,6 +73,10 @@ impl Crew {
                 model.clone_from(&agent.model);
                 path.clone_from(&agent.project_path);
             }
+            #[cfg(target_os = "macos")]
+            if !new && vault_ready(self.snapshot.protocol) {
+                create::vault::request(host.clone(), self.rev, cx);
+            }
             let check = path.clone();
             let agent = id.clone();
             let rev = self.rev;
@@ -429,6 +433,8 @@ impl Crew {
     }
     pub(super) fn close(&mut self, cx: &mut Context<Action>) {
         cx.cancel(MODELS);
+        #[cfg(target_os = "macos")]
+        cx.cancel(create::vault::READ_VAULT);
         self.review = None;
         self.form = None;
         self.dialog_error = None;
@@ -494,6 +500,24 @@ impl Crew {
             }
             return;
         }
+        #[cfg(target_os = "macos")]
+        if let Some(form) = self.form.as_mut().filter(|f| !f.new) {
+            if let Some(profile) = form.profile.as_mut() {
+                match event {
+                    Edit::VaultReady(rev, result) if rev == self.rev => {
+                        profile.grants.receive(&form.id, result);
+                        return;
+                    }
+                    Edit::RetryVault
+                        if self.review.is_none() && !form.discarding && profile.grants.retry() =>
+                    {
+                        create::vault::request(host, self.rev, cx);
+                        return;
+                    }
+                    _ => {}
+                }
+            }
+        }
         if self.review.is_some() {
             match event {
                 Edit::Cancel => {
@@ -515,15 +539,29 @@ impl Crew {
                     let command = review.command.clone();
                     #[cfg(target_os = "macos")]
                     let follow_up = review.follow_up.clone();
+                    #[cfg(target_os = "macos")]
+                    let listing = self
+                        .form
+                        .as_ref()
+                        .and_then(|form| form.profile.as_ref())
+                        .and_then(create::Profile::reviewed_entries);
                     let state = self.snapshot.clone();
                     let rev = self.rev;
                     self.saving = cx.submit(SAVE, move || {
+                        #[cfg(target_os="macos")]
+                        if let ReactiveCommand::SetVault{agent_id,entries}=command{
+                            let result=current_settings(&state,&agent_id).ok_or_else(||"This bruh was removed.".to_owned()).and_then(|expected|create::vault::save(host.as_ref(),&state,&expected,&agent_id,entries,listing.as_deref()));
+                            return edit(Edit::Saved(rev,result))
+                        }
                         let result = service::commit(host.as_ref(), &state, command);
                         #[cfg(target_os = "macos")]
                         let result = result.and_then(|fresh| {
                             follow_up
                                 .into_iter()
                                 .try_fold(fresh, |snapshot, (expected, next)| {
+                                    if let ReactiveCommand::SetVault{agent_id,entries}=next {
+                                        return create::vault::save(host.as_ref(),&state,&expected,&agent_id,entries,listing.as_deref()).map_err(|_| "Earlier changes were saved. Couldn’t confirm Vault access. Refresh before trying again.".to_owned())
+                                    }
                                     service::finish_settings(
                                         host.as_ref(),
                                         &state,

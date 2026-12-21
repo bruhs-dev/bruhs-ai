@@ -339,3 +339,170 @@ fn crew_computer_requires_the_reviewed_grants_when_saving_the_identity() {
     );
     assert!(result.err().unwrap().contains("Earlier changes"));
 }
+
+#[test]
+fn crew_vault_reviews_only_shared_grants_and_preserves_the_bruhs_own_entries() {
+    let mut state = data();
+    state.agents[0].model = bruhs_models::agent::AgentProvider::Claude
+        .default_model()
+        .unwrap()
+        .into();
+    let (mut ui, host) = open(state, false);
+    press(&mut ui, "crew-edit");
+    finish(&mut ui);
+    let key = "crew-vault";
+    let Some(node) = ui.node(key) else {
+        panic!("Settings has no Vault grant controls")
+    };
+    let Control::List { rows, .. } = &node.control else {
+        panic!("expected Vault entries")
+    };
+    assert_eq!(rows.items().len(), 2);
+    let own = &rows.items()[0];
+    assert!(own.label.contains("Orchard") && own.checked.is_none());
+    let shared = &rows.items()[1];
+    assert!(shared.label.contains("Deploy"));
+    let (owned, grant) = (own.id, shared.id);
+    assert!(!ui.input(key, Input::Check(grant, true)));
+    press(&mut ui, "crew-profile-full");
+    assert!(!ui.input(key, Input::Check(owned, true)));
+    assert!(ui.input(key, Input::Check(grant, true)));
+    press(&mut ui, "crew-review");
+    let review = doc(&ui, "crew-review-text");
+    assert!(review.contains("Grant") && review.contains("Deploy"));
+    assert!(host.writes.lock().unwrap().is_empty());
+    confirm(&mut ui);
+    let saved = host.snapshot().unwrap();
+    assert_eq!(saved.bruhs[0].vault, ["v1-deploy"]);
+    assert!(saved.bruhs[1].vault.is_empty());
+    assert_eq!(host.writes.lock().unwrap().len(), 2);
+}
+
+pub(super) fn orchard_vault() -> bruhs_models::vault::VaultListing {
+    use bruhs_models::vault::{CredentialScope, VaultEntry, VaultKind, VaultListing};
+    let entry = |id: &str, name: &str, scope| VaultEntry {
+        id: id.to_owned(),
+        name: name.to_owned(),
+        scope,
+        kind: VaultKind::Value,
+        state: bruhs_models::secrets::SavedCredentialState::Saved,
+        attention: None,
+    };
+    VaultListing {
+        entries: vec![
+            entry("v1-deploy", "Deploy", CredentialScope::Global),
+            entry(
+                "v1-own",
+                "Orchard",
+                CredentialScope::Bruh {
+                    agent_id: "ada".into(),
+                },
+            ),
+            entry(
+                "v1-other",
+                "Hidden",
+                CredentialScope::Bruh {
+                    agent_id: "sol".into(),
+                },
+            ),
+        ],
+        ..Default::default()
+    }
+}
+
+fn vault_profile() -> (Session<Sidebar>, Arc<Host>) {
+    let mut state = data();
+    state.agents[0].model = bruhs_models::agent::AgentProvider::Claude
+        .default_model()
+        .unwrap()
+        .into();
+    state.bruhs[0].access.level = AccessLevel::Ask;
+    let (mut ui, host) = open(state, false);
+    press(&mut ui, "crew-edit");
+    finish(&mut ui);
+    (ui, host)
+}
+
+#[test]
+fn crew_vault_rechecks_the_identity_and_scope_before_changing_grants() {
+    use bruhs_models::vault::CredentialScope;
+    for case in 0..5 {
+        let (mut ui, host) = vault_profile();
+        assert!(ui.input("crew-vault", Input::Check(1, true)));
+        press(&mut ui, "crew-review");
+        match case {
+            0 => host.listing.lock().unwrap().as_mut().unwrap().entries[0].name = "Changed".into(),
+            1 => {
+                host.listing.lock().unwrap().as_mut().unwrap().entries[0].scope =
+                    CredentialScope::Bruh {
+                        agent_id: "sol".into(),
+                    }
+            }
+            2 => host.state.lock().unwrap().bruhs[0]
+                .vault
+                .push("changed".into()),
+            3 => host.untrusted.store(true, Ordering::SeqCst),
+            _ => *host.listing.lock().unwrap() = None,
+        }
+        press(&mut ui, "crew-confirm");
+        finish(&mut ui);
+        assert!(host.writes.lock().unwrap().is_empty(), "stale case {case}");
+        assert!(ui.model().dock.crew.refresh_needed);
+    }
+}
+
+#[test]
+fn crew_vault_revoke_is_reviewed_and_unavailable_permissions_discard_pending_grants() {
+    let (mut ui, host) = vault_profile();
+    assert!(ui.input("crew-vault", Input::Check(1, true)));
+    press(&mut ui, "crew-profile-read");
+    press(&mut ui, "crew-profile-ask");
+    press(&mut ui, "crew-review");
+    assert!(ui.node("crew-confirm").is_none());
+    assert!(ui.input("crew-vault", Input::Open(1)));
+    press(&mut ui, "crew-review");
+    confirm(&mut ui);
+    assert_eq!(host.snapshot().unwrap().bruhs[0].vault, ["v1-deploy"]);
+    press(&mut ui, "crew-edit");
+    finish(&mut ui);
+    assert!(ui.input("crew-vault", Input::Check(1, false)));
+    press(&mut ui, "crew-review");
+    assert!(doc(&ui, "crew-review-text").contains("Revoke"));
+    confirm(&mut ui);
+    assert!(host.snapshot().unwrap().bruhs[0].vault.is_empty());
+}
+
+#[test]
+fn crew_vault_retries_without_leaking_errors_and_rejects_ambiguous_entries() {
+    let mut state = data();
+    state.agents[0].model = bruhs_models::agent::AgentProvider::Claude
+        .default_model()
+        .unwrap()
+        .into();
+    state.bruhs[0].access.level = AccessLevel::Ask;
+    let (mut ui, host) = open(state, false);
+    *host.listing.lock().unwrap() = None;
+    press(&mut ui, "crew-edit");
+    finish(&mut ui);
+    assert!(ui.node("crew-vault").is_none());
+    *host.listing.lock().unwrap() = Some(orchard_vault());
+    host.listing.lock().unwrap().as_mut().unwrap().entries[1].id = "v1-deploy".into();
+    press(&mut ui, "crew-vault-retry");
+    finish(&mut ui);
+    assert!(ui.node("crew-vault").is_none());
+    *host.listing.lock().unwrap() = Some(orchard_vault());
+    press(&mut ui, "crew-vault-retry");
+    finish(&mut ui);
+    assert!(ui.input("crew-vault", Input::Check(1, true)));
+    assert!(host.writes.lock().unwrap().is_empty());
+}
+
+pub(super) fn finish_grants(ui: &mut Session<Sidebar>, jobs: &mut Vec<peel::Request<Action>>) {
+    if jobs.len() == 2 && jobs.iter().any(|job| job.key() == Some(MODELS)) {
+        let index = jobs
+            .iter()
+            .position(|job| job.key() == Some(create::vault::READ_VAULT))
+            .unwrap();
+        assert!(ui.complete(jobs.remove(index).run().unwrap()));
+    }
+}

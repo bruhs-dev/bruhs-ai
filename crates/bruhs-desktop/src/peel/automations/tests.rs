@@ -105,3 +105,52 @@ async fn agent_notifications_use_only_the_reactive_snapshot_and_selected_setting
     );
     assert_eq!(server.received_requests().await.unwrap().len(), 2);
 }
+
+#[cfg(target_os = "macos")]
+#[tokio::test]
+async fn crew_vault_requires_a_local_owner_and_sends_only_the_reviewed_ids() {
+    use super::{crew_owner, set_vault, ReactiveCommand, ReactiveSnapshot, ServerClient};
+    use bruhs_core::owner_token::{OwnerToken, HEADER};
+    use bruhs_mock_http::{
+        matchers::{body_json, header, method, path},
+        Mock, MockServer, ResponseTemplate,
+    };
+    let server = MockServer::start().await;
+    let root = bruhs_os::temp::tempdir().unwrap();
+    let file = root.path().join("synthetic-owner");
+    let token = OwnerToken::generate();
+    token.write_to(&file).unwrap();
+    let client = ServerClient::new(server.uri(), server.uri())
+        .unwrap()
+        .with_owner_token_file(None);
+    assert!(crew_owner(client.clone()).is_err());
+    let foreign = ServerClient::new("https://example.invalid", server.uri())
+        .unwrap()
+        .with_owner_token_file(Some(file.clone()));
+    assert!(crew_owner(foreign).is_err());
+    let client = crew_owner(client.with_owner_token_file(Some(file))).unwrap();
+    let entries = vec!["v1-deploy".to_owned()];
+    Mock::given(method("GET"))
+        .and(path("/api/vault"))
+        .and(header(HEADER, token.as_str().to_owned()))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(bruhs_models::vault::VaultListing::default()),
+        )
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/api/reactive/commands"))
+        .and(header(HEADER, token.as_str().to_owned()))
+        .and(body_json(ReactiveCommand::SetVault {
+            agent_id: "ada".into(),
+            entries: entries.clone(),
+        }))
+        .respond_with(ResponseTemplate::new(200).set_body_json(ReactiveSnapshot::default()))
+        .expect(1)
+        .mount(&server)
+        .await;
+    assert!(client.vault_listing().await.unwrap().entries.is_empty());
+    set_vault(&client, "ada", entries).await.unwrap();
+    assert_eq!(server.received_requests().await.unwrap().len(), 2);
+}
