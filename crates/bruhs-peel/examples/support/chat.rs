@@ -665,7 +665,7 @@ fn saved_mail(request: &bruhs_peel::chat::InboxRequest) -> Option<bruhs_peel::ch
                             address: "a@example.test".into(),
                         },
                         content: expected.clone(),
-                        recipients: expected.validate_send().unwrap(),
+                        recipients: expected.validate_send().expect("valid fixture recipients"),
                         files: vec![],
                         message_id: "message".into(),
                         mime_size_bytes: 10,

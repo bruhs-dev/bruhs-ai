@@ -153,7 +153,13 @@ fn advance(step: Step, directory: &Path, workspace: &Path) -> Option<Step> {
             let shell = control(window, "terminal")
                 .downcast::<NSTextView>()
                 .expect("terminal");
-            assert_eq!(shell.accessibilityLabel().unwrap().to_string(), "Terminal");
+            assert_eq!(
+                shell
+                    .accessibilityLabel()
+                    .expect("Terminal label")
+                    .to_string(),
+                "Terminal"
+            );
             assert!(window.firstResponder().as_deref() == Some(&*shell));
             send_key(window, "orchard", 31, Mod::empty());
             assert_eq!(shell.string().to_string(), "orchard");
