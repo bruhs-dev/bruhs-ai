@@ -344,6 +344,46 @@ pub(super) fn check(root: &UIView, mode: &'static str) -> Option<&'static str> {
             assert_eq!(PAIRS.load(Ordering::SeqCst), 0);
             assert_eq!(COMMANDS.load(Ordering::SeqCst), 0);
             assert!(!peel::open_test_url(url));
+            if peel::ios_text_scale() > 1. {
+                for key in ["setup-title", "setup-caption", "wifi", "sharing", "access"] {
+                    let label = control(root, key)?
+                        .downcast::<UILabel>()
+                        .expect("setup text");
+                    let mut size = label.bounds().size;
+                    let height = size.height;
+                    size.height = f64::MAX;
+                    let needed = label.sizeThatFits(size).height;
+                    assert!(
+                        needed <= height + 1.,
+                        "clipped setup {key}, need {needed} have {height}"
+                    );
+                }
+                for key in ["scan", "paste", "dismiss-link"] {
+                    let control = button(root, key);
+                    let title = control.titleLabel().expect("pairing action title");
+                    assert!(
+                        title.intrinsicContentSize().width <= title.bounds().size.width + 1.,
+                        "clipped setup action {key}"
+                    );
+                }
+                let container = button(root, "scan")
+                    .superview()?
+                    .downcast::<objc2_ui_kit::UIScrollView>()
+                    .expect("setup scroller");
+                if !choose {
+                    super::super::connections::reveal(root, "dismiss-link");
+                    if container.contentSize().height > container.bounds().size.height + 1. {
+                        assert!(container.contentOffset().y > 0.);
+                    }
+                }
+                println!(
+                    "SETUP_LAYOUT scale={} height={} content={} offset={}",
+                    peel::ios_text_scale(),
+                    container.bounds().size.height,
+                    container.contentSize().height,
+                    container.contentOffset().y
+                );
+            }
             if capture("setup") {
                 return None;
             }

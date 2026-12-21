@@ -558,3 +558,76 @@ fn phone_link_pair_rejects_task_credentials_and_a_returned_task_host() {
         assert!(ui.take_requests().is_empty());
     }
 }
+
+#[test]
+fn phone_pairing_guide_grows_and_scrolls_with_accessibility_text() {
+    struct Guide(Paired, f64);
+    impl App for Guide {
+        type Action = Action;
+        fn view(&self) -> View<Action> {
+            self.0.view()
+        }
+        fn view_for(&self, bounds: peel::Rect) -> View<Action> {
+            self.0
+                .setup_view_at_scale(&setup::Page::Intro, bounds, self.1)
+        }
+        fn update(&mut self, event: Action, cx: &mut Context<Action>) {
+            self.0.update(event, cx);
+        }
+    }
+    let guide = |scale| {
+        Guide(
+            Paired::new(|| panic!("unexpected list")).with_pairing(|_| panic!("unexpected input")),
+            scale,
+        )
+    };
+    let standard = Session::with_scroll_areas(guide(1.), 390., 844.);
+    assert_eq!(standard.node("setup-caption").unwrap().bounds.height, 45.);
+    assert_eq!(standard.node("scan").unwrap().bounds.height, 44.);
+    for (width, height, scale) in [
+        (390., 844., 2.2),
+        (320., 260., 2.2),
+        (1024., 1300., 2.6),
+        (390., 640., 1.18),
+    ] {
+        let ui = Session::with_scroll_areas(guide(scale), width, height);
+        assert!(
+            ui.node("setup-caption")
+                .is_some_and(|caption| caption.bounds.height >= 44. * scale),
+            "pairing caption still clips scaled text"
+        );
+        let scroll = ui
+            .scroll_areas()
+            .iter()
+            .find(|s| s.key == "pairing-setup")
+            .expect("scrollable setup");
+        assert_eq!(scroll.label, "Connect to Bruhs");
+        assert!(
+            scroll.viewport.x >= 16.,
+            "padding shrank the measured guide"
+        );
+        let mut bottom = 0.;
+        for key in [
+            "setup-title",
+            "setup-caption",
+            "wifi",
+            "sharing",
+            "access",
+            "scan",
+            "paste",
+            "advanced",
+        ] {
+            let node = ui.node(key).unwrap();
+            assert_eq!(node.scroll, Some(scroll.key));
+            assert!(node.bounds.y >= bottom, "overlap above {key}");
+            bottom = node.bounds.y + node.bounds.height;
+            assert!(bottom <= scroll.content_height + 1., "unreachable {key}");
+        }
+        for key in ["scan", "paste", "advanced"] {
+            assert!(ui.node(key).unwrap().bounds.height >= 44.);
+        }
+        if width < 400. && scale >= 2.0 {
+            assert!(scroll.content_height > scroll.viewport.height);
+        }
+    }
+}
