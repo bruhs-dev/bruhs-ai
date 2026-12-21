@@ -246,6 +246,14 @@ impl Changes {
     }
 
     pub fn view(&self, mode: ThemeMode, bounds: Rect) -> View<Action> {
+        self.view_for(
+            mode,
+            bounds,
+            cfg!(target_os = "ios") && matches!(self.source, TextSource::Diff),
+        )
+    }
+
+    fn view_for(&self, mode: ThemeMode, bounds: Rect, phone: bool) -> View<Action> {
         let (title, error_key, error, loading) = match self.source {
             TextSource::QuestionLink { .. } => (
                 "Preview",
@@ -267,7 +275,6 @@ impl Changes {
             ),
         };
         let command = |id, title, event| button(id, title, Action::Changes(event)).height(44);
-        let phone = cfg!(target_os = "ios") && matches!(self.source, TextSource::Diff);
         let mut views = if phone {
             Vec::new()
         } else {
