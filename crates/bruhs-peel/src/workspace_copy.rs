@@ -16,6 +16,7 @@ use std::{
 };
 
 mod agenda;
+mod code;
 mod creation;
 pub(crate) mod folders;
 mod sidebar;
@@ -477,24 +478,7 @@ fn patch(bytes: &[u8], changes: &Changes, written: u64) -> serde_json::Result<Ve
         add("thread_notifications", serde_json::to_vec(&prefs)?);
     }
     if let Some(prefs) = &changes.code {
-        add(
-            "clone_host_folders",
-            serde_json::to_vec(&prefs.clone_host_folders)?,
-        );
-        add(
-            "project_start_folder",
-            serde_json::to_vec(&prefs.start_folder())?,
-        );
-        let mut maintenance = fields
-            .get("maintenance")
-            .and_then(|raw| serde_json::from_str::<serde_json::Value>(raw.get()).ok())
-            .and_then(|value| match value {
-                serde_json::Value::Object(map) => Some(map),
-                _ => None,
-            })
-            .unwrap_or_default();
-        maintenance.insert("auto_pull".into(), prefs.auto_pull.into());
-        add("maintenance", serde_json::to_vec(&maintenance)?);
+        code::patch(prefs, &fields, &mut add)?;
     }
     if let Some(receipt) = &changes.day_plan {
         add("day_plan_undo", serde_json::to_vec(receipt)?);
