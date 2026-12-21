@@ -1,5 +1,6 @@
 //! Computer selection and optional pairing. Credentials stay behind callbacks.
 mod management;
+mod reconnect;
 pub(super) use management::{display_name, Page as ManagementPage};
 pub mod relay;
 mod selection;
@@ -47,6 +48,7 @@ impl Failure {
 pub struct Computer {
     manage: Option<Manage>,
     task: bool,
+    remote: bool,
     origin: Option<String>,
     name: String,
     remember: Option<Arc<dyn Fn() -> Result<(), Failure> + Send + Sync>>,
@@ -54,6 +56,11 @@ pub struct Computer {
 }
 
 impl Computer {
+    pub fn with_remote_route(mut self, remote: bool) -> Self {
+        self.remote = remote;
+        self
+    }
+
     pub fn with_origin(mut self, origin: &str) -> Self {
         if self.manage.is_none() {
             self.origin = management::display_origin(origin).map(str::to_owned);
@@ -84,6 +91,7 @@ impl Computer {
             remember: None,
             manage: None,
             task: false,
+            remote: false,
             origin: None,
             connect: Arc::new(move || connect().map(|catalog| Event::Connected(Arc::new(catalog)))),
         }
@@ -98,6 +106,7 @@ impl Computer {
             remember: None,
             manage: None,
             task: true,
+            remote: false,
             origin: None,
             connect: Arc::new(move || {
                 connect().map(|connection| Event::TaskHost(Arc::new(connection)))
@@ -227,6 +236,8 @@ pub enum Event {
     TaskHost(Arc<tasks::Connection>),
     Setup(Setup),
     Resume(Computer),
+    Reconnect(u64),
+    RetryReady(u64),
     List,
     Found(Arc<Vec<Computer>>),
     Choose(u64),
@@ -241,6 +252,7 @@ enum Screen {
     Setup(setup::Page),
     Start,
     Loading,
+    Waiting(Box<reconnect::Waiting>),
     Choose(Arc<Vec<Computer>>, Rows),
     Open(Box<Inbox>),
     Tasks(Box<tasks::Board>),
@@ -249,6 +261,8 @@ enum Screen {
 
 pub struct Paired {
     next_host: u64,
+    next_retry: u64,
+    recover_saved: bool,
     relay: Option<relay::Read>,
     foreground: bool,
     list: Arc<dyn Fn() -> Result<Vec<Computer>, Failure> + Send + Sync>,
@@ -304,6 +318,8 @@ impl Paired {
             list: Arc::new(list),
             foreground: true,
             next_host: 0,
+            next_retry: 0,
+            recover_saved: cfg!(target_os = "ios"),
             screen: Screen::Start,
             relay: None,
             present: None,
@@ -324,6 +340,7 @@ impl Paired {
         mut self,
         restore: impl FnOnce() -> Result<Launch, Failure> + Send + 'static,
     ) -> Self {
+        self.recover_saved = true;
         self.restore = Some(Box::new(restore));
         self
     }
@@ -335,10 +352,24 @@ impl Paired {
                 return;
             }
         }
-        self.connect(host, cx);
+        self.connect(host, false, cx);
     }
 
-    fn connect(&mut self, host: &Computer, cx: &mut Context<Action>) {
+    fn connect(&mut self, host: &Computer, retry: bool, cx: &mut Context<Action>) {
+        if self.recover_saved && !host.task {
+            self.next_retry = self.next_retry.wrapping_add(1);
+            self.screen = Screen::Waiting(Box::new(reconnect::Waiting::new(
+                host,
+                self.next_retry,
+                retry,
+                self.foreground,
+            )));
+            if !self.foreground {
+                return;
+            }
+        } else {
+            self.screen = Screen::Loading;
+        }
         let connect = host.connect.clone();
         let origin = host.origin.clone();
         let management = if cfg!(any(test, target_os = "ios")) {
@@ -346,7 +377,6 @@ impl Paired {
         } else {
             None
         };
-        self.screen = Screen::Loading;
         cx.latest("computers", move || {
             let mut event = connect().unwrap_or_else(Event::Failed);
             if let Event::Connected(catalog) = &mut event {
@@ -367,6 +397,7 @@ impl Paired {
             }
         }
         cx.cancel("computers");
+        cx.cancel("retry-delay");
         cx.cancel("tasks");
         cx.cancel("history");
         cx.cancel("message-copy");
@@ -433,6 +464,9 @@ impl App for Paired {
         }
         self.foreground = active;
         let active = active && self.incoming.is_none();
+        if !active {
+            self.pause_connect(cx);
+        }
         if let Screen::Relay(page) = &mut self.screen {
             if !active {
                 page.deactivate(cx);
@@ -497,6 +531,7 @@ impl App for Paired {
                 views.push(label("mode", "Choose a computer to view conversations."));
                 views.push(list("Show saved computers"));
             }
+            Screen::Waiting(page) => return page.view(self.foreground, self.mode, bounds),
             Screen::Loading => {
                 views.push(label("loading", "Loading…"));
                 views.push(leave("Cancel"));
@@ -639,7 +674,23 @@ impl App for Paired {
             Event::Setup(Setup::Incoming(offer)) => self.show_link(offer, cx),
             Event::Setup(event) => self.setup_action(event, cx),
             Event::Disconnect => self.reset(cx),
-            Event::Resume(host) => self.connect(&host, cx),
+            Event::Resume(host) => {
+                if matches!(self.screen, Screen::Loading) {
+                    self.connect(&host, false, cx);
+                }
+            }
+            Event::Reconnect(key) => {
+                if let Screen::Waiting(page) = &self.screen {
+                    if self.foreground && page.can_retry(key) {
+                        self.connect(&page.host.clone(), true, cx);
+                    }
+                }
+            }
+            Event::RetryReady(key) => {
+                if let Screen::Waiting(page) = &mut self.screen {
+                    page.ready(key);
+                }
+            }
             Event::List => {
                 self.reset(cx);
                 let list = self.list.clone();
@@ -706,6 +757,12 @@ impl App for Paired {
                 }
             }
             Event::Failed(reason) => {
+                if let Screen::Waiting(page) = &mut self.screen {
+                    if reason == Failure::Unavailable {
+                        page.failed(cx);
+                        return;
+                    }
+                }
                 self.reset(cx);
                 self.screen = Screen::Error(reason);
             }

@@ -19,6 +19,7 @@ def main():
     art = (CRATES / "bruhs-mobile/src/companion/pairing.svg").read_text()
     mark = (CRATES / "bruhs-desktop/assets/bruhs.svg").read_text()
     bake("brand", mark, 52, 52)
+    bake("offline", (CRATES / "bruhs-mobile/src/companion/offline.svg").read_text(), 180, 112)
     brand = mark.replace(
         "<svg ", '<svg x="86" y="41" width="56" height="56" ', 1
     )

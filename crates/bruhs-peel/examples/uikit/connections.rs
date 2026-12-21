@@ -21,6 +21,7 @@ pub(crate) fn enabled() -> bool {
         || super::terminal::mode().is_some()
         || super::models::mode().is_some()
         || super::outbox::mode().is_some()
+        || super::reconnect::mode().is_some()
 }
 
 fn hosts() -> Vec<Computer> {
@@ -63,6 +64,9 @@ pub(crate) fn app() -> Paired {
     }
     if let Some(mode) = super::outbox::mode() {
         return super::outbox::app(mode);
+    }
+    if let Some(mode) = super::reconnect::mode() {
+        return super::reconnect::app(mode);
     }
     if let Some(mode) = super::tasks::mode() {
         return super::tasks::app(mode);
@@ -137,6 +141,9 @@ pub(crate) fn check(root: &UIView) -> Option<&'static str> {
     }
     if let Some(mode) = super::outbox::mode() {
         return super::outbox::check(root, mode);
+    }
+    if let Some(mode) = super::reconnect::mode() {
+        return super::reconnect::check(root, mode);
     }
     if let Some(mode) = super::tasks::mode() {
         return super::tasks::check(root, mode);

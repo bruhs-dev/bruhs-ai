@@ -161,6 +161,7 @@ impl Paired {
         if !self.can_review_link() {
             return;
         }
+        self.pause_connect(cx);
         if matches!(self.screen, Screen::Loading) {
             self.reset(cx);
         }

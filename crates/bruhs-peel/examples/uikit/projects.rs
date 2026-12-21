@@ -11,6 +11,8 @@ mod models;
 mod outbox;
 #[path = "preferences.rs"]
 pub(crate) mod preferences;
+#[path = "reconnect.rs"]
+mod reconnect;
 #[path = "search.rs"]
 mod search;
 #[path = "tasks.rs"]

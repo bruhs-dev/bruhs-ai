@@ -97,12 +97,14 @@ pub(super) fn computer(host: Host) -> Computer {
     let managed = host.clone();
     let name = bruhs_mobile_client::host::host_title(&host).to_owned();
     let origin = host.origin.clone();
+    let remote = host.peer.as_ref().is_some_and(|route| route.remote());
     let computer = match host.authority {
         #[cfg(feature = "peel-actions")]
         Authority::Tasks => Computer::task_host(name, move || tasks::connect(&host)),
         _ => Computer::new(name, move || connect(&host)),
     }
-    .with_origin(&origin);
+    .with_origin(&origin)
+    .with_remote_route(remote);
     #[cfg(target_os = "ios")]
     let computer = computer.on_select(move || {
         Vault::new(DeviceStore, DEVELOPMENT)
@@ -122,10 +124,40 @@ pub(super) fn transport(vault: &Vault<DeviceStore>) -> Result<HttpsTransport, Fa
     .map_err(classify)
 }
 
+#[cfg(any(target_os = "ios", test))]
+pub(super) fn validate_selection(
+    vault: &Vault<impl bruhs_mobile_client::vault::SecretStore>,
+    host: &Host,
+) -> Result<(), Failure> {
+    let (saved, last) = vault.launch_hosts().map_err(classify)?;
+    if last == Some(host.id)
+        && host.authority == Authority::Desktop
+        && host.expires_at_ms.is_none_or(|end| end > now_ms())
+        && saved.iter().any(|current| {
+            current.same_scope(host)
+                && current.peer == host.peer
+                && current.expires_at_ms == host.expires_at_ms
+        })
+    {
+        Ok(())
+    } else {
+        Err(Failure::Access)
+    }
+}
+
 fn connect(host: &Host) -> Result<Catalog, Failure> {
     let vault = Vault::new(DeviceStore, DEVELOPMENT);
+    #[cfg(target_os = "ios")]
+    validate_selection(&vault, host)?;
+    let result = open_catalog(&vault, host);
+    #[cfg(target_os = "ios")]
+    validate_selection(&vault, host)?;
+    result
+}
+
+fn open_catalog(vault: &Vault<DeviceStore>, host: &Host) -> Result<Catalog, Failure> {
     let workspace = vault.workspace(host).map_err(classify)?;
-    let transport = transport(&vault)?;
+    let transport = transport(vault)?;
     let client = HostClient::new(host.clone(), transport, DEVELOPMENT).map_err(classify)?;
     let mut result = catalog_with_feeds(
         client,

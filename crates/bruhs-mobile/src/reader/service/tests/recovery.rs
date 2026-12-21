@@ -495,3 +495,47 @@ fn creation_picked_text_stays_private_until_revalidation() {
         drop(state);
     }
 }
+
+#[test]
+fn saved_desktop_reconnect_revalidates_identity_and_read_access_before_loading_threads() {
+    for changed in ["removed", "revoked", "unchanged"] {
+        let fake = Fake::default();
+        fake.0.lock().unwrap().offline = true;
+        let app =
+            model(fake.clone()).with_restore(|| Ok(bruhs_peel::companion::paired::Launch::Setup));
+        let mut ui = Session::with_scroll_areas(app, 390., 844.);
+        finish(&mut ui);
+        assert!(ui.input("computers", Input::Activate));
+        finish(&mut ui);
+        assert!(ui.input("hosts", Input::Open(0)));
+        finish(&mut ui);
+        assert_eq!(fake.0.lock().unwrap().requests, ["/api/mobile/session"]);
+        {
+            let mut server = fake.0.lock().unwrap();
+            server.offline = false;
+            server.removed = changed == "removed";
+            server.revoked = changed == "revoked";
+            server.requests.clear();
+        }
+        assert!(
+            ui.input("reconnect", Input::Activate),
+            "could not retry the original saved host"
+        );
+        finish(&mut ui);
+        assert!(ui.node("reconnect").is_none());
+        let server = fake.0.lock().unwrap();
+        if changed == "unchanged" {
+            assert!(ui.node("results").is_some());
+            assert_eq!(server.requests[0], "/api/mobile/session");
+            assert!(server.requests.len() > 1);
+        } else {
+            assert!(ui.node("error").is_some());
+            assert!(ui.node("results").is_none());
+            if changed == "removed" {
+                assert!(server.requests.is_empty());
+            } else {
+                assert_eq!(server.requests, ["/api/mobile/session"]);
+            }
+        }
+    }
+}
