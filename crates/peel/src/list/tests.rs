@@ -192,3 +192,23 @@ fn list_detail_end_preserves_the_value_and_icon_before_badges_and_footers() {
         "Review, Café, Pinned, Done"
     );
 }
+
+#[test]
+fn list_button_placement_and_hover_invalidate_only_the_styled_snapshot() {
+    let rows = Rows::with_buttons(
+        [Item::new(1, "Hello")],
+        [RowButton {
+            key: "up",
+            width: 24,
+            icon: None,
+        }],
+    )
+    .unwrap();
+    let leading = rows.clone().with_leading_buttons(1);
+    assert!(!rows.same_snapshot(&leading));
+    assert!(leading.same_snapshot(&rows.clone().with_leading_buttons(10)));
+    let hovered = leading.clone().with_hover_fill(crate::Rgb(1, 2, 3));
+    assert!(!leading.same_snapshot(&hovered));
+    assert!(hovered.same_snapshot(&hovered.clone()));
+    assert!(std::ptr::eq(rows.items(), hovered.items()));
+}

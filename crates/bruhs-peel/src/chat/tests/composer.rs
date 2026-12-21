@@ -388,10 +388,16 @@ fn a_queued_edit_shows_its_banner_inside_the_composer() {
     for key in ["queue-earlier", "queue-later", "queue-remove"] {
         assert!(ui.node(key).is_none(), "{key} moved onto the queued rows");
     }
-    for width in [640., 860., 1280.] {
+    for width in [320., 390., 640., 860., 1280.] {
         ui.resize(width, 740.);
         let [banner, draft, list, save] = ["queue-editing", "draft", "queued", "queue-save"]
             .map(|key| ui.node(key).unwrap().bounds);
+        let ink = crate::appearance::small_action_width(&text(&ui, "queue-editing"), 12);
+        assert!(
+            banner.width >= f64::from(ink)
+                && banner.x + f64::from(ink) <= ui.node("queue-cancel").unwrap().bounds.x,
+            "queue edit title clips before Cancel at {width}"
+        );
         assert!(
             list.y + list.height <= banner.y
                 && banner.y + banner.height <= draft.y
@@ -496,6 +502,8 @@ fn queued_rows_carry_gpuis_move_edit_and_remove_controls() {
     let Control::List { rows, .. } = &ui.node("queued").unwrap().control else {
         panic!("expected queued rows")
     };
+    rows.cell(0, crate::appearance::theme())
+        .expect("queued status is still part of the truncated title");
     assert!(rows
         .buttons()
         .iter()

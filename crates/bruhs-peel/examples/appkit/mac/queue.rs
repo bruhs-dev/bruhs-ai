@@ -174,6 +174,66 @@ pub fn queue(folder: Option<std::path::PathBuf>) -> std::io::Result<()> {
                     .into_iter()
                     .find_map(|child| row_button(child, key))
             }
+            let at = |index, key| {
+                let row = queue()
+                    .rowViewAtRow_makeIfNecessary(index, true)
+                    .expect("mounted row");
+                row_button(Retained::into_super(row), key)
+                    .unwrap_or_else(|| panic!("missing {key} on queue row {index}"))
+            };
+            let check_row = |index, prompt: &str, editing: bool| {
+                let earlier = at(index, "queued-earlier");
+                let later = at(index, "queued-later");
+                let edit = at(
+                    index,
+                    if editing {
+                        "queued-save"
+                    } else {
+                        "queued-edit"
+                    },
+                );
+                let remove = at(
+                    index,
+                    if editing {
+                        "queued-cancel"
+                    } else {
+                        "queued-remove"
+                    },
+                );
+                assert_eq!(earlier.isEnabled(), index > 0);
+                assert_eq!(later.isEnabled(), index + 1 < queue().numberOfRows());
+                assert_eq!(
+                    NSAccessibility::accessibilityLabel(&*earlier)
+                        .expect("move button label")
+                        .to_string(),
+                    format!("Move queued message earlier {prompt}")
+                );
+                let rect = |view: &NSView| view.convertRect_toView(view.bounds(), Some(&queue()));
+                let [up, down, edit, remove] = [earlier, later, edit, remove].map(|v| rect(&v));
+                assert!(up.origin.x < 20. && up.origin.x + up.size.width <= down.origin.x);
+                assert!(edit.origin.x + edit.size.width <= remove.origin.x);
+                let row = queue()
+                    .rowViewAtRow_makeIfNecessary(index, true)
+                    .expect("queue row");
+                fn field(view: &NSView, text: &str) -> Option<Retained<NSTextField>> {
+                    if let Some(label) = view.downcast_ref::<NSTextField>() {
+                        if !label.isHidden() && label.stringValue().to_string() == text {
+                            return Some(objc2::Message::retain(label));
+                        }
+                    }
+                    view.subviews()
+                        .to_vec()
+                        .iter()
+                        .find_map(|child| field(child, text))
+                }
+                let badge = rect(&field(&row, "Queued").expect("separate status badge"));
+                let text = rect(&field(&row, prompt).expect("single-line prompt"));
+                assert!(down.origin.x + down.size.width <= badge.origin.x);
+                assert!(badge.origin.x + badge.size.width <= text.origin.x);
+                assert!(text.size.width > 0. && text.origin.x + text.size.width <= edit.origin.x);
+                [up, down, badge, text, edit, remove].map(|frame| frame.origin.x)
+            };
+            check_row(0, "edited 🍊", false);
             assert_eq!(queue().selectedRow(), -1);
             let remove =
                 row_button(control(&window, "queued"), "queued-remove").expect("row remove button");
@@ -201,14 +261,60 @@ pub fn queue(folder: Option<std::path::PathBuf>) -> std::io::Result<()> {
             }
             enter(&window);
             assert_eq!(draft(&window).string().to_string(), "second message");
-            let earlier = row_button(control(&window, "queued"), "queued-earlier")
-                .expect("move second prompt earlier");
+            let slots = check_row(0, "prior draft", false);
+            assert_eq!(
+                list.rectOfRow(1).origin.y - list.rectOfRow(0).origin.y,
+                36.,
+                "queue row pitch"
+            );
+            let right = list.bounds().size.width - slots[5] - 24.;
+            assert!(
+                (right - slots[0]).abs() <= 1.,
+                "unused scrollbar gutter in queue: {right}"
+            );
+            assert_eq!(slots, check_row(1, "second message", true));
+            let earlier = at(1, "queued-earlier");
+            crate::row_actions::hover(&window, &list, 0);
+            capture("composer-hover.png");
+            crate::row_actions::leave(&window, &list);
+            assert!(std::ptr::eq(&*earlier, &*at(1, "queued-earlier")));
+            assert!(window.firstResponder().as_deref() == Some(&*draft(&window)));
             // SAFETY: The queue and its row control are mounted on the main thread.
             unsafe { earlier.performClick(None) };
             assert_eq!(queue().selectedRow(), 0);
             assert!(window.firstResponder().as_deref() == Some(&*draft(&window)));
             assert_eq!(draft(&window).string().to_string(), "second message");
+            assert_eq!(slots, check_row(0, "second message", true));
+            assert_eq!(slots, check_row(1, "prior draft", false));
             capture("composer-reordered.png");
+            for width in [390., 320., 1280.] {
+                window.setContentSize(objc2_foundation::NSSize::new(width, 740.));
+                window
+                    .contentView()
+                    .expect("window content")
+                    .layoutSubtreeIfNeeded();
+                let positions = check_row(0, "second message", true);
+                assert_eq!(positions, check_row(1, "prior draft", false));
+                assert_eq!(queue().selectedRow(), 0);
+                assert_eq!(draft(&window).string().to_string(), "second message");
+                if width == 320. {
+                    let banner = control(&window, "queue-editing")
+                        .downcast::<NSTextField>()
+                        .expect("banner title");
+                    assert!(
+                        banner.frame().size.width
+                            >= banner.cell().expect("banner title cell").cellSize().width - 4.,
+                        "clipped banner title"
+                    );
+                    assert_eq!(
+                        NSAccessibility::accessibilityLabel(&*banner)
+                            .expect("banner accessibility label")
+                            .to_string(),
+                        "Editing queued message"
+                    );
+                    capture("composer-narrow.png");
+                }
+            }
             press(&window, "queue-cancel");
             assert_eq!(queue().selectedRow(), -1);
             let first = queue()
@@ -245,6 +351,7 @@ pub fn queue(folder: Option<std::path::PathBuf>) -> std::io::Result<()> {
                 "Resume"
             );
             assert_eq!(queue().selectedRow(), -1);
+            check_row(0, "prior draft", false);
             capture("composer-paused.png");
         })
         .is_err()

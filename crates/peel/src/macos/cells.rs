@@ -41,10 +41,39 @@ pub(super) fn render(
     let mtm = table.mtm();
     let width = table.tableColumns().objectAtIndex(0).width();
     let height = f64::from(height);
-    let frame = NSRect::new(NSPoint::default(), NSSize::new(width, height));
+    let rows = target.ivars().rows.borrow();
+    let (prefix, suffix) = rows::button_widths(&rows, item);
+    let (left, span) = match rows.card_style() {
+        Some(card) => card.span(width),
+        None if rows.full_width_cells() => (0., width),
+        None => (0., width - rows::SCROLLER_INSET),
+    };
+    let padding = rows::LEADING - rows::LABEL_INSET;
+    let end = left + span - padding - suffix;
+    let start = left + padding + prefix;
+    let shell = (prefix + suffix > 0. && end > start).then(|| {
+        let id = objc2_foundation::ns_string!("PeelInlineTemplate");
+        // SAFETY: This identifier belongs only to containers with a template followed by native buttons.
+        let shell = unsafe { table.makeViewWithIdentifier_owner(id, None) }.unwrap_or_else(|| {
+            let view = NSView::new(mtm);
+            view.setIdentifier(Some(id));
+            view
+        });
+        shell.setFrameSize(NSSize::new(width, height));
+        shell
+    });
+    let frame = if shell.is_some() {
+        NSRect::new(NSPoint::new(start, 0.), NSSize::new(end - start, height))
+    } else {
+        NSRect::new(NSPoint::default(), NSSize::new(width, height))
+    };
     // SAFETY: Only instances of this NSView subclass use this identifier.
     let cell: Retained<Cell> = unsafe {
-        if let Some(view) = table.makeViewWithIdentifier_owner(key, None) {
+        let reusable = match &shell {
+            Some(shell) => shell.subviews().firstObject(),
+            None => table.makeViewWithIdentifier_owner(key, None),
+        };
+        if let Some(view) = reusable {
             view.downcast().expect("template cell")
         } else {
             let view: Retained<Cell> = msg_send![super(Cell::alloc(mtm).set_ivars(RefCell::default())),initWithFrame:frame];
@@ -58,7 +87,7 @@ pub(super) fn render(
             view
         }
     };
-    cell.setFrameSize(frame.size);
+    cell.setFrame(frame);
     cell.setAccessibilityLabel(Some(&NSString::from_str(&item.display_text(", "))));
     let mut old = cell.subviews().to_vec().into_iter();
     let inset = if let Some(value) = item.checked {
@@ -68,20 +97,17 @@ pub(super) fn render(
             .downcast::<NSButton>()
             .expect("checkbox");
         Target::sync_check(&check, cell.bounds(), item, value, palette);
-        if item.check_label.is_none() && !target.ivars().rows.borrow().plain_checks() {
+        if item.check_label.is_none() && !rows.plain_checks() {
             check.setAccessibilityLabel(cell.accessibilityLabel().as_deref());
         }
         super::rows::LEADING + super::rows::CHECK + f64::from(item.indent)
     } else {
         0.
     };
-    let (left, span) = {
-        let rows = target.ivars().rows.borrow();
-        match rows.card_style() {
-            Some(card) => card.span(width),
-            None if rows.full_width_cells() => (0., width),
-            None => (0., width - super::rows::SCROLLER_INSET),
-        }
+    let (left, span) = if shell.is_some() {
+        (0., frame.size.width)
+    } else {
+        (left, span)
     };
     let bounds = crate::Rect {
         x: left + inset,
@@ -89,7 +115,15 @@ pub(super) fn render(
         height,
         ..Default::default()
     };
-    populate(cell, layout, bounds, theme, old)
+    let content = populate(cell, layout, bounds, theme, old)?;
+    let Some(shell) = shell else {
+        return Some(content);
+    };
+    if !content.isDescendantOf(&shell) {
+        shell.addSubview(&content);
+    }
+    target.inline_buttons(&shell, &rows, item, 1, start - prefix, end);
+    Some(shell)
 }
 
 pub(super) fn tooltip(

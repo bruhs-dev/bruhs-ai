@@ -27,7 +27,7 @@ fn pointer(window: &NSWindow, table: &NSTableView, row: isize) -> Retained<NSEve
     .expect("pointer event")
 }
 
-fn hover(window: &NSWindow, table: &NSTableView, row: isize) {
+pub(super) fn hover(window: &NSWindow, table: &NSTableView, row: isize) {
     let moved = pointer(window, table, row);
     // SAFETY: The list handles mouseMoved: on the main thread for this window's event.
     unsafe {
@@ -35,7 +35,7 @@ fn hover(window: &NSWindow, table: &NSTableView, row: isize) {
     }
 }
 
-fn leave(window: &NSWindow, table: &NSTableView) {
+pub(super) fn leave(window: &NSWindow, table: &NSTableView) {
     let at = pointer(window, table, 0).locationInWindow();
     // SAFETY: A null tracking area user-data pointer is valid for an
     // exit event, and the list handles mouseExited: on the main thread.

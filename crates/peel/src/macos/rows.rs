@@ -58,7 +58,7 @@ fn trailing(item: &crate::Item, styled: bool) -> f64 {
 }
 const TRAILING: f64 = 10.;
 const DETAIL_TOP: f64 = 35.5;
-const LABEL_INSET: f64 = 2.;
+pub(super) const LABEL_INSET: f64 = 2.;
 const NOTE_GAP: f64 = 8.;
 const FOOTER_TOP: f64 = 57.5;
 const FOOTER_GAP: f64 = 4.;
@@ -69,20 +69,31 @@ const FOOTER_TRAILING_SHIFT: f64 = 1.;
 fn buttons<'a>(
     rows: &'a crate::Rows,
     item: &'a crate::Item,
-) -> impl DoubleEndedIterator<Item = (&'a crate::RowButton, &'a crate::RowCommand)> {
-    rows.buttons().iter().filter_map(move |b| {
-        if item.checked.is_some() || b.width == 0 {
-            return None;
-        }
-        let command = item.commands.as_ref()?.iter().find(|c| c.key == b.key)?;
-        item.command_enabled(command.key).then_some((b, command))
-    })
+) -> impl DoubleEndedIterator<Item = (bool, &'a crate::RowButton, &'a crate::RowCommand)> {
+    rows.buttons()
+        .iter()
+        .enumerate()
+        .filter_map(move |(index, b)| {
+            if item.checked.is_some() || b.width == 0 {
+                return None;
+            }
+            let command = item.commands.as_ref()?.iter().find(|c| c.key == b.key)?;
+            let leading = index < rows.leading_buttons;
+            (leading || item.command_enabled(command.key)).then_some((leading, b, command))
+        })
 }
 
-fn button_width(rows: &crate::Rows, item: &crate::Item) -> f64 {
-    buttons(rows, item)
-        .map(|(b, _)| f64::from(b.width) + 6.)
-        .sum()
+pub(super) fn button_widths(rows: &crate::Rows, item: &crate::Item) -> (f64, f64) {
+    let mut widths = (0., 0.);
+    for (leading, button, _) in buttons(rows, item) {
+        let edge = if leading {
+            &mut widths.0
+        } else {
+            &mut widths.1
+        };
+        *edge += f64::from(button.width) + ROW_GAP;
+    }
+    widths
 }
 
 fn shows_dot(item: &crate::Item, available: f64) -> bool {
@@ -163,13 +174,14 @@ impl super::Mounted {
         let index = rows.position(id)?;
         let item = rows.items().get(index)?;
         let styled = rows.check_style.is_some();
-        let leading = leading(item, styled);
+        let (prefix, suffix) = button_widths(&rows, item);
+        let leading = leading(item, styled) + prefix;
         let mut frame = table.rectOfRow(isize::try_from(index).ok()?);
         let available = (table.tableColumns().objectAtIndex(0).width()
             - leading
             - trailing(item, styled)
-            - button_width(&rows, item))
-        .max(0.);
+            - suffix)
+            .max(0.);
         let note = trailing_width(item, available);
         let row = isize::try_from(index).ok()?;
         let note_text = item
@@ -344,11 +356,12 @@ impl Target {
         let refresh_all = previous.cell_height().is_some()
             || next.cell_height().is_some()
             || previous.check_style != next.check_style
-            || previous.buttons() != next.buttons();
+            || previous.buttons() != next.buttons()
+            || previous.leading_buttons != next.leading_buttons;
         refresh_visible(table, |i| {
             i < common && (refresh_all || previous.items()[i] != next.items()[i])
         });
-        if previous.row_actions() != next.row_actions() {
+        if previous.row_actions() != next.row_actions() || previous.hover_fill != next.hover_fill {
             let state = self.ivars();
             for id in [
                 state.menu_open.get(),
@@ -438,7 +451,7 @@ pub(super) struct Held {
 
 impl Target {
     pub(super) fn hover_fill(&self, rows: &crate::Rows, index: usize) -> Option<crate::Rgb> {
-        let fill = rows.row_actions()?.row_fill?;
+        let fill = rows.hover_fill.or_else(|| rows.row_actions()?.row_fill)?;
         let item = rows
             .items()
             .get(index)
@@ -460,6 +473,12 @@ impl Target {
         if let Some(view) = table.rowViewAtRow_makeIfNecessary(row, false) {
             set_hover_fill(&view, self.hover_fill(&rows, index));
         }
+        if rows.hover_fill.is_some()
+            && rows.row_actions().is_none()
+            && !rows.items()[index].is_disclosure()
+        {
+            return;
+        }
         drop(rows);
         table.reloadDataForRowIndexes_columnIndexes(
             &NSIndexSet::indexSetWithIndex(index),
@@ -472,6 +491,7 @@ impl Target {
         let next = location.and_then(|location| {
             let rows = self.ivars().rows.borrow();
             if rows.row_actions().is_none()
+                && rows.hover_fill.is_none()
                 && !rows.has_disclosures()
                 && rows.hover_delay().is_none()
             {
@@ -487,7 +507,8 @@ impl Target {
                 return Some((item.id, None));
             }
             if rows.row_actions().is_none() || item.commands.is_none() {
-                return rows.hover_delay().map(|_| (item.id, None));
+                return (rows.hover_fill.is_some() || rows.hover_delay().is_some())
+                    .then_some((item.id, None));
             }
             Some((item.id, action_at(table, row, location)))
         });

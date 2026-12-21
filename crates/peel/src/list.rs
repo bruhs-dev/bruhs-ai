@@ -346,7 +346,7 @@ impl Item {
     }
 }
 
-/// Expose a context menu command as a trailing native row button where supported.
+/// Expose a context menu command as a native row button where supported.
 /// The command label supplies the accessible name, including for icon buttons.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct RowButton {
@@ -475,6 +475,8 @@ pub struct Rows {
     cells: Option<Arc<Cells>>,
     pub(crate) check_style: Option<CheckStyle>,
     leading: u16,
+    pub(crate) leading_buttons: usize,
+    pub(crate) hover_fill: Option<crate::Rgb>,
     menu_mark: Option<(u16, u16)>,
     actions: Option<Arc<RowActions>>,
     disclosure_style: Option<Arc<DisclosureStyle>>,
@@ -558,7 +560,7 @@ impl Rows {
     }
 
     /// Build a list with shared shortcuts to existing menu commands.
-    /// AppKit shows buttons on standard rows without checks. Other hosts
+    /// AppKit shows buttons on plain and templated rows without checks. Other hosts
     /// retain the menu and normal row activation. Missing commands are skipped.
     pub fn with_buttons(
         items: impl IntoIterator<Item = Item>,
@@ -597,6 +599,8 @@ impl Rows {
             cells: None,
             check_style: None,
             leading: 0,
+            leading_buttons: 0,
+            hover_fill: None,
             menu_mark: None,
             actions: None,
             disclosure_style: None,
@@ -656,8 +660,8 @@ impl Rows {
     /// UIKit requests a passive layout of labels and images for visible rows.
     /// AppKit supports fixed-height label layouts with painted backgrounds.
     /// Checked AppKit rows reserve a leading native checkbox beside the template.
-    /// The item remains the single accessibility and activation target and
-    /// provides the text fallback on platforms without custom cells.
+    /// The item supplies the accessible text and fallback on other hosts.
+    /// AppKit keeps inline buttons as separate accessibility targets.
     pub fn with_cells(
         mut self,
         height: u16,
@@ -978,6 +982,8 @@ impl Rows {
         Arc::ptr_eq(&self.data, &other.data)
             && self.check_style == other.check_style
             && self.leading == other.leading
+            && self.leading_buttons == other.leading_buttons
+            && self.hover_fill == other.hover_fill
             && self.menu_mark == other.menu_mark
             && self.actions == other.actions
             && self.disclosure_style == other.disclosure_style

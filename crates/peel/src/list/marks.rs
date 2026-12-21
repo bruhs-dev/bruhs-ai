@@ -122,6 +122,21 @@ impl Item {
 }
 
 impl Rows {
+    /// Tint an unselected AppKit row under the pointer without revealing
+    /// extra controls. Takes precedence over [`super::RowActions::row_fill`].
+    pub fn with_hover_fill(mut self, fill: crate::Rgb) -> Self {
+        self.hover_fill = Some(fill);
+        self
+    }
+
+    /// Place the first `count` buttons from [`Rows::with_buttons`] before the
+    /// row content. AppKit keeps disabled leading commands in their slots.
+    /// Missing commands are skipped. Other hosts keep the context menu.
+    pub fn with_leading_buttons(mut self, count: usize) -> Self {
+        self.leading_buttons = count.min(self.buttons().len());
+        self
+    }
+
     /// Draw the menu rows for `keys` in `ink`, as a destructive command
     /// such as Delete. Hosts without colored menu items keep the label.
     pub fn with_danger(mut self, ink: crate::Rgb, keys: impl Into<Arc<[crate::Key]>>) -> Self {

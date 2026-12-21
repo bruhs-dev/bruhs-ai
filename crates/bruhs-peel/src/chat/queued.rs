@@ -10,6 +10,10 @@ const REMOVE: Key = "queued-remove";
 const SAVE: Key = "queued-save";
 const CANCEL: Key = "queued-cancel";
 const BUTTON: u16 = 24;
+const ROW: u16 = BUTTON + 12;
+const COMPACT_ROW: u16 = 44;
+const MAX_ROWS: usize = 3;
+const COMPACT_MAX: usize = 2;
 const ARROW_DOWN: &[u8] = br#"<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" xmlns="http://www.w3.org/2000/svg"><path d="M12 5v14"/><path d="m19 12-7 7-7-7"/></svg>"#;
 
 #[derive(Clone)]
@@ -23,6 +27,7 @@ pub(crate) enum Command {
 pub(super) struct Panel {
     keys: HashMap<String, u64>,
     rows: Rows,
+    compact_rows: Option<Box<Rows>>,
     edit: Option<QueueEdit>,
     prior_chips: Vec<ContextChip>,
 }
@@ -101,7 +106,7 @@ impl Conversation {
             icon: Some(icon),
         });
         let edited = self.panel.edit.as_ref().map(|edit| edit.id.as_str());
-        self.panel.rows = Rows::with_buttons(
+        let rows = Rows::with_buttons(
             prompts.into_iter().map(|prompt| {
                 let mut disabled = Vec::new();
                 if !self.queue.can_nudge(&prompt.id, true) {
@@ -125,7 +130,19 @@ impl Conversation {
             }),
             buttons,
         )
-        .expect("unique prompt keys");
+        .expect("unique prompt keys")
+        .with_leading_buttons(2);
+        if rows.items().is_empty() {
+            self.panel.compact_rows = None;
+            self.panel.rows = rows;
+        } else {
+            self.panel.compact_rows = Some(Box::new(prompt_rows(
+                rows.clone(),
+                COMPACT_ROW,
+                COMPACT_MAX,
+            )));
+            self.panel.rows = prompt_rows(rows, ROW, MAX_ROWS);
+        }
     }
 
     fn row_id(&self, thread_id: &str, key: u64) -> Option<String> {
@@ -199,6 +216,67 @@ impl Conversation {
     }
 }
 
+fn prompt_rows(rows: Rows, pitch: u16, capacity: usize) -> Rows {
+    use crate::appearance;
+    use bruhs_ui::controls::Controls;
+    use peel::{label, ControlStyle, Rgb, SelectionStyle, TextStyle};
+
+    let palette = appearance::prose().palette;
+    let surface = queue_fill();
+    let font = appearance::small_label();
+    let text = Rgb::from_hex(palette.text[1]);
+    let ink = super::composer::tone(0xa1cbff, 0x214d7c);
+    let tint = super::composer::tone(0x3a7fcb, 0x255b9d);
+    let badge_fill = appearance::overlay(surface, tint, 15);
+    let hover = appearance::overlay(surface, Rgb::from_hex(palette.text[0]), 10);
+    let accent = Rgb::from_hex(palette.accent[4]);
+    let percent = if appearance::theme().dark { 24 } else { 18 };
+    let rows = rows
+        .with_hover_fill(hover)
+        .with_cells(pitch - 2, move |item, _| {
+            let style = |ink| ControlStyle {
+                text: TextStyle {
+                    foreground: Some(ink),
+                    ..font
+                },
+                ..Default::default()
+            };
+            let status = item.leading.as_deref().unwrap_or_default();
+            let badge = label("queue-status", status)
+                .control_style(ControlStyle {
+                    centered: true,
+                    ..style(ink)
+                })
+                .background(badge_fill)
+                .corner_radius(4)
+                .height(20)
+                .width(Controls::small_width(status, false) - 4)
+                .no_shrink();
+            let prompt = label("queue-prompt", item.label.as_ref())
+                .control_style(style(text))
+                .height(18);
+            row([badge, prompt]).center_items().gap(6)
+        })
+        .with_selection(SelectionStyle {
+            fill: appearance::overlay(surface, accent, percent),
+            radius: 4,
+        });
+    if rows.items().len() <= capacity {
+        rows.with_full_width_cells()
+    } else {
+        rows
+    }
+}
+
+fn queue_fill() -> peel::Rgb {
+    use crate::appearance;
+    appearance::overlay(
+        appearance::composer().fill,
+        peel::Rgb::from_hex(appearance::prose().palette.surface[0]),
+        35,
+    )
+}
+
 impl Live {
     pub(crate) fn composer_queue(
         &self,
@@ -216,18 +294,25 @@ impl Live {
         }
         let panel = &state.panel;
         let active = panel.edit.as_ref().map_or(0, |edit| panel.keys[&edit.id]);
-        let list = list_box("queued", "Queued messages", panel.rows.clone(), |key| {
+        let rows = if compact {
+            panel.compact_rows.as_deref().unwrap_or(&panel.rows)
+        } else {
+            &panel.rows
+        };
+        let list = list_box("queued", "Queued messages", rows.clone(), |key| {
             Action::Queue(Command::Edit(key))
         })
         .active_row(active)
         .on_context_menu(|key, command| Action::Queue(Command::Row(key, command)));
-        let row_height = if compact { 44 } else { 32 };
-        let count = u16::try_from(state.queue.len().min(if compact { 2 } else { 3 }))
-            .expect("at most three rows");
+        let (row_height, capacity) = if compact {
+            (COMPACT_ROW, COMPACT_MAX)
+        } else {
+            (ROW, MAX_ROWS)
+        };
+        let count = u16::try_from(state.queue.len().min(capacity)).expect("at most three rows");
         let height = row_height * count + 12;
         let palette = appearance::prose().palette;
-        let surface = appearance::composer().fill;
-        let fill = appearance::overlay(surface, Rgb::from_hex(palette.surface[0]), 35);
+        let fill = queue_fill();
         let list = column([list])
             .padding_xy(8, 6)
             .height(height)
@@ -268,7 +353,7 @@ impl Live {
             },
             ..Default::default()
         };
-        let ink_width = |title: &str| Controls::small_width(title, false) - 16;
+        let ink_width = |title: &str| appearance::small_action_width(title, 12);
         let plain = |key, title: &'static str, spoken: &'static str, action, ink| {
             button(key, title, Action::Queue(action))
                 .control_style(ControlStyle {
@@ -311,6 +396,11 @@ impl Live {
                 .map(|title| Controls::small_width(title, false))
                 .sum::<u16>()
             + 4;
+        let caption = if f64::from(used) <= width {
+            title
+        } else {
+            "Editing"
+        };
         let middle = |view: View<Action>, height: u16, width: u16| {
             peel::column([spacer().height((control - height) / 2), view.height(height)])
                 .gap(0)
@@ -330,9 +420,11 @@ impl Live {
             ),
             spacer().width(8),
             middle(
-                label("queue-editing", title).control_style(text(blue)),
+                label("queue-editing", caption)
+                    .control_style(text(blue))
+                    .accessibility(title),
                 16,
-                ink_width(title),
+                ink_width(caption),
             ),
         ];
         if !compact && f64::from(used + 8 + ink_width(hint)) <= width {

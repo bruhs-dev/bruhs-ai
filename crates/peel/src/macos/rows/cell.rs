@@ -27,7 +27,6 @@ impl Target {
                 }
                 palette
             });
-        let reserved = button_width(&rows, item);
         if let (Some(theme), Some(height), false) =
             (state.theme, rows.cell_height_at(position), item.switch)
         {
@@ -40,6 +39,8 @@ impl Target {
                 }
             }
         }
+        let (prefix, suffix) = button_widths(&rows, item);
+        let reserved = prefix + suffix;
         let split = item
             .detail_end
             .as_ref()
@@ -114,67 +115,11 @@ impl Target {
                 .expect("row checkbox");
             Self::sync_check(&check, cell.bounds(), item, value, palette);
         }
-        let leading = leading(item, palette.is_some());
-        let available = (width - leading - trailing(item, palette.is_some()) - reserved).max(0.);
+        let start = leading(item, palette.is_some());
+        let leading = start + prefix;
+        let available = (width - leading - trailing(item, palette.is_some()) - suffix).max(0.);
         if reserved > 0. {
-            let mut x = leading + available + 6.;
-            let mut slot = CONTROLS;
-            for (spec, command) in buttons(&rows, item) {
-                let button = if slot < fields.count() {
-                    fields
-                        .objectAtIndex(slot)
-                        .downcast::<NSButton>()
-                        .expect("inline row button")
-                } else {
-                    // SAFETY: The table retains the main-thread target implementing peelInline: for NSButton.
-                    let button = unsafe {
-                        NSButton::buttonWithTitle_target_action(
-                            &NSString::new(),
-                            Some(self),
-                            Some(objc2::sel!(peelInline:)),
-                            self.mtm(),
-                        )
-                    };
-                    button.setAutoresizingMask(NSAutoresizingMaskOptions::ViewMinXMargin);
-                    cell.addSubview(&button);
-                    button
-                };
-                slot += 1;
-                let w = f64::from(spec.width);
-                let h = height.min(32.);
-                button.setHidden(false);
-                button.setFrame(NSRect::new(
-                    NSPoint::new(x, (height - h) / 2.),
-                    NSSize::new(w, h),
-                ));
-                x += w + 6.;
-                button.setIdentifier(Some(&NSString::from_str(command.key)));
-                button.setTag(isize::from_ne_bytes(item.id.to_ne_bytes()));
-                let title = NSString::from_str(&command.label);
-                button.setTitle(&title);
-                let image = spec.icon.and_then(style::template);
-                button.setImage(image.as_deref());
-                button.setImagePosition(if image.is_some() {
-                    NSCellImagePosition::ImageOnly
-                } else {
-                    NSCellImagePosition::NoImage
-                });
-                button.setBordered(image.is_none());
-                button.setToolTip(image.is_some().then_some(&title));
-                button.setAccessibilityLabel(Some(&NSString::from_str(&format!(
-                    "{} {}",
-                    command.label, item.label
-                ))));
-                if let Some(theme) = state.theme {
-                    button.setFont(Some(&style::font(theme.secondary)));
-                    button.setContentTintColor(
-                        theme.secondary.foreground.map(style::color).as_deref(),
-                    );
-                }
-            }
-            for index in slot..fields.count() {
-                fields.objectAtIndex(index).setHidden(true);
-            }
+            self.inline_buttons(&cell, &rows, item, CONTROLS, start, leading + available);
         }
         let note_width = trailing_width(item, available);
         let body = state.theme.map(|theme| theme.body).unwrap_or_default();
@@ -226,7 +171,7 @@ impl Target {
         let right = set_image(
             FIELDS + 1,
             badge,
-            width - reserved - SCROLLER_INSET - 23.,
+            width - suffix - SCROLLER_INSET - 23.,
             44.,
             12.,
             6.,
@@ -479,6 +424,81 @@ impl Target {
         }
         super::tooltip::set(&cell, &rows, item);
         Some(cell)
+    }
+
+    pub(in crate::macos) fn inline_buttons(
+        &self,
+        cell: &NSView,
+        rows: &crate::Rows,
+        item: &crate::Item,
+        mut slot: usize,
+        mut left: f64,
+        end: f64,
+    ) {
+        let fields = cell.subviews();
+        let height = cell.bounds().size.height;
+        let mut right = end + ROW_GAP;
+        for (leading, spec, command) in buttons(rows, item) {
+            let button = if slot < fields.count() {
+                fields
+                    .objectAtIndex(slot)
+                    .downcast::<NSButton>()
+                    .expect("inline row button")
+            } else {
+                // SAFETY: The table retains the main-thread target implementing peelInline: for NSButton.
+                let button = unsafe {
+                    NSButton::buttonWithTitle_target_action(
+                        &NSString::new(),
+                        Some(self),
+                        Some(objc2::sel!(peelInline:)),
+                        self.mtm(),
+                    )
+                };
+
+                cell.addSubview(&button);
+                button
+            };
+            slot += 1;
+            let w = f64::from(spec.width);
+            let h = height.min(32.);
+            let x = if leading { &mut left } else { &mut right };
+            button.setAutoresizingMask(if leading {
+                NSAutoresizingMaskOptions::empty()
+            } else {
+                NSAutoresizingMaskOptions::ViewMinXMargin
+            });
+            button.setEnabled(item.command_enabled(command.key));
+            button.setHidden(false);
+            button.setFrame(NSRect::new(
+                NSPoint::new(*x, (height - h) / 2.),
+                NSSize::new(w, h),
+            ));
+            *x += w + ROW_GAP;
+            button.setIdentifier(Some(&NSString::from_str(command.key)));
+            button.setTag(isize::from_ne_bytes(item.id.to_ne_bytes()));
+            let title = NSString::from_str(&command.label);
+            button.setTitle(&title);
+            let image = spec.icon.and_then(style::template);
+            button.setImage(image.as_deref());
+            button.setImagePosition(if image.is_some() {
+                NSCellImagePosition::ImageOnly
+            } else {
+                NSCellImagePosition::NoImage
+            });
+            button.setBordered(image.is_none());
+            button.setToolTip(image.is_some().then_some(&title));
+            button.setAccessibilityLabel(Some(&NSString::from_str(&format!(
+                "{} {}",
+                command.label, item.label
+            ))));
+            if let Some(theme) = self.ivars().theme {
+                button.setFont(Some(&style::font(theme.secondary)));
+                button.setContentTintColor(theme.secondary.foreground.map(style::color).as_deref());
+            }
+        }
+        for index in slot..fields.count() {
+            fields.objectAtIndex(index).setHidden(true);
+        }
     }
 
     fn footer_field(
