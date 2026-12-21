@@ -119,6 +119,23 @@ enum Record<'a> {
 }
 
 impl State {
+    pub(super) fn board_position(&self, source: PathBuf) -> BoardPosition {
+        BoardPosition {
+            source,
+            query: self.query.clone(),
+            filter: self.kind,
+            pages: [self.documents.page, self.sources.page],
+            selection: self
+                .detail
+                .as_ref()
+                .map(|d| (d.target.kind, d.target.id.clone())),
+        }
+    }
+    pub(super) fn resume_position(&mut self, mark: BoardPosition) {
+        self.kind = mark.filter;
+        self.query = mark.query;
+        [self.documents.page, self.sources.page] = mark.pages;
+    }
     pub(super) fn focus_after_edit(&self) -> Key {
         if self.detail.is_some() {
             DETAIL

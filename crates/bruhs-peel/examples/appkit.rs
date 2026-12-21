@@ -14,6 +14,9 @@ mod backup;
 #[path = "support/boards.rs"]
 mod board_fixture;
 #[cfg(target_os = "macos")]
+#[path = "appkit/board_library.rs"]
+mod board_library;
+#[cfg(target_os = "macos")]
 #[path = "appkit/boards.rs"]
 mod boards;
 #[path = "appkit/branch.rs"]
@@ -370,6 +373,9 @@ fn main() -> std::io::Result<()> {
             }
             Some("--task-scroll") => {
                 return task_scroll::run(args.next().expect("capture directory").into())
+            }
+            Some("--board-library") => {
+                return board_library::run(args.next().expect("capture directory").into())
             }
             Some("--boards") => return boards::run(),
             Some("--preview") => return preview::run(true),

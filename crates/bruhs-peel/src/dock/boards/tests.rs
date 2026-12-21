@@ -74,7 +74,14 @@ impl BoardStorage for Store {
     }
 
     fn open(&self, project: &str, id: &str) -> Result<OpenedBoard, String> {
-        let data = self.0.lock().unwrap().boards[id].clone();
+        let data = self
+            .0
+            .lock()
+            .unwrap()
+            .boards
+            .get(id)
+            .cloned()
+            .ok_or("Board removed")?;
         assert_eq!(project, data.board.project_path);
         Ok(OpenedBoard {
             data: Arc::new(data),
@@ -701,4 +708,288 @@ fn apple_palette_create_whiteboard_requires_a_stable_project_and_saved_edits() {
         assert_eq!(document(&ui), &dirty);
     }
     assert_eq!(store.0.lock().unwrap().boards.len(), 1);
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn apple_whiteboards_project_selection_reopens_the_active_board_and_keeps_the_chat() {
+    let (mut ui, store) = open();
+    let current = document(&ui).clone();
+    assert!(
+        ui.input("board-choose-project", Input::Activate),
+        "Whiteboards needs a project chooser on the board"
+    );
+    let chooser = ui.take_file_prompt().unwrap();
+    assert!(chooser.folder);
+    assert!(ui.complete(chooser.finish(Ok(vec![])).unwrap()));
+    assert_eq!(document(&ui), &current);
+    assert_eq!(ui.take_focus(), Some(SURFACE));
+
+    let root = bruhs_os::temp::tempdir().unwrap();
+    let project = root.path().canonicalize().unwrap();
+    press(&mut ui, "board-choose-project");
+    let chooser = ui.take_file_prompt().unwrap();
+    assert!(ui.complete(chooser.finish(Ok(vec![project.clone()])).unwrap()));
+    finish(&mut ui);
+    finish(&mut ui);
+    assert_eq!(ui.model().dock.boards.project, project.to_str().unwrap());
+    assert!(ui.node("board-empty-new").is_some());
+    press(&mut ui, "board-empty-new");
+    finish(&mut ui);
+    let created = document(&ui).clone();
+    assert_eq!(created.project_path, project.to_str().unwrap());
+    assert_ne!(created.id, current.id);
+    assert_eq!(ui.model().threads["thread-0"].reply.project_path(), FIRST);
+    press(&mut ui, "board-chat");
+    launch(&mut ui);
+    assert_eq!(document(&ui), &created);
+    press(&mut ui, "board-chat");
+    ui.dispatch(Action::Open(8));
+    launch(&mut ui);
+    finish(&mut ui);
+    assert_eq!(document(&ui), &current);
+    assert_eq!(store.0.lock().unwrap().boards.len(), 2);
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn apple_whiteboards_refuses_a_different_board_returned_by_the_project_store() {
+    let (mut ui, store) = open();
+    let current = document(&ui).clone();
+    press(&mut ui, "board-back");
+    finish(&mut ui);
+    let different = bruhs_models::Uuid::new_v4().to_string();
+    store
+        .0
+        .lock()
+        .unwrap()
+        .boards
+        .get_mut(&current.id)
+        .unwrap()
+        .board
+        .id = different;
+    press(&mut ui, "board-list");
+    finish(&mut ui);
+    assert!(
+        ui.node(SURFACE).is_none(),
+        "Whiteboards must verify the selected board ID"
+    );
+    assert!(ui.node("board-notice").is_some());
+    assert_eq!(ui.take_focus(), Some("board-list"));
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn apple_whiteboards_empty_chat_offers_local_folder_and_ignores_a_late_selection() {
+    let store = Store::default();
+    let mut model = Sidebar::fixture();
+    model.threads.get_mut(&model.current).unwrap().project = None;
+    model.dock.boards.storage = Some(Arc::new(store.clone()));
+    let mut ui = Session::new(model, 610., 570.);
+    launch(&mut ui);
+    assert!(
+        ui.node("board-choose-project").is_some(),
+        "Whiteboards must offer a folder on an empty chat"
+    );
+    assert_eq!(ui.take_focus(), Some("board-choose-project"));
+    assert!(!ui.input("board-new", Input::Activate));
+    press(&mut ui, "board-choose-project");
+    let prompt = ui.take_file_prompt().unwrap();
+    let temp = bruhs_os::temp::tempdir().unwrap();
+    press(&mut ui, "board-chat");
+    press(&mut ui, "back");
+    launch(&mut ui);
+    if let Some(done) = prompt.finish(Ok(vec![temp.path().to_owned()])) {
+        ui.complete(done);
+    }
+    assert!(ui.model().dock.boards.project.is_empty());
+    assert!(ui
+        .take_requests()
+        .into_iter()
+        .all(|job| job.delay().is_some()));
+    assert!(store.0.lock().unwrap().lists.is_empty());
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn apple_whiteboards_file_menu_filters_to_portable_actions_and_returns_to_canvas() {
+    let (mut ui, _) = open();
+    let original = document(&ui).clone();
+    ui.resize(610., 570.);
+    assert!(
+        ui.input("board-file", Input::Activate),
+        "Whiteboards needs its board file actions"
+    );
+    assert_eq!(ui.take_focus(), Some("board-command-search"));
+    let peel::Control::List { rows, .. } = &ui.node("board-commands").unwrap().control else {
+        panic!()
+    };
+    assert_eq!(rows.items().len(), Op::FILE_ACTIONS.len());
+    for op in Op::FILE_ACTIONS {
+        assert!(
+            rows.items().iter().any(|r| r.label.as_ref() == op.label()),
+            "{}",
+            op.label()
+        );
+    }
+    assert!(ui.input("board-command-search", Input::Edit("Import Mermaid".into())));
+    press(&mut ui, "board-command-search");
+    assert_eq!(ui.take_focus(), Some("board-dialog-editor"));
+    assert!(ui.dismiss_dialog());
+    assert_eq!(ui.take_focus(), Some(SURFACE));
+    assert_eq!(document(&ui), &original);
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn apple_whiteboards_save_failure_and_late_folder_validation_cannot_move_the_board() {
+    let (mut ui, store) = failed();
+    let unsaved = document(&ui).clone();
+    assert!(!ui.input("board-choose-project", Input::Activate));
+    assert!(ui.take_file_prompt().is_none());
+    assert_eq!(document(&ui), &unsaved);
+    assert_eq!(store.0.lock().unwrap().attempts, [1]);
+    let (mut ui, store) = open();
+    let original = document(&ui).clone();
+    press(&mut ui, "board-chat");
+    assert!(ui.input("draft", Input::Edit("Private draft".into())));
+    launch(&mut ui);
+    let root = bruhs_os::temp::tempdir().unwrap();
+    let file = root.path().join("not-a-project");
+    std::fs::write(&file, b"").unwrap();
+    press(&mut ui, "board-choose-project");
+    let chooser = ui.take_file_prompt().unwrap();
+    assert!(ui.complete(chooser.finish(Ok(vec![file])).unwrap()));
+    finish(&mut ui);
+    assert_eq!(document(&ui), &original);
+    assert_eq!(ui.take_focus(), Some(SURFACE));
+    assert_eq!(store.0.lock().unwrap().lists, [FIRST]);
+    press(&mut ui, "board-choose-project");
+    let chooser = ui.take_file_prompt().unwrap();
+    assert!(ui.complete(chooser.finish(Ok(vec![root.path().to_owned()])).unwrap()));
+    let result = ui
+        .take_requests()
+        .into_iter()
+        .find(|job| job.delay().is_none())
+        .unwrap()
+        .run()
+        .unwrap();
+    press(&mut ui, "board-chat");
+    assert_eq!(ui.model().threads["thread-0"].draft, "Private draft");
+    launch(&mut ui);
+    let _ = ui.complete(result);
+    assert_eq!(document(&ui), &original);
+    assert_eq!(ui.model().threads["thread-0"].draft, "Private draft");
+    assert_eq!(ui.model().threads["thread-0"].reply.project_path(), FIRST);
+    assert_eq!(store.0.lock().unwrap().lists, [FIRST]);
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn apple_whiteboards_return_to_a_removed_board_shows_the_current_catalog() {
+    let (mut ui, store) = open();
+    let current = document(&ui).clone();
+    press(&mut ui, "board-chat");
+    ui.dispatch(Action::Open(4));
+    launch(&mut ui);
+    finish(&mut ui);
+    assert_eq!(ui.model().dock.boards.project, SECOND);
+    store.0.lock().unwrap().boards.remove(&current.id);
+    press(&mut ui, "board-chat");
+    ui.dispatch(Action::Open(0));
+    launch(&mut ui);
+    finish(&mut ui);
+    assert_eq!(ui.model().dock.boards.project, FIRST);
+    assert!(ui.node(SURFACE).is_none());
+    assert!(ui
+        .node("board-notice")
+        .unwrap()
+        .control
+        .name()
+        .contains("unavailable"));
+    assert_eq!(ui.take_focus(), Some("board-new"));
+    assert_eq!(store.0.lock().unwrap().lists, [FIRST, SECOND, FIRST]);
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn apple_whiteboards_library_restores_each_saved_kind_and_protects_unsaved_editors() {
+    let root = bruhs_os::temp::tempdir().unwrap();
+    let path = root.path().join("desktop.json");
+    let note = bruhs_models::KnowledgeDocument::new("Citrus", "Orchard plan", 1);
+    let mut clip =
+        bruhs_models::SourceClip::new("Weather", "https://forecast.invalid", "Forecast", 2);
+    clip.id.clone_from(&note.id);
+    let bytes = serde_json::to_vec(
+        &serde_json::json!({"threads":[],"knowledge_documents":[note],"source_clips":[clip]}),
+    )
+    .unwrap();
+    std::fs::write(&path, &bytes).unwrap();
+    let mut model = Sidebar::fixture();
+    model.dock.library.source = Some(path.clone());
+    model.dock.library.writable = true;
+    model.dock.boards.storage = Some(Arc::new(Store::default()));
+    let thread = model.threads.get_mut("thread-0").unwrap();
+    thread.project = Some(model.projects.len());
+    thread.reply.set_project_path(Some(FIRST.into()));
+    model.projects.push(crate::projects::Project {
+        name: "Orchard".into(),
+        path: FIRST.into(),
+    });
+    let mut ui = Session::new(model, 1280., 900.);
+    press(&mut ui, "apps");
+    assert!(ui.input("apps-list", Input::Open(5)));
+    finish(&mut ui);
+    for (name, key) in [("Citrus", "knowledge-title"), ("Weather", "clip-title")] {
+        assert!(ui.input("knowledge-search", Input::Edit(name.into())));
+        press(&mut ui, "knowledge-list");
+        assert_eq!(ui.take_focus(), Some("knowledge-detail"));
+        assert!(
+            ui.input("board-index", Input::Activate),
+            "Knowledge must link to Whiteboards"
+        );
+        finish(&mut ui);
+        press(&mut ui, "board-library");
+        finish(&mut ui);
+        assert_eq!(ui.take_focus(), Some("knowledge-detail"));
+        press(&mut ui, "knowledge-edit");
+        let read = |ui: &Session<Sidebar>| match &ui.node(key).unwrap().control {
+            peel::Control::Field { value, .. } => value.to_string(),
+            _ => panic!("missing title"),
+        };
+        assert_eq!(read(&ui), name);
+        assert!(ui.input(key, Input::Edit("Unsaved title".into())));
+        assert!(!ui.input("board-index", Input::Activate));
+        assert_eq!(read(&ui), "Unsaved title");
+        press(&mut ui, "knowledge-cancel");
+        press(&mut ui, "knowledge-discard");
+        press(&mut ui, "knowledge-back");
+    }
+    assert_eq!(std::fs::read(path).unwrap(), bytes);
+}
+
+#[test]
+fn whiteboards_without_a_chooser_directs_users_back_to_chat() {
+    for project in ["", FIRST] {
+        let mut model = Sidebar::fixture();
+        model.dock.page = Page::Boards;
+        model.dock.boards.project = project.into();
+        model.dock.boards.storage = None;
+        let mut ui = Session::new(model, 1280., 820.);
+        ui.dispatch(edit(Command::Refresh));
+        assert_eq!(
+            ui.take_focus(),
+            Some("board-chat"),
+            "Unavailable board storage needs an enabled focus target"
+        );
+        if project.is_empty() {
+            assert_eq!(
+                ui.model().dock.boards.notice,
+                "Open a project chat to use Whiteboard."
+            );
+        }
+        assert!(!ui.input("board-choose-project", Input::Activate));
+        assert!(!ui.input("board-new", Input::Activate));
+        assert!(ui.take_file_prompt().is_none());
+    }
 }

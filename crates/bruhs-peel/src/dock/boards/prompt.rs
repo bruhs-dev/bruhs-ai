@@ -43,8 +43,32 @@ pub(super) enum ResultKind {
     Follow(board::BoardLink),
 }
 
+#[derive(Clone, Copy)]
+enum Scope {
+    All,
+    Files,
+    Catalog,
+}
+impl Scope {
+    fn contains(self, command: BoardCommand) -> bool {
+        match self {
+            Self::All => true,
+            Self::Files => {
+                matches!(command,BoardCommand::Action(action) if BoardAction::FILE_ACTIONS.contains(&action))
+            }
+            Self::Catalog => matches!(
+                command,
+                BoardCommand::Action(
+                    BoardAction::NewBoard | BoardAction::Import | BoardAction::ImportMermaid
+                )
+            ),
+        }
+    }
+}
+
 enum Mode {
     Commands {
+        scope: Scope,
         read_only: bool,
         rows: Rows,
     },
@@ -85,12 +109,13 @@ pub(super) fn available(command: BoardCommand, read_only: bool) -> bool {
     }
 }
 
-fn choices(query: &str, read_only: bool) -> Rows {
+fn choices(query: &str, read_only: bool, scope: Scope) -> Rows {
     let query = query.trim().to_lowercase();
     Rows::new(
         entries()
             .filter(|(_, command)| {
-                available(*command, read_only)
+                scope.contains(*command)
+                    && available(*command, read_only)
                     && (query.is_empty() || command.label().to_lowercase().contains(&query))
             })
             .map(|(id, command)| {
@@ -122,10 +147,20 @@ impl Prompt {
     }
 
     pub(super) fn commands(read_only: bool) -> Self {
+        Self::menu(read_only, Scope::All)
+    }
+    pub(super) fn files(read_only: bool) -> Self {
+        Self::menu(read_only, Scope::Files)
+    }
+    pub(super) fn catalog() -> Self {
+        Self::menu(false, Scope::Catalog)
+    }
+    fn menu(read_only: bool, scope: Scope) -> Self {
         Self::new(
             Mode::Commands {
                 read_only,
-                rows: choices("", read_only),
+                scope,
+                rows: choices("", read_only, scope),
             },
             String::new(),
         )
@@ -184,8 +219,15 @@ impl Prompt {
                     return ResultKind::Follow(links[i].clone());
                 }
             }
-            (Mode::Commands { read_only, rows }, Change::Query(value)) => {
-                *rows = choices(&value, *read_only);
+            (
+                Mode::Commands {
+                    read_only,
+                    rows,
+                    scope,
+                },
+                Change::Query(value),
+            ) => {
+                *rows = choices(&value, *read_only, *scope);
                 self.value = value;
                 self.error = None;
                 if let Some(first) = rows.items().first() {
@@ -243,6 +285,10 @@ impl Prompt {
         let theme = appearance::theme();
         let dismiss = change(Change::Cancel);
         let (title, max_height) = match self.mode {
+            Mode::Commands {
+                scope: Scope::Files,
+                ..
+            } => ("Board files", 400.),
             Mode::Commands { .. } => ("Whiteboard commands", 400.),
             Mode::Link { .. } => ("Link selection", 382.),
             Mode::Targets { .. } => ("Selection links", 344.),
@@ -299,11 +345,9 @@ impl Prompt {
                     parts.push(spacer());
                 } else {
                     parts.push(
-                        list_box(LIST, "Whiteboard commands", rows.clone(), |id| {
-                            change(Change::Pick(id))
-                        })
-                        .wrap_navigation()
-                        .flex_basis(46),
+                        list_box(LIST, title, rows.clone(), |id| change(Change::Pick(id)))
+                            .wrap_navigation()
+                            .flex_basis(46),
                     );
                 }
                 footer.push(spacer());

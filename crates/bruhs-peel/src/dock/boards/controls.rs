@@ -11,7 +11,7 @@ mod tests;
 
 const GROUP: Key = "board-tool-group";
 
-fn run(action: BoardAction) -> Action {
+pub(super) fn run(action: BoardAction) -> Action {
     edit(Command::Run(BoardCommand::Action(action)))
 }
 
@@ -34,7 +34,7 @@ fn chat(boards: &Boards) -> View<Action> {
     }
 }
 
-fn caption(key: Key, text: &str) -> View<Action> {
+pub(super) fn caption(key: Key, text: &str) -> View<Action> {
     label(key, text).control_style(ControlStyle {
         text: appearance::theme().secondary,
         wrap_label: true,
@@ -48,6 +48,7 @@ pub(super) fn view(boards: &Boards, bounds: Rect) -> View<Action> {
     }
     match &boards.seat {
         Some(seat) => canvas(boards, seat, bounds),
+        None if cfg!(target_os = "macos") => shell::catalog(boards, bounds),
         None => catalog(boards, bounds),
     }
 }
@@ -219,7 +220,9 @@ fn canvas(boards: &Boards, seat: &Seat, bounds: Rect) -> View<Action> {
         .corner_radius(8);
     let title = heading("board-title", &doc.title);
     let state = caption("board-status", status).width(84);
-    let header = if bounds.width < 540. {
+    let header = if cfg!(target_os = "macos") {
+        shell::canvas_bar(boards, bounds, title, state)
+    } else if bounds.width < 540. {
         column([
             row([chat(boards), back, tools]).gap(4).height(32),
             row([title, state]).center_items().gap(6).height(30),

@@ -28,8 +28,8 @@ impl Boards {
                 }
                 return;
             }
-            Command::Tools => {
-                self.tools(cx);
+            Command::Tools | Command::Files => {
+                self.tools(matches!(cmd, Command::Files), cx);
                 return;
             }
             Command::Run(command) => self.run(command, cx),
@@ -46,12 +46,21 @@ impl Boards {
         }
         self.save(cx);
     }
-    fn tools(&mut self, cx: &mut Context<Action>) {
+    fn tools(&mut self, files: bool, cx: &mut Context<Action>) {
         if let Some(s) = &mut self.seat {
             s.input.cancel();
             s.drawing = None;
             let frozen = s.writer.is_none();
-            self.show(Prompt::commands(frozen), cx);
+            self.show(
+                if files {
+                    Prompt::files(frozen)
+                } else {
+                    Prompt::commands(frozen)
+                },
+                cx,
+            );
+        } else if !files && !self.project.is_empty() {
+            self.show(Prompt::catalog(), cx);
         }
     }
     fn draw(&mut self, event: DrawEvent, cx: &mut Context<Action>) -> Result<(), String> {
@@ -77,7 +86,7 @@ impl Boards {
             }
         }
         match effect {
-            Effect::Commands => self.tools(cx),
+            Effect::Commands => self.tools(false, cx),
             Effect::Image => return self.run(Tool::Tool(BoardTool::Image), cx),
             Effect::Action(op) => return self.run(Tool::Action(op), cx),
             Effect::None => {}

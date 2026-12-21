@@ -215,7 +215,7 @@ impl Sidebar {
             Page::Tasks => self.tasks_view(compact, bounds),
             Page::Life => self.life_view(compact, bounds),
             Page::Inbox => self.inbox_view(compact, bounds),
-            Page::Boards => self.dock.boards.view(bounds),
+            Page::Boards => self.board_shell(compact, bounds),
             Page::Knowledge | Page::People => self.library_view(compact, bounds),
             Page::Meetings => self
                 .saved_meeting_page(compact, bounds)
@@ -258,6 +258,9 @@ impl Sidebar {
             Page::Knowledge => ("Knowledge", icons::BOOK_OPEN),
             Page::People => ("People", icons::USERS),
             Page::Life => ("Life", icons::ACTIVITY),
+            Page::Boards if cfg!(target_os = "macos") && self.dock.library.available() => {
+                ("Knowledge", icons::BOOK_OPEN)
+            }
             Page::Boards => ("Whiteboard", icons::PEN_LINE),
             Page::Tasks => ("Tasks", icons::LIST_CHECKS),
             Page::Inbox => ("Inbox", icons::INBOX),

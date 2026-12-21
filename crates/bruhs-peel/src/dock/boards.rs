@@ -40,7 +40,9 @@ use board::{BoardAction as Op, BoardCommand as Tool, BoardTool};
 use bruhs_models::whiteboard as board;
 use peel::{Dialog, DrawEvent, Item, Rect, Rows, Shortcut, ShortcutKey, View};
 use std::path::PathBuf;
+mod folders;
 mod jobs;
+mod shell;
 #[cfg(test)]
 mod tests;
 mod update;
@@ -62,6 +64,10 @@ enum Command {
     Open(u64),
     Back,
     Tools,
+    Files,
+    Library,
+    Index,
+    Folder(folders::Change),
     Links,
     Follow(board::BoardLink),
     WebOpened(bool),
@@ -81,7 +87,10 @@ fn edit(cmd: Command) -> Action {
 pub(crate) struct Boards {
     pub(crate) title_inset: u16,
     pub(crate) storage: Option<Arc<dyn BoardStorage>>,
+    show_toggle: bool,
     project: String,
+    folders: folders::Folders,
+    library: Option<Box<super::library::BoardPosition>>,
     rows: Rows,
     ids: BTreeMap<u64, String>,
     next: u64,
@@ -160,6 +169,10 @@ impl Boards {
             p.focus()
         } else if self.seat.is_some() {
             SURFACE
+        } else if self.project.is_empty() && self.can_choose() {
+            folders::CHOOSE
+        } else if self.project.is_empty() || self.storage.is_none() {
+            "board-chat"
         } else if self.rows.items().is_empty() {
             "board-new"
         } else {
@@ -167,7 +180,9 @@ impl Boards {
         });
     }
 
-    pub(crate) fn leave(&mut self, _cx: &mut Context<Action>) {
+    pub(crate) fn leave(&mut self, cx: &mut Context<Action>) {
+        self.cancel_choice(cx);
+        self.library = None;
         if let Some(seat) = &mut self.seat {
             seat.input.cancel();
             seat.drawing = None;
@@ -186,13 +201,11 @@ impl Boards {
 impl Sidebar {
     pub(crate) fn new_board_project(&self) -> Option<&str> {
         let boards = &self.dock.boards;
-        let thread = &self.threads[&self.current];
-        let project = thread.reply.project_path();
+        let project = self.board_folder();
         (boards.storage.is_some()
             && !self.dock.open()
             && !boards.busy
             && boards.can_replace()
-            && thread.project.is_some()
             && !project.trim().is_empty())
         .then_some(project)
     }
@@ -212,11 +225,7 @@ impl Sidebar {
         self.dock.agenda.drawer = false;
         self.compact_detail = true;
         self.dock.page = Page::Boards;
-        let thread = &self.threads[&self.current];
-        let project = thread
-            .project
-            .map(|_| thread.reply.project_path())
-            .unwrap_or_default();
+        let project = self.board_folder().to_owned();
         let boards = &mut self.dock.boards;
         boards.blocked = boards.project != project && (boards.busy || !boards.can_replace());
         if boards.blocked {
@@ -227,26 +236,36 @@ impl Sidebar {
             cx.focus("board-chat");
             return;
         }
-        if boards.project != project {
-            boards.project = project.into();
-            boards.seat = None;
-            boards.rows = Rows::default();
-            boards.ids.clear();
-            boards.fault = None;
-        }
-        if create {
-            cx.focus("board-chat");
-            boards.update(Command::New, cx);
-        } else if boards.seat.is_none() {
-            boards.list(cx);
-        } else {
-            boards.focus(cx);
-        }
+        boards.present(project, create, cx);
     }
 
     pub(super) fn board_event(&mut self, Edit(command): Edit, cx: &mut Context<Action>) {
         let visible = self.dock.page == Page::Boards && !self.dock.boards.blocked;
         let focus = visible && (!self.dock.open() || self.dock.boards.editing());
+        if matches!(command, Command::Index) {
+            if self.dock.page == Page::Knowledge
+                && !self.dock.open()
+                && self.dock.boards.storage.is_some()
+            {
+                let position = self.dock.library.board_position();
+                self.open_boards(cx);
+                self.dock.boards.library = position.map(Box::new);
+            }
+            return;
+        }
+        if matches!(command, Command::Library) {
+            if self.dock.page == Page::Boards && !self.dock.open() && !self.dock.boards.busy {
+                self.open_library(Page::Knowledge, cx);
+                if let Some(mark) = self.dock.boards.library.take() {
+                    self.dock.library.resume_board_position(*mark);
+                }
+            }
+            return;
+        }
+        if let Command::Folder(change) = command {
+            self.board_folder_event(change, focus, cx);
+            return;
+        }
         let boards = &mut self.dock.boards;
         match command {
             Command::WebOpened(success) => {

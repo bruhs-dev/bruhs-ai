@@ -74,7 +74,26 @@ pub(crate) struct Library {
     return_inbox: Option<Arc<inbox::local::Origin>>,
 }
 
+pub(super) struct BoardPosition {
+    source: PathBuf,
+    query: String,
+    filter: Kind,
+    pages: [usize; 2],
+    selection: Option<(Kind, String)>,
+}
 impl Library {
+    pub(super) fn board_position(&self) -> Option<BoardPosition> {
+        let source = self.source.clone()?;
+        matches!(self.status, Status::Ready).then(|| self.knowledge.board_position(source))
+    }
+    pub(super) fn resume_board_position(&mut self, mut mark: BoardPosition) {
+        if self.source.as_ref() == Some(&mark.source)
+            && matches!(self.status, Status::Reading(None))
+        {
+            self.linked = mark.selection.take();
+            self.knowledge.resume_position(mark);
+        }
+    }
     pub(crate) fn available(&self) -> bool {
         self.source.is_some()
     }
@@ -389,6 +408,9 @@ impl Sidebar {
             return spacer();
         }
         match self.dock.page {
+            Page::Knowledge if cfg!(target_os = "macos") && self.dock.boards.storage.is_some() => {
+                column([self.board_sections(), library.knowledge.sidebar()])
+            }
             Page::Knowledge => library.knowledge.sidebar(),
             Page::People => library.people.sidebar(),
             _ => spacer(),
