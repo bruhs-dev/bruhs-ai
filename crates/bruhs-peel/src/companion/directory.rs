@@ -174,7 +174,9 @@ impl Inbox {
                 });
             }
             let project = self.project.as_deref().map_or("All projects", project_name);
-            let width = small_action_width(project, face.size).saturating_add(22);
+            let width = small_action_width(project, face.size)
+                .saturating_add(22)
+                .max(44);
             let filter = button("filter", project, Action::ChooseProject)
                 .expanded(self.choosing_project)
                 .height(selector_height)
@@ -199,7 +201,7 @@ impl Inbox {
                 views.push(inset(column(filters).gap(0)).height(height));
             } else {
                 filters.push(spacer());
-                filters.push(filter.width(width.min(180)));
+                filters.push(filter.width(width.min(180)).no_shrink());
                 views.push(inset(row(filters).gap(0)).height(selector_height));
             }
             views.extend(self.queue_summary().map(|view| inset(view).height(44)));
