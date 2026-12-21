@@ -312,6 +312,17 @@ impl Rows {
     }
 }
 
+/// A disk or outline in a square list icon. Distances are in 1/64 points
+/// from the top left. A zero stroke fills the disk.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct MarkDot {
+    pub x: u16,
+    pub y: u16,
+    pub radius: u16,
+    pub stroke: u16,
+    pub color: crate::Rgb,
+}
+
 /// Decorative artwork shared across a list, its headers and row previews.
 /// The adjacent label supplies the accessible name.
 #[derive(Clone, PartialEq, Eq)]
@@ -320,6 +331,7 @@ pub struct RowMark {
     pub style: crate::TextStyle,
     pub radius: u16,
     png: Option<Arc<[u8]>>,
+    dots: Option<(u16, Arc<[MarkDot]>)>,
 }
 
 impl std::fmt::Debug for RowMark {
@@ -339,7 +351,21 @@ impl RowMark {
             style,
             radius,
             png: None,
+            dots: None,
         }
+    }
+
+    /// Draw scale-independent artwork on AppKit. Other hosts retain the label.
+    pub fn with_dots(mut self, points: u16, dots: Arc<[MarkDot]>) -> Self {
+        if points > 0 && !dots.is_empty() {
+            self.dots = Some((points, dots));
+            self.png = None;
+        }
+        self
+    }
+
+    pub fn dots(&self) -> Option<(u16, &Arc<[MarkDot]>)> {
+        self.dots.as_ref().map(|(size, dots)| (*size, dots))
     }
 
     /// Test the encoded size and PNG dimensions before caching a thumbnail.
@@ -356,6 +382,7 @@ impl RowMark {
     pub fn with_thumbnail(mut self, bytes: Arc<[u8]>) -> Self {
         if Self::accepts_thumbnail(&bytes) {
             self.png = Some(bytes);
+            self.dots = None;
         }
         self
     }

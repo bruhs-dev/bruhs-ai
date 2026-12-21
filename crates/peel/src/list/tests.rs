@@ -380,3 +380,22 @@ fn template_label_commands_remain_separate_from_menus_and_follow_row_constraints
     assert!(list.set_query("more"));
     assert!(list.rows().items()[0].allows_command("primary"));
 }
+
+#[test]
+fn list_dot_art_keeps_the_fallback_and_ignores_an_invalid_thumbnail() {
+    let dot = super::MarkDot {
+        x: 640,
+        y: 640,
+        radius: 128,
+        stroke: 0,
+        color: crate::Rgb(1, 2, 3),
+    };
+    let tile = super::RowMark::new("A".into(), crate::TextStyle::default(), 0)
+        .with_dots(20, [dot].into())
+        .with_thumbnail([1, 2].into());
+    assert_eq!(tile.text, "A");
+    let (size, dots) = tile.dots().unwrap();
+    assert_eq!(size, 20);
+    assert_eq!(&**dots, &[dot]);
+    assert!(tile.thumbnail().is_none());
+}

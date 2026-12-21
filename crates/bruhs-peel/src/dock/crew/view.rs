@@ -23,65 +23,6 @@ fn composer(
 }
 
 impl Crew {
-    pub(super) fn rail(&mut self) -> Rows {
-        let mut items = Vec::new();
-        for b in &self.snapshot.bruhs {
-            let id = self.first + items.len() as u64;
-            let mut item = Item::new(id, b.name.as_str()).detail(status_line(b.status, None));
-            if b.unread > 0 {
-                item = item.trailing(b.unread.to_string());
-            }
-            items.push(item);
-            self.targets.push(Target::Bruh(b.agent_id.clone()));
-        }
-        let count = items.len() as u64 + self.first;
-        if rooms_ready(self.snapshot.protocol) {
-            for room in room_rail_rows(&self.snapshot.rooms, &self.snapshot.bruhs) {
-                items.push(Item::new(self.first + items.len() as u64, room.name).detail(room.line));
-                self.targets.push(Target::Room(room.id));
-            }
-        }
-        Rows::new(items)
-            .expect("distinct Crew rows")
-            .with_cells(56, move |i, t| {
-                let icon = if i.id < count {
-                    icons::BOT
-                } else {
-                    icons::USERS
-                };
-                let mut title = i.label.to_string();
-                if let Some(n) = &i.trailing {
-                    title.push_str(&format!(" · {n}"));
-                }
-                row([
-                    label("crew-row-icon", "")
-                        .control_style(ControlStyle {
-                            text: t.secondary,
-                            svg: Some(appearance::icon(icon, "").bytes),
-                            ..Default::default()
-                        })
-                        .width(24),
-                    column([
-                        label("crew-row-name", title)
-                            .control_style(ControlStyle {
-                                text: t.body,
-                                ..Default::default()
-                            })
-                            .height(20),
-                        label("crew-row-status", i.detail.as_deref().unwrap_or_default())
-                            .control_style(ControlStyle {
-                                text: t.secondary,
-                                ..Default::default()
-                            })
-                            .height(18),
-                    ])
-                    .gap(4),
-                ])
-                .center_items()
-                .gap(8)
-                .padding_xy(10, 7)
-            })
-    }
     fn list(&self) -> View<Action> {
         let selected = self
             .targets
@@ -441,7 +382,7 @@ impl Sidebar {
         let page = &self.dock.crew;
         let enabled = self.can_change_automations() && page.writable();
         column([page.controls(enabled), page.list(), page.stop_all(enabled)])
-            .padding(8)
+            .padding_xy(0, 8)
             .gap(6)
     }
     pub(in crate::dock) fn crew_view(&self, compact: bool) -> View<Action> {

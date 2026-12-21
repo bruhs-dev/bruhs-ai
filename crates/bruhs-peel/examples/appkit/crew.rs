@@ -14,7 +14,9 @@ use bruhs_peel::{
     AutomationHost,
 };
 use dispatch2::{DispatchQueue, DispatchTime};
-use objc2_app_kit::{NSAccessibility, NSEventModifierFlags as Mod, NSTableView, NSTextView};
+use objc2_app_kit::{
+    NSAccessibility, NSEventModifierFlags as Mod, NSTableView, NSTextField, NSTextView,
+};
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -51,6 +53,11 @@ fn fixture() -> ReactiveSnapshot {
         });
         s.bruhs.push(serde_json::from_value(serde_json::json!({"agent_id":id,"name":name,"look":{},"access":{"level":"ask"},"status":"asleep"})).expect("synthetic bruh"));
     }
+    s.bruhs[0].unread = 137;
+    s.bruhs[0].next_wake_ms = Some(bruhs_models::EpochMs::saturating_from_i64(
+        1_800_000_000_000,
+    ));
+    s.bruhs[1].status = bruhs_models::crew::BruhStatus::Paused;
     s.rooms.push(serde_json::from_value(serde_json::json!({"room":{"id":"orchard","name":"Harvest","members":["ada","sol"],"lead":"ada"}})).expect("synthetic room"));
     s.proposals.push(serde_json::from_value(serde_json::json!({"id":"field-note","created_at":1,"status":"pending","change":{"type":"set_memory","agent_id":"ada","memory":"Check the weather before harvesting."}})).expect("synthetic proposal"));
     s
@@ -122,8 +129,43 @@ fn advance(step: Step, directory: &Path, _: &Host) -> Option<Step> {
             let list = control(window, "crew-list")
                 .downcast::<NSTableView>()
                 .expect("Crew list");
-            assert!(row_name(&list, 0).contains("Ada"));
+            assert!(
+                window.firstResponder().as_deref() == Some(&*list),
+                "Crew shortcut should focus the list"
+            );
+            assert_eq!(list.selectedRow(), 0);
+            let ada = row_name(&list, 0);
+            let sol = row_name(&list, 1);
+            assert!(
+                ada.contains("Ada") && ada.contains("Wakes") && ada.contains("137 unread"),
+                "{ada}"
+            );
+            assert!(sol.contains("Sol") && sol.contains("Paused"), "{sol}");
+            let step = list.rectOfRow(1).origin.y - list.rectOfRow(0).origin.y;
+            eprintln!("Crew row spacing {step}, labels {ada} / {sol}");
+            assert!((step - 34.).abs() < 0.5);
+            capture(window, directory, "rail");
             assert!(row_name(&list, 2).contains("Harvest"));
+            for index in 0..3 {
+                let cell = list
+                    .viewAtColumn_row_makeIfNecessary(0, index, true)
+                    .expect("visible Crew row");
+                for view in cell.subviews().iter() {
+                    if let Some(label) = view.downcast_ref::<NSTextField>() {
+                        let actual = label.frame().size.width;
+                        let needed = label.intrinsicContentSize().width;
+                        eprintln!(
+                            "Crew text {} available {actual} needed {needed}",
+                            label.stringValue()
+                        );
+                        assert!(
+                            actual >= needed - 1.,
+                            "truncated Crew row {}",
+                            label.stringValue()
+                        );
+                    }
+                }
+            }
             let editor = field("crew-write");
             assert_eq!(
                 NSAccessibility::accessibilityLabel(&*editor)
@@ -221,6 +263,17 @@ fn advance(step: Step, directory: &Path, _: &Host) -> Option<Step> {
                 field("crew-write").string().to_string(),
                 "@Sol Please check the forecast."
             );
+            assert!(shortcut(window, "b", 11, true));
+            let rail = control(window, "crew-list")
+                .downcast::<NSTableView>()
+                .expect("room rail");
+            assert!(window.firstResponder().as_deref() == Some(&*rail));
+            assert_eq!(rail.selectedRow(), 0);
+            assert!(field("crew-transcript")
+                .string()
+                .to_string()
+                .contains("scheduled for Friday"));
+            capture(window, directory, "room-focus");
             press(window, "crew-chat");
             assert_eq!(draft(window).string().to_string(), DRAFT);
             None

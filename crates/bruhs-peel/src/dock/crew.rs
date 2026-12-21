@@ -11,6 +11,7 @@ use std::{collections::HashMap, sync::Arc};
 mod access;
 mod form;
 mod mentions;
+mod rail;
 mod record;
 mod service;
 mod view;
@@ -54,7 +55,7 @@ pub(crate) enum Intent {
 #[derive(Clone)]
 pub(crate) enum Edit {
     Reload,
-    Loaded(Result<Arc<ReactiveSnapshot>, String>),
+    Loaded(Result<Arc<ReactiveSnapshot>, String>, bool),
     StopReview(u64, Result<Arc<ReactiveSnapshot>, String>),
     Select(u64),
     Earlier,
@@ -164,7 +165,7 @@ impl Crew {
         }
         .map_or("", String::as_str)
     }
-    fn load(&mut self, host: Arc<dyn AutomationHost>, cx: &mut Context<Action>) {
+    fn load(&mut self, host: Arc<dyn AutomationHost>, rail: bool, cx: &mut Context<Action>) {
         self.mentions.clear();
         cx.cancel(HISTORY);
         self.fetching = false;
@@ -172,7 +173,7 @@ impl Crew {
         self.error = None;
         self.detail = None;
         cx.latest(READ, move || {
-            edit(Edit::Loaded(service::load(host.as_ref())))
+            edit(Edit::Loaded(service::load(host.as_ref()), rail))
         });
         cx.focus("crew-refresh");
     }
@@ -231,6 +232,18 @@ impl Crew {
         }
         self.focus(cx);
     }
+    fn focus_rail(&self, cx: &mut Context<Action>) {
+        if self.targets.is_empty() {
+            cx.focus(if self.writable() {
+                "crew-new-bruh"
+            } else {
+                "crew-refresh"
+            });
+        } else {
+            cx.select(LIST, self.first);
+            cx.focus(LIST);
+        }
+    }
     fn focus(&self, cx: &mut Context<Action>) {
         cx.focus(match self.tab {
             Tab::Memory => "crew-memory",
@@ -266,12 +279,25 @@ impl Sidebar {
         self.dock.automations.host.is_some()
     }
     pub(crate) fn open_bruh(&mut self, id: String, cx: &mut Context<Action>) {
-        self.show_crew(Some(Target::Bruh(id)), Tab::Memory, cx);
+        self.show_crew(Some(Target::Bruh(id)), Tab::Memory, false, cx);
     }
     pub(super) fn open_crew(&mut self, cx: &mut Context<Action>) {
-        self.show_crew(self.dock.crew.selected.clone(), Tab::Chat, cx);
+        self.show_crew(None, Tab::Chat, false, cx);
     }
-    fn show_crew(&mut self, target: Option<Target>, tab: Tab, cx: &mut Context<Action>) {
+    pub(super) fn focus_crew(&mut self, cx: &mut Context<Action>) {
+        if self.dock.page == Page::Crew {
+            self.dock.crew.focus_rail(cx);
+        } else {
+            self.show_crew(None, Tab::Chat, true, cx);
+        }
+    }
+    fn show_crew(
+        &mut self,
+        target: Option<Target>,
+        tab: Tab,
+        rail: bool,
+        cx: &mut Context<Action>,
+    ) {
         if self.dock.open() {
             return;
         }
@@ -281,7 +307,7 @@ impl Sidebar {
         self.enter_crew(cx);
         self.dock.crew.selected = target;
         self.dock.crew.tab = tab;
-        self.dock.crew.load(host, cx);
+        self.dock.crew.load(host, rail, cx);
     }
     fn enter_crew(&mut self, cx: &mut Context<Action>) {
         if self.panel.overlay {
@@ -356,10 +382,15 @@ impl Sidebar {
             return;
         }
         match event {
-            Edit::Loaded(result) if page.loading => {
+            Edit::Loaded(result, rail) if page.loading => {
                 page.loading = false;
                 match result {
-                    Ok(snapshot) => page.install(snapshot, host, cx),
+                    Ok(snapshot) => {
+                        page.install(snapshot, host, cx);
+                        if rail {
+                            page.focus_rail(cx);
+                        }
+                    }
                     Err(error) => {
                         page.error = Some(error);
                         page.refresh_needed = true;
@@ -371,7 +402,7 @@ impl Sidebar {
                 }
             }
             _ if page.loading => {}
-            Edit::Reload => page.load(host, cx),
+            Edit::Reload => page.load(host, false, cx),
             Edit::Select(key) => {
                 if let Some(target) = key
                     .checked_sub(page.first)

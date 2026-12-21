@@ -231,6 +231,9 @@ fn confirm(ui: &mut Session<Sidebar>) {
 #[test]
 fn keyboard_opens_crew_and_cancel_preserves_each_draft_and_rejects_stale_rows() {
     let (mut ui, host) = open(data(), false);
+    assert_eq!(ui.take_focus(), Some(LIST));
+    assert!(ui.input(LIST, Input::Activate));
+    finish(&mut ui);
     assert_eq!(ui.take_focus(), Some(WRITE));
     let stale = ui.model().dock.crew.first;
     write(&mut ui, WRITE, "Ada draft");
@@ -799,4 +802,76 @@ fn dispatch_stop_from_chat_ignores_late_navigation_and_requires_an_explicit_revi
         ui.model().threads[&ui.model().current].draft,
         "Keep this chat draft"
     );
+}
+
+#[test]
+fn crew_sidebar_names_the_local_wake_and_full_unread_count() {
+    let mut state = data();
+    let wake = bruhs_models::EpochMs::saturating_from_i64(1_800_000_000_000);
+    state.bruhs[0].next_wake_ms = Some(wake);
+    state.bruhs[0].unread = 137;
+    let (ui, _) = open(state, false);
+    let item = &ui.model().dock.crew.rows.items()[0];
+    let date = bruhs_ui::calendar::wall_clock_from_instant(
+        wake.as_millis(),
+        bruhs_ui::calendar::local_offset_minutes_east,
+    )
+    .unwrap();
+    let expected = format!(
+        "Wakes {}, {}",
+        date.format("%b %-d, %Y"),
+        date.format(bruhs_ui::clock_format::pattern())
+    );
+    assert_eq!(
+        item.detail.as_deref(),
+        Some(expected.as_str()),
+        "Crew omitted the local wake time"
+    );
+    assert_eq!(item.trailing.as_deref(), Some("137 unread"));
+}
+
+#[test]
+fn crew_sidebar_fits_a_control_and_gap_per_entry_and_names_unread_counts() {
+    let mut state = data();
+    state.bruhs[0].unread = 99;
+    state.bruhs[1].unread = 100;
+    let (ui, _) = open(state, false);
+    let rows = &ui.model().dock.crew.rows;
+    assert_eq!(
+        rows.cell_height_at(0),
+        Some(32),
+        "Crew rail still uses tall two-line rows"
+    );
+    assert_eq!(rows.items()[0].trailing.as_deref(), Some("99 unread"));
+    assert_eq!(rows.items()[1].trailing.as_deref(), Some("100 unread"));
+    assert_eq!(rows.items()[2].label.as_ref(), "Orchard");
+}
+
+#[test]
+fn crew_sidebar_shortcut_focuses_the_first_priority_row_then_leaves_an_open_room_alone() {
+    let mut state = data();
+    state.bruhs[1].status = BruhStatus::NeedsYou;
+    let (mut ui, host) = open(state, false);
+    assert_eq!(
+        ui.take_focus(),
+        Some(LIST),
+        "Crew shortcut focused the composer instead of the rail"
+    );
+    assert_eq!(ui.model().dock.crew.bruh().unwrap().agent_id, "sol");
+    select(&mut ui, 2);
+    write(&mut ui, WRITE, "Leave this unsent");
+    assert!(ui.shortcut(Shortcut::character('b', true, false), Some(WRITE)));
+    assert_eq!(ui.take_focus(), Some(LIST));
+    assert!(ui.take_requests().is_empty());
+    assert_eq!(ui.model().dock.crew.room().unwrap().id, "orchard");
+    assert_eq!(ui.model().dock.crew.draft(), "Leave this unsent");
+    assert!(host.writes.lock().unwrap().is_empty());
+    let (mut empty, _) = open(
+        ReactiveSnapshot {
+            protocol: CREW_PROTOCOL,
+            ..Default::default()
+        },
+        false,
+    );
+    assert_eq!(empty.take_focus(), Some("crew-new-bruh"));
 }

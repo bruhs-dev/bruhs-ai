@@ -18,7 +18,7 @@ pub use tooltips::RowTooltip;
 
 pub use heights::Heights;
 use marks::Danger;
-pub use marks::{DetailEnd, FooterTag, RowMark};
+pub use marks::{DetailEnd, FooterTag, MarkDot, RowMark};
 pub use search::RowSearch;
 
 /// A template image compiled into the application. Empty alternative text

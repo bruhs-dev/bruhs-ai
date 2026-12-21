@@ -427,7 +427,7 @@ impl Sidebar {
         let archived = self.dock.archived();
         match event {
             Event::Dispatch(key) => self.dispatch_command(key, cx),
-            Event::OpenCrew => self.open_crew(cx),
+            Event::OpenCrew => self.focus_crew(cx),
             Event::Crew(change) => self.crew_event(change, cx),
             Event::Automation(change) => self.automation_event(change, cx),
             Event::Workbench(change) => self.workbench_event(change, cx),
