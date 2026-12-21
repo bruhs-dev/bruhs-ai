@@ -170,8 +170,14 @@ impl<T: Transport> HostClient<T> {
     }
     pub async fn session(&self) -> ClientResult<MobileSessionInfo> {
         let session: MobileSessionInfo = self.get("/api/mobile/session").await?;
-        if session.device.id != self.host.id || !valid_device(&session.device) {
+        if !valid_device(&session.device) {
             return Err(incompatible());
+        }
+        if session.device.id != self.host.id {
+            return Err(Failure::new(
+                FailureKind::Conflict,
+                "The computer returned a session for a different paired device.",
+            ));
         }
         Ok(session)
     }
