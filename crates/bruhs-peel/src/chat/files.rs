@@ -1,3 +1,5 @@
+#[cfg(target_os = "macos")]
+mod chips;
 use super::{Action, Context, Sidebar, View};
 use bruhs_models::logic::{
     attachments::{
@@ -121,6 +123,8 @@ pub(crate) enum FileEvent {
     Remove(ButtonBinding),
     Retry(ButtonBinding),
     Step(isize),
+    #[cfg(target_os = "macos")]
+    Page(ButtonBinding),
 }
 
 fn copy_file(store: FileStore, source: Source, name: &str, images: u64) -> Outcome {
@@ -386,6 +390,23 @@ impl Attachments {
 }
 
 impl Sidebar {
+    pub(crate) fn composer_files(
+        &self,
+        thread: &crate::Thread,
+        _width: f64,
+        _height: f64,
+    ) -> Option<(View<Action>, u16)> {
+        #[cfg(target_os = "macos")]
+        if self.panel.available()
+            && self.live.as_ref().is_some_and(|live| live.store.is_some())
+            && !thread.files.is_empty()
+            && thread.files.absolute_copies()
+        {
+            return Some(thread.files.chips(thread, _width, _height));
+        }
+        thread.files.panel().map(|view| (view, 64))
+    }
+
     pub(crate) fn dropped_files(&self, paths: Vec<PathBuf>) -> Option<Action> {
         self.live.as_ref()?.store.as_ref()?;
         let key = self.threads.get(&self.current)?.key;
@@ -510,24 +531,44 @@ impl Sidebar {
                     .get_mut(&self.current)
                     .expect("current thread")
                     .files;
-                let Some(item) = files.items.get_mut(files.index) else {
-                    return;
+                let position = |id: ButtonBinding| {
+                    #[cfg(target_os = "macos")]
+                    if self.panel.available() && files.absolute_copies() {
+                        return files.items.iter().position(|item| item.binding == id);
+                    }
+                    files
+                        .items
+                        .get(files.index)
+                        .filter(|item| item.binding == id)
+                        .map(|_| files.index)
                 };
                 match event {
-                    FileEvent::Remove(id) if id == item.binding => {
+                    FileEvent::Remove(id) => {
+                        let Some(index) = position(id) else { return };
+                        let item = &files.items[index];
                         if let Phase::Finished(Outcome::Ready(file, _)) = &item.phase {
                             live.pasted_text.remove(&file.path);
                         }
-                        files.items.remove(files.index);
+                        files.items.remove(index);
+                        if index < files.index {
+                            files.index -= 1;
+                        }
                         files.index = files.index.min(files.items.len().saturating_sub(1));
                         files.notice = None;
                     }
-                    FileEvent::Retry(id) if id == item.binding => {
+                    FileEvent::Retry(id) => {
+                        let Some(index) = position(id) else { return };
+                        let item = &mut files.items[index];
                         if let Phase::Finished(Outcome::Failed(_, Some(bytes))) = &item.phase {
                             item.phase = Phase::Waiting(Source::Bytes(bytes.clone()));
                         }
                     }
-                    FileEvent::Step(delta) => {
+                    #[cfg(target_os = "macos")]
+                    FileEvent::Page(id) => {
+                        let Some(index) = position(id) else { return };
+                        files.index = index;
+                    }
+                    FileEvent::Step(delta) if !files.is_empty() => {
                         let count = files.items.len();
                         files.index = (files.index + if delta < 0 { count - 1 } else { 1 }) % count;
                     }

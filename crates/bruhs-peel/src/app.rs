@@ -490,7 +490,8 @@ impl App for Sidebar {
         let content_width = pane_width - f64::from(2 * gutter);
         let footer_height = self.prompt_footer_height(compact, content_width);
         let min_rows = u16::try_from(tokens::CHAT_COMPOSER_MIN_ROWS).expect("composer row count");
-        let panel = current.files.panel();
+        let width = self.conversation_width(pane_width, gutter);
+        let panel = self.composer_files(current, width, self.terminal.chat_bounds(bounds).height);
         let language = if self.live.as_ref().is_some_and(|live| live.formatting.plain) {
             None
         } else {
@@ -505,7 +506,7 @@ impl App for Sidebar {
             + bottom_padding
             + min_rows * tokens::CHAT_COMPOSER_LINE_HEIGHT
             + footer_height
-            + if panel.is_some() { 64 } else { 0 }
+            + panel.as_ref().map_or(0, |(_, height)| *height)
             + if language.is_some() {
                 tokens::CONTROL_HEIGHT
             } else {
@@ -522,14 +523,14 @@ impl App for Sidebar {
                 &input,
                 &current.draft,
                 prompt_style,
-                self.conversation_width(pane_width, gutter),
+                width,
                 self.terminal.chat_bounds(bounds).height * 0.5 - f64::from(draft_height),
             );
         let draft = column([column(
             queue
                 .map(|(view, _)| view)
                 .into_iter()
-                .chain(panel)
+                .chain(panel.map(|(view, _)| view))
                 .chain(language)
                 .chain([input])
                 .chain(limit)

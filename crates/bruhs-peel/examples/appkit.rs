@@ -34,6 +34,9 @@ mod code;
 #[path = "appkit/composer.rs"]
 mod composer;
 #[cfg(target_os = "macos")]
+#[path = "appkit/composer_files.rs"]
+mod composer_files;
+#[cfg(target_os = "macos")]
 #[path = "appkit/creation.rs"]
 mod creation;
 #[cfg(target_os = "macos")]
@@ -304,6 +307,12 @@ fn main() -> std::io::Result<()> {
             Some("--people") => return people::run(args.next().expect("capture directory").into()),
             Some("--plugins") => {
                 return plugins::run(args.next().expect("capture directory").into())
+            }
+            Some("--composer-files") => {
+                return composer_files::run(
+                    args.next().expect("capture directory").into(),
+                    args.next().expect("case").to_string_lossy().into_owned(),
+                )
             }
             Some("--workspace") => {
                 return workspace::run(

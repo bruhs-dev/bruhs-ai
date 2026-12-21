@@ -513,13 +513,13 @@ impl History {
                 ..note
             },
         );
-        let link = crate::panel::Attachment {
+        let link = crate::panel::Attachment::sent(
             thread,
-            root: self.project_path().to_owned(),
+            self.project_path().to_owned(),
             message,
             at,
-            file: file.clone(),
-        };
+            file.clone(),
+        );
         actions.push(peel::TextAction::new(
             start..buffer.snapshot().utf16_len(),
             format!("Open {}", file.name),
