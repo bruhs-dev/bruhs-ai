@@ -203,9 +203,37 @@ pub(super) fn activate(window: &NSWindow) {
         .expect("report link");
 
     assert!(!link.isHidden() && link.frame().size.width > 0.);
+    assert!(
+        link.isAccessibilityElement(),
+        "Report link missing from the accessible transcript"
+    );
+    let matches = || {
+        reply.accessibilityChildren().map_or(0, |children| {
+            children
+                .iter()
+                .filter(|child| {
+                    child
+                        .downcast_ref::<NSButton>()
+                        .is_some_and(|button| std::ptr::eq(button, &**link))
+                })
+                .count()
+        })
+    };
+    assert_eq!(
+        matches(),
+        1,
+        "Report link missing from the accessibility tree or duplicated"
+    );
+    link.setHidden(true);
+    assert_eq!(matches(), 0);
+    assert!(!link.accessibilityPerformPress());
+    link.setHidden(false);
+    link.setEnabled(false);
+    assert!(!link.accessibilityPerformPress());
+    link.setEnabled(true);
+    assert_eq!(matches(), 1);
     assert!(window.makeFirstResponder(Some(link)));
-    // SAFETY: The button is mounted in this window and accepts a nil sender.
-    unsafe { link.performClick(None) };
+    assert!(link.accessibilityPerformPress());
 }
 
 pub(super) fn verify(window: &NSWindow) {
