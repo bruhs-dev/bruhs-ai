@@ -522,12 +522,13 @@ impl<M: App> Host<M> {
                     }
                 }
                 for area in self.areas.values() {
-                    area.set_hidden_from_accessibility(true);
+                    area.set_covered(true);
                 }
                 self.content
                     .ivars()
                     .covered_background
                     .set(self.theme.map(|t| t.window));
+                area::clear_covered_fills(&self.content, &self.content.ivars().fills);
                 self.content.addSubview(&layer);
                 self.covered = Some(Covered {
                     content: std::mem::replace(&mut self.content, layer),
@@ -585,7 +586,7 @@ impl<M: App> Host<M> {
                 self.refresh_controls();
             }
             for area in self.areas.values() {
-                area.set_hidden_from_accessibility(false);
+                area.set_covered(false);
             }
             for control in self.mounted.values() {
                 #[cfg(feature = "webview")]

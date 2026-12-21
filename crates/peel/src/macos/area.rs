@@ -117,7 +117,10 @@ impl Area {
         self.page.update_fills(fills.copied().collect())
     }
 
-    pub(super) fn set_hidden_from_accessibility(&self, hidden: bool) {
+    pub(super) fn set_covered(&self, hidden: bool) {
+        if hidden {
+            clear_covered_fills(&self.page, self.page.ivars());
+        }
         self.scroll.setAccessibilityHidden(hidden);
     }
 }
@@ -146,5 +149,18 @@ pub(super) fn reveal(responder: &NSResponder) {
             return;
         }
         view = parent;
+    }
+}
+
+pub(super) fn clear_covered_fills(view: &NSView, fills: &RefCell<Vec<Background>>) {
+    let mut changed = false;
+    for fill in fills.borrow_mut().iter_mut() {
+        if let Some(state) = fill.state {
+            changed |= fill.color != state.rest;
+            fill.color = state.rest;
+        }
+    }
+    if changed {
+        view.setNeedsDisplay(true);
     }
 }

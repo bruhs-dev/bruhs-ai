@@ -147,9 +147,12 @@ impl Fixture {
             }
             1 => {
                 save("narrow-workspace");
+                let edge = super::composer::composer_edge(w);
+                let before = edge(w);
                 press(w, trigger);
                 check_menu();
                 save("narrow-menu");
+                super::composer::check_covered_edge(&before, &edge(w));
                 escape();
                 focus();
                 replace(&draft(w), TEXT);
