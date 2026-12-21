@@ -1416,3 +1416,30 @@ fn agenda_booking_rejects_delayed_activation_after_changing_links() {
     assert_eq!(events.len(), 1);
     assert!(events[0]["title"].as_str().unwrap().contains("Ada"));
 }
+
+#[test]
+fn meeting_note_copy_distinguishes_an_absent_link_from_a_removed_link() {
+    let mut changes = Changes::default();
+    let edits = changes.agenda.entry("meeting_notes").or_default();
+    for id in ["unlinked", "linked", "created"] {
+        edits.push(RecordEdit {
+            id: id.into(),
+            value: Some(
+                serde_json::value::to_raw_value(&json!({"id":id,"recording_id":null})).unwrap(),
+            ),
+            append: true,
+        });
+    }
+    let original = json!({"threads":[],"meeting_notes":[
+        {"id":"unlinked","future":42},{"id":"linked","recording_id":"old"}
+    ]});
+    let updated = patch(original.to_string().as_bytes(), &changes, 0).unwrap();
+    let data: Value = serde_json::from_slice(&updated).unwrap();
+    let notes = &data["meeting_notes"];
+    assert_eq!(
+        notes[0], original["meeting_notes"][0],
+        "filing an unlinked note introduced a recording field"
+    );
+    assert!(notes[1]["recording_id"].is_null());
+    assert!(notes[2].get("recording_id").is_none());
+}

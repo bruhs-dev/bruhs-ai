@@ -15,6 +15,7 @@ use std::{
     sync::{Arc, Mutex},
 };
 
+mod agenda;
 mod creation;
 mod folders;
 mod sidebar;
@@ -495,7 +496,10 @@ fn patch(bytes: &[u8], changes: &Changes, written: u64) -> serde_json::Result<Ve
         add("day_plan_undo", serde_json::to_vec(receipt)?);
     }
     for (&field, records) in &changes.agenda {
-        add(field, agenda_bytes(fields.get(field).copied(), records)?);
+        add(
+            field,
+            agenda::encode(field, fields.get(field).copied(), records)?,
+        );
     }
     if !changes.deleted_tasks.is_empty() {
         let selected: Option<String> = fields
@@ -814,54 +818,6 @@ fn scheduling_bytes(
     fields.insert("focus".into(), to_raw_value(&focus)?);
     fields.insert("updated_at_ms".into(), to_raw_value(&prefs.updated_at_ms)?);
     serde_json::to_vec(&fields)
-}
-
-fn agenda_bytes(raw: Option<&RawValue>, changes: &[RecordEdit]) -> serde_json::Result<Vec<u8>> {
-    use serde_json::value::to_raw_value;
-    use std::collections::BTreeMap;
-    #[derive(Deserialize)]
-    struct Identity {
-        id: String,
-    }
-    let mut records: Vec<Box<RawValue>> = raw
-        .map(|v| serde_json::from_str(v.get()))
-        .transpose()?
-        .unwrap_or_default();
-    let mut ids = records
-        .iter()
-        .map(|v| serde_json::from_str::<Identity>(v.get()).map(|r| r.id))
-        .collect::<Result<Vec<_>, _>>()?;
-    for RecordEdit {
-        id,
-        value: next,
-        append,
-    } in changes
-    {
-        let mut matches = ids.iter().enumerate().filter(|(_, k)| *k == id);
-        let index = matches.next().map(|(i, _)| i);
-        if matches.next().is_some() {
-            return Err(serde::de::Error::custom("Duplicate agenda identity"));
-        }
-        match (index, next) {
-            (Some(i), Some(next)) => {
-                type Object = BTreeMap<String, Box<RawValue>>;
-                let mut fields: Object = serde_json::from_str(records[i].get())?;
-                fields.extend(serde_json::from_str::<Object>(next.get())?);
-                records[i] = to_raw_value(&fields)?;
-            }
-            (Some(i), None) => {
-                ids.remove(i);
-                records.remove(i);
-            }
-            (None, Some(next)) => {
-                let index = if *append { ids.len() } else { 0 };
-                ids.insert(index, id.clone());
-                records.insert(index, next.clone());
-            }
-            (None, None) => {}
-        }
-    }
-    serde_json::to_vec(&records)
 }
 
 fn remove_by_id(
