@@ -237,3 +237,21 @@ fn compact_layout_scrolls_fields_at_full_touch_size_and_retains_editor_identity(
     }
     assert_ne!(document, id(&page(None, true)));
 }
+
+#[test]
+fn task_creation_choices_expose_the_selected_permission_and_folder() {
+    let mut ui = page(None, true);
+    for (default, alternative) in [("task-ask", "task-plan"), ("task-worktree", "task-shared")] {
+        let selected = |ui: &Session<Harness>, key| ui.node(key).unwrap().control.toggled();
+        assert_eq!(
+            selected(&ui, default),
+            Some(true),
+            "task defaults lacked a selected accessibility state"
+        );
+        assert_eq!(selected(&ui, alternative), Some(false));
+        assert!(ui.input(alternative, Input::Activate));
+        assert_eq!(selected(&ui, default), Some(false));
+        assert_eq!(selected(&ui, alternative), Some(true));
+    }
+    assert!(ui.model().submitted.is_none());
+}

@@ -1,53 +1,18 @@
 use super::*;
 use crate::{
-    appearance::{overlay, prose_for, small_action_width, theme_for, wrapped_lines},
+    appearance::{overlay, small_action_width, wrapped_lines},
     companion::phone::display,
 };
 use bruhs_models::num::ToIntSaturating;
 use bruhs_ui::tokens::{ThemeMode, PANDAN_400_DARK};
 use peel::{
     button, column, heading, label, list_box, row, spacer, ControlStyle, Key, Raster, Rgb,
-    TextStyle, Theme,
+    TextStyle,
 };
 
-pub(super) struct Style {
-    theme: Theme,
-    body: TextStyle,
-    muted: TextStyle,
-    strong: TextStyle,
-    accent: Rgb,
-    divider: Rgb,
-    width: u16,
-    compact: bool,
-}
+use super::super::style::Style;
 
 impl Style {
-    fn new(bounds: Rect, mode: ThemeMode) -> Self {
-        let p = prose_for(mode);
-        let body = TextStyle {
-            size: display(14),
-            foreground: Some(Rgb::from_hex(p.palette.text[0])),
-            ..p.body
-        };
-        Self {
-            theme: theme_for(mode),
-            body,
-            muted: TextStyle {
-                size: display(13),
-                foreground: Some(Rgb::from_hex(p.palette.text[3])),
-                ..body
-            },
-            strong: TextStyle {
-                font: p.strong,
-                ..body
-            },
-            accent: Rgb::from_hex(p.palette.accent[4]),
-            divider: Rgb::from_hex(p.palette.surface[2]),
-            width: (bounds.width.min(792.) - 32.).max(1.).to_u16_saturating(),
-            compact: bounds.height < 320.,
-        }
-    }
-
     fn header(&self, board: &Board, title: &str, root: bool) -> View<Action> {
         let icon = |key, name: &'static str, art, edit| {
             button(key, name, action(edit))
@@ -164,31 +129,6 @@ impl Style {
         .background(overlay(self.theme.window, ink, 12))
         .corner_radius(12)
     }
-
-    fn command(&self, primary: bool, enabled: bool) -> ControlStyle {
-        ControlStyle {
-            text: TextStyle {
-                foreground: if primary {
-                    Some(self.theme.window)
-                } else if !enabled {
-                    self.muted
-                        .foreground
-                        .map(|ink| overlay(self.theme.window, ink, 74))
-                } else {
-                    self.body.foreground
-                },
-                ..self.body
-            },
-            fill: primary.then_some(if enabled {
-                self.accent
-            } else {
-                overlay(self.theme.window, self.accent, 58)
-            }),
-            border: (!primary).then_some(self.divider),
-            radius: display(8),
-            ..Default::default()
-        }
-    }
 }
 
 impl Board {
@@ -248,12 +188,12 @@ impl Board {
             );
         }
         let content = if let Some(form) = &self.form {
-            form.view(self.writable() && self.state.snapshot.can_control)
+            form.styled_view(self.writable() && self.state.snapshot.can_control, Some(&s))
         } else if let Some(task) = self.task() {
             if let Some(index) = self.review {
-                self.approval(task, index)
+                self.approval(task, index, Some(&s))
             } else {
-                self.detail(task, bounds)
+                self.detail(task, bounds, Some(&s))
             }
         } else {
             if self.state.snapshot.can_control {

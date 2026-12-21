@@ -1,4 +1,5 @@
-use super::{action, Action, Edit};
+use super::{action, style::Style, Action, Edit};
+use crate::companion::phone::display;
 use bruhs_models::{
     agent::PermissionMode,
     coordination::{Isolation, NewTask},
@@ -94,12 +95,40 @@ impl Form {
     }
 
     pub(super) fn view(&self, enabled: bool) -> View<Action> {
+        self.styled_view(enabled, None)
+    }
+
+    pub(super) fn styled_view(&self, enabled: bool, style: Option<&Style>) -> View<Action> {
+        let field_height = display(32).max(44);
+        let caption_height = display(22).max(24);
+        let caption = |key, name: &'static str| match style {
+            None => heading(key, name),
+            Some(s) => heading(key, name.to_uppercase()).control_style(ControlStyle {
+                text: peel::TextStyle {
+                    size: display(12).min(20),
+                    ..s.muted
+                },
+                accessibility_label: Some(name.into()),
+                ..Default::default()
+            }),
+        };
         let field = |key, name: &'static str, value: &str, edit: fn(String) -> Action| {
-            if enabled {
-                input(key, name, value, edit)
-            } else {
-                label(key, value)
+            if !enabled {
+                return label(key, value);
             }
+            let field = input(key, name, value, edit);
+            let Some(s) = style else {
+                return field;
+            };
+            let mut skin = s.field();
+            let fill = skin.fill.unwrap_or(s.theme.surface);
+            let radius = skin.radius;
+            skin.border = None;
+            skin.radius = 0;
+            row([field.control_style(skin).fill_height()])
+                .padding_xy(10, 0)
+                .background(fill)
+                .corner_radius(radius)
         };
         let choice = |key: Key, name: &'static str, group: Key, selected: bool, value| {
             let (mark, status) = if selected {
@@ -107,10 +136,19 @@ impl Form {
             } else {
                 ("◯", "not selected")
             };
+            let mut text = style.map_or_else(Default::default, |s| s.body);
+            if let Some(s) = style {
+                text.size = text.size.min(24);
+                if selected {
+                    text.foreground = Some(s.accent);
+                }
+            }
             button(key, format!("{mark}  {name}"), change(value))
                 .enabled(enabled)
+                .toggled(selected)
                 .focus_group(group)
                 .control_style(ControlStyle {
+                    text,
                     leading: true,
                     accessibility_label: Some(format!("{name}, radio button, {status}")),
                     ..Default::default()
@@ -122,46 +160,64 @@ impl Form {
             parts.push(view.height(size));
             height += size + 6;
         };
-        add(heading("task-title-label", "Title"), 24);
+        if style.is_none() {
+            add(caption("task-title-label", "Title"), caption_height);
+        }
         add(
             field("task-title", "Title", &self.title, |text| {
                 change(Field::Title(text))
             }),
-            44,
+            field_height,
         );
-        add(heading("task-path-label", "Project path on host"), 24);
+        add(
+            caption("task-path-label", "Project path on host"),
+            caption_height,
+        );
         add(
             field("task-path", "Project path on host", &self.path, |text| {
                 change(Field::Path(text))
             }),
-            44,
+            field_height,
         );
-        add(heading("task-model-label", "Model"), 24);
+        add(caption("task-model-label", "Model"), caption_height);
         add(
             field("task-model", "Model", &self.model, |text| {
                 change(Field::Model(text))
             }),
-            44,
+            field_height,
         );
-        add(heading("task-prompt-label", "Task instructions"), 24);
+        if style.is_none() {
+            add(
+                caption("task-prompt-label", "Task instructions"),
+                caption_height,
+            );
+        }
         add(
             if enabled {
-                editor(
+                let prompt = editor(
                     "task-prompt",
                     "Task instructions",
                     self.document,
                     &self.prompt,
                     |text| change(Field::Prompt(text)),
-                )
+                );
+                if let Some(s) = style {
+                    prompt.control_style(s.field())
+                } else {
+                    prompt
+                }
             } else {
                 label("task-prompt", self.prompt.as_str()).control_style(ControlStyle {
                     wrap_label: true,
                     ..Default::default()
                 })
             },
-            96,
+            if style.is_some() { field_height } else { 96 },
         );
-        add(heading("task-permissions", "Permission mode"), 24);
+        add(
+            caption("task-permissions", "Permission mode"),
+            caption_height,
+        );
         for (key, name, mode) in [
             ("task-plan", "Plan", PermissionMode::Plan),
             ("task-ask", "Ask first", PermissionMode::Default),
@@ -180,10 +236,10 @@ impl Form {
                     self.permission == mode,
                     Field::Permission(mode),
                 ),
-                44,
+                field_height,
             );
         }
-        add(heading("task-folder", "Task folder"), 24);
+        add(caption("task-folder", "Task folder"), caption_height);
         for (key, name, isolated) in [
             ("task-worktree", "New worktree", true),
             ("task-shared", "Current folder", false),
@@ -196,16 +252,16 @@ impl Form {
                     self.isolated == isolated,
                     Field::Isolated(isolated),
                 ),
-                44,
+                field_height,
             );
         }
         if self.isolated {
-            add(heading("task-base-label", "Base branch"), 24);
+            add(caption("task-base-label", "Base branch"), caption_height);
             add(
                 field("task-base", "Worktree base branch", &self.base, |text| {
                     change(Field::Base(text))
                 }),
-                44,
+                field_height,
             );
         } else {
             add(
@@ -215,10 +271,32 @@ impl Form {
                 )
                 .control_style(ControlStyle {
                     wrap_label: true,
+                    cell_lines: Some(u8::MAX),
+                    text: style.map_or_else(Default::default, |s| s.muted),
                     ..Default::default()
                 }),
-                74,
+                display(74).max(if style.is_some() { display(20) * 6 } else { 0 }),
             );
+        }
+        if let Some(s) = style {
+            parts.push(s.action(
+                button("task-create", "Start on host", action(Edit::Create)).enabled(enabled),
+                "Start on host",
+                true,
+                enabled,
+                s.width,
+            ));
+            parts.push(s.action(
+                button("task-cancel", "Cancel", action(Edit::Back)),
+                "Cancel",
+                false,
+                true,
+                s.width,
+            ));
+            return column(parts)
+                .gap(10)
+                .scroll_y_fit("task-form")
+                .scroll_label("New task");
         }
         column([
             column(parts).gap(6).scroll_y("task-form", height),

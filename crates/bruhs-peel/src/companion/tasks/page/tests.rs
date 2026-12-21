@@ -515,3 +515,26 @@ fn task_uncertainty_leaves_a_reachable_list_in_compact_windows() {
         press(&mut ui, "tasks-back");
     }
 }
+
+#[test]
+fn task_history_and_review_open_at_the_beginning_of_the_document() {
+    let mut ui = window(state(true), |_| panic!("unexpected request"));
+    assert!(ui.input("tasks-list", Input::Open(0)));
+    let review = |ui: &Session<Window>, key| {
+        let Control::Document { text, .. } = &ui.node(key).unwrap().control else {
+            unreachable!()
+        };
+        assert!(
+            text.starts_at_top(),
+            "task review initially hid the beginning of the document"
+        );
+        text.text()
+    };
+    assert_eq!(
+        review(&ui, "task-history"),
+        "user\nTest the viewer\n\nWorking now"
+    );
+    press(&mut ui, "task-review");
+    assert!(review(&ui, "task-request").contains("example.md"));
+    assert!(ui.take_requests().is_empty());
+}

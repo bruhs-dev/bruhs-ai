@@ -12,7 +12,8 @@ use bruhs_peel::companion::{
     paired::{Computer, Launch, Paired},
     tasks::{Connection, Outcome, Pending, Request, State},
 };
-use objc2::MainThreadOnly;
+use objc2::{rc::Retained, MainThreadOnly};
+use objc2_foundation::NSString;
 use objc2_ui_kit::*;
 use serde_json::json;
 use std::{cell::Cell, sync::Arc};
@@ -84,6 +85,16 @@ pub(super) fn app(mode: &'static str) -> Paired {
 enum Stage {
     Board,
     Detail,
+    Keyboard,
+    Inspect,
+    First,
+    Second,
+    Restored,
+    Prompt,
+    Choices,
+    Select,
+    Folder,
+    Isolated,
     New,
     Form,
     Review,
@@ -123,6 +134,73 @@ fn board(root: &UIView, list: &UITableView, mode: &str) {
     if mode == "task-pending" {
         assert!(spoken(root, "task-pending").contains("Send message"));
         assert!(!button(root, "task-ack").isEnabled());
+    }
+}
+
+const DRAFT: &str = "Review Tuesday's café visit.";
+
+fn editor(root: &UIView, key: &str) -> Retained<UITextView> {
+    control(root, key)
+        .expect("text control")
+        .downcast::<UITextView>()
+        .expect("text view")
+}
+
+fn write(root: &UIView, key: &str, label: &str) {
+    let field = editor(root, key);
+    assert_eq!(spoken(root, key), label);
+    let pane = field
+        .superview()
+        .expect("task content")
+        .downcast::<UIScrollView>()
+        .expect("task scroll");
+    pane.scrollRectToVisible_animated(field.frame(), false);
+    assert!(field.becomeFirstResponder());
+    field.insertText(&NSString::from_str(DRAFT));
+}
+
+fn keyboard(root: &UIView, key: &str) {
+    let field = editor(root, key);
+    assert!(field.isFirstResponder());
+    assert_eq!(field.text().to_string(), DRAFT);
+    let frame = field.convertRect_toView(field.bounds(), Some(root));
+    let guide = root.keyboardLayoutGuide().layoutFrame();
+    println!("TASK_EDIT {key} frame={frame:?} keyboard={guide:?}");
+    assert!(frame.size.height >= 44.);
+    if guide.size.height > 0. && guide.origin.y > 0. {
+        assert!(
+            frame.origin.y + frame.size.height <= guide.origin.y + 1.,
+            "keyboard covered {key}"
+        );
+    }
+    assert!(field.resignFirstResponder());
+}
+
+fn selected(root: &UIView, key: &str, expected: bool) {
+    let view = button(root, key);
+    // SAFETY: UIKit's trait constants live for the process.
+    let flag = unsafe { UIAccessibilityTraitSelected };
+    assert_eq!(
+        view.accessibilityTraits(root.mtm()) & flag != 0,
+        expected,
+        "selection {key}"
+    );
+    assert!(spoken(root, key).ends_with(if expected {
+        "radio button, selected"
+    } else {
+        "radio button, not selected"
+    }));
+}
+
+fn approval(root: &UIView, tool: &str, position: u8, file: &str) {
+    let text = editor(root, "task-request");
+    assert!(text.text().to_string().contains(file));
+    assert!(text.contentOffset().y <= 1.);
+    for (button, label) in [("task-approve", "Approve"), ("task-deny", "Deny")] {
+        assert_eq!(
+            spoken(root, button),
+            format!("{label} {tool}, request {position} of 2")
+        );
     }
 }
 
@@ -172,12 +250,62 @@ pub(super) fn check(root: &UIView, mode: &'static str) -> Option<&'static str> {
                     mode != "task-pending"
                 );
             }
-            activate(root, "tasks-back");
-            match mode {
-                "task-guest" => Stage::Exit,
-                "task-pending" => Stage::Review,
-                _ => Stage::New,
+            let history = editor(root, "task-history");
+            let contents = history.text().to_string();
+            assert!(contents.starts_with("user\nUpdate the weekly report."));
+            assert!(contents.ends_with("Checking the test data."));
+            assert!(history.contentOffset().y <= 1.);
+            write(
+                root,
+                "task-draft",
+                if mode == "task-guest" {
+                    "Proposal"
+                } else {
+                    "Message"
+                },
+            );
+            Stage::Keyboard
+        }
+        Stage::Keyboard => {
+            keyboard(root, "task-draft");
+            let submit = if mode == "task-guest" {
+                "task-propose"
+            } else {
+                "task-send"
+            };
+            assert_eq!(button(root, submit).isEnabled(), mode != "task-pending");
+            Stage::Inspect
+        }
+        Stage::Inspect => {
+            if mode == "task-board" {
+                activate(root, "task-review");
+                Stage::First
+            } else {
+                activate(root, "tasks-back");
+                if mode == "task-guest" {
+                    Stage::Exit
+                } else {
+                    Stage::Review
+                }
             }
+        }
+        Stage::First => {
+            approval(root, "Edit", 1, "report.md");
+            assert!(!button(root, "task-previous-approval").isEnabled());
+            activate(root, "task-next-approval");
+            Stage::Second
+        }
+        Stage::Second => {
+            approval(root, "Read", 2, "notes.md");
+            assert!(!button(root, "task-next-approval").isEnabled());
+            assert!(button(root, "task-previous-approval").isEnabled());
+            activate(root, "tasks-back");
+            Stage::Restored
+        }
+        Stage::Restored => {
+            assert_eq!(editor(root, "task-draft").text().to_string(), DRAFT);
+            activate(root, "tasks-back");
+            Stage::New
         }
         Stage::New => {
             control(root, "task-new")?;
@@ -189,6 +317,39 @@ pub(super) fn check(root: &UIView, mode: &'static str) -> Option<&'static str> {
             if capture("task-form") {
                 return None;
             }
+            assert_eq!(spoken(root, "task-title"), "Title");
+            selected(root, "task-ask", true);
+            selected(root, "task-worktree", true);
+            write(root, "task-prompt", "Task instructions");
+            Stage::Prompt
+        }
+        Stage::Prompt => {
+            keyboard(root, "task-prompt");
+            Stage::Choices
+        }
+        Stage::Choices => {
+            activate(root, "task-plan");
+            Stage::Select
+        }
+        Stage::Select => {
+            selected(root, "task-ask", false);
+            selected(root, "task-plan", true);
+            activate(root, "task-shared");
+            Stage::Folder
+        }
+        Stage::Folder => {
+            selected(root, "task-worktree", false);
+            selected(root, "task-shared", true);
+            assert!(control(root, "task-base").is_none());
+            assert!(spoken(root, "task-folder-warning").contains("current folder"));
+            activate(root, "task-worktree");
+            Stage::Isolated
+        }
+        Stage::Isolated => {
+            selected(root, "task-worktree", true);
+            assert_eq!(spoken(root, "task-base"), "Worktree base branch");
+            assert!(button(root, "task-create").isEnabled());
+            assert_eq!(editor(root, "task-prompt").text().to_string(), DRAFT);
             activate(root, "task-cancel");
             Stage::Exit
         }
