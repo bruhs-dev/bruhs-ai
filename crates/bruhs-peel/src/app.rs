@@ -214,6 +214,7 @@ impl App for Sidebar {
             "model.picker" => Some(model_picker::open(false)),
             "workspace.menu" | "worktree.previous" => self.placement_shortcut(command),
             "branch.menu" => self.branch_shortcut(),
+            "project.openInEditor" => self.folder_editor_shortcut(focus),
             "effort.menu" => self.effort_shortcut(focus),
             "thread.undo" if self.undo_shelf.is_some() => Some(Action::UndoShelf),
             "thread.pin" => Some(Action::Shelf(

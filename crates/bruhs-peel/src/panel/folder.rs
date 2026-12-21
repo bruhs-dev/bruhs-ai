@@ -1,0 +1,401 @@
+use super::{Action, Context, Event, Panel, Sidebar};
+use crate::{appearance, icons};
+use bruhs_models::{agent::AgentProvider, logic::editor::EditorDefinition};
+use peel::{
+    button, column, label, list_box, row, ControlStyle, Dialog, Item, Key, Rect, Rows, View,
+};
+use std::sync::Arc;
+
+type Editor = &'static EditorDefinition;
+const JOB: &str = "open-checkout";
+const PRIMARY: Key = "detail-open-editor";
+const MENU: Key = "detail-editor-picker";
+const CHOICES: Key = "detail-editors";
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Origin {
+    Primary,
+    Menu,
+    Shortcut(Key),
+}
+
+impl Origin {
+    fn focus(self) -> Key {
+        match self {
+            Self::Primary => PRIMARY,
+            Self::Menu => MENU,
+            Self::Shortcut(key) => key,
+        }
+    }
+}
+
+#[derive(Clone)]
+pub(crate) enum Command {
+    Found(Vec<Editor>),
+    Open(u64, Origin),
+    Select(u64),
+    Cancel,
+    Finished(u64, Result<&'static str, String>),
+}
+
+fn action(command: Command) -> Action {
+    Action::Panel(Event::FolderEditor(command))
+}
+
+fn editor_mark(id: &str) -> &'static peel::SvgIcon {
+    use std::sync::LazyLock;
+    static FOLDER: LazyLock<peel::SvgIcon> = LazyLock::new(|| appearance::icon(icons::FOLDER, ""));
+    static EDIT: LazyLock<peel::SvgIcon> =
+        LazyLock::new(|| appearance::icon(icons::SQUARE_PEN, ""));
+    static KIRO: peel::SvgIcon = peel::SvgIcon {
+        bytes: include_bytes!("../../../bruhs-desktop/assets/icons/kiro.svg"),
+        alt: "",
+    };
+    match id {
+        "finder" => &FOLDER,
+        "cursor" => crate::model_picker::provider_mark(AgentProvider::Cursor),
+        "antigravity" => crate::model_picker::provider_mark(AgentProvider::Antigravity),
+        "kiro" => &KIRO,
+        _ => &EDIT,
+    }
+}
+
+fn full_color(icon: &peel::SvgIcon) -> bool {
+    [AgentProvider::Cursor, AgentProvider::Antigravity]
+        .into_iter()
+        .any(|provider| std::ptr::eq(icon, crate::model_picker::provider_mark(provider)))
+}
+
+fn editor_cell(item: &Item, theme: peel::Theme, side: u16) -> View<()> {
+    row([
+        label("folder-editor-icon", "")
+            .control_style(ControlStyle {
+                text: theme.body,
+                preserve_svg_color: item.detail_icon.is_some_and(full_color),
+                svg: item.detail_icon.map(|icon| icon.bytes),
+                svg_size: Some(side),
+                ..Default::default()
+            })
+            .width(side)
+            .height(side),
+        label("folder-editor-title", item.label.as_ref()).control_style(ControlStyle {
+            text: theme.body,
+            ..Default::default()
+        }),
+    ])
+    .padding_xy(10, 0)
+    .gap(10)
+    .center_items()
+}
+
+struct Picker {
+    source: Origin,
+    row_height: u16,
+    rows: Rows,
+}
+
+#[derive(Default)]
+pub(super) struct State {
+    scanning: bool,
+    requested: Option<Origin>,
+    installed: Option<Vec<Editor>>,
+    picker: Option<Picker>,
+    pending: Option<(u64, Arc<()>)>,
+    generation: u64,
+}
+
+impl Panel {
+    pub(super) fn change_folder(&mut self, cx: &mut Context<Action>) {
+        let folder = &mut self.folder;
+        folder.generation += 1;
+        folder.picker = None;
+        folder.requested = None;
+        if folder.pending.take().is_some() {
+            cx.cancel(JOB);
+        }
+    }
+
+    fn folder_target(&self, source: Origin) -> Option<Editor> {
+        let installed = self.folder.installed.as_ref()?;
+        let find = |id: &str| installed.iter().copied().find(|e| e.id == id);
+        if !matches!(source, Origin::Shortcut(_)) {
+            if let Some(editor) = self.folder_opener.as_deref().and_then(find) {
+                return Some(editor);
+            }
+        }
+        self.editor_id.as_deref().and_then(find)
+    }
+
+    pub(crate) fn folder_picker_open(&self) -> bool {
+        self.folder.picker.is_some()
+    }
+
+    pub(crate) fn folder_dialog(&self, bounds: Rect) -> Option<Dialog<Action>> {
+        let picker = self.folder.picker.as_ref()?;
+        let width = (bounds.width - 16.).clamp(0., 266.);
+        let count = u16::try_from(picker.rows.items().len().min(8)).expect("bounded");
+        let height = (bounds.height - 16.).clamp(0., f64::from(picker.row_height * count + 12));
+        let (x, y) = if picker.source == Origin::Menu {
+            (
+                (bounds.width - width - 23.).max(0.),
+                (bounds.height - height - 8.).clamp(8., 164.),
+            )
+        } else {
+            ((bounds.width - width) / 2., (bounds.height - height) / 2.)
+        };
+        let mut list = list_box(CHOICES, "Open with…", picker.rows.clone(), |id| {
+            action(Command::Select(id))
+        })
+        .wrap_navigation();
+        if let Some(editor) = self.folder_target(picker.source) {
+            if let Some(item) = picker
+                .rows
+                .items()
+                .iter()
+                .find(|row| row.label.as_ref() == editor.label)
+            {
+                list = list.initial_selection(item.id);
+            }
+        }
+        Some(Dialog {
+            bounds: Rect {
+                x,
+                y,
+                width,
+                height,
+            },
+            body: column([list])
+                .padding(6)
+                .background(appearance::theme().surface)
+                .corner_radius(12),
+            dismiss: action(Command::Cancel),
+        })
+    }
+}
+
+impl Sidebar {
+    pub(crate) fn scan_folder_editors(&mut self, cx: &mut Context<Action>) {
+        let p = &mut self.panel;
+        if self.trust.host.is_none()
+            || p.root.is_none()
+            || p.folder.scanning
+            || p.folder.installed.is_some()
+        {
+            return;
+        }
+        if let Some(service) = p.service.clone() {
+            p.folder.scanning = true;
+            cx.latest("folder-editors", move || {
+                action(Command::Found(service.editors()))
+            });
+        }
+    }
+
+    pub(crate) fn folder_editor_shortcut(&self, focus: Option<Key>) -> Option<Action> {
+        (self.panel.available() && !self.dock.page.away()).then(|| {
+            action(Command::Open(
+                self.panel.folder.generation,
+                Origin::Shortcut(focus.unwrap_or("draft")),
+            ))
+        })
+    }
+
+    pub(crate) fn folder_editor_row(&self) -> Option<View<Action>> {
+        let p = &self.panel;
+        if !self.appearance.detail_rows.open_in || p.root.is_none() || p.checkout.is_empty() {
+            return None;
+        }
+        let installed = p.folder.installed.as_ref()?;
+        let remembered = p.folder_target(Origin::Primary);
+        let selected = remembered.or_else(|| installed.first().copied())?;
+        let title =
+            remembered.map_or_else(|| "Open…".to_owned(), |e| format!("Open in {}", e.label));
+        let icon = editor_mark(selected.id);
+        let commands = |key| action(Command::Open(p.folder.generation, key));
+        let palette = appearance::prose().palette;
+        let hover = appearance::overlay(
+            peel::Rgb::from_hex(palette.surface[2]),
+            peel::Rgb::from_hex(palette.text[0]),
+            10,
+        );
+        let primary = button(PRIMARY, title, commands(Origin::Primary))
+            .height(30)
+            .control_style(ControlStyle {
+                text: peel::TextStyle {
+                    foreground: Some(peel::Rgb::from_hex(palette.text[0])),
+                    ..appearance::small_label()
+                },
+                leading: true,
+                svg: Some(icon.bytes),
+                preserve_svg_color: full_color(icon),
+                svg_size: Some(16),
+                svg_spacing: 6,
+                text_padding: Some((8, 0)),
+                radius: 8,
+                ..Default::default()
+            })
+            .enabled(p.folder.pending.is_none())
+            .corner_radius(8)
+            .hover_background(hover);
+        if installed.len() == 1 {
+            return Some(primary);
+        }
+        let menu = button(MENU, "Open with…", commands(Origin::Menu))
+            .icon(appearance::icon(icons::CHEVRON_DOWN, "").bytes)
+            .enabled(p.folder.pending.is_none())
+            .expanded(
+                p.folder
+                    .picker
+                    .as_ref()
+                    .is_some_and(|picker| picker.source == Origin::Menu),
+            )
+            .width(32)
+            .height(30)
+            .corner_radius(8)
+            .hover_background(hover);
+        Some(row([primary, menu]).gap(0).height(30))
+    }
+
+    fn request_folder_editor(&mut self, source: Origin, cx: &mut Context<Action>) {
+        if self.panel.root.is_none() || self.panel.checkout.is_empty() {
+            return self.chat_feedback("No project to open", cx);
+        }
+        if self.panel.folder.scanning {
+            self.panel.folder.requested = Some(source);
+            return;
+        }
+        if source != Origin::Menu {
+            if let Some(target) = self.panel.folder_target(source) {
+                return self.launch_folder(source, target, false, cx);
+            }
+        }
+        let p = &mut self.panel;
+        let Some(installed) = p.folder.installed.as_ref().filter(|list| !list.is_empty()) else {
+            return self.chat_feedback("No supported editors found", cx);
+        };
+        let (row_height, icon) = if source == Origin::Menu {
+            (32, 16)
+        } else {
+            (44, 26)
+        };
+        let rows = Rows::new(installed.iter().map(|e| {
+            p.serial += 1;
+            Item::new(p.serial, e.label).detail_icons(editor_mark(e.id), None)
+        }))
+        .expect("distinct editor choices")
+        .with_cells(row_height - 2, move |item, theme| {
+            editor_cell(item, theme, icon)
+        });
+        p.folder.picker = Some(Picker {
+            source,
+            row_height,
+            rows,
+        });
+        cx.focus(CHOICES);
+    }
+
+    pub(super) fn folder_event(&mut self, command: Command, cx: &mut Context<Action>) {
+        let p = &mut self.panel;
+        match command {
+            Command::Found(installed) => {
+                p.folder.installed = Some(installed);
+                p.folder.scanning = false;
+                if let Some(source) = p.folder.requested.take() {
+                    self.request_folder_editor(source, cx);
+                }
+            }
+            Command::Open(generation, source)
+                if p.folder.generation == generation
+                    && (matches!(source, Origin::Shortcut(_)) || self.details.is_some())
+                    && p.folder.pending.is_none()
+                    && p.folder.picker.is_none() =>
+            {
+                self.request_folder_editor(source, cx);
+            }
+            Command::Select(id) => {
+                let Some(picker) = &p.folder.picker else {
+                    return;
+                };
+                let Some(index) = picker.rows.position(id) else {
+                    return;
+                };
+                let Some(&target) = p.folder.installed.as_ref().and_then(|list| list.get(index))
+                else {
+                    return;
+                };
+                let source = picker.source;
+                p.folder.picker = None;
+                self.launch_folder(source, target, true, cx);
+            }
+            Command::Cancel => {
+                if let Some(picker) = p.folder.picker.take() {
+                    cx.focus(picker.source.focus());
+                }
+            }
+            Command::Finished(serial, result) => {
+                if p.folder
+                    .pending
+                    .as_ref()
+                    .is_none_or(|(id, _)| *id != serial)
+                {
+                    return;
+                }
+                p.folder.pending = None;
+                let notice = match result {
+                    Ok(name) => format!("Opened in {name}"),
+                    Err(error) => format!("Open in editor failed: {error}"),
+                };
+                self.chat_feedback(&notice, cx);
+            }
+            _ => {}
+        }
+    }
+
+    fn launch_folder(
+        &mut self,
+        source: Origin,
+        editor: Editor,
+        remember: bool,
+        cx: &mut Context<Action>,
+    ) {
+        let Some(service) = self.panel.service.clone() else {
+            return;
+        };
+        let checkout = self.file_checkout();
+        let owner = Arc::new(());
+        let pending = Arc::downgrade(&owner);
+        let p = &mut self.panel;
+        p.serial += 1;
+        let serial = p.serial;
+        if !cx.submit(JOB, move || {
+            let result = checkout.and_then(|checkout| {
+                let selected = || {
+                    pending
+                        .upgrade()
+                        .ok_or("The checkout is no longer selected.")
+                };
+                selected()?;
+                let root = checkout.trusted_root()?;
+                selected()?;
+                service.open_folder(root, editor.id)
+            });
+            action(Command::Finished(serial, result))
+        }) {
+            return self.chat_feedback("An editor is already opening.", cx);
+        }
+        p.folder.pending = Some((serial, owner));
+        if remember {
+            p.folder_opener = Some(editor.id.into());
+            p.editor_id = Some(editor.id.into());
+            self.schedule_checkpoint(cx, false);
+        }
+        if let Origin::Shortcut(key) = source {
+            cx.focus(key);
+        } else {
+            if self.details_modal() {
+                self.details = None;
+            }
+            cx.focus("details-toggle");
+        }
+    }
+}

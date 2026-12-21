@@ -8,6 +8,7 @@ pub(super) fn take_work<M: App>(ui: &mut Session<M>) -> Vec<Request<M::Action>> 
             Some(
                 "workspace-trust"
                     | "worktree-repo-defaults"
+                    | "folder-editors"
                     | "setup-ready-agents"
                     | "git-summary"
                     | "sidebar-project-icons"

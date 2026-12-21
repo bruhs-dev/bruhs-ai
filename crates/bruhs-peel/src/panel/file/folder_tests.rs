@@ -1,0 +1,190 @@
+use super::{
+    tests::{folder, job, model, row, run, Host},
+    *,
+};
+use crate::panel::Snapshot;
+use bruhs_models::logic::editor;
+use peel::{Input, Session, Shortcut};
+use std::{
+    future::Future,
+    pin::Pin,
+    sync::{atomic::Ordering, Mutex},
+};
+
+#[derive(Default)]
+struct Editors {
+    launches: Mutex<Vec<(String, String)>>,
+    empty: bool,
+}
+
+impl Backend for Editors {
+    fn editors(&self) -> Vec<&'static editor::EditorDefinition> {
+        if self.empty {
+            return Vec::new();
+        }
+        ["cursor", "zed"]
+            .map(|id| editor::editor_by_id(id).unwrap())
+            .into()
+    }
+    fn open_folder(&self, root: &str, id: &str) -> Result<&'static str, String> {
+        self.launches.lock().unwrap().push((root.into(), id.into()));
+        Ok(editor::editor_by_id(id).unwrap().label)
+    }
+    fn read(&self, _: &str, _: Read) -> Result<Page, String> {
+        unreachable!()
+    }
+    fn tasks(&self, _: Option<u64>) -> Pin<Box<dyn Future<Output = Snapshot>>> {
+        unreachable!()
+    }
+    fn stop(&self, _: &str) -> Result<(), String> {
+        unreachable!()
+    }
+    fn dismiss(&self, _: &str) -> Result<(), String> {
+        unreachable!()
+    }
+}
+
+fn app(host: &Arc<Host>, editors: &Arc<Editors>) -> Sidebar {
+    let mut app = model(host);
+    app.panel.service = Some(editors.clone());
+    app.panel.editor_id = Some("cursor".into());
+    app.panel.folder_opener = Some("zed".into());
+    app
+}
+
+fn worktree(host: &Arc<Host>, editors: &Arc<Editors>) -> Session<Sidebar> {
+    let mut app = app(host, editors);
+    app.threads
+        .get_mut(&app.current)
+        .unwrap()
+        .reply
+        .place_on(folder("worktree"), Some("feature".into()));
+    let mut ui = Session::new(app, 1280., 740.);
+    run(&mut ui, "folder-editors");
+    assert!(ui.input("details-toggle", Input::Activate));
+    ui
+}
+
+#[test]
+fn thread_details_editor_opens_the_active_worktree_and_remembers_both_choices() {
+    let host = Arc::new(Host::default());
+    let editors = Arc::new(Editors::default());
+    let mut ui = worktree(&host, &editors);
+    let primary = ui.node("detail-open-editor").unwrap();
+    assert_eq!(primary.control.name(), "Open in Zed");
+    assert!(
+        primary.bounds.x + primary.bounds.width
+            <= ui.node("detail-editor-picker").unwrap().bounds.x
+    );
+    assert!(ui.input("detail-open-editor", Input::Activate));
+    run(&mut ui, "open-checkout");
+    assert_eq!(ui.node("notice").unwrap().control.name(), "Opened in Zed");
+    assert_eq!(ui.model().panel.editor_id.as_deref(), Some("cursor"));
+    assert!(ui.input("details-toggle", Input::Activate));
+    assert!(ui.input("detail-editor-picker", Input::Activate));
+    assert!(ui.input("detail-editors", Input::Cancel));
+    assert_eq!(ui.take_focus(), Some("detail-editor-picker"));
+    assert!(ui.input("detail-editor-picker", Input::Activate));
+    let id = row(&ui, "detail-editors");
+    assert!(ui.input("detail-editors", Input::Open(id)));
+    assert!(ui.node("detail-open-editor").is_none());
+    assert_eq!(ui.model().panel.editor_id.as_deref(), Some("cursor"));
+    assert_eq!(ui.model().panel.folder_opener.as_deref(), Some("cursor"));
+    run(&mut ui, "open-checkout");
+    assert_eq!(
+        *editors.launches.lock().unwrap(),
+        vec![
+            (folder("worktree"), "zed".into()),
+            (folder("worktree"), "cursor".into())
+        ]
+    );
+    assert_eq!(host.verified.load(Ordering::Relaxed), 2);
+}
+
+#[test]
+fn thread_details_editor_rechecks_registration_and_trust_before_launch() {
+    for removed in [false, true] {
+        let host = Arc::new(Host::default());
+        let editors = Arc::new(Editors::default());
+        let mut ui = worktree(&host, &editors);
+        assert!(ui.input("detail-open-editor", Input::Activate));
+        host.removed.store(removed, Ordering::Relaxed);
+        host.deny_project.store(!removed, Ordering::Relaxed);
+        run(&mut ui, "open-checkout");
+        assert!(ui
+            .node("notice")
+            .unwrap()
+            .control
+            .name()
+            .contains(if removed { "removed" } else { "Trust" }));
+        assert!(editors.launches.lock().unwrap().is_empty());
+    }
+}
+
+#[test]
+fn thread_details_editor_invalidates_a_pending_launch_and_late_feedback() {
+    for started in [false, true] {
+        let host = Arc::new(Host::default());
+        let editors = Arc::new(Editors::default());
+        let mut ui = worktree(&host, &editors);
+        assert!(ui.input("detail-open-editor", Input::Activate));
+        let previous = ui.model().current.clone();
+        let pending = job(&mut ui, "open-checkout");
+        let switch = || Action::NewThread {
+            inherit_project: true,
+        };
+        if !started {
+            ui.dispatch(switch());
+        }
+        let ready = pending.run().unwrap();
+        if started {
+            ui.dispatch(switch());
+        }
+        assert_ne!(previous, ui.model().current);
+        let notice = |ui: &Session<Sidebar>| {
+            ui.node("notice")
+                .map(|node| node.control.name().to_string())
+        };
+        let before = notice(&ui);
+        assert!(ui.complete(ready));
+        assert_eq!(editors.launches.lock().unwrap().len(), usize::from(started));
+        assert_eq!(
+            notice(&ui),
+            before,
+            "late editor feedback replaced the new thread status"
+        );
+    }
+}
+
+#[test]
+fn thread_details_editor_shortcut_waits_for_discovery_and_uses_the_file_preference() {
+    let host = Arc::new(Host::default());
+    let editors = Arc::new(Editors::default());
+    let mut model = app(&host, &editors);
+    model.appearance = crate::appearance::Desktop::from_saved(
+        &serde_json::json!({"thread_details":{"open_in":false}}),
+    );
+    let mut ui = Session::new(model, 1280., 740.);
+    assert!(ui.input("draft", Input::Edit("unsent".into())));
+    assert!(ui.shortcut(Shortcut::character('o', false, false), Some("draft")));
+    run(&mut ui, "folder-editors");
+    run(&mut ui, "open-checkout");
+    assert_eq!(
+        *editors.launches.lock().unwrap(),
+        vec![(folder("project"), "cursor".into())]
+    );
+    assert!(ui.input("details-toggle", Input::Activate));
+    assert!(ui.node("detail-open-editor").is_none());
+}
+
+#[test]
+fn thread_details_editor_no_installed_apps_hides_both_actions() {
+    let host = Arc::new(Host::default());
+    let editors = Arc::new(Editors {
+        empty: true,
+        ..Default::default()
+    });
+    let ui = worktree(&host, &editors);
+    assert!(ui.node("detail-open-editor").is_none());
+    assert!(ui.node("detail-editor-picker").is_none());
+}

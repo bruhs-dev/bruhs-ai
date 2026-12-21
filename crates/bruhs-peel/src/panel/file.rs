@@ -1,4 +1,6 @@
 #[cfg(test)]
+mod folder_tests;
+#[cfg(test)]
 mod tests;
 use super::{Action, Backend, Context, Event, Page, Panel, Read, Sidebar, Tool, READ};
 use crate::chat::{WorkspaceTrustHost, WorktreeHost};

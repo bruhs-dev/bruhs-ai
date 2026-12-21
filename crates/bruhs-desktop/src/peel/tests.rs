@@ -525,7 +525,7 @@ fn general_chat(runtime: &tokio::runtime::Runtime, app: Arc<AppState>) {
     assert!(ui.input("measure-thread-usage", Input::Activate));
     let sample = take_work(&mut ui)
         .into_iter()
-        .find(|job| job.delay().is_none())
+        .find(|job| job.key() == Some("measure-thread-usage"))
         .expect("resource request");
     assert!(ui.complete(sample.run().expect("active resource sample")));
     let text = ui
@@ -587,7 +587,7 @@ fn general_chat(runtime: &tokio::runtime::Runtime, app: Arc<AppState>) {
     assert!(!ui.input("measure-thread-usage", Input::Activate));
     let pending = take_work(&mut ui)
         .into_iter()
-        .find(|job| job.delay().is_none())
+        .find(|job| job.key() == Some("measure-thread-usage"))
         .expect("general resource request");
     assert!(ui.input("detail-new-side-chat", Input::Activate));
     assert!(ui.node("reply").is_none());

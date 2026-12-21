@@ -176,6 +176,12 @@ impl Backend for Tools {
         crate::editors::installed()
     }
 
+    fn open_folder(&self, root: &str, id: &str) -> Result<&'static str, String> {
+        crate::editors::open(id, project_root(root)?, None)
+            .map(|editor| editor.label)
+            .map_err(|e| e.to_string())
+    }
+
     fn open_editor(
         &self,
         root: &str,

@@ -163,7 +163,9 @@ pub(super) fn restore(
     }) {
         sidebar.panel.preferred_width = Some(width);
     }
-    sidebar.panel.editor_id = field(&root, "editor_id");
+    sidebar.panel.folder_opener = field(&root, "thread_folder_opener");
+    sidebar.panel.editor_id =
+        field(&root, "editor_id").or_else(|| sidebar.panel.folder_opener.clone());
     if present(root.get("thread_notifications")).is_some() {
         let prefs = sidebar.alerts.prefs;
         sidebar.set_alert_preferences(prefs);

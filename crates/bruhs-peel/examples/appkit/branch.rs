@@ -10,7 +10,71 @@ use objc2_app_kit::{NSAccessibility, NSApplication, NSTextInputClient, NSTextVie
 use objc2_foundation::{MainThreadMarker, NSRange, NSString};
 use std::path::{Path, PathBuf};
 
+use bruhs_models::{logic::editor, workspace_trust::WorkspaceTrustStatus};
+use bruhs_peel::panel::{Backend, Page, Read, Snapshot};
+use std::sync::atomic::{AtomicUsize, Ordering};
+
 struct Fake;
+static OPENS: AtomicUsize = AtomicUsize::new(0);
+
+impl bruhs_peel::chat::WorkspaceTrustHost for Fake {
+    fn inspect(&self, path: &Path) -> WorkspaceTrustStatus {
+        WorkspaceTrustStatus {
+            path: path.to_str().expect("fixture path").into(),
+            trusted: path.file_name().is_some_and(|name| name == "Orchard"),
+            ..Default::default()
+        }
+    }
+    fn trust(&self, _: &Path) -> Result<WorkspaceTrustStatus, String> {
+        unreachable!()
+    }
+    fn trusted(&self) -> Result<Vec<String>, String> {
+        unreachable!()
+    }
+    fn revoke(&self, _: &str) -> Result<Vec<String>, String> {
+        unreachable!()
+    }
+}
+
+impl Backend for Fake {
+    fn editors(&self) -> Vec<&'static editor::EditorDefinition> {
+        ["zed", "cursor"]
+            .map(|id| editor::editor_by_id(id).expect("fixture editor"))
+            .into()
+    }
+    fn open_folder(&self, root: &str, id: &str) -> Result<&'static str, String> {
+        assert_eq!(Path::new(root).file_name().expect("project"), "Orchard");
+        assert_eq!(id, "zed");
+        OPENS.fetch_add(1, Ordering::SeqCst);
+        Ok("Zed")
+    }
+    fn read(&self, _: &str, request: Read) -> Result<Page, String> {
+        assert!(matches!(request, Read::Diff { .. }));
+        Ok(Page::Diff{body:["apple","pear","peach"].iter().map(|file|
+            format!("diff --git a/{file}.rs b/{file}.rs\n--- a/{file}.rs\n+++ b/{file}.rs\n@@ -1 +1 @@\n-old\n+new\n")).collect(),
+            files:3,truncated:false})
+    }
+    fn tasks(
+        &self,
+        after: Option<u64>,
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Snapshot>>> {
+        Box::pin(async move {
+            if after.is_some() {
+                std::future::pending::<()>().await;
+            }
+            Snapshot {
+                version: 1,
+                tasks: Vec::new(),
+            }
+        })
+    }
+    fn stop(&self, _: &str) -> Result<(), String> {
+        unreachable!()
+    }
+    fn dismiss(&self, _: &str) -> Result<(), String> {
+        unreachable!()
+    }
+}
 
 impl WorktreeHost for Fake {
     fn repo_placement(&self, _: &Path) -> Option<WorkspaceChoice> {
@@ -168,6 +232,53 @@ fn details(step: usize, directory: PathBuf) {
     );
     assert_eq!(label(&window, "detail-changes"), "3 changed files");
     save_window(&window, &directory.join("thread-details.png"));
+    press(&window, "detail-editor-picker");
+    after(0, move |step| editor_picker(step, directory));
+}
+
+fn editor_picker(step: usize, directory: PathBuf) {
+    if step < 10 {
+        return after(step, move |step| editor_picker(step, directory));
+    }
+    let window = test_window();
+    let list = control(&window, "detail-editors");
+    assert!(window.firstResponder().as_deref() == Some(&*list));
+    save_window(&window, &directory.join("thread-editors.png"));
+    super::mac::send_key(
+        &window,
+        "\u{1b}",
+        53,
+        objc2_app_kit::NSEventModifierFlags::empty(),
+    );
+    let picker = control(&window, "detail-editor-picker");
+    assert!(window.firstResponder().as_deref() == Some(&*picker));
+    assert_eq!(OPENS.load(Ordering::SeqCst), 0);
+    press(&window, "detail-open-editor");
+    super::mac::enter(&window);
+    after(0, move |step| opened(step, directory));
+}
+
+fn opened(step: usize, directory: PathBuf) {
+    if step < 100
+        && (OPENS.load(Ordering::SeqCst) == 0
+            || find_control(&test_window(), "dismiss-notice").is_none())
+    {
+        return after(step, move |step| opened(step, directory));
+    }
+    assert_eq!(OPENS.load(Ordering::SeqCst), 1);
+    let window = test_window();
+    assert!(find_control(&window, "detail-open-editor").is_none());
+    press(&window, "details-toggle");
+    let primary = control(&window, "detail-open-editor");
+    let primary = primary
+        .downcast_ref::<objc2_app_kit::NSButton>()
+        .expect("editor button");
+    assert_eq!(
+        primary.attributedTitle().string().to_string(),
+        "Open in Zed"
+    );
+    assert!(primary.isEnabled());
+    save_window(&window, &directory.join("thread-remembered-editor.png"));
     press(&window, "detail-branch");
     after(0, move |step| picker(step, directory));
 }
@@ -298,6 +409,8 @@ pub fn run(directory: PathBuf) -> std::io::Result<()> {
             |_, _| Err("no uploads"),
             |_| false,
         )))
+        .with_panel(Fake)
+        .with_workspace_trust(Fake)
         .with_worktrees(Fake)
         .with_live_store(store)
         .with_git(Fake)

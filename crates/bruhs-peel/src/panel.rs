@@ -4,6 +4,7 @@ mod branch;
 mod diff;
 mod editor;
 mod file;
+mod folder;
 pub(crate) mod lifecycle;
 mod links;
 pub(crate) use links::reply_links;
@@ -113,6 +114,10 @@ pub trait Backend: Send + Sync + 'static {
     fn editors(&self) -> Vec<&'static bruhs_models::logic::editor::EditorDefinition> {
         Vec::new()
     }
+    /// Open an installed editor on the verified checkout directory.
+    fn open_folder(&self, _root: &str, _id: &str) -> Result<&'static str, String> {
+        Err("Opening a folder is unavailable.".into())
+    }
     fn open_editor(
         &self,
         _root: &str,
@@ -173,6 +178,7 @@ pub(super) enum Event {
     FoldAll,
     Review(u64, peel::Key),
     Editor(editor::Command),
+    FolderEditor(folder::Command),
     Up,
     Entry(u64),
     Attachment(Arc<Attachment>),
@@ -216,6 +222,8 @@ pub(super) struct Panel {
     review: diff::Review,
     changes: review::Changes,
     editor: editor::Editor,
+    folder: folder::State,
+    pub(super) folder_opener: Option<String>,
     pub(super) editor_id: Option<String>,
     pub(super) viewed: Arc<bruhs_models::logic::review::ViewedBook>,
     pub(super) collapsed: bool,
@@ -622,6 +630,7 @@ impl Sidebar {
         self.check_repositories(cx);
         self.check_project_icons(cx);
         self.discard_stale_attachment(cx);
+        self.scan_folder_editors(cx);
     }
 
     fn reconcile_panel_checkout(&mut self, cx: &mut Context<Action>) {
@@ -638,6 +647,7 @@ impl Sidebar {
         let switched = p.review.thread != Some(thread.key);
         let changed = p.root != root || p.checkout != checkout;
         if switched || changed {
+            p.change_folder(cx);
             p.review = diff::Review::for_thread(thread.key);
         }
         if !changed {
@@ -863,6 +873,7 @@ impl Sidebar {
                     self.panel.filter_files(filter);
                 }
             }
+            Event::FolderEditor(command) => self.folder_event(command, cx),
             Event::Editor(command) => self.editor_command(command, service, cx),
             Event::Review(id, "open-with") => {
                 self.editor_command(editor::Command::OpenWith(id), service, cx)

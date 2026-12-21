@@ -1461,3 +1461,21 @@ fn sidebar_folders_preserve_distinct_paths_and_reveal_matches_without_saving_sea
     let ui = window(dir.path(), &path).unwrap();
     assert!(ui.model().rows.position(one).is_some());
 }
+
+#[test]
+fn thread_details_editor_round_trips_distinct_folder_and_file_preferences() {
+    let dir = bruhs_os::temp::tempdir().unwrap();
+    let path = fixture(dir.path());
+    let mut value = read(&path);
+    value["thread_folder_opener"] = json!("zed");
+    value["editor_id"] = json!("cursor");
+    fs::write(&path, serde_json::to_vec(&value).unwrap()).unwrap();
+    let mut ui = window(dir.path(), &path).unwrap();
+    assert_eq!(ui.model().panel.folder_opener.as_deref(), Some("zed"));
+    assert_eq!(ui.model().panel.editor_id.as_deref(), Some("cursor"));
+    assert!(ui.input("draft", Input::Edit("preserve".into())));
+    save(&mut ui);
+    let saved = read(&path);
+    assert_eq!(saved["thread_folder_opener"], "zed");
+    assert_eq!(saved["editor_id"], "cursor");
+}

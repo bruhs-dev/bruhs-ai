@@ -16,18 +16,18 @@ use std::{
 };
 
 #[derive(Default)]
-struct Host {
+pub(super) struct Host {
     branch_reads: AtomicUsize,
     icon_reads: AtomicUsize,
     release: AtomicBool,
     no_review: AtomicBool,
-    deny_project: AtomicBool,
-    removed: AtomicBool,
-    verified: AtomicUsize,
+    pub(super) deny_project: AtomicBool,
+    pub(super) removed: AtomicBool,
+    pub(super) verified: AtomicUsize,
     opened: AtomicUsize,
 }
 
-fn folder(name: &str) -> String {
+pub(super) fn folder(name: &str) -> String {
     std::env::temp_dir().join(name).to_str().unwrap().into()
 }
 
@@ -216,7 +216,7 @@ impl chat::Turn for Done {
     }
 }
 
-fn model(host: &Arc<Host>) -> Sidebar {
+pub(super) fn model(host: &Arc<Host>) -> Sidebar {
     let mut app = chat::build(
         "Project".into(),
         Some(folder("project")),
@@ -229,7 +229,7 @@ fn model(host: &Arc<Host>) -> Sidebar {
     app
 }
 
-fn job(ui: &mut Session<Sidebar>, key: &str) -> peel::Request<Action> {
+pub(super) fn job(ui: &mut Session<Sidebar>, key: &str) -> peel::Request<Action> {
     let requests = ui.take_requests();
     let names: Vec<_> = requests.iter().map(|job| job.key()).collect();
     requests
@@ -238,12 +238,12 @@ fn job(ui: &mut Session<Sidebar>, key: &str) -> peel::Request<Action> {
         .unwrap_or_else(|| panic!("missing {key}, got {names:?}"))
 }
 
-fn run(ui: &mut Session<Sidebar>, key: &str) {
+pub(super) fn run(ui: &mut Session<Sidebar>, key: &str) {
     let done = job(ui, key).run().unwrap();
     assert!(ui.complete(done));
 }
 
-fn row(ui: &Session<Sidebar>, key: &str) -> u64 {
+pub(super) fn row(ui: &Session<Sidebar>, key: &str) -> u64 {
     let Control::List { rows, .. } = &ui.node(key).unwrap().control else {
         panic!("missing list")
     };
@@ -599,4 +599,39 @@ fn sidebar_project_artwork_checks_trust_before_reading_and_preserves_selection()
             .iter()
             .all(|task| task.key() != Some("sidebar-project-icons")));
     }
+}
+
+#[test]
+fn thread_details_editor_offers_the_installed_editor_without_an_empty_dropdown() {
+    let host = Arc::new(Host::default());
+    let mut ui = Session::new(model(&host), 1280., 740.);
+    if let Some(scan) = ui
+        .take_requests()
+        .into_iter()
+        .find(|job| job.key() == Some("folder-editors"))
+    {
+        assert!(ui.complete(scan.run().unwrap()));
+    }
+    assert!(ui.input("details-toggle", Input::Activate));
+    assert!(
+        ui.node("detail-open-editor").is_some(),
+        "thread details omitted the installed folder editor"
+    );
+    assert!(ui.node("detail-editor-picker").is_none());
+    assert_eq!(
+        ui.node("detail-open-editor").unwrap().control.name(),
+        "Open…"
+    );
+    assert!(ui.input("detail-open-editor", Input::Activate));
+    assert_eq!(ui.take_focus(), Some("detail-editors"));
+    let choices = &ui.node("detail-editors").unwrap().control;
+    let Control::List { rows, .. } = choices else {
+        panic!("missing editor choices")
+    };
+    assert_eq!(rows.items().len(), 1);
+    assert_eq!(&*rows.items()[0].label, "Zed");
+    assert!(ui.input("detail-editors", Input::Cancel));
+    assert!(ui.node("detail-editors").is_none());
+    assert!(ui.model().panel.editor_id.is_none());
+    assert_eq!(host.opened.load(Ordering::Relaxed), 0);
 }

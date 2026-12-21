@@ -78,6 +78,7 @@ fn root(state: &Workspace) -> serde_json::Result<Map<String, Value>> {
     );
     put("right_panel_width", to(&state.right_panel_width)?);
     put("editor_id", to(&state.editor_id)?);
+    put("thread_folder_opener", to(&state.thread_folder_opener)?);
     put("chat_width", to(&state.chat_width)?);
     if let Some(prefs) = &state.thread_notifications {
         put("thread_notifications", to(prefs)?);

@@ -106,9 +106,11 @@ impl Sidebar {
     }
 
     pub(super) fn details_modal(&self) -> bool {
-        self.details
-            .as_ref()
-            .is_some_and(|card| !self.layout.inline || card.picker.is_some())
+        self.panel.folder_picker_open()
+            || self
+                .details
+                .as_ref()
+                .is_some_and(|card| !self.layout.inline || card.picker.is_some())
     }
 
     pub(super) fn prepare_details(&mut self, bounds: Rect) {
@@ -257,6 +259,9 @@ impl Sidebar {
     }
 
     pub(super) fn details_dialog(&self, bounds: Rect) -> Option<Dialog<Action>> {
+        if let Some(dialog) = self.panel.folder_dialog(bounds) {
+            return Some(dialog);
+        }
         let card = self.details.as_ref()?;
         if let Some(picker) = &card.picker {
             return Some(picker.dialog(bounds));
@@ -344,6 +349,10 @@ impl Sidebar {
         if !location.is_empty() {
             items.push(row(location).gap(6).center_items().height(28));
             height += 30;
+        }
+        if let Some(open) = self.folder_editor_row() {
+            items.push(open);
+            height += 32;
         }
         self.checkout_rows(card, &mut items, &mut height);
         let base = peel::Rgb::from_hex(palette.surface[2]);
