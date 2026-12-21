@@ -31,6 +31,7 @@ pub(crate) struct NativePage(Rc<OnceCell<Page>>);
 
 struct Page {
     view: Retained<WKWebView>,
+    retired: Cell<bool>,
     appearance: Cell<WebAppearance>,
     requested: RefCell<Option<(String, u64)>>,
 }
@@ -57,6 +58,7 @@ impl WebSession {
             };
             Page {
                 view,
+                retired: Cell::new(false),
                 appearance: Cell::new(WebAppearance::System),
                 requested: RefCell::new(None),
             }
@@ -98,6 +100,17 @@ impl WebSession {
                 page.view.setPageZoom(zoom);
             }
         }
+    }
+
+    /// Discard this session's covered page when switching profiles in a dialog.
+    pub fn retire(&self) {
+        if let Some(page) = self.native.0.get() {
+            page.retired.set(true);
+        }
+    }
+
+    pub(super) fn retired(&self) -> bool {
+        self.native.0.get().is_some_and(|p| p.retired.get())
     }
 
     pub(super) fn view(&self) -> &NSView {
@@ -144,5 +157,71 @@ impl Drop for Page {
     fn drop(&mut self) {
         // SAFETY: The last session releases the view on its owning AppKit thread.
         unsafe { self.view.stopLoading() }
+    }
+}
+
+impl WebSession {
+    /// Remove only a named persistent store, after releasing its last page.
+    /// A profile that has never loaded a URL has no store to remove.
+    pub async fn remove_profile(id: [u8; 16]) -> Result<(), &'static str> {
+        use block2::RcBlock;
+        use objc2_foundation::{NSArray, NSError};
+        use std::{
+            ptr::NonNull,
+            task::{Poll, Waker},
+        };
+        if id == [0; 16] || !objc2::available!(macos = 14.0) {
+            return Err("Cannot remove this browser profile.");
+        }
+        let mtm = MainThreadMarker::new().ok_or("Remove profiles on the window thread.")?;
+        #[derive(Default)]
+        struct Completion {
+            result: Option<bool>,
+            waker: Option<Waker>,
+        }
+        impl Completion {
+            fn finish(&mut self, success: bool) {
+                self.result = Some(success);
+                if let Some(waker) = self.waker.take() {
+                    waker.wake()
+                }
+            }
+        }
+        let state = Rc::new(RefCell::new(Completion::default()));
+        let done = state.clone();
+        let found = RcBlock::new(move |stores: NonNull<NSArray<NSUUID>>| {
+            let uuid = profile_uuid(id);
+            // SAFETY: WebKit passes a live NSArray of store identifiers to its main-thread block.
+            if !unsafe { stores.as_ref() }.containsObject(&uuid) {
+                done.borrow_mut().finish(true);
+                return;
+            }
+            let removed = done.clone();
+            let callback = RcBlock::new(move |error: *mut NSError| {
+                removed.borrow_mut().finish(error.is_null())
+            });
+            // SAFETY: Only a listed nonzero named store is requested. WebKit copies the block and reports busy stores as errors.
+            unsafe {
+                WKWebsiteDataStore::removeDataStoreForIdentifier_completionHandler(
+                    &uuid, &callback, mtm,
+                )
+            };
+        });
+        // SAFETY: macOS 14 is checked above. WebKit copies the block and invokes it on this main thread.
+        unsafe { WKWebsiteDataStore::fetchAllDataStoreIdentifiers(&found, mtm) };
+        std::future::poll_fn(move |cx| {
+            let mut state = state.borrow_mut();
+            match state.result {
+                Some(true) => Poll::Ready(Ok(())),
+                Some(false) => Poll::Ready(Err(
+                    "Could not delete profile data. Close its browser windows and try again.",
+                )),
+                None => {
+                    state.waker = Some(cx.waker().clone());
+                    Poll::Pending
+                }
+            }
+        })
+        .await
     }
 }

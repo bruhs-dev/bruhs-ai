@@ -193,6 +193,10 @@ impl State {
         let current = self.options()?;
         if next.profile != current.profile {
             let session = WebSession::new(next)?;
+            #[cfg(target_os = "macos")]
+            if let Browser::Ready(old) = &self.browser {
+                old.retire();
+            }
             self.reset();
             self.browser = Browser::Ready(session);
         } else if let Browser::Ready(session) = &mut self.browser {

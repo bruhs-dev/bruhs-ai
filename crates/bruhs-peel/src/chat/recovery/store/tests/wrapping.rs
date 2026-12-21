@@ -60,3 +60,80 @@ fn settings_browser_profile_and_display_edits_preserve_unrelated_preferences() {
     assert_eq!(prefs.viewport.dimensions(), Some((390, 844)));
     assert_eq!(prefs.default_profile, Some(prefs.profiles[0].id));
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn settings_browser_requires_confirmation_and_ownership_before_releasing_a_profile() {
+    let dir = bruhs_os::temp::tempdir().unwrap();
+    let path = fixture(dir.path());
+    let id = bruhs_models::Uuid::new_v4();
+    let mut data = read(&path);
+    data["browser_preferences"] =
+        json!({"profiles":[{"name":"Work","id":id}],"default_profile":id});
+    fs::write(&path, serde_json::to_vec(&data).unwrap()).unwrap();
+    let mut ui = window(dir.path(), &path).unwrap();
+    assert!(ui.shortcut(peel::Shortcut::character(',', false, false), Some("draft")));
+    assert!(ui.input("settings-browser", Input::Activate));
+    assert!(
+        ui.input("browser-delete", Input::Activate),
+        "missing profile removal confirmation"
+    );
+    assert_eq!(ui.take_focus(), Some("browser-keep"));
+    assert!(ui.dismiss_dialog());
+    assert!(ui.node("browser-confirm").is_none());
+    assert_eq!(
+        ui.model().panel.browser_settings().unwrap().default_profile,
+        Some(id)
+    );
+    assert!(ui.take_requests().is_empty());
+    let mut other = window(dir.path(), &path).unwrap();
+    assert!(other.shortcut(peel::Shortcut::character(',', false, false), Some("draft")));
+    assert!(other.input("settings-browser", Input::Activate));
+    assert!(!other.input("browser-delete", Input::Activate));
+    assert!(other.node("browser-confirm").is_none());
+    assert_eq!(
+        read(&path)["browser_preferences"],
+        data["browser_preferences"]
+    );
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn settings_browser_removes_only_known_profiles_from_an_existing_workspace() {
+    let dir = bruhs_os::temp::tempdir().unwrap();
+    let path = fixture(dir.path());
+    let first = bruhs_models::Uuid::new_v4();
+    let other = bruhs_models::Uuid::new_v4();
+    let mut data = read(&path);
+    data["browser_preferences"] =
+        json!({"profiles":[{"name":"First","id":first}],"default_profile":first});
+    fs::write(&path, serde_json::to_vec(&data).unwrap()).unwrap();
+    let mut ui = window(dir.path(), &path).unwrap();
+    assert!(ui.shortcut(peel::Shortcut::character(',', false, false), Some("draft")));
+    assert!(ui.input("settings-browser", Input::Activate));
+    assert!(ui.input("browser-profile", Input::Activate));
+    assert!(ui.input("browser-choices", Input::Open(0)));
+    save(&mut ui);
+    let external = json!({"id":other,"name":"Other","unknown":true});
+    let mut doc = read(&path);
+    doc["browser_preferences"]["profiles"]
+        .as_array_mut()
+        .unwrap()
+        .push(external.clone());
+    let live = ui.model().live.as_ref().unwrap();
+    let recovery = live.recovery.as_ref().unwrap();
+    let mut after = Workspace::capture(ui.model(), live, recovery);
+    after.browser_preferences = Some(json!({"default_profile":null,"profiles":[]}));
+    let next = view::View::of(&after).unwrap();
+    let disk = recovery.disk.lock().unwrap();
+    let Disk::Store(writer) = &*disk else {
+        panic!("expected live workspace")
+    };
+    let updated = diff::apply(&doc.to_string(), &writer.baseline, &next).unwrap();
+    let saved: Value = serde_json::from_str(&updated).unwrap();
+    assert_eq!(
+        saved["browser_preferences"]["profiles"],
+        json!([external]),
+        "deleted profile returned on disk"
+    );
+}

@@ -533,6 +533,16 @@ impl<M: App> Host<M> {
                     held: None,
                 });
             }
+            #[cfg(feature = "webview")]
+            if let Some(covered) = &mut self.covered {
+                covered.controls.retain(|_, mounted| {
+                    if matches!(&mounted.widget, Widget::Web(page) if page.retired()) {
+                        mounted.unmount();
+                        return false;
+                    }
+                    true
+                });
+            }
             self.sync_held_row();
             self.content.ivars().dialog.set(Some(bounds));
             let backdrop = Some(

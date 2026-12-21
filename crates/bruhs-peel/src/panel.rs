@@ -216,6 +216,8 @@ pub(super) struct Panel {
     pub(super) adding: bool,
     active: Tool,
     preview: preview::State,
+    #[cfg(target_os = "macos")]
+    pub(crate) removing_profile: Option<(bruhs_models::Uuid, Option<u64>)>,
     pub(super) external_pulls: bool,
     pub(super) manual_panels: bool,
     branch: branch::State,

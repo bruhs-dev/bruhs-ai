@@ -656,6 +656,10 @@ impl Sidebar {
     }
 
     pub(super) fn edit_settings(&mut self, change: Edit, cx: &mut Context<Action>) {
+        #[cfg(target_os = "macos")]
+        if let Edit::Browser(browser::Change::Removed(id, result)) = change {
+            return self.browser_removed(id, result, cx);
+        }
         if let Edit::Code(event) = change {
             return self.code_edit(*event, cx);
         }

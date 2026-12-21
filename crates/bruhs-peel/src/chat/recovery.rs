@@ -825,6 +825,11 @@ impl Sidebar {
         if store.dirty {
             store.schedule(cx, false)
         }
+        #[cfg(target_os = "macos")]
+        if store.live_store {
+            let generation = store.generation;
+            self.browser_checkpoint(generation, written, cx);
+        }
         if written {
             self.dispatch_saved_quota(cx);
             self.dispatch_scratch_cleanup(cx);
@@ -853,6 +858,14 @@ impl Live {
             .as_ref()
             .is_some_and(|s| !s.dirty && !matches!(s.phase, Phase::Writing | Phase::Failed))
     }
+    #[cfg(target_os = "macos")]
+    pub(crate) fn writable_store_generation(&self) -> Option<u64> {
+        self.recovery
+            .as_ref()
+            .filter(|s| s.live_store && s.read_only.is_none())
+            .map(|s| s.generation)
+    }
+
     pub(crate) fn read_only_store(&self) -> bool {
         self.recovery
             .as_ref()
