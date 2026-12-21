@@ -80,6 +80,9 @@ impl App for Sidebar {
         if self.dock.open() {
             return None;
         }
+        if self.dock.page == dock::Page::Inbox {
+            return self.dock.inbox.cancel_reader();
+        }
         if self.dock.page.away() {
             return self.library_cancel();
         }

@@ -150,7 +150,7 @@ fn launch(ui: &mut Session<Sidebar>) {
     ui.poll_local(|| {});
 }
 
-fn items<'a>(ui: &'a Session<Sidebar>, key: Key) -> &'a [Item] {
+fn items(ui: &Session<Sidebar>, key: Key) -> &[Item] {
     let Control::List { rows, .. } = &ui.node(key).unwrap().control else {
         panic!("Expected {key} list")
     };
@@ -339,4 +339,58 @@ fn connected_inbox_rejects_foreign_pages_and_foreign_threads_and_handles_removed
     assert!(ui.node("mail-empty").is_some());
     assert!(ui.node(THREADS).is_none() && ui.node(BACK).is_none());
     assert!(ui.node("mail-settings").is_some());
+}
+
+#[test]
+fn connected_inbox_refresh_reselects_by_external_thread_and_message_id_only_on_the_same_host() {
+    let refresh = Cell::new(0);
+    let mut ui = desktop(move |request| {
+        let mut data = answer(request);
+        if data.mailboxes.is_some() {
+            refresh.set(refresh.get() + 1);
+            if refresh.get() == 3 {
+                return accounts("other-host", &["a", "b"]);
+            }
+        }
+        if refresh.get() == 2 {
+            if let Some(page) = &mut data.page {
+                Arc::make_mut(page).rows.swap(0, 3);
+            }
+        }
+        if let Some(thread) = &mut data.thread {
+            let messages = &mut Arc::make_mut(thread).conversation.messages;
+            messages[0].id = "older".into();
+            messages[1].id = "newest".into();
+            if refresh.get() == 2 {
+                messages.insert(0, InboxMessage::incoming("Zoë", "Even earlier", 1));
+            }
+        }
+        data
+    });
+    launch(&mut ui);
+    assert!(ui.input(THREADS, Input::Activate));
+    ui.poll_local(|| {});
+    assert!(ui.input("mail-older", Input::Activate));
+    assert!(ui.input(REFRESH, Input::Activate));
+    for _ in 0..3 {
+        ui.poll_local(|| {});
+    }
+    assert!(
+        ui.node("mail-body").is_some(),
+        "Refresh lost the open conversation"
+    );
+    assert!(body(&ui).text().ends_with(OLDER));
+    assert!(ui.input(BACK, Input::Cancel));
+    assert_eq!(
+        ui.node(THREADS).unwrap().selected,
+        Some(items(&ui, THREADS)[3].id)
+    );
+    assert!(ui.input(THREADS, Input::Activate));
+    ui.poll_local(|| {});
+    assert!(ui.input(REFRESH, Input::Activate));
+    for _ in 0..3 {
+        ui.poll_local(|| {});
+    }
+    assert!(ui.node("mail-body").is_none());
+    assert!(ui.node(THREADS).is_some());
 }

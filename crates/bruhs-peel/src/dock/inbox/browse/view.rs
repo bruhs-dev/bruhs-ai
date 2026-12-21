@@ -210,7 +210,10 @@ impl Browse {
                         &self.query,
                         |q| change(Change::Query(q)),
                     )
-                    .accessibility("Search email")
+                    .control_style(ControlStyle {
+                        accessibility_label: Some("Search email".into()),
+                        ..Default::default()
+                    })
                     .on_submit(change(Change::Search)),
                     button("mail-search", "Search", change(Change::Search)).width(72),
                 ])

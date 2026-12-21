@@ -37,6 +37,11 @@ fn change(value: Change) -> Action {
     edit(Edit::Browse(value))
 }
 
+struct ReaderPosition {
+    external: String,
+    message_id: String,
+}
+
 #[derive(Default)]
 pub(super) struct Browse {
     snapshot: Option<Arc<MailboxesSnapshot>>,
@@ -49,6 +54,7 @@ pub(super) struct Browse {
     rows: Rows,
     next_id: u64,
     selected: Option<u64>,
+    resume: Option<ReaderPosition>,
     thread: Option<Arc<ConnectedMailThread>>,
     index: usize,
     document: Option<TextSnapshot>,
@@ -75,6 +81,7 @@ impl Browse {
 
     fn clear_detail(&mut self) {
         self.selected = None;
+        self.resume = None;
         self.thread = None;
         self.document = None;
         self.copied = None;
@@ -97,8 +104,26 @@ impl Browse {
         self.send(service, request, cx);
     }
 
-    fn refresh(&mut self, service: &InboxService, cx: &mut Context<Action>) {
-        self.send(service, InboxRequest::Mailboxes, cx);
+    fn position(&self) -> Option<ReaderPosition> {
+        let thread = self.thread.as_ref()?;
+        Some(ReaderPosition {
+            external: thread.connected_mail.external_thread_id.clone(),
+            message_id: thread.conversation.messages.get(self.index)?.id.clone(),
+        })
+    }
+
+    fn open_thread(&mut self, index: usize, service: &InboxService, cx: &mut Context<Action>) {
+        let Some(page) = &self.page else { return };
+        self.selected = Some(self.rows.items()[index].id);
+        self.send(
+            service,
+            InboxRequest::Thread {
+                host: page.host_id.clone(),
+                mailbox: page.mailbox_id.clone(),
+                external: page.rows[index].external_id.clone(),
+            },
+            cx,
+        );
     }
 
     fn load_result(&mut self, service: &InboxService, data: &InboxData, cx: &mut Context<Action>) {
@@ -123,11 +148,21 @@ impl Browse {
                                     .position(|m| m.mailbox_id == old.mailbox_id)
                             });
                         let page = current.and(self.page.as_ref()).map_or(0, |p| p.page);
+                        let resume = current.and_then(|_| self.position());
+                        if self
+                            .snapshot
+                            .as_ref()
+                            .is_some_and(|s| s.host_id != snapshot.host_id)
+                        {
+                            self.query.clear();
+                            self.applied.clear();
+                        }
                         self.account = current.unwrap_or_default();
                         self.snapshot = Some(snapshot.clone());
                         self.rebuild_accounts();
                         if !snapshot.mailboxes.is_empty() {
                             self.load_page(service, page, cx);
+                            self.resume = resume;
                         } else {
                             self.clear_detail();
                             self.page = None;
@@ -144,6 +179,15 @@ impl Browse {
                     }) {
                         self.page = Some(page.clone());
                         self.rebuild_rows(page);
+                        if let Some(index) = self.resume.as_ref().and_then(|position| {
+                            page.rows
+                                .iter()
+                                .position(|row| row.external_id == position.external)
+                        }) {
+                            self.open_thread(index, service, cx);
+                        } else {
+                            self.resume = None;
+                        }
                         return;
                     }
                 }
@@ -156,7 +200,14 @@ impl Browse {
                             && &meta.external_thread_id == external
                             && self.mailbox().is_some_and(|m| m.provider == meta.provider)
                     }) {
-                        self.index = thread.conversation.messages.len().saturating_sub(1);
+                        let messages = &thread.conversation.messages;
+                        self.index = self
+                            .resume
+                            .take()
+                            .and_then(|position| {
+                                messages.iter().position(|m| m.id == position.message_id)
+                            })
+                            .unwrap_or_else(|| messages.len().saturating_sub(1));
                         self.thread = Some(thread.clone());
                         self.show_message();
                         return;
@@ -190,7 +241,7 @@ impl Browse {
         match event {
             Change::Loaded(data) => self.load_result(service, &data, cx),
             Change::Refresh => {
-                self.refresh(service, cx);
+                self.send(service, InboxRequest::Mailboxes, cx);
                 cx.focus(REFRESH);
             }
             Change::Retry if self.error.is_some() => {
@@ -258,17 +309,7 @@ impl Browse {
                 let Some(index) = self.rows.position(id) else {
                     return;
                 };
-                let Some(page) = &self.page else { return };
-                self.selected = Some(id);
-                self.send(
-                    service,
-                    InboxRequest::Thread {
-                        host: page.host_id.clone(),
-                        mailbox: page.mailbox_id.clone(),
-                        external: page.rows[index].external_id.clone(),
-                    },
-                    cx,
-                );
+                self.open_thread(index, service, cx);
                 cx.focus(BACK);
             }
             Change::Retry => {}
@@ -277,6 +318,10 @@ impl Browse {
 }
 
 impl Inbox {
+    pub(crate) fn cancel_reader(&self) -> Option<Action> {
+        self.browse.selected.map(|_| change(Change::Back))
+    }
+
     pub(crate) fn available(&self) -> bool {
         self.service.is_some()
     }
