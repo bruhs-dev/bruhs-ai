@@ -115,6 +115,7 @@ impl Settings {
                     && self.vault.is_none()
                     && self.backup.is_none()
                     && self.meetings.is_none()
+                    && self.environments.is_none()
                     && self.devices.is_none()
                     && self.browser.is_none()
                     && !self.providers
@@ -152,6 +153,15 @@ impl Settings {
                     icons::MONITOR,
                     DEVICES,
                     self.devices.is_some(),
+                ));
+            }
+            if Offered::of(dock).has(ENVIRONMENTS) {
+                content.push(link(
+                    "settings-environments",
+                    "Environments",
+                    icons::MONITOR,
+                    ENVIRONMENTS,
+                    self.environments.is_some(),
                 ));
             }
             if Offered::of(dock).has(MEETINGS) {

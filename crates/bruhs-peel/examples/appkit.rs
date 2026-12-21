@@ -49,6 +49,9 @@ mod dock;
 #[path = "appkit/embedded.rs"]
 mod embedded;
 #[cfg(target_os = "macos")]
+#[path = "appkit/environments.rs"]
+mod environments;
+#[cfg(target_os = "macos")]
 #[path = "appkit/fields.rs"]
 mod fields;
 #[cfg(target_os = "macos")]
@@ -202,6 +205,9 @@ fn main() -> std::io::Result<()> {
                 return maintenance::run(args.next().expect("capture directory").into())
             }
             Some("--vault") => return vault::run(args.next().expect("capture directory").into()),
+            Some("--environments") => {
+                return environments::run(args.next().expect("capture directory").into())
+            }
             Some("--backup") => return backup::run(args.next().expect("capture directory").into()),
             Some("--meetings") => {
                 return meetings::run(args.next().expect("capture directory").into())

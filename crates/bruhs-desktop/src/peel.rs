@@ -40,6 +40,9 @@ mod devices;
 #[path = "peel/dictation.rs"]
 mod dictation;
 mod editors;
+#[cfg(target_os = "macos")]
+#[path = "peel/environments.rs"]
+mod environments;
 #[path = "peel/export.rs"]
 mod export;
 #[path = "peel/inbox.rs"]
@@ -385,6 +388,7 @@ fn desktop_with_preferences(
                     .ok()
             });
         services = recording::Host::install(services, runtime.clone())
+            .with_environments(environments::Host(runtime.clone()))
             .with_backup(backup::Host(runtime.clone()))
             .with_vault(vault::Host {
                 runtime: runtime.clone(),

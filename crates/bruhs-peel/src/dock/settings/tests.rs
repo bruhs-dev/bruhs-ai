@@ -413,3 +413,26 @@ fn settings_vault_search_never_offers_secret_actions_without_an_owner_service() 
         assert_eq!(ui.take_focus(), Some("draft"));
     }
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn settings_environments_search_recovers_without_an_owner_and_restores_focus() {
+    for width in [1100., 650.] {
+        let mut ui = open(width);
+        ui.dispatch(edit(Edit::Find));
+        assert!(ui.input(SEARCH, Input::Edit("SSH alias".into())));
+        assert!(
+            ui.node(RESULTS).is_some(),
+            "Environments missing from Settings search"
+        );
+        assert!(ui.input(SEARCH, Input::Activate));
+        assert!(ui.node("environment-unavailable").is_some());
+        assert!(ui.node("environment-add").is_none());
+        assert!(ui
+            .take_requests()
+            .iter()
+            .all(|r| r.key() != Some("environment-load")));
+        assert!(ui.input("settings-close", Input::Activate));
+        assert_eq!(ui.take_focus(), Some("draft"));
+    }
+}

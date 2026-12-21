@@ -103,6 +103,12 @@ impl Sidebar {
             back
         } else if let Some(back) = settings.meetings.as_ref().and_then(meetings::Page::back) {
             back
+        } else if let Some(back) = settings
+            .environments
+            .as_deref()
+            .and_then(environments::Page::back)
+        {
+            back
         } else if let Some(back) = settings.devices.as_deref().and_then(devices::Page::back) {
             back
         } else if settings.choosing_theme.is_some() {
@@ -161,6 +167,8 @@ impl Sidebar {
                 "Backup"
             } else if settings.meetings.is_some() {
                 "Meetings"
+            } else if settings.environments.is_some() {
+                "Environments"
             } else if settings.devices.is_some() {
                 "Devices"
             } else if settings.browser.is_some() {
@@ -285,6 +293,9 @@ impl Sidebar {
             } else if let Some(page) = &settings.meetings {
                 lifted = Some(("settings-meetings-scroll", "Meeting preferences"));
                 page.view(self, page_width)
+            } else if let Some(page) = &settings.environments {
+                lifted = Some(("settings-environments-scroll", "Remote environments"));
+                page.view(&self.dock, page_width)
             } else if let Some(page) = &settings.devices {
                 lifted = Some(("settings-devices-scroll", "Device settings"));
                 page.view(self)

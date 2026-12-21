@@ -66,6 +66,7 @@ impl Dock {
     ) {
         self.maintenance.host = maintenance;
         self.devices = devices;
+        self.environments.host = owner.environments;
         self.backup.host = owner.backup;
         self.vault.host = owner.vault;
     }

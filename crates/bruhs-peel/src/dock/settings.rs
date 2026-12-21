@@ -5,6 +5,7 @@ pub(crate) mod code;
 pub mod devices;
 pub(crate) mod diagnostics;
 mod dialog;
+pub(crate) mod environments;
 pub(crate) mod labs;
 mod licenses;
 pub(crate) mod maintenance;
@@ -28,6 +29,7 @@ use peel::{input, Rgb, TextStyle};
 
 #[derive(Default)]
 pub(crate) struct OwnerServices {
+    pub(crate) environments: Option<Arc<dyn crate::EnvironmentHost>>,
     pub(crate) backup: Option<Arc<dyn crate::BackupHost>>,
     pub(crate) vault: Option<Arc<dyn crate::VaultHost>>,
 }
@@ -41,6 +43,7 @@ const INBOX: u64 = 3;
 const ARCHIVED: u64 = 4;
 const KEYBOARD: u64 = 5;
 const VAULT: u64 = 31;
+const ENVIRONMENTS: u64 = 32;
 const BACKUP: u64 = 30;
 const DIAGNOSTICS: u64 = 6;
 pub(super) const SHARING: u64 = 7;
@@ -122,6 +125,7 @@ pub(crate) enum Edit {
     Query(String),
     Wrap(Option<bool>),
     Browser(browser::Change),
+    Environments(Box<environments::Change>),
     Devices(devices::Change),
     Labs(labs::Change),
     Maintenance(maintenance::Change),
@@ -196,7 +200,9 @@ impl Offered {
             SCHEDULED => self.scheduled,
             LABS | MAINTENANCE => self.maintenance,
             MEETINGS => self.meetings,
-            VAULT | BACKUP | BROWSER | THEME | TYPEFACES => cfg!(target_os = "macos"),
+            VAULT | ENVIRONMENTS | BACKUP | BROWSER | THEME | TYPEFACES => {
+                cfg!(target_os = "macos")
+            }
             SHARING => self.phone || self.trusted,
             VOICE => self.voice,
             PROVIDERS => self.runtimes,
@@ -222,6 +228,7 @@ pub(super) struct Settings {
     labs: Option<labs::Page>,
     maintenance: Option<maintenance::Page>,
     vault: Option<Box<vault::Page>>,
+    pub(super) environments: Option<Box<environments::Page>>,
     backup: Option<Box<backup::Page>>,
     meetings: Option<meetings::Page>,
     restoring: bool,
@@ -271,6 +278,7 @@ impl AboutPage {
 impl Settings {
     pub(super) fn leave_about(&mut self, cx: &mut Context<Action>) {
         self.vault = None;
+        self.environments = None;
         self.backup = None;
         if self.about.take().is_some() {
             cx.cancel(NOTICES);
@@ -310,6 +318,7 @@ impl Settings {
             worktrees,
             notifications::search_entry(),
             (SCHEDULED,"Scheduled tasks","Agent workflows","automations schedule recurring jobs prompt"),
+            (ENVIRONMENTS,"Environments","Environments","remote environments SSH alias user host forwarding local port timeout connect disconnect"),
             (DEVICES,"Devices","Devices","thread agent device access permissions scan local iOS Apple simulator Android emulator start stop remote gateway Simlock hosts leases policy"),
             (BROWSER, "Browser", "Browser", "preview links search engine default profile page zoom appearance viewport recording frame rate fps key presses mouse clicks holds"),
             (LABS,"Labs","Labs","experimental guest links suggest next prompt suggestions simlock device hosts reuse worktree files checkout cache"),
@@ -486,6 +495,9 @@ impl Sidebar {
         if let Edit::Vault(event) = change {
             return self.edit_vault(event, cx);
         }
+        if let Edit::Environments(event) = change {
+            return self.edit_environments(*event, cx);
+        }
         if let Edit::Backup(event) = change {
             return self.edit_backup(event, cx);
         }
@@ -556,7 +568,11 @@ impl Sidebar {
             Edit::Devices(event) => self.edit_devices(event, cx),
             Edit::Browser(event) => self.edit_browser(event, cx),
             Edit::Theme(event) => self.theme_event(event, cx),
-            Edit::Labs(_) | Edit::Vault(_) | Edit::Backup(_) | Edit::Maintenance(_) => {
+            Edit::Labs(_)
+            | Edit::Environments(_)
+            | Edit::Vault(_)
+            | Edit::Backup(_)
+            | Edit::Maintenance(_) => {
                 unreachable!()
             }
             Edit::Meetings(event) => self.edit_meetings(event, cx),
@@ -661,6 +677,12 @@ impl Sidebar {
                         };
                         self.dock.overlay = Overlay::Settings(origin);
                         cx.focus_first_available(vec!["meetings-provider", "settings-meetings"]);
+                    }
+                    ENVIRONMENTS => {
+                        if inbox {
+                            self.dock.inbox.back(cx);
+                        }
+                        self.open_environments(origin, cx);
                     }
                     DEVICES => {
                         if inbox {
