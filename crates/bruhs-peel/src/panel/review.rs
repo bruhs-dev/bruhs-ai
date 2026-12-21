@@ -54,10 +54,11 @@ struct Content {
     body: String,
     columns: Vec<Columns>,
     gaps: Vec<usize>,
+    pairs: Vec<usize>,
 }
 
 impl Content {
-    fn from_hunks(file: &DiffFile) -> Self {
+    fn from_hunks(file: &DiffFile, split: bool) -> Self {
         let mut out = Self::default();
         if file.is_binary {
             out.body.push_str("Binary file\n");
@@ -76,7 +77,14 @@ impl Content {
                 let _ = writeln!(out.body, "{}", hunk.header);
                 out.columns.push([None, None]);
             }
-            for line in &hunk.lines {
+            let start = out.columns.len();
+            let mut append = |i: Option<usize>| {
+                let Some(i) = i else {
+                    out.columns.push([None, None]);
+                    out.body.push('\n');
+                    return;
+                };
+                let line = &hunk.lines[i];
                 out.columns.push([line.old_no, line.new_no]);
                 out.body.push(match line.kind {
                     LineKind::Context => ' ',
@@ -85,6 +93,20 @@ impl Content {
                 });
                 out.body.push_str(&line.text);
                 out.body.push('\n');
+            };
+            if split {
+                for (row, (old, new)) in bruhs_ui::diff::split_rows(&hunk.lines)
+                    .into_iter()
+                    .enumerate()
+                {
+                    out.pairs.push(start + 2 * row);
+                    append(old);
+                    append(new);
+                }
+            } else {
+                for i in 0..hunk.lines.len() {
+                    append(Some(i));
+                }
             }
         }
         out
@@ -101,19 +123,20 @@ struct File {
 }
 
 impl File {
-    fn new(file: DiffFile, raw: Option<(&str, Vec<Columns>)>) -> Self {
+    fn new(file: DiffFile, raw: Option<(&str, Vec<Columns>)>, split: bool) -> Self {
         let summary = FileSummary::new(&file);
         let line = bruhs_ui::diff::first_new_line(&file);
         let mut raw = raw.map(|(body, columns)| Content {
             body: body.to_owned(),
             columns,
             gaps: Vec::new(),
+            pairs: Vec::new(),
         });
         let review =
             if raw.is_some() && !file.is_binary && file.hunks.iter().all(|h| h.lines.is_empty()) {
                 raw.take().unwrap_or_default()
             } else {
-                Content::from_hunks(&file)
+                Content::from_hunks(&file, split)
             };
         Self {
             path: file.path,
@@ -151,6 +174,7 @@ impl Patch {
         message: &crate::snapshot::StoredMessage,
         root: Option<&str>,
         hide: bool,
+        split: bool,
     ) -> Self {
         let mut files = changed_files_from_tool_calls(message.edits(), root);
         if hide {
@@ -161,14 +185,25 @@ impl Patch {
             working_count: None,
             files: files
                 .into_iter()
-                .map(|file| File::new(file, None))
+                .map(|file| File::new(file, None, split))
                 .collect(),
             note: "No file changes in this turn".into(),
             fallback: String::new(),
         }
     }
 
+    #[cfg(test)]
     pub(super) fn working(root: &str, body: String, count: usize, truncated: bool) -> Self {
+        Self::working_layout(root, body, count, truncated, false)
+    }
+
+    pub(super) fn working_layout(
+        root: &str,
+        body: String,
+        count: usize,
+        truncated: bool,
+        split: bool,
+    ) -> Self {
         let note = if truncated {
             "Diff truncated because the working tree is large.".into()
         } else if count == 0 && body.is_empty() {
@@ -191,7 +226,7 @@ impl Patch {
                     files.clear();
                     break;
                 };
-                files.push(File::new(file, Some((block, columns))));
+                files.push(File::new(file, Some((block, columns)), split));
             }
         }
         let fallback = if files.is_empty() {
@@ -379,6 +414,7 @@ impl Panel {
         let mut scalars = 0;
         let mut columns = Vec::new();
         let mut gaps = Vec::new();
+        let mut pairs = Vec::new();
         let mut headers = Vec::new();
         let (mut add, mut del, mut viewed) = (0, 0, 0);
         let mut expand = true;
@@ -484,6 +520,7 @@ impl Panel {
                 scalars += content.body.chars().count();
                 body.push_str(&content.body);
                 gaps.extend(content.gaps.iter().map(|line| columns.len() + line));
+                pairs.extend(content.pairs.iter().map(|line| columns.len() + line));
                 columns.extend_from_slice(&content.columns);
             }
         }
@@ -511,7 +548,7 @@ impl Panel {
                 },
             )
             .with_plain_checks();
-        let (document, links) = patch_code(&body, &columns, &gaps, headers, colors);
+        let (document, links) = patch_code(&body, &columns, &gaps, headers, colors, &pairs);
         self.changes.links = links;
         self.document = (!self.rows.items().is_empty()).then_some(document);
     }

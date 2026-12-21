@@ -1002,3 +1002,44 @@ fn panel_turn_diff_inline_totals_use_light_theme_ink() {
         }
     }
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn panel_turn_diff_split_pairs_changed_lines_and_preserves_context_search() {
+    let (mut app, log) = test_model(None);
+    app.panel.service = Some(Arc::new(TestPanel));
+    app.panel
+        .apply_diff_preferences(Some(&json!({"split":true})));
+    let mut ui = Session::new(app, 1280., 740.);
+    send(&mut ui, "Review");
+    deliver(
+        &mut ui,
+        &log,
+        [
+            edit(
+                "a",
+                "demo.rs",
+                "common\none\ntwo\nend",
+                "common\nuno 🍊\nend",
+            ),
+            output("a", false),
+            Event::Done,
+        ],
+    );
+    assert!(open_latest(&mut ui));
+    let body = patch(&mut ui);
+    assert!(
+        body.contains("-one\n+uno 🍊\n-two\n\n"),
+        "saved split mode should pair edits and pad missing sides: {body:?}"
+    );
+    assert!(body.contains(" common\n common\n"));
+    assert!(ui.shortcut(
+        peel::Shortcut::character('f', false, false),
+        Some("panel-review")
+    ));
+    assert!(ui.input("panel-find", Input::Edit("common".into())));
+    assert_eq!(
+        ui.node("panel-find-count").unwrap().control.name(),
+        "1 of 1"
+    );
+}
