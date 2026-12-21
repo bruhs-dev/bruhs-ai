@@ -102,6 +102,9 @@ mod preview;
 #[path = "appkit/project_settings.rs"]
 mod project_settings;
 #[cfg(target_os = "macos")]
+#[path = "appkit/provider_setup.rs"]
+mod provider_setup;
+#[cfg(target_os = "macos")]
 #[path = "appkit/question.rs"]
 mod question;
 #[cfg(target_os = "macos")]
@@ -266,6 +269,9 @@ fn main() -> std::io::Result<()> {
             }
             Some("--project-settings") => {
                 return project_settings::run(args.next().expect("capture directory").into())
+            }
+            Some("--provider-setup") => {
+                return provider_setup::run(args.next().expect("capture directory").into())
             }
             Some("--crew") => return crew::run(args.next().expect("capture directory").into()),
             Some("--automations") => {

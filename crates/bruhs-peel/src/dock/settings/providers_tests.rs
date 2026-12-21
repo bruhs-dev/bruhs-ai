@@ -12,6 +12,9 @@ pub(crate) struct Host {
 }
 
 impl RuntimeHost for Host {
+    fn offers_setup(&self) -> bool {
+        true
+    }
     fn disabled(&self) -> std::io::Result<HashSet<AgentProvider>> {
         if self.fail {
             return Err(std::io::Error::other("denied"));
@@ -495,4 +498,58 @@ fn providers_switching_off_a_runtime_rechecks_only_threads_on_it() {
         calls.lock().unwrap().last(),
         Some(&(AgentProvider::Grok, crate::chat::AccountOperation::Recheck))
     );
+}
+
+#[test]
+fn settings_providers_offer_sign_in_only_for_the_selected_enabled_runtime() {
+    let host = Arc::new(Host::default());
+    let mut ui = open(&host);
+    run(&mut ui);
+    assert!(ui.node("provider-sign-in").is_none());
+    assert!(ui.input("provider-select-codex", Input::Activate));
+    assert!(
+        ui.node("provider-sign-in").is_some(),
+        "signed out runtime has no setup action"
+    );
+    assert!(ui.node("provider-install").is_none());
+    let Control::Button { action, .. } = &ui.node("provider-sign-in").unwrap().control else {
+        panic!()
+    };
+    let stale = action.clone();
+    assert!(ui.input("provider-select-claude", Input::Activate));
+    ui.dispatch(stale);
+    assert!(ui.node("provider-sign-in").is_none());
+    assert!(ui
+        .take_requests()
+        .into_iter()
+        .all(|request| request.delay().is_some()));
+    host.disabled.lock().unwrap().insert(AgentProvider::Codex);
+    assert!(ui.input(REFRESH, Input::Activate));
+    run(&mut ui);
+    assert!(ui.input("provider-select-codex", Input::Activate));
+    assert!(ui.node("provider-sign-in").is_none());
+}
+
+#[test]
+fn settings_provider_retries_are_scoped_to_the_original_selection() {
+    let host = Arc::new(Host::default());
+    let mut ui = open(&host);
+    run(&mut ui);
+    assert!(ui.input("provider-select-codex", Input::Activate));
+    assert!(ui.input("provider-sign-in", Input::Activate));
+    assert!(!ui.input("provider-sign-in", Input::Activate));
+    let mut requests = ui.take_requests();
+    assert_eq!(requests.len(), 1);
+    let failed = requests.pop().unwrap().run().unwrap();
+    assert!(ui.input("provider-select-claude", Input::Activate));
+    assert!(ui.input("provider-select-codex", Input::Activate));
+    assert!(ui.complete(failed));
+    assert!(ui.node("provider-error").is_none());
+    assert!(ui.node("provider-terminal").is_none());
+    assert!(ui.input("provider-sign-in", Input::Activate));
+    run(&mut ui);
+    assert!(title(&ui, "provider-error").contains("Sign-in"));
+    assert!(!ui.input("provider-terminal", Input::Activate));
+    assert!(ui.input("provider-select-claude", Input::Activate));
+    assert!(ui.node("provider-error").is_none());
 }
