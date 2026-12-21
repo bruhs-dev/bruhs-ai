@@ -212,8 +212,11 @@ fn main() -> std::io::Result<()> {
                 return environments::run(args.next().expect("capture directory").into())
             }
             Some("--backup") => return backup::run(args.next().expect("capture directory").into()),
+            Some("--meeting-dock") => {
+                return meetings::run(args.next().expect("capture directory").into(), true)
+            }
             Some("--meetings") => {
-                return meetings::run(args.next().expect("capture directory").into())
+                return meetings::run(args.next().expect("capture directory").into(), false)
             }
             Some("--move-in") => {
                 return move_in::run(args.next().expect("capture directory").into())

@@ -3,6 +3,7 @@ mod apple_text;
 mod area;
 mod cells;
 mod chrome;
+mod compact;
 mod decoration;
 mod disclosure;
 mod divider;
@@ -49,6 +50,7 @@ use objc2_foundation::{
 use std::{any::Any, cell::RefCell, collections::HashMap, io, rc::Rc};
 
 enum Event {
+    CompactTick,
     RowTooltip(rows::tooltip::Signal),
     Row(crate::RowPointer),
     Range(Retained<NSEvent>),
@@ -934,6 +936,7 @@ pub(super) fn run<M: App>(title: &str, width: u16, height: u16, model: M) -> io:
     });
     ui.set_announcer(announce);
     let mut host = Host {
+        compact: Default::default(),
         scrollbars,
         preview: None,
         tooltip: Default::default(),

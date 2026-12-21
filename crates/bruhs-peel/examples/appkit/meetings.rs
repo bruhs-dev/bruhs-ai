@@ -86,6 +86,7 @@ impl MeetingRecorder for Synthetic {
 }
 
 struct Scene {
+    compact: bool,
     recorder: Synthetic,
     root: bruhs_os::temp::TempDir,
     dir: PathBuf,
@@ -106,6 +107,9 @@ impl Scene {
             let v = control(w, key);
             v.scrollRectToVisible(v.bounds());
         };
+        if step >= 19 {
+            return self.dock_step(w, step);
+        }
         let ready = [
             "draft",
             "settings-search",
@@ -255,9 +259,19 @@ impl Scene {
                         .expect("accessible Stop")
                 };
                 assert_eq!(label.to_string(), "Stop recording");
+                if self.compact {
+                    press(w, "meeting-recording-collapse");
+                    return Some(19);
+                }
                 send_key(w, " ", 49, Mod::empty());
             }
             17 => {
+                if self.compact && w.isMiniaturized() {
+                    return Some(step);
+                }
+                if self.compact {
+                    assert!(dock_window().is_none());
+                }
                 capture("record-retry");
                 press(w, "meeting-recording-save");
             }
@@ -290,6 +304,77 @@ impl Scene {
         Some(step + 1)
     }
 
+    fn dock_step(&self, w: &objc2_app_kit::NSWindow, step: usize) -> Option<usize> {
+        if step == 20 || step == 22 {
+            assert!(dock_window().is_none());
+            if w.isMiniaturized() {
+                return Some(step);
+            }
+            assert_eq!(self.recorder.0.lock().expect("recorder").stops, 0);
+            press(w, "meeting-recording-collapse");
+            return Some(step + 1);
+        }
+        let dock = dock_window().expect("floating meeting dock");
+        assert_eq!(dock.frame().size, objc2_foundation::NSSize::new(280., 52.));
+        let stop = control(&dock, "meeting-recording-stop");
+        let expand = control(&dock, "meeting-recording-expand");
+        assert_eq!(
+            NSAccessibility::accessibilityLabel(&*stop)
+                .expect("stop label")
+                .to_string(),
+            "Stop recording"
+        );
+        assert_eq!(
+            NSAccessibility::accessibilityLabel(&*expand)
+                .expect("expand label")
+                .to_string(),
+            "Expand meeting dock"
+        );
+        assert!(expand.frame().size.height >= 44. && stop.frame().size.height >= 44.);
+        match step {
+            19 => {
+                if !w.isMiniaturized() {
+                    return Some(step);
+                }
+                send_key(&dock, "\t", 48, Mod::empty());
+                let first = dock.firstResponder().expect("panel keyboard focus");
+                send_key(&dock, "\t", 48, Mod::empty());
+                assert!(
+                    dock.firstResponder().as_deref() != Some(&*first),
+                    "panel Tab stayed on one control"
+                );
+                let elapsed = control(&dock, "compact-elapsed")
+                    .downcast::<NSTextField>()
+                    .expect("elapsed");
+                let timestamp = elapsed.stringValue().to_string();
+                assert!(timestamp.contains(':'), "missing elapsed time");
+                save_view(
+                    &dock.contentView().expect("panel"),
+                    &self.dir.join("compact.png"),
+                );
+                let origin = dock.frame().origin;
+                send_key(&dock, "\u{f703}", 124, Mod::empty());
+                assert_eq!(dock.frame().origin.x, origin.x + 10.);
+                return Some(24);
+            }
+            24 => {
+                let elapsed = control(&dock, "compact-elapsed")
+                    .downcast::<NSTextField>()
+                    .expect("clock");
+                assert_ne!(elapsed.stringValue().to_string(), "00:00");
+                send_key(&dock, "\u{1b}", 53, Mod::empty());
+                return Some(20);
+            }
+            21 => press(&dock, "meeting-recording-expand"),
+            23 => {
+                press(&dock, "meeting-recording-stop");
+                return Some(17);
+            }
+            _ => unreachable!(),
+        }
+        Some(step + 1)
+    }
+
     fn drive(self, step: usize) {
         let result = std::panic::catch_unwind(|| {
             assert!(Instant::now() < self.deadline, "Meetings stalled at {step}");
@@ -298,21 +383,40 @@ impl Scene {
         if let Ok(Some(next)) = result {
             DispatchQueue::main()
                 .after(
-                    DispatchTime::try_from(Duration::from_millis(110)).expect("dispatch delay"),
+                    DispatchTime::try_from(Duration::from_millis(if next == 24 {
+                        1250
+                    } else {
+                        110
+                    }))
+                    .expect("dispatch delay"),
                     move || self.drive(next),
                 )
                 .expect("schedule Meetings step");
             return;
         }
+        let compact = self.compact;
         drop(self);
         if result.is_ok() {
-            println!("AppKit Meetings settings passed");
+            if compact {
+                println!("AppKit meeting dock passed");
+            } else {
+                println!("AppKit Meetings settings passed");
+            }
         }
         std::process::exit(i32::from(result.is_err()));
     }
 }
 
-pub(super) fn run(dir: PathBuf) -> std::io::Result<()> {
+fn dock_window() -> Option<objc2::rc::Retained<objc2_app_kit::NSWindow>> {
+    let mtm = objc2::MainThreadMarker::new().expect("main thread");
+    objc2_app_kit::NSApplication::sharedApplication(mtm)
+        .windows()
+        .to_vec()
+        .into_iter()
+        .find(|window| window.title().to_string() == "Meeting dock" && window.isVisible())
+}
+
+pub(super) fn run(dir: PathBuf, compact: bool) -> std::io::Result<()> {
     let root = bruhs_os::temp::tempdir()?;
     let project = root.path().join("Orchard");
     fs::create_dir(&project)?;
@@ -347,6 +451,7 @@ pub(super) fn run(dir: PathBuf) -> std::io::Result<()> {
     )?;
     schedule_driver(true, move || {
         Scene {
+            compact,
             recorder,
             root,
             dir,

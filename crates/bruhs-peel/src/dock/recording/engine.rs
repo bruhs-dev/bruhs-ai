@@ -33,6 +33,7 @@ pub(crate) enum Phase {
 #[derive(Clone, Default)]
 pub(crate) struct ResultState {
     pub phase: Phase,
+    pub started: Option<std::time::Instant>,
     pub message: Option<&'static str>,
     pub saved: bool,
 }
@@ -40,6 +41,7 @@ impl Phase {
     fn message(self, message: &'static str) -> ResultState {
         ResultState {
             phase: self,
+            started: None,
             message: Some(message),
             saved: false,
         }
@@ -113,7 +115,14 @@ impl Engine {
                     return self.abandon(meeting.id);
                 }
                 match self.host.start(&meeting, &prefs) {
-                    Ok(session) if session.meeting_id == meeting.id => self.live(session),
+                    Ok(session) if session.meeting_id == meeting.id => {
+                        let mut live = self.live(session);
+                        let age = (EpochMs::now().as_f64() - meeting.started_at_ms).max(0.);
+                        live.started = std::time::Duration::try_from_secs_f64(age / 1000.)
+                            .ok()
+                            .and_then(|age| std::time::Instant::now().checked_sub(age));
+                        live
+                    }
                     Err(RecordingError::Rejected) => self.abandon(meeting.id),
                     _ => self.reconcile(&meeting.id),
                 }

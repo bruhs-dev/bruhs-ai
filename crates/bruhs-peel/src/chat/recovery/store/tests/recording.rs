@@ -321,3 +321,26 @@ fn meeting_recording_cache_retry_keeps_a_replacement_and_never_repeats_stop() {
         ["status", "preflight", "create", "start", "stop", "finish"]
     );
 }
+
+#[test]
+fn meeting_recording_compact_dock_expands_without_stopping_and_rejects_a_repeated_stop() {
+    let host = Host::default();
+    let (_dir, _path, mut ui) = open(&host, true);
+    assert!(ui.node("meeting-recording-collapse").is_none());
+    start(&mut ui);
+    assert!(
+        ui.node("meeting-recording-collapse").is_some(),
+        "The live meeting cannot move to a compact dock"
+    );
+    press(&mut ui, "meeting-recording-collapse");
+    assert!(ui.node("meeting-recording-expand").is_some());
+    press(&mut ui, "meeting-recording-expand");
+    assert!(ui.node("meeting-recording-stop").is_some());
+    assert_eq!(ui.take_focus(), Some("meeting-recording-collapse"));
+    press(&mut ui, "meeting-recording-collapse");
+    press(&mut ui, "meeting-recording-stop");
+    assert!(!ui.input("meeting-recording-stop", Input::Activate));
+    step(&mut ui);
+    assert!(ui.node("meeting-recording-expand").is_none());
+    assert!(ui.node("meeting-recording-collapse").is_none());
+}

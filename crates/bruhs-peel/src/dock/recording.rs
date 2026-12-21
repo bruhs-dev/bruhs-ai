@@ -19,6 +19,8 @@ const RECORDING: Key = "meeting-recording-work";
 const SETTINGS: Key = "meeting-recording-settings";
 const CHECK: Key = "meeting-recording-check";
 const START: Key = "meeting-recording-start";
+const COLLAPSE: Key = "meeting-recording-collapse";
+const EXPAND: Key = "meeting-recording-expand";
 const STOP: Key = "meeting-recording-stop";
 const SAVE: Key = "meeting-recording-save";
 const CANCEL: Key = "meeting-recording-cancel";
@@ -36,6 +38,7 @@ pub(crate) struct Recorder {
     engine: Option<Arc<Mutex<Engine>>>,
     alive: Arc<()>,
     path: Option<PathBuf>,
+    compact: bool,
     state: ResultState,
     busy: Option<&'static str>,
     review: Option<Review>,
@@ -85,6 +88,7 @@ pub(crate) enum Edit {
     Start,
     Check,
     Stop(CaptureSession),
+    Compact(CaptureSession, bool),
     Save,
     Done(ResultState),
 }
@@ -112,12 +116,25 @@ impl Sidebar {
                 return;
             }
             let saved = state.saved;
+            recorder.compact = false;
             recorder.state = state;
             if !modal && visible {
                 if saved {
                     self.refresh_recording_history(cx);
                 } else {
                     cx.focus(recorder.primary());
+                }
+            }
+            return;
+        }
+        if let Edit::Compact(expected, compact) = edit {
+            if !modal
+                && (!compact || recorder.busy.is_none())
+                && matches!(&recorder.state.phase,Phase::Live(session) if *session==expected)
+            {
+                recorder.compact = compact;
+                if !compact {
+                    cx.focus(COLLAPSE);
                 }
             }
             return;

@@ -103,6 +103,31 @@ fn note(key: Key, text: impl Into<String>) -> View<Action> {
 }
 
 impl Sidebar {
+    pub(crate) fn recording_panel(&self) -> Option<peel::CompactPanel> {
+        let recorder = &self.dock.recording;
+        if !recorder.compact || self.dock.open() || !matches!(recorder.state.phase, Phase::Live(_))
+        {
+            return None;
+        }
+        let busy = recorder.busy.is_some();
+        Some(peel::CompactPanel {
+            title: "Meeting dock",
+            status: if busy {
+                "Stopping"
+            } else if recorder.state.message.is_some() {
+                "Needs review"
+            } else {
+                "Live"
+            },
+            started: recorder.state.started,
+            expand: EXPAND,
+            expand_label: "Expand meeting dock",
+            action: STOP,
+            action_title: "Stop",
+            action_label: "Stop recording",
+            busy,
+        })
+    }
     pub(crate) fn recording_wrap(&self, body: View<Action>) -> View<Action> {
         if let Some(bar) = self.recording_bar() {
             column([body, bar]).gap(0)
@@ -114,7 +139,38 @@ impl Sidebar {
         let recorder = &self.dock.recording;
         let state = &recorder.state;
         let visible = self.dock.page == Page::Meetings;
-        let (name, mut actions) = if let Some(progress) = recorder.busy {
+        let (name, mut actions) = if let Phase::Live(id) = &state.phase {
+            let (key, title) = if recorder.compact {
+                (EXPAND, "Expand")
+            } else {
+                (COLLAPSE, "Compact")
+            };
+            (
+                recorder.busy.unwrap_or("● Recording meeting"),
+                vec![
+                    button(
+                        key,
+                        title,
+                        event(Edit::Compact(id.clone(), !recorder.compact)),
+                    )
+                    .width(88)
+                    .control_style(ControlStyle {
+                        accessibility_label: Some(
+                            if recorder.compact {
+                                "Expand meeting dock"
+                            } else {
+                                "Open meeting dock"
+                            }
+                            .into(),
+                        ),
+                        ..Default::default()
+                    }),
+                    button(STOP, "Stop recording", event(Edit::Stop(id.clone())))
+                        .enabled(recorder.busy.is_none())
+                        .width(136),
+                ],
+            )
+        } else if let Some(progress) = recorder.busy {
             (progress, vec![])
         } else {
             match &state.phase {
@@ -126,10 +182,6 @@ impl Sidebar {
                             .enabled(self.dock.meetings.prefs.is_some())
                             .width(152),
                     ],
-                ),
-                Phase::Live(id) => (
-                    "● Recording meeting",
-                    vec![button(STOP, "Stop recording", event(Edit::Stop(id.clone()))).width(136)],
                 ),
                 Phase::Finish(..) | Phase::Cache(_) => (
                     "Meeting not saved",
