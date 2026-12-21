@@ -223,6 +223,7 @@ pub(super) struct Settings {
     pub(super) expanded: bool,
     palette: Option<Box<themes::palette::Editor>>,
     choosing_theme: Option<crate::appearance::choices::Field>,
+    fonts_open: bool,
     query: String,
     results: Rows,
     about: Option<AboutPage>,
@@ -494,6 +495,14 @@ impl Sidebar {
     pub(super) fn show_appearance(&mut self, origin: Key, cx: &mut Context<Action>) {
         self.dock.settings = Settings::default();
         self.dock.overlay = Overlay::Settings(origin);
+        if cfg!(target_os = "macos") {
+            cx.focus("theme-scheme");
+        } else {
+            self.focus_width(cx);
+        }
+    }
+
+    fn focus_width(&self, cx: &mut Context<Action>) {
         cx.focus(match self.layout.width {
             ChatWidth::Comfortable => "width-comfortable",
             ChatWidth::Wide => "width-wide",
@@ -822,7 +831,10 @@ impl Sidebar {
                             self.dock.inbox.back(cx);
                         }
                         self.show_appearance(origin, cx);
-                        if id == TYPEFACES {
+                        if id == CHAT_WIDTH {
+                            self.focus_width(cx);
+                        } else if id == TYPEFACES {
+                            self.dock.settings.fonts_open = true;
                             cx.focus("settings-font-interface");
                         } else if id == THEME {
                             cx.focus("theme-scheme");

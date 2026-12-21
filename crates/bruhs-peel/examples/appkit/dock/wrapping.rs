@@ -238,6 +238,7 @@ fn typefaces(window: &NSWindow, folder: Option<&std::path::Path>) {
             chosen.title()
         );
     };
+    press(window, "appearance-advanced-fonts");
     choose("settings-font-interface", "Georgia");
     let title = control(window, "theme-scheme-label")
         .downcast::<NSTextField>()

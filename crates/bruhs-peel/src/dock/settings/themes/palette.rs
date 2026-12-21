@@ -16,6 +16,7 @@ const GUIDED: [Role; 2] = [Role::Canvas, Role::AccentFill];
 #[derive(Clone)]
 pub(crate) enum Event {
     New,
+    CopyPreset(ThemeFamily, Key),
     Library,
     Pick(u64),
     Edit,
@@ -36,16 +37,21 @@ fn send(event: Event) -> Action {
     act(Change::Palette(event))
 }
 
-pub(super) fn actions(width: f64) -> View<Action> {
-    let controls = [
-        button(ADD, "Add theme", send(Event::New)).height(36),
-        button(MANAGE, "Manage themes", send(Event::Library)).height(36),
-    ];
-    if width < 330. {
-        column(controls).gap(4).height(76)
-    } else {
-        row(controls).gap(8).height(36)
-    }
+pub(super) fn actions() -> View<Action> {
+    column([
+        button(ADD, "Add theme", send(Event::New))
+            .height(34)
+            .control_style(ControlStyle {
+                svg: Some(appearance::icon(icons::PLUS, "").bytes),
+                svg_size: Some(16),
+                text: appearance::theme().body,
+                ..Default::default()
+            }),
+        button(MANAGE, "Manage themes", send(Event::Library)).height(32),
+    ])
+    .gap(6)
+    .padding(4)
+    .height(80)
 }
 
 pub(in crate::dock::settings) struct Editor {
@@ -241,7 +247,22 @@ impl Sidebar {
         let choices = &mut self.layout.themes;
         let settings = &mut self.dock.settings;
         let Some(editor) = settings.palette.as_mut() else {
+            if !settings.appearance_active() {
+                return;
+            }
+            let origin = match &event {
+                Event::Library => MANAGE,
+                Event::CopyPreset(_, key) => *key,
+                _ => ADD,
+            };
             let page = match event {
+                Event::CopyPreset(family, _) => {
+                    let mut file = Choices::preset_palette(family);
+                    file.name.push_str(" copy");
+                    file.id.clear();
+                    cx.focus(NAME);
+                    Draft::start(file, Vec::new(), false, self.appearance)
+                }
                 Event::New => {
                     let (file, manual) = choices.new_palette();
                     cx.focus(NAME);
@@ -256,11 +277,7 @@ impl Sidebar {
             settings.choosing_theme = None;
             settings.palette = Some(Box::new(Editor {
                 nonce: nonce(),
-                origin: if matches!(page, Page::Library) {
-                    MANAGE
-                } else {
-                    ADD
-                },
+                origin,
                 page,
                 error: None,
             }));

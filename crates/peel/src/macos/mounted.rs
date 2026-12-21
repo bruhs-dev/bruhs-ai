@@ -639,6 +639,9 @@ impl Mounted {
                 let accessible = description.as_deref().unwrap_or(&name);
                 widget.setToolTip((image.is_some() || description.is_some()).then_some(accessible));
                 widget.setAccessibilityLabel(Some(accessible));
+                if let Some(cell) = widget.cell() {
+                    cell.setAccessibilityLabel(Some(accessible));
+                }
                 if let Some(text) = hints
                     .as_ref()
                     .map(|s| s.text)

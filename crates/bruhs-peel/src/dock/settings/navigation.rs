@@ -1,5 +1,23 @@
 use super::*;
 impl Settings {
+    pub(super) fn appearance_active(&self) -> bool {
+        !self.voice
+            && !self.diagnostics
+            && self.sharing.is_none()
+            && self.about.is_none()
+            && self.notifications.is_none()
+            && self.labs.is_none()
+            && self.maintenance.is_none()
+            && self.vault.is_none()
+            && self.backup.is_none()
+            && self.meetings.is_none()
+            && self.environments.is_none()
+            && self.devices.is_none()
+            && self.plugins.is_none()
+            && self.browser.is_none()
+            && !self.providers
+            && self.code.is_none()
+    }
     pub(super) fn navigation(
         &self,
         compact: bool,
@@ -108,25 +126,7 @@ impl Settings {
                 "Appearance",
                 icons::PALETTE,
                 APPEARANCE,
-                !inbox
-                    && !archived
-                    && !keyboard
-                    && !self.voice
-                    && !self.diagnostics
-                    && self.sharing.is_none()
-                    && self.about.is_none()
-                    && self.notifications.is_none()
-                    && self.labs.is_none()
-                    && self.maintenance.is_none()
-                    && self.vault.is_none()
-                    && self.backup.is_none()
-                    && self.meetings.is_none()
-                    && self.environments.is_none()
-                    && self.devices.is_none()
-                    && self.plugins.is_none()
-                    && self.browser.is_none()
-                    && !self.providers
-                    && self.code.is_none(),
+                !inbox && !archived && !keyboard && self.appearance_active(),
             ));
             content.push(link(
                 keyboard::LINK,

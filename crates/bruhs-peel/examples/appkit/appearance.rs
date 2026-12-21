@@ -7,7 +7,10 @@ use super::{
 };
 use bruhs_peel::chat::{desktop_with_files, DesktopServices, FileStore};
 use dispatch2::{DispatchQueue, DispatchTime};
-use objc2_app_kit::{NSEventModifierFlags as Mod, NSTextField};
+use objc2_app_kit::{
+    NSAccessibility, NSButton, NSEventModifierFlags as Mod, NSTableView, NSTextField,
+};
+use objc2_foundation::{NSIndexSet, NSSize};
 use std::{
     path::PathBuf,
     time::{Duration, Instant},
@@ -44,6 +47,12 @@ impl Scene {
             "theme-editor-save",
             "settings-theme-library",
             "draft",
+            "settings-theme-Ocean",
+            "settings-theme-Grove-Light",
+            "appearance-advanced-fonts",
+            "settings-font-code",
+            "settings-font-prompt",
+            "draft",
         ];
         if find_control(w, ready[step]).is_none() {
             return Some(step);
@@ -57,6 +66,9 @@ impl Scene {
             }
             1 => {
                 capture("original");
+                w.setContentSize(NSSize::new(680., 720.));
+                capture("narrow-original");
+                w.setContentSize(NSSize::new(1152., 814.));
                 press(w, "settings-add-theme");
             }
             2 => {
@@ -107,6 +119,166 @@ impl Scene {
             14 => {
                 assert_eq!(draft(w).string().to_string(), "Review the garden plan");
                 capture("chat");
+                assert!(shortcut(w, ",", 43, false));
+            }
+            15 => {
+                let pair = control(w, "settings-theme-Ocean")
+                    .downcast::<NSButton>()
+                    .expect("Blueberry button");
+                assert!(pair
+                    .accessibilityLabel()
+                    .expect("appearance control")
+                    .to_string()
+                    .contains("Use Blueberry for light and dark modes"));
+                pair.scrollRectToVisible(pair.bounds());
+                let cell = pair.cell().expect("theme button cell");
+                assert!(cell.isAccessibilityElement());
+                assert!(cell.isAccessibilityEnabled());
+                assert_eq!(
+                    cell.accessibilityLabel(),
+                    pair.accessibilityLabel(),
+                    "the exposed theme button cell needs its accessible name"
+                );
+                for key in [
+                    "settings-theme-copy-Ocean",
+                    "settings-theme-library",
+                    "settings-close",
+                    "settings-scheme-light",
+                ] {
+                    let button = control(w, key)
+                        .downcast::<NSButton>()
+                        .expect("appearance button");
+                    let name = button.accessibilityLabel().expect("accessible button");
+                    assert!(!name.is_empty(), "{key}");
+                    assert_eq!(
+                        button.cell().expect("button cell").accessibilityLabel(),
+                        Some(name),
+                        "{key}"
+                    );
+                }
+                assert!(pair.bounds().size.height >= 27.);
+                assert!(pair.visibleRect().size.height >= 27.);
+                assert!(w.makeFirstResponder(Some(&pair)));
+                send_key(w, " ", 49, Mod::empty());
+                assert!(w.firstResponder().as_deref() == Some(&*pair));
+                capture("pair");
+                press(w, "settings-theme-copy-Ocean");
+                assert!(control(w, "theme-editor-name")
+                    .downcast::<NSTextField>()
+                    .expect("preset copy")
+                    .stringValue()
+                    .to_string()
+                    .starts_with("Blueberry"));
+                escape();
+                assert!(
+                    w.firstResponder().as_deref()
+                        == Some(&*control(w, "settings-theme-copy-Ocean"))
+                );
+            }
+            16 => {
+                press(w, "settings-theme-Grove-Light");
+                for key in ["settings-theme-Grove-Light", "settings-theme-Ocean-Dark"] {
+                    let active = control(w, key).downcast::<NSButton>().expect("swatch");
+                    assert!(active.title().to_string().contains('✓'));
+                    assert!(active
+                        .accessibilityLabel()
+                        .expect("appearance control")
+                        .to_string()
+                        .contains("selected"));
+                }
+                capture("split");
+                press(w, "settings-scheme-light");
+                assert!(
+                    w.firstResponder().as_deref() == Some(&*control(w, "settings-scheme-light"))
+                );
+                capture("light");
+                press(w, "settings-scheme-dark");
+                press(w, "settings-theme-Bruhs");
+                press(w, "width-wide");
+                press(w, "settings-close");
+                assert!(shortcut(w, ",", 43, false));
+                assert!(control(w, "width-wide")
+                    .downcast::<NSButton>()
+                    .expect("appearance control")
+                    .title()
+                    .to_string()
+                    .contains('✓'));
+            }
+            17 => {
+                assert!(find_control(w, "settings-font-code").is_none());
+                let fonts = control(w, "appearance-advanced-fonts");
+                fonts.scrollRectToVisible(fonts.bounds());
+                press(w, "appearance-advanced-fonts");
+                assert!(w.firstResponder().as_deref() == Some(&*fonts));
+            }
+            18 => {
+                let code = control(w, "settings-font-code");
+                code.scrollRectToVisible(code.bounds());
+                capture("fonts");
+                w.setContentSize(NSSize::new(680., 720.));
+                code.scrollRectToVisible(code.bounds());
+                capture("narrow-fonts");
+                w.setContentSize(NSSize::new(1152., 814.));
+                press(w, "settings-font-code");
+                let list = control(w, "theme-choices")
+                    .downcast::<NSTableView>()
+                    .expect("typefaces");
+                assert!(w.firstResponder().as_deref() == Some(&*list));
+                let index = peel::FontFamily::available()
+                    .iter()
+                    .position(|face| face.name() == "Menlo")
+                    .expect("macOS Menlo")
+                    + 1;
+                list.selectRowIndexes_byExtendingSelection(
+                    &NSIndexSet::indexSetWithIndex(index),
+                    false,
+                );
+                enter(w);
+                press(w, "settings-separate-fonts");
+            }
+            19 => {
+                for key in [
+                    "settings-font-prompt",
+                    "settings-font-code",
+                    "settings-font-terminal",
+                ] {
+                    assert!(control(w, key)
+                        .downcast::<NSButton>()
+                        .expect("appearance control")
+                        .title()
+                        .to_string()
+                        .contains("Menlo"));
+                }
+                let terminal = control(w, "settings-font-terminal");
+                terminal.scrollRectToVisible(terminal.bounds());
+                capture("separate");
+                press(w, "appearance-advanced-fonts");
+                assert!(find_control(w, "settings-font-interface").is_none());
+                assert!(shortcut(w, "f", 3, false));
+                type_field(w, "settings-search", "interface font");
+                enter(w);
+                assert!(
+                    w.firstResponder().as_deref() == Some(&*control(w, "settings-font-interface"))
+                );
+                press(w, "settings-font-interface");
+                escape();
+                assert!(
+                    w.firstResponder().as_deref() == Some(&*control(w, "settings-font-interface"))
+                );
+                press(w, "settings-close");
+            }
+            20 => {
+                let chat = draft(w);
+                assert_eq!(chat.string().to_string(), "Review the garden plan");
+                assert_eq!(
+                    chat.font()
+                        .expect("prompt font")
+                        .familyName()
+                        .expect("prompt font family")
+                        .to_string(),
+                    "Menlo"
+                );
+                capture("shared-prompt");
                 return None;
             }
             _ => unreachable!(),

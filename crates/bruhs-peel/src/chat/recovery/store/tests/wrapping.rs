@@ -334,6 +334,7 @@ fn settings_typefaces_keep_separate_prompt_and_terminal_when_wrap_changes() {
     assert_eq!(read(&path)["fonts"], expected);
     let mut ui = window(dir.path(), &path).unwrap();
     assert!(ui.shortcut(peel::Shortcut::character(',', false, false), Some("draft")));
+    assert!(ui.input("appearance-advanced-fonts", Input::Activate));
     assert!(ui
         .node("settings-font-prompt")
         .unwrap()
@@ -699,4 +700,117 @@ fn terminal_drawer_commits_only_a_complete_resize_and_clamps_without_overwriting
     assert_eq!(height(&ui), start + 148.);
     save(&mut ui);
     assert_eq!(read(&path)["terminal_drawer_height"], 428);
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn settings_theme_pair_and_single_mode_keep_the_other_mode_and_width_across_restart() {
+    use peel::App;
+    let dir = bruhs_os::temp::tempdir().unwrap();
+    let path = fixture(dir.path());
+    let mut data = read(&path);
+    let themes = json!([{"bruhs-theme":1,"name":"Sky","modes":{"dark":{"canvas":"#152235"}}}]);
+    data["appearance"] = json!({"scheme":"dark","light_theme":"ember","extra":23});
+    data["custom_themes"] = json!({"dark":"sky","themes":themes,"foreign":9});
+    data["fonts"] = json!({"code":"Menlo","unknown":"preserved"});
+    fs::write(&path, serde_json::to_vec(&data).unwrap()).unwrap();
+    let mut ui = window(dir.path(), &path).unwrap();
+    assert!(ui.input("draft", Input::Edit("Keep this draft".into())));
+    assert!(ui.shortcut(peel::Shortcut::character(',', false, false), Some("draft")));
+    let previous = ui.model().theme().unwrap().window;
+    assert!(
+        ui.input("settings-theme-Ocean", Input::Activate),
+        "Appearance needs a paired Blueberry theme action"
+    );
+    assert_eq!(ui.take_focus(), Some("settings-theme-Ocean"));
+    for width in [1152., 680., 430.] {
+        let mut ui = Session::with_scroll_areas(Sidebar::fixture(), width, 720.);
+        assert!(ui.shortcut(peel::Shortcut::character(',', false, false), Some("draft")));
+        assert!(ui
+            .scroll_areas()
+            .iter()
+            .any(|area| area.key == "appearance-scroll"
+                && area.content_height > area.viewport.height));
+        for key in [
+            "settings-theme-Ocean",
+            "settings-theme-Grove-Light",
+            "settings-theme-Iris-Dark",
+        ] {
+            let rect = ui.node(key).expect("theme action").bounds;
+            assert!(
+                rect.height >= 28. && rect.width >= 80.,
+                "theme target {key} has collapsed to {rect:?}"
+            );
+        }
+    }
+    let blue = ui.model().theme().unwrap().window;
+    assert_ne!(blue, previous);
+    assert!(ui.input("settings-theme-Grove-Light", Input::Activate));
+    assert_eq!(ui.take_focus(), Some("settings-theme-Grove-Light"));
+    assert_eq!(ui.model().theme().unwrap().window, blue);
+    assert!(ui.input("width-wide", Input::Activate));
+    save(&mut ui);
+    drop(ui);
+    let saved = read(&path);
+    assert_eq!(
+        saved["appearance"],
+        json!({"scheme":"dark","light_theme":"grove","dark_theme":"ocean","extra":23})
+    );
+    assert_eq!(
+        saved["custom_themes"],
+        json!({"dark":null,"themes":themes,"foreign":9})
+    );
+    assert_eq!(saved["fonts"], data["fonts"]);
+    assert_eq!(saved["chat_width"], "wide");
+    let mut ui = window(dir.path(), &path).unwrap();
+    assert_eq!(ui.model().theme().unwrap().window, blue);
+    assert!(ui.shortcut(peel::Shortcut::character(',', false, false), Some("draft")));
+    for key in [
+        "settings-theme-Ocean-Dark",
+        "settings-theme-Grove-Light",
+        "width-wide",
+    ] {
+        assert!(ui.node(key).unwrap().control.name().contains('✓'), "{key}");
+    }
+    assert!(!ui
+        .node("settings-theme-Ocean-Light")
+        .unwrap()
+        .control
+        .name()
+        .contains('✓'));
+    assert!(ui.input("theme-scheme", Input::Activate));
+    assert!(ui.input("theme-choices", Input::Open(1)));
+    assert!(!ui.model().theme().unwrap().dark);
+    assert!(ui.input("settings-close", Input::Activate));
+    assert_eq!(
+        ui.model().threads[&ui.model().current].draft,
+        "Keep this draft"
+    );
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn settings_fonts_disclosure_cancels_the_picker_and_search_reveals_the_nested_control() {
+    let dir = bruhs_os::temp::tempdir().unwrap();
+    let path = fixture(dir.path());
+    let mut ui = window(dir.path(), &path).unwrap();
+    assert!(ui.shortcut(peel::Shortcut::character(',', false, false), Some("draft")));
+    assert!(
+        ui.input("appearance-advanced-fonts", Input::Activate),
+        "missing Fonts disclosure"
+    );
+    assert_eq!(ui.take_focus(), Some("appearance-advanced-fonts"));
+    assert!(ui.input("settings-font-code", Input::Activate));
+    assert!(ui.node("theme-choices").is_some());
+    assert!(ui.input("appearance-advanced-fonts", Input::Activate));
+    assert!(ui.node("theme-choices").is_none());
+    assert!(ui.node("settings-font-code").is_none());
+    assert!(ui.input("settings-search", Input::Edit("interface font".into())));
+    assert!(ui.input("settings-search", Input::Activate));
+    assert_eq!(ui.take_focus(), Some("settings-font-interface"));
+    assert!(ui.input("settings-font-interface", Input::Activate));
+    assert!(ui.input("theme-choices", Input::Cancel));
+    assert_eq!(ui.take_focus(), Some("settings-font-interface"));
+    assert!(ui.input("settings-close", Input::Activate));
+    assert!(ui.take_requests().is_empty());
 }

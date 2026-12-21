@@ -25,7 +25,11 @@ impl Sidebar {
                 .height(36)
                 .control_style(ControlStyle {
                     text: theme.body,
-                    leading: true,
+                    leading: !cfg!(target_os = "macos"),
+                    accessibility_label: Some(format!(
+                        "Chat width, {name}{}",
+                        if selected { ", selected" } else { "" }
+                    )),
                     ..Default::default()
                 })
                 .background(if selected {
@@ -37,7 +41,30 @@ impl Sidebar {
         });
         let mut sections = Vec::new();
         if cfg!(target_os = "macos") {
-            sections.push(self.theme_settings(width));
+            let heading = label("width-heading", "Chat width").height(28);
+            let widths = if width >= 500. {
+                row([heading, row(buttons).gap(4).width(390)])
+                    .gap(8)
+                    .center_items()
+                    .height(36)
+            } else {
+                column([heading, column(buttons).gap(4).height(116)])
+                    .gap(4)
+                    .height(148)
+            };
+            return column(
+                [
+                    self.theme_settings(width),
+                    column([widths, self.wrap_settings()])
+                        .padding(12)
+                        .gap(12)
+                        .background(theme.surface)
+                        .corner_radius(10),
+                    self.font_settings(width),
+                ]
+                .map(themes::sized),
+            )
+            .gap(18);
         }
         sections.extend([
             label("width-heading", "Chat width").height(28),
