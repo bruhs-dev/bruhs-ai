@@ -61,6 +61,9 @@ impl crate::chat::DesktopServices {
     }
 }
 impl History {
+    pub(super) fn pending(&self) -> bool {
+        self.local_pending || self.linked_pending
+    }
     pub(super) fn nested(&self) -> bool {
         self.chooser.is_some() || self.models.is_some() || self.detail.is_some()
     }
@@ -324,7 +327,8 @@ impl Usage {
         } else {
             state.local_pending = false;
         }
-        self.refreshing = state.local_pending || state.linked_pending;
+        let background = !self.refreshing;
+        self.refreshing &= state.pending();
         match result {
             Ok(report) if linked => {
                 state.environments.clone_from(&report.environments);
@@ -332,7 +336,7 @@ impl Usage {
             }
             Ok(report) => state.local = Some(report),
             Err(reason) => {
-                if !self.limits.active {
+                if !self.limits.active && !background {
                     cx.announce(&reason);
                 }
                 self.error = Some(reason);
@@ -350,15 +354,23 @@ impl Usage {
         if let Some(report) = &self.data {
             state.chart.refresh(report, self.period);
         }
-        self.render_history();
+        self.render_table(background);
     }
     pub(super) fn render_history(&mut self) {
+        self.render_table(false);
+    }
+    fn render_table(&mut self, preserve_keys: bool) {
         let Some(data) = &self.data else {
             return;
         };
         if self.history.chart.visible() {
-            self.history.table =
-                table::Table::new(data, self.metric(), self.period, &mut self.history.next);
+            self.history.table = table::Table::new(
+                data,
+                self.metric(),
+                self.period,
+                &mut self.history.next,
+                preserve_keys.then_some(&self.history.table),
+            );
         }
         let mut text = TextBuffer::default();
         let total = summary(&data.report);

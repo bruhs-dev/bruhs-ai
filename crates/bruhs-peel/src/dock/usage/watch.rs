@@ -58,8 +58,8 @@ impl Usage {
         match event {
             Edit::Reconcile if self.watch.running => {
                 Watch::schedule(cx);
-                if self.history_visible() && !self.refreshing {
-                    self.read_history(cx);
+                if self.history_visible() && !self.history.pending() {
+                    self.load_history(true, cx);
                 }
             }
             Edit::Journal(alive) if self.watch.feed.is_some() => {

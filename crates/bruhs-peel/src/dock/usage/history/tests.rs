@@ -370,3 +370,31 @@ fn usage_visible_history_reconciles_after_thirty_seconds_and_stops_on_close() {
     }
     assert!(ui.node("usage-body").is_none());
 }
+
+#[test]
+fn usage_reconciliation_keeps_the_current_model_list_available() {
+    let mut ui = board();
+    let mut jobs = ui.take_requests();
+    let tick = jobs.remove(
+        jobs.iter()
+            .position(|r| r.delay() == Some(std::time::Duration::from_secs(30)))
+            .unwrap(),
+    );
+    for r in jobs.into_iter().filter(|r| r.delay().is_none()) {
+        assert!(ui.complete(r.run().unwrap()));
+    }
+    assert!(ui.complete(tick.run().unwrap()));
+    assert!(
+        ui.input("usage-inspect", Input::Activate) && ui.node(MODELS).is_some(),
+        "background reconciliation blocked model inspection"
+    );
+    let jobs = pending(&mut ui);
+    assert_eq!(jobs.len(), 2);
+    for r in jobs {
+        assert!(ui.complete(r.run().unwrap()));
+    }
+    assert!(ui.input(MODELS, Input::Open(1)));
+    assert!(body(&ui, "usage-model-report").starts_with("Lab\n"));
+    assert!(ui.dismiss_dialog());
+    assert_eq!(ui.take_focus(), Some(MODELS));
+}

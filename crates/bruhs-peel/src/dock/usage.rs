@@ -161,12 +161,12 @@ impl Usage {
         self.read_history(cx);
     }
     fn read_history(&mut self, cx: &mut Context<Action>) {
+        self.refreshing = self.load.is_some();
         self.load_history(true, cx);
     }
     fn load_history(&mut self, linked: bool, cx: &mut Context<Action>) {
         self.watch.dirty = false;
         self.error = None;
-        self.refreshing = self.load.is_some();
         let Some(load) = self.load.clone() else {
             return;
         };

@@ -9,6 +9,7 @@ use std::sync::Arc;
 pub(super) struct Host(pub(super) tokio::runtime::Handle);
 
 #[cfg(test)]
+#[path = "limits/tests.rs"]
 mod tests;
 
 fn subscribe(

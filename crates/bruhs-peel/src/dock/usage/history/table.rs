@@ -38,21 +38,33 @@ impl Table {
         metric: Metric,
         period: Period,
         next: &mut u64,
+        previous: Option<&Self>,
     ) -> Self {
         let total = summary(&data.report);
         let ranked = ranked_models(&data.report, metric);
         let peak = ranked.first().map(|r| r.total);
         let mut items = Vec::new();
         let mut keys = Vec::new();
+        let known: std::collections::HashMap<_, _> = previous
+            .into_iter()
+            .flat_map(|t| &t.keys)
+            .map(|(id, k)| ((k.provider, k.model.as_str()), *id))
+            .collect();
         let mut entries = BTreeMap::new();
         for (index, r) in ranked.into_iter().enumerate() {
-            *next += 1;
-            keys.push((*next, r.key()));
+            let id = known
+                .get(&(r.provider, r.model))
+                .copied()
+                .unwrap_or_else(|| {
+                    *next += 1;
+                    *next
+                });
+            keys.push((id, r.key()));
             let fraction = share(r.total, &total, metric).map_or_else(|| "—".into(), percentage);
             let cost = row_cost(r.total);
             let tokens = processed(r.total);
             items.push(
-                Item::new(*next, r.model)
+                Item::new(id, r.model)
                     .detail(format!(
                         "{} · {} turns · {cost} · {tokens} tokens",
                         r.provider.label(),
@@ -61,7 +73,7 @@ impl Table {
                     .trailing(fraction.clone()),
             );
             entries.insert(
-                *next,
+                id,
                 Row {
                     number: index + 1,
                     provider: r.provider,

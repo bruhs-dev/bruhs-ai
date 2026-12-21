@@ -45,7 +45,7 @@ impl LimitHost for Fixture {
             let events = events.clone();
 
             Box::pin(std::future::poll_fn(move |cx| {
-                let mut state = events.lock().unwrap();
+                let mut state = events.lock().expect("usage journal");
                 if std::mem::take(&mut state.dirty) {
                     return std::task::Poll::Ready(true);
                 }
@@ -619,7 +619,7 @@ impl Scene {
                     .stringValue()
                     .to_string();
                 assert!(text.contains("Codex") && text.contains("tokens"), "{text}");
-                let mut events = self.events.lock().unwrap();
+                let mut events = self.events.lock().expect("usage journal");
                 if let Some((previous, linked)) = &events.before {
                     assert_eq!(events.linked, *linked);
                     if text == *previous {
@@ -727,9 +727,15 @@ pub(super) fn run(dir: PathBuf) -> io::Result<()> {
     let local = events.clone();
     let remote = events.clone();
     let services = DesktopServices::from(FileStore::new(|_, _| unreachable!(), |_| false))
-        .with_usage_history(move |q| Ok(history(q, true, local.lock().unwrap().before.is_some())))
+        .with_usage_history(move |q| {
+            Ok(history(
+                q,
+                true,
+                local.lock().expect("usage journal").before.is_some(),
+            ))
+        })
         .with_linked_usage(move |q| {
-            remote.lock().unwrap().linked += 1;
+            remote.lock().expect("usage journal").linked += 1;
             history(q, false, false)
         })
         .with_usage_limits(Fixture {
