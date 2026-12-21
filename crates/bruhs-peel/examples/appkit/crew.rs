@@ -27,42 +27,9 @@ use std::{
 
 const DRAFT: &str = "Preserve this chat";
 const MESSAGE: &str = "When should we pick the apples?";
-fn fixture() -> ReactiveSnapshot {
-    let mut s = ReactiveSnapshot {
-        protocol: bruhs_models::crew::CREW_PROTOCOL,
-        ..Default::default()
-    };
-    for (id, name, job) in [
-        (
-            "ada",
-            "Ada",
-            "Summarize field notes and suggest next steps.",
-        ),
-        ("sol", "Sol", "Track the harvest calendar."),
-    ] {
-        s.agents.push(bruhs_models::reactive::ReactiveAgent {
-            id: id.into(),
-            name: name.into(),
-            instructions: job.into(),
-            model: bruhs_models::agent::AgentProvider::Claude
-                .default_model()
-                .expect("Claude model")
-                .into(),
-            project_path: String::new(),
-            enabled: true,
-            memory: "Talk to the orchard manager before setting dates.".into(),
-        });
-        s.bruhs.push(serde_json::from_value(serde_json::json!({"agent_id":id,"name":name,"look":{},"access":{"level":"ask"},"status":"asleep"})).expect("synthetic bruh"));
-    }
-    s.bruhs[0].unread = 137;
-    s.bruhs[0].next_wake_ms = Some(bruhs_models::EpochMs::saturating_from_i64(
-        1_800_000_000_000,
-    ));
-    s.bruhs[1].status = bruhs_models::crew::BruhStatus::Paused;
-    s.rooms.push(serde_json::from_value(serde_json::json!({"room":{"id":"orchard","name":"Harvest","members":["ada","sol"],"lead":"ada"}})).expect("synthetic room"));
-    s.proposals.push(serde_json::from_value(serde_json::json!({"id":"field-note","created_at":1,"status":"pending","change":{"type":"set_memory","agent_id":"ada","memory":"Check the weather before harvesting."}})).expect("synthetic proposal"));
-    s
-}
+#[path = "crew/fixture.rs"]
+mod fixture;
+use fixture::fixture;
 #[derive(Default)]
 struct Page {
     sent: Mutex<Vec<ComputerInput>>,
@@ -229,6 +196,9 @@ enum Step {
     Editor,
     Saved,
     Reloaded,
+    Questions,
+    QuestionsNarrow,
+    Reply,
     Browser(usize),
     NarrowBrowser,
     WideBrowser,
@@ -665,7 +635,35 @@ fn advance(step: Step, directory: &Path, host: &Host) -> Option<Step> {
             assert!(find_control(window, "crew-computer-open").is_none());
             capture(window, directory, "computer-off");
             press(window, "crew-conversation");
-            host.saved.lock().expect("crew fixture").bruhs[0].computer = true;
+            fixture::add_questions(&mut host.saved.lock().expect("crew fixture"));
+            press(window, "crew-refresh");
+            Some(Step::Questions)
+        }
+        Step::Questions => {
+            assert_eq!(field("crew-write").string().to_string(), MESSAGE);
+            capture(window, directory, "questions");
+            window.setContentSize(objc2_foundation::NSSize::new(680., 720.));
+            Some(Step::QuestionsNarrow)
+        }
+        Step::QuestionsNarrow => {
+            capture(window, directory, "questions-narrow");
+            fixture::open_reply(&field("crew-transcript"));
+            Some(Step::Reply)
+        }
+        Step::Reply => {
+            assert!(field("crew-transcript")
+                .string()
+                .to_string()
+                .contains("Orange 🍊"));
+            let reply = field("crew-write");
+            assert!(window.firstResponder().as_deref() == Some(&*reply));
+            assert!(reply.string().is_empty());
+            replace(&reply, "West");
+            capture(window, directory, "question-reply");
+            press(window, "crew-conversation");
+            assert_eq!(field("crew-write").string().to_string(), MESSAGE);
+            window.setContentSize(objc2_foundation::NSSize::new(1280., 820.));
+            fixture::restore(&mut host.saved.lock().expect("crew fixture"));
             press(window, "crew-refresh");
             Some(Step::Reloaded)
         }

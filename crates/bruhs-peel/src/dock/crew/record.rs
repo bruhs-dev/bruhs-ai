@@ -26,6 +26,76 @@ pub(super) fn card(item: &OutboxItem) -> String {
     text
 }
 
+fn chat_card(
+    buffer: &mut TextBuffer,
+    links: &mut Vec<peel::TextAction<Action>>,
+    item: &OutboxItem,
+    rev: u64,
+) {
+    let theme = appearance::theme();
+    let padding = 12;
+    buffer.set_paragraph(Some(peel::Paragraph {
+        inset: padding,
+        end_inset: padding,
+        line_height: 21,
+        decoration: Some(peel::TextDecoration::Background {
+            color: theme.surface,
+            radius: 7,
+            padding_x: padding,
+            padding_y: 10,
+            border: Some(appearance::card_ring(theme.surface)),
+        }),
+        ..Default::default()
+    }));
+    if item.approval.is_some() {
+        buffer.push_styled(&card(item), theme.body);
+    } else {
+        buffer.push_styled(&item.title, theme.body);
+        if !item.message.is_empty() {
+            buffer.push_styled("\n", theme.body);
+            buffer.push_styled(&item.message, theme.secondary);
+        }
+    }
+    if item.resolved_at.is_some() && item.approval.is_none() {
+        buffer.push_styled("\n", theme.body);
+        let answer = item
+            .answer
+            .as_ref()
+            .map_or_else(|| "Dismissed".to_owned(), |a| format!("You answered: {a}"));
+        buffer.push_styled(&answer, theme.secondary);
+    }
+    if item.is_open_question()
+        && item
+            .approval
+            .as_ref()
+            .is_none_or(|a| a.state == ApprovalState::Waiting)
+    {
+        let (label, verb) = if item.approval.is_some() {
+            ("Review", "Review")
+        } else {
+            ("Reply", "Reply to")
+        };
+        buffer.push_styled("\n", theme.body);
+        let start = buffer.snapshot().utf16_len();
+        buffer.push_styled(
+            label,
+            peel::TextStyle {
+                underline: true,
+                ..theme.body
+            },
+        );
+        let end = buffer.snapshot().utf16_len();
+        links.push(peel::TextAction::new(
+            start..end,
+            format!("{verb} {}", item.title),
+            edit(Edit::Request(rev, item.id.clone())),
+        ));
+    }
+    buffer.push_styled("\n", theme.body);
+    buffer.set_paragraph(None);
+    buffer.push("\n\n");
+}
+
 impl Crew {
     pub(super) fn requests(&self) -> Vec<Request<'_>> {
         let Some(b) = self.bruh() else {
@@ -78,13 +148,19 @@ impl Crew {
         }
     }
     pub(super) fn render_record(&mut self) {
+        let mut links = Vec::new();
         self.detail = if let Some(agent) = self.agent() {
-            Some(self.bruh_record(agent))
+            Some(self.bruh_record(agent, &mut links))
         } else {
             self.room().map(|room| self.room_record(room))
         };
+        self.links = links.into();
     }
-    fn bruh_record(&self, a: &ReactiveAgent) -> TextSnapshot {
+    fn bruh_record(
+        &self,
+        a: &ReactiveAgent,
+        links: &mut Vec<peel::TextAction<Action>>,
+    ) -> TextSnapshot {
         let mut buffer = TextBuffer::default();
         match self.tab {
             #[cfg(target_os = "macos")]
@@ -171,6 +247,9 @@ impl Crew {
                         }
                         TranscriptItem::Review { prompt, .. } => {
                             line(&mut buffer, "Waiting for review · Open Requests", &prompt)
+                        }
+                        TranscriptItem::Card { item } if cfg!(target_os = "macos") => {
+                            chat_card(&mut buffer, links, &item, self.rev);
                         }
                         TranscriptItem::Card { item } => line(&mut buffer, &a.name, &card(&item)),
                     }

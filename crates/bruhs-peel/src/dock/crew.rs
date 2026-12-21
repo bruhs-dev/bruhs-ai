@@ -79,6 +79,7 @@ pub(crate) enum Edit {
     Earlier,
     History(Target, Result<Arc<History>, String>),
     Tab(Tab),
+    Request(u64, String),
     Next,
     Draft(String, Option<usize>),
     MoveMention(bool),
@@ -132,6 +133,7 @@ pub(crate) struct Crew {
     messages: Vec<RoomMessage>,
     cursor: Option<String>,
     detail: Option<TextSnapshot>,
+    links: std::rc::Rc<[peel::TextAction<Action>]>,
     loading: bool,
     fetching: bool,
     error: Option<String>,
@@ -628,6 +630,19 @@ impl Sidebar {
                 page.switch(page.tab, (page.index + 1) % page.count(), cx)
             }
             _ if !writable => {}
+            Edit::Request(rev, id) if page.tab == Tab::Chat && page.rev == rev => {
+                let index = page.requests().iter().position(|r| {
+                    matches!(r, record::Request::Item(item) if item.id == id && item.kind == OutboxKind::Ask)
+                });
+                if let Some(index) = index {
+                    page.switch(Tab::Requests, index, cx);
+                    if page.question().is_some() {
+                        cx.focus(WRITE);
+                    } else {
+                        cx.focus("crew-decline");
+                    }
+                }
+            }
             Edit::Draft(value, caret) => {
                 if let Some(question) = page.question() {
                     page.answers.insert(question.to_owned(), value);

@@ -419,6 +419,11 @@ impl Crew {
                 detail.clone(),
             );
             if cfg!(target_os = "macos") && self.tab == Tab::Chat && self.bruh().is_some() {
+                let transcript = if enabled {
+                    transcript.text_actions(self.links.clone())
+                } else {
+                    transcript
+                };
                 parts.push(reading_column(transcript.control_style(ControlStyle {
                     fill: Some(appearance::theme().window),
                     text_padding: Some((0, 10)),
