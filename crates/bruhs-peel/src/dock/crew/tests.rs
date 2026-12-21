@@ -177,8 +177,8 @@ impl AutomationHost for Host {
                 effort,
             } => {
                 let b = s.bruhs.iter_mut().find(|b| b.agent_id == agent_id).unwrap();
-                assert_eq!(b.look, look);
-                assert_eq!(b.effort, effort);
+                b.look = look;
+                b.effort = effort;
                 b.access = access;
             }
             ReactiveCommand::SetComputer { agent_id, on } => {

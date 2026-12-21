@@ -167,11 +167,17 @@ pub(super) fn commit(
             effort,
         } => {
             let old = current_settings(&now, agent_id).ok_or(STALE)?;
-            if old.look != *look
-                || old.effort != *effort
-                || old.access == *access
-                || level_unavailable(access.level, AgentProvider::for_model(&old.model)).is_some()
-                || access.can_deliver && access.level != AccessLevel::Full
+            let profile_changed = old.look != *look || old.effort != *effort;
+            if (profile_changed && !cfg!(target_os = "macos"))
+                || (!profile_changed && old.access == *access)
+                || (old.effort != *effort
+                    && effort.as_deref().is_some_and(|v| {
+                        !bruhs_models::logic::run_place::CLAUDE_EFFORTS.contains(&v)
+                    }))
+                || (old.access != *access
+                    && (level_unavailable(access.level, AgentProvider::for_model(&old.model))
+                        .is_some()
+                        || access.can_deliver && access.level != AccessLevel::Full))
             {
                 return Err(STALE.into());
             }
@@ -278,12 +284,18 @@ pub(super) fn commit(
     let result = checked(host.change(command.clone())?)?;
     let confirmed = match command {
         DeleteRoom { id } => !result.rooms.iter().any(|r| r.room.id == id),
+        #[cfg(target_os = "macos")]
+        Apply {
+            change: ReactiveChange::SaveAgent { agent },
+        } => result.agents.contains(&agent),
         SetBruh {
-            agent_id, access, ..
-        } => result
-            .bruhs
-            .iter()
-            .any(|b| b.agent_id == agent_id && b.access == access),
+            agent_id,
+            access,
+            look,
+            effort,
+        } => result.bruhs.iter().any(|b| {
+            b.agent_id == agent_id && b.access == access && b.look == look && b.effort == effort
+        }),
         SetComputer { agent_id, on } => result
             .bruhs
             .iter()
@@ -294,4 +306,38 @@ pub(super) fn commit(
         return Err("Couldn’t verify this change. Refresh before trying again.".into());
     }
     Ok(result)
+}
+
+#[cfg(target_os = "macos")]
+pub(super) fn finish_settings(
+    host: &dyn AutomationHost,
+    before: &ReactiveSnapshot,
+    fresh: &ReactiveSnapshot,
+    expected: &BruhSettings,
+    command: ReactiveCommand,
+) -> Result<Arc<ReactiveSnapshot>, String> {
+    let (agent_id, partial) = match &command {
+        ReactiveCommand::SetComputer { agent_id, .. } =>
+            (agent_id,"Earlier changes were saved. Couldn’t confirm Computer. Refresh before trying again."),
+        ReactiveCommand::SetBruh { agent_id, .. } =>
+            (agent_id,"The identity was saved. Couldn’t confirm the remaining settings. Refresh before trying again."),
+        _ => return Err(STALE.into()),
+    };
+    let old = before
+        .agents
+        .iter()
+        .find(|a| &a.id == agent_id)
+        .ok_or(partial)?;
+    let agent = fresh
+        .agents
+        .iter()
+        .find(|a| &a.id == agent_id)
+        .ok_or(partial)?;
+    if before.protocol != fresh.protocol
+        || old.project_path != agent.project_path
+        || current_settings(fresh, agent_id).as_ref() != Some(expected)
+    {
+        return Err(partial.into());
+    }
+    commit(host, fresh, command).map_err(|_| partial.to_owned())
 }

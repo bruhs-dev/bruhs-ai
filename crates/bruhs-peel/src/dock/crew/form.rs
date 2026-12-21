@@ -6,6 +6,8 @@ pub(super) struct Review {
     pub title: &'static str,
     pub summary: TextSnapshot,
     pub command: ReactiveCommand,
+    #[cfg(target_os = "macos")]
+    pub follow_up: Vec<(BruhSettings, ReactiveCommand)>,
 }
 
 impl Review {
@@ -16,6 +18,8 @@ impl Review {
             title,
             summary: text.snapshot().start_at_top(true),
             command,
+            #[cfg(target_os = "macos")]
+            follow_up: Vec::new(),
         }
     }
 }
@@ -32,7 +36,7 @@ pub(super) struct Form {
     pub dirty: bool,
     pub discarding: bool,
     #[cfg(target_os = "macos")]
-    pub create: Option<create::Creation>,
+    pub profile: Option<create::Profile>,
 }
 
 impl Crew {
@@ -91,7 +95,12 @@ impl Crew {
             dirty: false,
             discarding: false,
             #[cfg(target_os = "macos")]
-            create: None,
+            profile: if room || new {
+                None
+            } else {
+                self.bruh()
+                    .map(|state| create::Profile::existing(state, self.snapshot.protocol))
+            },
         });
         cx.focus("crew-name");
     }
@@ -129,8 +138,12 @@ impl Crew {
             ));
         }
         #[cfg(target_os = "macos")]
-        if let Some(create) = &form.create {
-            return create.review(form, name);
+        if let Some(create) = &form.profile {
+            return if form.new {
+                create.review(form, name)
+            } else {
+                create.settings_review(self, form, name)
+            };
         }
         if form.instructions.trim().is_empty() {
             return Err("Describe the bruh’s job.");
@@ -414,7 +427,7 @@ impl Crew {
             Err(e) => self.error = Some(e.into()),
         }
     }
-    fn close(&mut self, cx: &mut Context<Action>) {
+    pub(super) fn close(&mut self, cx: &mut Context<Action>) {
         cx.cancel(MODELS);
         self.review = None;
         self.form = None;
@@ -500,13 +513,27 @@ impl Crew {
                         return;
                     };
                     let command = review.command.clone();
+                    #[cfg(target_os = "macos")]
+                    let follow_up = review.follow_up.clone();
                     let state = self.snapshot.clone();
                     let rev = self.rev;
                     self.saving = cx.submit(SAVE, move || {
-                        edit(Edit::Saved(
-                            rev,
-                            service::commit(host.as_ref(), &state, command),
-                        ))
+                        let result = service::commit(host.as_ref(), &state, command);
+                        #[cfg(target_os = "macos")]
+                        let result = result.and_then(|fresh| {
+                            follow_up
+                                .into_iter()
+                                .try_fold(fresh, |snapshot, (expected, next)| {
+                                    service::finish_settings(
+                                        host.as_ref(),
+                                        &state,
+                                        &snapshot,
+                                        &expected,
+                                        next,
+                                    )
+                                })
+                        });
+                        edit(Edit::Saved(rev, result))
                     });
                 }
                 _ => {}
@@ -515,15 +542,16 @@ impl Crew {
         }
         let Some(form) = &mut self.form else { return };
         #[cfg(target_os = "macos")]
-        if let Edit::Create(change) = event {
+        if let Edit::Profile(change) = event {
             if !form.discarding && create::apply(form, change, cx) {
                 self.dialog_error = None;
             }
             return;
         }
         #[cfg(target_os = "macos")]
-        if matches!(event, Edit::Cancel) && form.create.as_ref().is_some_and(|c| c.open) {
-            create::apply(form, create::Change::Expand(false), cx);
+        if matches!(event, Edit::Cancel) && form.profile.as_ref().is_some_and(|c| c.open.is_some())
+        {
+            create::apply(form, create::Change::Expand(None), cx);
             return;
         }
         match event {
@@ -532,7 +560,7 @@ impl Crew {
                     form.choices = Arc::unwrap_or_clone(choices);
                     if form.new && form.model.is_empty() {
                         #[cfg(target_os = "macos")]
-                        if form.create.is_some() {
+                        if form.profile.is_some() {
                             form.model = create::default_model(form);
                             return;
                         }
@@ -583,7 +611,7 @@ impl Crew {
                             .map_or(0, |i| (i + 1) % form.choices.len());
                         form.model.clone_from(&form.choices[i]);
                         #[cfg(target_os = "macos")]
-                        if let Some(create) = form.create.as_mut() {
+                        if let Some(create) = form.profile.as_mut() {
                             create.effort = None;
                         }
                     }

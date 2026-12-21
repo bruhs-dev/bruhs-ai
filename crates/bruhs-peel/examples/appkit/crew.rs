@@ -204,6 +204,9 @@ enum Step {
     Narrow,
     Restore,
     Crew,
+    Settings,
+    SettingsNarrow,
+    ProfileReview,
     Room,
     Workflows,
     Returned,
@@ -215,6 +218,8 @@ enum Step {
     NarrowBrowser,
     WideBrowser,
     Empty,
+    EmptyNarrow,
+    EmptyRestored,
     Create,
     CreateNarrow,
     CreateRestore,
@@ -227,7 +232,8 @@ fn advance(step: Step, directory: &Path, host: &Host) -> Option<Step> {
     let window = &*window;
     let ready = match step {
         Step::Chat => "draft",
-        Step::Empty => "crew-empty",
+        Step::Settings | Step::SettingsNarrow | Step::ProfileReview => "crew-effort",
+        Step::Empty | Step::EmptyNarrow | Step::EmptyRestored => "crew-empty",
         Step::Create
         | Step::CreateNarrow
         | Step::CreateRestore
@@ -248,6 +254,18 @@ fn advance(step: Step, directory: &Path, host: &Host) -> Option<Step> {
         control(window, key)
             .downcast::<NSTextView>()
             .expect("Crew text")
+    };
+    let measure_press = |key: &'static str| {
+        let start = Instant::now();
+        press(window, key);
+        window
+            .contentView()
+            .expect("Crew content")
+            .displayIfNeeded();
+        eprintln!(
+            "Crew input through display {key} {} us",
+            start.elapsed().as_micros()
+        );
     };
     let esc = || send_key(window, "\u{1b}", 53, Mod::empty());
     match step {
@@ -363,6 +381,82 @@ fn advance(step: Step, directory: &Path, host: &Host) -> Option<Step> {
             assert!(window.makeFirstResponder(Some(&editor)));
             replace(&editor, MESSAGE);
             capture(window, directory, "bruh");
+            measure_press("crew-edit");
+            Some(Step::Settings)
+        }
+        Step::Settings => {
+            let name = control(window, "crew-name");
+            assert!(find_control(window, "crew-write").is_none());
+            assert!(name.visibleRect().size.height >= 30.);
+            assert!(control(window, "crew-edit").visibleRect().size.height >= 24.);
+            capture(window, directory, "settings");
+            assert!(find_control(window, "crew-folder").is_none());
+            let effort = control(window, "crew-effort");
+            assert_eq!(
+                NSAccessibility::accessibilityLabel(&*effort)
+                    .expect("accessible effort")
+                    .to_string(),
+                "Effort, Default"
+            );
+            window.setContentSize(objc2_foundation::NSSize::new(680., 720.));
+            Some(Step::SettingsNarrow)
+        }
+        Step::SettingsNarrow => {
+            capture(window, directory, "settings-narrow");
+            measure_press("crew-model");
+            let models = control(window, "crew-model-list")
+                .downcast::<NSTableView>()
+                .expect("model list");
+            assert!(models.numberOfRows() > 1);
+            assert!(window.firstResponder().as_deref() == Some(&*models));
+            capture(window, directory, "settings-models");
+            esc();
+            assert!(find_control(window, "crew-model-list").is_none());
+            measure_press("crew-effort");
+            let list = control(window, "crew-effort-list")
+                .downcast::<NSTableView>()
+                .expect("effort list");
+            assert_eq!(list.numberOfRows(), 6);
+            assert!(window.firstResponder().as_deref() == Some(&*list));
+            capture(window, directory, "settings-effort");
+            assert_eq!(list.selectedRow(), 0);
+            for _ in 0..3 {
+                send_key(window, "\u{f701}", 125, Mod::empty());
+            }
+            assert_eq!(list.selectedRow(), 3);
+            enter(window);
+            assert!(find_control(window, "crew-effort-list").is_none());
+            measure_press("crew-effort");
+            let reopened = control(window, "crew-effort-list")
+                .downcast::<NSTableView>()
+                .expect("current effort");
+            assert_eq!(reopened.selectedRow(), 3);
+            esc();
+            assert!(find_control(window, "crew-effort-list").is_none());
+            window.setContentSize(objc2_foundation::NSSize::new(1280., 820.));
+            Some(Step::ProfileReview)
+        }
+        Step::ProfileReview => {
+            let computer = control(window, "crew-profile-computer");
+            computer.scrollRectToVisible(computer.bounds());
+            assert!(computer.visibleRect().size.height >= 18.);
+            capture(window, directory, "settings-access");
+            let review = control(window, "crew-review");
+            review.scrollRectToVisible(review.bounds());
+            assert!(review.visibleRect().size.height >= 30.);
+            let swatch = control(window, "crew-color-2");
+            assert!(swatch.visibleRect().size.height >= 26.);
+            measure_press("crew-color-2");
+            capture(window, directory, "settings-face");
+            measure_press("crew-review");
+            let text = field("crew-review-text").string().to_string();
+            assert!(text.contains(bruhs_models::crew::BruhColor::ALL[2].label()));
+            assert!(text.contains("Effort · high"));
+            capture(window, directory, "settings-review");
+            esc();
+            esc();
+            press(window, "crew-discard");
+            assert_eq!(field("crew-write").string().to_string(), MESSAGE);
             press(window, "crew-resume-all");
             let review = field("crew-review-text").string().to_string();
             assert!(review.contains("Sol") && !review.contains("Ada"));
@@ -409,6 +503,9 @@ fn advance(step: Step, directory: &Path, host: &Host) -> Option<Step> {
             esc();
             press(window, "crew-conversation");
             assert_eq!(field("crew-write").string().to_string(), MESSAGE);
+            let list = control(window, "crew-list")
+                .downcast::<NSTableView>()
+                .expect("Crew list");
             assert!(window.makeFirstResponder(Some(&list)));
             for _ in 0..2 {
                 send_key(window, "\u{f701}", 125, Mod::empty());
@@ -439,7 +536,7 @@ fn advance(step: Step, directory: &Path, host: &Host) -> Option<Step> {
             let summary = field("crew-review-text").string().to_string();
             assert!(summary.contains("Hand work to Sol"), "{summary}");
             esc();
-            press(window, "crew-edit");
+            measure_press("crew-edit");
             capture(window, directory, "room-settings");
             press(window, "crew-delete-room");
             assert!(field("crew-review-text")
@@ -660,7 +757,31 @@ fn advance(step: Step, directory: &Path, host: &Host) -> Option<Step> {
         }
         Step::Empty => {
             capture(window, directory, "empty");
-            press(window, "crew-new-bruh");
+            for (key, enabled) in [("crew-welcome-bruh", true), ("crew-welcome-room", false)] {
+                let button = control(window, key)
+                    .downcast::<objc2_app_kit::NSButton>()
+                    .expect("welcome button");
+                assert_eq!(button.isEnabled(), enabled);
+                assert!(
+                    button.bounds().size.width >= 85. && button.visibleRect().size.height >= 30.
+                );
+                assert!(
+                    NSAccessibility::accessibilityLabel(&*button)
+                        .expect("welcome action label")
+                        .length()
+                        > 0
+                );
+            }
+            window.setContentSize(objc2_foundation::NSSize::new(680., 720.));
+            Some(Step::EmptyNarrow)
+        }
+        Step::EmptyNarrow => {
+            capture(window, directory, "empty-narrow");
+            window.setContentSize(objc2_foundation::NSSize::new(1280., 820.));
+            Some(Step::EmptyRestored)
+        }
+        Step::EmptyRestored => {
+            measure_press("crew-welcome-bruh");
             Some(Step::Create)
         }
         Step::Create => {
@@ -729,7 +850,7 @@ fn advance(step: Step, directory: &Path, host: &Host) -> Option<Step> {
             Some(Step::ConfirmCreate)
         }
         Step::ConfirmCreate => {
-            press(window, "crew-review");
+            measure_press("crew-review");
             let text = field("crew-review-text").string().to_string();
             assert!(text.contains("Private folder") && text.contains("Read only"));
             capture(window, directory, "create-review");

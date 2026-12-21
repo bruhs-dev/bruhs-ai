@@ -428,6 +428,16 @@ impl Sidebar {
         }
     }
     pub(super) fn workspace_action(&mut self, event: Event, cx: &mut Context<Action>) {
+        #[cfg(target_os = "macos")]
+        if self.dock.page == Page::Crew
+            && matches!(
+                event,
+                Event::Chat | Event::Apps | Event::AgentsTab(_) | Event::OpenSearch
+            )
+            && !self.leave_profile(cx)
+        {
+            return;
+        }
         let archived = self.dock.archived();
         match event {
             Event::Dispatch(key) => self.dispatch_command(key, cx),

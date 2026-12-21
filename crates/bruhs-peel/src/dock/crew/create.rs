@@ -1,11 +1,18 @@
+mod editor;
+mod panel;
 use super::*;
+use bruhs_models::logic::run_place::CLAUDE_EFFORTS;
 use bruhs_models::{agent::DEFAULT_AGENT_MODEL, roles::ResolvedRole};
+use editor::Picker;
 use peel::{Rgb, RowMark};
 
 #[derive(Clone)]
 pub(crate) enum Change {
     Folder(String),
-    Expand(bool),
+    Permission(access::Choice),
+    Effort(u64),
+    Expand(Option<Picker>),
+    Model(u64),
     Role(u64),
     Look(Look),
     Face(BruhColor),
@@ -13,14 +20,17 @@ pub(crate) enum Change {
 }
 
 fn change(value: Change) -> Action {
-    edit(Edit::Create(value))
+    edit(Edit::Profile(value))
 }
 
-pub(super) struct Creation {
+pub(super) struct Profile {
     roles: Vec<ResolvedRole>,
     role: Option<usize>,
-    pub open: bool,
+    pub open: Option<Picker>,
     pub effort: Option<String>,
+    access: BruhAccess,
+    computer: bool,
+    protocol: u32,
     look: BruhLook,
     previews: Previews,
 }
@@ -58,17 +68,54 @@ pub(super) fn default_model(f: &Form) -> String {
 
 pub(super) fn apply(form: &mut Form, ev: Change, cx: &mut Context<Action>) -> bool {
     let fallback = default_model(form);
-    let Some(create) = form.create.as_mut() else {
+    let Some(create) = form.profile.as_mut() else {
         return false;
     };
     match ev {
-        Change::Folder(path) => form.project = path,
-        Change::Expand(open) => {
-            create.open = open;
-            cx.focus(if open { "crew-role-list" } else { "crew-role" });
+        Change::Permission(choice) => {
+            if form.new || !create.permission(choice, &form.model, create.protocol) {
+                return false;
+            }
+        }
+        Change::Folder(path) if form.new => form.project = path,
+        Change::Folder(_) => return false,
+        Change::Effort(i) if !form.new && create.open == Some(Picker::Effort) => {
+            let Some(choice) = std::iter::once(None)
+                .chain(CLAUDE_EFFORTS.map(Some))
+                .nth(usize::try_from(i).unwrap_or(usize::MAX))
+            else {
+                return false;
+            };
+            create.effort = choice.map(str::to_owned);
+            create.open = None;
+            cx.focus("crew-effort");
+        }
+        Change::Effort(_) => return false,
+        Change::Expand(next) => {
+            if let Some(picker) = next.or(create.open) {
+                let (button, list, _) = picker.keys();
+                cx.focus(if next.is_some() { list } else { button });
+            }
+            create.open = next;
             return false;
         }
-        Change::Role(id) if create.open => {
+        Change::Model(i) if create.open == Some(Picker::Model) => {
+            let Some(next) = usize::try_from(i)
+                .ok()
+                .and_then(|index| form.choices.get(index))
+            else {
+                return false;
+            };
+            create.open = None;
+            cx.focus("crew-model");
+            if next == &form.model {
+                return false;
+            }
+            form.model.clone_from(next);
+            create.effort = None;
+        }
+        Change::Model(_) => return false,
+        Change::Role(id) if form.new && create.open == Some(Picker::Role) => {
             let index = usize::try_from(id).ok().and_then(|i| i.checked_sub(1));
             if let Some(i) = index {
                 let Some(role) = create.roles.get(i) else {
@@ -84,7 +131,7 @@ pub(super) fn apply(form: &mut Form, ev: Change, cx: &mut Context<Action>) -> bo
                 create.effort = None;
             }
             create.role = index;
-            create.open = false;
+            create.open = None;
             cx.focus("crew-role");
         }
         Change::Role(_) => return false,
@@ -102,16 +149,30 @@ pub(super) fn apply(form: &mut Form, ev: Change, cx: &mut Context<Action>) -> bo
     true
 }
 
-impl Creation {
+impl Profile {
     pub(super) fn new(roles: Vec<ResolvedRole>) -> Self {
-        let look = BruhLook::default();
+        Self::from_parts(roles, BruhLook::default(), None)
+    }
+
+    pub(super) fn existing(state: &BruhState, protocol: u32) -> Self {
+        let mut profile = Self::from_parts(vec![], state.look.clone(), state.effort.clone());
+        profile.access.clone_from(&state.access);
+        profile.computer = state.computer;
+        profile.protocol = protocol;
+        profile
+    }
+
+    fn from_parts(roles: Vec<ResolvedRole>, look: BruhLook, effort: Option<String>) -> Self {
         Self {
             roles,
             previews: Previews::new(&look),
             look,
-            open: false,
+            open: None,
+            access: BruhAccess::default(),
+            computer: false,
+            protocol: 0,
             role: None,
-            effort: None,
+            effort,
         }
     }
 
@@ -195,7 +256,7 @@ fn face(key: Key, name: &str, mark: Arc<RowMark>, size: u16) -> View<Action> {
             ..Default::default()
         })
 }
-impl Creation {
+impl Profile {
     fn face_editor(&self, compact: bool) -> View<Action> {
         let appearance = appearance::controls();
         let looks = ["crew-look-left", "crew-look-front", "crew-look-right"];
@@ -275,6 +336,11 @@ impl Creation {
                 }))
             .gap(2)
             .height(54);
+        let states = if compact {
+            states
+        } else {
+            row([states.width(298), spacer()]).gap(0).height(54)
+        };
         let fields = column([
             caption("crew-look-label", "Look"),
             selector,
@@ -302,43 +368,6 @@ impl Creation {
                 .height(252)
         }
     }
-    fn picker(&self) -> View<Action> {
-        let selected = self
-            .role
-            .and_then(|i| self.roles.get(i))
-            .map_or("None", |r| r.name.as_str());
-        let btn = button("crew-role", selected, change(Change::Expand(!self.open)))
-            .control_style(ControlStyle {
-                leading: true,
-                trailing_caption: Some((
-                    if self.open { "⌃" } else { "⌄" }.into(),
-                    appearance::theme().secondary,
-                )),
-                ..appearance::outline(&appearance::theme(), surface())
-            })
-            .background(appearance::surface_ring(surface(), 5))
-            .corner_radius(8)
-            .expanded(self.open)
-            .accessibility(format!("Start from role, {selected}"))
-            .height(32);
-        if !self.open {
-            return btn;
-        }
-        let rows = Rows::new(
-            std::iter::once(Item::new(0, "None")).chain(
-                self.roles
-                    .iter()
-                    .enumerate()
-                    .map(|(i, role)| Item::new(i as u64 + 1, role.name.as_str())),
-            ),
-        )
-        .expect("unique role positions");
-        let list = list_box("crew-role-list", "Start from role", rows, |i| {
-            change(Change::Role(i))
-        })
-        .height(112);
-        column([btn, list]).gap(4).height(148)
-    }
     pub(super) fn dialog(&self, crew: &Crew, f: &Form, bounds: Rect) -> Dialog<Action> {
         let theme = appearance::theme();
         let width = (bounds.width - 48.).clamp(0., 672.);
@@ -347,6 +376,7 @@ impl Creation {
             fill: Some(appearance::surface_ring(surface(), 5)),
             ..appearance::outline(&theme, surface())
         };
+        let title = "New bruh";
         let mut fields = vec![
             caption("crew-label", "Name"),
             peel::input("crew-name", "", &f.fields.name, |s| edit(Edit::Name(s)))
@@ -370,6 +400,8 @@ impl Creation {
                 text_padding: Some((10, 8)),
                 ..field()
             }),
+        ];
+        fields.extend([
             caption("crew-folder-label", "Working folder"),
             peel::input("crew-folder", "Optional", &f.project, |s| {
                 change(Change::Folder(s))
@@ -380,35 +412,13 @@ impl Creation {
                 accessibility_label: Some("Working folder".into()),
                 ..field()
             }),
-        ];
+        ]);
         if f.project.trim().is_empty() {
             fields.push(caption("crew-project", "Bruhs makes a private folder."));
         }
         fields.push(caption("crew-role-label", "Start from role"));
-        fields.push(self.picker());
-        let model = if f.model.is_empty() {
-            "Choose a model"
-        } else {
-            &f.model
-        };
-        let effort = self
-            .effort
-            .as_ref()
-            .map_or_else(String::new, |e| format!("   Effort: {e}"));
-        fields.push(
-            button(
-                "crew-model",
-                format!("Model: {model}{effort}"),
-                edit(Edit::NextModel),
-            )
-            .enabled(!f.choices.is_empty())
-            .control_style(ControlStyle {
-                text: theme.secondary,
-                leading: true,
-                ..Default::default()
-            })
-            .height(24),
-        );
+        fields.push(self.picker(Picker::Role, f));
+        fields.push(self.picker(Picker::Model, f));
         fields.push(caption("crew-face-label", "Face"));
         fields.push(self.face_editor(width < 460.));
         let body = column(fields).gap(9).padding_xy(16, 8);
@@ -422,7 +432,7 @@ impl Creation {
         );
         let mut parts = vec![
             row([
-                heading("crew-title", "New bruh"),
+                heading("crew-title", title),
                 spacer(),
                 button("crew-create-close", "×", edit(Edit::Cancel))
                     .control_style(ControlStyle {
@@ -437,8 +447,7 @@ impl Creation {
             .height(40)
             .padding_xy(16, 0)
             .center_items(),
-            body.scroll_y_fit("crew-create-scroll")
-                .scroll_label("New bruh"),
+            body.scroll_y_fit("crew-create-scroll").scroll_label(title),
         ];
         parts.extend(error);
         parts.push(

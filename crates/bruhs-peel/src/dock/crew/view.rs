@@ -96,7 +96,15 @@ impl Crew {
     fn mac_tabs(&self, enabled: bool, compact: bool) -> View<Action> {
         let controls = appearance::controls();
         let surface = appearance::theme().window;
-        let choice = |key, title, tab| (key, title, edit(Edit::Tab(tab)), self.tab == tab);
+        let editing = self.profile_open();
+        let choice = |key, title, tab| {
+            (
+                key,
+                title,
+                edit(Edit::Tab(tab)),
+                !editing && self.tab == tab,
+            )
+        };
         let memory = self.proposals().len();
         let requests = self.requests().len();
         let memory = if memory > 99 {
@@ -120,6 +128,13 @@ impl Crew {
         let requests = choice("crew-requests", &requests, Tab::Requests);
         let access = choice("crew-access", "Access", Tab::Access);
         let settings = button("crew-edit", "Settings", edit(Edit::Modify))
+            .toggled(editing)
+            .background(if editing {
+                appearance::theme().selection
+            } else {
+                surface
+            })
+            .corner_radius(6)
             .enabled(enabled)
             .width(84)
             .height(28);
@@ -265,6 +280,55 @@ impl Crew {
         ));
         row(parts).center_items().height(32).gap(6).padding_xy(6, 0)
     }
+    fn welcome(&self, enabled: bool, pane_width: f64) -> View<Action> {
+        let theme = appearance::theme();
+        let room_block = new_room_block(Some(self.snapshot.protocol), self.snapshot.bruhs.len());
+        let centered = |text| ControlStyle {
+            text,
+            centered: true,
+            wrap_label: true,
+            ..Default::default()
+        };
+        let width = if pane_width >= 376. {
+            336
+        } else if pane_width >= 312. {
+            272
+        } else {
+            208
+        };
+        let action = |key, name: &'static str, room: bool| {
+            let reason = if room { room_block } else { None };
+            button(key, name, edit(Edit::New(room)))
+                .control_style(ControlStyle {
+                    centered: true,
+                    text: theme.body,
+                    ..appearance::outline(&theme, theme.window)
+                })
+                .background(theme.window)
+                .corner_radius(8)
+                .accessibility(
+                    reason.map_or_else(|| name.to_string(), |message| format!("{name}, {message}")),
+                )
+                .enabled(enabled && reason.is_none())
+                .width(90)
+                .height(32)
+        };
+        let text_height = if width < 280 { 100 } else { 60 };
+        let message = column([
+            label("crew-empty", "Your crew").control_style(centered(peel::TextStyle {size:14, ..theme.heading})).height(20),
+            label("crew-explainer", "Bruhs are agents that keep working on their own. Make one, or a room for a few to share.")
+                .control_style(centered(peel::TextStyle {size:14, ..theme.secondary})).height(text_height),
+            row([spacer(),action("crew-welcome-bruh", "New bruh", false),action("crew-welcome-room", NEW_ROOM, true),spacer()]).gap(8).height(32),
+        ]).gap(6).width(width).height(text_height + 64);
+        column([
+            spacer(),
+            row([spacer(), message, spacer()])
+                .gap(0)
+                .height(text_height + 64),
+            spacer(),
+        ])
+        .gap(0)
+    }
     fn controls(&self, enabled: bool) -> View<Action> {
         let room = enabled
             && new_room_block(Some(self.snapshot.protocol), self.snapshot.bruhs.len()).is_none();
@@ -288,6 +352,13 @@ impl Crew {
         if self.bruh().is_some() && cfg!(target_os = "macos") {
             #[cfg(target_os = "macos")]
             parts.push(self.mac_tabs(enabled, compact));
+            #[cfg(target_os = "macos")]
+            if let Some(form) = self.form.as_ref().filter(|f| !f.new) {
+                if let Some(profile) = &form.profile {
+                    parts.push(profile.panel(self, form, compact));
+                    return;
+                }
+            }
         } else if self.bruh().is_some() {
             let count = self.requests().len();
             let proposals = self.proposals().len();
@@ -458,8 +529,8 @@ impl Crew {
         #[cfg(target_os = "macos")]
         if self.review.is_none() {
             if let Some(form) = self.form.as_ref().filter(|f| !f.discarding) {
-                if let Some(create) = &form.create {
-                    return Some(create.dialog(self, form, bounds));
+                if let Some(create) = &form.profile {
+                    return form.new.then(|| create.dialog(self, form, bounds));
                 }
             }
         }
@@ -659,7 +730,13 @@ impl Sidebar {
         let page = &self.dock.crew;
         let enabled = self.can_change_automations() && page.writable();
         if let Some(tabs) = self.agents_tabs() {
-            return column([tabs, page.toolbar(enabled), page.list()]).gap(4);
+            let body = if page.targets.is_empty() && !page.loading && page.error.is_none() {
+                column([note("crew-no-members", NO_BRUHS_YET).height(20), spacer()])
+                    .padding_xy(6, 0)
+            } else {
+                page.list()
+            };
+            return column([tabs, page.toolbar(enabled), body]).gap(4);
         }
         column([page.controls(enabled), page.list(), page.stop_all(enabled)])
             .padding(8)
@@ -768,12 +845,20 @@ impl Sidebar {
                     );
                 }
             }
-            page.content(&mut parts, enabled, compact || narrow);
+            page.content(
+                &mut parts,
+                enabled,
+                compact || narrow || (page.profile_open() && pane_width < 784.),
+            );
             #[cfg(target_os = "macos")]
-            page.screen(&mut parts, pane_width, bounds.height, compact);
-            if page.routine_agent().is_some() {
+            if !page.profile_open() {
+                page.screen(&mut parts, pane_width, bounds.height, compact);
+            }
+            if page.routine_agent().is_some() && !page.profile_open() {
                 self.automation_content(&mut parts, compact);
             }
+        } else if cfg!(target_os = "macos") && page.error.is_none() {
+            parts.push(page.welcome(enabled, pane_width));
         } else if page.error.is_none() {
             parts.push(heading("crew-empty", NO_BRUHS_YET).height(36));
             parts.push(note(
@@ -785,7 +870,9 @@ impl Sidebar {
             .gap(if compact { 6 } else { 10 })
             .padding(if compact { 10 } else { 18 });
         #[cfg(target_os = "macos")]
-        let main = if page.tab == Tab::Computer && main.natural_height() > bounds.height {
+        let main = if (page.tab == Tab::Computer || page.targets.is_empty())
+            && main.natural_height() > bounds.height
+        {
             main.scroll_y_fit("crew-computer-scroll")
                 .scroll_label("Computer")
         } else {

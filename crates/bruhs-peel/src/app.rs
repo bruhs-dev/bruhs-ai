@@ -89,6 +89,10 @@ impl App for Sidebar {
 
     fn cancel(&self, focus: Key) -> Option<Action> {
         if self.dock.open() {
+            #[cfg(target_os = "macos")]
+            if let Some(back) = self.dock.profile_escape() {
+                return Some(back);
+            }
             return self.dock.theme_css_escape(focus);
         }
         if self.dock.page.away() {

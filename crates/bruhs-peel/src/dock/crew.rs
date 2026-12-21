@@ -87,7 +87,7 @@ pub(crate) enum Edit {
     Review(Intent),
     New(bool),
     #[cfg(target_os = "macos")]
-    Create(create::Change),
+    Profile(create::Change),
     Modify,
     Models(u64, Result<Arc<Vec<String>>, String>),
     Name(String),
@@ -139,6 +139,10 @@ pub(crate) struct Crew {
 }
 
 impl Crew {
+    fn profile_open(&self) -> bool {
+        cfg!(target_os = "macos") && self.form.as_ref().is_some_and(|f| !f.room && !f.new)
+    }
+
     pub(super) fn editing(&self) -> bool {
         self.review.is_some() || self.form.is_some()
     }
@@ -344,6 +348,27 @@ impl Crew {
 }
 
 impl Sidebar {
+    #[cfg(target_os = "macos")]
+    pub(super) fn leave_profile(&mut self, cx: &mut Context<Action>) -> bool {
+        let page = &mut self.dock.crew;
+        if !page.profile_open() {
+            return true;
+        }
+        if page.review.is_some()
+            || page.saving
+            || page.form.as_ref().is_some_and(|form| form.discarding)
+        {
+            return false;
+        }
+        if page.form.as_ref().is_some_and(|form| form.dirty) {
+            if let Some(host) = self.dock.automations.host.clone() {
+                page.modal_event(Edit::Cancel, host, cx);
+            }
+            return false;
+        }
+        page.close(cx);
+        true
+    }
     pub(crate) fn crew_available(&self) -> bool {
         self.dock.automations.host.is_some()
     }
@@ -479,6 +504,21 @@ impl Sidebar {
             }
             return;
         }
+        #[cfg(target_os = "macos")]
+        if page.profile_open()
+            && page.review.is_none()
+            && !page.saving
+            && matches!(
+                event,
+                Edit::Tab(_) | Edit::Select(_) | Edit::Reload | Edit::New(_)
+            )
+        {
+            if page.form.as_ref().is_some_and(|form| form.dirty) {
+                page.modal_event(Edit::Cancel, host, cx);
+                return;
+            }
+            page.close(cx);
+        }
         if page.editing() && !matches!(event, Edit::History(..)) {
             if writable || matches!(event, Edit::Cancel | Edit::Discard | Edit::Saved(..)) {
                 page.modal_event(event, host, cx);
@@ -579,11 +619,15 @@ impl Sidebar {
                         .as_ref()
                         .map(|live| live.roles.book.resolved(""))
                         .unwrap_or_default();
-                    form.create = Some(create::Creation::new(roles));
+                    form.profile = Some(create::Profile::new(roles));
                 }
             }
             Edit::New(room) => page.begin(room, true, project, host, cx),
             Edit::Modify if page.selected.is_some() => {
+                #[cfg(target_os = "macos")]
+                if page.tab == Tab::Computer {
+                    page.switch(Tab::Chat, 0, cx);
+                }
                 page.begin(page.room().is_some(), false, project, host, cx)
             }
             _ => {}
@@ -596,6 +640,13 @@ mod tests;
 
 #[cfg(target_os = "macos")]
 impl Dock {
+    pub(crate) fn profile_escape(&self) -> Option<Action> {
+        (self.page == Page::Crew
+            && self.crew.profile_open()
+            && self.crew.review.is_none()
+            && !self.crew.form.as_ref().is_some_and(|f| f.discarding))
+        .then(|| edit(Edit::Cancel))
+    }
     pub(crate) fn computer_key(
         &self,
         key: peel::Shortcut,
