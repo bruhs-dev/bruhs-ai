@@ -785,3 +785,53 @@ fn panel_turn_diff_saved_palette_matches_the_theme_without_changing_source() {
         assert!(app.panel.hide_whitespace);
     }
 }
+
+#[test]
+fn panel_turn_diff_light_file_name_survives_deferred_cell_layout() {
+    struct Cell(peel::Rows);
+    impl peel::App for Cell {
+        type Action = ();
+        fn view(&self) -> peel::View<()> {
+            self.0
+                .cell(
+                    0,
+                    crate::appearance::theme_for(bruhs_ui::tokens::ThemeMode::Light),
+                )
+                .unwrap()
+        }
+        fn update(&mut self, (): (), _: &mut peel::Context<()>) {}
+    }
+    let light = crate::appearance::Desktop::from_saved(&serde_json::json!({"scheme":"light"}));
+    let mut panel = Panel::default();
+    {
+        let _theme = light.enter();
+        let source = "diff --git a/src/demo.rs b/src/demo.rs\n@@ -1 +1 @@\n-old\n+new\n";
+        panel.patch_loaded(Arc::new(crate::panel::review::Patch::working(
+            "/repo",
+            source.into(),
+            1,
+            false,
+        )));
+    }
+    let _other = crate::appearance::Desktop::default().enter();
+    let cell = Session::new(Cell(panel.rows), 570., 30.);
+    for (key, color) in [
+        ("panel-file-name", 0x211b16),
+        ("panel-file-dir", 0x69594b),
+        ("panel-file-badge", 0x7f5707),
+        ("panel-file-added", 0x286924),
+        ("panel-file-removed", 0xa03138),
+    ] {
+        let Control::Label {
+            style: Some(style), ..
+        } = &cell.node(key).expect("file label").control
+        else {
+            panic!("label style")
+        };
+        assert_eq!(
+            style.text.foreground,
+            Some(peel::Rgb::from_hex(color)),
+            "deferred file ink must follow the owning window for {key}"
+        );
+    }
+}

@@ -216,6 +216,10 @@ impl Desktop {
     }
 
     #[must_use]
+    pub(crate) fn current() -> Self {
+        CURRENT.get()
+    }
+
     pub(crate) fn enter(self) -> impl Drop {
         struct Restore(Desktop, std::marker::PhantomData<*const ()>);
         impl Drop for Restore {

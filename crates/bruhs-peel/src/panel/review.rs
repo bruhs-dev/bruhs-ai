@@ -500,11 +500,15 @@ impl Panel {
             ),
         };
         let colors = self.diff_colors();
+        let desktop = crate::appearance::Desktop::current();
         self.rows = Rows::new(rows)
             .expect("unique file ids")
             .with_cells(
                 if cfg!(target_os = "macos") { 30 } else { 40 },
-                move |item, _| super::view::patch::file_cell(item, colors),
+                move |item, _| {
+                    let _theme = desktop.enter();
+                    super::view::patch::file_cell(item, colors)
+                },
             )
             .with_plain_checks();
         let (document, links) = patch_code(&body, &columns, &gaps, headers, colors);

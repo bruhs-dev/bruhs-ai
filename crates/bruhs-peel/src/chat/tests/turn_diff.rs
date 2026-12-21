@@ -965,3 +965,40 @@ fn panel_turn_diff_auto_open_counts_changed_lines_and_excludes_failures_and_old_
         }
     }
 }
+
+#[test]
+fn panel_turn_diff_inline_totals_use_light_theme_ink() {
+    let (mut app, log) = test_model(None);
+    app.appearance = crate::appearance::Desktop::from_saved(&json!({"scheme":"light"}));
+    app.panel.service = Some(Arc::new(TestPanel));
+    let mut ui = Session::new(app, 1280., 740.);
+    send(&mut ui, "Review");
+    deliver(
+        &mut ui,
+        &log,
+        [
+            edit("a", "src/lib.rs", "old", "new"),
+            output("a", false),
+            Event::Done,
+        ],
+    );
+    let Control::Document { text, .. } = &ui.node("reply").unwrap().control else {
+        panic!()
+    };
+    for (needle, color) in [("+1", 0x245521), ("−1", 0x8f2930), ("  M  ", 0x7f5707)] {
+        let source = text.text();
+        assert!(source.contains(needle), "{source}");
+        for (start, _) in source.match_indices(needle) {
+            let run = text
+                .runs()
+                .into_iter()
+                .find(|r| r.bytes.contains(&start))
+                .unwrap();
+            assert_eq!(
+                run.style.foreground,
+                Some(peel::Rgb::from_hex(color)),
+                "inline edit counts must follow the window theme"
+            );
+        }
+    }
+}
