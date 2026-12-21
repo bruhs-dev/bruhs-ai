@@ -92,3 +92,67 @@ fn phone_reply_snippet_preserves_the_language_body_and_token_colors() {
     let tail = Transcript::new(Arc::new(page), ThemeMode::Dark, true, true);
     assert!(!tail.snapshot().has_snippets());
 }
+
+#[test]
+fn phone_transcript_notices_are_distinct_from_the_selectable_reply_source() {
+    let model = inbox(true, "");
+    let Some(History::Ready(page)) = model.history else {
+        panic!("loaded thread")
+    };
+    let mut page = page.source().clone();
+    let raw = "See [details](https://example.org)";
+    let warning = "Build stopped. Check the project on your computer.";
+    page.messages[0].role = "assistant".into();
+    page.messages[0].text = raw.into();
+    page.messages[0].full_bytes = raw.len();
+    page.messages[1].text = warning.into();
+    page.messages[1].full_bytes = warning.len();
+    page.messages[1].notice = Some(warning.into());
+    let mut empty = page.messages[1].clone();
+    empty.index += 1;
+    empty.reference = "missing".into();
+    empty.text.clear();
+    empty.full_bytes = 0;
+    empty.notice = None;
+    page.messages.push(empty);
+    let page = Arc::new(page);
+    for mode in [ThemeMode::Light, ThemeMode::Dark] {
+        let transcript = Transcript::new(page.clone(), mode, true, true);
+        let snapshot = transcript.snapshot();
+        let text = snapshot.text();
+        assert!(text.starts_with(raw));
+        for notice in [
+            warning,
+            "No reply received. Check the agent on your computer.",
+        ] {
+            assert_eq!(text.matches(notice).count(), 1);
+            let at = text.find(notice).unwrap();
+            let run = snapshot
+                .runs()
+                .into_iter()
+                .find(|run| run.bytes.contains(&at))
+                .unwrap();
+            let paragraph = run.paragraph.expect("reply warning lost its layout");
+            assert_eq!(paragraph.inset, 25);
+            assert_eq!(paragraph.line_height, 21);
+            assert_eq!(run.style.size, 14);
+            assert_eq!(
+                run.style.foreground,
+                Some(peel::Rgb::from_hex(
+                    appearance::prose_for(mode).palette.text[2]
+                ))
+            );
+        }
+        assert_eq!(
+            transcript
+                .menu
+                .targets
+                .iter()
+                .filter(|t| t.name.ends_with("Message actions"))
+                .count(),
+            1
+        );
+        let desktop = Transcript::new(page.clone(), mode, false, true).snapshot();
+        assert!(desktop.text().contains(warning));
+    }
+}

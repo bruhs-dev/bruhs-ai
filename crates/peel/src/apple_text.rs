@@ -283,12 +283,19 @@ pub(super) fn apply_paragraph(
     if layout.right_aligned {
         paragraph.setAlignment(NSTextAlignment::Right);
     }
-    if layout.first_line_inset.is_some_and(|x| x < layout.inset) {
+    let mut indent = f64::from(layout.inset);
+    if let Some(first) = layout
+        .first_line_inset
+        .filter(|first| *first < layout.inset)
+    {
+        if layout.marker_gap.is_none() {
+            indent = f64::from(first) + f64::from(layout.inset - first) * super::text_scale();
+        }
         paragraph.setLineBreakStrategy(objc2_ui_kit::NSLineBreakStrategy::None);
     } else if !layout.right_aligned && layout.decoration.is_none() {
         paragraph.setLineBreakStrategy(objc2_ui_kit::NSLineBreakStrategy::PushOut);
     }
-    paragraph.setHeadIndent(layout.inset.into());
+    paragraph.setHeadIndent(indent);
     paragraph.setFirstLineHeadIndent(layout.first_line_inset.unwrap_or(layout.inset).into());
     paragraph.setTailIndent(-f64::from(layout.end_inset));
     paragraph.setParagraphSpacingBefore(layout.before.into());

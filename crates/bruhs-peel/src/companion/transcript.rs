@@ -8,6 +8,8 @@ use bruhs_models::{
     logic::mobile_reply::{self, Block, Inline},
     mobile::MobileThreadSnapshot,
 };
+#[cfg(target_os = "ios")]
+use peel::Raster;
 use peel::{DocumentId, Paragraph, Rgb, TextBuffer, TextDecoration, TextSnapshot, TextStyle};
 use std::sync::Arc;
 
@@ -445,14 +447,34 @@ fn render(
             if display.has_text || !phone {
                 out.push("\n");
             }
-            out.set_paragraph(None);
-            out.push_styled(
-                notice,
+            let style = if phone {
+                out.set_paragraph(Some(Paragraph {
+                    inset: 25,
+                    line_height: 21,
+                    before: 8,
+                    after: 8,
+                    #[cfg(target_os = "ios")]
+                    decoration: Some(TextDecoration::RasterIcon(
+                        asset!("circle-alert").png,
+                        17,
+                        8,
+                        Rgb::from_hex(if theme.dark { 0xf0c450 } else { 0x705009 }),
+                    )),
+                    ..Default::default()
+                }));
+                TextStyle {
+                    size: 14,
+                    foreground: Some(Rgb::from_hex(prose.palette.text[2])),
+                    ..body
+                }
+            } else {
+                out.set_paragraph(None);
                 TextStyle {
                     foreground: Some(Rgb::from_hex(prose.palette.accent[3])),
                     ..body
-                },
-            );
+                }
+            };
+            out.push_styled(notice, style);
         }
     }
     if snapshot.messages.is_empty() {

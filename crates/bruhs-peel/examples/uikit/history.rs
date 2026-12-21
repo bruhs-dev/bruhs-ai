@@ -139,7 +139,7 @@ pub(super) fn copy(view: &UITextView, key: &str, expected: &str) {
     assert_eq!(view.contentOffset(), offset);
 }
 
-fn select(view: &UITextView, at: usize, length: usize) {
+pub(super) fn select(view: &UITextView, at: usize, length: usize) {
     let start = view
         .positionFromPosition_offset(
             &view.beginningOfDocument(),

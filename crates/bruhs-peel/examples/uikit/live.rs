@@ -25,6 +25,8 @@ mod drafts;
 mod history;
 #[path = "recovery.rs"]
 mod recovery;
+#[path = "rendering.rs"]
+mod rendering;
 #[path = "review.rs"]
 mod review;
 #[path = "sizing.rs"]
@@ -63,12 +65,16 @@ pub(super) fn enabled() -> bool {
                 | "--history"
                 | "--review-return"
                 | "--switch-drafts"
+                | "--rendering"
                 | "--grouped-directory"
         )
     })
 }
 
 pub(super) fn catalog() -> Catalog {
+    if rendering::enabled() {
+        return rendering::catalog();
+    }
     if drafts::enabled() {
         return drafts::catalog();
     }
@@ -161,6 +167,9 @@ struct Probe {
 }
 
 pub(super) fn check(root: &UIView) -> Option<&'static str> {
+    if rendering::enabled() {
+        return rendering::check(root);
+    }
     if drafts::enabled() {
         return drafts::check(root);
     }
@@ -202,6 +211,10 @@ pub(super) fn check(root: &UIView) -> Option<&'static str> {
 }
 
 fn reply_action(history: &UITextView, expanded: bool) -> Retained<UIButton> {
+    message_action(history, "Preview checks", expanded)
+}
+
+fn message_action(history: &UITextView, name: &str, expanded: bool) -> Retained<UIButton> {
     let mtm = history.mtm();
     let button = history
         .subviews()
@@ -209,7 +222,7 @@ fn reply_action(history: &UITextView, expanded: bool) -> Retained<UIButton> {
         .into_iter()
         .find(|v| {
             v.accessibilityLabel(mtm)
-                .is_some_and(|s| s.to_string().contains("Preview checks"))
+                .is_some_and(|s| s.to_string().contains(name))
         })
         .expect("reply action")
         .downcast::<UIButton>()
