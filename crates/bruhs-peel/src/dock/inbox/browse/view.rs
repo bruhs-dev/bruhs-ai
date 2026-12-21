@@ -24,18 +24,23 @@ pub(in crate::dock::inbox) fn timestamp(ms: i64) -> String {
     )
 }
 
-fn card_date(ms: i64, today: calendar::Date) -> String {
+fn card_date(ms: i64, today: calendar::Date, with_time: bool) -> String {
     let Some(at) = calendar::wall_clock_from_instant(ms, calendar::local_offset_minutes_east)
     else {
         return "Unknown date".into();
     };
     let date = at.date();
-    match today.unix_days() - date.unix_days() {
-        0 => at.format(clock_format::pattern()).to_string(),
+    let day = match today.unix_days() - date.unix_days() {
+        0 => return at.format(clock_format::pattern()).to_string(),
         1 => "Yesterday".into(),
         2..=6 => date.format("%a").to_string(),
         _ if date.year() == today.year() => date.format("%b %-d").to_string(),
         _ => date.format("%b %-d, %Y").to_string(),
+    };
+    if with_time {
+        format!("{day}, {}", at.format(clock_format::pattern()))
+    } else {
+        day
     }
 }
 
@@ -77,6 +82,12 @@ impl Browse {
             .map(|(row, item)| (row.external_id.as_str(), item.id))
             .collect();
         let mut used = std::collections::HashSet::new();
+        let theme = appearance::theme();
+        let border = bruhs_ui::controls::overlay(
+            theme.window,
+            theme.body.foreground.unwrap_or(theme.surface),
+            10,
+        );
         let today = calendar::now().date();
         self.rows = Rows::new(page.rows.iter().map(|thread| {
             let id = previous
@@ -96,9 +107,23 @@ impl Browse {
                 .emphasized(card.unread)
                 .detail(one_line(subject(&card.subject)))
                 .footer_lead(one_line(&card.preview))
-                .footer(card_date(card.message_at_ms, today), None)
+                .footer(card_date(card.message_at_ms, today, false), None)
         }))
         .expect("unique mail rows")
+        .with_cells(90, chrome::card)
+        .with_cards(peel::CardStyle {
+            fill: theme.window,
+            ring: border,
+            divider: border,
+            radius: 0,
+            max_width: 0,
+            margin: 0,
+        })
+        .with_full_width_cells()
+        .with_selection(peel::SelectionStyle {
+            fill: bruhs_ui::controls::overlay(theme.window, theme.selection, 48),
+            radius: 0,
+        })
         .with_row_tab_stops();
     }
 
@@ -134,7 +159,7 @@ impl Browse {
             return;
         };
         let mut text = TextBuffer::default();
-        text.push(&timestamp(message.sent_at_ms));
+        let mut headers = Vec::new();
         if let Some(detail) = self.detail() {
             let envelope = &detail.envelope;
             for (field, values) in [
@@ -144,23 +169,44 @@ impl Browse {
                 ("Cc", &envelope.cc),
             ] {
                 if !values.is_empty() {
-                    text.push(&format!("\n{field}: {}", format_mail_addresses(values)));
+                    headers.push(format!("{field}: {}", format_mail_addresses(values)));
                 }
             }
             for attachment in &detail.attachments {
-                text.push(&format!(
-                    "\nAttachment: {} ({} bytes)",
+                headers.push(format!(
+                    "Attachment: {} ({} bytes)",
                     attachment_file_name(&attachment.file_name),
                     attachment.size_bytes
                 ));
             }
         }
-        text.push("\n\n");
-        text.push(&message.body);
+        if !headers.is_empty() {
+            text.push_styled(&headers.join("\n\n"), appearance::small_label());
+            text.push("\n\n\n");
+        }
+        let theme = appearance::theme();
+        text.set_paragraph(Some(peel::Paragraph {
+            inset: 16,
+            end_inset: 16,
+            line_height: 20,
+            decoration: Some(peel::TextDecoration::Background {
+                color: theme.surface,
+                radius: 8,
+                padding_x: 15,
+                padding_y: 14,
+                border: Some(bruhs_ui::controls::overlay(
+                    theme.surface,
+                    theme.body.foreground.unwrap_or(theme.window),
+                    8,
+                )),
+            }),
+            ..Default::default()
+        }));
+        text.push_styled(&message.body, theme.body);
         self.document = Some(text.snapshot().start_at_top(true));
     }
 
-    fn accounts(&self) -> View<Action> {
+    pub(super) fn accounts(&self) -> View<Action> {
         let Some(selected) = self.accounts.items().get(self.account) else {
             return spacer();
         };
@@ -200,12 +246,14 @@ impl Browse {
         })
     }
 
-    fn reader(&self, narrow: bool) -> View<Action> {
-        let mut body = vec![row([
-            button(BACK, "Back to email", change(Change::Back)).width(120),
-            self.removed_notice(narrow),
-        ])
-        .height(34)];
+    fn reader(&self, narrow: bool, scrolling_actions: bool) -> View<Action> {
+        let mut body = vec![
+            self.removed_notice(narrow)
+                .height(if narrow { 24 } else { 34 }),
+            button(BACK, "Back to email", change(Change::Back))
+                .control_style(chrome::plain())
+                .height(32),
+        ];
         if let Some(status) = self.status() {
             body.push(status);
         } else if let Some(thread) = &self.thread {
@@ -219,38 +267,71 @@ impl Browse {
                             if narrow { "Older" } else { "Older message" },
                             change(Change::Message(false)),
                         )
+                        .control_style(chrome::plain())
+                        .width(if narrow { 68 } else { 134 })
                         .enabled(self.index > 0),
                         label(
                             "mail-position",
                             format!("Message {} of {count}", self.index + 1),
                         )
-                        .width(124),
+                        .control_style(ControlStyle {
+                            text: appearance::small_label(),
+                            centered: true,
+                            ..Default::default()
+                        }),
                         button(
                             "mail-newer",
                             if narrow { "Newer" } else { "Newer message" },
                             change(Change::Message(true)),
                         )
+                        .control_style(chrome::plain())
+                        .width(if narrow { 68 } else { 134 })
                         .enabled(self.index + 1 < count),
                     ])
                     .height(34)
                     .center_items(),
                 );
-                body.push(document("mail-body", "Saved message", text.clone()));
+                let message = &thread.conversation.messages[self.index];
                 body.push(
-                    row([
-                        button("mail-copy", "Copy message text", change(Change::Copy)).width(154),
-                        label(
-                            "mail-copy-result",
-                            match self.copied {
-                                Some(true) => "Copied",
-                                Some(false) => "Couldn’t copy",
-                                None => "Saved plain text",
-                            },
-                        ),
-                    ])
-                    .height(32)
-                    .center_items(),
+                    chrome::hint(
+                        "mail-date",
+                        card_date(message.sent_at_ms, calendar::now().date(), true),
+                    )
+                    .accessibility(timestamp(message.sent_at_ms))
+                    .height(22),
                 );
+                let copy = button("mail-copy", "Copy message text", change(Change::Copy))
+                    .control_style(chrome::plain());
+                if let Some(copied) = self.copied {
+                    body.push(
+                        row([
+                            copy,
+                            chrome::hint(
+                                "mail-copy-result",
+                                if copied { "Copied" } else { "Couldn’t copy" },
+                            )
+                            .width(115),
+                        ])
+                        .height(32),
+                    );
+                } else {
+                    body.push(copy.height(32));
+                }
+                let mut document = document("mail-body", "Saved message", text.clone())
+                    .control_style(ControlStyle {
+                        text: appearance::theme().body,
+                        fill: Some(appearance::theme().window),
+                        text_padding: Some((0, 6)),
+                        ..Default::default()
+                    });
+                if scrolling_actions {
+                    let mut controls = Vec::new();
+                    self.compose_controls(&mut controls, true);
+                    self.operation_controls(&mut controls, false, true);
+                    let height = if controls.len() == 2 { 72 } else { 32 };
+                    document = document.scroll_footer(column(controls), height);
+                }
+                body.push(document);
             } else {
                 body.push(label(
                     "mail-thread-empty",
@@ -258,7 +339,7 @@ impl Browse {
                 ));
             }
         }
-        column(body).gap(8)
+        column(body).gap(if narrow { 8 } else { 12 })
     }
 
     fn browse_controls(&self, body: &mut Vec<View<Action>>, narrow: bool) {
@@ -273,10 +354,12 @@ impl Browse {
                     )
                     .control_style(ControlStyle {
                         accessibility_label: Some("Search email".into()),
-                        ..Default::default()
+                        ..appearance::field_style(false, None)
                     })
                     .on_submit(change(Change::Search)),
-                    button("mail-search", "Search", change(Change::Search)).width(72),
+                    button("mail-search", "Search", change(Change::Search))
+                        .control_style(chrome::plain())
+                        .width(76),
                 ]
                 .into_iter()
                 .chain(self.new_mail()))
@@ -294,26 +377,41 @@ impl Browse {
             for group in tabs.chunks(if narrow { 3 } else { 5 }) {
                 let tabs = row(group.iter().map(|&(key, filter)| {
                     let active = self.filter == filter;
-                    button(key, filter.label(), change(Change::Filter(filter)))
+                    let tab = button(key, filter.label(), change(Change::Filter(filter)))
                         .focus_group("mail-filters")
                         .control_style(ControlStyle {
-                            text: appearance::small_action(),
-                            fill: active.then_some(theme.selection),
+                            text: if active {
+                                chrome::plain().text
+                            } else {
+                                appearance::small_action()
+                            },
                             accessibility_label: active
                                 .then(|| format!("{}, selected", filter.label())),
-                            ..appearance::outline(
-                                &theme,
-                                if active {
-                                    theme.selection
-                                } else {
-                                    theme.surface
-                                },
-                            )
-                        })
+                            centered: true,
+                            ..Default::default()
+                        });
+                    let tab = if narrow {
+                        tab
+                    } else {
+                        tab.width(appearance::small_action_width(filter.label(), 13) + 18)
+                    };
+                    if active {
+                        tab.background(theme.selection).corner_radius(5)
+                    } else {
+                        tab
+                    }
                 }))
-                .gap(4)
-                .height(32);
-                body.push(if narrow { tabs } else { tabs.width(439) });
+                .gap(2)
+                .height(32)
+                .padding(3)
+                .background(theme.surface)
+                .corner_radius(8);
+                let width = group
+                    .iter()
+                    .map(|(_, filter)| appearance::small_action_width(filter.label(), 13) + 18)
+                    .sum::<u16>()
+                    + 14;
+                body.push(if narrow { tabs } else { tabs.width(width) });
             }
         }
     }
@@ -348,7 +446,21 @@ impl Browse {
                         change(Change::Live(live::Event::Above(id, count)))
                     });
                 }
-                body.push(list);
+                if let Some(marker) = self.arrival_marker() {
+                    list = peel::overlay(
+                        list,
+                        column([
+                            spacer().height(8),
+                            row([spacer(), marker, spacer()]).height(28),
+                            spacer(),
+                        ])
+                        .gap(0),
+                    );
+                }
+                body.push(list.background(appearance::theme().window));
+                if page.total_matches <= INBOX_PAGE_SIZE as u64 && page.page == 0 {
+                    return column(body).gap(8);
+                }
                 let end = Self::end(page);
                 let start = end.saturating_sub(page.rows.len() as u64).saturating_add(1);
                 body.push(
@@ -380,10 +492,7 @@ impl Inbox {
         if let Some(local) = &self.local {
             return local.sidebar();
         }
-        column([
-            heading("mail-account-title", "Saved accounts").height(32),
-            self.browse.accounts(),
-        ])
+        self.browse.folders()
     }
 }
 
@@ -404,33 +513,56 @@ impl Sidebar {
                 0.
             };
         let narrow = width < 510.;
-        let settings = button("mail-settings", "Accounts", open("mail-settings")).width(96);
-        let refresh = button(REFRESH, "Refresh", change(Change::Refresh)).width(82);
-        let mut header = vec![self.dock_back(compact), heading("mail-title", "Inbox")];
-        if self.dock.library.available() {
-            header.push(
-                button(
-                    "mail-local",
-                    "Local",
-                    edit(Edit::Local(local::Command::Local)),
-                )
-                .width(62),
-            );
-        }
-        let mut parts = Vec::new();
-        if narrow {
-            parts.push(row([settings, spacer(), refresh]).height(32));
+        let wide = bounds.width >= SPLIT_WIDTH;
+        let split = wide && browse.selected.is_some();
+        let local = self.dock.library.available();
+        let mut parts = vec![];
+        let mut header = vec![self.dock_back(compact)];
+        if wide {
+            header.push(spacer());
         } else {
-            header.extend([settings, refresh]);
+            let settings = button("mail-settings", "Accounts", open("mail-settings")).width(96);
+            let refresh = button(REFRESH, "Refresh", change(Change::Refresh)).width(82);
+            header.push(heading("mail-title", "Email"));
+            if local {
+                header.push(
+                    button(
+                        "mail-local",
+                        "Local",
+                        edit(Edit::Local(local::Command::Local)),
+                    )
+                    .width(62),
+                );
+            }
+            if narrow {
+                parts.push(row([settings, spacer(), refresh]).height(32));
+            } else {
+                header.extend([settings, refresh]);
+            }
         }
-        header.push(button("mail-chat", "Chat", action(Event::Chat)).width(56));
+        header.push(
+            button("mail-chat", "Chat", action(Event::Chat))
+                .control_style(chrome::plain())
+                .width(56),
+        );
         parts.insert(
             0,
             row(header)
-                .height(if compact { 44 } else { 32 })
+                .height(if compact {
+                    44
+                } else if wide && bounds.height >= 800. {
+                    26
+                } else {
+                    32
+                })
                 .center_items(),
         );
-        if !sidebar && browse.mailbox().is_some() {
+        if wide {
+            if bounds.height >= 800. {
+                parts.push(spacer().height(1).background(appearance::theme().surface));
+            }
+            browse.header(&mut parts, local, width);
+        } else if browse.mailbox().is_some() {
             parts.push(
                 browse
                     .accounts()
@@ -441,8 +573,6 @@ impl Sidebar {
                     }),
             );
         }
-        let wide = bounds.width >= SPLIT_WIDTH;
-        let split = wide && browse.selected.is_some();
         if wide && browse.mailbox().is_some() {
             let mut compose = vec![];
             browse.compose_controls(&mut compose, false);
@@ -459,22 +589,34 @@ impl Sidebar {
         if split || browse.selected.is_none() {
             browse.browse_controls(&mut parts, narrow);
         }
+        let scrolling_actions = split && browse.scrolling_actions();
         if split {
-            parts.push(row([browse.list().width(320), browse.reader(width < 860.)]).gap(16));
+            parts.push(
+                row([
+                    browse.list().width(320),
+                    spacer().width(1).background(appearance::theme().surface),
+                    browse.reader(width < 860., scrolling_actions),
+                ])
+                .gap(16),
+            );
         } else if browse.selected.is_some() {
-            parts.push(browse.reader(narrow));
+            parts.push(browse.reader(narrow, false));
         } else {
             parts.push(browse.list());
         }
-        if split {
+        if split && !scrolling_actions {
             let mut right = vec![];
             browse.compose_controls(&mut right, true);
             parts.push(row([spacer().width(320), column(right)]).gap(16).height(32));
         } else if !wide {
             browse.compose_controls(&mut parts, browse.selected.is_some());
         }
-        browse.operation_controls(&mut parts, width < 780.);
-        let pane = column(parts).gap(8).padding_xy(16, 6);
+        if !scrolling_actions {
+            browse.operation_controls(&mut parts, width < 780., wide);
+        }
+        let pane = column(parts)
+            .gap(if wide && bounds.height >= 800. { 12 } else { 8 })
+            .padding_xy(16, 6);
         row(sidebar
             .then(|| self.sidebar(false))
             .into_iter()

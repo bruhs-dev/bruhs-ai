@@ -1,7 +1,10 @@
 use super::mac::{
     control, enter, find_control, press, save_window, schedule_driver, send_key, test_window,
 };
-use bruhs_models::mail::{MailStreamEvent, MailboxRevision};
+use bruhs_models::{
+    connections::ServiceProvider::Outlook,
+    mail::{connected_mail_card, MailStreamEvent, MailThreadRow, MailboxRevision},
+};
 use bruhs_peel::chat::{
     desktop_with_files, mail, DesktopServices, FileStore, InboxData, InboxRequest, InboxService,
 };
@@ -65,7 +68,40 @@ impl Mail {
         let mut result = InboxData::default();
         match request {
             InboxRequest::Mailboxes | InboxRequest::MailCounts => {
-                result.mailboxes = Some(Arc::new(data::accounts(added)))
+                let mut snapshot = data::accounts(added);
+                if added >= 4 {
+                    let mut account = snapshot.mailboxes[0].clone();
+                    account.mailbox_id = "office".into();
+                    account.provider = Outlook;
+                    account.threads = 101;
+                    account.account_label = "office@example.test".into();
+                    snapshot.mailboxes.push(account);
+                }
+                result.mailboxes = Some(Arc::new(snapshot))
+            }
+            InboxRequest::Browse { mailbox, page, .. } if mailbox == "office" => {
+                let mut response = data::rows(0);
+                response.mailbox_id = mailbox;
+                response.page = page;
+                response.total_matches = 101;
+                let range = if page == 0 { 0..100 } else { 100..101 };
+                response.rows = range
+                    .map(|id| {
+                        let thread = office_thread(id);
+                        MailThreadRow {
+                            external_id: id.to_string(),
+                            card: connected_mail_card(&thread.conversation, &thread.connected_mail),
+                        }
+                    })
+                    .collect();
+                result.page = Some(Arc::new(response));
+            }
+            InboxRequest::Thread {
+                mailbox, external, ..
+            } if mailbox == "office" => {
+                result.thread = Some(Arc::new(office_thread(
+                    external.parse().expect("Outlook thread"),
+                )))
             }
             InboxRequest::Browse { .. } => result.page = Some(Arc::new(data::rows(added))),
             InboxRequest::Thread { external, .. } => {
@@ -77,6 +113,14 @@ impl Mail {
     }
 }
 
+fn office_thread(id: i64) -> bruhs_models::mail::ConnectedMailThread {
+    let mut thread = data::thread(id);
+    thread.connected_mail.provider = Outlook;
+    thread.connected_mail.mailbox_id = "office".into();
+    thread.conversation.subject = format!("Quarterly review {id}");
+    thread
+}
+
 pub fn run(folder: PathBuf) -> std::io::Result<()> {
     let mail = Arc::new(Mail::default());
     let events = mail.clone();
@@ -86,8 +130,9 @@ pub fn run(folder: PathBuf) -> std::io::Result<()> {
             let events = events.clone();
             move || events.clone().next()
         });
-    let services =
-        DesktopServices::from(FileStore::new(|_, _| unreachable!(), |_| false)).with_inbox(service);
+    let services = DesktopServices::from(FileStore::new(|_, _| unreachable!(), |_| false))
+        .with_desktop_workspace(folder.join("synthetic-accounts.json"))
+        .with_inbox(service);
     let model = desktop_with_files(
         None,
         None,
@@ -115,7 +160,7 @@ fn step(n: usize, folder: PathBuf, mail: Arc<Mail>, anchor: f64) {
             let Ok(measured) = result else {
                 std::process::exit(1);
             };
-            if n == 8 {
+            if n == 16 {
                 std::process::exit(0);
             }
             step(n + 1, folder, mail, measured);
@@ -143,7 +188,11 @@ fn exercise(n: usize, folder: &std::path::Path, mail: &Mail, anchor: f64) -> f64
         assert_eq!(table.selectedRow(), id);
         assert!(window.firstResponder().as_deref() == Some(&*table));
     };
-    match n {
+    if n == 1 {
+        press(&window, "local-connected");
+        return anchor;
+    }
+    match n.saturating_sub(1) {
         0 => {
             press(&window, "apps");
             let apps = control(&window, "apps-list")
@@ -188,6 +237,12 @@ fn exercise(n: usize, folder: &std::path::Path, mail: &Mail, anchor: f64) -> f64
         }
         3 => {
             check(22);
+            let list = rows();
+            assert!(
+                list.visibleRect().size.height >= 540.,
+                "Six complete cards should fit in this window"
+            );
+            assert!((list.rectOfRow(23).origin.y - list.rectOfRow(22).origin.y - 90.).abs() <= 0.5);
             let marker = control(&window, "mail-new-above")
                 .downcast::<NSButton>()
                 .expect("marker");
@@ -199,6 +254,17 @@ fn exercise(n: usize, folder: &std::path::Path, mail: &Mail, anchor: f64) -> f64
                 "Show 2 new conversations above"
             );
             save_window(&window, &folder.join("mail-arrivals.png"));
+            let frame = marker.convertRect_toView(marker.bounds(), None);
+            let center = NSPoint::new(
+                frame.origin.x + frame.size.width / 2.,
+                frame.origin.y + frame.size.height / 2.,
+            );
+            let hit = window
+                .contentView()
+                .expect("window")
+                .hitTest(center)
+                .expect("marker click");
+            assert!(hit.isDescendantOf(&marker), "Marker click hit the table");
             reader().scrollPoint(NSPoint::new(0., 180.));
             assert!(reader().visibleRect().origin.y > 100.);
             check(22);
@@ -241,11 +307,65 @@ fn exercise(n: usize, folder: &std::path::Path, mail: &Mail, anchor: f64) -> f64
             assert!(table.visibleRect().origin.y <= 1.);
             mail.arrive(4);
         }
-        _ => {
+        8 => {
             assert!(find_control(&window, "mail-new-above").is_none());
             assert!(
                 rows().visibleRect().origin.y <= 1.,
                 "Top of inbox jumped to an offscreen selection"
+            );
+            press(&window, "mail-refresh");
+        }
+        9 => {
+            let key = control(&window, "mail-account-2")
+                .downcast::<NSButton>()
+                .expect("Outlook");
+            let label = objc2_app_kit::NSAccessibility::accessibilityLabel(&*key)
+                .expect("account name")
+                .to_string();
+            assert!(label.contains("Outlook") && label.contains("101 threads"));
+            press(&window, "mail-account-2");
+        }
+        10 => {
+            assert_eq!(rows().numberOfRows(), 100);
+            press(&window, "mail-folder-unread");
+        }
+        11 => {
+            let folder_button = control(&window, "mail-folder-unread")
+                .downcast::<NSButton>()
+                .expect("Unread");
+            assert_eq!(
+                objc2_app_kit::NSAccessibility::accessibilityLabel(&*folder_button)
+                    .expect("folder")
+                    .to_string(),
+                "Unread, selected"
+            );
+            save_window(&window, &folder.join("mail-accounts.png"));
+            assert!(
+                rows().visibleRect().origin.y <= 1.,
+                "Switching folders held the previous mailbox offset"
+            );
+            press(&window, "mail-next");
+        }
+        12 => {
+            let table = rows();
+            assert_eq!(table.numberOfRows(), 1);
+            assert!(window.makeFirstResponder(Some(&table)));
+            enter(&window);
+        }
+        13 => {
+            assert!(reader().string().to_string().contains("Review 100.1."));
+            assert_eq!(rows().selectedRow(), 0);
+            save_window(&window, &folder.join("mail-outlook.png"));
+            press(&window, "mail-previous");
+        }
+        14 => {
+            assert_eq!(rows().numberOfRows(), 100);
+            press(&window, "mail-account-1");
+        }
+        _ => {
+            assert_eq!(rows().numberOfRows(), 64);
+            println!(
+                "AppKit saved Outlook and Gmail switches, folders, pagination and reader passed"
             );
             println!("AppKit split mail passed with keyboard focus and the anchor at {anchor} pt through two insertions");
         }

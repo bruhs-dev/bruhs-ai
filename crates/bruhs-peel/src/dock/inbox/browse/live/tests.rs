@@ -99,7 +99,7 @@ fn connected_inbox_reconnect_keeps_the_open_reply_and_reads_again_after_a_revisi
     });
     launch(&mut ui);
     let id = items(&ui, THREADS)[0].id;
-    let account = items(&ui, "mail-accounts")[0].id;
+    let account = ui.model().dock.inbox.browse.accounts.items()[0].id;
     assert!(ui.input(THREADS, Input::Open(id)));
     settle(&mut ui);
     assert!(ui.input("mail-older", Input::Activate));
@@ -124,7 +124,13 @@ fn connected_inbox_reconnect_keeps_the_open_reply_and_reads_again_after_a_revisi
     assert!(ui.input(BACK, Input::Activate));
     assert_eq!(ui.node(THREADS).unwrap().selected, Some(id));
     assert_eq!(items(&ui, THREADS).last().unwrap().id, id);
-    let first = &items(&ui, "mail-accounts")[0];
+    let first = &ui.model().dock.inbox.browse.accounts.items()[0];
+    assert!(ui
+        .node("mail-account-1")
+        .unwrap()
+        .control
+        .name()
+        .contains("44 threads"));
     assert_eq!(first.id, account);
     assert!(first.detail.as_deref().unwrap().contains("44 threads"));
     revision.set(2);
@@ -172,8 +178,7 @@ fn connected_inbox_rejects_delayed_live_results_after_switching_accounts() {
     launch(&mut ui);
     batch(&mut ui, vec![hint("a", 3)]);
     let stale = ui.model().dock.inbox.browse.live.active.unwrap();
-    let other = items(&ui, "mail-accounts")[1].id;
-    assert!(ui.input("mail-accounts", Input::Open(other)));
+    assert!(ui.input("mail-account-2", Input::Activate));
     settle(&mut ui);
     let data = revised(
         InboxRequest::Browse {
@@ -455,4 +460,26 @@ fn connected_inbox_split_alerts_leave_the_saved_reader_in_place() {
             assert!(notice.control.name().contains("Gmail"));
         }
     }
+}
+
+#[test]
+fn connected_inbox_layout_marker_floats_over_the_list_without_shrinking_search() {
+    let mut ui = desktop(answer);
+    launch(&mut ui);
+    let id = items(&ui, THREADS)[19].id;
+    assert!(ui.input(THREADS, Input::Open(id)));
+    settle(&mut ui);
+    let search = ui.node(QUERY).unwrap().bounds;
+    let list = ui.node(THREADS).unwrap().bounds;
+    assert!(ui.input(THREADS, Input::RowsAbove(id, 2)));
+    let marker = ui.node("mail-new-above").unwrap().bounds;
+    assert!(
+        marker.y >= list.y && marker.y < list.y + 20.,
+        "The new mail button was outside the conversation list"
+    );
+    assert!((marker.x + marker.width / 2. - list.x - list.width / 2.).abs() <= 1.);
+    assert_eq!(ui.node(QUERY).unwrap().bounds, search);
+    assert_eq!(ui.node(THREADS).unwrap().bounds, list);
+    assert!(ui.input("mail-new-above", Input::Activate));
+    assert_eq!(ui.take_focus(), Some(THREADS));
 }

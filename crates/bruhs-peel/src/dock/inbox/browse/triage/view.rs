@@ -1,10 +1,54 @@
 use super::*;
 
 impl Browse {
+    pub(in crate::dock::inbox::browse) fn scrolling_actions(&self) -> bool {
+        self.document.is_some()
+            && self.request.is_none()
+            && self.triage.confirming.is_none()
+            && self.triage.pending.is_none()
+            && self.triage.notice.is_none()
+    }
+
+    pub(in crate::dock::inbox::browse) fn sync_status(&self) -> &'static str {
+        if matches!(self.triage.pending, Some(Pending::Sync(_))) {
+            "Syncing mail…"
+        } else if self.mailbox().is_some() {
+            "Saved mail"
+        } else {
+            "Choose an account"
+        }
+    }
+
+    pub(in crate::dock::inbox::browse) fn sync_actions(&self, actions: &mut Vec<View<Action>>) {
+        let enabled = self.snapshot.is_some()
+            && self.triage.pending.is_none()
+            && self.request.is_none()
+            && self.triage.confirming.is_none();
+        for (key, title, provider) in [
+            ("mail-sync", "Sync Gmail", ServiceProvider::Gmail),
+            (
+                "mail-sync-outlook",
+                "Sync Outlook",
+                ServiceProvider::Outlook,
+            ),
+        ] {
+            actions.push(
+                button(
+                    key,
+                    title,
+                    change(Change::Manage(self.scope(), Command::Sync(provider))),
+                )
+                .enabled(enabled)
+                .control_style(chrome::plain()),
+            );
+        }
+    }
+
     pub(in crate::dock::inbox::browse) fn operation_controls(
         &self,
         parts: &mut Vec<View<Action>>,
         narrow: bool,
+        wide: bool,
     ) {
         if let Some(notice) = &self.triage.notice {
             parts.push(message("mail-notice", notice).height(if narrow { 56 } else { 36 }));
@@ -46,20 +90,10 @@ impl Browse {
             return;
         }
         let enabled = self.triage.pending.is_none() && self.request.is_none();
-        let mut controls = vec![
-            button(
-                "mail-sync",
-                "Sync Gmail",
-                action(Command::Sync(ServiceProvider::Gmail)),
-            )
-            .enabled(enabled),
-            button(
-                "mail-sync-outlook",
-                "Sync Outlook",
-                action(Command::Sync(ServiceProvider::Outlook)),
-            )
-            .enabled(enabled),
-        ];
+        let mut controls = vec![];
+        if !wide {
+            self.sync_actions(&mut controls);
+        }
         if self.mailbox().is_some() {
             controls.push(
                 button("mail-restart", "Restart sync", action(Command::Restart)).enabled(enabled),
@@ -96,7 +130,9 @@ impl Browse {
         if !narrow {
             controls.append(&mut options);
         }
-        parts.push(row(controls).gap(4).height(32));
+        if !controls.is_empty() {
+            parts.push(row(controls).gap(4).height(32));
+        }
         if !options.is_empty() {
             parts.push(row(options).gap(4).height(32));
         }

@@ -112,3 +112,29 @@ fn replacing_a_missing_row_by_position_requires_an_anchored_focused_list() {
         assert_eq!(ui.node("rows").unwrap().selected, Some(expected));
     }
 }
+
+#[test]
+fn anchor_fallback_never_selects_an_unrelated_row_after_switching_lists() {
+    struct Mailbox(u64);
+    impl App for Mailbox {
+        type Action = ();
+        fn view(&self) -> View<()> {
+            let rows =
+                crate::Rows::new((self.0..self.0 + 3).map(|id| crate::Item::new(id, "Thread")))
+                    .unwrap();
+            crate::list_box("conversations", "Messages", rows, |_| ()).on_rows_above(|_, _| ())
+        }
+        fn update(&mut self, (): (), _: &mut Context<()>) {
+            self.0 = 100;
+        }
+    }
+    let mut ui = Session::new(Mailbox(10), 320., 280.);
+    ui.set_focus(Some("conversations"));
+    assert!(ui.input("conversations", Input::Select(11)));
+    ui.dispatch(());
+    assert_eq!(
+        ui.node("conversations").unwrap().selected,
+        Some(100),
+        "An unrelated mailbox inherited the previous row position"
+    );
+}

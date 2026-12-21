@@ -915,7 +915,7 @@ impl Mounted {
                 let changed = restyled || !self.target.ivars().rows.borrow().same_snapshot(rows);
                 let refreshing = changed
                     && viewport.as_ref().is_some_and(|v| v.above.is_some())
-                    && !self.target.ivars().rows.borrow().items().is_empty();
+                    && rows.shares_rows_with(&self.target.ivars().rows.borrow());
                 let anchor = refreshing
                     .then(|| self.target.row_anchor(table, rows))
                     .flatten();

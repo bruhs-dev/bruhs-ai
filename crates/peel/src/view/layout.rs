@@ -169,6 +169,19 @@ impl<A> View<A> {
                 height: bounds.height - dy * 2.,
             }
         };
+        if let Kind::Overlay(layers) = self.kind {
+            for layer in *layers {
+                layer.place(
+                    area,
+                    backgrounds,
+                    areas.as_deref_mut(),
+                    parent,
+                    targets,
+                    emit,
+                );
+            }
+            return;
+        }
         if let Kind::Viewport(viewport) = self.kind {
             let limit = (viewport.height - area.height).max(0.);
             let mut offset = viewport.offset.clamp(0., limit);

@@ -138,7 +138,13 @@ impl Browse {
     pub(super) fn new_mail(&self) -> Option<View<Action>> {
         if self.live.new_mail {
             Some(button("mail-show-new", "Show new mail", action(Event::New)).width(125))
-        } else if self.live.above > 0 {
+        } else {
+            None
+        }
+    }
+
+    pub(super) fn arrival_marker(&self) -> Option<View<Action>> {
+        if self.live.above > 0 {
             Some(
                 button(
                     "mail-new-above",
@@ -153,7 +159,7 @@ impl Browse {
                     fill: Some(appearance::theme().selection),
                     ..appearance::outline(&appearance::theme(), appearance::theme().selection)
                 })
-                .width(88),
+                .width(if self.live.above < 10 { 58 } else { 76 }),
             )
         } else {
             None

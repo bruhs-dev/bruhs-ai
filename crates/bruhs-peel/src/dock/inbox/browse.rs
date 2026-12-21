@@ -5,6 +5,7 @@ use bruhs_models::{
 };
 use peel::TextSnapshot;
 
+mod chrome;
 #[cfg(test)]
 mod compose_tests;
 #[cfg(test)]
@@ -326,6 +327,9 @@ impl Browse {
                 }
             }
             Change::Account(id) => {
+                if !self.can_switch_account() {
+                    return;
+                }
                 if let Some(index) = self.accounts.position(id) {
                     self.account = index;
                     self.load_page(service, 0, cx);

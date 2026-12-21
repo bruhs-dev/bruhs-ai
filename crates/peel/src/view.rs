@@ -568,6 +568,7 @@ struct Band<A> {
 }
 
 enum Kind<A> {
+    Overlay(Box<[View<A>; 2]>),
     Viewport(Box<Viewport<A>>),
     Stack {
         horizontal: bool,

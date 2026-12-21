@@ -57,6 +57,10 @@ pub fn spacer<A>() -> View<A> {
     column([])
 }
 
+pub fn overlay<A>(content: View<A>, foreground: View<A>) -> View<A> {
+    view(Kind::Overlay(Box::new([content, foreground])))
+}
+
 pub fn column<A>(children: impl IntoIterator<Item = View<A>>) -> View<A> {
     view(Kind::Stack {
         horizontal: false,

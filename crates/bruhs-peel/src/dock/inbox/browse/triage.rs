@@ -146,6 +146,10 @@ impl Browse {
         })
     }
 
+    pub(super) fn can_switch_account(&self) -> bool {
+        !matches!(self.triage.pending, Some(Pending::Sync(_)))
+    }
+
     pub(super) fn dismiss_question(&mut self) {
         self.triage.confirming = None;
     }
@@ -452,6 +456,7 @@ impl Browse {
                 title,
                 mail::action(mail::Event::Start(self.compose_scope(kind), kind)),
             )
+            .control_style(chrome::plain())
             .enabled(self.triage.pending.is_none() && self.request.is_none())
         };
         if !reply {

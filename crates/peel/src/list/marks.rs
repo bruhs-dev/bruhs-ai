@@ -135,6 +135,12 @@ impl Item {
 }
 
 impl Rows {
+    pub(crate) fn shares_rows_with(&self, previous: &Self) -> bool {
+        self.items()
+            .iter()
+            .any(|item| previous.position(item.id).is_some())
+    }
+
     pub fn with_row_tab_stops(mut self) -> Self {
         Arc::make_mut(&mut self.data).tab_stops = true;
         self

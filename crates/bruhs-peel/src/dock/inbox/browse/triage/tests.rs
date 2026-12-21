@@ -1,4 +1,4 @@
-use super::super::tests::{accounts, answer, body, desktop, items, launch, NEWEST};
+use super::super::tests::{accounts, answer, body, desktop, launch, NEWEST};
 use super::*;
 use bruhs_models::{
     connections::ServiceProvider::{Gmail, Outlook},
@@ -243,10 +243,9 @@ fn connected_inbox_only_removes_a_confirmed_disconnected_mailbox() {
     });
     launch(&mut ui);
     assert!(ui.node("mail-remove").is_none());
-    let a = items(&ui, "mail-accounts")[0].id;
-    let b = items(&ui, "mail-accounts")[1].id;
-    for id in [b, a, b] {
-        assert!(ui.input("mail-accounts", Input::Open(id)));
+    let b = "mail-account-2";
+    for id in [b, "mail-account-1", b] {
+        assert!(ui.input(id, Input::Activate));
         settle(&mut ui);
         assert!(ui.node("mail-confirm").is_none());
         if id == b {
@@ -266,7 +265,7 @@ fn connected_inbox_only_removes_a_confirmed_disconnected_mailbox() {
     assert!(ui.input("mail-confirm", Input::Activate));
     settle(&mut ui);
     assert!(removed.get());
-    assert_eq!(items(&ui, "mail-accounts").len(), 1);
+    assert!(ui.node("mail-account-1").is_some() && ui.node("mail-account-2").is_none());
     assert!(ui.node("mail-remove").is_none());
 }
 

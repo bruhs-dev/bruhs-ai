@@ -125,6 +125,7 @@ impl<M: App> Session<M> {
                                 };
                                 before.above?;
                                 let index = old.position(retained?)?;
+                                if !rows.shares_rows_with(old) { return None; }
                                 let row = rows.items().get(index).or_else(|| rows.items().last())?;
                                 Some(row.id).filter(visible)
                             })
