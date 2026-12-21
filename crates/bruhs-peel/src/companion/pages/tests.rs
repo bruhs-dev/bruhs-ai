@@ -300,3 +300,30 @@ fn creation_navigation_advertises_the_selected_destination() {
     }
     assert!(ui.take_requests().is_empty());
 }
+
+#[test]
+fn working_and_first_project_disclosures_have_separate_identities() {
+    let first = bruhs_models::mobile::MobileThread {
+        id: "first".into(),
+        project: "Garden".into(),
+        title: "Build preview".into(),
+        branch: "main".into(),
+        model: String::new(),
+        state: bruhs_models::mobile::MobileThreadState::Running,
+        last_turn: None,
+        context: None,
+        updated_at_ms: 0,
+        needs_answer: false,
+    };
+    let mut inbox = Inbox::new(vec![first], Default::default()).unwrap();
+    let _view = inbox.combined_threads();
+    let working = inbox.combined.get().unwrap().items()[0].id;
+    inbox.filter = bruhs_models::logic::mobile_directory::Filter::Projects;
+    inbox.refresh();
+    let project = &inbox.results.items()[0];
+    assert!(project.is_disclosure());
+    assert_ne!(
+        working, project.id,
+        "first project reused the working disclosure identity"
+    );
+}

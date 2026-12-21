@@ -61,14 +61,14 @@ impl Inbox {
     }
 
     pub(super) fn combined_threads(&self) -> View<Action> {
-        const TOGGLE: u64 = u64::MAX;
+        const WORKING_HEADER: u64 = u64::MAX / 2;
         let rows = self.combined.get_or_init(|| {
             let recent = self.results.clone();
             let working = self.working.clone();
             let count = working.items().len();
             let expanded = !self.working_collapsed;
             let mut items = recent.items().to_vec();
-            items.push(Item::new(TOGGLE, format!("Working, {count}")).disclosure(expanded));
+            items.push(Item::new(WORKING_HEADER, format!("Working, {count}")).disclosure(expanded));
             if expanded {
                 items.extend_from_slice(working.items());
             }
@@ -76,9 +76,9 @@ impl Inbox {
                 .expect("recent and working are disjoint")
                 .with_variable_cells(
                     73,
-                    |item| if item.id == TOGGLE { 30 } else { 73 },
+                    |item| if item.id == WORKING_HEADER { 30 } else { 73 },
                     move |item, theme| {
-                        if item.id == TOGGLE {
+                        if item.id == WORKING_HEADER {
                             return working_header(count, expanded, theme);
                         }
                         recent
@@ -95,7 +95,7 @@ impl Inbox {
                 .with_dynamic_type_limit(220)
         });
         list_box("results", "Threads", rows.clone(), |id| {
-            if id == TOGGLE {
+            if id == WORKING_HEADER {
                 Action::ToggleWorking
             } else {
                 Action::Open(id)
