@@ -20,3 +20,14 @@ fn atlas_layout_updates_the_entire_native_run_when_reusing_text_storage() {
         }
     });
 }
+
+#[test]
+fn atlas_worker_layout_keeps_native_glyph_generation_on_the_calling_thread() {
+    objc2::rc::autoreleasepool(|_| {
+        let layout = Layout::new();
+        assert!(
+            !layout.manager.backgroundLayoutEnabled(),
+            "the private atlas must not schedule layout on the main thread"
+        );
+    });
+}

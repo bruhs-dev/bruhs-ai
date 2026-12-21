@@ -40,6 +40,7 @@ impl Layout {
     fn new() -> Self {
         let storage = NSTextStorage::new();
         let manager = NSLayoutManager::new();
+        manager.setBackgroundLayoutEnabled(false);
         let container =
             NSTextContainer::initWithSize(NSTextContainer::alloc(), NSSize::new(65536., 4096.));
         container.setLineFragmentPadding(0.);
