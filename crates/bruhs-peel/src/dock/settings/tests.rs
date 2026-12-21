@@ -364,3 +364,20 @@ fn settings_backup_search_opens_without_exposing_passwords_or_writing_offline() 
         assert_eq!(ui.take_focus(), Some("draft"));
     }
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn settings_restore_search_preserves_archived_threads_before_backup() {
+    for width in [1100., 650.] {
+        let mut ui = open(width);
+        ui.dispatch(edit(Edit::Find));
+        assert!(ui.input(SEARCH, Input::Edit("restore".into())));
+        assert_eq!(
+            ui.node(RESULTS).unwrap().selected,
+            Some(ARCHIVED),
+            "Backup displaced the archive restore action"
+        );
+        assert!(ui.input(SEARCH, Input::Edit("backup".into())));
+        assert_eq!(ui.node(RESULTS).unwrap().selected, Some(BACKUP));
+    }
+}

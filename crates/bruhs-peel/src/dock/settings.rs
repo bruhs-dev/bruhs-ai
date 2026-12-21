@@ -300,7 +300,6 @@ impl Settings {
             (BROWSER, "Browser", "Browser", "preview links search engine default profile page zoom appearance viewport recording frame rate fps key presses mouse clicks holds"),
             (LABS,"Labs","Labs","experimental guest links suggest next prompt suggestions simlock device hosts reuse worktree files checkout cache"),
             (MAINTENANCE,"Maintenance","Maintenance","agent work prevent sleep while threads run keep awake cleanup rotated log retention browser capture retention delete expired logs"),
-            (BACKUP,"Backup","Backup","restore choose file password encrypted archive keychain saved logins keys app tokens meeting audio browser sign-ins bruhsbak"),
             (MEETINGS,"Meetings","Meetings","recording transcription speakers people whisper diarize transcription provider final transcript live preview server model auto record calendar meetings minimum attendees stop after the event ends ask before recording detect audio activity excluded from auto recording separate remote max speakers read participant names from video link voices across meetings linking threshold save notes by speaker"),
             trusted::search_entry(),
             (
@@ -343,6 +342,7 @@ impl Settings {
                 ARCHIVED_THREADS_TITLE,
                 "archived threads restore unarchive chats",
             ),
+            (BACKUP,"Backup","Backup","restore choose file password encrypted archive keychain saved logins keys app tokens meeting audio browser sign-ins bruhsbak"),
             (
                 KEYBOARD,
                 keyboard::TITLE,
