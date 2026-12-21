@@ -1374,3 +1374,39 @@ fn a_field_added_to_an_empty_record_stays_valid_json() {
         );
     }
 }
+
+#[test]
+fn agenda_booking_rejects_delayed_activation_after_changing_links() {
+    let dir = bruhs_os::temp::tempdir().unwrap();
+    let source = dir.path().join("original");
+    let copy = dir.path().join("copy");
+    let mut prefs = bruhs_models::SchedulingPreferences::default();
+    prefs.add_link(bruhs_models::SchedulingLink::new("Planning", 30), 123);
+    prefs.add_link(bruhs_models::SchedulingLink::new("Delivery", 45), 124);
+    let original=json!({"threads":[{"id":"a","title":"A","project_name":"","messages":[]}],"scheduling_preferences":prefs}).to_string();
+    fs::write(&source, &original).unwrap();
+    let mut ui = Session::new(create_copy(&source, &copy).unwrap(), 1280., 900.);
+    assert!(ui.input("apps", Input::Activate));
+    assert!(ui.input("apps-list", Input::Open(2)));
+    assert!(ui.input("booking-links", Input::Open(0)));
+    let peel::Control::Button { action, .. } = &ui.node("booking-slot-0").unwrap().control else {
+        panic!()
+    };
+    let stale = action.clone();
+    assert!(ui.input("booking-back", Input::Activate));
+    assert!(ui.input("booking-links", Input::Open(1)));
+    assert!(ui.input("booking-name", Input::Edit("Ada".into())));
+    ui.dispatch(stale);
+    assert!(
+        ui.node("booking-status").is_none(),
+        "a delayed click booked a different scheduling link"
+    );
+    assert!(ui.take_requests().is_empty());
+    assert_eq!(fs::read_to_string(&copy).unwrap(), original);
+    assert!(ui.input("booking-slot-0", Input::Activate));
+    finish(&mut ui);
+    let saved: Value = serde_json::from_slice(&fs::read(copy).unwrap()).unwrap();
+    let events = saved["calendar_events"].as_array().unwrap();
+    assert_eq!(events.len(), 1);
+    assert!(events[0]["title"].as_str().unwrap().contains("Ada"));
+}

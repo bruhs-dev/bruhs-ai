@@ -1,7 +1,9 @@
 use super::*;
+use bruhs_models::num::ToIntSaturating;
 use bruhs_models::{logic::booking::*, SchedulingLink, SchedulingPreferences};
-use peel::input;
+use peel::{input, Rgb, TextStyle};
 
+const CHANGED: &str = "That time is no longer available. Check the updated times.";
 const SLOTS: [Key; BOOKING_SLOT_COUNT] = [
     "booking-slot-0",
     "booking-slot-1",
@@ -19,7 +21,7 @@ pub(crate) enum Command {
     Create,
     Open(u64),
     Name(String),
-    Book(usize),
+    Book(Arc<[(i64, i64)]>, usize),
     Back,
 }
 fn act(command: Command) -> Action {
@@ -29,7 +31,8 @@ fn act(command: Command) -> Action {
 struct Visit {
     link: Option<SchedulingLink>,
     name: String,
-    times: Vec<(i64, i64)>,
+    times: Arc<[(i64, i64)]>,
+    changed: bool,
     booked: Option<String>,
 }
 
@@ -217,9 +220,26 @@ impl Links {
     }
 }
 
+fn offered(
+    preferences: &SchedulingPreferences,
+    link: &SchedulingLink,
+    local: &[Appointment],
+    provider: &[Appointment],
+    now: i64,
+) -> Vec<(i64, i64)> {
+    available_booking_slots_for_intervals(
+        preferences,
+        link,
+        local.iter().chain(provider).filter_map(instants),
+        now,
+        offset,
+    )
+}
+
 impl Sidebar {
     pub(super) fn booking(&mut self, command: Command, cx: &mut Context<Action>) {
         let a = &mut self.dock.agenda;
+        let now = a.planning_now().as_millis();
         let links = &mut a.links;
         if let Some(visit) = &mut links.visit {
             match command {
@@ -229,10 +249,30 @@ impl Sidebar {
                     cx.focus("agenda-new");
                 }
                 Command::Name(name) if visit.booked.is_none() => visit.name = name,
-                Command::Book(i) if visit.booked.is_none() => {
+                Command::Book(times, i)
+                    if visit.booked.is_none() && Arc::ptr_eq(&visit.times, &times) =>
+                {
                     let (Some(link), Some(&slot)) = (&visit.link, visit.times.get(i)) else {
                         return;
                     };
+                    if booking_link(&a.preferences, &link.slug) != Some(link) {
+                        visit.link = None;
+                        cx.announce(BOOKING_UNAVAILABLE_DETAIL);
+                        cx.focus("booking-back");
+                        return;
+                    }
+                    let current = offered(&a.preferences, link, &a.events, &a.provider, now);
+                    if !current.contains(&slot) {
+                        visit.times = current.into();
+                        visit.changed = true;
+                        cx.announce(CHANGED);
+                        cx.focus(if visit.times.is_empty() {
+                            "booking-back"
+                        } else {
+                            "booking-name"
+                        });
+                        return;
+                    }
                     let event = booking_event(
                         link,
                         &visit.name,
@@ -313,13 +353,7 @@ impl Sidebar {
                 };
                 let link = booking_link(&a.preferences, &selected.slug).cloned();
                 let times = link.as_ref().map_or_else(Vec::new, |link| {
-                    available_booking_slots_for_intervals(
-                        &a.preferences,
-                        link,
-                        a.events.iter().chain(&a.provider).filter_map(instants),
-                        EpochMs::now().as_millis(),
-                        offset,
-                    )
+                    offered(&a.preferences, link, &a.events, &a.provider, now)
                 });
                 cx.focus(if link.is_some() {
                     "booking-name"
@@ -330,7 +364,8 @@ impl Sidebar {
                 links.visit = Some(Visit {
                     link,
                     name: String::new(),
-                    times,
+                    times: times.into(),
+                    changed: false,
                     booked: None,
                 });
             }
@@ -340,21 +375,55 @@ impl Sidebar {
 
     pub(super) fn booking_page(&self, bounds: Rect) -> Option<View<Action>> {
         let visit = self.dock.agenda.links.visit.as_ref()?;
+        let theme = appearance::theme();
+        let palette = appearance::prose().palette;
+        let surface = appearance::overlay(theme.window, theme.surface, 65);
+        let ink = Rgb::from_hex(if theme.dark { 0xa1cbff } else { 0x214d7c });
         let mut body = vec![
-            button("booking-back", BOOKING_BACK, act(Command::Back)).width(208),
-            label("booking-eyebrow", BOOKING_EYEBROW),
+            button("booking-back", BOOKING_BACK, act(Command::Back))
+                .control_style(ControlStyle {
+                    text: appearance::small_label(),
+                    text_padding: Some((0, 0)),
+                    ..Default::default()
+                })
+                .width(184)
+                .height(24),
+            spacer().height(4),
+            label("booking-eyebrow", BOOKING_EYEBROW.to_uppercase())
+                .control_style(ControlStyle {
+                    text: TextStyle {
+                        size: 12,
+                        foreground: Some(Rgb::from_hex(palette.accent[3])),
+                        ..appearance::small_action()
+                    },
+                    ..Default::default()
+                })
+                .height(16),
         ];
         let detail = |key, text: String| {
             label(key, text)
                 .control_style(ControlStyle {
-                    text: appearance::small_label(),
+                    text: TextStyle {
+                        size: 13,
+                        ..theme.secondary
+                    },
                     wrap_label: true,
                     ..Default::default()
                 })
                 .height(44)
         };
         if let Some(link) = &visit.link {
-            body.push(heading("booking-heading", &link.title));
+            body.push(
+                heading("booking-heading", &link.title)
+                    .control_style(ControlStyle {
+                        text: TextStyle {
+                            size: 20,
+                            ..theme.heading
+                        },
+                        ..Default::default()
+                    })
+                    .height(26),
+            );
             body.push(detail("booking-length", booking_duration_line(link)));
             if let Some(time) = &visit.booked {
                 let copy = self.workspace_copy.as_ref();
@@ -383,31 +452,41 @@ impl Sidebar {
                     &visit.name,
                     |v| act(Command::Name(v)),
                 ));
+                if visit.changed {
+                    body.push(detail("booking-changed", CHANGED.into()));
+                }
                 if visit.times.is_empty() {
                     body.push(detail("booking-no-slots", BOOKING_NO_SLOTS.into()));
                 }
-                let slots =
-                    SLOTS
-                        .into_iter()
-                        .zip(&visit.times)
-                        .enumerate()
-                        .map(|(i, (key, slot))| {
-                            let label = booking_slot_label(slot.0, offset);
-                            button(key, &label, act(Command::Book(i))).control_style(ControlStyle {
-                                text: appearance::small_action(),
+                body.push(spacer().height(4));
+                let slots = SLOTS.into_iter().zip(visit.times.iter()).enumerate().map(
+                    |(i, (key, slot))| {
+                        let label = booking_slot_label(slot.0, offset);
+                        button(key, &label, act(Command::Book(visit.times.clone(), i)))
+                            .control_style(ControlStyle {
+                                text: TextStyle {
+                                    foreground: Some(ink),
+                                    size: 13,
+                                    ..theme.body
+                                },
+                                fill: Some(Rgb::from_hex(palette.surface[2])),
+                                border: Some(Rgb::from_hex(palette.surface[3])),
+                                text_padding: Some((12, 0)),
+                                radius: 4,
                                 accessibility_label: Some(format!("Book {label}")),
                                 ..Default::default()
                             })
-                        });
+                    },
+                );
                 if bounds.width < bruhs_models::logic::layout::SM_BREAKPOINT {
-                    body.extend(slots);
+                    body.extend(slots.map(|slot| slot.height(44)));
                 } else {
                     let mut slots = slots;
                     while let Some(first) = slots.next() {
                         body.push(
                             row([first, slots.next().unwrap_or_else(spacer)])
                                 .gap(8)
-                                .height(32),
+                                .height(44),
                         );
                     }
                 }
@@ -419,17 +498,27 @@ impl Sidebar {
                 BOOKING_UNAVAILABLE_DETAIL.into(),
             ));
         }
-        body.push(spacer());
         let page = column(body)
             .gap(8)
             .padding(20)
-            .background(appearance::theme().surface)
+            .background(surface)
             .corner_radius(4);
-        let content = if bounds.width >= 608. {
+        let height = page.natural_height().ceil().to_u16_saturating();
+        let card = if bounds.width >= 608. {
             row([spacer(), page.width(576), spacer()])
         } else {
             page
         };
-        Some(content.padding_xy(16, if bounds.height > 620. { 40 } else { 6 }))
+        Some(
+            column([card.height(height), spacer()])
+                .padding_xy(16, 40)
+                .gap(0)
+                .scroll_y_fit("booking-page")
+                .scroll_label("Book a meeting")
+                .background(theme.window),
+        )
     }
 }
+
+#[cfg(test)]
+mod tests;
