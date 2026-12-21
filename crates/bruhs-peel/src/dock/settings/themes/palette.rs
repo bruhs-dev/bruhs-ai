@@ -94,6 +94,12 @@ fn available(role: Role) -> bool {
                 | Role::Field
                 | Role::FieldPlaceholder
                 | Role::Code
+                | Role::Terminal
+                | Role::TerminalCursor
+                | Role::TerminalSelection
+                | Role::TerminalScrollbar
+                | Role::TerminalScrollbarHover
+                | Role::TerminalText
                 | Role::ChatBubble
         )
 }

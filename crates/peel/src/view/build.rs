@@ -100,11 +100,29 @@ pub fn vertical_divider<A>(
     view(Kind::Leaf(
         key,
         Control::Divider {
+            horizontal: false,
             name: name.into(),
             change,
         },
     ))
     .width(1)
+}
+
+#[cfg(target_os = "macos")]
+pub fn horizontal_divider<A>(
+    key: Key,
+    name: impl Into<String>,
+    change: fn(DividerEvent) -> A,
+) -> View<A> {
+    view(Kind::Leaf(
+        key,
+        Control::Divider {
+            horizontal: true,
+            name: name.into(),
+            change,
+        },
+    ))
+    .height(1)
 }
 
 #[cfg(all(target_os = "macos", feature = "webview"))]

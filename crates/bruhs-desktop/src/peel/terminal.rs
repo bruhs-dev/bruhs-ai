@@ -1,6 +1,6 @@
 use alacritty_terminal::{
     event::{Event, EventListener},
-    grid::Scroll,
+    grid::{Dimensions, Scroll},
     term::{Config, Term, TermMode},
     vte::ansi::Processor,
 };
@@ -52,14 +52,16 @@ impl Drop for Owner {
 
 #[derive(Clone)]
 struct Bridge {
-    owner: Rc<Owner>,
+    owner: std::rc::Weak<Owner>,
     title: Rc<RefCell<Option<String>>>,
 }
 impl EventListener for Bridge {
     fn send_event(&self, event: Event) {
         match event {
             Event::PtyWrite(reply) => {
-                let _ = self.owner.manager.write(&self.owner.id, reply.as_bytes());
+                if let Some(owner) = self.owner.upgrade() {
+                    let _ = owner.manager.write(&owner.id, reply.as_bytes());
+                }
             }
             Event::Title(value) => *self.title.borrow_mut() = Some(value),
             Event::ResetTitle => *self.title.borrow_mut() = None,
@@ -73,6 +75,7 @@ enum Message {
     Lagged,
 }
 struct Running {
+    owner: Rc<Owner>,
     bridge: Bridge,
     task: JoinHandle<()>,
     rx: mpsc::Receiver<Message>,
@@ -166,6 +169,7 @@ pub(super) fn launcher(
             parser: Processor::new(),
             identity: DocumentId::default(),
             family: None,
+            palette: screen::Palette::default(),
             frame: TextBuffer::default().snapshot(),
             pending: Vec::new(),
         })
@@ -183,6 +187,7 @@ struct Pty {
     parser: Processor,
     identity: DocumentId,
     family: Option<peel::FontFamily>,
+    palette: screen::Palette,
     frame: TextSnapshot,
     pending: Vec<DocumentKey>,
 }
@@ -241,13 +246,13 @@ impl Pty {
         if self.launch.is_some() || run.rx.is_closed() || run.task.is_finished() {
             return None;
         }
-        Some((&run.bridge.owner, self.term.as_ref()?))
+        Some((&run.owner, self.term.as_ref()?))
     }
 
     fn attach(&mut self, owner: Rc<Owner>) -> Result<(), String> {
         let attachment = owner.manager.attach(&owner.id).map_err(|e| e.to_string())?;
         let bridge = Bridge {
-            owner,
+            owner: Rc::downgrade(&owner),
             title: Rc::default(),
         };
         let mut term = Term::new(
@@ -278,7 +283,12 @@ impl Pty {
                 }
             }
         });
-        self.running = Some(Running { bridge, rx, task });
+        self.running = Some(Running {
+            owner,
+            bridge,
+            rx,
+            task,
+        });
         self.apply_size()?;
         for key in std::mem::take(&mut self.pending) {
             self.input(key)?;
@@ -289,7 +299,7 @@ impl Pty {
 
     fn apply_size(&self) -> Result<(), String> {
         if let Some(r) = &self.running {
-            let owner = &r.bridge.owner;
+            let owner = &r.owner;
             owner
                 .manager
                 .resize(
@@ -304,7 +314,7 @@ impl Pty {
 
     fn refresh(&mut self) {
         if let Some(term) = &self.term {
-            self.frame = screen::render(term, &self.identity, self.family);
+            self.frame = screen::render_with(term, &self.identity, self.family, self.palette);
         }
     }
 
@@ -328,7 +338,7 @@ impl Pty {
                     break;
                 }
                 Poll::Ready(Some(Message::Lagged)) => {
-                    let owner = run.bridge.owner.clone();
+                    let owner = run.owner.clone();
                     self.attach(owner)?;
                     return Poll::Ready(Ok(Status::Live));
                 }
@@ -349,7 +359,9 @@ impl Shell for Pty {
         if matches!(result, Poll::Ready(Err(_) | Ok(Status::Ended))) {
             self.title = self.title();
             self.running = None;
-            self.term = None;
+            if matches!(result, Poll::Ready(Err(_))) {
+                self.term = None;
+            }
             self.pending.clear();
         }
         result
@@ -381,6 +393,43 @@ impl Shell for Pty {
             self.refresh();
         }
     }
+    fn set_colors(
+        &mut self,
+        dark: bool,
+        background: peel::Rgb,
+        foreground: peel::Rgb,
+        cursor: peel::Rgb,
+    ) {
+        let next = screen::Palette {
+            dark,
+            background,
+            foreground,
+            cursor,
+        };
+        if self.palette != next {
+            self.palette = next;
+            self.refresh();
+        }
+    }
+
+    fn background(&self) -> Option<peel::Rgb> {
+        self.term
+            .as_ref()
+            .map(|term| self.palette.fill(term.colors()))
+    }
+
+    fn scrollback(&self) -> Option<(u16, u16)> {
+        let term = self.term.as_ref()?;
+        let grid = term.grid();
+        if grid.history_size() == 0 || term.mode().contains(TermMode::ALT_SCREEN) {
+            return None;
+        }
+        Some((
+            u16::try_from(grid.history_size()).ok()?,
+            u16::try_from(grid.display_offset()).ok()?,
+        ))
+    }
+
     fn screen(&self) -> TextSnapshot {
         self.frame.clone()
     }
@@ -400,15 +449,18 @@ impl Shell for Pty {
         self.apply_size()
     }
     fn scroll(&mut self, lines: i32) -> Result<(), String> {
-        let (Some(run), Some(term)) = (&self.running, &mut self.term) else {
+        let Some(term) = &mut self.term else {
             return Ok(());
         };
         let mode = *term.mode();
         if mode.contains(TermMode::ALT_SCREEN | TermMode::ALTERNATE_SCROLL) {
+            let Some(run) = &self.running else {
+                return Ok(());
+            };
             let key = if lines > 0 { "up" } else { "down" };
             let arrow = key_bytes(key, None, false, false, false, mode).expect("cursor key");
             let count = usize::try_from(lines.unsigned_abs().min(1024)).unwrap_or(0);
-            let owner = &run.bridge.owner;
+            let owner = &run.owner;
             owner
                 .manager
                 .write(&owner.id, &arrow.repeat(count))
@@ -457,7 +509,7 @@ impl Shell for Pty {
                 bytes
             }
         };
-        let owner = &run.bridge.owner;
+        let owner = &run.owner;
         owner
             .manager
             .write(&owner.id, &bytes)

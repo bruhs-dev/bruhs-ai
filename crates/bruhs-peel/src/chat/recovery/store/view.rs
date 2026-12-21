@@ -83,6 +83,9 @@ fn root(state: &Workspace) -> serde_json::Result<Map<String, Value>> {
         to(&state.hidden_inline_thread_details)?,
     );
     put("right_panel_width", to(&state.right_panel_width)?);
+    if let Some(height) = state.terminal_drawer_height {
+        put("terminal_drawer_height", to(&height)?);
+    }
     put("editor_id", to(&state.editor_id)?);
     put("thread_folder_opener", to(&state.thread_folder_opener)?);
     put("chat_width", to(&state.chat_width)?);

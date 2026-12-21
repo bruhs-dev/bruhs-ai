@@ -418,11 +418,13 @@ impl<M: App> Host<M> {
                 }
                 let revision = self.ui.revision();
                 if !self.ui.input_with_selection(key, input, |editor| {
-                    let Widget::Editor(e) = &self.mounted.get(editor)?.widget else {
-                        return None;
-                    };
-                    (!NSTextInputClient::hasMarkedText(&*e.view))
-                        .then(|| editor::selection(&e.view))
+                    match &self.mounted.get(editor)?.widget {
+                        Widget::Document(d) => Some(editor::selection(&d.view)),
+                        Widget::Editor(e) if !NSTextInputClient::hasMarkedText(&*e.view) => {
+                            Some(editor::selection(&e.view))
+                        }
+                        _ => None,
+                    }
                 }) {
                     return false;
                 }

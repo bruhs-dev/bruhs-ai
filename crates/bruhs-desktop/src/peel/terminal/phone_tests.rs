@@ -86,3 +86,101 @@ fn phone_console_rejects_invalid_keys_and_never_appends_an_enter() {
         assert_eq!(send(key).unwrap(), [27, b'[', suffix]);
     }
 }
+
+#[test]
+fn terminal_theme_honors_light_ansi_and_program_color_overrides() {
+    use peel::Rgb;
+    let mut term = screen(32, 2);
+    let mut parser: Processor = Processor::new();
+    let identity = DocumentId::default();
+    parser.advance(&mut term, b"X\x1b[31mR\x1b[0m");
+    let palette = super::screen::Palette {
+        dark: false,
+        background: Rgb(250, 240, 220),
+        foreground: Rgb(3, 4, 5),
+        cursor: Rgb(6, 7, 8),
+    };
+    let check = |term: &Term<VoidListener>, fg, bg, cursor| {
+        assert_eq!(palette.fill(term.colors()), bg);
+        let frame = super::screen::render_with(term, &identity, None, palette);
+        let at = |index| {
+            frame
+                .runs()
+                .iter()
+                .find(|run| run.bytes.contains(&index))
+                .unwrap()
+                .style
+        };
+        assert_eq!(at(0).foreground, Some(fg));
+        assert_eq!(
+            at(1).foreground,
+            Some(Rgb::from_hex(bruhs_terminal::input::LIGHT_ANSI_NORMAL[1]))
+        );
+        assert_eq!(at(2).foreground, Some(bg));
+        assert_eq!(at(2).background, Some(cursor));
+    };
+    check(
+        &term,
+        palette.foreground,
+        palette.background,
+        palette.cursor,
+    );
+    parser.advance(
+        &mut term,
+        b"\x1b]10;#112233\x07\x1b]11;#224466\x07\x1b]12;#ff7900\x07",
+    );
+    check(
+        &term,
+        Rgb::from_hex(0x112233),
+        Rgb::from_hex(0x224466),
+        Rgb::from_hex(0xff7900),
+    );
+    parser.advance(&mut term, b"\x1b]110\x07\x1b]111\x07\x1b]112\x07");
+    check(
+        &term,
+        palette.foreground,
+        palette.background,
+        palette.cursor,
+    );
+}
+
+#[test]
+fn terminal_large_scrollback_only_renders_the_visible_grid() {
+    let size = TermSize {
+        cols: 100,
+        rows: 24,
+    };
+    let mut term = Term::new(
+        Config {
+            scrolling_history: 5000,
+            ..Default::default()
+        },
+        &size,
+        VoidListener,
+    );
+    let mut parser: Processor = Processor::new();
+    let identity = DocumentId::default();
+    for i in 0..15000 {
+        parser.advance(&mut term, format!("Row {i} 👒\r\n").as_bytes());
+    }
+    assert_eq!(term.grid().history_size(), 5000);
+    let start = std::time::Instant::now();
+    for i in 0..128 {
+        term.scroll_display(Scroll::Delta(39));
+        let frame = super::screen::render(&term, &identity, None);
+        assert_eq!(
+            frame.text().lines().count(),
+            24,
+            "wrong viewport at step {i}"
+        );
+        assert!(frame.utf16_len() <= 2400);
+    }
+    eprintln!("128 synthetic scrollback frames in {:?}", start.elapsed());
+    term.scroll_display(Scroll::Top);
+    let top = super::screen::render(&term, &identity, None);
+    assert!(top.text().starts_with("Row 9977 "));
+    term.scroll_display(Scroll::Bottom);
+    assert!(super::screen::render(&term, &identity, None)
+        .text()
+        .contains("Row 14999"));
+}

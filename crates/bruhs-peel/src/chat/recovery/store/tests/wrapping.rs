@@ -635,3 +635,68 @@ fn settings_palette_rejects_stale_removal_after_an_unrelated_checkpoint() {
     save(&mut ui);
     assert_eq!(read(&path)["custom_themes"], current["custom_themes"]);
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn terminal_drawer_commits_only_a_complete_resize_and_clamps_without_overwriting_the_preference() {
+    use peel::DividerEvent::*;
+    struct Mock;
+    impl crate::terminal::Shell for Mock {
+        fn poll(
+            &mut self,
+            _: &mut std::task::Context<'_>,
+        ) -> std::task::Poll<Result<crate::terminal::Status, String>> {
+            std::task::Poll::Pending
+        }
+        fn input(&mut self, _: peel::DocumentKey) -> Result<(), String> {
+            panic!("unexpected input")
+        }
+        fn resize(&mut self, _: u16, _: u16) -> Result<(), String> {
+            Ok(())
+        }
+        fn screen(&self) -> peel::TextSnapshot {
+            peel::TextBuffer::default().snapshot()
+        }
+        fn title(&self) -> String {
+            "Synthetic".into()
+        }
+    }
+    let dir = bruhs_os::temp::tempdir().unwrap();
+    let path = fixture(dir.path());
+    let mut initial = read(&path);
+    initial["terminal_drawer_height"] = json!(280.0);
+    fs::write(&path, serde_json::to_vec(&initial).unwrap()).unwrap();
+    let open = || {
+        let mut ui = launch_with(dir.path(), &path, None, &Sent::default(), |app| {
+            app.terminal.launch = Some(Box::new(|_| Box::new(Mock)));
+        })
+        .unwrap();
+        assert!(ui.input("terminal-toggle", Input::Activate));
+        ui
+    };
+    let mut ui = open();
+    let height = |ui: &Session<Sidebar>| ui.node("terminal").unwrap().bounds.height;
+    let start = height(&ui);
+    for event in [Press(320), Move(-400), Cancel] {
+        assert!(ui.input("terminal-resize", Input::Divider(event)));
+    }
+    assert_eq!(height(&ui), start);
+    assert!(ui.take_requests().is_empty());
+    for event in [Press(320), Move(220), Release] {
+        assert!(ui.input("terminal-resize", Input::Divider(event)));
+    }
+    assert_eq!(height(&ui), start + 100.);
+    save(&mut ui);
+    assert_eq!(read(&path)["terminal_drawer_height"], 380);
+    drop(ui);
+    let mut ui = open();
+    assert_eq!(height(&ui), start + 100.);
+    ui.resize(900., 435.);
+    assert!(height(&ui) < start);
+    ui.resize(1280., 740.);
+    assert_eq!(height(&ui), start + 100.);
+    assert!(ui.input("terminal-taller", Input::Activate));
+    assert_eq!(height(&ui), start + 148.);
+    save(&mut ui);
+    assert_eq!(read(&path)["terminal_drawer_height"], 428);
+}

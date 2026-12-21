@@ -141,6 +141,9 @@ mod shelves;
 #[path = "appkit/task_scroll.rs"]
 mod task_scroll;
 #[cfg(target_os = "macos")]
+#[path = "appkit/terminal_workspace.rs"]
+mod terminal_workspace;
+#[cfg(target_os = "macos")]
 #[path = "appkit/thread_import.rs"]
 mod thread_import;
 #[cfg(target_os = "macos")]
@@ -218,6 +221,9 @@ fn main() -> std::io::Result<()> {
             }
             Some("--notifications") => {
                 return notifications::run(args.next().expect("capture directory").into())
+            }
+            Some("--terminal-workspace") => {
+                return terminal_workspace::run(args.next().expect("capture directory").into())
             }
             Some("--appearance") => {
                 return appearance::run(args.next().expect("capture directory").into())

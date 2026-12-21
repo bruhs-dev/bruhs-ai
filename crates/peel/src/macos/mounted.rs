@@ -100,7 +100,17 @@ impl Mounted {
                 session.view().setAccessibilityHidden(false);
                 Widget::Web(session.clone())
             }
-            Role::Divider => Widget::Divider(divider::Divider::make(mtm, key)),
+            Role::Divider => Widget::Divider(divider::Divider::make(
+                mtm,
+                key,
+                matches!(
+                    control,
+                    Control::Divider {
+                        horizontal: true,
+                        ..
+                    }
+                ),
+            )),
             Role::Group => Widget::Group(super::group::Group::make(mtm, key)),
             Role::Editor => Widget::Editor(editor::Editor::new(mtm, key, theme)),
             Role::Document => {

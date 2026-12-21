@@ -757,6 +757,11 @@ impl Sidebar {
         self.present_tool(tool, true, cx);
     }
 
+    pub(super) fn move_terminal_to_side(&mut self, cx: &mut Context<Action>) {
+        self.panel.prefer_manual_panel();
+        self.present_tool(Tool::Terminal, false, cx);
+    }
+
     fn present_tool(&mut self, tool: Tool, focus: bool, cx: &mut Context<Action>) {
         if (tool == Tool::Terminal && !self.terminal.available())
             || (tool == Tool::Pull && self.panel.pull.is_none())
@@ -776,9 +781,11 @@ impl Sidebar {
         }
         self.read_panel(cx);
         if tool == Tool::Terminal {
-            self.terminal.open = false;
+            self.terminal.open = !focus;
             self.prepare_panel(self.panel.bounds);
-            self.terminal_event(terminal::Event::Show, cx);
+            if focus {
+                self.terminal_event(terminal::Event::Show, cx);
+            }
         } else if focus {
             cx.focus(if tool == Tool::Preview {
                 "preview-url"
