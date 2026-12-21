@@ -298,12 +298,18 @@ fn catalog_with_feeds<
     let (terminal, thread) = watch(runtime.handle().clone(), client.clone(), &device);
     let service = Arc::new((runtime, client, validate));
     let reads = service.clone();
+    let grant = device.clone();
     let mut catalog = Catalog::new(threads, pins, move |id, before| {
         let (runtime, client, validate) = &*reads;
         validate(client.host())?;
         let result = runtime.block_on(async {
-            authorize(client).await?;
-            client.thread(id, before).await.map_err(classify)
+            let fresh = authorize(client).await?;
+            let deadline = thread::expiry(&grant, &fresh, client.host().expires_at_ms)?;
+            let page = client.thread(id, before).await.map_err(classify)?;
+            if deadline <= now_ms() {
+                return Err(Failure::Access);
+            }
+            Ok(page)
         });
         validate(client.host())?;
         result
@@ -321,6 +327,7 @@ fn catalog_with_feeds<
             || queue_scopes.contains(&MobileScope::Approve));
     #[cfg(all(feature = "peel-actions", target_os = "ios", not(test)))]
     let uploads = service.clone();
+    let initial = device.clone();
     let catalog = catalog.with_connection(Connection {
         terminal,
         host,
@@ -346,6 +353,10 @@ fn catalog_with_feeds<
                     return Err(Failure::Access);
                 }
                 let data = match request {
+                    Request::CheckPreview => {
+                        thread::expiry(&initial, &before, client.host().expires_at_ms)?;
+                        return Ok(Data::PreviewAllowed);
+                    }
                     Request::Text {
                         source,
                         thread,

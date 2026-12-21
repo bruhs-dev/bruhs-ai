@@ -16,6 +16,9 @@ use std::{
     time::{Duration, Instant},
 };
 
+#[path = "recovery.rs"]
+mod recovery;
+
 const SELECTION: &str = "Café 👩🏽‍💻";
 const FRAMES: [&str; 3] = [
     "The preview is ready for a final review.",
@@ -33,10 +36,13 @@ thread_local! {
 }
 
 pub(super) fn enabled() -> bool {
-    std::env::args().any(|arg| arg == "--live")
+    std::env::args().any(|arg| arg == "--live" || arg == "--recovery")
 }
 
 pub(super) fn catalog() -> Catalog {
+    if recovery::enabled() {
+        return recovery::catalog();
+    }
     let mut thread = super::catalog::threads().remove(0);
     thread.last_turn = None;
     let mut catalog = Catalog::new(
@@ -107,6 +113,9 @@ struct Probe {
 }
 
 pub(super) fn check(root: &UIView) -> Option<&'static str> {
+    if recovery::enabled() {
+        return recovery::check(root);
+    }
     if control(root, "directory").is_some() {
         if CLOSED.get() {
             assert_eq!(READS.load(Ordering::SeqCst), 1);

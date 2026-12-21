@@ -243,19 +243,31 @@ pub struct Paired {
 
 impl Inbox {
     fn set_foreground(&mut self, active: bool, cx: &mut Context<Action>) {
+        if self.foreground == active {
+            return;
+        }
         self.foreground = active;
-        if let Some(queue) = &self.outbox {
+        if let Some(queue) = &mut self.outbox {
             queue.activate(active);
         }
         if active {
             self.deliver_next(cx);
-            if !self.reading && self.changes.is_none() {
+            if self.changes.is_some() {
+                self.changes(super::changes::Change::Resume, cx);
+            } else if self.reading {
+                self.load(self.pending_page, cx);
+            } else {
                 self.follow(cx);
             }
         } else {
             self.cancel_terminal(cx);
+            if let Some(changes) = &mut self.changes {
+                changes.suspend(cx);
+            }
+            cx.cancel("history");
             cx.cancel("outbox");
             self.stop_follow(cx);
+            self.live.failed_at = None;
             if !matches!(self.capture, super::media::Capture::Picking) {
                 self.stop_media(cx);
             }
@@ -314,7 +326,7 @@ impl Paired {
         cx.cancel("outbox");
         if let Screen::Open(inbox) = &mut self.screen {
             inbox.cancel_terminal(cx);
-            if let Some(queue) = &inbox.outbox {
+            if let Some(queue) = &mut inbox.outbox {
                 queue.activate(false);
             }
         }
@@ -633,7 +645,7 @@ impl App for Paired {
                     inbox.pages.connection = connection;
                     inbox.foreground = self.foreground;
                     inbox.outbox = outbox;
-                    if let Some(queue) = &inbox.outbox {
+                    if let Some(queue) = &mut inbox.outbox {
                         queue.activate(self.foreground);
                         inbox.deliver_next(cx);
                     }

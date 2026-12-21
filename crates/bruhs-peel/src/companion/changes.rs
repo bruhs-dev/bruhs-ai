@@ -9,6 +9,9 @@ pub enum Change {
     Message(u64),
     Preview(u64),
     Reload,
+    Resume,
+    CheckAccess,
+    AccessChecked(bool),
     Next,
     Previous,
     Close,
@@ -22,6 +25,7 @@ pub(super) struct Changes {
     page: Option<MobileTextPage>,
     previous: Vec<usize>,
     pending: Option<usize>,
+    resume: Option<(usize, String)>,
     copied: bool,
     failed: bool,
 }
@@ -32,6 +36,9 @@ impl Inbox {
             cx.cancel("diff");
             self.changes = None;
             self.follow(cx);
+            return;
+        }
+        if !self.foreground {
             return;
         }
         let Some(thread) = self.opened().map(|t| t.id.clone()) else {
@@ -93,6 +100,30 @@ impl Inbox {
         };
         let offset = match event {
             Change::Show | Change::Message(_) | Change::Preview(_) | Change::Reload => 0,
+            Change::Resume => changes.resume.as_ref().map_or(0, |(offset, _)| *offset),
+            Change::CheckAccess => {
+                if changes.page.is_some() && changes.pending.is_none() {
+                    cx.latest("diff", move || match read(pages::Request::CheckPreview) {
+                        Ok(pages::Data::PreviewAllowed) => {
+                            Action::Changes(Change::AccessChecked(true))
+                        }
+                        Err(paired::Failure::Access) => {
+                            Action::Connection(paired::Event::Failed(paired::Failure::Access))
+                        }
+                        _ => Action::Changes(Change::AccessChecked(false)),
+                    });
+                }
+                return;
+            }
+            Change::AccessChecked(allowed) => {
+                if allowed {
+                    changes.check_later(cx);
+                } else {
+                    changes.suspend(cx);
+                    changes.failed = true;
+                }
+                return;
+            }
             Change::Next => {
                 let Some(next) = changes.page.as_ref().and_then(|p| p.next_offset) else {
                     return;
@@ -109,8 +140,15 @@ impl Inbox {
                 let Some(offset) = changes.pending.take() else {
                     return;
                 };
+                if self.live.watch.is_some() && (page.is_some() || changes.page.is_some()) {
+                    changes.check_later(cx);
+                }
+                let resume = changes.resume.take();
                 let Some(page) = page.filter(|p| {
                     p.offset == offset
+                        && resume
+                            .as_ref()
+                            .is_none_or(|(_, revision)| p.revision == *revision)
                         && p.next_offset.is_none_or(|n| n > offset)
                         && changes
                             .page
@@ -141,7 +179,16 @@ impl Inbox {
             }
             Change::Close => return,
         };
-        let revision = changes.page.as_ref().map(|p| p.revision.clone());
+        let revision = changes
+            .page
+            .as_ref()
+            .map(|p| p.revision.clone())
+            .or_else(|| {
+                changes
+                    .resume
+                    .as_ref()
+                    .map(|(_, revision)| revision.clone())
+            });
         changes.pending = Some(offset);
         changes.failed = false;
         cx.latest("diff", move || {
@@ -162,6 +209,24 @@ impl Inbox {
 }
 
 impl Changes {
+    fn check_later(&self, cx: &mut Context<Action>) {
+        if self.source.scope() == bruhs_models::mobile::MobileScope::Diff {
+            cx.after(
+                "diff",
+                std::time::Duration::from_secs(8),
+                Action::Changes(Change::CheckAccess),
+            );
+        }
+    }
+
+    pub(super) fn suspend(&mut self, cx: &mut Context<Action>) {
+        cx.cancel("diff");
+        self.pending = None;
+        if let Some(page) = self.page.take() {
+            self.resume = Some((page.offset, page.revision));
+        }
+    }
+
     pub fn view(&self, mode: ThemeMode) -> View<Action> {
         let (title, error_key, error, loading) = match self.source {
             TextSource::QuestionLink { .. } => (

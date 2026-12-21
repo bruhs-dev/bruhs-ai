@@ -86,3 +86,15 @@ async fn thread_feed_rejects_buffered_pages_after_expiry_and_aborts_on_drop() {
         assert!(tx.is_closed() && abort.is_finished());
     }
 }
+
+#[test]
+fn thread_feed_rejects_removed_grants_but_allows_the_original_grant_set() {
+    let mut initial = device();
+    initial.scopes.insert(MobileScope::Prompt);
+    assert_eq!(expiry(&device(), &initial, None), Ok(i64::MAX));
+    assert_eq!(
+        expiry(&initial, &device(), None),
+        Err(Failure::Access),
+        "feed kept stale prompt access"
+    );
+}

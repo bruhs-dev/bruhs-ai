@@ -87,6 +87,7 @@ pub struct Inbox {
     live: live::Live,
     history: Option<History>,
     reading: bool,
+    pending_page: Option<usize>,
     earlier_failed: bool,
     read_only: bool,
     mode: ThemeMode,
@@ -172,6 +173,7 @@ impl Inbox {
             live: Default::default(),
             history: None,
             reading: false,
+            pending_page: None,
             earlier_failed: false,
             read_only: false,
             mode: ThemeMode::default(),
@@ -207,6 +209,8 @@ impl Inbox {
         cx.cancel("message-copy");
         cx.cancel("answer-picker");
         self.stop_follow(cx);
+        self.live.failed_at = None;
+        self.pending_page = None;
         cx.cancel("diff");
         cx.cancel("thread-models");
         self.stop_media(cx);
@@ -243,7 +247,11 @@ impl Inbox {
         self.stop_follow(cx);
         self.commands.cancel_loading(cx);
         self.reading = true;
+        self.pending_page = before;
         self.earlier_failed = false;
+        if !self.foreground {
+            return;
+        }
         cx.latest("history", move || match read(&id, before) {
             Ok(value) => Action::Read(key, before, Some(Arc::new(value))),
             Err(paired::Failure::Unavailable) => Action::Read(key, before, None),
@@ -655,6 +663,7 @@ impl App for Inbox {
                 }
                 let background = !self.reading;
                 self.reading = false;
+                self.pending_page = None;
                 let unavailable = result.is_none();
                 let result = result.filter(|s| self.opened().is_some_and(|t| t.id == s.thread.id));
                 if let Some(cursor) = before {
@@ -673,12 +682,18 @@ impl App for Inbox {
                     {
                         if let Some(queue) = self.outbox.as_mut() {
                             queue.offline = true;
-                            self.commands.notice = Some("Computer offline. You can queue a reply.");
+                            self.commands
+                                .notice
+                                .get_or_insert("Computer offline. You can queue a reply.");
+                            self.retry_follow(cx);
                             return;
                         }
                         page.read_failed = true;
                     }
                     if background {
+                        if unavailable {
+                            self.retry_follow(cx);
+                        }
                         return;
                     }
                     self.stop_media(cx);
