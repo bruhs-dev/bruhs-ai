@@ -1285,3 +1285,113 @@ fn projects_picker_search_arrows_include_folder_and_clone_sources() {
     assert_eq!(ui.take_focus(), Some("draft"));
     assert!(host.chosen.lock().unwrap().is_empty());
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn projects_folder_tab_extends_common_prefix_then_enters_the_selected_directory() {
+    let dir = bruhs_os::temp::tempdir_in(bruhs_os::BaseDirs::new().unwrap().home_dir()).unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    for name in ["Orchard East", "Orchard West", "Café"] {
+        std::fs::create_dir(root.join(name)).unwrap();
+    }
+    let host = Host::new();
+    let mut ui = open(&host, PROJECTS_LINK);
+    assert!(ui.input(START_FOLDER, Input::Edit(root.display().to_string())));
+    assert!(ui.input(ADD_PROJECT, Input::Activate));
+    run(&mut ui);
+    let tab = Shortcut {
+        key: peel::ShortcutKey::Tab,
+        primary: false,
+        alt: false,
+        shift: false,
+    };
+    let path = "project-path";
+    let enter = |name: &str| Input::Edit(root.join(name).display().to_string());
+    assert!(ui.input(path, enter("or")));
+    assert!(!ui.shortcut(Shortcut { shift: true, ..tab }, Some(path)));
+    assert!(
+        ui.shortcut(tab, Some(path)),
+        "Tab did not complete the common folder prefix"
+    );
+    assert_eq!(
+        field(&ui, path),
+        root.join("Orchard ").display().to_string()
+    );
+    assert!(ui.input(path, Input::Down));
+    assert!(ui.input(path, Input::Down));
+    assert!(ui.shortcut(tab, Some(path)));
+    run(&mut ui);
+    assert_eq!(
+        field(&ui, path),
+        format!("{}/Orchard West/", root.display())
+    );
+    assert!(ui.input(path, enter("caf")));
+    run(&mut ui);
+    assert!(ui.shortcut(tab, Some(path)));
+    run(&mut ui);
+    assert_eq!(field(&ui, path), format!("{}/Café/", root.display()));
+    let back = Shortcut {
+        key: peel::ShortcutKey::Backspace,
+        ..tab
+    };
+    assert!(!ui.shortcut(back, Some(path)));
+    assert!(ui.input(path, Input::Edit(String::new())));
+    assert!(ui.shortcut(back, Some(path)));
+    assert_eq!(ui.take_focus(), Some("project-filter"));
+    assert!(ui.node(path).is_none());
+    assert!(host.chosen.lock().unwrap().is_empty());
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn projects_folder_direct_submit_uses_the_typed_leaf_even_when_a_similar_name_is_selected() {
+    let dir = bruhs_os::temp::tempdir_in(bruhs_os::BaseDirs::new().unwrap().home_dir()).unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    std::fs::create_dir(root.join("Orchard East")).unwrap();
+    let host = Host::new();
+    let mut ui = open(&host, PROJECTS_LINK);
+    assert!(ui.input(START_FOLDER, Input::Edit(root.display().to_string())));
+    assert!(ui.input(ADD_PROJECT, Input::Activate));
+    run(&mut ui);
+    let path = "project-path";
+    let project = root.join("Orchard");
+    assert!(ui.input(path, Input::Edit(project.display().to_string())));
+    assert!(ui.input(path, Input::Down));
+    let direct = Shortcut {
+        key: peel::ShortcutKey::Enter,
+        primary: true,
+        alt: false,
+        shift: false,
+    };
+    assert!(
+        ui.shortcut(direct, Some(path)),
+        "Command-Return did not submit the typed folder"
+    );
+    run(&mut ui);
+    assert_eq!(
+        host.chosen.lock().unwrap().as_slice(),
+        std::slice::from_ref(&project)
+    );
+    assert!(project.is_dir());
+    let model = ui.model();
+    assert_eq!(
+        Path::new(&model.projects[model.threads[&model.current].project.unwrap()].path),
+        project
+    );
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn projects_folder_search_filters_source_actions_and_restores_them_when_cleared() {
+    let mut ui = window(Some(&Host::new()));
+    assert!(ui.input("project-crumb", Input::Activate));
+    assert!(ui.node("project-clone-show").is_some());
+    assert!(ui.input("project-filter", Input::Edit("filtered".into())));
+    assert!(
+        ui.node("project-clone-show").is_none(),
+        "project filter retained unrelated sources"
+    );
+    assert!(!ui.input("project-filter", Input::Activate));
+    assert!(ui.input("project-filter", Input::Edit(String::new())));
+    assert!(ui.node("project-clone-show").is_some());
+}

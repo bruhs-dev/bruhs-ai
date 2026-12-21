@@ -181,6 +181,24 @@ impl<A> View<A> {
         self
     }
 
+    /// Handle a focused field's Tab completion, empty Backspace or primary
+    /// Return before ordinary commands. Leave unbound keys to native editing.
+    pub fn field_shortcut(mut self, shortcut: crate::Shortcut, action: A) -> Self {
+        let Kind::Leaf(
+            _,
+            Control::Field {
+                field_keys,
+                change: crate::FieldChange::Text(_),
+                ..
+            },
+        ) = &mut self.kind
+        else {
+            panic!("field_shortcut requires a text input");
+        };
+        field_keys.push((shortcut, action));
+        self
+    }
+
     /// Forward Up, Down and Return from a text field to a list.
     pub fn navigates(mut self, list: Key) -> Self {
         let Kind::Leaf(_, Control::Field { target, .. }) = &mut self.kind else {

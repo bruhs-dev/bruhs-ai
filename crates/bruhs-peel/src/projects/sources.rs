@@ -15,6 +15,13 @@ pub(super) struct Source {
 
 impl Sidebar {
     pub(super) fn sources(&self) -> Vec<Source> {
+        if self
+            .picker
+            .as_ref()
+            .is_some_and(|picker| !picker.query.trim().is_empty())
+        {
+            return Vec::new();
+        }
         let mut entries = vec![Source {
             key: "browse-project",
             label: "Local folder",
@@ -76,6 +83,9 @@ impl Sidebar {
         }
         let rows = picker.rows.items();
         let len = sources.len() + rows.len();
+        if len == 0 {
+            return;
+        }
         let current = match picker.choice {
             Some(Choice::Source(key)) => sources.iter().position(|item| item.key == key),
             Some(Choice::Recent(id)) => picker.rows.position(id).map(|index| sources.len() + index),
@@ -116,9 +126,14 @@ impl Sidebar {
             ..Default::default()
         };
         let theme = appearance::theme();
-        let mut choices = vec![label("project-title", "Sources")
-            .control_style(muted())
-            .height(22)];
+        let mut choices = Vec::new();
+        if !sources.is_empty() {
+            choices.push(
+                label("project-title", "Sources")
+                    .control_style(muted())
+                    .height(22),
+            );
+        }
         let selected = picker.choice.or_else(|| {
             picker
                 .rows

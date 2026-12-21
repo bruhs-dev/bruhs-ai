@@ -42,6 +42,11 @@ impl Scene {
             "folders",
             "folder-create",
             "draft",
+            "browse-project",
+            "folders",
+            "folders",
+            "folder-create",
+            "draft",
         ];
         if find_control(w, ready[step]).is_none() {
             return Some(step);
@@ -207,6 +212,83 @@ impl Scene {
                     .expect("project action");
                 assert_eq!(crumb.title().to_string(), "Café 🍊");
                 capture(w, &self.dir, "created");
+                press(w, "project-crumb");
+            }
+            17 => press(w, "browse-project"),
+            18 => {
+                let key = "project-path";
+                let root = self._root.path();
+                let field = control(w, key)
+                    .downcast::<NSTextField>()
+                    .expect("path input");
+                type_field(w, key, root.join("or").to_str().expect("path"));
+                {
+                    use objc2_app_kit::{NSTextInputClient, NSTextView};
+                    use objc2_foundation::{NSRange, NSString};
+                    let editor = field
+                        .currentEditor()
+                        .expect("focused path")
+                        .downcast::<NSTextView>()
+                        .expect("field editor");
+                    let range = NSRange::new(editor.string().length(), 0);
+                    // SAFETY: This fixture owns the focused editor and appends marked text at the end of its UTF-16 value.
+                    unsafe {
+                        editor.setMarkedText_selectedRange_replacementRange(
+                            &NSString::from_str("ch"),
+                            NSRange::new(2, 0),
+                            range,
+                        );
+                    }
+                    assert!(NSTextInputClient::hasMarkedText(&*editor));
+                    assert!(
+                        !shortcut(w, "\r", 36, false),
+                        "composition became a submission"
+                    );
+                    assert!(!root.join("or").exists());
+                    if NSTextInputClient::hasMarkedText(&*editor) {
+                        editor.unmarkText();
+                    }
+                    type_field(w, key, root.join("or").to_str().expect("path"));
+                }
+                send_key(w, "\t", 48, Mod::empty());
+                assert_eq!(
+                    field.stringValue().to_string(),
+                    format!("{}/Orchard", root.display())
+                );
+                capture(w, &self.dir, "completion");
+                send_key(w, "\u{f701}", 125, Mod::empty());
+                send_key(w, "\u{f701}", 125, Mod::empty());
+                send_key(w, "\t", 48, Mod::empty());
+            }
+            19 => {
+                let key = "project-path";
+                let root = self._root.path();
+                let field = control(w, key)
+                    .downcast::<NSTextField>()
+                    .expect("path input");
+                assert_eq!(
+                    field.stringValue().to_string(),
+                    format!("{}/Orchard West/", root.display())
+                );
+                capture(w, &self.dir, "entered");
+                type_field(w, key, root.join("Orch").to_str().expect("path"));
+            }
+            20 => {
+                send_key(w, "\u{f701}", 125, Mod::empty());
+                assert!(!self._root.path().join("Orch").exists());
+                capture(w, &self.dir, "direct-submit");
+                assert!(
+                    shortcut(w, "\r", 36, false),
+                    "Command-Return must handle the typed folder"
+                );
+            }
+            21 => {
+                assert!(self._root.path().join("Orch").is_dir());
+                let crumb = control(w, "project-crumb")
+                    .downcast::<objc2_app_kit::NSButton>()
+                    .expect("project action");
+                assert_eq!(crumb.title().to_string(), "Orch");
+                capture(w, &self.dir, "submitted");
                 return None;
             }
             _ => unreachable!(),
@@ -243,6 +325,7 @@ pub(super) fn run(dir: PathBuf) -> std::io::Result<()> {
     let root = bruhs_os::temp::tempdir_in(bruhs_os::BaseDirs::new().expect("home").home_dir())?;
     let project = root.path().join("Orchard");
     fs::create_dir(&project)?;
+    fs::create_dir(root.path().join("Orchard West"))?;
     let project = project.canonicalize()?;
     fs::create_dir_all(&dir)?;
     let path = root.path().join("desktop.json");
@@ -273,7 +356,7 @@ pub(super) fn run(dir: PathBuf) -> std::io::Result<()> {
             path,
             project,
             dir,
-            deadline: Instant::now() + Duration::from_secs(14),
+            deadline: Instant::now() + Duration::from_secs(35),
         }
         .drive(0)
     });

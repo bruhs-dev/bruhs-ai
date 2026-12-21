@@ -559,3 +559,37 @@ fn dispatch_punctuation_and_dialog_shortcuts_require_opt_in_and_respect_fields()
         assert_eq!(ui.model().open, !enabled);
     }
 }
+
+#[test]
+fn field_shortcuts_are_local_to_an_enabled_input_and_leave_reverse_tab_alone() {
+    struct Paths(Vec<Key>);
+    const TAB: Shortcut = Shortcut {
+        key: ShortcutKey::Tab,
+        primary: false,
+        shift: false,
+        alt: false,
+    };
+    impl App for Paths {
+        type Action = Key;
+        fn view(&self) -> View<Key> {
+            column([
+                input("path", "Folder", "", |_| "edit").field_shortcut(TAB, "complete"),
+                input("plain", "Search", "", |_| "edit"),
+                input("locked", "Locked", "", |_| "edit")
+                    .field_shortcut(TAB, "locked")
+                    .enabled(false),
+            ])
+        }
+        fn update(&mut self, action: Key, _: &mut Context<Key>) {
+            self.0.push(action);
+        }
+    }
+    let mut ui = Session::new(Paths(Vec::new()), 400., 260.);
+    for key in [Some("plain"), Some("locked"), Some("gone"), None] {
+        assert!(!ui.shortcut(TAB, key));
+    }
+    assert!(!ui.shortcut(Shortcut { shift: true, ..TAB }, Some("path")));
+    assert!(!ui.shortcut(Shortcut { alt: true, ..TAB }, Some("path")));
+    assert!(ui.shortcut(TAB, Some("path")));
+    assert_eq!(ui.model().0, ["complete"]);
+}

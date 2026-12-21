@@ -68,6 +68,16 @@ impl<M: App> Session<M> {
         selection: &dyn Fn(Key) -> Option<Range<usize>>,
     ) -> Option<ShortcutPress<M::Action>> {
         let focus = key.and_then(|key| self.node(key)).map(ShortcutFocus::from);
+        if let Some(Control::Field {
+            enabled: true,
+            field_keys,
+            ..
+        }) = key.and_then(|key| self.node(key)).map(|node| &node.control)
+        {
+            if let Some((_, action)) = field_keys.iter().find(|(bound, _)| *bound == shortcut) {
+                return Some(ShortcutPress::Action(action.clone()));
+            }
+        }
         let vertical = matches!(shortcut.key, ShortcutKey::Up | ShortcutKey::Down);
         if !shortcut.primary
             && !matches!(shortcut.key, ShortcutKey::Function(_))

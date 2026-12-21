@@ -317,6 +317,7 @@ fn field<A>(key: Key, name: String, value: String, change: crate::FieldChange<A>
             cancel: None,
             submit: None,
             shift_submit: None,
+            field_keys: Vec::new(),
             arrows: None,
             blur: None,
             row_title: None,

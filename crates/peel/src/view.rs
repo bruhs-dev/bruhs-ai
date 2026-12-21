@@ -282,6 +282,7 @@ pub enum Control<A> {
         cancel: Option<A>,
         submit: Option<Box<A>>,
         shift_submit: Option<Box<A>>,
+        field_keys: Vec<(crate::Shortcut, A)>,
         arrows: Option<Box<[A; 2]>>,
         blur: Option<Box<A>>,
         row_title: Option<(Key, u64)>,
