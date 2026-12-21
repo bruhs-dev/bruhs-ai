@@ -246,6 +246,7 @@ fn settings_theme_persists_each_scheme_and_preserves_installed_themes_on_reset()
     drop(ui);
     let saved = read(&path);
     assert_eq!(saved["appearance"]["scheme"], "system");
+    assert_eq!(saved["appearance"]["contrast"], 100);
     assert_eq!(saved["appearance"]["light_theme"], "bruhs");
     assert_eq!(saved["appearance"]["dark_theme"], "bruhs");
     assert_eq!(saved["appearance"]["extra"], 23);
@@ -813,4 +814,53 @@ fn settings_fonts_disclosure_cancels_the_picker_and_search_reveals_the_nested_co
     assert_eq!(ui.take_focus(), Some("settings-font-interface"));
     assert!(ui.input("settings-close", Input::Activate));
     assert!(ui.take_requests().is_empty());
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn settings_contrast_repaints_the_window_and_survives_width_changes_and_restart() {
+    use peel::App;
+    let dir = bruhs_os::temp::tempdir().unwrap();
+    let path = fixture(dir.path());
+    let mut data = read(&path);
+    data["appearance"] = json!({"scheme":"dark","contrast":150,"extra":23});
+    fs::write(&path, serde_json::to_vec(&data).unwrap()).unwrap();
+    let mut ui = window(dir.path(), &path).unwrap();
+    let initial = ui.model().theme().unwrap().window;
+    assert_eq!(
+        initial,
+        peel::Rgb::from_hex(0x080706),
+        "saved contrast must affect the native window"
+    );
+    assert!(ui.shortcut(peel::Shortcut::character(',', false, false), Some("draft")));
+    assert!(ui.input("settings-search", Input::Edit("contrast".into())));
+    assert!(ui.input("settings-search", Input::Activate));
+    assert_eq!(ui.take_focus(), Some("contrast-value"));
+    assert!(ui.input("contrast-less", Input::Activate));
+    assert!(ui.input("contrast-more", Input::Activate));
+    assert_eq!(ui.model().theme().unwrap().window, initial);
+    assert!(ui.input("contrast-more", Input::Activate));
+    let adjusted = ui.model().theme().unwrap().window;
+    assert_ne!(adjusted, initial);
+    assert!(ui.input("width-wide", Input::Activate));
+    assert!(ui.input("wrap-on", Input::Activate));
+    save(&mut ui);
+    drop(ui);
+    let saved = read(&path);
+    data["appearance"]["contrast"] = json!(155);
+    assert_eq!(saved["appearance"], data["appearance"]);
+    assert_eq!(saved["chat_width"], "wide");
+    assert_eq!(saved["fonts"]["wrap"], true);
+    let mut ui = window(dir.path(), &path).unwrap();
+    assert_eq!(ui.model().theme().unwrap().window, adjusted);
+    assert!(ui.shortcut(peel::Shortcut::character(',', false, false), Some("draft")));
+    assert!(ui.input("contrast-reset", Input::Activate));
+    assert_eq!(ui.take_focus(), Some("contrast-value"));
+    assert_eq!(
+        ui.model().theme().unwrap().window,
+        peel::Rgb::from_hex(0x141210)
+    );
+    assert!(ui.node("contrast-reset").is_none());
+    save(&mut ui);
+    assert_eq!(read(&path)["appearance"]["contrast"], 100);
 }

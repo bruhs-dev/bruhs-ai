@@ -55,11 +55,23 @@ impl Sidebar {
             return column(
                 [
                     self.theme_settings(width),
-                    column([widths, self.wrap_settings()])
-                        .padding(12)
-                        .gap(12)
-                        .background(theme.surface)
-                        .corner_radius(10),
+                    column([
+                        row([label("interface-heading", "Interface")])
+                            .padding_xy(14, 0)
+                            .height(22),
+                        themes::sized(
+                            column([
+                                self.contrast_settings(width),
+                                widths,
+                                self.wrap_settings(width),
+                            ])
+                            .padding(12)
+                            .gap(8)
+                            .background(theme.surface)
+                            .corner_radius(10),
+                        ),
+                    ])
+                    .gap(8),
                     self.font_settings(width),
                 ]
                 .map(themes::sized),
@@ -74,7 +86,7 @@ impl Sidebar {
                 .background(theme.surface)
                 .corner_radius(12)
                 .height(132),
-            self.wrap_settings(),
+            self.wrap_settings(width),
         ]);
         column(sections).gap(8)
     }

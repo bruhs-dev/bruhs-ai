@@ -8,6 +8,7 @@ use serde::Deserialize;
 use std::cell::Cell;
 
 pub(crate) mod choices;
+mod contrast;
 mod fonts;
 pub(crate) use fonts::{prompt_font, terminal_font};
 #[cfg(any(test, feature = "test-support"))]
@@ -42,6 +43,7 @@ impl crate::Sidebar {
 pub(crate) struct Desktop {
     mode: ThemeMode,
     palette: Palette,
+    contrast: u8,
     sidebar: Option<Rgb>,
     floating: Option<Rgb>,
     bubble: Option<Rgb>,
@@ -103,15 +105,21 @@ impl Default for Desktop {
 
 impl Desktop {
     fn builtin(mode: ThemeMode, family: ThemeFamily) -> Self {
-        Self::resolve(mode, *family.palette(mode), &Default::default())
+        Self::preset(mode, family, 100)
+    }
+
+    fn preset(mode: ThemeMode, family: ThemeFamily, contrast: u8) -> Self {
+        Self::resolve(mode, *family.palette(mode), &Default::default(), contrast)
     }
 
     fn resolve(
         mode: ThemeMode,
         palette: Palette,
         roles: &std::collections::BTreeMap<bruhs_models::theme::Role, [u8; 4]>,
+        contrast: u8,
     ) -> Self {
         use bruhs_models::theme::{color::composite, Role};
+        let palette = contrast::palette(palette, contrast);
         let color = |role, background| roles.get(&role).map(|&rgba| composite(rgba, background));
         let canvas = palette.surface[0];
         let sidebar = color(Role::Sidebar, canvas);
@@ -134,6 +142,7 @@ impl Desktop {
         Self {
             mode,
             palette,
+            contrast,
             terminal: crate::terminal::Colors::resolve(mode, palette, roles),
             sidebar: sidebar.map(Rgb::from_hex),
             floating: color(Role::SurfaceFloating, canvas).map(Rgb::from_hex),
@@ -182,6 +191,7 @@ impl Desktop {
             self.mode,
             theme::resolve(&roles, &reference(mode)).into(),
             &roles,
+            self.contrast,
         )
         .with_faces(self.fonts)
         .with_detail_rows(self.detail_rows)
@@ -229,7 +239,7 @@ impl Desktop {
             .get(key)
             .and_then(|value| ThemeFamily::deserialize(value).ok())
             .unwrap_or_default();
-        Self::builtin(mode, family)
+        Self::preset(mode, family, contrast::read(value.get("contrast")))
             .with_detail_rows(
                 value
                     .get("thread_details")

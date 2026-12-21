@@ -53,6 +53,11 @@ impl Scene {
             "settings-font-code",
             "settings-font-prompt",
             "draft",
+            "contrast-value",
+            "theme-choices",
+            "contrast-reset",
+            "contrast-value",
+            "draft",
         ];
         if find_control(w, ready[step]).is_none() {
             return Some(step);
@@ -66,6 +71,12 @@ impl Scene {
             }
             1 => {
                 capture("original");
+                let fonts = control(w, "appearance-advanced-fonts");
+                let frame = fonts.convertRect_toView(fonts.bounds(), None);
+                assert!(
+                    frame.origin.y >= 44. && frame.size.height >= 28.,
+                    "Fonts is hidden at the reference desktop size, {frame:?}"
+                );
                 w.setContentSize(NSSize::new(680., 720.));
                 capture("narrow-original");
                 w.setContentSize(NSSize::new(1152., 814.));
@@ -162,6 +173,24 @@ impl Scene {
                 send_key(w, " ", 49, Mod::empty());
                 assert!(w.firstResponder().as_deref() == Some(&*pair));
                 capture("pair");
+                for key in ["theme-light-family", "theme-dark-family"] {
+                    let picker = control(w, key)
+                        .downcast::<NSButton>()
+                        .expect("theme picker");
+                    let name = picker
+                        .cell()
+                        .expect("picker cell")
+                        .accessibilityLabel()
+                        .expect("family name");
+                    assert!(name.to_string().contains("Blueberry"));
+                    press(w, key);
+                    let options = control(w, "theme-choices")
+                        .downcast::<NSTableView>()
+                        .expect("theme options");
+                    assert_eq!(options.selectedRow(), 2);
+                    escape();
+                    assert!(w.firstResponder().as_deref() == Some(&*control(w, key)));
+                }
                 press(w, "settings-theme-copy-Ocean");
                 assert!(control(w, "theme-editor-name")
                     .downcast::<NSTextField>()
@@ -279,6 +308,92 @@ impl Scene {
                     "Menlo"
                 );
                 capture("shared-prompt");
+                assert!(shortcut(w, ",", 43, false));
+            }
+            21 => {
+                assert!(shortcut(w, "f", 3, false));
+                type_field(w, "settings-search", "contrast");
+                enter(w);
+                let value = control(w, "contrast-value");
+                assert!(w.firstResponder().as_deref() == Some(&*value));
+                assert!(find_control(w, "contrast-reset").is_none());
+                send_key(w, " ", 49, Mod::empty());
+            }
+            22 => {
+                let options = control(w, "theme-choices")
+                    .downcast::<NSTableView>()
+                    .expect("contrast options");
+                assert_eq!(options.selectedRow(), 10);
+                for _ in 0..10 {
+                    send_key(w, "\u{f701}", 125, Mod::Function);
+                }
+                assert_eq!(options.selectedRow(), 20);
+                capture("contrast-options");
+                enter(w);
+            }
+            23 => {
+                assert!(w.firstResponder().as_deref() == Some(&*control(w, "contrast-value")));
+                super::fields::check_color(&w.backgroundColor(), [8, 7, 6], "150% contrast window");
+                for (key, label) in [
+                    ("contrast-value", "Contrast, 150%"),
+                    ("contrast-reset", "Reset contrast to 100%"),
+                    ("contrast-more", "Increase contrast"),
+                    ("contrast-less", "Decrease contrast"),
+                    ("wrap-default", "Word wrap, Diffs and previews (default)"),
+                ] {
+                    let button = control(w, key)
+                        .downcast::<NSButton>()
+                        .expect("Interface control");
+                    let name = button
+                        .cell()
+                        .expect("button cell")
+                        .accessibilityLabel()
+                        .expect("spoken value");
+                    assert!(name.to_string().contains(label), "{name} at {key}");
+                    assert!(button.bounds().size.height >= 30., "{key}");
+                }
+                press(w, "wrap-on");
+                let wrap = control(w, "wrap-on")
+                    .downcast::<NSButton>()
+                    .expect("all wrapping");
+                assert!(wrap.title().to_string().contains('✓'));
+                wrap.scrollRectToVisible(wrap.bounds());
+                capture("contrast");
+                w.setContentSize(NSSize::new(430., 720.));
+                let less = control(w, "contrast-less");
+                less.scrollRectToVisible(less.bounds());
+                capture("compact-contrast");
+                assert!(w.makeFirstResponder(Some(&less)));
+                send_key(w, " ", 49, Mod::empty());
+                assert!(w.firstResponder().as_deref() == Some(&*less));
+                press(w, "contrast-value");
+                let options = control(w, "theme-choices")
+                    .downcast::<NSTableView>()
+                    .expect("contrast options");
+                assert_eq!(options.selectedRow(), 19);
+                escape();
+                assert!(w.firstResponder().as_deref() == Some(&*control(w, "contrast-value")));
+                press(w, "contrast-reset");
+            }
+            24 => {
+                assert!(w.firstResponder().as_deref() == Some(&*control(w, "contrast-value")));
+                super::fields::check_color(
+                    &w.backgroundColor(),
+                    [20, 18, 16],
+                    "default contrast window",
+                );
+                assert!(find_control(w, "contrast-reset").is_none());
+                assert!(control(w, "wrap-on")
+                    .downcast::<NSButton>()
+                    .expect("all wrapping")
+                    .title()
+                    .to_string()
+                    .contains('✓'));
+                w.setContentSize(NSSize::new(1152., 814.));
+                press(w, "settings-close");
+            }
+            25 => {
+                assert_eq!(draft(w).string().to_string(), "Review the garden plan");
                 return None;
             }
             _ => unreachable!(),

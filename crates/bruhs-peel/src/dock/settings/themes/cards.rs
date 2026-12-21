@@ -305,7 +305,11 @@ pub(super) const SCHEMES: [(Key, &str, &str); 3] = [
 ];
 
 impl Sidebar {
-    pub(super) fn scheme_selector(&self, width: f64) -> View<Action> {
+    pub(super) fn scheme_selector(
+        &self,
+        width: f64,
+        families: Option<View<Action>>,
+    ) -> View<Action> {
         let theme = appearance::theme();
         let current = self.layout.themes.options(Field::Scheme).1;
         let choice = SCHEMES[current].1;
@@ -373,7 +377,8 @@ impl Sidebar {
                 .gap(8)
                 .height(88)
         } else {
-            row([title, spacer(), controls.width(272)])
+            row([title, families.unwrap_or_else(spacer), controls.width(272)])
+                .gap(8)
                 .center_items()
                 .padding_xy(16, 12)
                 .height(58)

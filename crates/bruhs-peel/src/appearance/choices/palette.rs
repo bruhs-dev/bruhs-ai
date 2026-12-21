@@ -28,6 +28,7 @@ impl Desktop {
             mode.into(),
             theme::resolve(&roles, &reference).into(),
             &roles,
+            self.contrast,
         )
         .with_faces(self.fonts)
         .with_detail_rows(self.detail_rows)

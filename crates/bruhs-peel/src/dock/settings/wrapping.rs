@@ -14,21 +14,30 @@ impl Sidebar {
             .map_or("wrap-default", |choice| choice.0)
     }
 
-    pub(super) fn wrap_settings(&self) -> View<Action> {
+    pub(super) fn wrap_settings(&self, width: f64) -> View<Action> {
         let theme = appearance::theme();
         let choices = CHOICES.map(|(key, name, wrap)| {
             let selected = wrap == self.appearance.wrap_code;
-            let title = if selected {
-                format!("✓  {name}")
+            let short = if cfg!(target_os = "macos") {
+                match wrap {
+                    None => "Default",
+                    Some(true) => "All",
+                    Some(false) => "Off",
+                }
             } else {
-                name.to_owned()
+                name
+            };
+            let title = if selected {
+                format!("✓  {short}")
+            } else {
+                short.to_owned()
             };
             let state = if selected { ", selected" } else { "" };
             button(key, title, edit(Edit::Wrap(wrap)))
                 .height(36)
                 .control_style(ControlStyle {
                     text: theme.body,
-                    leading: true,
+                    leading: !cfg!(target_os = "macos"),
                     accessibility_label: Some(format!("Word wrap, {name}{state}")),
                     ..Default::default()
                 })
@@ -39,6 +48,39 @@ impl Sidebar {
                 })
                 .corner_radius(8)
         });
+        if cfg!(target_os = "macos") {
+            let name = CHOICES
+                .iter()
+                .find(|choice| choice.2 == self.appearance.wrap_code)
+                .expect("wrap mode")
+                .1;
+            let caption = column([
+                label("wrap-heading", "Word wrap").height(22),
+                label("wrap-description", name)
+                    .height(20)
+                    .control_style(ControlStyle {
+                        text: TextStyle {
+                            size: 12,
+                            ..theme.secondary
+                        },
+                        ..Default::default()
+                    }),
+            ])
+            .gap(0)
+            .height(42);
+            let selection = row(choices).gap(4).height(36);
+            return if width >= 540. {
+                row([
+                    caption,
+                    selection.width(if width >= 624. { 320 } else { 268 }),
+                ])
+                .center_items()
+                .gap(8)
+                .height(46)
+            } else {
+                column([caption, selection]).gap(4).height(82)
+            };
+        }
         column([
             label("wrap-heading", "Word wrap").height(28),
             column(choices)
