@@ -39,6 +39,7 @@ impl RuntimeHost for Host {
             return Err(std::io::Error::other("changed"));
         }
         *current = next.cloned();
+        drop(current);
         Ok(())
     }
     fn offers_setup(&self) -> bool {
