@@ -185,3 +185,135 @@ fn room_settings_keeps_all_members_reachable_with_validation_at_a_small_size() {
         .contains("Team member 17"));
     assert!(host.writes.lock().unwrap().is_empty());
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn room_recovery_keeps_the_failed_edit_and_checks_the_original_before_retry() {
+    for conflicted in [false, true] {
+        let (mut ui, host) = open(data(), false);
+        select(&mut ui, 2);
+        write(&mut ui, WRITE, "Keep my draft");
+        press(&mut ui, "crew-edit");
+        write(&mut ui, "crew-name", "Harvest 🍏");
+        choose(&mut ui, 2);
+        press(&mut ui, "crew-review");
+        ui.take_announcements();
+        host.fail.store(true, Ordering::SeqCst);
+        press(&mut ui, "crew-confirm");
+        let failed_rev = ui.model().dock.crew.rev;
+        assert!(!ui.input("crew-confirm", Input::Activate));
+        finish(&mut ui);
+        assert!(
+            ui.node("crew-dialog-error").is_some(),
+            "failed room save closed the editor"
+        );
+        assert_eq!(ui.take_focus(), Some("crew-name"));
+        assert_eq!(
+            ui.take_announcements(),
+            ["Couldn’t confirm this action. Refresh first."]
+        );
+        assert!(
+            matches!(&ui.node("crew-name").unwrap().control, Control::Field {value,..} if value=="Harvest 🍏")
+        );
+        assert!(ui.node("crew-lead").unwrap().control.name().contains("Sol"));
+        assert_eq!(ui.model().dock.crew.draft(), "Keep my draft");
+        assert!(ui.take_requests().is_empty());
+        host.fail.store(false, Ordering::SeqCst);
+        if conflicted {
+            host.state.lock().unwrap().rooms[0].room.name = "Elsewhere".into();
+        }
+        write(&mut ui, "crew-name", "Harvest retry");
+        press(&mut ui, "crew-review");
+        press(&mut ui, "crew-confirm");
+        ui.dispatch(edit(Edit::Saved(failed_rev, Err("Late failure".into()))));
+        assert!(ui.model().dock.crew.saving);
+        finish(&mut ui);
+        if conflicted {
+            assert_eq!(host.writes.lock().unwrap().len(), 1);
+            assert!(ui.node("crew-dialog-error").is_some());
+            assert!(ui.dismiss_dialog());
+            press(&mut ui, "crew-discard");
+            assert!(ui.model().dock.crew.refresh_needed);
+            assert!(ui.node("crew-error").is_some());
+            assert_eq!(ui.take_focus(), Some("crew-refresh"));
+        } else {
+            assert_eq!(host.writes.lock().unwrap().len(), 2);
+            assert!(ui.node("crew-name").is_none());
+            finish(&mut ui);
+            let page = &ui.model().dock.crew;
+            assert_eq!(page.room().unwrap().name, "Harvest retry");
+            assert_eq!(page.room().unwrap().lead.as_deref(), Some("sol"));
+            assert!(page.writable());
+        }
+        assert_eq!(ui.model().dock.crew.draft(), "Keep my draft");
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn room_recovery_never_repeats_a_creation_that_reached_the_service() {
+    let (mut ui, host) = open(data(), false);
+    press(&mut ui, "crew-new-room");
+    write(&mut ui, "crew-name", "Harvest");
+    for i in [0, 1] {
+        assert!(ui.input("crew-members", Input::Open(i)));
+    }
+    choose(&mut ui, 1);
+    host.fail.store(true, Ordering::SeqCst);
+    press(&mut ui, "crew-review");
+    press(&mut ui, "crew-confirm");
+    finish(&mut ui);
+    assert!(
+        ui.node("crew-name").is_some(),
+        "unconfirmed create dropped the room draft"
+    );
+    let ReactiveCommand::CreateRoom { room } = host.writes.lock().unwrap()[0].clone() else {
+        panic!()
+    };
+    host.state.lock().unwrap().rooms.push(RoomState {
+        room,
+        last_seq: 0,
+        working: Vec::new(),
+    });
+    host.fail.store(false, Ordering::SeqCst);
+    press(&mut ui, "crew-review");
+    press(&mut ui, "crew-confirm");
+    finish(&mut ui);
+    assert!(ui.node("crew-dialog-error").is_some());
+    assert_eq!(host.writes.lock().unwrap().len(), 1);
+    assert!(ui.take_requests().is_empty());
+}
+
+#[test]
+fn room_recovery_requires_the_requested_room_in_the_reply() {
+    struct Unchanged(ReactiveSnapshot);
+    impl AutomationHost for Unchanged {
+        fn snapshot(&self) -> Result<ReactiveSnapshot, String> {
+            Ok(self.0.clone())
+        }
+        fn change(&self, _: ReactiveCommand) -> Result<ReactiveSnapshot, String> {
+            self.snapshot()
+        }
+        fn runs(&self, _: &str) -> Result<Vec<ReactiveRun>, String> {
+            unreachable!()
+        }
+        fn models(&self, _: &str) -> Result<WriterCatalog, String> {
+            unreachable!()
+        }
+        fn trusted(&self, _: &str) -> bool {
+            unreachable!()
+        }
+    }
+    let host = Unchanged(data());
+    let original = service::load(&host).unwrap();
+    let mut room = original.rooms[0].room.clone();
+    room.name = "Harvest".into();
+    let update = ReactiveCommand::UpdateRoom { room: room.clone() };
+    room.id = "harvest".into();
+    for command in [update, ReactiveCommand::CreateRoom { room }] {
+        assert!(
+            matches!(service::commit(&host,&original,command), Err(reason) if reason.contains("verify this change")),
+            "an unchanged snapshot passed as a saved room"
+        );
+    }
+}

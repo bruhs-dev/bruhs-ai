@@ -152,3 +152,77 @@ pub(super) fn review(window: &NSWindow, directory: &Path) {
     assert!(window.firstResponder().as_deref() == Some(&*control(window, "crew-lead")));
     review_name(window, directory);
 }
+
+pub(super) fn try_save(window: &NSWindow, directory: &Path) {
+    let esc = || send_key(window, "\u{1b}", 53, Mod::empty());
+    press(window, "crew-delete-room");
+    assert!(control(window, "crew-review-text")
+        .downcast::<NSTextView>()
+        .expect("delete warning")
+        .string()
+        .to_string()
+        .contains("unsent draft"));
+    capture(window, directory, "delete-room");
+    esc();
+    assert!(window.firstResponder().as_deref() == Some(&*control(window, "crew-delete-room")));
+    esc();
+    assert_eq!(
+        control(window, "crew-write")
+            .downcast::<NSTextView>()
+            .expect("draft")
+            .string()
+            .to_string(),
+        "@Sol Please check the forecast."
+    );
+
+    press(window, "crew-edit");
+    type_field(window, "crew-name", "Name", "Harvest retry");
+    press(window, "crew-review");
+    press(window, "crew-confirm");
+}
+
+pub(super) fn check_recovery(window: &NSWindow, directory: &Path) {
+    let name = control(window, "crew-name")
+        .downcast::<NSTextField>()
+        .expect("room name");
+    assert!(name.currentEditor().is_some());
+    assert_eq!(name.stringValue().to_string(), "Harvest retry");
+    let error = control(window, "crew-dialog-error")
+        .downcast::<NSTextField>()
+        .expect("room error");
+    assert!(error
+        .stringValue()
+        .to_string()
+        .contains("verify this change"));
+    assert!(error.visibleRect().size.height >= 20.);
+    capture(window, directory, "room-not-saved");
+    send_key(window, "\u{1b}", 53, Mod::empty());
+    press(window, "crew-discard");
+    assert!(window.firstResponder().as_deref() == Some(&*control(window, "crew-refresh")));
+    press(window, "crew-refresh");
+}
+
+pub(super) fn resume(window: &NSWindow, directory: &Path) {
+    assert_eq!(
+        control(window, "crew-write")
+            .downcast::<NSTextView>()
+            .expect("draft")
+            .string()
+            .to_string(),
+        "@Sol Please check the forecast."
+    );
+    assert!(shortcut(window, "b", 11, true));
+    let rail = control(window, "crew-list")
+        .downcast::<NSTableView>()
+        .expect("room rail");
+    assert!(window.firstResponder().as_deref() == Some(&*rail));
+    assert_eq!(rail.selectedRow(), 0);
+    assert!(control(window, "crew-transcript")
+        .downcast::<NSTextView>()
+        .expect("transcript")
+        .string()
+        .to_string()
+        .contains("scheduled for Friday"));
+    capture(window, directory, "room-focus");
+    press(window, "agents-workflows");
+}

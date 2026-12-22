@@ -132,6 +132,13 @@ impl AutomationHost for Host {
         Ok(self.saved.lock().expect("synthetic store lock").clone())
     }
     fn change(&self, command: ReactiveCommand) -> Result<ReactiveSnapshot, String> {
+        if let ReactiveCommand::UpdateRoom { room } = &command {
+            assert_eq!(
+                (room.id.as_str(), room.name.as_str()),
+                ("orchard", "Harvest retry")
+            );
+            return self.snapshot();
+        }
         if let ReactiveCommand::CreateBruh {
             agent,
             look,
@@ -195,6 +202,8 @@ enum Step {
     PluginNarrow,
     PluginRestore,
     Room,
+    RoomRecovery,
+    RoomRefreshed,
     Workflows,
     Returned,
     Routines,
@@ -238,6 +247,7 @@ fn advance(step: Step, directory: &Path, host: &Host) -> Option<Step> {
         | Step::ConfirmCreate => "crew-folder",
         Step::Created => "crew-write",
         Step::Browser(_) | Step::NarrowBrowser | Step::WideBrowser => "crew-computer-status",
+        Step::RoomRecovery => "crew-dialog-error",
         Step::Workflows => "automation-reload",
         Step::Routines => "automation-new",
         Step::Editor => "automation-model",
@@ -569,33 +579,15 @@ fn advance(step: Step, directory: &Path, host: &Host) -> Option<Step> {
             esc();
             measure_press("crew-edit");
             room::review(window, directory);
-            press(window, "crew-delete-room");
-            assert!(field("crew-review-text")
-                .string()
-                .to_string()
-                .contains("unsent draft"));
-            capture(window, directory, "delete-room");
-            esc();
-            assert!(
-                window.firstResponder().as_deref() == Some(&*control(window, "crew-delete-room"))
-            );
-            esc();
-            assert_eq!(
-                field("crew-write").string().to_string(),
-                "@Sol Please check the forecast."
-            );
-            assert!(shortcut(window, "b", 11, true));
-            let rail = control(window, "crew-list")
-                .downcast::<NSTableView>()
-                .expect("room rail");
-            assert!(window.firstResponder().as_deref() == Some(&*rail));
-            assert_eq!(rail.selectedRow(), 0);
-            assert!(field("crew-transcript")
-                .string()
-                .to_string()
-                .contains("scheduled for Friday"));
-            capture(window, directory, "room-focus");
-            press(window, "agents-workflows");
+            room::try_save(window, directory);
+            Some(Step::RoomRecovery)
+        }
+        Step::RoomRecovery => {
+            room::check_recovery(window, directory);
+            Some(Step::RoomRefreshed)
+        }
+        Step::RoomRefreshed => {
+            room::resume(window, directory);
             Some(Step::Workflows)
         }
         Step::Workflows => {

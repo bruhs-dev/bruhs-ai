@@ -283,6 +283,7 @@ pub(super) fn commit(
     }
     let result = checked(host.change(command.clone())?)?;
     let confirmed = match command {
+        CreateRoom { room } | UpdateRoom { room } => result.rooms.iter().any(|r| r.room == room),
         DeleteRoom { id } => !result.rooms.iter().any(|r| r.room.id == id),
         #[cfg(target_os = "macos")]
         Apply {

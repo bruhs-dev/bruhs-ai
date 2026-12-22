@@ -44,6 +44,8 @@ pub(super) struct Form {
     pub dirty: bool,
     pub discarding: bool,
     #[cfg(target_os = "macos")]
+    room_save_failed: bool,
+    #[cfg(target_os = "macos")]
     pub profile: Option<create::Profile>,
 }
 
@@ -112,6 +114,8 @@ impl Crew {
             choices: Vec::new(),
             dirty: false,
             discarding: false,
+            #[cfg(target_os = "macos")]
+            room_save_failed: false,
             #[cfg(target_os = "macos")]
             profile: if room || new {
                 None
@@ -468,9 +472,18 @@ impl Crew {
         #[cfg(target_os = "macos")]
         cx.cancel(create::plugins::READ_APPS);
         self.review = None;
+        #[cfg(target_os = "macos")]
+        if self.form.as_ref().is_some_and(|f| f.room_save_failed) {
+            self.refresh_needed = true;
+            self.error = Some("Refresh Crew to check the last room change.".into());
+        }
         self.form = None;
         self.dialog_error = None;
-        self.focus(cx);
+        if self.refresh_needed {
+            cx.focus("crew-refresh");
+        } else {
+            self.focus(cx);
+        }
     }
     fn saved(
         &mut self,
@@ -482,6 +495,16 @@ impl Crew {
         let Some(review) = self.review.take() else {
             return;
         };
+        #[cfg(target_os = "macos")]
+        if let Some(form) = self.form.as_mut().filter(|f| f.room) {
+            form.room_save_failed = result.is_err();
+            if let Err(reason) = result {
+                cx.announce(&reason);
+                self.dialog_error = Some(reason);
+                cx.focus("crew-name");
+                return;
+            }
+        }
         self.close(cx);
         match result {
             Ok(snapshot) => {
@@ -578,6 +601,10 @@ impl Crew {
                         .and_then(|form| form.profile.as_ref())
                         .and_then(create::Profile::reviewed_entries);
                     let state = self.snapshot.clone();
+                    #[cfg(target_os = "macos")]
+                    if self.form.as_ref().is_some_and(|f| f.room) {
+                        self.rev += 1;
+                    }
                     let rev = self.rev;
                     self.saving = cx.submit(SAVE, move || {
                         #[cfg(target_os="macos")]
