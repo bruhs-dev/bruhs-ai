@@ -39,6 +39,7 @@ fn check_state(cell: &UITableViewCell, expanded: Option<bool>) {
     assert_eq!(
         cell.accessibilityValue(mtm)
             .map(|v| v.to_string())
+            .filter(|value| !value.is_empty())
             .as_deref(),
         expanded.map(|open| if open { "Expanded" } else { "Collapsed" })
     );

@@ -214,7 +214,7 @@ pub(super) struct StoredMessage {
     duration_ms: Option<u64>,
     started_at_ms: Option<i64>,
     completed_at_ms: Option<i64>,
-    content: String,
+    pub(super) content: String,
     error: Option<String>,
     #[serde(default)]
     stopped: bool,
@@ -387,6 +387,19 @@ impl History {
                 )
             },
         ))
+    }
+
+    pub(super) fn search_messages(&self) -> Vec<Arc<StoredMessage>> {
+        self.messages
+            .iter()
+            .filter(|message| {
+                !message.streaming
+                    && !message.local_only
+                    && message.error.is_none()
+                    && matches!(message.role.as_str(), "user" | "assistant")
+            })
+            .map(|message| message.data.clone())
+            .collect()
     }
 
     pub(super) fn matches_message(&self, mut matches: impl FnMut(&str) -> bool) -> bool {

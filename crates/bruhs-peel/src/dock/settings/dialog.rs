@@ -83,6 +83,12 @@ impl Sidebar {
             back
         } else if alerts.is_some_and(|page| page.choosing) {
             edit(Edit::Notifications(notifications::Change::Close))
+        } else if settings
+            .browser
+            .as_ref()
+            .is_some_and(browser::Page::choosing)
+        {
+            edit(Edit::Browser(browser::Change::Close))
         } else if settings.code.is_some() && self.dock.code.choosing() {
             code::change(code::Change::Dismiss)
         } else if settings.providers && self.dock.roles.choosing.is_some() {
@@ -119,6 +125,8 @@ impl Sidebar {
                 notifications::TITLE
             } else if voice_page {
                 voice::TITLE
+            } else if settings.browser.is_some() {
+                "Browser"
             } else if settings.providers {
                 providers::TITLE
             } else if let Some(page) = settings.code {
@@ -224,6 +232,9 @@ impl Sidebar {
                 let (page, scroll) = self.providers_page(page_width);
                 lifted = scroll;
                 page
+            } else if let Some(page) = &settings.browser {
+                lifted = Some(("settings-browser-scroll", "Browser settings"));
+                page.view(self.panel.browser_settings(), page_width)
             } else if let Some(page) = settings.code {
                 self.code_page(page)
             } else {

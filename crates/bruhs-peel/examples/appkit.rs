@@ -7,6 +7,9 @@ mod boards;
 #[path = "appkit/branch.rs"]
 mod branch;
 #[cfg(target_os = "macos")]
+#[path = "appkit/capture.rs"]
+mod capture;
+#[cfg(target_os = "macos")]
 #[path = "support/chat.rs"]
 mod chat;
 #[cfg(target_os = "macos")]
@@ -150,6 +153,9 @@ fn main() -> std::io::Result<()> {
                 )
             }
             Some("--fields") => return fields::run(args.next().expect("capture directory").into()),
+            Some("--capture") => {
+                return capture::run(args.next().expect("capture directory").into())
+            }
             Some("--creation") => {
                 return creation::run(args.next().expect("capture directory").into())
             }

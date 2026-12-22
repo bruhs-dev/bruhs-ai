@@ -221,3 +221,97 @@ fn panel_preview_never_mounts_a_default_page_while_resolving_a_live_profile() {
     assert_eq!(ui.take_focus(), Some("preview-url"));
     assert!(ui.take_requests().is_empty());
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn settings_browser_changes_the_next_page_and_keeps_the_draft() {
+    let mut ui = workspace(None);
+    assert!(ui.shortcut(peel::Shortcut::character(',', false, false), Some("draft")));
+    assert!(
+        ui.input("settings-browser", Input::Activate),
+        "missing Browser section"
+    );
+    press(&mut ui, "browser-zoom");
+    assert!(ui.input("browser-choices", Input::Open(5)));
+    press(&mut ui, "browser-appearance");
+    assert!(ui.input("browser-choices", Input::Open(2)));
+    press(&mut ui, "browser-viewport");
+    assert!(ui.input("browser-choices", Input::Open(4)));
+    press(&mut ui, "settings-close");
+    assert_chat(&ui);
+    open(&mut ui);
+    navigate(&mut ui, "5173");
+    let options = ui.model().panel.page_options().unwrap();
+    assert_eq!(options.zoom_percent, 125);
+    assert_eq!(options.viewport, Some((390, 844)));
+    assert_eq!(options.appearance, WebAppearance::Dark);
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn settings_browser_uses_saved_search_engine_for_explicit_queries_only() {
+    let mut ui = workspace(Some(
+        json!({"engine":"custom", "custom_url":"https://example.org/find/%s"}),
+    ));
+    open(&mut ui);
+    navigate(&mut ui, "c++ & é");
+    let Some(Control::WebView { url, .. }) = ui.node("preview-page").map(|n| &n.control) else {
+        panic!("saved search engine ignored");
+    };
+    assert_eq!(url, "https://example.org/find/c%2B%2B%20%26%20%C3%A9");
+    for input in [
+        "file:///private/draft",
+        "http://name@host.test",
+        "mailto:private@example.org",
+        "data:text/plain,private",
+    ] {
+        navigate(&mut ui, input);
+        assert!(ui.node("preview-error").is_some());
+        assert!(ui.take_requests().is_empty());
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn settings_browser_escape_validation_and_profile_isolation() {
+    let mut ui = workspace(None);
+    open(&mut ui);
+    navigate(&mut ui, "5173");
+    assert!(ui.shortcut(
+        peel::Shortcut::character(',', false, false),
+        Some("preview-url")
+    ));
+    press(&mut ui, "settings-browser");
+    press(&mut ui, "browser-zoom");
+    assert!(ui.dismiss_dialog());
+    assert_eq!(ui.take_focus(), Some("browser-zoom"));
+    assert!(ui.node("browser-choices").is_none());
+    for name in ["Default", "Built-in profile", " "] {
+        assert!(ui.input("browser-profile-name", Input::Edit(name.into())));
+        press(&mut ui, "browser-add-profile");
+        assert!(ui.node("browser-problem").is_some());
+    }
+    assert!(ui.input("browser-profile-name", Input::Edit("Work".into())));
+    press(&mut ui, "browser-add-profile");
+    assert!(ui.node("browser-problem").is_none());
+    assert!(ui.model().panel.page_options().unwrap().profile.is_none());
+    press(&mut ui, "browser-profile");
+    assert!(ui.input("browser-choices", Input::Open(1)));
+    assert!(ui.model().panel.page_options().unwrap().profile.is_some());
+    press(&mut ui, "settings-close");
+    assert!(
+        ui.node("preview-page").is_none(),
+        "a page was replayed into another profile"
+    );
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn settings_browser_invalid_preferences_cannot_be_overwritten() {
+    let mut ui = workspace(Some(json!({"default_profile":"bad"})));
+    assert!(ui.shortcut(peel::Shortcut::character(',', false, false), Some("draft")));
+    press(&mut ui, "settings-browser");
+    assert!(ui.node("browser-read-error").is_some());
+    assert!(ui.node("browser-add-profile").is_none());
+    assert!(ui.model().panel.browser_edits().is_none());
+}

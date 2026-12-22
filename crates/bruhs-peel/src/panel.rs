@@ -9,7 +9,7 @@ pub(crate) mod lifecycle;
 mod links;
 pub(crate) mod scripts;
 pub(crate) use links::reply_links;
-mod preferences;
+pub(crate) mod preferences;
 #[cfg(test)]
 mod preferences_tests;
 mod preview;

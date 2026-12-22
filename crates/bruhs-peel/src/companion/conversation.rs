@@ -2,9 +2,9 @@ use super::*;
 use bruhs_models::mobile::MobileScope;
 
 impl Inbox {
-    pub(super) fn thread_header(&self, thread: &MobileThread) -> Vec<View<Action>> {
+    pub(super) fn thread_header(&self, thread: &MobileThread, bounds: Rect) -> Vec<View<Action>> {
         if self.phone_layout() {
-            return self.phone_header(thread);
+            return self.phone_header(thread, bounds);
         }
         let connected = self.pages.connection.is_some();
         let mut actions = vec![button(
@@ -104,7 +104,12 @@ impl Inbox {
         detail
     }
 
-    pub(super) fn composer(&self, thread: &MobileThread, detail: &mut Vec<View<Action>>) {
+    pub(super) fn composer(
+        &self,
+        thread: &MobileThread,
+        detail: &mut Vec<View<Action>>,
+        bounds: Rect,
+    ) {
         if !self.pages.allowed(MobileScope::Prompt) {
             if let Some(notice) = self.commands.notice {
                 detail.push(label("command-notice", notice).height(48));
@@ -144,7 +149,7 @@ impl Inbox {
             detail.push(label("draft-mode", notice).height(48));
         }
         if self.phone_layout() {
-            detail.push(self.phone_composer(thread, value, enabled));
+            detail.push(self.phone_composer(thread, value, enabled, bounds));
             return;
         }
         if enabled {

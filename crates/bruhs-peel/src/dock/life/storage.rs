@@ -58,7 +58,7 @@ fn lossless(source: &str, encoded: &str) -> Result<(), SaveError> {
     Ok(())
 }
 
-fn validate(life: &LifeContext) -> Result<(), SaveError> {
+pub(in crate::dock) fn validate(life: &LifeContext) -> Result<(), SaveError> {
     let finance = &life.finance;
     let health = &life.health;
     let mut seen = HashSet::new();

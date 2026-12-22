@@ -36,7 +36,7 @@ pub(crate) struct Task {
     #[serde(default)]
     pub(crate) planning: WorkItemPlanning,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    source: Option<WorkItemSource>,
+    pub(super) source: Option<WorkItemSource>,
     #[serde(deserialize_with = "bruhs_models::time::deserialize_legacy")]
     pub updated_at: EpochMs,
 }
@@ -450,7 +450,7 @@ impl Board {
         }
         column(body).gap(2)
     }
-    fn refresh(&mut self) {
+    pub(super) fn refresh(&mut self) {
         let today = bruhs_ui::calendar::now().date().to_string();
         let mut counts = Counts::default();
         let query = self.filter.trim().to_lowercase();
@@ -522,6 +522,28 @@ impl Sidebar {
         }
         self.show_tasks(cx);
         self.edit_task(Edit::New(Status::Backlog, "task-new"), cx);
+    }
+
+    pub(super) fn open_project_record(
+        &mut self,
+        id: &str,
+        cx: &mut Context<Action>,
+    ) -> Result<(), String> {
+        let projects = &self.dock.board.projects;
+        let mut choices = projects
+            .records
+            .iter()
+            .zip(&projects.keys.values)
+            .filter(|(project, _)| project.id == id);
+        let (_, &key) = choices
+            .next()
+            .ok_or("This project is no longer available.")?;
+        if choices.next().is_some() {
+            return Err("Multiple projects have this ID.".into());
+        }
+        self.show_tasks(cx);
+        self.edit_task(Edit::Scope(key), cx);
+        Ok(())
     }
 
     pub(super) fn open_task_record(

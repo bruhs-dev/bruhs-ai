@@ -59,6 +59,8 @@ impl Default for Browser {
 pub(super) struct State {
     browser: Browser,
     pub(super) open_links_in_app: bool,
+    pub(super) prefs: Arc<bruhs_ui::browser::BrowserPreferences>,
+    pub(super) edits: Option<serde_json::Value>,
     #[cfg(target_os = "macos")]
     saved_viewport: Option<(u16, u16)>,
     draft: String,
@@ -134,7 +136,12 @@ impl State {
     }
 
     pub(super) fn configure(&mut self, settings: super::preferences::Page) {
-        self.open_links_in_app = settings.as_ref().is_ok_and(|(_, inside)| *inside);
+        if let Ok((_, prefs)) = &settings {
+            self.prefs = prefs.clone();
+        }
+        self.open_links_in_app = settings
+            .as_ref()
+            .is_ok_and(|(_, prefs)| prefs.open_links_in_app);
         let options = settings.map(|(options, _)| options);
         #[cfg(target_os = "macos")]
         {
@@ -146,7 +153,6 @@ impl State {
         };
     }
 
-    #[cfg(test)]
     pub(super) fn options(&self) -> Result<&peel::WebOptions, &'static str> {
         match &self.browser {
             Browser::Ready(session) => Ok(session.options()),
@@ -165,6 +171,49 @@ impl State {
         }
     }
 
+    #[cfg(target_os = "macos")]
+    fn typed_address(&self) -> Option<String> {
+        if self.options().is_err() {
+            return address(&self.draft);
+        }
+        let text = self.draft.trim();
+        if self.draft.chars().any(char::is_control)
+            || text.starts_with('/')
+            || text.contains('\\')
+            || text.bytes().all(|c| c.is_ascii_digit()) && text.parse::<u16>().is_err()
+        {
+            return None;
+        }
+        let url = self.prefs.address(text)?;
+        address(&url)
+    }
+
+    pub(super) fn apply(&mut self, page: super::preferences::Page) -> Result<(), &'static str> {
+        let (next, prefs) = page?;
+        let current = self.options()?;
+        if next.profile != current.profile {
+            let session = WebSession::new(next)?;
+            self.reset();
+            self.browser = Browser::Ready(session);
+        } else if let Browser::Ready(session) = &mut self.browser {
+            let old = self.prefs.page_settings();
+            let new = prefs.page_settings();
+            if old.appearance != new.appearance
+                || old.zoom_percent != new.zoom_percent
+                || old.viewport != new.viewport
+            {
+                session.set_display(next.appearance, next.zoom_percent, next.viewport)?;
+            }
+        }
+        #[cfg(target_os = "macos")]
+        {
+            self.saved_viewport = next.viewport;
+        }
+        self.open_links_in_app = prefs.open_links_in_app;
+        self.prefs = prefs;
+        Ok(())
+    }
+
     pub(super) fn reset(&mut self) {
         let browser = match std::mem::take(&mut self.browser) {
             Browser::Ready(session) => Browser::Ready(session.fresh()),
@@ -175,6 +224,8 @@ impl State {
             #[cfg(target_os = "macos")]
             saved_viewport: self.saved_viewport,
             open_links_in_app: self.open_links_in_app,
+            prefs: self.prefs.clone(),
+            edits: self.edits.take(),
             ..Default::default()
         };
     }
@@ -248,7 +299,13 @@ impl State {
                 self.draft = value;
                 self.error = None;
             }
-            Change::Go => self.navigate(address(&self.draft), cx),
+            Change::Go => {
+                #[cfg(target_os = "macos")]
+                let target = self.typed_address();
+                #[cfg(not(target_os = "macos"))]
+                let target = address(&self.draft);
+                self.navigate(target, cx);
+            }
             Change::Refresh if self.url.is_none() => self.scan(service, cx),
             Change::Servers(items) if self.scanning && self.url.is_none() => {
                 self.scanning = false;

@@ -4,6 +4,7 @@ use bruhs_models::LifeContext;
 mod finance;
 mod health;
 mod storage;
+pub(super) use storage::validate as validate_records;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
 enum Kind {

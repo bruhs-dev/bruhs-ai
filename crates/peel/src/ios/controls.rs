@@ -19,6 +19,10 @@ mod field;
 mod jump;
 mod snippets;
 
+fn row_height(points: u16) -> f64 {
+    (f64::from(points) * super::text_scale().clamp(1., 1.8)).ceil()
+}
+
 fn padding(
     v: &UITextView,
     style: Option<&crate::ControlStyle>,
@@ -35,7 +39,13 @@ fn padding(
         left: 0.,
         right: 0.,
         top: y + f64::from(first_before),
-        bottom: if buttons { y.max(24.) } else { y },
+        bottom: if buttons && v.bounds().size.height < 120. {
+            0.
+        } else if buttons {
+            y.max(24.)
+        } else {
+            y
+        },
     };
     if v.textContainerInset() != insets {
         v.setTextContainerInset(insets);
@@ -143,7 +153,7 @@ define_class!(
                 let rows = self.ivars().rows.borrow();
                 if self.ivars().theme.get().is_some() {
                     if let Some(height) = rows.cell_height_at(index) {
-                        return f64::from(height);
+                        return row_height(height);
                     }
                 }
                 if rows.disclosure_at(index).is_some() {
@@ -262,7 +272,7 @@ impl Target {
                     layout,
                     &rows.items()[index],
                     theme,
-                    height,
+                    row_height(height),
                     self.ivars().shows_selection.get(),
                 );
             }
@@ -570,7 +580,7 @@ impl Mounted {
             .setAccessibilityIdentifier(Some(&NSString::from_str(key)));
         mounted
     }
-    pub fn sync<A>(&self, node: &Node<A>, offset: CGPoint, theme: Option<Theme>) {
+    pub fn sync<A>(&self, node: &Node<A>, offset: CGPoint, theme: Option<Theme>, rescale: bool) {
         let b = node.bounds;
         let bounds = CGRect::new(
             CGPoint::new(b.x + offset.x, b.y + offset.y),
@@ -595,7 +605,7 @@ impl Mounted {
             view.setFrame(bounds);
         }
         let previous = self.target.ivars().theme.replace(theme);
-        let restyle = previous != theme;
+        let restyle = rescale || previous != theme;
         if restyle {
             if let Some(t) = theme {
                 let face = font(t.body);
@@ -630,7 +640,15 @@ impl Mounted {
             let alternate = node.control.accessibility_label().map(NSString::from_str);
             view.setAccessibilityLabel(Some(alternate.as_deref().unwrap_or(&name)), view.mtm());
         }
+        if let Control::Label { heading, .. } = &node.control {
+            // SAFETY: UIKit's accessibility traits are process-lifetime constants.
+            let (header, text) =
+                unsafe { (UIAccessibilityTraitHeader, UIAccessibilityTraitStaticText) };
+            view.setIsAccessibilityElement(!node.control.name().is_empty(), view.mtm());
+            view.setAccessibilityTraits(if *heading { header | text } else { text }, view.mtm());
+        }
         if let Widget::Button(v, _) = &self.widget {
+            v.setIsAccessibilityElement(true, v.mtm());
             // SAFETY: UIKit's trait constants live for the process.
             let (button, selected) =
                 unsafe { (UIAccessibilityTraitButton, UIAccessibilityTraitSelected) };
@@ -639,7 +657,7 @@ impl Mounted {
             let next = match node.control.toggled() {
                 Some(true) => button | selected,
                 Some(false) => button,
-                None => traits & !selected,
+                None => (traits | button) & !selected,
             };
             if next != traits {
                 v.setAccessibilityTraits(next, v.mtm());
@@ -781,6 +799,7 @@ impl Mounted {
                     v.setBackgroundColor(Some(&color(t.surface)));
                     v.layer().setCornerRadius(0.);
                 }
+                v.setClipsToBounds(true);
             }
             (Widget::List(v), Control::List { rows, active, .. }) => {
                 let changed = self
@@ -796,7 +815,7 @@ impl Mounted {
                     || !self.target.ivars().rows.borrow().same_snapshot(rows)
                 {
                     v.setRowHeight(
-                        custom.map_or(if rows.has_details() { 70. } else { 44. }, f64::from),
+                        custom.map_or(if rows.has_details() { 70. } else { 44. }, row_height),
                     );
                     v.setSeparatorStyle(if custom.is_some() {
                         UITableViewCellSeparatorStyle::None
@@ -870,6 +889,7 @@ impl Mounted {
                     &mut shown.borrow_mut(),
                     theme,
                     restyle || (resized && !actions.is_empty()),
+                    rescale,
                 );
                 if follow_resize {
                     v.layoutIfNeeded();

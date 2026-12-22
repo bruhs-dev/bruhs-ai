@@ -93,6 +93,10 @@ enum Step {
     SavedDocument,
     SavedClip,
     Board,
+    Search,
+    SearchDocument,
+    CommandRecords,
+    CommandClip,
 }
 
 fn advance(step: Step, directory: &Path, workspace: &Path) -> Option<Step> {
@@ -103,6 +107,9 @@ fn advance(step: Step, directory: &Path, workspace: &Path) -> Option<Step> {
         Step::Document => "knowledge-title",
         Step::SavedDocument | Step::SavedClip => "knowledge-detail",
         Step::Board => "board-surface",
+        Step::Search => "search-results",
+        Step::SearchDocument | Step::CommandClip => "knowledge-detail",
+        Step::CommandRecords => "command-results",
     };
     if find_control(window, ready).is_none() {
         return Some(step);
@@ -249,6 +256,109 @@ fn advance(step: Step, directory: &Path, workspace: &Path) -> Option<Step> {
             let editor = draft(window);
             assert!(window.firstResponder().as_deref() == Some(&*editor));
             assert_eq!(editor.string().to_string(), DRAFT);
+            results(
+                window,
+                "everything, instantly",
+                &["Search, everything, instantly"],
+            );
+            enter(window);
+            type_field(
+                window,
+                "search-query",
+                bruhs_models::search_copy::PLACEHOLDER,
+                "forecast",
+            );
+            Some(Step::Search)
+        }
+        Step::Search => {
+            let table = control(window, "search-results")
+                .downcast::<NSTableView>()
+                .expect("search results");
+            assert_eq!(table.numberOfRows(), 2);
+            assert!(row_name(&table, 0).contains(CLIP));
+            assert!(row_name(&table, 1).contains(NOTE));
+            assert_eq!(table.selectedRow(), 0);
+            send_key(window, "\u{f701}", 125, Mod::Function);
+            assert_eq!(table.selectedRow(), 1);
+            capture(window, directory, "workspace-search");
+            enter(window);
+            Some(Step::SearchDocument)
+        }
+        Step::SearchDocument => {
+            assert!(shortcut(window, "f", 3, true));
+            type_field(
+                window,
+                "search-query",
+                bruhs_models::search_copy::PLACEHOLDER,
+                "irrigation",
+            );
+            let table = control(window, "search-results")
+                .downcast::<NSTableView>()
+                .expect("task search");
+            assert!(row_name(&table, 0).contains(TASK));
+            capture(window, directory, "workspace-search-task");
+            send_key(window, "\u{1b}", 53, Mod::empty());
+            assert!(find_control(window, "search-results").is_none());
+            send_key(window, "\u{1b}", 53, Mod::empty());
+            assert_eq!(draft(window).string().to_string(), DRAFT);
+            let mut data: serde_json::Value =
+                serde_json::from_slice(&fs::read(workspace).expect("workspace"))
+                    .expect("saved records");
+            let note = bruhs_models::CaptureRecord::new(
+                bruhs_models::CaptureKind::MessageDraft,
+                "Forecast reminder\nPack a raincoat.",
+                1,
+            )
+            .expect("draft");
+            data["captures"] = serde_json::json!([note]);
+            fs::write(workspace, serde_json::to_vec(&data).expect("test data")).expect("fixture");
+            assert!(shortcut(window, "k", 40, false));
+            type_field(
+                window,
+                "command-query",
+                "Search commands and threads",
+                "forecast",
+            );
+            Some(Step::CommandRecords)
+        }
+        Step::CommandRecords => {
+            let table = control(window, "command-results")
+                .downcast::<NSTableView>()
+                .expect("command records");
+            assert_eq!(table.numberOfRows(), 3);
+            for (i, label) in [
+                "Conversation: Forecast reminder",
+                "Clip: Weather forecast",
+                "Document: Orchard notes",
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                let name = row_name(&table, isize::try_from(i).expect("native row index"));
+                assert!(name.contains(label), "expected {label} in {name}");
+            }
+            assert_eq!(table.selectedRow(), 0);
+            capture(window, directory, "command-records");
+            enter(window);
+            assert!(find_control(window, "command-record").is_some());
+            capture(window, directory, "command-record-detail");
+            send_key(window, "\u{1b}", 53, Mod::empty());
+            let field = control(window, "command-query")
+                .downcast::<NSTextField>()
+                .expect("command query");
+            assert!(field.currentEditor().is_some());
+            assert_eq!(field.stringValue().to_string(), "forecast");
+            send_key(window, "\u{f701}", 125, Mod::Function);
+            enter(window);
+            Some(Step::CommandClip)
+        }
+        Step::CommandClip => {
+            let detail = control(window, "knowledge-detail")
+                .downcast::<NSTextView>()
+                .expect("opened source");
+            assert!(detail.string().to_string().contains(CLIP));
+            press(window, "library-chat");
+            assert_eq!(draft(window).string().to_string(), DRAFT);
             None
         }
     }

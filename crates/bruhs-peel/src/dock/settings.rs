@@ -1,4 +1,5 @@
 mod about;
+mod browser;
 pub(crate) mod code;
 pub(crate) mod diagnostics;
 mod dialog;
@@ -59,6 +60,7 @@ const SOURCE_CONTROL: u64 = 14;
 const WORKTREES: u64 = 15;
 const TRUSTED: u64 = 16;
 const WORD_WRAP: u64 = 17;
+const BROWSER: u64 = 18;
 const NOTICES: Key = "settings-notices";
 const SITE: Key = "settings-site";
 
@@ -96,6 +98,7 @@ pub(crate) enum Edit {
     Find,
     Query(String),
     Wrap(Option<bool>),
+    Browser(browser::Change),
     Clear,
     Collapse,
     Section(u64),
@@ -151,6 +154,7 @@ impl Offered {
             reveal::ROLES => self.runtimes && self.roles,
             id if reveal::is_row(id) => self.has(reveal::page_of(id)),
             ABOUT | LICENSES => self.about,
+            BROWSER => cfg!(target_os = "macos"),
             SHARING => self.phone || self.trusted,
             VOICE => self.voice,
             PROVIDERS => self.runtimes,
@@ -170,6 +174,7 @@ pub(super) struct Settings {
     diagnostics: bool,
     sharing: Option<sharing::Page>,
     providers: bool,
+    browser: Option<browser::Page>,
     restoring: bool,
     notifications: Option<notifications::Page>,
     pub(super) voice: bool,
@@ -243,6 +248,7 @@ impl Settings {
             source,
             worktrees,
             notifications::search_entry(),
+            (BROWSER, "Browser", "Browser", "preview links search engine default profile page zoom appearance viewport"),
             trusted::search_entry(),
             (
                 ABOUT,
@@ -430,6 +436,7 @@ impl Settings {
                     && self.sharing.is_none()
                     && self.about.is_none()
                     && self.notifications.is_none()
+                    && self.browser.is_none()
                     && !self.providers
                     && self.code.is_none(),
             ));
@@ -447,6 +454,15 @@ impl Settings {
                     icons::MIC,
                     VOICE,
                     self.voice,
+                ));
+            }
+            if cfg!(target_os = "macos") {
+                content.push(link(
+                    browser::LINK,
+                    "Browser",
+                    icons::GLOBE,
+                    BROWSER,
+                    self.browser.is_some(),
                 ));
             }
             let group = |key, title: &'static str| {
@@ -687,6 +703,7 @@ impl Sidebar {
                 }
             }
             Edit::Wrap(wrap) => self.set_word_wrap(wrap, cx),
+            Edit::Browser(event) => self.edit_browser(event, cx),
             Edit::Restore => {
                 if self
                     .dock
@@ -747,6 +764,12 @@ impl Sidebar {
                     return self.reveal_row(id, origin, cx);
                 }
                 match id {
+                    BROWSER => {
+                        if inbox {
+                            self.dock.inbox.back(cx);
+                        }
+                        self.open_browser_settings(origin, cx);
+                    }
                     ABOUT | LICENSES => {
                         if inbox {
                             self.dock.inbox.back(cx);

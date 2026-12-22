@@ -8,6 +8,7 @@ use peel::{button, column, input, label, list_box, row, Context, Dialog, Item, K
 
 mod focus;
 pub(crate) use focus::AreaFocus;
+mod records;
 mod results;
 mod servers;
 mod share;
@@ -30,6 +31,7 @@ pub(super) enum Event {
     Focus(Option<Key>, bool),
     Close,
     ServerBack,
+    Records(records::Update),
     Scanned(Vec<(u16, Item)>),
     Browser(u64, bool),
     BugReport(u64, bool),
@@ -44,6 +46,7 @@ enum Target {
     WithoutProject,
     Scratch,
     Server(u16),
+    Record(usize),
 }
 
 pub(super) struct Menu {
@@ -53,6 +56,7 @@ pub(super) struct Menu {
     rows: Rows,
     targets: Vec<Target>,
     servers: Option<Box<servers::Picker>>,
+    records: records::Records,
     board_project: Option<String>,
     share: share::Targets,
     terminal_context: (Workspace, u64, Option<usize>),
@@ -76,6 +80,9 @@ impl Menu {
     }
 
     fn dialog(&self, bounds: Rect) -> Dialog<Action> {
+        if let Some(dialog) = self.records.dialog(bounds) {
+            return dialog;
+        }
         let scope = self.page == Page::Scope;
         let (title, hint) = match self.page {
             Page::Commands if self.servers.is_some() => (
@@ -100,7 +107,7 @@ impl Menu {
                 } else if scope {
                     "No matching projects"
                 } else {
-                    "No results"
+                    self.records.empty()
                 },
             )
         } else {
@@ -222,6 +229,7 @@ impl Sidebar {
             for action in palette::grouped_actions(needle) {
                 let available = match action.action {
                     Command::NavChat
+                    | Command::NavSearch
                     | Command::NavTasks
                     | Command::NewTask
                     | Command::NavCalendar
@@ -238,6 +246,7 @@ impl Sidebar {
                         self.dock.library.available()
                     }
                     Command::ReportBug => self.dock.about.is_some(),
+                    Command::Capture => self.can_capture(),
                     Command::NavInbox => self.dock.inbox.available(),
                     Command::NewDocument | Command::NewWebClip => self.can_create_knowledge(),
                     Command::NewWhiteboard => {
@@ -337,9 +346,7 @@ impl Sidebar {
                 let hit = if let Some(link) = link {
                     id == link
                 } else {
-                    matches(&thread.title)
-                        || matches(self.project_name(thread))
-                        || thread.reply.matches_message(&mut matches)
+                    matches(&thread.title) || matches(self.project_name(thread))
                 };
                 if hit {
                     found.push(thread);
@@ -373,6 +380,7 @@ impl Sidebar {
             },
             targets,
             servers: None,
+            records: Default::default(),
             board_project,
             share,
             terminal_context: self.terminal_context(),
@@ -380,7 +388,8 @@ impl Sidebar {
     }
 
     fn present(&mut self, page: Page, restore: Key, query: String, cx: &mut Context<Action>) {
-        let menu = self.menu_for(page, restore, query);
+        let mut menu = self.menu_for(page, restore, query);
+        menu.find_records(self, cx);
         if let Some(first) = menu.rows.items().first() {
             cx.select(menu.list(), first.id);
         }
@@ -413,6 +422,7 @@ impl Sidebar {
                 cx.cancel(servers::SCAN);
                 self.present(page, restore, String::new(), cx);
             }
+            Event::Records(change) => self.update_records(change, cx),
             Event::ServerBack => self.back_from_servers(cx),
             Event::Scanned(entries) => {
                 if let Some(menu) = &mut self.menu {
@@ -433,11 +443,15 @@ impl Sidebar {
             Event::Close => {
                 if let Some(menu) = self.menu.take() {
                     cx.cancel(servers::SCAN);
+                    records::cancel(cx);
                     cx.focus(menu.restore);
                 }
             }
             Event::Query(query) => {
                 if let Some(menu) = &mut self.menu {
+                    if menu.records.reading() {
+                        return;
+                    }
                     if menu.servers.is_some() {
                         menu.query = query;
                         menu.filter_servers(cx);
@@ -457,12 +471,20 @@ impl Sidebar {
                 let Some(menu) = self.menu.as_ref() else {
                     return;
                 };
+                if menu.records.reading() {
+                    return;
+                }
                 let Some(index) = menu.rows.position(key) else {
                     return;
                 };
                 let target = menu.targets[index];
-                let menu = self.menu.take().expect("active menu");
+                let mut menu = self.menu.take().expect("active menu");
+                if !matches!(target, Target::Record(_)) {
+                    records::cancel(cx);
+                    menu.records = Default::default();
+                }
                 match target {
+                    Target::Record(index) => self.pick_record(menu, index, key, cx),
                     Target::Server(port) => {
                         self.menu = Some(menu);
                         self.open_server(key, port, cx);
@@ -597,6 +619,10 @@ impl Sidebar {
                                 cx.announce("Already opening the bug report.");
                             }
                         }
+                    }
+                    Target::Command(Command::NavSearch) => self.open_search(cx),
+                    Target::Command(Command::Capture) => {
+                        cx.emit(self.capture_shortcut(Some(menu.restore)))
                     }
                     Target::Command(Command::NavInbox) => self.open_inbox(cx),
                     Target::Command(Command::NewDocument) => {

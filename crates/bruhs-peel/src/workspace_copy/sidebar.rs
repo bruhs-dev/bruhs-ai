@@ -16,6 +16,23 @@ pub(super) fn patch(
     serde_json::to_vec(&fields)
 }
 
+pub(super) fn browser_bytes(
+    raw: Option<&RawValue>,
+    edits: &serde_json::Value,
+) -> serde_json::Result<Vec<u8>> {
+    let mut fields: BTreeMap<String, Box<RawValue>> = raw
+        .map(|value| serde_json::from_str::<Option<_>>(value.get()))
+        .transpose()?
+        .flatten()
+        .unwrap_or_default();
+    if let Some(edits) = edits.as_object() {
+        for (name, value) in edits {
+            fields.insert(name.clone(), serde_json::value::to_raw_value(value)?);
+        }
+    }
+    serde_json::to_vec(&fields)
+}
+
 pub(super) fn wrap_bytes(
     raw: Option<&RawValue>,
     wrap: Option<bool>,
@@ -30,6 +47,16 @@ pub(super) fn wrap_bytes(
 }
 
 impl CopyWriter {
+    pub fn save_code(&mut self, prefs: crate::chat::CodePreferences, cx: &mut Context<Action>) {
+        self.pending.get_or_insert_default().code = Some(prefs);
+        self.schedule(cx);
+    }
+
+    pub fn save_browser(&mut self, edits: serde_json::Value, cx: &mut Context<Action>) {
+        self.pending.get_or_insert_default().browser = Some(edits);
+        self.schedule(cx);
+    }
+
     pub fn save_wrap(&mut self, wrap: Option<bool>, cx: &mut Context<Action>) {
         self.pending.get_or_insert_default().wrap = Some(wrap);
         self.schedule(cx);

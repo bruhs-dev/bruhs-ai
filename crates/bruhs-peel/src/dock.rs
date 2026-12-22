@@ -8,9 +8,11 @@ mod keys;
 use keys::Keys;
 mod apps;
 pub(crate) mod boards;
+mod capture;
 pub(crate) mod inbox;
 pub(crate) mod library;
 mod life;
+pub(crate) mod search;
 mod workspace_edit;
 pub(crate) use agenda::DayPlanReceipt;
 pub(crate) mod keyboard;
@@ -23,6 +25,9 @@ pub(crate) use usage::Load;
 #[derive(Clone)]
 pub(super) enum Event {
     Apps,
+    OpenSearch,
+    Capture(capture::Edit),
+    Search(search::Edit),
     Chat,
     Pick(u64),
     Library(library::Edit),
@@ -57,6 +62,9 @@ enum Overlay {
 
 #[derive(Default)]
 pub(super) struct Dock {
+    capture: Option<capture::Form>,
+    capture_id: u64,
+    pub(crate) search: search::Search,
     pub(crate) library: library::Library,
     pub(crate) life: life::Life,
     pub(crate) boards: boards::Boards,
@@ -85,6 +93,7 @@ pub(super) struct Dock {
 pub(crate) enum Page {
     #[default]
     Chat,
+    Search,
     Terminal,
     Inbox,
     Tasks,
@@ -104,6 +113,7 @@ impl Page {
     }
     pub fn focus(self) -> Key {
         match self {
+            Self::Search => "search-query",
             Self::Chat => "draft",
             Self::Terminal => "terminal",
             Self::Inbox => "mail-refresh",
@@ -122,6 +132,7 @@ impl Dock {
 
     pub fn open(&self) -> bool {
         self.overlay != Overlay::Closed
+            || self.capture.is_some()
             || self.agenda.editing()
             || self.board.editing()
             || self.library.editing()
@@ -140,6 +151,20 @@ fn action(event: Event) -> Action {
 }
 
 impl Sidebar {
+    pub(super) fn workspace_view(&self, compact: bool, bounds: Rect) -> Option<View<Action>> {
+        Some(match self.dock.page {
+            Page::Chat => return None,
+            Page::Search => self.search_view(compact),
+            Page::Terminal => self.terminal_page(compact, bounds),
+            Page::Tasks => self.tasks_view(compact, bounds),
+            Page::Life => self.life_view(compact, bounds),
+            Page::Inbox => self.inbox_view(compact, bounds),
+            Page::Boards => self.dock.boards.view(bounds),
+            Page::Knowledge | Page::People => self.library_view(compact, bounds),
+            Page::Calendar | Page::Meetings => self.agenda_view(compact, bounds),
+        })
+    }
+
     pub(super) fn dock_back(&self, compact: bool) -> View<Action> {
         let back = if compact {
             button("back", "Threads", Action::Back)
@@ -167,6 +192,7 @@ impl Sidebar {
     }
     pub(super) fn dock(&self, compact: bool) -> View<Action> {
         let (caption, icon) = match self.dock.page {
+            Page::Search => ("Search", icons::SEARCH),
             Page::Knowledge => ("Knowledge", icons::BOOK_OPEN),
             Page::People => ("People", icons::USERS),
             Page::Life => ("Life", icons::ACTIVITY),
@@ -246,13 +272,16 @@ impl Sidebar {
         let theme = appearance::theme();
         let (title, body, width, height) = match self.dock.overlay {
             Overlay::Closed => {
+                if let Some(form) = &self.dock.capture {
+                    return Some(form.dialog(bounds));
+                }
                 return self
                     .dock
                     .board
                     .dialog(bounds)
                     .or_else(|| self.dock.agenda.dialog(bounds))
                     .or_else(|| self.dock.library.dialog(bounds))
-                    .or_else(|| self.dock.boards.dialog(bounds))
+                    .or_else(|| self.dock.boards.dialog(bounds));
             }
             Overlay::Apps => return Some(self.app_picker(bounds)),
             Overlay::Settings(_)
@@ -296,6 +325,9 @@ impl Sidebar {
     pub(super) fn workspace_action(&mut self, event: Event, cx: &mut Context<Action>) {
         let archived = self.dock.archived();
         match event {
+            Event::OpenSearch => self.open_search(cx),
+            Event::Capture(edit) => self.capture_event(edit, cx),
+            Event::Search(edit) => self.search_event(edit, cx),
             Event::Apps => {
                 self.dock.overlay = Overlay::Apps;
                 cx.focus("apps-list");

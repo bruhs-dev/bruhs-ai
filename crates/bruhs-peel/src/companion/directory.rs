@@ -1,4 +1,4 @@
-use super::*;
+use super::{phone::scaled, *};
 use pages::{Event, Tab};
 
 fn inset(view: View<Action>) -> View<Action> {
@@ -9,6 +9,7 @@ impl Inbox {
     pub(super) fn directory(&self, bounds: Rect) -> View<Action> {
         let p = crate::appearance::prose_for(self.mode);
         let text = |index| TextStyle {
+            size: scaled(p.body.size).min(18),
             foreground: Some(Rgb::from_hex(p.palette.text[index])),
             ..p.body
         };
@@ -64,7 +65,7 @@ impl Inbox {
                 };
                 top.push(heading("directory", title).control_style(ControlStyle {
                     text: TextStyle {
-                        size: 22,
+                        size: scaled(22).min(34),
                         font: p.strong,
                         ..text(0)
                     },
@@ -130,7 +131,9 @@ impl Inbox {
                 filters.push(spacer());
             }
             let project = self.project.as_deref().map_or("All projects", project_name);
-            let width = u16::try_from(project.chars().count()).unwrap_or(18).min(18) * 8 + 24;
+            let width = u16::try_from(project.chars().count()).unwrap_or(18).min(18)
+                * scaled(8).min(12)
+                + 24;
             filters.push(
                 button("filter", project, Action::ChooseProject)
                     .width(width)
@@ -276,7 +279,10 @@ impl Inbox {
                 )
                 .height(44)
                 .control_style(ControlStyle {
-                    text: crate::appearance::prose_for(self.mode).body,
+                    text: TextStyle {
+                        size: scaled(13),
+                        ..crate::appearance::prose_for(self.mode).body
+                    },
                     leading: true,
                     trailing: true,
                     leading_caption: Some("Working".into()),
@@ -290,16 +296,17 @@ impl Inbox {
                 }),
             );
             if !self.working_collapsed {
-                let max = if bounds.height < 520. {
-                    73
-                } else if bounds.height < 700. {
-                    146
+                let row_height = scaled(73);
+                let max = if bounds.height < 520. || (row_height > 100 && bounds.height < 700.) {
+                    row_height
+                } else if bounds.height < 700. || (row_height > 100 && bounds.height < 980.) {
+                    row_height * 2
                 } else {
-                    219
+                    row_height * 3
                 };
                 let height = u16::try_from(working)
                     .unwrap_or(u16::MAX)
-                    .saturating_mul(73)
+                    .saturating_mul(row_height)
                     .min(max);
                 views.push(
                     list_box("working", "Working", self.working.clone(), Action::Open)

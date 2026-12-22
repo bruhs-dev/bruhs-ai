@@ -17,6 +17,16 @@ pub fn color(Rgb(r, g, b): Rgb) -> Retained<UIColor> {
         1.,
     )
 }
+pub(super) fn document_font(style: TextStyle) -> Retained<UIFont> {
+    let face = font(style);
+    let scale = super::text_scale();
+    if (scale - 1.).abs() <= f64::EPSILON {
+        face
+    } else {
+        face.fontWithSize(f64::from(style.size.max(1)) * scale)
+    }
+}
+
 pub fn font(style: TextStyle) -> Retained<UIFont> {
     let size = f64::from(style.size.max(1));
     match style.font {
@@ -211,9 +221,10 @@ pub fn document(
     shown: &mut Option<TextSnapshot>,
     theme: Option<Theme>,
     restyle: bool,
+    rescale: bool,
 ) {
     let previous = shown.as_ref().filter(|old| next.same_document(old));
-    let preserve = restyle && previous.is_some_and(|prev| prev.same_text(next));
+    let preserve = !rescale && restyle && previous.is_some_and(|prev| prev.same_text(next));
     let offset = view.contentOffset();
     let delta = shown.as_ref().filter(|_| !restyle).and_then(|prev| {
         next.appended_since(prev)

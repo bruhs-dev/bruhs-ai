@@ -160,11 +160,11 @@ impl State {
         })
     }
 
-    pub(super) fn open_document(&mut self, id: &str, cx: &mut Context<Action>) -> bool {
+    pub(super) fn open_saved(&mut self, kind: Kind, id: &str, cx: &mut Context<Action>) -> bool {
         if let Some(index) = self
             .targets
             .iter()
-            .position(|target| target.kind == Kind::Documents && target.id == id)
+            .position(|target| target.kind == kind && target.id == id)
         {
             self.open(index, cx);
             return self.detail.is_some();
@@ -175,10 +175,15 @@ impl State {
         let Content::Knowledge(data) = content.as_ref() else {
             return false;
         };
-        if !data.documents.iter().any(|document| document.id == id) {
+        let present = match kind {
+            Kind::Documents => data.documents.iter().any(|record| record.id == id),
+            Kind::Sources => data.sources.iter().any(|record| record.id == id),
+            Kind::All => false,
+        };
+        if !present {
             return false;
         }
-        self.saved(content, Kind::Documents, id.to_owned(), cx);
+        self.saved(content, kind, id.to_owned(), cx);
         self.detail.is_some()
     }
 

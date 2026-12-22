@@ -1104,3 +1104,226 @@ fn apple_palette_terminal_page_reuses_shells_without_exposing_the_chat_drawer() 
     assert!(ui.node("terminal").unwrap().bounds.height < 320.);
     assert!(ui.node("draft").is_some());
 }
+
+#[test]
+fn apple_palette_search_opens_a_saved_message_without_indexing_the_draft() {
+    let mut ui = workspace();
+    assert!(ui.input("draft", Input::Edit("half written".into())));
+    assert!(ui.shortcut(primary(), Some("draft")));
+    assert!(ui.input("command-query", Input::Edit("everything, instantly".into())));
+    assert!(
+        ui.input("command-query", Input::Activate),
+        "missing workspace search destination"
+    );
+    assert_eq!(ui.take_focus(), Some("search-query"));
+    assert!(ui.input("search-query", Input::Edit("half written".into())));
+    assert!(ui.node("search-empty").is_some());
+    assert!(ui.input("search-query", Input::Edit("orange CAFÉ".into())));
+    assert!(ui.input("search-filter-tasks", Input::Activate));
+    assert!(ui.node("search-empty").is_some());
+    assert!(ui.input("search-filter-chat", Input::Activate));
+    assert!(ui.input("search-query", Input::Activate));
+    assert_eq!(ui.model().current, "beta");
+    assert_eq!(ui.model().threads["general"].draft, "half written");
+    assert_eq!(ui.take_focus(), Some("draft"));
+}
+
+#[test]
+fn apple_palette_search_shortcut_clears_the_query_and_returns_to_chat() {
+    let mut ui = workspace();
+    let find = Shortcut::character('f', true, false);
+    assert!(
+        ui.shortcut(find, Some("draft")),
+        "missing global search shortcut"
+    );
+    assert_eq!(ui.take_focus(), Some("search-query"));
+    assert!(ui.input("search-query", Input::Edit("room".into())));
+    let obsolete = ui.node("search-results").unwrap().selected.unwrap();
+    assert!(ui.input("search-query", Input::Edit("Alpha".into())));
+    ui.input("search-results", Input::Open(obsolete));
+    assert_eq!(ui.model().current, "general");
+    assert!(ui.input("search-query", Input::Cancel));
+    assert!(ui.node("search-results").is_none());
+    assert!(ui.input("search-query", Input::Cancel));
+    assert_eq!(ui.take_focus(), Some("draft"));
+}
+
+#[test]
+fn apple_command_records_find_tasks_and_restore_the_open_chat_draft() {
+    let data = br#"{
+        "threads":[{"id":"a","title":"General","project_name":"","messages":[]}],
+        "work_items":[{"id":"task","title":"Order seeds","description":"Beetroot selection","priority":"none","status":"todo","updated_at":1}]
+    }"#;
+    let mut ui = Session::new(snapshot::decode(data, EpochMs::now()).unwrap(), 1280., 760.);
+    assert!(ui.input("draft", Input::Edit("still typing".into())));
+    assert!(ui.shortcut(primary(), Some("draft")));
+    assert!(ui.input("command-query", Input::Edit("beetroot".into())));
+    assert!(
+        ui.input("command-query", Input::Activate),
+        "missing task in command records"
+    );
+    assert_eq!(ui.take_focus(), Some("task-detail-title"));
+    assert_eq!(ui.model().threads["a"].draft, "still typing");
+}
+
+#[test]
+fn apple_command_records_open_a_local_draft_and_return_to_the_palette_caller() {
+    let dir = bruhs_os::temp::tempdir().unwrap();
+    let path = dir.path().join("workspace.json");
+    let note = bruhs_models::CaptureRecord::new(
+        bruhs_models::CaptureKind::MessageDraft,
+        "Beetroot delivery",
+        1,
+    )
+    .unwrap();
+    let bytes = serde_json::to_vec(&serde_json::json!({"captures":[note]})).unwrap();
+    std::fs::write(&path, &bytes).unwrap();
+    let mut app = Sidebar::fixture();
+    app.dock.library.source = Some(path.clone());
+    let mut ui = Session::new(app, 1280., 760.);
+    ui.take_requests();
+    assert!(ui.shortcut(primary(), Some("filter")));
+    assert!(ui.input("command-query", Input::Edit("beetroot".into())));
+    for job in ui.take_requests() {
+        assert!(ui.complete(job.run().unwrap()));
+    }
+    assert!(
+        ui.input("command-query", Input::Activate),
+        "missing saved command record"
+    );
+    assert_eq!(ui.take_focus(), Some("command-record-back"));
+    assert!(ui.node("command-record").is_some());
+    assert!(ui.input("command-record-back", Input::Activate));
+    assert_eq!(ui.take_focus(), Some("command-query"));
+    assert!(ui.input("command-query", Input::Cancel));
+    assert_eq!(ui.take_focus(), Some("filter"));
+    assert_eq!(std::fs::read(path).unwrap(), bytes);
+}
+
+#[test]
+fn apple_search_filters_include_matches_below_the_default_page_limit() {
+    let tasks = (0..65).map(|n|{
+        serde_json::json!({"id":format!("t{n}"),"title":"Beetroot","priority":"none","status":"todo","updated_at":2})
+    }).collect::<Vec<_>>();
+    let data = serde_json::to_vec(&serde_json::json!({
+        "threads":[{"id":"a","title":"Beetroot launch","project_name":"","messages":[]}],
+        "work_items":tasks
+    }))
+    .unwrap();
+    let mut ui = Session::new(
+        snapshot::decode(&data, EpochMs::now()).unwrap(),
+        1280.,
+        760.,
+    );
+    assert!(ui.shortcut(Shortcut::character('f', true, false), Some("draft")));
+    assert!(ui.input("search-query", Input::Edit("beetroot".into())));
+    assert!(ui.input("search-filter-chat", Input::Activate));
+    assert!(
+        ui.node("search-results").is_some(),
+        "chat hit lost behind first fifty tasks"
+    );
+    assert!(ui.input("search-query", Input::Activate));
+    assert_eq!(ui.take_focus(), Some("draft"));
+}
+
+#[test]
+fn apple_command_records_deduplicate_thread_rows_and_limit_the_ranked_group() {
+    let mut ui = workspace();
+    assert!(ui.shortcut(primary(), Some("draft")));
+    assert!(ui.input("command-query", Input::Edit("Beta room".into())));
+    let Control::List { rows, .. } = &ui.node("command-results").unwrap().control else {
+        panic!()
+    };
+    assert_eq!(rows.items().len(), 1);
+    assert_eq!(rows.items()[0].leading.as_deref(), Some("Threads"));
+    let notes = (0..28)
+        .map(|n| {
+            bruhs_models::MeetingNote::new(format!("Lighthouse {n}"), "Marine report".into(), n)
+                .unwrap()
+        })
+        .collect::<Vec<_>>();
+    let mut app = Sidebar::fixture();
+    app.dock.agenda.notes = std::sync::Arc::new(notes);
+    let mut ui = Session::new(app, 1280., 760.);
+    assert!(ui.shortcut(primary(), Some("draft")));
+    assert!(ui.input("command-query", Input::Edit("Lighthouse".into())));
+    let Control::List { rows, .. } = &ui.node("command-results").unwrap().control else {
+        panic!()
+    };
+    assert_eq!(rows.items().len(), 20);
+    assert_eq!(rows.items()[0].leading.as_deref(), Some("Records"));
+    assert_eq!(
+        rows.items()[0].label.as_ref(),
+        "Meeting note: Lighthouse 27"
+    );
+    let obsolete = rows.items()[0].id;
+    assert!(ui.input("command-query", Input::Edit("Lighthouse 15".into())));
+    assert!(!ui.input("command-results", Input::Open(obsolete)));
+    assert!(ui.input("command-query", Input::Activate));
+    assert_eq!(ui.take_focus(), Some("agenda-title"));
+    assert!(
+        matches!(&ui.node("agenda-title").unwrap().control,Control::Field{value,..} if value=="Lighthouse 15")
+    );
+}
+
+#[test]
+fn apple_command_records_suppress_superseded_scans_and_keep_private_messages_out() {
+    let large = "prairie ".repeat(40000);
+    let data = serde_json::to_vec(&serde_json::json!({
+        "threads":[{"id":"a","title":"Current","project_name":"","messages":[
+            {"role":"assistant","content":large},
+            {"role":"assistant","content":"restrictedtest","local_only":true},
+            {"role":"assistant","content":"visible","thinking":"restrictedtest"},
+            {"role":"system","content":"restrictedtest"}
+        ]}]
+    }))
+    .unwrap();
+    let mut ui = Session::new(
+        snapshot::decode(&data, EpochMs::now()).unwrap(),
+        1280.,
+        760.,
+    );
+    ui.take_requests();
+    assert!(ui.shortcut(primary(), Some("draft")));
+    assert!(ui.input("command-query", Input::Edit("prairie".into())));
+    assert!(ui.node("command-results").is_none());
+    let indexing = ui.take_requests().pop().unwrap().run().unwrap();
+    assert!(ui.complete(indexing));
+    let obsolete = ui.take_requests().pop().unwrap().run().unwrap();
+    assert!(ui.input("command-query", Input::Edit("restrictedtest".into())));
+    assert!(!ui.complete(obsolete));
+    let result = ui.take_requests().pop().unwrap().run().unwrap();
+    assert!(ui.complete(result));
+    assert!(ui.node("command-results").is_none());
+    assert!(ui.input("command-query", Input::Edit("prairie".into())));
+    let old = ui.take_requests().pop().unwrap().run().unwrap();
+    assert!(ui.input("command-query", Input::Cancel));
+    assert!(ui.shortcut(primary(), Some("draft")));
+    assert!(!ui.complete(old));
+    assert_eq!(ui.take_focus(), Some("command-query"));
+}
+
+#[test]
+fn apple_command_records_revalidate_a_document_before_opening_a_saved_link() {
+    let dir = bruhs_os::temp::tempdir().unwrap();
+    let path = dir.path().join("workspace.json");
+    let document = bruhs_models::KnowledgeDocument::new("Lighthouse", "Projection", 1);
+    let bytes = serde_json::to_vec(&serde_json::json!({"knowledge_documents":[document]})).unwrap();
+    std::fs::write(&path, &bytes).unwrap();
+    let mut app = Sidebar::fixture();
+    app.dock.library.source = Some(path.clone());
+    let mut ui = Session::new(app, 1280., 760.);
+    ui.take_requests();
+    assert!(ui.shortcut(primary(), Some("draft")));
+    assert!(ui.input("command-query", Input::Edit("Lighthouse".into())));
+    let work = ui.take_requests().pop().unwrap().run().unwrap();
+    assert!(ui.complete(work));
+    let removed = br#"{"knowledge_documents":[]}"#;
+    std::fs::write(&path, removed).unwrap();
+    assert!(ui.input("command-query", Input::Activate));
+    let work = ui.take_requests().pop().unwrap().run().unwrap();
+    assert!(ui.complete(work));
+    assert!(ui.node("library-error").is_some());
+    assert!(ui.node("knowledge-detail").is_none());
+    assert_eq!(std::fs::read(path).unwrap(), removed);
+}

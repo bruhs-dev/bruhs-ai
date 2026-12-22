@@ -137,6 +137,7 @@ struct Changes {
     day_plan: Option<Option<Arc<super::dock::DayPlanReceipt>>>,
     width: Option<super::details::ChatWidth>,
     wrap: Option<Option<bool>>,
+    browser: Option<serde_json::Value>,
     alerts: Option<crate::alerts::Preferences>,
     code: Option<crate::chat::CodePreferences>,
     shortcuts: Option<Arc<Vec<bruhs_models::logic::keybindings::Keybinding>>>,
@@ -464,6 +465,12 @@ fn patch(bytes: &[u8], changes: &Changes, written: u64) -> serde_json::Result<Ve
             )?,
         );
         add("keybinding_schema", b"1".to_vec());
+    }
+    if let Some(edits) = &changes.browser {
+        add(
+            "browser_preferences",
+            sidebar::browser_bytes(fields.get("browser_preferences").copied(), edits)?,
+        );
     }
     if let Some(wrap) = changes.wrap {
         add(
@@ -1056,11 +1063,6 @@ impl CopyWriter {
         for index in removed {
             changes.removed_shortcuts.push((self.generation + 1, index));
         }
-        self.schedule(cx);
-    }
-
-    pub fn save_code(&mut self, prefs: crate::chat::CodePreferences, cx: &mut Context<Action>) {
-        self.pending.get_or_insert_default().code = Some(prefs);
         self.schedule(cx);
     }
 

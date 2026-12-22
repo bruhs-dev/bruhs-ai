@@ -70,7 +70,20 @@ def check_controls(uid, bundle, device, layout):
         ("paired-live", ["--paired", "--live"]),
         ("paired-recovery", ["--paired", "--recovery"]),
         ("pairing", ["--pairing"]),
+        ("paired-sizing", ["--paired", "--sizing", "--rotate"]),
     )
+    check_flows(uid, device, flows)
+    initial = simctl("ui", uid, "content_size")
+    try:
+        simctl("ui", uid, "content_size", "accessibility-extra-large")
+        check_flows(uid, device, [
+            ("paired-accessibility", ["--paired", "--sizing", "--rotate", "--accessibility-size"]),
+        ])
+    finally:
+        simctl("ui", uid, "content_size", initial)
+
+
+def check_flows(uid, device, flows):
     # The console bridge can lose the final line of a short-lived process.
     # Use fresh paths for each launch so a previous success cannot count.
     data = Path(simctl("get_app_container", uid, BUNDLE, "data"))

@@ -20,6 +20,7 @@ fn destinations(
     .chain(library.then_some((5, "Knowledge", Page::Knowledge)))
     .chain(library.then_some((6, "People", Page::People)))
     .chain(terminal.then_some((4, "Terminal", Page::Terminal)))
+    .chain([(10, "Search", Page::Search)])
 }
 
 impl Sidebar {
@@ -117,6 +118,7 @@ impl Sidebar {
         self.dock.overlay = Overlay::Closed;
         match destination {
             page @ (Page::Knowledge | Page::People) => self.open_library(page, cx),
+            Page::Search => self.open_search(cx),
             Page::Boards => self.open_boards(cx),
             Page::Inbox => self.open_inbox(cx),
             Page::Life => self.open_life(cx),
@@ -150,6 +152,8 @@ mod tests {
         };
         assert_eq!(rows.cell_height(), Some(30), "Use desktop menu row height");
         assert!(ui.input("apps-list", Input::Up));
+        assert_eq!(ui.node("apps-list").unwrap().selected, Some(10));
+        assert!(ui.input("apps-list", Input::Up));
         assert!(ui.input("apps-list", Input::Activate));
         assert_eq!(ui.take_focus(), Some("agenda-new"));
         assert_eq!(ui.node("agenda-new").unwrap().control.name(), "New note");
@@ -166,6 +170,8 @@ mod tests {
         assert_eq!(ui.take_focus(), Some("apps"));
         assert!(ui.input("apps", Input::Activate));
         ui.resize(390., 720.);
+        assert!(ui.input("apps-list", Input::Down));
+        assert_eq!(ui.node("apps-list").unwrap().selected, Some(10));
         assert!(ui.input("apps-list", Input::Down));
         assert!(ui.input("apps-list", Input::Activate));
         assert_eq!(ui.take_focus(), Some("draft"));
@@ -185,7 +191,7 @@ mod tests {
                 .iter()
                 .map(|i| i.label.as_ref())
                 .collect::<Vec<_>>(),
-            ["Chat", "Tasks", "Agenda", "Meetings"]
+            ["Chat", "Tasks", "Agenda", "Meetings", "Search"]
         );
         ui.dispatch(action(Event::Pick(4)));
         assert!(ui.node("apps-list").is_some());

@@ -27,5 +27,43 @@ pub(super) fn check(window: &NSWindow, folder: Option<&std::path::Path>) {
             }
         }
     }
+    browser(window, folder);
     println!("AppKit compact Word wrap search, selected labels and restore passed");
+}
+
+fn browser(window: &NSWindow, folder: Option<&std::path::Path>) {
+    press(window, "settings-browser");
+    press(window, "browser-zoom");
+    let choices = control(window, "browser-choices")
+        .downcast::<objc2_app_kit::NSTableView>()
+        .expect("zoom menu");
+    assert_eq!(choices.selectedRow(), 3);
+    send_key(window, "\u{f701}", 125, Mod::Function);
+    enter(window);
+    let zoom = control(window, "browser-zoom")
+        .downcast::<NSButton>()
+        .expect("zoom");
+    assert!(
+        zoom.title().to_string().contains("110%"),
+        "{}",
+        zoom.title()
+    );
+    assert!(zoom
+        .accessibilityLabel()
+        .expect("zoom label")
+        .to_string()
+        .contains("110%"));
+    press(window, "browser-viewport");
+    if let Some(dir) = folder {
+        super::super::mac::save_window(window, &dir.join("browser-compact.png"));
+    }
+    send_key(window, "\u{1b}", 53, Mod::empty());
+    assert!(super::find_control(window, "browser-choices").is_none());
+    window.setContentSize(objc2_foundation::NSSize::new(1280., 900.));
+    if let Some(dir) = folder {
+        super::super::mac::save_window(window, &dir.join("browser-wide.png"));
+    }
+    window.setContentSize(objc2_foundation::NSSize::new(650., 700.));
+    press(window, "settings-appearance");
+    println!("AppKit browser settings, zoom, accessibility and menu dismissal passed");
 }

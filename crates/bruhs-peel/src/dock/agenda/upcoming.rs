@@ -200,3 +200,34 @@ fn upcoming_replaces_finished_events_and_relabels_tomorrow_after_midnight() {
     assert_eq!(show(26)[2].0, "Event 48");
     assert_eq!(show(22), before);
 }
+
+impl Agenda {
+    pub(in crate::dock) fn visible_invitations(&self) -> &[Appointment] {
+        &self.provider
+    }
+}
+
+impl Sidebar {
+    pub(in crate::dock) fn open_event_record(
+        &mut self,
+        id: &str,
+        cx: &mut Context<Action>,
+    ) -> Result<(), String> {
+        let agenda = &self.dock.agenda;
+        let mut matches = agenda
+            .events
+            .iter()
+            .map(|event| (event, false))
+            .chain(agenda.provider.iter().map(|event| (event, true)))
+            .filter(|(event, _)| event.id == id);
+        let (event, read_only) = matches.next().ok_or("This event is no longer available.")?;
+        if matches.next().is_some() {
+            return Err("Multiple events have this ID.".into());
+        }
+        let form = EventForm::from(event, read_only).ok_or("This event has invalid times.")?;
+        self.dock.agenda.anchor = times(event).expect("validated event").0.date();
+        self.enter_agenda(false, cx);
+        self.dock.agenda.begin(Form::Event(form), cx);
+        Ok(())
+    }
+}

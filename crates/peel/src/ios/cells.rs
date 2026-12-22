@@ -50,7 +50,7 @@ pub(super) fn render(
     layout: View<()>,
     item: &Item,
     theme: Theme,
-    height: u16,
+    height: f64,
     shows_selection: bool,
 ) -> Retained<UITableViewCell> {
     let mtm = table.mtm();
@@ -83,7 +83,7 @@ pub(super) fn render(
     let mut backgrounds = Vec::new();
     let rect = Rect {
         width: table.bounds().size.width,
-        height: f64::from(height),
+        height,
         ..Rect::default()
     };
     layout.place(

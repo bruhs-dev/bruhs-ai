@@ -1,30 +1,26 @@
 use super::controls::Mounted;
 use crate::{Control, Key, Node};
-use objc2::{msg_send, rc::Retained, runtime::AnyObject, Message};
+use objc2::{rc::Retained, runtime::AnyObject, MainThreadOnly, Message};
 use objc2_foundation::{MainThreadMarker, NSArray};
-use objc2_ui_kit::{NSObjectUIAccessibility, UIAccessibilityContainerType, UIScrollView, UIView};
+use objc2_ui_kit::{
+    NSObjectUIAccessibility, NSObjectUIAccessibilityContainer, UIAccessibilityContainerType,
+    UIScrollView, UIView,
+};
 use std::collections::HashMap;
 
 pub(super) fn view(mtm: MainThreadMarker) -> Retained<UIView> {
     let view = UIView::new(mtm);
     view.setUserInteractionEnabled(false);
     view.setIsAccessibilityElement(false, mtm);
-    // SAFETY: Every UIView accepts the container type on the main thread.
-    unsafe {
-        let _: () = msg_send![&*view, setAccessibilityContainerType: UIAccessibilityContainerType::SemanticGroup];
-    }
+    view.setAccessibilityContainerType(UIAccessibilityContainerType::SemanticGroup, mtm);
     view
 }
 
-fn set_elements(view: &UIView, elements: Option<&[Retained<UIView>]>) {
-    let array = elements.map(|views| {
-        let objects: Vec<&AnyObject> = views.iter().map(|view| -> &AnyObject { view }).collect();
-        NSArray::from_slice(&objects)
-    });
-    // SAFETY: UIKit retains the array of live views on the main thread.
-    unsafe {
-        let _: () = msg_send![view, setAccessibilityElements: array.as_deref()];
-    }
+fn set_elements(view: &UIView, elements: &[Retained<UIView>]) {
+    let objects: Vec<&AnyObject> = elements.iter().map(|view| -> &AnyObject { view }).collect();
+    let array = NSArray::from_slice(&objects);
+    // SAFETY: The array contains only mounted UIKit views on their main thread.
+    unsafe { view.setAccessibilityElements(Some(&array), view.mtm()) };
 }
 
 pub(super) fn sync<A>(
@@ -52,7 +48,7 @@ pub(super) fn sync<A>(
                 members.push(view);
             }
         }
-        set_elements(group.view(), Some(&members));
+        set_elements(group.view(), &members);
         placed.push((node.scroll, members));
     }
     let containers = std::iter::once((None, root)).chain(
@@ -66,16 +62,21 @@ pub(super) fn sync<A>(
             .filter(|(scroll, _)| *scroll == key)
             .flat_map(|(_, members)| members)
             .collect();
-        if grouped.is_empty() {
-            set_elements(container, None);
-            continue;
+        let mut kept: Vec<Retained<UIView>> = Vec::new();
+        for node in nodes.iter().filter(|node| node.header_of.is_none()) {
+            let view = if node.scroll == key {
+                mounted.get(node.key).map(|m| Message::retain(m.view()))
+            } else if key.is_none() {
+                node.scroll
+                    .and_then(|id| scrolls.get(id))
+                    .map(|scroll| -> Retained<UIView> { Message::retain(&***scroll) })
+            } else {
+                None
+            };
+            if let Some(view) = view.filter(|v| !grouped.contains(&v) && !kept.contains(v)) {
+                kept.push(view);
+            }
         }
-        let kept: Vec<Retained<UIView>> = container
-            .subviews()
-            .to_vec()
-            .into_iter()
-            .filter(|view| !grouped.contains(&view))
-            .collect();
-        set_elements(container, Some(&kept));
+        set_elements(container, &kept);
     }
 }

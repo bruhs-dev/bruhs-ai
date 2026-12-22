@@ -56,10 +56,9 @@ fn check(folder: Option<&std::path::Path>) {
     let selected = NSRange::new(5, 2);
     text.setSelectedRange(selected);
     assert!(super::mac::shortcut(&window, ",", 43, false));
-    let appearance = control(&window, "settings-appearance");
     let inbox = control(&window, "settings-inbox");
     press(&window, "settings-appearance");
-    assert!(window.firstResponder().as_deref() == Some(&*appearance));
+    assert!(window.firstResponder().as_deref() == Some(&*control(&window, "settings-appearance")));
     send_key(&window, "\u{f701}", 125, Mod::Function);
     let keyboard = control(&window, "settings-keyboard");
     assert!(window.firstResponder().as_deref() == Some(&*keyboard));
@@ -208,9 +207,10 @@ fn check(folder: Option<&std::path::Path>) {
     println!("AppKit keyboard recording, conflict and cancellation passed");
     press(&window, "settings-keyboard");
     send_key(&window, "\u{f701}", 125, Mod::Function);
-    let projects = control(&window, "settings-projects");
-    assert!(window.firstResponder().as_deref() == Some(&*projects));
-    send_key(&window, "\u{f701}", 125, Mod::Function);
+    for key in ["settings-browser", "settings-projects"] {
+        assert!(window.firstResponder().as_deref() == Some(&*control(&window, key)));
+        send_key(&window, "\u{f701}", 125, Mod::Function);
+    }
     for key in ["settings-source-control", "settings-worktrees"] {
         if let Some(link) = find_control(&window, key) {
             assert!(window.firstResponder().as_deref() == Some(&*link));
@@ -792,9 +792,9 @@ fn check(folder: Option<&std::path::Path>) {
     let restored = draft(&window);
     assert!(window.firstResponder().as_deref() == Some(&*restored));
     assert_eq!(restored.string().to_string(), "keep 🍊");
-    let text: &NSText = &restored;
-    assert_eq!(text.selectedRange(), selected, "return to chat");
+    assert_eq!(restored.selectedRange(), selected, "return to chat");
     press(&window, "apps");
+    send_key(&window, "\u{f700}", 126, Mod::Function);
     send_key(&window, "\u{f700}", 126, Mod::Function);
     enter(&window);
     let meeting = control(&window, "agenda-new");

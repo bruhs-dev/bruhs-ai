@@ -15,6 +15,14 @@ use objc2_foundation::{MainThreadMarker, NSObject, NSObjectProtocol, NSSet, NSSt
 use objc2_ui_kit::*;
 use std::{any::Any, cell::RefCell, collections::HashMap, io, rc::Rc};
 
+thread_local! {
+    static TEXT_SCALE: std::cell::Cell<f64> = const { std::cell::Cell::new(1.) };
+}
+
+pub(super) fn text_scale() -> f64 {
+    TEXT_SCALE.get()
+}
+
 enum Event {
     Layout,
     Input(Key, Input),
@@ -174,6 +182,7 @@ impl<M: App> Host<M> {
             return false;
         };
         let mtm = root.mtm();
+        let mut rescale = false;
         let old_limit = self.ui.model().bottom_safe_area_limit();
         match event {
             Event::Active(active) => self.ui.set_active(active),
@@ -215,12 +224,20 @@ impl<M: App> Host<M> {
                         (bottom - inset.top).max(0.),
                     ),
                 );
-                // SAFETY: Read the active scene's traits on UIKit's main thread.
-                let style = unsafe { root.traitCollection().userInterfaceStyle() };
+                let traits = root.traitCollection();
+                let scale = UIFontMetrics::defaultMetrics()
+                    .scaledValueForValue_compatibleWithTraitCollection(100., Some(&traits))
+                    / 100.;
+                rescale = (TEXT_SCALE.replace(scale) - scale).abs() > f64::EPSILON;
+                // SAFETY: UIKit returned this scene’s current traits.
+                let style = unsafe { traits.userInterfaceStyle() };
                 let changed = style != UIUserInterfaceStyle::Unspecified
                     && self.ui.set_system_dark(style == UIUserInterfaceStyle::Dark);
-                if !changed && self.bounds == Some(bounds) {
+                if !changed && !rescale && self.bounds == Some(bounds) {
                     return true;
+                }
+                if rescale && self.bounds == Some(bounds) {
+                    self.ui.redraw();
                 }
                 self.bounds = Some(bounds);
                 self.ui.resize(bounds.size.width, bounds.size.height);
@@ -363,7 +380,7 @@ impl<M: App> Host<M> {
             {
                 parent.addSubview(view);
             }
-            control.sync(node, origin, theme);
+            control.sync(node, origin, theme, rescale);
             if let Some(key) = node.scroll.filter(|_| view.isFirstResponder()) {
                 self.scrolls[key].scrollRectToVisible_animated(view.frame(), false);
             }

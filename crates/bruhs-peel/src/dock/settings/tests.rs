@@ -215,6 +215,10 @@ fn settings_arrow_navigation_moves_focus_without_activating_an_account() {
     assert!(ui.input("settings-appearance", Input::Down));
     assert_eq!(ui.take_focus(), Some(keyboard::LINK));
     assert!(ui.input(keyboard::LINK, Input::Down));
+    if cfg!(target_os = "macos") {
+        assert_eq!(ui.take_focus(), Some(browser::LINK));
+        assert!(ui.input(browser::LINK, Input::Down));
+    }
     assert_eq!(ui.take_focus(), Some(code::PROJECTS_LINK));
     assert!(ui.input(code::PROJECTS_LINK, Input::Down));
     assert_eq!(ui.take_focus(), Some("settings-inbox"));
@@ -229,6 +233,10 @@ fn settings_arrow_navigation_moves_focus_without_activating_an_account() {
     assert!(ui.input("settings-inbox", Input::Up));
     assert_eq!(ui.take_focus(), Some(code::PROJECTS_LINK));
     assert!(ui.input(code::PROJECTS_LINK, Input::Up));
+    if cfg!(target_os = "macos") {
+        assert_eq!(ui.take_focus(), Some(browser::LINK));
+        assert!(ui.input(browser::LINK, Input::Up));
+    }
     assert_eq!(ui.take_focus(), Some(keyboard::LINK));
     assert!(ui.input(keyboard::LINK, Input::Up));
     assert_eq!(ui.take_focus(), Some("settings-appearance"));

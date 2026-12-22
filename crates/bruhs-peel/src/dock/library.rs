@@ -1,5 +1,5 @@
 use super::*;
-use bruhs_models::logic::knowledge_library::Index;
+use bruhs_models::{logic::knowledge_library::Index, models::ui::KnowledgeKindFilter as Kind};
 use bruhs_models::{KnowledgeDocument, PersonProfile, SourceClip};
 use std::{
     path::{Path, PathBuf},
@@ -15,7 +15,7 @@ pub trait KnowledgeStorage: Send + Sync {
     fn remove(&self, ids: &[String]);
 }
 mod knowledge;
-mod load;
+pub(super) mod load;
 pub(super) use load::{follow_ups, meetings};
 mod people;
 
@@ -57,7 +57,7 @@ pub(crate) struct Library {
     knowledge: knowledge::State,
     people: people::State,
     status: Status,
-    linked: Option<String>,
+    linked: Option<(Kind, String)>,
 }
 
 impl Library {
@@ -112,10 +112,10 @@ impl Library {
         };
     }
 
-    fn reveal(&mut self, page: Page, id: &str, cx: &mut Context<Action>) -> bool {
+    fn reveal(&mut self, page: Page, kind: Kind, id: &str, cx: &mut Context<Action>) -> bool {
         match page {
             Page::People => self.people.open_person(id, cx),
-            Page::Knowledge => self.knowledge.open_document(id, cx),
+            Page::Knowledge => self.knowledge.open_saved(kind, id, cx),
             _ => false,
         }
     }
@@ -149,6 +149,16 @@ impl Sidebar {
         id: &str,
         cx: &mut Context<Action>,
     ) -> Result<(), String> {
+        self.open_saved_record(page, Kind::Documents, id, cx)
+    }
+
+    pub(super) fn open_saved_record(
+        &mut self,
+        page: Page,
+        kind: Kind,
+        id: &str,
+        cx: &mut Context<Action>,
+    ) -> Result<(), String> {
         if !page.library() || !self.dock.library.available() {
             return Err("The saved workspace is unavailable.".into());
         }
@@ -160,7 +170,7 @@ impl Sidebar {
         }
         if self.dock.page == page && matches!(self.dock.library.status, Status::Ready) {
             let library = &mut self.dock.library;
-            if !library.reveal(page, id, cx) {
+            if !library.reveal(page, kind, id, cx) {
                 return Err("The linked record is unavailable.".into());
             }
             library.linked = None;
@@ -172,7 +182,7 @@ impl Sidebar {
         if !matches!(library.status, Status::Reading(_)) {
             library.fetch(page, cx);
         }
-        library.linked = Some(id.to_owned());
+        library.linked = Some((kind, id.to_owned()));
         Ok(())
     }
 
@@ -264,9 +274,9 @@ impl Sidebar {
                     {
                         cx.emit(creation.action());
                     }
-                } else if let Some(id) = library.linked.take() {
-                    if !library.reveal(page, &id, cx) {
-                        library.linked = Some(id);
+                } else if let Some((kind, id)) = library.linked.take() {
+                    if !library.reveal(page, kind, &id, cx) {
+                        library.linked = Some((kind, id));
                         cx.focus("library-reload");
                     }
                 }
@@ -361,7 +371,7 @@ impl Sidebar {
             let message = if people {
                 "Linked person unavailable. Refresh to retry."
             } else {
-                "Linked document unavailable. Refresh to retry."
+                "Linked record unavailable. Refresh to retry."
             };
             parts.push(
                 label("library-error", message)

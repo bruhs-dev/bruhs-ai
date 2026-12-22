@@ -1,4 +1,6 @@
-use super::style::{color, font};
+use super::style::color;
+#[cfg(target_os = "macos")]
+use super::style::font;
 use crate::{TextSnapshot, TextStyle, Theme};
 #[cfg(target_os = "macos")]
 use objc2_app_kit::{
@@ -24,7 +26,7 @@ fn default_color() -> objc2::rc::Retained<objc2_ui_kit::UIColor> {
 
 #[cfg(target_os = "ios")]
 fn paint(storage: &NSTextStorage, range: NSRange, style: TextStyle) {
-    let face = font(style);
+    let face = super::style::document_font(style);
     let ink = style.foreground.map_or_else(default_color, color);
     // SAFETY: These are standard AppKit attributes with their declared Cocoa
     // value types. Each range is measured in the inserted string's UTF-16 units.
@@ -302,8 +304,8 @@ pub(super) fn apply_paragraph(
     }
     if layout.line_height > 0 {
         // SAFETY: Read the font metric from a live UIFont on the main thread.
-        let leading = unsafe { font(style).leading() };
-        let height = (f64::from(layout.line_height) - leading).max(1.);
+        let leading = unsafe { super::style::document_font(style).leading() };
+        let height = (f64::from(layout.line_height) * super::text_scale() - leading).max(1.);
         paragraph.setMinimumLineHeight(height);
         paragraph.setMaximumLineHeight(height);
     }
