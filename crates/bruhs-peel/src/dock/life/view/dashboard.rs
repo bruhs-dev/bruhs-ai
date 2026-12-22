@@ -183,9 +183,91 @@ impl Life {
             self.finance_cards(true).height(spend.max(accounts)),
             self.supplements(data),
             self.import_card(),
+            finance_sources(),
         ])
         .gap(12)
         .scroll_y_fit("life-dashboard")
         .scroll_label("Finance")
     }
+}
+
+fn finance_sources() -> View<Action> {
+    use bruhs_models::{LifeProviderAdapter, ProviderStatus};
+    use std::sync::LazyLock;
+
+    static SOURCES: LazyLock<Vec<LifeProviderAdapter>> =
+        LazyLock::new(bruhs_models::finance_provider_adapters);
+    let links = SOURCES.iter().filter_map(|source| {
+        let (name, state, detail) = match source.id.as_str() {
+            "manual" => (
+                "life-manual-name",
+                "life-manual-status",
+                "life-manual-privacy",
+            ),
+            "csv" => (
+                "life-import-name",
+                "life-import-status",
+                "life-import-privacy",
+            ),
+            "financial-sync" => ("life-bank-name", "life-bank-status", "life-bank-privacy"),
+            _ => return None,
+        };
+        let muted = appearance::small_label();
+        let green = Some(appearance::fruit(0x7fcc6e, 0x245521));
+        let (status, foreground) = match source.status {
+            ProviderStatus::Local => ("Local", green),
+            ProviderStatus::Available => ("Available", Some(appearance::fruit(0x6faeed, 0x3a7fcb))),
+            ProviderStatus::Disconnected => ("Disconnected", muted.foreground),
+            ProviderStatus::Connected => ("Connected", green),
+            ProviderStatus::Error => (
+                "Needs attention",
+                Some(appearance::fruit(0xf8a09c, 0xdf3f37)),
+            ),
+        };
+        let header = row([
+            label(name, source.name.as_str()).control_style(ControlStyle {
+                text: peel::TextStyle {
+                    size: 11,
+                    foreground: appearance::theme().body.foreground,
+                    ..muted
+                },
+                ..Default::default()
+            }),
+            label(state, status)
+                .control_style(ControlStyle {
+                    text: peel::TextStyle {
+                        size: 12,
+                        foreground,
+                        ..muted
+                    },
+                    ..Default::default()
+                })
+                .width(appearance::small_action_width(status, 12)),
+        ])
+        .gap(4)
+        .height(18);
+        let privacy = label(detail, source.privacy_note.as_str())
+            .fill_height()
+            .control_style(ControlStyle {
+                text: peel::TextStyle { size: 12, ..muted },
+                wrap_label: true,
+                ..Default::default()
+            });
+        Some(
+            column([header, privacy])
+                .gap(4)
+                .padding(8)
+                .background(appearance::theme().window)
+                .corner_radius(4),
+        )
+    });
+    overview::card(
+        column([
+            title("life-source-title", "Finance sources"),
+            row(links).gap(8),
+        ])
+        .gap(8)
+        .padding(12),
+    )
+    .height(144)
 }

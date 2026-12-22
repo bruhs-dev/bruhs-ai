@@ -380,6 +380,7 @@ fn saved_budget() {
 }
 
 fn imported_card() {
+    use objc2_app_kit::NSAccessibility;
     let window = test_window();
     let editor = control(&window, "life-import-rows")
         .downcast::<NSTextView>()
@@ -396,4 +397,41 @@ fn imported_card() {
         .expect("transaction");
     assert_eq!(retained.stringValue().to_string(), "Keep this draft");
     dashboard_capture("saved-import");
+    let privacy = control(&window, "life-bank-privacy")
+        .downcast::<NSTextField>()
+        .expect("Bank privacy disclosure");
+    privacy.scrollRectToVisible(privacy.bounds());
+    dashboard_capture("sources");
+    let tree = crate::search_details::accessible_values(&window.contentView().expect("content"));
+    for (key, expected) in [
+        ("life-source-title", "Finance sources"),
+        ("life-manual-status", "Local"),
+        ("life-import-status", "Available"),
+        ("life-bank-status", "Disconnected"),
+        (
+            "life-bank-privacy",
+            "No provider is connected and no data leaves this device.",
+        ),
+    ] {
+        let field = control(&window, key)
+            .downcast::<NSTextField>()
+            .expect("Source field");
+        assert_eq!(field.stringValue().to_string(), expected);
+        assert!(
+            field.visibleRect().size.height >= field.bounds().size.height - 1.,
+            "{key} scrolled out of view"
+        );
+        assert!(
+            tree.iter().any(|value| value == expected),
+            "{key} missing from the window accessibility tree: {tree:?}"
+        );
+        assert!(!field.isAccessibilityHidden());
+        let size = field.sizeThatFits(field.bounds().size);
+        assert!(
+            size.height <= field.bounds().size.height + 1.,
+            "{key} clipped vertically, needs {size:?} in {:?}",
+            field.bounds()
+        );
+    }
+    assert!(window.firstResponder().as_deref() == Some(&*editor));
 }

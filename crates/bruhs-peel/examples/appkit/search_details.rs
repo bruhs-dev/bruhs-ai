@@ -15,7 +15,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-fn accessible_text(root: &objc2_app_kit::NSView) -> String {
+pub(super) fn accessible_values(root: &objc2_app_kit::NSView) -> Vec<String> {
     use objc2::{rc::Retained, runtime::AnyObject};
     use objc2_app_kit::{NSAccessibilityElement, NSCell, NSView};
     use objc2_foundation::NSString;
@@ -23,18 +23,18 @@ fn accessible_text(root: &objc2_app_kit::NSView) -> String {
     fn visit(
         item: &(impl NSAccessibility + objc2::Message),
         seen: &mut HashSet<*const AnyObject>,
-        text: &mut String,
+        text: &mut Vec<String>,
     ) {
         if item.isAccessibilityHidden() {
             return;
         }
         if let Some(name) = item.accessibilityLabel() {
-            text.push_str(&name.to_string());
+            text.push(name.to_string());
         }
         if let Some(value) = item.accessibilityValue() {
             let raw: &AnyObject = &value;
             if let Some(value) = raw.downcast_ref::<NSString>() {
-                text.push_str(&value.to_string());
+                text.push(value.to_string());
             }
         }
         if let Some(children) = item.accessibilityChildren() {
@@ -52,9 +52,13 @@ fn accessible_text(root: &objc2_app_kit::NSView) -> String {
             }
         }
     }
-    let mut text = String::new();
+    let mut text = Vec::new();
     visit(root, &mut HashSet::new(), &mut text);
     text
+}
+
+fn accessible_text(root: &objc2_app_kit::NSView) -> String {
+    accessible_values(root).concat()
 }
 
 fn advance(dir: &Path, step: u8) -> Option<u8> {

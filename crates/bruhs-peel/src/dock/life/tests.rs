@@ -749,3 +749,73 @@ fn finance_dashboard_saves_independent_forms_and_keeps_the_transaction_draft() {
         assert!(saved.node(key).is_none());
     }
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn finance_dashboard_explains_local_import_and_disconnected_bank_access() {
+    let root = bruhs_os::temp::tempdir().unwrap();
+    let path = root.path().join("workspace.json");
+    let mut model = Sidebar::fixture();
+    model.dock.library.source = Some(path);
+    model.dock.library.writable = true;
+    let mut ui = Session::with_scroll_areas(model, 1152., 780.);
+    launch(&mut ui);
+    finish(&mut ui);
+    assert!(ui.node("life-import-rows").is_some());
+    assert!(
+        ui.node("life-source-title").is_some(),
+        "Finance sources are missing below the CSV editor"
+    );
+    let caption = |key| {
+        let Control::Label { text, .. } = &ui.node(key).unwrap().control else {
+            panic!("expected visible source text")
+        };
+        text.to_string()
+    };
+    assert_eq!(caption("life-source-title"), "Finance sources");
+    for (source, (name, state, privacy, status)) in
+        bruhs_models::finance_provider_adapters().into_iter().zip([
+            (
+                "life-manual-name",
+                "life-manual-status",
+                "life-manual-privacy",
+                "Local",
+            ),
+            (
+                "life-import-name",
+                "life-import-status",
+                "life-import-privacy",
+                "Available",
+            ),
+            (
+                "life-bank-name",
+                "life-bank-status",
+                "life-bank-privacy",
+                "Disconnected",
+            ),
+        ])
+    {
+        assert_eq!(caption(name), source.name);
+        assert_eq!(caption(state), status);
+        assert_eq!(caption(privacy), source.privacy_note);
+    }
+    press(&mut ui, "life-privacy");
+    assert!(ui.node("life-source-title").is_none());
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn finance_sources_reserve_three_lines_for_bank_privacy_at_the_dashboard_breakpoint() {
+    let root = bruhs_os::temp::tempdir().unwrap();
+    let mut ui = open(&root.path().join("workspace.json"), true);
+    for width in [1140., 1152., 1280.] {
+        ui.resize(width, 780.);
+        let privacy = ui.node("life-bank-privacy").expect("bank privacy").bounds;
+        let status = ui.node("life-bank-status").unwrap().bounds;
+        assert!(status.y + status.height <= privacy.y);
+        assert!(
+            privacy.height >= 3. * 18.,
+            "Bank privacy can lose its last line at {width}: {privacy:?}"
+        );
+    }
+}
