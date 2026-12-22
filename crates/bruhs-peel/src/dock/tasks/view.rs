@@ -36,6 +36,13 @@ impl Sidebar {
             bounds.height - source_height,
             section,
         );
+        let compact_mode = cfg!(target_os = "macos") && width < 480.;
+        if board.compact_mode != compact_mode {
+            board.compact_mode = compact_mode;
+            if let Some(columns) = board.columns.take() {
+                board.columns = Some(columns.map(|rows| cards::fit_column(rows, compact_mode)));
+            }
+        }
         board.docked = fit.docked;
         board.detail_only = !wide
             && if embedded {
@@ -53,7 +60,11 @@ impl Sidebar {
         let narrow = width < 820.;
         let split = narrow && board.docked && !board.detail_only && board.selected.is_some();
         let tasks = &self.components(narrow, board.hide_done).tasks;
-        let modes = if width < 435. {
+        let mac_bar = cfg!(target_os = "macos") && narrow;
+        let icons_only = board.compact_mode;
+        let modes = if icons_only {
+            board.mode_trigger()
+        } else if width < 435. {
             let (key, mode) = if board.columns.is_some() {
                 ("task-mode-list", TaskViewMode::List)
             } else {
@@ -112,11 +123,22 @@ impl Sidebar {
         } else {
             hide
         };
+        let back = if mac_bar && compact {
+            let threads = button("back", "Threads", Action::Back)
+                .icon(appearance::icon(icons::PANEL_LEFT, "").bytes)
+                .width(28);
+            row([spacer().width(self.title_inset), threads])
+                .gap(0)
+                .width(self.title_inset + 28)
+        } else {
+            self.dock_back(compact)
+        };
         let mut bar = vec![
-            self.dock_back(compact),
+            back,
             column([
                 spacer().height(9),
                 heading("tasks-heading", board.title()).control_style(ControlStyle {
+                    truncate_tail: mac_bar,
                     text: peel::TextStyle {
                         font: components.prose.heading,
                         size: 15,
@@ -129,33 +151,49 @@ impl Sidebar {
             .gap(0)
             .padding_xy(if narrow { 1 } else { 0 }, 0),
         ];
-        let wide_controls = width >= 700. && !split;
+        let hide = if mac_bar && width - f64::from(self.title_inset) < 300. {
+            hide.icon(appearance::icon(icons::EYE, "").bytes).width(28)
+        } else if mac_bar {
+            hide.width(79)
+        } else {
+            hide
+        };
+        let wide_controls = width >= 700. && !split && !mac_bar;
         let mut controls = if wide_controls {
             vec![row([modes, hide.width(HIDE_WIDTH)])
                 .gap(0)
                 .width(MODES_WIDTH + HIDE_WIDTH)]
-        } else if split {
+        } else if split && !mac_bar {
             vec![modes, hide.width(76)]
         } else {
             vec![modes, hide]
         };
         if !self.visible || compact {
-            let controls = if split { &mut bar } else { &mut controls };
-            controls.push(
-                button(
-                    "task-project-menu",
-                    "Projects",
-                    edit(Edit::PickProject(Picker::Scope)),
-                )
-                .width(78),
-            );
-            controls.push(
-                button("tasks-chat", "Chat", action(Event::Chat)).width(if width < 350. {
-                    48
+            let project = button(
+                "task-project-menu",
+                "Projects",
+                edit(Edit::PickProject(Picker::Scope)),
+            )
+            .width(78);
+            if mac_bar {
+                bar.push(if icons_only {
+                    project
+                        .icon(appearance::icon(icons::FOLDER, "").bytes)
+                        .width(28)
                 } else {
-                    58
-                }),
-            );
+                    project
+                });
+            } else {
+                let controls = if split { &mut bar } else { &mut controls };
+                controls.push(project);
+                controls.push(
+                    button("tasks-chat", "Chat", action(Event::Chat)).width(if width < 350. {
+                        48
+                    } else {
+                        58
+                    }),
+                );
+            }
         }
         let mut body = Vec::new();
         let search = || {
@@ -168,7 +206,7 @@ impl Sidebar {
         if inline_search && !board.items.is_empty() {
             bar.push(search().width(148).height(28));
         }
-        if wide_controls {
+        if wide_controls || mac_bar {
             bar.append(&mut controls);
         }
         let palette = components.prose.palette;
@@ -177,31 +215,39 @@ impl Sidebar {
             peel::Rgb::from_hex(palette.accent[4]),
             if theme.dark { 16 } else { 14 },
         );
-        bar.push(
-            button(
-                "task-new",
-                &tasks.new_task,
-                edit(Edit::New(Status::Backlog, "task-new")),
-            )
-            .background(tint)
-            .corner_radius(8)
-            .control_style(ControlStyle {
-                text: peel::TextStyle {
-                    foreground: Some(peel::Rgb::from_hex(palette.accent[1])),
-                    ..appearance::small_action()
-                },
-                border: Some(appearance::overlay(
-                    tint,
-                    peel::Rgb::from_hex(palette.accent[3]),
-                    20,
-                )),
-                radius: 8,
-                ..Default::default()
-            })
-            .width(tasks.new_width)
-            .height(28),
+        let new = button(
+            "task-new",
+            &tasks.new_task,
+            edit(Edit::New(Status::Backlog, "task-new")),
+        )
+        .background(tint)
+        .corner_radius(8)
+        .control_style(ControlStyle {
+            text: peel::TextStyle {
+                foreground: Some(peel::Rgb::from_hex(palette.accent[1])),
+                ..appearance::small_action()
+            },
+            border: Some(appearance::overlay(
+                tint,
+                peel::Rgb::from_hex(palette.accent[3]),
+                20,
+            )),
+            radius: 8,
+            ..Default::default()
+        })
+        .width(tasks.new_width)
+        .height(28);
+        bar.push(if mac_bar && width < 600. {
+            new.icon(appearance::icon(icons::PLUS, "").bytes).width(28)
+        } else {
+            new
+        });
+        body.push(
+            row(bar)
+                .gap(if mac_bar { 4 } else { tasks.gap })
+                .height(32)
+                .center_items(),
         );
-        body.push(row(bar).gap(tasks.gap).height(32).center_items());
         if !controls.is_empty() {
             let controls = row(controls).gap(2).height(32).center_items();
             body.push(if split {
@@ -210,7 +256,23 @@ impl Sidebar {
                 controls
             });
         }
-        if !board.items.is_empty() && !inline_search {
+        if mac_bar && (!self.visible || compact) {
+            let row = row([
+                if board.items.is_empty() {
+                    spacer()
+                } else {
+                    search()
+                },
+                button("tasks-chat", "Chat", action(Event::Chat)).width(52),
+            ])
+            .center_items()
+            .gap(6);
+            body.push(if split {
+                column([row]).padding_xy(8, 0).height(30)
+            } else {
+                row.height(34)
+            });
+        } else if !board.items.is_empty() && !inline_search {
             body.push(if split {
                 column([search()]).padding_xy(8, 0).height(30)
             } else {

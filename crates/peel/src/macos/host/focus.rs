@@ -16,7 +16,22 @@ impl<M: App> Host<M> {
         }
     }
 
-    pub(super) fn page_button_tab(&self, key: DialogKey, first: Option<&NSResponder>) -> bool {
+    pub(super) fn page_button_key(&mut self, key: DialogKey, first: Option<&NSResponder>) -> bool {
+        if matches!(key, DialogKey::Activate) {
+            if Self::composing(first) {
+                return false;
+            }
+            let Some((&id, _)) = self.mounted.iter().find(|(_, control)| {
+                control.focused(first)
+                    && matches!(&control.widget, Widget::Button(button) if button.isEnabled())
+            }) else {
+                return false;
+            };
+            let enabled = self.ui.node(id).is_some_and(|node| {
+                matches!(&node.control, Control::Button { style: Some(style), .. } if style.return_activates)
+            });
+            return enabled && self.event(Event::Input(id, Input::Activate));
+        }
         let DialogKey::Tab { reverse } = key else {
             return false;
         };

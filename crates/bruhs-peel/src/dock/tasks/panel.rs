@@ -493,7 +493,7 @@ impl Board {
             LABEL_HEIGHT + FIELD_GAP + CONTROL,
         ));
         if self.inline_planning {
-            body.push(planning(&task.planning, &tones));
+            body.push(planning(key, &task.planning, &tones));
             if let Some((links, height)) = self.planning_links(key, task, content) {
                 body.push(inset(links).height(height));
             }
@@ -661,7 +661,7 @@ fn status_key(status: Status) -> Key {
     }
 }
 
-fn planning(plan: &WorkItemPlanning, tones: &Tones) -> View<Action> {
+fn planning(owner: u64, plan: &WorkItemPlanning, tones: &Tones) -> View<Action> {
     let prose = appearance::prose();
     let estimate = plan.estimate_minutes.map_or_else(
         || "No estimate".into(),
@@ -684,6 +684,7 @@ fn planning(plan: &WorkItemPlanning, tones: &Tones) -> View<Action> {
                     ..appearance::small_action()
                 },
                 accessibility_label: Some(format!("{name}, {title}")),
+                tab_moves_focus: true,
                 ..Default::default()
             })
     };
@@ -726,13 +727,13 @@ fn planning(plan: &WorkItemPlanning, tones: &Tones) -> View<Action> {
                     "task-estimate",
                     &estimate,
                     "Cycle task estimate",
-                    planning::Command::Estimate,
+                    planning::Command::Estimate(owner),
                 ),
                 ghost(
                     "task-repeat",
                     repeat,
                     "Cycle task recurrence",
-                    planning::Command::Repeat,
+                    planning::Command::Repeat(owner),
                 ),
                 spacer(),
             ])

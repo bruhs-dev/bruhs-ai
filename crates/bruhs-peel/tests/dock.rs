@@ -459,7 +459,13 @@ fn agenda_task_board_respects_status_identity_filters_and_workspace_preferences(
     ui.resize(390., 740.);
     let narrow = ui.node("board-progress").unwrap().bounds;
     assert!(narrow.width > 150. && narrow.height > 55., "{narrow:?}");
-    assert!(ui.node("task-mode-list").is_some());
+    assert!(ui
+        .node(if cfg!(target_os = "macos") {
+            "task-mode-menu"
+        } else {
+            "task-mode-list"
+        })
+        .is_some());
     ui.resize(1280., 900.);
     assert!(ui.input("task-mode-list", Input::Activate));
     assert_eq!(ids(&ui, "task-list"), [5]);
@@ -1095,7 +1101,15 @@ fn agenda_task_inline_edits_keep_the_same_record_through_filter_and_reopen() {
     assert!(ui.node("task-body").is_none());
     assert!(ui.node("task-empty").is_some());
     assert!(ui.input("task-search", Input::Edit(String::new())));
-    assert!(ui.input("task-mode-board", Input::Activate));
+    if cfg!(target_os = "macos") {
+        assert!(ui.input("task-mode-menu", Input::Activate));
+        let Control::List { rows, .. } = &ui.node("task-mode-options").unwrap().control else {
+            panic!("mode choices")
+        };
+        assert!(ui.input("task-mode-options", Input::Open(rows.items()[1].id)));
+    } else {
+        assert!(ui.input("task-mode-board", Input::Activate));
+    }
     assert!(ui.input("board-todo", Input::Open(1)));
     let Control::Editor {
         document_id: other,

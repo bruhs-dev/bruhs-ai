@@ -6,8 +6,8 @@ pub(crate) enum Command {
     Show,
     Dependencies,
     Back,
-    Estimate,
-    Repeat,
+    Estimate(u64),
+    Repeat(u64),
     Cycle(String),
     Waiting(String),
     Add(u64),
@@ -43,7 +43,7 @@ pub(super) fn dependency_navigation(view: View<Action>) -> View<Action> {
     }
 }
 
-pub(super) fn fields(plan: &WorkItemPlanning) -> View<Action> {
+pub(super) fn fields(owner: u64, plan: &WorkItemPlanning) -> View<Action> {
     let estimate = plan.estimate_minutes.map_or_else(
         || "No estimate".into(),
         |minutes| format!("{minutes} minutes"),
@@ -55,6 +55,7 @@ pub(super) fn fields(plan: &WorkItemPlanning) -> View<Action> {
         button(key, label, command(cmd)).control_style(ControlStyle {
             text: appearance::small_action(),
             accessibility_label: Some(format!("{name}, {label}")),
+            tab_moves_focus: true,
             ..Default::default()
         })
     };
@@ -64,13 +65,13 @@ pub(super) fn fields(plan: &WorkItemPlanning) -> View<Action> {
                 "task-estimate",
                 &estimate,
                 "Cycle task estimate",
-                Command::Estimate,
+                Command::Estimate(owner),
             ),
             cycle(
                 "task-repeat",
                 repeat,
                 "Cycle task recurrence",
-                Command::Repeat,
+                Command::Repeat(owner),
             ),
         ])
         .height(30),
@@ -156,7 +157,7 @@ impl Board {
         let height = match sheet {
             Sheet::Fields => {
                 body.push(heading("task-planning-heading", "Planning"));
-                body.push(fields(&task.planning));
+                body.push(fields(self.selected?, &task.planning));
                 if let Some((links, height)) =
                     self.planning_links(self.selected?, task, (width - 28.).to_u16_saturating())
                 {
@@ -254,6 +255,7 @@ impl Board {
     pub(super) fn plan(&mut self, index: usize, cmd: Command, cx: &mut Context<Action>) -> bool {
         let mut link = None;
         match &cmd {
+            Command::Cycle(_) | Command::Waiting(_) => {}
             Command::Show => {
                 self.planning = Some(Sheet::Fields);
                 cx.focus("task-estimate");
@@ -271,17 +273,21 @@ impl Board {
                 self.planning = Some(sheet);
                 return false;
             }
-            Command::Detach(owner, id) => {
+            Command::Repeat(owner) | Command::Estimate(owner) | Command::Detach(owner, _) => {
                 if self.selected != Some(*owner)
                     || self.keys.values[index] != *owner
                     || !(matches!(self.planning, Some(Sheet::Fields))
                         || (self.inline_planning && !self.editing()))
-                    || !self.items[index].planning.dependency_ids.contains(id)
                 {
                     return false;
                 }
-                cx.focus("task-dependencies");
-                link = Some(id.clone());
+                if let Command::Detach(_, id) = &cmd {
+                    if !self.items[index].planning.dependency_ids.contains(id) {
+                        return false;
+                    }
+                    cx.focus("task-dependencies");
+                    link = Some(id.clone());
+                }
             }
             Command::Back | Command::Add(_) | Command::Remove(_) => {
                 if !matches!(cmd, Command::Back) {
@@ -337,7 +343,6 @@ impl Board {
                     _ => return false,
                 }
             }
-            _ => {}
         }
         let task = Arc::make_mut(&mut Arc::make_mut(&mut self.items)[index]);
         let p = &mut task.planning;
@@ -346,7 +351,7 @@ impl Board {
             Command::Remove(_) | Command::Detach(..) => {
                 p.remove_dependency(&link.expect("validated dependency"))
             }
-            Command::Estimate => {
+            Command::Estimate(_) => {
                 p.estimate_minutes = match p.estimate_minutes {
                     None => Some(15),
                     Some(15) => Some(30),
@@ -359,7 +364,7 @@ impl Board {
                 };
                 true
             }
-            Command::Repeat => {
+            Command::Repeat(_) => {
                 p.recurrence = match p.recurrence {
                     None => Some(RecurrenceRule::Daily),
                     Some(RecurrenceRule::Daily) => Some(RecurrenceRule::Weekdays),

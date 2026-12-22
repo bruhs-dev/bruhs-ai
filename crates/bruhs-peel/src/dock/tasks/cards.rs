@@ -22,14 +22,22 @@ fn priority_symbol(priority: Priority) -> Option<&'static str> {
     }
 }
 
-pub(super) fn column_rows(items: Vec<Item>) -> Rows {
-    let two_lines = items.iter().any(|i| i.label.chars().nth(20).is_some());
-    let dated = items.iter().any(|i| i.detail.is_some());
+pub(super) fn column_rows(items: Vec<Item>, compact: bool) -> Rows {
+    fit_column(Rows::new(items).expect("distinct column keys"), compact)
+}
+
+pub(super) fn fit_column(rows: Rows, compact: bool) -> Rows {
+    let columns = if compact { 10 } else { 20 };
+    let two_lines = rows
+        .items()
+        .iter()
+        .any(|item| item.label.chars().nth(columns).is_some());
+    let dated = rows.items().iter().any(|item| item.detail.is_some());
     let height = 52 + if two_lines { 18 } else { 0 } + if dated { 24 } else { 0 };
-    Rows::new(items)
-        .expect("distinct column keys")
-        .with_cells(height, layout)
-        .with_full_width_cells()
+    rows.with_cells(height, move |item, theme| {
+        layout(item, theme, compact && two_lines)
+    })
+    .with_full_width_cells()
 }
 
 fn priority_bars(
@@ -201,7 +209,7 @@ pub(super) fn selection(theme: Theme) -> peel::SelectionStyle {
     }
 }
 
-fn layout(item: &Item, theme: Theme) -> View<()> {
+fn layout(item: &Item, theme: Theme, wrap: bool) -> View<()> {
     use appearance::overlay;
     let palette = appearance::prose().palette;
     let surface = overlay(column_fill(Status::Backlog), theme.surface, 60);
@@ -213,8 +221,10 @@ fn layout(item: &Item, theme: Theme) -> View<()> {
             ..theme.body
         },
         cell_lines: Some(2),
+        wrap_label: wrap,
         ..Default::default()
     });
+    let title = if wrap { title.fill_height() } else { title };
     let mut body = vec![row([
         bars,
         column([spacer().height(CARD_TITLE_DROP), title]).gap(0),
@@ -355,7 +365,7 @@ mod board_tests {
 
     #[test]
     fn board_cards_span_their_column() {
-        let rows = column_rows(vec![Item::new(1, "Review")]);
+        let rows = column_rows(vec![Item::new(1, "Review")], false);
         assert!(rows.full_width_cells());
     }
 }

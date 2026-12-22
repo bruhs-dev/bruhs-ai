@@ -76,7 +76,7 @@ impl<M: App> Host<M> {
             return false;
         }
         if self.covered.is_none() && !matches!(key, DialogKey::Move(_)) {
-            return self.page_button_tab(key, first.as_deref());
+            return self.page_button_key(key, first.as_deref());
         }
         let Some((&id, control)) = self.mounted.iter().find(|(id, control)| {
             let enabled = match &control.widget {

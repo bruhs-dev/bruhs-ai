@@ -169,7 +169,9 @@ impl Page {
 }
 impl Dock {
     pub(super) fn modal_backdrop(&self) -> (peel::Rgb, u8) {
-        if self.search.inspecting() {
+        if self.board.mode_open() {
+            (appearance::theme().window, 0)
+        } else if self.search.inspecting() {
             (appearance::theme().window, 255)
         } else {
             appearance::controls().modal_backdrop()

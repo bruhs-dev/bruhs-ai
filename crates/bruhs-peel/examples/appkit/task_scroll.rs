@@ -93,7 +93,23 @@ pub(super) fn check(window: &NSWindow, folder: Option<&std::path::Path>, tab: bo
     );
     save("task-panel-short.png");
     let title = control(window, "task-detail-title");
+    let frame = in_page(&title, &page);
+    let resized = page.visibleRect().origin.y;
     assert!(window.makeFirstResponder(Some(&title)));
+    let revealed = page.visibleRect().origin.y;
+    println!("Task detail scroll after resize {resized} pt, title focus {revealed} pt");
+    assert!(
+        shown(frame, &page),
+        "title focus must reveal the entire field"
+    );
+    if frame.origin.y < resized {
+        assert!(
+            revealed < resized,
+            "title focus scrolls up from the lower fields"
+        );
+    }
+    save("task-panel-title.png");
+    page.scrollPoint(objc2_foundation::NSPoint::new(0., 0.));
     assert_eq!(page.visibleRect().origin.y, 0.);
     let cycle = control(window, "task-cycle");
     assert!(!shown(in_page(&cycle, &page), &page));

@@ -252,7 +252,13 @@ fn populate(
                 .max(1);
             label.setUsesSingleLineMode(lines == 1);
             label.setMaximumNumberOfLines(isize::from(lines));
-            label.setLineBreakMode(NSLineBreakMode::ByTruncatingTail);
+            label.setLineBreakMode(
+                if lines > 1 && hints.as_ref().is_some_and(|s| s.wrap_label) {
+                    NSLineBreakMode::ByWordWrapping
+                } else {
+                    NSLineBreakMode::ByTruncatingTail
+                },
+            );
             label.setAlignment(if hints.as_ref().is_some_and(|s| s.centered) {
                 NSTextAlignment::Center
             } else if hints.as_ref().is_some_and(|s| s.trailing) {

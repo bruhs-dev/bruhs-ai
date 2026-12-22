@@ -14,6 +14,9 @@ use std::{
     time::{Duration, Instant},
 };
 
+#[path = "task_planning/recurrence.rs"]
+mod recurrence;
+
 struct Scene {
     root: bruhs_os::temp::TempDir,
     dir: PathBuf,
@@ -203,9 +206,8 @@ impl Scene {
                     assert_eq!(saved["work_items"][index], original["work_items"][index]);
                 }
                 println!("Verified named task changes and retained focus blocks");
-                return None;
             }
-            _ => unreachable!(),
+            _ => return self.advance_recurrence(w, step),
         }
         Some(step + 1)
     }

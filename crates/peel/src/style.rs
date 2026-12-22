@@ -249,6 +249,9 @@ pub struct ControlStyle {
     pub svg_above_title: bool,
     /// Use AppKit focus order for Tab and Shift-Tab in dialog inputs or page buttons.
     pub tab_moves_focus: bool,
+    /// On AppKit, Return activates this focused page button without making it the window default.
+    #[cfg(target_os = "macos")]
+    pub return_activates: bool,
     /// A decorative trailing template, in points. AppKit uses horizontal
     /// text padding on both sides of a leading image and trailing accessory.
     /// UIKit accepts PNG bytes alongside a trailing caption or in place of the

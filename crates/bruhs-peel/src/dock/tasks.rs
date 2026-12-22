@@ -7,6 +7,7 @@ mod due;
 pub(super) use due::month_grid;
 mod form;
 pub(crate) mod handoff;
+mod mode;
 mod panel;
 mod planning;
 mod projects;
@@ -136,6 +137,8 @@ pub(crate) enum Edit {
     Assign(u64),
     View(Filter),
     Mode(TaskViewMode),
+    OpenMode,
+    ChooseMode(u64, Option<TaskViewMode>),
     New(Status, Key),
     Field(form::Field),
     Detail(details::Change),
@@ -164,6 +167,8 @@ pub(crate) struct Board {
     planning: Option<planning::Sheet>,
     next_dependency: u64,
     menu: Option<panel::OpenMenu>,
+    mode_menu: Option<(u64, Option<Rect>)>,
+    compact_mode: bool,
     docked: bool,
     detail_only: bool,
     inline_planning: bool,
@@ -279,6 +284,7 @@ impl Board {
 
     pub(super) fn editing(&self) -> bool {
         self.date.is_some()
+            || self.mode_menu.is_some()
             || self.planning.is_some()
             || self.form.is_some()
             || self.projects.picker.is_some()
@@ -535,7 +541,7 @@ impl Board {
             rows
         };
         self.counts = counts;
-        self.columns = groups.map(|g| g.map(cards::column_rows));
+        self.columns = groups.map(|g| g.map(|items| cards::column_rows(items, self.compact_mode)));
         self.selected = self.selected.filter(|id| self.keys.index(*id).is_some());
     }
 }
@@ -600,6 +606,9 @@ impl Sidebar {
             return;
         }
         let board = &mut self.dock.board;
+        if board.mode_menu.is_some() && !matches!(event, Edit::ChooseMode(..)) {
+            return;
+        }
         let start = board.items.len();
         let dragged = matches!(event, Edit::Drop(..));
         let from = match event {
@@ -607,6 +616,34 @@ impl Sidebar {
             Edit::Date(cmd) => return self.due_date(cmd, cx),
             Edit::Detail(change) => return self.change_task(change, cx),
             Edit::Remove(action) => return self.remove_work(action, cx),
+            Edit::OpenMode => {
+                if board.compact_mode && !board.editing() {
+                    board.editor_id += 1;
+                    board.mode_menu = Some((board.editor_id, cx.button_anchor()));
+                    cx.focus("task-mode-options");
+                }
+                return;
+            }
+            Edit::ChooseMode(revision, choice) => {
+                if board
+                    .mode_menu
+                    .is_none_or(|(current, _)| current != revision)
+                {
+                    return;
+                }
+                board.mode_menu = None;
+                cx.focus(if board.compact_mode {
+                    "task-mode-menu"
+                } else if choice.unwrap_or_else(|| board.mode()) == TaskViewMode::List {
+                    "task-mode-list"
+                } else {
+                    "task-mode-board"
+                });
+                if let Some(mode) = choice {
+                    self.edit_task(Edit::Mode(mode), cx);
+                }
+                return;
+            }
             Edit::Mode(mode) => {
                 if board.mode() != mode {
                     board.set_mode(mode);
