@@ -78,6 +78,7 @@ impl Thread {
 }
 pub enum Request {
     Inventory,
+    ScheduledInventory,
     Open {
         path: String,
         thread: Thread,
@@ -616,6 +617,8 @@ impl Page {
                 thread: project.threads[self.thread].clone(),
                 before,
             }
+        } else if self.scheduled {
+            Request::ScheduledInventory
         } else {
             Request::Inventory
         }

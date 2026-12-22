@@ -94,7 +94,7 @@ async fn task_history_rechecks_read_access_and_identity_on_a_private_fixture_soc
     let other =
         json!({"thread":{"title":"Other","id":ThreadId::new_v4()},"messages":[]}).to_string();
     let mock = tokio::spawn(async move {
-        let permitted = "x-bruhs-read-scheduled-tasks: true\r\nx-bruhs-read-task-threads: true\r\n";
+        let permitted = "x-bruhs-start-project-threads: true\r\nx-bruhs-read-scheduled-tasks: true\r\nx-bruhs-read-task-threads: true\r\n";
         for (url, access, body) in [
             ("/api/projects", permitted, &projects),
             ("/api/projects/scheduled-tasks", "", &tasks),
@@ -138,10 +138,10 @@ async fn task_history_rechecks_read_access_and_identity_on_a_private_fixture_soc
         },
         before: Some("a/b".into()),
     };
-    assert!(matches!(
-        connection.fetch(request()).await,
-        Ok(Content::Scheduled(_))
-    ));
+    assert!(
+        matches!(connection.fetch(request()).await, Ok(Content::Scheduled(_))),
+        "Opening a scheduled conversation must not depend on the project thread list"
+    );
     assert_eq!(
         connection.fetch(request()).await.err().as_deref(),
         Some(STALE)

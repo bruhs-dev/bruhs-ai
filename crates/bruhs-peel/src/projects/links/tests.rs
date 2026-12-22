@@ -50,7 +50,7 @@ impl Host for Fake {
             return Err("Access revoked".into());
         }
         match request {
-            Request::Inventory => Ok(Content::Inventory(Inventory {
+            Request::Inventory | Request::ScheduledInventory => Ok(Content::Inventory(Inventory {
                 projects: vec![Project {
                     title: "Orchard".into(),
                     path: "/remote".into(),

@@ -150,8 +150,8 @@ impl Host for Fake {
     fn read_link(&self, id: Uuid, request: Request) -> Result<Content, String> {
         assert_eq!(id, Uuid::from_u128(1));
         match request {
-            Request::Inventory => Ok(Content::WithReply(Box::new(Content::Inventory(
-                Inventory {
+            Request::Inventory | Request::ScheduledInventory => Ok(Content::WithReply(Box::new(
+                Content::Inventory(Inventory {
                     projects: vec![Project {
                         path: "/lab/Orchard".into(),
                         title: "Orchard".into(),
@@ -170,8 +170,8 @@ impl Host for Fake {
                             },
                         }],
                     }],
-                },
-            )))),
+                }),
+            ))),
             Request::Open {
                 path,
                 thread: Thread::Project(thread),
