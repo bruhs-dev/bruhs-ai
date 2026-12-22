@@ -25,10 +25,19 @@ pub(in crate::companion::paired) struct Style {
 
 impl Style {
     pub(in crate::companion::paired) fn new(mode: ThemeMode, bounds: Rect, scale: f64) -> Self {
+        Self::for_pane(mode, bounds, scale, 488)
+    }
+
+    pub(in crate::companion::paired) fn for_pane(
+        mode: ThemeMode,
+        bounds: Rect,
+        scale: f64,
+        pane_width: u16,
+    ) -> Self {
         Self {
             prose: appearance::prose_for(mode),
             scale: scale.clamp(1., 3.5),
-            width: (bounds.width.min(488.) - 32.).max(1.),
+            width: (bounds.width.min(f64::from(pane_width)) - 32.).max(1.),
         }
     }
 

@@ -452,3 +452,33 @@ fn relay_validation_preserves_the_address_when_the_keyboard_leaves_little_space(
         assert!(rx.try_recv().is_err());
     }
 }
+
+#[test]
+fn relay_edit_explains_the_scope_once_without_repeating_the_saved_address() {
+    let (mut ui, rx) = setup(Some(OLD), Ok(()));
+    ui.resize(834., 810.);
+    let help = |ui: &Session<Paired>| {
+        let Control::Document { text, .. } = &ui.node("relay-help").unwrap().control else {
+            panic!("expected selectable relay explanation")
+        };
+        let copy = text.text();
+        assert!(
+            !copy.contains(OLD),
+            "Saved relay address displaced the privacy explanation"
+        );
+        for part in [
+            "connection addresses",
+            "timing",
+            "all paired computers",
+            "Keychain",
+        ] {
+            assert!(copy.contains(part), "missing disclosure about {part}");
+        }
+    };
+    help(&ui);
+    assert_eq!(field(&ui), OLD);
+    assert!(ui.input(ADDRESS, Input::Edit("https://bad.invalid/path".into())));
+    assert!(ui.input("relay-enter-token", Input::Activate));
+    help(&ui);
+    assert!(rx.try_recv().is_err());
+}

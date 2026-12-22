@@ -10,6 +10,7 @@ mod tests;
 const INPUT: Key = "relay-input";
 const ADDRESS: Key = "relay-address";
 const REMOVE_NOTE: &str = "This removes the saved relay and its token from this phone. Private connections may stop working away from home. Remote pairings keep their own settings.";
+const HELP: &str = "Use the same relay as your computers. It can see connection addresses and timing for all paired computers using Bruhs Connect. Your relay token stays in Keychain.";
 const DISCLOSURE: &str = "Use the same private relay as your computer. This phone saves its token in Keychain and uses it to sign in to the relay. The relay can see network addresses and timing. Remote pairings keep their own settings.";
 
 type Prepared = Arc<Mutex<Option<Save>>>;
@@ -141,7 +142,9 @@ impl Page {
     }
 
     pub(in crate::companion::paired) fn view(&self, mode: ThemeMode, bounds: Rect) -> View<Action> {
-        let style = Style::new(mode, bounds, crate::companion::phone::text_scale());
+        let scale = crate::companion::phone::text_scale();
+        let pane_width = (488. * scale).round().to_u16_saturating().clamp(488, 704);
+        let style = Style::for_pane(mode, bounds, scale, pane_width);
         let back = || style.back("relay-back", self.press(Button::Back));
         let button = |key, name, choice| {
             style.choice(
@@ -172,10 +175,10 @@ impl Page {
             let text = text.snapshot().start_at_top(true);
             let help = key == "relay-help";
             let height = if help && bounds.height >= 540. && style.scaled(15) == 15 {
-                let width = (bounds.width.min(488.) - 48.).max(1.);
+                let width = (bounds.width.min(f64::from(pane_width)) - 48.).max(1.);
                 let lines =
                     crate::companion::conversation::review_lines(&text.text(), width, 16, 12);
-                Some(20 * lines + 20)
+                Some(20 * lines + 52)
             } else {
                 None
             };
@@ -261,9 +264,9 @@ impl Page {
                             .round()
                             .to_u16_saturating();
                         views.push(column([message]).height(height));
-                        actions.push(details("relay-help", self.saved(), DISCLOSURE, None));
+                        actions.push(details("relay-help", None, HELP, None));
                     }
-                    warning => views.push(details("relay-help", self.saved(), DISCLOSURE, warning)),
+                    warning => views.push(details("relay-help", None, HELP, warning)),
                 }
                 views.extend(label);
                 views.extend(actions);
@@ -292,7 +295,12 @@ impl Page {
             .gap(8)
             .scroll_y_fit("relay-form")
             .scroll_label("Private relay");
-        row([spacer(), column([form]).padding(16).width(488), spacer()]).gap(0)
+        row([
+            spacer(),
+            column([form]).padding(16).width(pane_width),
+            spacer(),
+        ])
+        .gap(0)
     }
 
     fn enter(&mut self, cx: &mut Context<Action>) {

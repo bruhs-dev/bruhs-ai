@@ -213,6 +213,21 @@ pub(super) fn check(root: &UIView) -> Option<&'static str> {
             }
             measure(root, "relay-error");
             measure(root, "relay-help");
+            let help = crate::projects::editor(root, "relay-help");
+            help.layoutIfNeeded();
+            let h = help.bounds().size.height;
+            println!(
+                "RELAY_VALIDATION_HELP viewport={h} content={}",
+                help.contentSize().height
+            );
+            if root.bounds().size.width >= 810.
+                && root.keyboardLayoutGuide().layoutFrame().origin.y >= 850.
+            {
+                assert!(
+                    h + 1. >= help.contentSize().height,
+                    "The validation help clips the relay disclosure"
+                );
+            }
             measure(root, ENTER);
             assert_eq!(ENTRIES.load(Ordering::SeqCst), 0);
             let address = field()?;
