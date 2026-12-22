@@ -58,7 +58,7 @@ fn select(history: &UITextView) {
 }
 
 fn verify(history: &UITextView) {
-    let range = ANCHOR.get().unwrap();
+    let range = ANCHOR.get().expect("selected transcript range");
     let actual = selected(history);
     println!(
         "DETAILS_POSITION selected={actual:?} expected={range:?} offset={} bottom={}",
