@@ -349,12 +349,18 @@ enum Step {
     Started,
     Running,
     Stopped,
+    Scheduled,
+    SharedTasks,
+    SharedReply,
 }
 fn advance(step: Step, directory: &Path) -> Option<Step> {
     let window = test_window();
     let window = &*window;
     let ready = match step {
         Step::Chat => "draft",
+        Step::Scheduled => "automation-linked",
+        Step::SharedTasks => "linked-list",
+        Step::SharedReply => "linked-history",
         Step::Settings => "settings-devices",
         Step::Access => "settings-agent-device-access",
         Step::Granted => "device-status",
@@ -646,6 +652,44 @@ fn advance(step: Step, directory: &Path) -> Option<Step> {
             assert!(find_control(window, "linked-projects").is_some());
             esc();
             assert!(find_control(window, "settings-devices").is_none());
+            assert!(shortcut(window, ",", 43, false));
+            press(window, "settings-scheduled");
+            Some(Step::Scheduled)
+        }
+        Step::Scheduled => {
+            capture(window, directory, "scheduled-entry");
+            press(window, "automation-linked");
+            assert!(find_control(window, "linked-history").is_none());
+            press(window, "linked-refresh");
+            Some(Step::SharedTasks)
+        }
+        Step::SharedTasks => {
+            assert!(find_control(window, "linked-new-thread").is_none());
+            capture(window, directory, "scheduled-list");
+            open("linked-list", "Nightly build");
+            Some(Step::SharedReply)
+        }
+        Step::SharedReply => {
+            let history = control(window, "linked-history")
+                .downcast::<NSTextView>()
+                .expect("scheduled conversation");
+            assert!(history
+                .string()
+                .to_string()
+                .ends_with("Last build verified."));
+            replace(&editor(), "Which build number?");
+            capture(window, directory, "scheduled-reply");
+            esc();
+            press(window, "linked-keep");
+            assert_eq!(editor().string().to_string(), "Which build number?");
+            replace(&editor(), "");
+            esc();
+            assert!(find_control(window, "linked-list").is_some());
+            esc();
+            esc();
+            assert!(find_control(window, "linked-list").is_none());
+            assert!(find_control(window, "automation-linked").is_some());
+            capture(window, directory, "scheduled-return");
             None
         }
     }
@@ -679,6 +723,7 @@ pub(super) fn run(directory: PathBuf) -> std::io::Result<()> {
     fs::create_dir_all(&directory)?;
     let services = DesktopServices::from(FileStore::new(|_, _| unreachable!(), |_| false))
         .with_desktop_workspace(root.path().join("desktop.json"))
+        .with_automations(super::automations::scheduled_host(project.canonicalize()?))
         .with_devices(Fake::default());
     let model = desktop_with_files(
         None,

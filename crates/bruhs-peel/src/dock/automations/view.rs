@@ -150,6 +150,16 @@ impl Sidebar {
         if page.host.is_some() && page.active.is_none() {
             children.push(crate::dock::settings::notifications::agents::shortcut());
         }
+        if cfg!(target_os = "macos") && page.offers_linked_tasks() && self.has_linked_projects() {
+            children.push(
+                button(
+                    "automation-linked",
+                    "Shared task conversations",
+                    crate::projects::links::scheduled(),
+                )
+                .height(32),
+            );
+        }
         self.automation_content(&mut children, narrow);
         let main = column(children)
             .gap(10)
@@ -447,6 +457,24 @@ impl Editor {
 
 impl Automations {
     pub(in crate::dock) fn dialog(&self, bounds: Rect) -> Option<Dialog<Action>> {
+        if let Some(linked) = &self.linked {
+            let width = (bounds.width - 24.).clamp(0., 1050.);
+            let height = (bounds.height - 24.).max(0.);
+            return Some(Dialog {
+                bounds: Rect {
+                    x: (bounds.width - width) / 2.,
+                    y: (bounds.height - height) / 2.,
+                    width,
+                    height,
+                },
+                body: linked
+                    .view()
+                    .padding(16)
+                    .background(appearance::theme().window)
+                    .corner_radius(12),
+                dismiss: crate::projects::links::back(),
+            });
+        }
         let form = self.editor.as_ref()?;
         if let Some(picker) = &form.thread_picker {
             return Some(picker.dialog(bounds, form.selected_thread().is_some()));

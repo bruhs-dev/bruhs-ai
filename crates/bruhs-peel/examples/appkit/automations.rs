@@ -30,9 +30,18 @@ const REPLY: &str = "Which trees need attention first?";
 const DRAFT: &str = "Plan the spring harvest";
 
 #[derive(Clone)]
-struct Host {
+pub(super) struct Host {
     root: PathBuf,
     saved: Arc<Mutex<ReactiveSnapshot>>,
+}
+pub(super) fn scheduled_host(root: PathBuf) -> Host {
+    Host {
+        root,
+        saved: Arc::new(Mutex::new(ReactiveSnapshot {
+            selected_task_threads: Some(Default::default()),
+            ..Default::default()
+        })),
+    }
 }
 impl AutomationHost for Host {
     fn trusted(&self, project: &str) -> bool {
@@ -742,13 +751,7 @@ pub(super) fn run(directory: PathBuf) -> std::io::Result<()> {
     let project = root.path().join("Orchard");
     fs::create_dir(&project)?;
     fs::create_dir_all(&directory)?;
-    let host = Host {
-        root: project.canonicalize()?,
-        saved: Arc::new(Mutex::new(ReactiveSnapshot {
-            selected_task_threads: Some(Default::default()),
-            ..Default::default()
-        })),
-    };
+    let host = scheduled_host(project.canonicalize()?);
     let services = DesktopServices::from(FileStore::new(|_, _| unreachable!(), |_| false))
         .with_desktop_workspace(root.path().join("desktop.json"))
         .with_automations(host.clone());

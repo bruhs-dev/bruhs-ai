@@ -94,6 +94,7 @@ pub enum Content {
 #[derive(Clone)]
 pub(crate) enum Change {
     Start,
+    Scheduled,
     Back,
     Refresh,
     Reconnect,
@@ -108,6 +109,9 @@ fn act(change: Change) -> Action {
 }
 pub(crate) fn start() -> Action {
     act(Change::Start)
+}
+pub(crate) fn scheduled() -> Action {
+    act(Change::Scheduled)
 }
 pub(crate) fn back() -> Action {
     act(Change::Back)
@@ -127,6 +131,7 @@ pub(crate) struct Page {
     level: Level,
     rows: Rows,
     first: u64,
+    scheduled: bool,
     projects: Vec<Project>,
     project: usize,
     thread: usize,
@@ -173,6 +178,7 @@ fn shared_rows(rows: Vec<Item>) -> Rows {
 impl Page {
     fn new(
         sources: Arc<[Source]>,
+        scheduled: bool,
         local_thread: u64,
         host: &dyn crate::chat::devices::Host,
         cx: &mut Context<Action>,
@@ -191,6 +197,7 @@ impl Page {
             level: Level::Hosts,
             rows: Rows::default(),
             first: 0,
+            scheduled,
             projects: Vec::new(),
             project: 0,
             thread: 0,
@@ -205,6 +212,16 @@ impl Page {
         page.rebuild(cx);
         page
     }
+    fn scheduled_rows(&self) -> impl Iterator<Item = (usize, usize, &str, &str)> {
+        self.projects.iter().enumerate().flat_map(|(project, p)| {
+            p.threads.iter().enumerate().filter_map(move |(index, t)| {
+                let Thread::Scheduled { title, thread, .. } = t else {
+                    return None;
+                };
+                Some((project, index, title.as_str(), thread.title.as_str()))
+            })
+        })
+    }
     fn rebuild(&mut self, cx: &mut Context<Action>) {
         self.first += self.rows.items().len() as u64 + 1;
         let mut rows = Vec::new();
@@ -216,6 +233,12 @@ impl Page {
                         &host.title,
                         &host.address,
                     ));
+                }
+            }
+            Level::Projects if self.scheduled => {
+                for (project, _, title, thread) in self.scheduled_rows() {
+                    let detail = format!("{} · {}", self.projects[project].title, thread);
+                    rows.push(item(self.first + rows.len() as u64, title, &detail));
                 }
             }
             Level::Projects => {
@@ -257,6 +280,7 @@ impl Page {
     pub(crate) fn view(&self) -> View<Action> {
         let host = &self.sources[self.source];
         let title = match self.level {
+            Level::Hosts if self.scheduled => "Shared task conversations",
             Level::Hosts => "Linked projects",
             Level::Confirm | Level::Projects => &host.title,
             Level::Threads => &self.projects[self.project].title,
@@ -370,6 +394,10 @@ impl Page {
                     "Saved environments",
                     "Choose an environment. Refresh to connect and load its shared projects.",
                 ),
+                Level::Projects if self.scheduled => (
+                    "Shared task conversations",
+                    "Choose a scheduled task to read its conversation on this host.",
+                ),
                 Level::Projects => (
                     "Shared checkouts",
                     "Choose a checkout to view its shared conversations.",
@@ -404,6 +432,7 @@ impl Page {
                     label(
                         "linked-empty",
                         match self.level {
+                            Level::Projects if self.scheduled => "No shared task conversations.",
                             Level::Projects => "No shared projects.",
                             _ => "No shared conversations for this checkout.",
                         },
@@ -413,6 +442,10 @@ impl Page {
             } else {
                 let selected = match self.level {
                     Level::Hosts => self.source,
+                    Level::Projects if self.scheduled => self
+                        .scheduled_rows()
+                        .position(|(p, t, ..)| p == self.project && t == self.thread)
+                        .unwrap_or_default(),
                     Level::Projects => self.project,
                     _ => self.thread,
                 };
@@ -443,7 +476,7 @@ impl Page {
             Content::Inventory(inventory)
                 if matches!(self.level, Level::Hosts | Level::Confirm | Level::Projects) =>
             {
-                self.controls.can_start = writable;
+                self.controls.can_start = writable && !self.scheduled;
                 self.projects = inventory.projects;
                 self.project = 0;
                 self.thread = 0;
@@ -634,7 +667,11 @@ impl Page {
                         Level::History => {
                             self.leave_project();
                             self.leave_history();
-                            Level::Threads
+                            if self.scheduled {
+                                Level::Projects
+                            } else {
+                                Level::Threads
+                            }
                         }
                     }
                 }
@@ -691,6 +728,18 @@ impl Page {
                         self.error = None;
                         cx.focus("linked-refresh");
                         return false;
+                    }
+                    Level::Projects if self.scheduled => {
+                        let selected = self.scheduled_rows().nth(index).map(|(p, t, ..)| (p, t));
+                        let Some((project, thread)) = selected else {
+                            return false;
+                        };
+                        self.project = project;
+                        self.thread = thread;
+                        self.controls.reset();
+                        self.draft.bind();
+                        self.level = Level::History;
+                        self.request(None)
                     }
                     Level::Projects => {
                         self.project = index;
@@ -774,7 +823,21 @@ impl Sidebar {
             .clone()
             .filter(|_| self.has_linked_projects());
         let local_thread = self.threads[&self.current].key;
-        let (slot, restore) = if let Some(picker) = &mut self.picker {
+        let scheduled = matches!(change, Change::Scheduled);
+        let (slot, restore) = if self.dock.page == crate::dock::Page::Automations
+            && (scheduled || self.dock.automations.linked.is_some())
+        {
+            if scheduled
+                && (!cfg!(target_os = "macos")
+                    || self.dock.open()
+                    || !self.dock.automations.offers_linked_tasks())
+            {
+                return;
+            }
+            (&mut self.dock.automations.linked, "automation-linked")
+        } else if scheduled {
+            return;
+        } else if let Some(picker) = &mut self.picker {
             if picker.browser.is_some() || self.dock.page != crate::dock::Page::Chat {
                 return;
             }
@@ -787,15 +850,20 @@ impl Sidebar {
         let Some(host) = host else {
             if slot.take().is_some() {
                 cx.cancel(READ);
-                cx.focus_first_available(vec!["project-filter", "device-refresh"]);
+                cx.focus_first_available(vec![
+                    "project-filter",
+                    "device-refresh",
+                    "automation-reload",
+                ]);
             }
             return;
         };
-        if matches!(change, Change::Start) && slot.is_none() {
+        if matches!(change, Change::Start | Change::Scheduled) && slot.is_none() {
             let sources = host.linked_sources();
             if !sources.is_empty() {
                 *slot = Some(Box::new(Page::new(
                     sources,
+                    scheduled,
                     local_thread,
                     host.as_ref(),
                     cx,

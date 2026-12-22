@@ -391,3 +391,85 @@ fn linked_task_idle_update_reuses_selected_text_and_never_reflows_earlier_pages(
         "Unchanged task history must keep its native document"
     );
 }
+
+struct EmptySchedule;
+impl crate::AutomationHost for EmptySchedule {
+    fn snapshot(&self) -> Result<bruhs_models::reactive::ReactiveSnapshot, String> {
+        Ok(Default::default())
+    }
+    fn runs(&self, _: &str) -> Result<Vec<bruhs_models::reactive::ReactiveRun>, String> {
+        unreachable!()
+    }
+    fn trusted(&self, _: &str) -> bool {
+        false
+    }
+    fn models(
+        &self,
+        _: &str,
+    ) -> Result<bruhs_models::delivery::writer_catalog::WriterCatalog, String> {
+        unreachable!()
+    }
+    fn change(
+        &self,
+        _: bruhs_models::reactive::ReactiveCommand,
+    ) -> Result<bruhs_models::reactive::ReactiveSnapshot, String> {
+        unreachable!()
+    }
+}
+
+#[test]
+fn linked_scheduled_tasks_open_from_settings_without_accessing_unrelated_project_threads() {
+    let fake = Arc::new(Fake::default());
+    let mut model = crate::chat::build(
+        "Local".into(),
+        Some("/fixture".into()),
+        "synthetic".into(),
+        Box::new(|_| unreachable!()),
+    );
+    model.dock.devices = Some(fake.clone());
+    model.dock.automations.host = Some(Arc::new(EmptySchedule));
+    let mut ui = Session::new(model, 1250., 810.);
+    ui.take_requests();
+    assert!(ui.shortcut(peel::Shortcut::character(',', false, false), Some("draft")));
+    assert!(ui.input("settings-scheduled", Input::Activate));
+    let job = ui
+        .take_requests()
+        .into_iter()
+        .find(|r| r.key() == Some("automation-read"))
+        .unwrap();
+    assert!(ui.complete(job.run().unwrap()));
+    assert!(
+        ui.input("automation-linked", Input::Activate),
+        "Scheduled tasks must offer shared task conversations on configured hosts"
+    );
+    assert_eq!(fake.reads.load(Ordering::Relaxed), 0);
+    assert!(ui.input("linked-refresh", Input::Activate));
+    finish(&mut ui);
+    let Control::List { rows, .. } = &ui.node(LIST).unwrap().control else {
+        panic!("expected scheduled task list")
+    };
+    assert_eq!(rows.items().len(), 1);
+    assert_eq!(rows.items()[0].label.as_ref(), "Nightly");
+    assert!(rows.items()[0].detail.as_ref().unwrap().contains("Updates"));
+    assert!(ui.node("linked-new-thread").is_none());
+    open(&mut ui, 0);
+    finish(&mut ui);
+    assert!(history(&ui).contains("Builds passed"));
+    assert!(ui.node("linked-reply").is_none());
+    assert!(ui.dismiss_dialog());
+    assert_eq!(ui.take_focus(), Some(LIST));
+    open(&mut ui, 0);
+    let late = ui
+        .take_requests()
+        .into_iter()
+        .find(|r| r.key() == Some(READ))
+        .unwrap()
+        .run()
+        .unwrap();
+    assert!(ui.dismiss_dialog());
+    assert!(!ui.complete(late));
+    assert!(ui.node("linked-history").is_none());
+    assert!(ui.dismiss_dialog());
+    assert_eq!(ui.take_focus(), Some("automation-linked"));
+    assert!(ui.node("automation-heading").is_some());
+}

@@ -85,6 +85,7 @@ pub(crate) struct Automations {
     error: Option<String>,
     editor: Option<Editor>,
     conversations: conversation::Conversations,
+    pub(crate) linked: Option<Box<crate::projects::links::Page>>,
     sequence: u64,
 }
 
@@ -102,7 +103,17 @@ impl Automations {
         })
     }
     pub(super) fn editing(&self) -> bool {
-        self.editor.is_some()
+        self.editor.is_some() || self.linked.is_some()
+    }
+
+    pub(crate) fn offers_linked_tasks(&self) -> bool {
+        self.tab == Tab::Scheduled
+            && self.host.is_some()
+            && self.routine.is_none()
+            && self.editor.is_none()
+            && self.active.is_none()
+            && !self.loading
+            && !self.conversations.visible()
     }
     fn task(&self) -> Option<AutomationSetup> {
         let snapshot = self.data.remote.as_ref()?;
@@ -415,6 +426,9 @@ impl Sidebar {
         });
     }
     pub(super) fn automation_event(&mut self, event: Edit, cx: &mut Context<Action>) {
+        if self.dock.automations.linked.is_some() {
+            return;
+        }
         if let Edit::Conversation(ref change) = event {
             if self.dock.automations.returned(change, cx) {
                 return;
