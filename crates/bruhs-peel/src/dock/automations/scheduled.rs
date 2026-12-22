@@ -92,19 +92,16 @@ pub(super) fn read_only(items: &Rows) -> Rows {
 }
 
 impl Automations {
-    pub(super) fn list(&self, writable: bool) -> View<Action> {
+    pub(super) fn list(&self, writable: bool, width: f64) -> View<Action> {
         let writable = writable && self.editor.is_none();
-        let scheduled = self.switches.is_some();
-        let rows = self
-            .switches
-            .as_deref()
-            .filter(|_| writable)
-            .unwrap_or(&self.rows);
-        let mut list = list_box(LIST, self.tab.info().1, rows.clone(), |key| {
-            edit(Edit::Open(key))
-        })
-        .initial_selection(self.first)
-        .wrap_navigation();
+        let scheduled = self.scheduled_cards.is_some();
+        let rows = self.scheduled_cards.as_deref().map_or_else(
+            || self.rows.clone(),
+            |cards| cards.rows(&self.rows, writable, width),
+        );
+        let mut list = list_box(LIST, self.tab.info().1, rows, |key| edit(Edit::Open(key)))
+            .initial_selection(self.first)
+            .wrap_navigation();
         if scheduled {
             list = list
                 .on_extend(|key| edit(Edit::Row(key, HISTORY_MENU)))
@@ -132,7 +129,7 @@ impl Automations {
         {
             return None;
         }
-        let rows = self.switches.as_ref()?;
+        let rows = &self.scheduled_cards.as_ref()?.switches;
         let row = rows.position(key)?;
         let item = rows.items().get(row)?;
         if !item.commands.as_ref()?.iter().any(|c| c.key == command) {

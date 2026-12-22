@@ -62,6 +62,7 @@ pub(super) fn check_list(
             NSControlStateValueOff
         }
     );
+    check_text(&cell, &switch, state, last);
     super::super::creation::assert_visible(&switch, "task switch");
     assert!(switch.frame().origin.x > cell.bounds().size.width / 2.);
     println!(
@@ -113,4 +114,53 @@ pub(super) fn click(window: &NSWindow, switch: &NSButton) {
         assert_eq!(release.locationInWindow(), point);
         window.sendEvent(&release);
     }
+}
+
+fn check_text(cell: &objc2_app_kit::NSView, switch: &NSButton, state: &str, last: Option<&str>) {
+    use objc2::MainThreadOnly;
+    use objc2_app_kit::NSTextField;
+    use objc2_foundation::NSSize;
+    let fields = cell.subviews();
+    let field = |text: &str| {
+        let label = fields
+            .iter()
+            .filter_map(|v| v.downcast::<NSTextField>().ok())
+            .find(|v| v.stringValue().to_string() == text)
+            .unwrap_or_else(|| panic!("missing scheduled text {text}"));
+        let frame = label.frame();
+        assert!(!label.isHidden());
+        assert!(
+            frame.origin.y >= 0. && frame.origin.y + frame.size.height <= cell.bounds().size.height
+        );
+        assert!(
+            frame.origin.x >= 0. && frame.origin.x + frame.size.width <= switch.frame().origin.x
+        );
+        let measured = NSTextField::wrappingLabelWithString(&label.stringValue(), cell.mtm());
+        measured.setFont(label.font().as_deref());
+        let fit = measured.sizeThatFits(NSSize::new(frame.size.width, 1024.));
+        assert!(
+            fit.height <= frame.size.height + 1.,
+            "clipped {text}: needs {fit:?} in {frame:?}"
+        );
+        frame
+    };
+    let title = field(NAME);
+    let prompt = field(PROMPT);
+    let when = field("Mon, Tue, Wed, Thu, Fri, Sat at 08:15, 16:45 (UTC)");
+    let mode = field(state);
+    assert!(prompt.origin.y + prompt.size.height <= title.origin.y);
+    assert!(when.origin.y + when.size.height <= prompt.origin.y);
+    if let Some(result) = last {
+        let caption = field("Last run");
+        let status = field(result);
+        assert!(caption.origin.y + caption.size.height <= mode.origin.y);
+        assert!(caption.origin.x + caption.size.width <= status.origin.x);
+    }
+    println!(
+        "Scheduled text fits at {:.0}×{:.0}, prompt {:.0}, timing {:.0}",
+        cell.bounds().size.width,
+        cell.bounds().size.height,
+        prompt.size.height,
+        when.size.height
+    );
 }

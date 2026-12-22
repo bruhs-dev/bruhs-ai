@@ -1,6 +1,28 @@
 use super::*;
 
 impl Target {
+    pub(in crate::macos) fn switch_accessibility(
+        cell: &NSView,
+        check: &NSButton,
+        item: &crate::Item,
+    ) {
+        let summary = item.switch.then(|| {
+            let row = crate::Item {
+                checked: None,
+                check_label: None,
+                ..item.clone()
+            };
+            NSString::from_str(&row.display_text(", "))
+        });
+        cell.setAccessibilityLabel(summary.as_deref());
+        if let Some(button) = check.cell() {
+            let name = item
+                .switch
+                .then(|| NSString::from_str(item.check_label.as_deref().unwrap_or(&item.label)));
+            button.setAccessibilityLabel(name.as_deref());
+        }
+    }
+
     pub(in crate::macos) fn cell(
         &self,
         table: &NSTableView,
@@ -30,7 +52,7 @@ impl Target {
         if let (Some(theme), Some(height), false) = (
             state.theme.get(),
             rows.cell_height_at(position),
-            item.switch,
+            item.switch && (palette.is_none() || !rows.plain_checks()),
         ) {
             if let Some(layout) = rows.cell(position, theme) {
                 if let Some(view) =
@@ -111,26 +133,12 @@ impl Target {
         cell.setFrameSize(NSSize::new(width, height));
         let fields = cell.subviews();
         if let Some(value) = item.checked {
-            let summary = item.switch.then(|| {
-                let row = crate::Item {
-                    checked: None,
-                    check_label: None,
-                    ..item.clone()
-                };
-                NSString::from_str(&row.display_text(", "))
-            });
-            cell.setAccessibilityLabel(summary.as_deref());
             let check = fields
                 .objectAtIndex(CONTROLS)
                 .downcast::<NSButton>()
                 .expect("row checkbox");
             Self::sync_check(&check, cell.bounds(), item, value, palette);
-            if let Some(button) = check.cell() {
-                let name = item.switch.then(|| {
-                    NSString::from_str(item.check_label.as_deref().unwrap_or(&item.label))
-                });
-                button.setAccessibilityLabel(name.as_deref());
-            }
+            Self::switch_accessibility(&cell, &check, item);
         }
         let start = leading(item, palette.is_some());
         let leading = start + prefix;

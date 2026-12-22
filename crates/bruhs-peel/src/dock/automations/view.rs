@@ -160,10 +160,18 @@ impl Sidebar {
                 .height(32),
             );
         }
-        self.automation_content(&mut children, narrow);
-        let main = column(children)
-            .gap(10)
-            .padding(if narrow { 10 } else { 18 });
+        let pad = if narrow { 10 } else { 18 };
+        let side = if self.visible && !compact {
+            f64::from(bruhs_ui::tokens::SIDEBAR_WIDTH)
+        } else {
+            0.
+        };
+        self.automation_content(
+            &mut children,
+            narrow,
+            bounds.width - side - f64::from(2 * pad),
+        );
+        let main = column(children).gap(10).padding(pad);
         row((self.visible && !compact)
             .then(|| self.sidebar(false))
             .into_iter()
@@ -174,6 +182,7 @@ impl Sidebar {
         &self,
         children: &mut Vec<View<Action>>,
         compact: bool,
+        width: f64,
     ) {
         let page = &self.dock.automations;
         let writable = page.tab == Tab::Scheduled
@@ -289,8 +298,8 @@ impl Sidebar {
                 }
                 children.push(spacer());
             } else {
-                children.push(page.list(writable));
-                if page.switches.is_some() {
+                children.push(page.list(writable, width));
+                if page.scheduled_cards.is_some() {
                     let help = match (writable, compact) {
                         (true, false) => {
                             "Return for details   ·   ⇧ Return for history   ·   Space to pause or resume"

@@ -872,7 +872,7 @@ impl Sidebar {
                 page.screen(&mut parts, pane_width, bounds.height, compact);
             }
             if page.routine_agent().is_some() && !page.profile_open() {
-                self.automation_content(&mut parts, compact);
+                self.automation_content(&mut parts, compact, pane_width);
             }
         } else if cfg!(target_os = "macos") && page.error.is_none() {
             parts.push(page.welcome(enabled, pane_width));

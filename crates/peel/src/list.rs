@@ -775,7 +775,8 @@ impl Rows {
 
     /// Keep plain checked-row behavior on AppKit when a cell template only
     /// restyles the row: an outlined selection and a checkbox named by the
-    /// row label. Requires a cell template set earlier.
+    /// row label. Styled switches keep their native trailing control beside
+    /// the template. Requires a cell template set earlier.
     ///
     /// # Panics
     /// Without a cell template.

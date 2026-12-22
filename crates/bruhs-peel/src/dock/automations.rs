@@ -14,6 +14,7 @@ mod conversation;
 mod destination;
 mod editor;
 use editor::{Editor, Field, Timing};
+mod cards;
 mod record;
 mod scheduled;
 mod view;
@@ -78,7 +79,7 @@ pub(crate) struct Automations {
     loading: bool,
     tab: Tab,
     rows: Rows,
-    switches: Option<Box<Rows>>,
+    scheduled_cards: Option<Box<cards::Cards>>,
     from_list: bool,
     targets: Vec<usize>,
     first: u64,
@@ -174,11 +175,11 @@ impl Automations {
                 }
             }
         }
-        self.switches = None;
+        self.scheduled_cards = None;
         if scheduled {
             let switches = Rows::new(rows).expect("unique scheduled task rows");
             self.rows = scheduled::read_only(&switches);
-            self.switches = Some(Box::new(switches));
+            self.scheduled_cards = Some(Box::new(cards::Cards::new(switches)));
         } else {
             self.rows = view::rows(rows);
         }
