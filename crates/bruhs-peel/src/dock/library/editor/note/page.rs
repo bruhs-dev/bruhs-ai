@@ -153,7 +153,12 @@ impl Sidebar {
             rule,
         ];
         let mut fields = vec![form.title(), form.body(narrow || short, true), form.tags()];
-        let status = if form.dirty() {
+        let saving = matches!(editor.stage, super::super::Stage::Saving(_));
+        let status = if saving {
+            document_copy::SAVING
+        } else if editor.error.is_some() {
+            "Not saved. Your changes are kept."
+        } else if form.dirty() {
             document_copy::UNSAVED
         } else {
             document_copy::SAVED
@@ -166,10 +171,14 @@ impl Sidebar {
                 })
                 .height(18),
         );
-        if let Some(message) = editor.error {
+        if let Some(message) = editor.error.filter(|_| !saving) {
             fields.push(
                 label("knowledge-edit-error", message)
                     .control_style(ControlStyle {
+                        text: TextStyle {
+                            foreground: Some(appearance::danger_text()),
+                            ..theme.body
+                        },
                         wrap_label: true,
                         ..Default::default()
                     })
