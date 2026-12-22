@@ -105,7 +105,7 @@ class PeelDevTests(unittest.TestCase):
                     with self.subTest(scene=scene, case=case):
                         self.assertIn("PEEL_RENDERER=native", command)
                         args = command[command.index("--args") + 1 :]
-                        if scene in ("background-tasks", "launcher", "file-browser",):
+                        if scene in ("background-tasks", "steering", "launcher", "file-browser",):
                             self.assertIn("PEEL_CAPTURE_BACKGROUND=1", command)
                             self.assertIn("-g", command)
                             self.assertTrue(any(arg.startswith("HOME=") for arg in command))
