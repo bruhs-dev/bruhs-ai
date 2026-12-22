@@ -44,6 +44,7 @@ pub(crate) enum Edit {
     Modify,
     Toggle,
     Run,
+    Delete,
     Models(u64, Result<Arc<Vec<String>>, String>),
     Field(Field, String),
     Timing(Timing),
@@ -55,7 +56,7 @@ pub(crate) enum Edit {
     SetDestination(u64),
     NextModel,
     Review,
-    Confirm,
+    Confirm(u64),
     Saved(u64, Result<Arc<ReactiveSnapshot>, String>),
     Cancel,
     Discard,
@@ -171,7 +172,7 @@ impl Automations {
                 }
                 record::history(&task, &snapshot.runs)
             } else {
-                record::task(snapshot, &task, false)
+                record::task(snapshot, &task, None, None)
             });
         }
         cx.focus(if history {
@@ -191,6 +192,8 @@ impl Automations {
             "automation-toggle"
         } else if matches!(form.plan, Some(Intent::Run(_))) {
             "automation-run"
+        } else if matches!(form.plan, Some(Intent::Delete)) {
+            "automation-delete"
         } else {
             "automation-edit"
         });
@@ -217,7 +220,7 @@ impl Automations {
             form.saving = false;
             match result {
                 Err(error) => {
-                    if matches!(form.plan, Some(Intent::Run(_))) {
+                    if matches!(form.plan, Some(Intent::Run(_) | Intent::Delete)) {
                         cx.announce(&error);
                     }
                     form.error = Some(error);
@@ -241,6 +244,13 @@ impl Automations {
                     self.browse(self.tab, cx);
                     if let Some(index) = index {
                         self.open(index, false, cx);
+                    } else {
+                        cx.announce("Scheduled task deleted.");
+                        cx.focus(if self.targets.is_empty() {
+                            "automation-new"
+                        } else {
+                            LIST
+                        });
                     }
                 }
             }
@@ -279,7 +289,7 @@ impl Automations {
             }
             Edit::Discard if form.discard => self.close_editor(cx),
             _ if form.discard => {}
-            Edit::Confirm => {
+            Edit::Confirm(review) if review == form.id => {
                 let (Some(intent), Some(host)) = (form.plan.clone(), self.host.clone()) else {
                     return;
                 };
@@ -473,7 +483,7 @@ impl Sidebar {
                     }
                 }
             }
-            Edit::New | Edit::Modify | Edit::Toggle | Edit::Run
+            Edit::New | Edit::Modify | Edit::Toggle | Edit::Run | Edit::Delete
                 if writable && page.tab == Tab::Scheduled && !page.history =>
             {
                 let (Some(snapshot), Some(host)) = (&page.data.remote, page.host.clone()) else {
@@ -481,6 +491,11 @@ impl Sidebar {
                 };
                 let task = page.task();
                 if matches!(event, Edit::New) != task.is_none() {
+                    return;
+                }
+                if matches!(event, Edit::Delete)
+                    && (routine || !task.as_ref().is_some_and(service::can_delete))
+                {
                     return;
                 }
                 if matches!(event, Edit::Run)
@@ -517,7 +532,10 @@ impl Sidebar {
                 if let Some(owner) = page.routine.as_ref().filter(|_| form.new) {
                     form.bind_routine(owner);
                 }
-                if matches!(event, Edit::Run) {
+                if matches!(event, Edit::Delete) {
+                    form.plan = Some(Intent::Delete);
+                    cx.focus("automation-cancel");
+                } else if matches!(event, Edit::Run) {
                     // Each review keeps its request ID across retries after a lost response.
                     form.plan = Some(Intent::Run(bruhs_models::Uuid::new_v4().to_string()));
                     cx.focus("automation-cancel");

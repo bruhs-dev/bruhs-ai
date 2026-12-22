@@ -218,7 +218,7 @@ impl Sidebar {
             Page::Chat => return None,
             Page::Workbench => self.workbench_view(compact),
             Page::Crew => self.crew_view(compact, bounds),
-            Page::Automations => self.automation_view(compact),
+            Page::Automations => self.automation_view(compact, bounds),
             Page::Search => self.search_view(compact),
             Page::Terminal => self.terminal_page(compact, bounds),
             Page::Tasks => self.tasks_view(compact, bounds),

@@ -35,6 +35,14 @@ fn crew_changes_restrict_resume_all_to_mac_and_reject_vault() {
         }),
         cfg!(target_os = "macos")
     );
+    assert_eq!(
+        supported(&ReactiveCommand::Apply {
+            change: bruhs_models::reactive::ReactiveChange::DeleteSubscription {
+                id: "orchard".into()
+            }
+        }),
+        cfg!(target_os = "macos")
+    );
     assert!(supported(&ReactiveCommand::SetBruh {
         agent_id: "ada".into(),
         look: Default::default(),

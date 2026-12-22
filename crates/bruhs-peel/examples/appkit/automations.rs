@@ -94,6 +94,14 @@ impl AutomationHost for Host {
     }
     fn change(&self, command: ReactiveCommand) -> Result<ReactiveSnapshot, String> {
         let mut saved = self.saved.lock().expect("synthetic store lock");
+        if let ReactiveCommand::Apply {
+            change: bruhs_models::reactive::ReactiveChange::DeleteSubscription { id },
+        } = command
+        {
+            assert_eq!(id, saved.subscriptions[0].id);
+            saved.subscriptions.remove(0);
+            return Ok(saved.clone());
+        }
         if let ReactiveCommand::RunScheduledTask { id, run_id } = command {
             assert!(saved.runs.is_empty());
             assert_eq!(id, saved.subscriptions[0].id);
@@ -101,7 +109,7 @@ impl AutomationHost for Host {
             let run = serde_json::from_value(serde_json::json!({
                 "id":run_id,"agent_id":saved.agents[0].id,"subscription_id":id,
                 "trigger":{"type":"manual_task"},"status":"queued","thread_id":"synthetic-thread",
-                "prompt":"private input","created_at":1000,"updated_at":1000,"not_before":1000
+                "prompt":"private input","created_at":1780315200000_i64,"updated_at":1780315200000_i64,"not_before":1780315200000_i64
             }))
             .expect("manual run");
             saved.runs.push(run);
@@ -164,6 +172,7 @@ enum Step {
     Paused,
     Manual,
     Reopened,
+    Deleted,
 }
 
 fn advance(step: Step, directory: &Path, host: &Host) -> Option<Step> {
@@ -180,6 +189,7 @@ fn advance(step: Step, directory: &Path, host: &Host) -> Option<Step> {
         Step::Detail | Step::Running | Step::Paused | Step::Manual => "automation-toggle",
         Step::History => "automation-detail",
         Step::Reopened => "automation-list",
+        Step::Deleted => "automation-empty",
     };
     if find_control(window, ready).is_none() || find_control(window, "automation-loading").is_some()
     {
@@ -551,6 +561,33 @@ fn advance(step: Step, directory: &Path, host: &Host) -> Option<Step> {
             let row = row_name(&rows, 0);
             assert!(row.contains(NAME) && row.contains("Paused"), "{row}");
             capture(window, directory, "settings-reopened");
+            window.setContentSize(objc2_foundation::NSSize::new(640., 480.));
+            assert!(window.makeFirstResponder(Some(&rows)));
+            enter(window);
+            press(window, "automation-delete");
+            let cancel = control(window, "automation-cancel");
+            assert!(window.firstResponder().as_deref() == Some(&*cancel));
+            capture(window, directory, "delete-review");
+            enter(window);
+            assert!(find_control(window, "automation-confirm").is_none());
+            assert_eq!(
+                host.snapshot()
+                    .expect("synthetic store")
+                    .subscriptions
+                    .len(),
+                1
+            );
+            press(window, "automation-delete");
+            press(window, "automation-confirm");
+            Some(Step::Deleted)
+        }
+        Step::Deleted => {
+            let saved = host.snapshot().expect("synthetic store");
+            assert!(saved.subscriptions.is_empty());
+            assert_eq!(saved.agents.len(), 1);
+            assert_eq!(saved.runs.len(), 1);
+            capture(window, directory, "delete-empty");
+            window.setContentSize(objc2_foundation::NSSize::new(1280., 820.));
             press(window, "automation-chat");
             assert_eq!(draft(window).string().to_string(), DRAFT);
             None

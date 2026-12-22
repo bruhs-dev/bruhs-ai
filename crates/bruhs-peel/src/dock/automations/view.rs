@@ -119,8 +119,9 @@ impl Sidebar {
         }
     }
 
-    pub(in crate::dock) fn automation_view(&self, compact: bool) -> View<Action> {
+    pub(in crate::dock) fn automation_view(&self, compact: bool, bounds: Rect) -> View<Action> {
         let page = &self.dock.automations;
+        let narrow = compact || (cfg!(target_os = "macos") && self.visible && bounds.width < 840.);
         let mut children = vec![row([
             self.dock_back(compact),
             heading("automation-heading", page.tab.info().1),
@@ -142,10 +143,10 @@ impl Sidebar {
         if page.host.is_some() && page.active.is_none() {
             children.push(crate::dock::settings::notifications::agents::shortcut());
         }
-        self.automation_content(&mut children, compact);
+        self.automation_content(&mut children, narrow);
         let main = column(children)
             .gap(10)
-            .padding(if compact { 10 } else { 18 });
+            .padding(if narrow { 10 } else { 18 });
         row((self.visible && !compact)
             .then(|| self.sidebar(false))
             .into_iter()
@@ -204,8 +205,17 @@ impl Sidebar {
                         if task.enabled() { "Pause" } else { "Resume" },
                         edit(Edit::Toggle),
                     ));
+                    if page.routine.is_none() && service::can_delete(&task) {
+                        controls.push(button("automation-delete", "Delete", edit(Edit::Delete)));
+                    }
                 }
-                children.push(row(controls).height(34).gap(6));
+                if compact && controls.len() > 4 {
+                    let actions = controls.split_off(2);
+                    children.push(row(controls).height(34).gap(6));
+                    children.push(row(actions).height(34).gap(6));
+                } else {
+                    children.push(row(controls).height(34).gap(6));
+                }
             }
             children.push(document(
                 "automation-detail",
@@ -445,6 +455,8 @@ impl Automations {
             0.,
             if form.discard {
                 185.
+            } else if matches!(form.plan, Some(Intent::Delete)) {
+                340.
             } else if form.plan.is_some() {
                 560.
             } else {
@@ -477,6 +489,12 @@ impl Automations {
                     "Save task",
                     "Back",
                 ),
+                Intent::Delete => (
+                    &form.original,
+                    "Delete scheduled task?",
+                    "Confirm",
+                    "Cancel",
+                ),
                 Intent::Run(_) => (&form.original, "Run this task once?", "Run now", "Cancel"),
                 Intent::Toggle(true) => {
                     (&form.original, "Resume scheduled task?", "Resume", "Cancel")
@@ -489,15 +507,20 @@ impl Automations {
             children.push(document(
                 "automation-review-detail",
                 "Review scheduled task",
-                record::task_detail(
+                record::task(
                     snapshot,
                     task,
-                    true,
+                    Some(intent),
                     form.selected_thread().map(|binding| &binding.choice),
-                    matches!(intent, Intent::Run(_)),
                 ),
             ));
-            (back, confirm, "automation-confirm", Edit::Confirm, true)
+            (
+                back,
+                confirm,
+                "automation-confirm",
+                Edit::Confirm(form.id),
+                true,
+            )
         } else {
             children = form.fields();
             if cfg!(target_os = "macos") && height < 660. {
@@ -540,21 +563,24 @@ impl Automations {
                 button("automation-cancel", cancel, edit(Edit::Cancel))
                     .width(116)
                     .enabled(!form.saving),
-                button(
-                    key,
-                    if !form.saving {
-                        submit
-                    } else if matches!(form.plan, Some(Intent::Run(_))) {
-                        "Starting…"
-                    } else {
-                        "Saving…"
-                    },
-                    edit(event),
-                )
+                if matches!(form.plan, Some(Intent::Delete)) {
+                    appearance::destructive(
+                        key,
+                        if form.saving { "Deleting…" } else { submit },
+                        edit(event),
+                    )
+                } else {
+                    let title = match (&form.plan, form.saving) {
+                        (_, false) => submit,
+                        (Some(Intent::Run(_)), true) => "Starting…",
+                        _ => "Saving…",
+                    };
+                    button(key, title, edit(event))
+                        .background(theme.selection)
+                        .corner_radius(8)
+                }
                 .width(104)
-                .enabled(enabled && !form.saving)
-                .background(theme.selection)
-                .corner_radius(8),
+                .enabled(enabled && !form.saving),
             ])
             .gap(8)
             .height(34),

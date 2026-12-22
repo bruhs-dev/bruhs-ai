@@ -241,6 +241,11 @@ pub(super) enum Intent {
     Save(Box<AutomationSetup>, Option<Arc<threads::Binding>>),
     Toggle(bool),
     Run(String),
+    Delete,
+}
+
+pub(super) fn can_delete(task: &AutomationSetup) -> bool {
+    cfg!(target_os = "macos") && task.source.kind.is_scheduled_task()
 }
 
 pub(super) fn can_run(task: &AutomationSetup) -> bool {
@@ -455,6 +460,23 @@ pub(super) fn commit(
                 },
                 expected,
             )
+        }
+        Intent::Delete => {
+            let task = old
+                .as_ref()
+                .filter(|task| can_delete(task))
+                .ok_or(conflict)?;
+            let after = validate(host.change(ReactiveCommand::Apply {
+                change: ReactiveChange::DeleteSubscription { id: id.to_owned() },
+            })?)?;
+            if after.subscriptions.iter().any(|sub| sub.id == id)
+                || !after.agents.iter().any(|agent| agent.id == task.agent.id)
+            {
+                return Err(
+                    "Couldn’t confirm deletion. Cancel and refresh to check this task.".into(),
+                );
+            }
+            return Ok(after);
         }
         Intent::Run(run_id) => {
             let task = old.as_ref().filter(|task| can_run(task)).ok_or(conflict)?;

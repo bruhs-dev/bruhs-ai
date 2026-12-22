@@ -80,6 +80,11 @@ impl AutomationHost for Host {
         }
         let mut data = self.snapshot.lock().unwrap();
         match command {
+            ReactiveCommand::Apply {
+                change: ReactiveChange::DeleteSubscription { id },
+            } => {
+                data.subscriptions.retain(|item| item.id != id);
+            }
             ReactiveCommand::RunScheduledTask { id, run_id } => {
                 self.manual.lock().unwrap().push(run_id.clone());
                 assert_eq!(id, data.subscriptions[0].id);
@@ -1210,6 +1215,7 @@ fn apple_run_now_excludes_webhooks_read_only_history_and_disabled_parents() {
     finish(&mut readonly);
     press(&mut readonly, LIST);
     assert!(readonly.node("automation-run").is_none());
+    assert!(readonly.node("automation-delete").is_none());
     let mut ui = open(&host);
     press(&mut ui, LIST);
     press(&mut ui, "automation-run");
@@ -1220,6 +1226,7 @@ fn apple_run_now_excludes_webhooks_read_only_history_and_disabled_parents() {
     press(&mut ui, "automation-history");
     finish(&mut ui);
     assert!(ui.node("automation-run").is_none());
+    assert!(ui.node("automation-delete").is_none());
     for (agent, source, webhook) in [
         (false, true, false),
         (true, false, false),
@@ -1237,4 +1244,114 @@ fn apple_run_now_excludes_webhooks_read_only_history_and_disabled_parents() {
         assert!(ui.node("automation-run").is_none());
     }
     assert_eq!(host.sent.load(Ordering::SeqCst), 1);
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn apple_schedule_delete_starts_on_cancel_and_keeps_the_selected_task() {
+    let host = Arc::new(Host::default());
+    let saved = fixture();
+    *host.snapshot.lock().unwrap() = saved.clone();
+    let mut ui = open(&host);
+    press(&mut ui, LIST);
+    assert!(
+        ui.node("automation-delete").is_some(),
+        "Missing Delete on the selected schedule"
+    );
+    press(&mut ui, "automation-delete");
+    assert_eq!(ui.take_focus(), Some("automation-cancel"));
+    let review = doc(&ui, "automation-review-detail");
+    assert!(review.contains("Harvest") && review.contains("past runs"));
+    press(&mut ui, "automation-cancel");
+    assert_eq!(ui.take_focus(), Some("automation-delete"));
+    assert_eq!(host.sent.load(Ordering::SeqCst), 0);
+    assert_eq!(host.snapshot().unwrap(), saved);
+    press(&mut ui, "automation-delete");
+    assert!(ui.dismiss_dialog());
+    assert_eq!(ui.take_focus(), Some("automation-delete"));
+    assert_eq!(host.sent.load(Ordering::SeqCst), 0);
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn apple_delete_rechecks_the_schedule_and_only_removes_the_confirmed_subscription() {
+    let host = Arc::new(Host::default());
+    let mut saved = fixture();
+    let mut sibling = saved.subscriptions[0].clone();
+    sibling.id = "sibling".into();
+    sibling.task_title = Some("Another task".into());
+    saved.subscriptions.push(sibling.clone());
+    *host.snapshot.lock().unwrap() = saved.clone();
+    let mut ui = open(&host);
+    press(&mut ui, LIST);
+    press(&mut ui, "automation-delete");
+    let Control::Button { action: old, .. } = &ui.node("automation-confirm").unwrap().control
+    else {
+        panic!()
+    };
+    let old = old.clone();
+    press(&mut ui, "automation-cancel");
+    press(&mut ui, "automation-delete");
+    ui.dispatch(old);
+    assert!(ui.take_requests().is_empty());
+    host.snapshot.lock().unwrap().subscriptions[0].instructions = "Changed".into();
+    press(&mut ui, "automation-confirm");
+    finish(&mut ui);
+    assert!(ui.node("automation-form-error").is_some());
+    assert_eq!(host.sent.load(Ordering::SeqCst), 0);
+    *host.snapshot.lock().unwrap() = saved.clone();
+    host.fail.store(true, Ordering::SeqCst);
+    press(&mut ui, "automation-confirm");
+    finish(&mut ui);
+    assert!(ui.node("automation-form-error").is_some());
+    assert_eq!(host.snapshot().unwrap(), saved);
+    host.fail.store(false, Ordering::SeqCst);
+    press(&mut ui, "automation-confirm");
+    assert!(!ui.input("automation-confirm", Input::Activate));
+    finish(&mut ui);
+    assert_eq!(ui.take_focus(), Some(LIST));
+    let after = host.snapshot().unwrap();
+    assert_eq!(after.subscriptions, [sibling]);
+    assert_eq!(after.agents, saved.agents);
+    assert_eq!(after.sources, saved.sources);
+    assert_eq!(host.sent.load(Ordering::SeqCst), 2);
+    press(&mut ui, LIST);
+    assert!(doc(&ui, "automation-detail").contains("Another task"));
+    press(&mut ui, "automation-delete");
+    press(&mut ui, "automation-confirm");
+    finish(&mut ui);
+    assert_eq!(ui.take_focus(), Some("automation-new"));
+    assert!(ui.node("automation-empty").is_some());
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn apple_schedule_actions_have_room_beside_the_sidebar_at_640_points() {
+    let host = Arc::new(Host::default());
+    let mut saved = fixture();
+    saved.agents[0].enabled = true;
+    saved.sources[0].enabled = true;
+    *host.snapshot.lock().unwrap() = saved;
+    let mut ui = open(&host);
+    press(&mut ui, LIST);
+    ui.resize(640., 480.);
+    for key in [
+        "automation-history",
+        "automation-edit",
+        "automation-run",
+        "automation-toggle",
+    ] {
+        let bounds = ui.node(key).unwrap().bounds;
+        assert!(
+            bounds.width >= 80.,
+            "Schedule action title clipped at 640 points: {key} {bounds:?}"
+        );
+    }
+    let top = ui.node("automation-history").unwrap().bounds.y;
+    assert!(ui.node("automation-run").unwrap().bounds.y > top);
+    ui.resize(1280., 820.);
+    assert_eq!(
+        ui.node("automation-history").unwrap().bounds.y,
+        ui.node("automation-run").unwrap().bounds.y
+    );
 }

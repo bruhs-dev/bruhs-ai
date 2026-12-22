@@ -230,7 +230,11 @@ impl AutomationHost for Host {
 fn supported(command: &ReactiveCommand) -> bool {
     if matches!(
         command,
-        ReactiveCommand::ResumeAll | ReactiveCommand::RunScheduledTask { .. }
+        ReactiveCommand::ResumeAll
+            | ReactiveCommand::RunScheduledTask { .. }
+            | ReactiveCommand::Apply {
+                change: bruhs_models::reactive::ReactiveChange::DeleteSubscription { .. }
+            }
     ) {
         return cfg!(target_os = "macos");
     }

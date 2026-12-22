@@ -126,19 +126,20 @@ pub(super) fn local(data: &AutomationState, index: usize, history: bool) -> Text
 pub(super) fn task(
     snapshot: &ReactiveSnapshot,
     task: &AutomationSetup,
-    review: bool,
-) -> TextSnapshot {
-    task_detail(snapshot, task, review, None, false)
-}
-
-pub(super) fn task_detail(
-    snapshot: &ReactiveSnapshot,
-    task: &AutomationSetup,
-    review: bool,
+    review: Option<&Intent>,
     selected: Option<&TaskThreadChoice>,
-    manual: bool,
 ) -> TextSnapshot {
     let mut detail = Detail::new(task.title());
+    if matches!(review, Some(Intent::Delete)) {
+        detail.section(
+            "Delete schedule",
+            "This permanently removes the schedule. The agent and its past runs stay available.",
+        );
+        detail.section("Project", &task.agent.project_path);
+        detail.section("Trigger", &schedule(&task.source.kind));
+        return detail.finish();
+    }
+    let manual = matches!(review, Some(Intent::Run(_)));
     if manual {
         let message = if task.enabled() {
             "Run now without changing the regular schedule."
@@ -146,7 +147,7 @@ pub(super) fn task_detail(
             "Run now and leave the schedule paused."
         };
         detail.section("One-time run", message);
-    } else if !review {
+    } else if review.is_none() {
         if let Some(run) = snapshot
             .runs
             .iter()
@@ -189,7 +190,7 @@ pub(super) fn task_detail(
         "Task workspace",
         &bruhs_ui::calendar::schedule::workspace_summary(&task.subscription.task_checkout),
     );
-    if !review {
+    if review.is_none() {
         if let Some(next) = snapshot
             .next_run_by_source
             .as_ref()
