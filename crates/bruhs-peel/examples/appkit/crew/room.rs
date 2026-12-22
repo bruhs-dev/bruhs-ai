@@ -28,6 +28,14 @@ pub(super) fn review(window: &NSWindow, directory: &Path) {
         .expect("eligible leads");
     assert_eq!(leads.numberOfRows(), 3);
     assert_eq!(leads.selectedRow(), 1);
+    for key in ["crew-name", "crew-members", "crew-lead", "crew-review"] {
+        let item = control(window, key);
+        assert!(
+            !item.isHidden() && item.visibleRect().size.height >= 20.,
+            "{key} hidden behind lead choices"
+        );
+    }
+    capture(window, directory, "room-leads");
     for (index, name) in [(0, "No lead"), (1, "Ada"), (2, "Sol")] {
         let cell = leads
             .viewAtColumn_row_makeIfNecessary(0, index, true)
@@ -57,7 +65,7 @@ pub(super) fn review(window: &NSWindow, directory: &Path) {
     assert!(window.firstResponder().as_deref() == Some(&*leads));
     send_key(window, "\u{f701}", 125, Mod::empty());
     assert_eq!(leads.selectedRow(), 2);
-    capture(window, directory, "room-leads");
+    capture(window, directory, "room-leads-next");
     send_key(window, "\u{1b}", 53, Mod::empty());
     assert!(window.firstResponder().as_deref() == Some(&*control(window, "crew-lead")));
     press(window, "crew-lead");

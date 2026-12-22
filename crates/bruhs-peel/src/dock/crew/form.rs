@@ -613,6 +613,9 @@ impl Crew {
         let Some(form) = &mut self.form else { return };
         #[cfg(target_os = "macos")]
         if form.room && !form.discarding {
+            if matches!(event, Edit::Name(_) | Edit::Member(..) | Edit::Review(_)) {
+                form.leads = None;
+            }
             if let Some(Leads { first, choices }) = &form.leads {
                 match event {
                     Edit::ChooseLead(id) => {
@@ -630,7 +633,7 @@ impl Crew {
                             self.dialog_error = None;
                         }
                     }
-                    Edit::Cancel => {}
+                    Edit::Lead | Edit::Cancel => {}
                     _ => return,
                 }
                 form.leads = None;

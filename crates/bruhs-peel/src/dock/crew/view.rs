@@ -546,7 +546,9 @@ impl Crew {
         if self.review.is_none() {
             if let Some(form) = self.form.as_ref().filter(|f| !f.discarding) {
                 if let Some(leads) = &form.leads {
-                    return Some(lead_dialog(form, leads.first, &leads.choices, bounds));
+                    if bounds.height < 528. || self.dialog_error.is_some() {
+                        return Some(lead_dialog(form, leads.first, &leads.choices, bounds));
+                    }
                 }
                 if let Some(create) = &form.profile {
                     return form.new.then(|| create.dialog(self, form, bounds));
@@ -631,9 +633,15 @@ impl Crew {
                         || NO_LEAD.to_string(),
                         |id| author_name(id, &self.snapshot.bruhs),
                     );
-                    parts.push(
-                        button("crew-lead", format!("Lead · {lead}"), edit(Edit::Lead)).height(34),
-                    );
+                    let toggle =
+                        button("crew-lead", format!("Lead · {lead}"), edit(Edit::Lead)).height(34);
+                    #[cfg(target_os = "macos")]
+                    let toggle = toggle.expanded(f.leads.is_some());
+                    parts.push(toggle);
+                    #[cfg(target_os = "macos")]
+                    if let Some(leads) = &f.leads {
+                        parts.push(lead_list(f, leads.first, &leads.choices).height(96));
+                    }
                     if !f.new {
                         parts.push(
                             button(
@@ -909,12 +917,7 @@ impl Sidebar {
 }
 
 #[cfg(target_os = "macos")]
-fn lead_dialog(
-    form: &Form,
-    first: u64,
-    choices: &[(String, String)],
-    bounds: Rect,
-) -> Dialog<Action> {
+fn lead_list(form: &Form, first: u64, choices: &[(String, String)]) -> View<Action> {
     let active = form.fields.lead.as_deref().unwrap_or_default();
     let mut selected = first;
     let rows = Rows::new((first..).zip(choices).map(|(id, (agent, name))| {
@@ -924,13 +927,23 @@ fn lead_dialog(
         Item::new(id, name.as_str()).trailing(if agent == active { "Selected" } else { "" })
     }))
     .expect("distinct lead choices");
+    list_box("crew-leads", ROOM_LEAD, rows, |id| {
+        edit(Edit::ChooseLead(id))
+    })
+    .initial_selection(selected)
+}
+
+#[cfg(target_os = "macos")]
+fn lead_dialog(
+    form: &Form,
+    first: u64,
+    choices: &[(String, String)],
+    bounds: Rect,
+) -> Dialog<Action> {
     let width = (bounds.width - 24.).clamp(0., 420.);
     let height = (bounds.height - 24.).clamp(0., 386.);
     let cancel = edit(Edit::Cancel);
-    let list = list_box("crew-leads", ROOM_LEAD, rows, |id| {
-        edit(Edit::ChooseLead(id))
-    })
-    .initial_selection(selected);
+    let list = lead_list(form, first, choices);
     Dialog {
         bounds: Rect {
             x: (bounds.width - width) * 0.5,

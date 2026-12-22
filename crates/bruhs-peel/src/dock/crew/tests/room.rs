@@ -37,3 +37,33 @@ fn escape_and_stale_lead_choices_do_not_change_the_room() {
     assert!(ui.node("crew-name").is_none());
     assert!(host.writes.lock().unwrap().is_empty());
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn choosing_a_room_lead_keeps_room_context_and_the_unsaved_name() {
+    let (mut ui, host) = open(data(), false);
+    ui.resize(1280., 820.);
+    select(&mut ui, 2);
+    press(&mut ui, "crew-edit");
+    assert!(ui.input("crew-name", Input::Edit("Unsaved name".into())));
+    press(&mut ui, "crew-lead");
+    assert_eq!(ui.take_focus(), Some("crew-leads"));
+    let name = ui
+        .node("crew-name")
+        .expect("Lead choices hid the room name");
+    assert!(matches!(&name.control, Control::Field {value, ..} if value == "Unsaved name"));
+    let members = ui.node("crew-members").unwrap().bounds;
+    let toggle = ui.node("crew-lead").unwrap().bounds;
+    let list = ui.node("crew-leads").unwrap().bounds;
+    assert!(members.height >= 60. && members.y + members.height <= toggle.y);
+    assert!(list.y >= toggle.y + toggle.height && list.height >= 84.);
+    assert!(list.y + list.height <= ui.node("crew-review").unwrap().bounds.y);
+    ui.resize(380., 350.);
+    assert!(ui.node("crew-leads").unwrap().bounds.height >= 84.);
+    assert!(ui.dismiss_dialog());
+    assert_eq!(ui.take_focus(), Some("crew-lead"));
+    assert!(
+        matches!(&ui.node("crew-name").unwrap().control, Control::Field {value, ..} if value == "Unsaved name")
+    );
+    assert!(host.writes.lock().unwrap().is_empty());
+}
