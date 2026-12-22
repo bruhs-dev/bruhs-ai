@@ -959,8 +959,7 @@ fn connected_inbox_interruption_failed_background_save_releases_chat_and_checkpo
 fn connected_inbox_interruption_removal_only_forgets_the_confirmed_host_and_mailbox() {
     let other = Rc::new(Cell::new(false));
     let host = other.clone();
-    let failed = Rc::new(Cell::new(true));
-    let failure = failed.clone();
+    let failure = Cell::new(true);
     let mut ui = desktop(move |request| match request {
         InboxRequest::Mailboxes => InboxData {
             mail: Some(vec![]),
