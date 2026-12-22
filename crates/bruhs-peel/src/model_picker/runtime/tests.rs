@@ -517,3 +517,36 @@ fn numbered_shortcuts_count_cursor_efforts_before_the_next_model() {
     assert!(!ui.shortcut(shortcut('4'), Some("model-query")));
     assert_eq!(ui.model().threads[&current].model.id, models[1].id);
 }
+
+#[test]
+fn picker_routes_each_enabled_runtime_without_replacing_the_thread_draft() {
+    let dir = bruhs_os::temp::tempdir().unwrap();
+    for provider in AgentProvider::ALL {
+        let sent = Rc::new(RefCell::new(Vec::new()));
+        let mut ui = window(Fake::default(), dir.path(), sent.clone());
+        let thread = ui.model().current.clone();
+        let draft = "Compare 🍊 and 梨";
+        assert!(ui.input("draft", Input::Edit(draft.into())));
+        assert!(ui.input("model", Input::Activate));
+        finish(&mut ui);
+        finish(&mut ui);
+        let tab = if provider == AgentProvider::Acp {
+            "Kiro"
+        } else {
+            provider_label(provider)
+        };
+        open_tab(&mut ui, tab);
+        let row = rows(&ui)[0].0;
+        assert!(ui.input("models", Input::Open(row)));
+        assert!(ui.dismiss_dialog());
+        assert_eq!(ui.model().current, thread);
+        let selected = &ui.model().threads[&thread];
+        assert_eq!(selected.draft, draft, "{tab}");
+        let model = selected.model.id.clone();
+        assert_eq!(AgentProvider::for_model(&model), provider, "{tab}");
+        assert!(sent.borrow().is_empty());
+        assert!(ui.input("send", Input::Activate));
+        assert_eq!(sent.borrow().len(), 1);
+        assert_eq!(sent.borrow()[0].model, model, "{tab}");
+    }
+}
