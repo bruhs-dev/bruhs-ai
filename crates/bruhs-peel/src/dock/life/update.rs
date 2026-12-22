@@ -8,6 +8,7 @@ impl Sidebar {
         };
         let writable = self.dock.library.writable;
         let foreground = visible && !self.dock.open();
+        let dashboard = self.has_finance_dashboard(self.panel.bounds);
         let life = &mut self.dock.life;
         if let Command::Saved(change, result) = cmd {
             if life.pending != Pending::Saving {
@@ -29,14 +30,17 @@ impl Sidebar {
                         Change::Delete(id) => life.deletion(id),
                         _ => None,
                     };
-                    let keep = if matches!(change, Change::Delete(_)) {
-                        life.selected
-                            .and_then(|i| life.records.get(i)?.operation.clone())
-                    } else {
-                        None
-                    };
+                    let keep =
+                        if matches!(change, Change::Delete(_) | Change::DismissObservation(_)) {
+                            life.selected
+                                .and_then(|i| life.records.get(i)?.operation.clone())
+                        } else {
+                            None
+                        };
                     life.data = Some(data);
-                    life.notice = message;
+                    if !matches!(change, Change::DismissObservation(_)) {
+                        life.save_notice(message, change);
+                    }
                     if !visible {
                         life.discard_view();
                         return;
@@ -52,7 +56,10 @@ impl Sidebar {
                         Change::Amounts => "life-amounts",
                         Change::Delete(_) if !life.records.is_empty() => LIST,
                         Change::Delete(_) => FIRST,
-                        Change::Selected => "life-refresh",
+                        Change::DismissObservation(_) if life.observations.is_some() => {
+                            observations::LIST
+                        }
+                        Change::DismissObservation(_) | Change::Selected => "life-refresh",
                     };
                     if foreground {
                         if let Some(deleted) = deleted {
@@ -70,7 +77,11 @@ impl Sidebar {
                         cx.announce(&message);
                         cx.focus(LIST);
                     }
-                    life.notice = message;
+                    life.save_notice(message, change);
+                    if foreground && matches!(change, Change::DismissObservation(_)) {
+                        cx.announce(&life.notice);
+                        cx.focus_first_available(vec!["life-notice-dismiss", "life-refresh"]);
+                    }
                     if !visible {
                         life.discard_view();
                     } else if let Change::Add(kind) = change {
@@ -123,12 +134,57 @@ impl Sidebar {
                     {
                         self.append_workspace_prompt(&text, cx)
                     }
-                    Ok(_) => self.dock.life.notice = "Return to an idle chat and try again.".into(),
-                    Err(message) => self.dock.life.notice = message,
+                    Ok(_) => self
+                        .dock
+                        .life
+                        .new_notice("Return to an idle chat and try again.".into(), "life-ask"),
+                    Err(message) => self.dock.life.new_notice(message, "life-ask"),
                 }
             }
             Command::Refresh if life.pending == Pending::Idle => life.load(path, cx),
             _ if !life.ready() => {}
+            Command::DismissNotice(binding)
+                if foreground
+                    && cfg!(target_os = "macos")
+                    && binding == life.notice_binding
+                    && !life.notice.is_empty() =>
+            {
+                life.notice.clear();
+                cx.focus_first_available(vec![life.notice_origin, FIRST, "life-refresh"]);
+            }
+            Command::ReviewObservation(id) if foreground && dashboard => {
+                let Some(item) = life.observations.as_ref().and_then(|o| o.get(id)) else {
+                    return;
+                };
+                let op = Operation::Dismiss(item.id.clone());
+                life.panel = Panel::Insights;
+                life.notice.clear();
+                self.show_life_records();
+                self.dock.life.restore_record(op);
+                cx.focus_first_available(vec![LIST, "life-insights"]);
+            }
+            Command::Row(binding, id, observations::DISMISS)
+                if foreground && dashboard && writable && binding == life.binding =>
+            {
+                let Some(item) = life.observations.as_ref().and_then(|o| o.get(id)).cloned() else {
+                    return;
+                };
+                let data = life.data.clone().expect("loaded Life");
+                if data
+                    .insights(&self.life_tasks(), EpochMs::now().as_millis())
+                    .contains(&item)
+                {
+                    self.dock
+                        .life
+                        .write(path, Change::DismissObservation(id), cx);
+                } else {
+                    self.show_life_records();
+                    self.dock.life.new_notice(
+                        "Observations changed. Review them again.".into(),
+                        observations::LIST,
+                    );
+                }
+            }
             Command::Section(kind) => {
                 life.kind = kind;
                 life.panel = Panel::Entries;
@@ -203,6 +259,22 @@ impl Sidebar {
 }
 
 impl Life {
+    fn new_notice(&mut self, message: String, origin: Key) {
+        self.notice = message;
+        self.notice_origin = origin;
+        self.notice_binding = ButtonBinding::default();
+    }
+
+    fn save_notice(&mut self, message: String, change: Change) {
+        let origin = match change {
+            Change::Add(kind) => self.entry_focus(kind),
+            Change::Delete(_) => LIST,
+            Change::DismissObservation(_) => observations::LIST,
+            _ => "life-refresh",
+        };
+        self.new_notice(message, origin);
+    }
+
     fn set_field(&mut self, kind: Kind, index: usize, value: String) {
         if index < kind.form().fields.len() {
             let fields = self
@@ -210,7 +282,9 @@ impl Life {
                 .entry(kind)
                 .or_insert_with(|| vec![String::new(); INPUTS.len()]);
             fields[index] = value;
-            self.notice.clear();
+            if !cfg!(target_os = "macos") {
+                self.notice.clear();
+            }
         }
     }
 }

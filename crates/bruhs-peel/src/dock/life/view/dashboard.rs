@@ -185,6 +185,36 @@ impl Life {
         .height(196 + help_height)
     }
 
+    fn observations_card(&self) -> View<Action> {
+        let (contents, height) = if let Some(observations) = &self.observations {
+            let binding = self.binding.clone();
+            let count = u16::try_from(observations.rows.items().len().min(3))
+                .expect("bounded observations");
+            let list = list_box(
+                observations::LIST,
+                "Observations with evidence",
+                observations.rows.clone(),
+                |id| edit(Command::ReviewObservation(id)),
+            )
+            .without_default_selection()
+            .on_context_menu(move |id, key| edit(Command::Row(binding.clone(), id, key)));
+            (list, count * observations::HEIGHT + 4)
+        } else {
+            (
+                note(
+                    "life-observation-empty",
+                    "Add consistent records to reveal observations supported by evidence.",
+                ),
+                18,
+            )
+        };
+        overview::card(column([
+            title("life-observation-title", "Observations with evidence"),
+            note("life-observation-warning", "Local comparisons do not provide diagnoses, causal claims, or autonomous transactions."),
+            contents.height(height),
+        ]).gap(6).padding(12)).height(74 + height)
+    }
+
     pub(super) fn dashboard_navigation(&self, pages: [View<Action>; 4]) -> View<Action> {
         let size = appearance::small_action().size;
         let sections = self.sections().iter().map(|entry| {
@@ -224,6 +254,7 @@ impl Life {
             self.supplements(data),
             self.import_card(width),
             finance_sources(),
+            self.observations_card(),
         ])
         .gap(12)
         .scroll_y_fit("life-dashboard")

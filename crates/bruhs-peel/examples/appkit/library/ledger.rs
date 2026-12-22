@@ -4,7 +4,7 @@ use objc2_foundation::NSSize;
 const CSV: &str = "Coffee, Food, -5.25, client meeting\nRent, Home, -1200";
 
 pub(super) fn run(done: impl FnOnce() + Send + 'static) {
-    const STEPS: [Step; 10] = [
+    const STEPS: [Step; 13] = [
         ("life-first", invalid),
         ("life-notice", import),
         ("life-notice", review),
@@ -15,6 +15,9 @@ pub(super) fn run(done: impl FnOnce() + Send + 'static) {
         ("life-records", deleted),
         ("life-budget-count", saved_budget),
         ("life-notice", imported_card),
+        ("life-observations", observations),
+        ("life-observation-empty", after_observation),
+        ("life-observation-empty", reloaded_observation),
     ];
     advance(&STEPS, done);
 }
@@ -134,11 +137,15 @@ fn compare_dashboard(name: &str) {
         "Finance"
     );
     let result = control(&window, "life-notice")
-        .downcast::<NSTextView>()
-        .expect("import result");
-    let (bottom, visible) = last_line(&result);
-    println!("Finance result {name} bottom={bottom}, visible={visible:?}");
-    assert!(visible.origin.y.abs() < 1. && bottom <= visible.size.height + 1.);
+        .downcast::<NSTextField>()
+        .expect("single-line result");
+    let size = result.cell().expect("result cell").cellSize();
+    let visible = result.bounds().size;
+    println!("Finance result {name} needs {size:?}, visible={visible:?}");
+    assert!(size.width <= visible.width && size.height <= visible.height);
+    let tree = crate::search_details::accessible_values(&window.contentView().expect("content"));
+    assert!(tree.contains(&result.stringValue().to_string()));
+    assert!(tree.iter().any(|value| value == "Dismiss"));
     let page = scroll.documentView().expect("Finance cards");
     let before = page.visibleRect();
     let position = |key| {
@@ -266,15 +273,60 @@ fn replace(old: &str, new: &str) {
 }
 
 fn notice(expected: &str) {
-    let message = control(&test_window(), "life-notice")
-        .downcast::<NSTextView>()
-        .expect("result");
-    assert_eq!(message.string().to_string(), expected);
+    let message = control(&test_window(), "life-notice");
+    if let Some(label) = message.downcast_ref::<NSTextField>() {
+        assert_eq!(label.stringValue().to_string(), expected);
+    } else {
+        let text = message.downcast::<NSTextView>().expect("result");
+        assert_eq!(text.string().to_string(), expected);
+        let (bottom, visible) = last_line(&text);
+        assert!(visible.origin.y.abs() < 1. && bottom <= visible.size.height + 1.);
+    }
+}
+
+fn dismiss_notice(editor: &str, keyboard: bool) {
+    use objc2_app_kit::{NSAccessibility, NSButton};
+    let window = test_window();
+    let dismiss = control(&window, "life-notice-dismiss")
+        .downcast::<NSButton>()
+        .expect("Dismiss");
+    let cell = dismiss.cell().expect("dismiss cell");
+    assert_eq!(
+        cell.accessibilityLabel()
+            .expect("dismiss label")
+            .to_string(),
+        "Dismiss"
+    );
+    assert!(dismiss.bounds().size.width >= cell.cellSize().width);
+    if keyboard {
+        assert!(window.makeFirstResponder(Some(&dismiss)));
+        send_key(&window, " ", 49, Mod::empty());
+    } else {
+        assert!(cell.isAccessibilityElement());
+        use objc2_foundation::{NSDate, NSDefaultRunLoopMode, NSRunLoop};
+        let _ = cell.accessibilityPerformPress();
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while find_control(&window, "life-notice-dismiss").is_some() && Instant::now() < deadline {
+            // SAFETY: The default run loop mode lives for the process.
+            let mode = unsafe { NSDefaultRunLoopMode };
+            NSRunLoop::currentRunLoop()
+                .runMode_beforeDate(mode, &NSDate::dateWithTimeIntervalSinceNow(0.02));
+        }
+    }
+    assert!(find_control(&window, "life-notice").is_none());
+    assert!(find_control(&window, "life-notice-dismiss").is_none());
+    assert!(window.firstResponder().as_deref() == Some(&*control(&window, editor)));
 }
 
 fn import() {
     notice("No valid CSV rows found.");
     capture("invalid");
+    let window = test_window();
+    window.setContentSize(NSSize::new(540., 580.));
+    notice("No valid CSV rows found.");
+    dismiss_notice("life-first", true);
+    dashboard_capture("invalid-dismissed-short");
+    window.setContentSize(NSSize::new(1280., 900.));
     replace("Personal", CSV);
 }
 
@@ -291,6 +343,20 @@ fn review() {
         .expect("transactions");
     assert_eq!(rows.numberOfRows(), 2);
     capture("imported");
+    dismiss_notice("life-first", false);
+    let page = control(&window, "life-dashboard")
+        .downcast::<objc2_app_kit::NSScrollView>()
+        .expect("dashboard")
+        .documentView()
+        .expect("cards");
+    let title = control(&window, "life-ledger-title");
+    let top = title
+        .convertRect_toView(title.bounds(), Some(&page))
+        .origin
+        .y
+        - 13.;
+    page.scrollPoint(objc2_foundation::NSPoint::new(0., top));
+    dashboard_capture("result-dismissed");
     show_on_dashboard(&rows);
     assert!(window.makeFirstResponder(Some(&rows)));
     send_key(&window, "\u{f729}", 115, Mod::Function);
@@ -583,4 +649,74 @@ fn imported_card() {
         );
     }
     assert!(window.firstResponder().as_deref() == Some(&*editor));
+    dismiss_notice("life-import-rows", true);
+    super::super::local_inbox::type_field(&window, "life-budget-category", "Food");
+    super::super::local_inbox::type_field(&window, "life-budget-limit", "10.00");
+    enter(&window);
+}
+
+fn observations() {
+    use objc2_app_kit::{NSAccessibility, NSButton};
+    let window = test_window();
+    let table = control(&window, "life-observations")
+        .downcast::<NSTableView>()
+        .expect("observations");
+    show_on_dashboard(&table);
+    assert_eq!(table.numberOfRows(), 1);
+    let cell = table
+        .viewAtColumn_row_makeIfNecessary(0, 0, true)
+        .expect("observation");
+    let text = cell
+        .accessibilityLabel()
+        .expect("evidence and disclaimer")
+        .to_string();
+    println!("Finance card {text}");
+    for phrase in [
+        "Food (USD) budget is at 100%",
+        "Review the recent entries",
+        "Evidence: 1000 of 1000",
+        "not financial advice",
+    ] {
+        assert!(text.contains(phrase), "{text}");
+    }
+    let button = cell
+        .subviews()
+        .to_vec()
+        .into_iter()
+        .find(|v| {
+            v.accessibilityIdentifier()
+                .is_some_and(|k| k.to_string() == "life-observation-dismiss")
+        })
+        .expect("inline dismissal")
+        .downcast::<NSButton>()
+        .expect("dismiss button");
+    let name = button
+        .accessibilityLabel()
+        .expect("dismissal label")
+        .to_string();
+    assert!(name.contains("Dismiss observation") && name.contains("Food"));
+    assert!(button.visibleRect().size.height >= 24.);
+    dashboard_capture("observation");
+    assert!(button.accessibilityPerformPress());
+    assert!(!button.accessibilityPerformPress());
+}
+
+fn after_observation() {
+    let window = test_window();
+    let field = control(&window, "life-first")
+        .downcast::<NSTextField>()
+        .expect("transaction");
+    assert_eq!(field.stringValue().to_string(), "Keep this draft");
+    assert!(find_control(&window, "life-observations").is_none());
+    press(&window, "life-refresh");
+}
+
+fn reloaded_observation() {
+    let window = test_window();
+    assert!(find_control(&window, "life-observations").is_none());
+    assert!(find_control(&window, "life-notice-dismiss").is_none());
+    let empty = control(&window, "life-observation-empty");
+    show_on_dashboard(&empty);
+    dashboard_capture("observation-dismissed");
+    println!("Inline observation dismissed and reloaded");
 }

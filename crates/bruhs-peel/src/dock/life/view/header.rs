@@ -48,6 +48,61 @@ impl Life {
         column(rows.chain([spacer()])).gap(4).padding_xy(8, 0)
     }
 
+    pub(super) fn result_bar(&self, single: bool, height: u16) -> View<Action> {
+        let theme = appearance::theme();
+        let ink = Some(appearance::fruit(0xa4cff9, 0x144881));
+        let result = if single {
+            label("life-notice", self.notice.as_str())
+                .height(height)
+                .control_style(ControlStyle {
+                    line_height: Some(f64::from(height)),
+                    text: peel::TextStyle {
+                        foreground: ink,
+                        ..theme.body
+                    },
+                    ..Default::default()
+                })
+        } else {
+            let mut text = TextBuffer::default();
+            text.push(&self.notice);
+            document(
+                "life-notice",
+                "Life notice",
+                text.snapshot().start_at_top(true),
+            )
+        };
+        if !cfg!(target_os = "macos") {
+            return result;
+        }
+        let dismiss = button(
+            "life-notice-dismiss",
+            "Dismiss",
+            edit(Command::DismissNotice(self.notice_binding.clone())),
+        )
+        .control_style(ControlStyle {
+            text: peel::TextStyle {
+                foreground: ink,
+                ..appearance::small_action()
+            },
+            ..Default::default()
+        })
+        .button_binding(&self.notice_binding)
+        .width(68)
+        .height(28);
+        let bar = row([result, dismiss]).gap(6).center_items();
+        if single {
+            bar.padding_xy(8, 0)
+                .background(bruhs_ui::controls::overlay(
+                    theme.window,
+                    appearance::fruit(0x4695ec, 0x5588ce),
+                    10,
+                ))
+                .corner_radius(4)
+        } else {
+            bar
+        }
+    }
+
     fn tools(&self) -> View<Action> {
         let controls = appearance::controls();
         let icon = |key, title, path, action| {
@@ -135,7 +190,7 @@ impl Sidebar {
                 }
             };
             if let Some(result) = notice {
-                bar.push(result.width(360).height(32));
+                bar.push(result.width(372).height(32));
             }
             if self.dock.library.writable {
                 bar.push(

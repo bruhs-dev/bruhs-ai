@@ -5,6 +5,7 @@ mod finance;
 mod health;
 mod inspected;
 mod ledger;
+mod observations;
 mod storage;
 pub(super) use storage::validate as validate_records;
 
@@ -146,6 +147,8 @@ pub(crate) struct Edit(Command);
 #[derive(Clone)]
 enum Command {
     Refresh,
+    DismissNotice(ButtonBinding),
+    ReviewObservation(u64),
     Loaded(Option<Arc<LifeContext>>),
     Section(Kind),
     Primary(ButtonBinding),
@@ -169,6 +172,7 @@ enum Change {
     Add(Kind),
     Selected,
     Delete(u64),
+    DismissObservation(u64),
     Access,
     Amounts,
 }
@@ -194,6 +198,9 @@ pub(crate) struct Life {
     drafts: HashMap<Kind, Vec<String>>,
     pending: Pending,
     notice: String,
+    notice_binding: ButtonBinding,
+    notice_origin: Key,
+    observations: Option<Box<observations::Observations>>,
     binding: ButtonBinding,
     records: Vec<Record>,
     rows: Rows,
@@ -220,7 +227,8 @@ impl Life {
     }
 
     fn advance_rows(&mut self) {
-        self.first += u64::try_from(self.records.len() + self.peer.records.len())
+        let extra = self.observations.take().map_or(0, |o| o.rows.items().len());
+        self.first += u64::try_from(self.records.len() + self.peer.records.len() + extra)
             .expect("Life record count")
             + 1;
     }
@@ -261,6 +269,12 @@ impl Life {
             (Change::Delete(id), Panel::Entries) if self.ledger() => {
                 let Some(op) = self.deletion(id) else { return };
                 Mutation::Apply(op)
+            }
+            (Change::DismissObservation(id), Panel::Entries) if self.ledger() => {
+                let Some(item) = self.observations.as_ref().and_then(|rows| rows.get(id)) else {
+                    return;
+                };
+                Mutation::Apply(Operation::Dismiss(item.id.clone()))
             }
             (Change::Selected, _) => {
                 let Some(op) = self
@@ -304,7 +318,9 @@ impl Life {
             edit(Command::Saved(change, result))
         }) {
             self.pending = Pending::Saving;
-            self.notice.clear();
+            if !matches!(change, Change::DismissObservation(_)) {
+                self.notice.clear();
+            }
             self.binding = ButtonBinding::default();
         }
     }
@@ -400,6 +416,11 @@ impl Sidebar {
             }
             Panel::Privacy => Vec::new(),
         };
+        let observations = if life.ledger() && self.dock.library.writable {
+            data.insights(&self.life_tasks(), now)
+        } else {
+            Vec::new()
+        };
         let life = &mut self.dock.life;
         life.advance_rows();
         let ledger = life.ledger();
@@ -425,6 +446,14 @@ impl Sidebar {
         life.detail = None;
         life.records = records;
         life.peer = life.peer_ledger(&data, now, writable);
+        if !observations.is_empty() {
+            let offset =
+                u64::try_from(life.records.len() + life.peer.records.len()).expect("record count");
+            life.observations = Some(Box::new(observations::Observations::new(
+                life.first + offset,
+                observations,
+            )));
+        }
         life.holdings = (writable
             && life.peer_kind().is_some()
             && !data.finance.holdings.is_empty())

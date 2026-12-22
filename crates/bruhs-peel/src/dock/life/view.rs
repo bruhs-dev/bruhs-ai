@@ -21,6 +21,16 @@ const HEALTH: [(Key, Kind); 4] = [
     ("life-habit", Kind::Habit),
 ];
 
+fn content_width(bounds: Rect, sidebar: bool) -> f64 {
+    bounds.width
+        - 32.
+        - if sidebar {
+            f64::from(bruhs_ui::tokens::SIDEBAR_WIDTH)
+        } else {
+            0.
+        }
+}
+
 fn single_line(text: &str, width: f64) -> bool {
     let style = appearance::theme().body;
     style.size <= 15 && style.wrapped_lines(text, width, 2) == Some(1)
@@ -287,39 +297,35 @@ impl Life {
 }
 
 impl Sidebar {
+    pub(super) fn has_finance_dashboard(&self, bounds: Rect) -> bool {
+        let life = &self.dock.life;
+        life.ledger()
+            && life.ready()
+            && life.metrics.is_some()
+            && self.dock.library.writable
+            && bounds.height >= 740.
+            && content_width(bounds, self.visible) >= 860.
+    }
+
     pub(crate) fn life_view(&self, compact: bool, bounds: Rect) -> View<Action> {
         let life = &self.dock.life;
         let writable = self.dock.library.writable;
         let sidebar = self.visible && !compact;
-        let width = bounds.width
-            - 32.
-            - if sidebar {
-                f64::from(bruhs_ui::tokens::SIDEBAR_WIDTH)
-            } else {
-                0.
-            };
+        let width = content_width(bounds, sidebar);
         let narrow = width < 520.;
         let short = bounds.height < if narrow { 740. } else { 520. };
         let mac = cfg!(target_os = "macos");
         let overview = mac && width >= 740. && bounds.height >= 740. && life.metrics.is_some();
-        let dashboard =
-            overview && width >= 860. && life.peer_kind().is_some() && writable && life.ready();
-        let mut notice = (life.ready() && !life.notice.is_empty()).then(|| {
-            let mut text = TextBuffer::default();
-            text.push(&life.notice);
-            document(
-                "life-notice",
-                "Life notice",
-                text.snapshot().start_at_top(true),
-            )
-        });
+        let dashboard = self.has_finance_dashboard(bounds);
+        let has_notice = life.ready() && !life.notice.is_empty();
+        let inline = dashboard && sidebar && has_notice && single_line(&life.notice, 270.);
         let mut parts = if mac {
-            let inline = if dashboard && sidebar && single_line(&life.notice, 320.) {
-                notice.take()
-            } else {
-                None
-            };
-            self.life_header(compact, width, dashboard, inline)
+            self.life_header(
+                compact,
+                width,
+                dashboard,
+                inline.then(|| life.result_bar(true, 32)),
+            )
         } else {
             vec![row([
                 self.dock_back(compact),
@@ -396,8 +402,9 @@ impl Sidebar {
                     parts.push(row(group.iter().map(|entry| life.section(entry))).height(34));
                 }
             }
-            if let Some(result) = notice {
-                parts.push(result.height(46));
+            if has_notice && !inline {
+                let single = mac && single_line(&life.notice, width - 102.);
+                parts.push(life.result_bar(single, 46).height(46));
             }
             if !writable {
                 parts.push(label("life-read-only", "Saved workspace (read only)").height(22));

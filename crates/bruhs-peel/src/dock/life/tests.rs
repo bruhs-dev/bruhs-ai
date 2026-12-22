@@ -1071,3 +1071,192 @@ fn finance_review_viewport_shows_import_and_source_statuses_from_the_transaction
     press(&mut ui, "life-chat");
     assert_eq!(field(&ui, "draft"), "Keep this draft");
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn finance_feedback_dismissal_only_clears_the_current_result_and_returns_to_the_editor() {
+    let root = bruhs_os::temp::tempdir().unwrap();
+    let path = root.path().join("workspace.json");
+    let mut ui = open(&path, true);
+    assert!(ui.node("life-notice-dismiss").is_none());
+    press(&mut ui, "life-csv");
+    assert!(ui.input(FIRST, Input::Edit("Personal".into())));
+    press(&mut ui, "life-save");
+    finish(&mut ui);
+    assert_eq!(ui.take_focus(), Some(FIRST));
+    assert!(
+        ui.node("life-notice-dismiss").is_some(),
+        "No Dismiss action for the current CSV result"
+    );
+    let stale = action_of(&ui, "life-notice-dismiss");
+    ui.resize(540., 580.);
+    let button = ui.node("life-notice-dismiss").unwrap();
+    assert!(button.bounds.height >= 24. && button.bounds.width >= 64.);
+    assert_eq!(button.control.name(), "Dismiss");
+    press(&mut ui, "life-notice-dismiss");
+    assert!(ui.node("life-notice").is_none());
+    assert!(ui.node("life-notice-dismiss").is_none());
+    assert_eq!(ui.take_focus(), Some(FIRST));
+    assert_eq!(field(&ui, FIRST), "Personal");
+    assert!(ui.take_requests().is_empty() && !path.exists());
+    ui.resize(1280., 900.);
+    press(&mut ui, "life-save");
+    finish(&mut ui);
+    ui.dispatch(stale);
+    assert!(ui.node("life-notice").is_some());
+    press(&mut ui, "life-notice-dismiss");
+    assert_eq!(ui.take_focus(), Some(FIRST));
+    press(&mut ui, "life-spend");
+    assert!(ui.input(FIRST, Input::Edit("Retain transaction".into())));
+    assert!(ui.input("life-import-rows", Input::Edit("Cafe, Food, -1".into())));
+    press(&mut ui, "life-import-save");
+    finish(&mut ui);
+    assert_eq!(ui.take_focus(), Some("life-import-rows"));
+    let before = fs::read(&path).unwrap();
+    press(&mut ui, "life-notice-dismiss");
+    assert_eq!(ui.take_focus(), Some("life-import-rows"));
+    assert_eq!(field(&ui, FIRST), "Retain transaction");
+    assert!(ui.take_requests().is_empty());
+    assert_eq!(fs::read(&path).unwrap(), before);
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn finance_feedback_inline_observations_dismiss_only_the_reviewed_item_and_keep_ledger_state() {
+    let root = bruhs_os::temp::tempdir().unwrap();
+    let path = root.path().join("workspace.json");
+    let mut ui = open(&path, true);
+    assert!(
+        ui.node("life-observation-empty").is_some(),
+        "Missing observations card after Finance sources"
+    );
+    enter(&mut ui, &["Cafe", "20", "Dining"]);
+    press(&mut ui, "life-budget");
+    enter(&mut ui, &["Dining", "10"]);
+    press(&mut ui, "life-spend");
+    first(&mut ui);
+    assert!(ui.input(FIRST, Input::Edit("Keep my draft".into())));
+    let list = "life-observations";
+    let dismiss = "life-observation-dismiss";
+    let current = |ui: &Session<Sidebar>| {
+        let node = ui.node(list).unwrap();
+        assert_eq!(node.scroll, Some("life-dashboard"));
+        assert!(node.bounds.y > ui.node("life-bank-privacy").unwrap().bounds.y);
+        let Control::List { rows, .. } = &node.control else {
+            panic!("observations")
+        };
+        assert_eq!(rows.items().len(), 1);
+        let item = &rows.items()[0];
+        assert!(item.label.contains("Dining") && item.label.contains("200%"));
+        assert!(item
+            .detail
+            .as_ref()
+            .unwrap()
+            .contains("Review the recent entries"));
+        item.id
+    };
+    let before = storage::read(&path).unwrap();
+    let old = current(&ui);
+    ui.resize(540., 580.);
+    assert!(ui.node(list).is_none() && ui.node("life-insights").is_some());
+    ui.resize(1280., 900.);
+    assert_eq!(field(&ui, FIRST), "Keep my draft");
+    press(&mut ui, "life-spend");
+    first(&mut ui);
+    assert!(!ui.input(list, Input::ContextMenu(old, dismiss)));
+    let id = current(&ui);
+    assert!(ui.input(list, Input::ContextMenu(id, dismiss)));
+    assert!(!ui.input(list, Input::ContextMenu(id, dismiss)));
+    finish(&mut ui);
+    assert!(ui.node(list).is_none());
+    assert!(ui.node("life-observation-empty").is_some());
+    assert_eq!(field(&ui, FIRST), "Keep my draft");
+    assert!(ui.node("life-detail").is_some());
+    let mut expected = before;
+    let id = expected.insights(&[], EpochMs::now().as_millis())[0]
+        .id
+        .clone();
+    expected.dismiss_insight(id);
+    assert_eq!(storage::read(&path).unwrap(), expected);
+    press(&mut ui, "life-refresh");
+    finish(&mut ui);
+    assert!(ui.node("life-observation-empty").is_some());
+    assert!(ui.node(list).is_none());
+    assert!(ui.take_requests().is_empty());
+}
+#[cfg(target_os = "macos")]
+#[test]
+fn finance_observation_commands_respect_refresh_compact_and_external_edits() {
+    let root = bruhs_os::temp::tempdir().unwrap();
+    let path = root.path().join("workspace.json");
+    let mut ui = open(&path, true);
+    press(&mut ui, "life-csv");
+    assert!(ui.input(
+        FIRST,
+        Input::Edit("Cafe, Food, -5\nRent, Home, -900".into())
+    ));
+    press(&mut ui, "life-save");
+    finish(&mut ui);
+    press(&mut ui, "life-budget");
+    enter(&mut ui, &["Food", "5"]);
+    enter(&mut ui, &["Home", "1000"]);
+    press(&mut ui, "life-spend");
+    let list = "life-observations";
+    let dismiss = "life-observation-dismiss";
+    let rent = |ui: &Session<Sidebar>| {
+        let Control::List { rows, .. } = &ui.node(list).unwrap().control else {
+            panic!("observations")
+        };
+        assert_eq!(rows.items().len(), 2);
+        rows.items()
+            .iter()
+            .find(|item| item.label.contains("Home"))
+            .unwrap()
+            .id
+    };
+    let id = rent(&ui);
+    let hidden = edit(Command::Row(
+        ui.model().dock.life.binding.clone(),
+        id,
+        dismiss,
+    ));
+    ui.resize(540., 580.);
+    ui.dispatch(hidden);
+    assert!(ui.take_requests().is_empty());
+    ui.resize(1280., 900.);
+    assert!(ui.input(list, Input::Open(id)));
+    assert_eq!(ui.take_focus(), Some(LIST));
+    assert!(ui.node("life-detail").is_some() && ui.node("life-action").is_some());
+    assert!(ui.take_requests().is_empty());
+    press(&mut ui, "life-entries");
+    let current = rent(&ui);
+    assert_ne!(id, current);
+    let before = storage::read(&path).unwrap();
+    let mut external = before.clone();
+    external.finance.budgets.clear();
+    storage::save(&path, &before, &external).unwrap();
+    assert!(ui.input(list, Input::ContextMenu(current, dismiss)));
+    finish(&mut ui);
+    assert_eq!(storage::read(&path).unwrap(), external);
+    assert_eq!(ui.take_focus(), Some("life-notice-dismiss"));
+    ui.resize(390., 520.);
+    assert!(matches!(
+        ui.node("life-notice").unwrap().control,
+        Control::Document { .. }
+    ));
+    press(&mut ui, "life-notice-dismiss");
+    assert!(ui.take_requests().is_empty());
+    ui.resize(1280., 900.);
+    press(&mut ui, "life-refresh");
+    finish(&mut ui);
+    assert!(ui.node("life-observation-empty").is_some());
+    assert!(ui.node(list).is_none());
+    storage::save(&path, &external, &before).unwrap();
+    let mut reader = open(&path, false);
+    assert!(reader.node(list).is_none());
+    press(&mut reader, "life-insights");
+    first(&mut reader);
+    assert!(reader.node("life-detail").is_some());
+    assert!(reader.node("life-action").is_none());
+    assert!(reader.take_requests().is_empty());
+}
