@@ -317,3 +317,115 @@ fn task_connections_cannot_submit_or_acknowledge_while_a_post_is_in_flight() {
     assert_eq!(fake.server.lock().unwrap().posts.len(), 1);
     assert_eq!(fake.vault().drafts(&host).unwrap()["one"], "While sending");
 }
+
+#[test]
+fn task_denied_post_revalidates_access_without_replay_or_draft_loss() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    struct Denied {
+        fake: Fake,
+        recheck: Option<u16>,
+        reads: Arc<AtomicUsize>,
+    }
+
+    impl Transport for Denied {
+        async fn send(&self, wire: WireRequest) -> ClientResult<WireResponse> {
+            let read = wire.method.as_str() == "GET";
+            let mut result = self.fake.send(wire).await?;
+            if read && self.reads.fetch_add(1, Ordering::Relaxed) >= 2 {
+                if let Some(status) = self.recheck {
+                    result.status = status.try_into().unwrap();
+                } else {
+                    let mut body: serde_json::Value = serde_json::from_slice(&result.body).unwrap();
+                    body["can_control"] = json!(!body["can_control"].as_bool().unwrap());
+                    result.body = serde_json::to_vec(&body).unwrap();
+                }
+            }
+            Ok(result)
+        }
+    }
+
+    for owner in [true, false] {
+        for (denial, recheck) in [
+            (401, Some(200)),
+            (403, Some(403)),
+            (403, None),
+            (403, Some(503)),
+            (403, Some(200)),
+            (422, Some(200)),
+        ] {
+            let (fake, host, _) = Fake::connect(owner);
+            fake.server.lock().unwrap().status = Some(denial);
+            let reads = Arc::new(AtomicUsize::new(0));
+            let channel = connect_with(
+                &host,
+                Denied {
+                    fake: fake.clone(),
+                    recheck,
+                    reads: reads.clone(),
+                },
+                fake.vault(),
+            )
+            .unwrap();
+            (channel.save_draft)("one", "Hello").unwrap();
+
+            let result = (channel.perform)(send(owner));
+            match (denial, recheck) {
+                (401, _) | (403, Some(403) | None) => assert!(
+                    matches!(result, Err(Failure::Access)),
+                    "task write denial left the old access active"
+                ),
+                (403, Some(503)) => assert!(matches!(result, Err(Failure::Unavailable))),
+                _ => assert!(matches!(result, Ok(Outcome::Rejected))),
+            }
+            assert_eq!(
+                reads.load(Ordering::Relaxed),
+                2 + usize::from(denial == 403)
+            );
+            assert!(fake.vault().task_pending(&host).unwrap().is_none());
+            assert_eq!(fake.vault().drafts(&host).unwrap()["one"], "Hello");
+            assert_eq!(fake.server.lock().unwrap().posts.len(), 1);
+        }
+    }
+}
+
+#[test]
+fn task_owner_controls_recheck_state_and_bring_back_destination() {
+    let snapshot = |state: &str, parent: &str, answer: &str| -> TaskSnapshot {
+        serde_json::from_value(json!({"can_control":true,"tasks":[
+            {"id":"one","title":"Report","parent_id":parent,"project_path":"","working_path":"",
+            "model":"m","permission_mode":"default","state":state,"live_output":"","approvals":[],
+            "messages":[{"role":"assistant","text":answer,"at":7}]},
+            {"id":"two","title":"Other","project_path":"","working_path":"","model":"m",
+            "permission_mode":"default","state":"running","live_output":"","approvals":[],"messages":[]}
+        ]})).unwrap()
+    };
+    let id = || "one".try_into().unwrap();
+    let stop = Write::Command(Box::new(Command::Cancel { id: id() }));
+    let resume = Write::Command(Box::new(Command::ScheduleReset { id: id() }));
+    let bring_back = Write::Command(Box::new(Command::BringBack { id: id() }));
+    let running = snapshot("running", "two", "A");
+    let done = snapshot("completed", "two", "A");
+    let mut reordered = snapshot("completed", "two", "A");
+    reordered.tasks.reverse();
+
+    assert!(
+        !current(&stop, &running, &done),
+        "completed task still accepted a stale Stop"
+    );
+    assert!(!current(&resume, &done, &running));
+    assert!(!current(&bring_back, &done, &running));
+    assert!(!current(
+        &bring_back,
+        &done,
+        &snapshot("completed", "other", "A")
+    ));
+    assert!(!current(
+        &bring_back,
+        &done,
+        &snapshot("completed", "two", "B")
+    ));
+    assert!(current(&stop, &running, &running));
+    assert!(current(&resume, &done, &reordered));
+    assert!(current(&bring_back, &done, &reordered));
+}

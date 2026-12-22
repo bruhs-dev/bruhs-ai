@@ -830,3 +830,25 @@ fn task_host_rechecks_keep_form_edits_and_invalidate_replaced_approval_input() {
     ui.dispatch(stale);
     assert!(ui.take_requests().iter().all(|r| r.delay().is_some()));
 }
+
+#[test]
+fn task_returning_to_same_row_invalidates_an_earlier_send() {
+    for owner in [true, false] {
+        let mut ui = window(state(owner), |_| panic!("unexpected write"));
+        assert!(ui.input("tasks-list", Input::Open(0)));
+        assert!(ui.input("task-draft", Input::Edit("Original".into())));
+        let key = if owner { "task-send" } else { "task-propose" };
+        let stale = button_action(&ui, key);
+        press(&mut ui, "tasks-back");
+        assert!(ui.input("tasks-list", Input::Open(0)));
+        assert!(ui.input("task-draft", Input::Edit("Unreviewed replacement".into())));
+        ui.dispatch(stale);
+        assert!(
+            ui.take_requests().is_empty(),
+            "a stale task action submitted the replacement draft"
+        );
+        assert_eq!(draft(&ui).0, "Unreviewed replacement");
+        press(&mut ui, key);
+        assert_eq!(ui.take_requests().len(), 1);
+    }
+}

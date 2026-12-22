@@ -158,6 +158,7 @@ impl Board {
         style: Option<&Style>,
     ) -> View<Action> {
         let submit = Submission {
+            document_id: self.document_id,
             snapshot: self.state.snapshot.clone(),
             id: task.id.clone(),
             operation: op,

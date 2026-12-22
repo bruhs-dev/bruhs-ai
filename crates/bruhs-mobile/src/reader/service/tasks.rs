@@ -8,9 +8,9 @@ use bruhs_mobile_client::{
     Delivery,
 };
 use bruhs_models::{
-    coordination::{CoordinationCommand as Command, PendingApproval},
+    coordination::{CoordinationCommand as Command, PendingApproval, TaskState},
     ids::ThreadId,
-    mobile::tasks::TaskSnapshot,
+    mobile::tasks::{Task, TaskSnapshot},
     Uuid,
 };
 use bruhs_peel::companion::tasks::{Connection, Outcome, Pending, Request, State, Write};
@@ -172,13 +172,29 @@ fn approval<'a>(
     choices.next().is_none().then_some(item)
 }
 
+fn active(task: &Task) -> bool {
+    task.state.active() || task.state == TaskState::Ready
+}
+
+fn answer(task: &Task) -> Option<(bruhs_models::EpochMs, &str)> {
+    task.messages
+        .iter()
+        .rev()
+        .find(|message| message.role == "assistant")
+        .map(|message| (message.at, message.text.as_str()))
+}
+
 fn current(write: &Write, old: &TaskSnapshot, new: &TaskSnapshot) -> bool {
     let Write::Command(cmd) = write else {
         return matches!(write, Write::Proposal(text) if !text.trim().is_empty() && !new.tasks.is_empty());
     };
-    let exists = |id: &ThreadId| {
-        old.tasks.iter().any(|t| &t.id == id) && new.tasks.iter().any(|t| &t.id == id)
+    let pair = |id: &ThreadId| {
+        old.tasks
+            .iter()
+            .find(|task| &task.id == id)
+            .zip(new.tasks.iter().find(|task| &task.id == id))
     };
+    let exists = |id: &ThreadId| pair(id).is_some();
     match cmd.as_ref() {
         Command::Create { task, parent_id } => {
             parent_id.as_ref().is_none_or(exists)
@@ -187,9 +203,16 @@ fn current(write: &Write, old: &TaskSnapshot, new: &TaskSnapshot) -> bool {
         Command::Send { id, prompt } | Command::Fork { id, prompt, .. } => {
             exists(id) && !prompt.trim().is_empty()
         }
-        Command::Cancel { id } | Command::ScheduleReset { id } | Command::BringBack { id } => {
-            exists(id)
-        }
+        Command::Cancel { id } => pair(id).is_some_and(|(a, b)| active(a) && active(b)),
+        Command::ScheduleReset { id } => pair(id).is_some_and(|(a, b)| !active(a) && !active(b)),
+        Command::BringBack { id } => pair(id).is_some_and(|(a, b)| {
+            !active(a)
+                && !active(b)
+                && a.parent_id == b.parent_id
+                && a.parent_id.as_ref().is_some_and(exists)
+                && a.title == b.title
+                && answer(a).is_some_and(|previous| answer(b) == Some(previous))
+        }),
         Command::Approval { id, request_id, .. } => {
             matches!((approval(old,id,request_id),approval(new,id,request_id)),
                 (Some(a),Some(b)) if a.tool==b.tool && a.input==b.input)
@@ -320,7 +343,17 @@ impl<T: Transport, S: SecretStore> Channel<T, S> {
                             pending: None,
                         })
                     }
-                    Err(e) if e.delivery == Some(Delivery::Rejected) => Outcome::Rejected,
+                    Err(e) if e.delivery == Some(Delivery::Rejected) => {
+                        self.clear(marker.id)?;
+                        match e.kind {
+                            super::FailureKind::Unauthorized => return Err(Failure::Access),
+                            super::FailureKind::Forbidden => {
+                                self.load(Some(&prior.snapshot))?;
+                            }
+                            _ => {}
+                        }
+                        return Ok(Outcome::Rejected);
+                    }
                     _ => {
                         if self.vault()?.task_pending(host).map_err(classify)?.as_ref()
                             != Some(&marker)

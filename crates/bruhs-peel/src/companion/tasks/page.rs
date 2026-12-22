@@ -31,6 +31,7 @@ pub enum Edit {
 
 #[derive(Clone)]
 pub struct Submission {
+    document_id: u64,
     snapshot: Arc<TaskSnapshot>,
     id: ThreadId,
     operation: Operation,
@@ -423,7 +424,8 @@ impl Board {
         let Some(task) = self.task() else { return };
         let id = submission.id;
         let op = submission.operation;
-        if task.id != id
+        if self.document_id != submission.document_id
+            || task.id != id
             || !Arc::ptr_eq(&self.state.snapshot, &submission.snapshot)
             || self.state.snapshot.can_control == matches!(op, Propose)
             || self.review.is_some() != matches!(op, Decide(..))
