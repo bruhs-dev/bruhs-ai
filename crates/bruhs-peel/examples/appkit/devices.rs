@@ -195,14 +195,14 @@ impl Host for Fake {
                         state,
                         title: "Check release candidate".into(),
                         live_output: if state == TaskState::Running {
-                            "Checking the build log…".into()
+                            "Checking the **build log**… [Report](https://example.invalid/build)\n\n```rust\nlet city = \"東京\";\n```".into()
                         } else {
                             String::new()
                         },
                         error: None,
                         options: Default::default(),
                         messages: vec![TaskMessage {
-                            role: "You".into(),
+                            role: "user".into(),
                             text: format!(
                                 "{}Check the release candidate.",
                                 "Build information from the simulator.\n".repeat(110)
@@ -656,6 +656,17 @@ fn advance(step: Step, directory: &Path) -> Option<Step> {
         }
         Step::Running => {
             assert!(find_control(window, "linked-review").is_none());
+            let reader = control(window, "linked-history")
+                .downcast::<NSTextView>()
+                .expect("live output");
+            let live = reader.string().to_string();
+            capture(window, directory, "linked-output");
+            assert!(
+                live.contains("Checking the build log… Report")
+                    && live.contains("東京")
+                    && !live.contains("**build"),
+                "The shared live reply still shows raw Markdown"
+            );
             press(window, "linked-stop");
             capture(window, directory, "linked-stop");
             press(window, "linked-stop-confirm");

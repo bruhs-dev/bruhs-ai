@@ -15,6 +15,7 @@ use std::{
 };
 
 mod project;
+mod transcript;
 pub use project::{Decision, Operation, Target, Update};
 mod reply;
 pub use reply::Reply;
@@ -101,6 +102,7 @@ pub(crate) enum Change {
     Reconnect,
     Reply(reply::Edit),
     Project(project::Edit),
+    Link(transcript::Link),
     Choose(u64),
     Earlier,
     Loaded(Weak<()>, Result<Arc<Content>, String>),
@@ -140,6 +142,7 @@ pub(crate) struct Page {
     before: Option<String>,
     seen_cursors: HashSet<String>,
     history: Option<TextSnapshot>,
+    transcript: Option<Box<transcript::Transcript>>,
     pending: Option<Arc<()>>,
     error: Option<String>,
     local_thread: u64,
@@ -206,6 +209,7 @@ impl Page {
             before: None,
             seen_cursors: HashSet::default(),
             history: None,
+            transcript: None,
             pending: None,
             error: None,
             local_thread,
@@ -375,6 +379,12 @@ impl Page {
             }
             controls.push(
                 document("linked-history", "Shared conversation", history.clone())
+                    .text_actions(
+                        self.transcript
+                            .as_ref()
+                            .map(|t| t.actions.clone())
+                            .unwrap_or_default(),
+                    )
                     .fill_height()
                     .flex_basis(120),
             );
@@ -467,6 +477,7 @@ impl Page {
     }
     fn leave_history(&mut self) {
         self.history = None;
+        self.transcript = None;
         self.before = None;
         self.messages.clear();
         self.seen_cursors.clear();
@@ -500,18 +511,16 @@ impl Page {
                 {
                     return Err(CHANGED.into());
                 }
-                let previous = self
-                    .history
-                    .as_ref()
-                    .filter(|_| cfg!(target_os = "macos") && self.refreshing);
-                let mut text = previous
-                    .map(|old| TextBuffer::for_document(&old.identity()))
-                    .unwrap_or_default();
                 self.draft.authorize(writable, Some(summary.state));
                 self.controls.loaded(&summary);
                 if let Thread::Project(t) = &mut self.projects[self.project].threads[self.thread] {
                     t.title = summary.title.clone()
                 }
+                if cfg!(target_os = "macos") {
+                    self.render_project(*summary);
+                    return Ok(());
+                }
+                let mut text = TextBuffer::default();
                 text.push(&format!(
                     "{} · {}\n\n",
                     summary.title,
@@ -526,11 +535,7 @@ impl Page {
                 if let Some(error) = summary.error {
                     text.push(&format!("\n\n{error}"));
                 }
-                let next = text.snapshot();
-                if !previous.is_some_and(|old| old.same_text(&next)) {
-                    self.history =
-                        Some(next.start_at_top(!cfg!(target_os = "macos") && !self.refreshing));
-                }
+                self.history = Some(text.snapshot().start_at_top(!self.refreshing));
                 Ok(())
             }
             Content::Scheduled(mut page) if matches!(self.level, Level::History) => {
@@ -789,6 +794,7 @@ impl Page {
                     self.level = Level::Projects
                 }
                 self.history = None;
+                self.transcript = None;
                 self.refreshing = matches!(self.level, Level::History);
                 self.request(None)
             }
@@ -841,6 +847,7 @@ impl Sidebar {
             .clone()
             .filter(|_| self.has_linked_projects());
         let local_thread = self.threads[&self.current].key;
+        let backend = self.panel.service.clone();
         let scheduled = matches!(change, Change::Scheduled);
         let (slot, restore) = if self.dock.page == crate::dock::Page::Automations
             && (scheduled || self.dock.automations.linked.is_some())
@@ -888,6 +895,14 @@ impl Sidebar {
                 )));
             }
         } else if let Some(page) = slot.as_deref_mut() {
+            if let Change::Link(link) = change {
+                if page.local_thread == local_thread
+                    && page.sources[page.source].current(host.as_ref())
+                {
+                    page.follow_link(link, backend, cx);
+                }
+                return;
+            }
             if page.local_thread != local_thread || page.input(change, host, cx) {
                 *slot = None;
                 cx.focus(restore);

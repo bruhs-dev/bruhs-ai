@@ -490,3 +490,54 @@ fn linked_project_reader_starts_at_the_latest_output() {
         "A shared project must open at the latest output"
     );
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn linked_project_history_distinguishes_literal_requests_from_formatted_replies() {
+    use crate::chat::devices::Host;
+    use bruhs_models::coordination::TaskMessage;
+    let (mut ui, host) = picker(false);
+    threads(&mut ui);
+    open(&mut ui, 0);
+    let page = ui.model().picker.as_ref().unwrap().links.as_ref().unwrap();
+    let token = Arc::downgrade(page.pending.as_ref().unwrap());
+    let Content::Project(mut thread) = host
+        .read_link(page.sources[page.source].id, page.request(None))
+        .unwrap()
+    else {
+        panic!("expected a project")
+    };
+    let request = "**literal** [user label](https://user.invalid)";
+    let answer = "**Reply** with [report](https://example.invalid/build) and [private](file:///invalid).\n\n```rust\nlet city = \"東京\";\n```";
+    for (role, text) in [("user", request), ("assistant", answer)] {
+        thread.messages.push(TaskMessage {
+            role: role.into(),
+            text: text.into(),
+            at: EpochMs::UNIX_EPOCH,
+        });
+    }
+    thread.live_output = "Checking **progress** 🍊".into();
+    ui.dispatch(act(Change::Loaded(
+        token,
+        Ok(Arc::new(Content::Project(thread))),
+    )));
+    let Control::Document { text, actions, .. } = &ui.node("linked-history").unwrap().control
+    else {
+        panic!("shared project reader")
+    };
+    let value = text.text();
+    assert!(value.contains(request));
+    assert!(
+        text.runs()
+            .iter()
+            .any(|run| run.paragraph.is_some_and(|p| p.right_aligned)
+                && value[run.bytes.clone()].contains(request)),
+        "Linked project requests need the shared user bubble"
+    );
+    assert!(value.contains("Reply with report and private."));
+    assert!(value.contains("Checking progress 🍊"));
+    assert!(text.has_snippets());
+    assert_eq!(actions.len(), 1);
+    assert_eq!(actions[0].name, "Open https://example.invalid/build");
+    assert!(!value.contains("file:///"));
+}
