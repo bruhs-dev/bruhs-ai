@@ -1,5 +1,8 @@
 use super::*;
 use record::Request;
+#[cfg(target_os = "macos")]
+mod room;
+
 fn note(key: Key, text: impl Into<String>) -> View<Action> {
     label(key, text.into()).control_style(ControlStyle {
         text: appearance::theme().secondary,
@@ -540,15 +543,34 @@ impl Crew {
         }
     }
 
+    fn room_members(&self, f: &Form) -> View<Action> {
+        let members = Rows::new(self.snapshot.bruhs.iter().enumerate().map(|(i, b)| {
+            let selected = f.fields.members.contains(&b.agent_id);
+            let member = Item::new(i as u64, b.name.as_str());
+            if cfg!(target_os = "macos") {
+                member.checked(selected)
+            } else {
+                member.trailing(if selected { "Included" } else { "Add" })
+            }
+        }))
+        .expect("distinct Crew members");
+        let list = list_box("crew-members", "Room members", members, |i| {
+            edit(Edit::Member(i, None))
+        });
+        if cfg!(target_os = "macos") {
+            list.on_check(|id, checked| edit(Edit::Member(id, Some(checked))))
+        } else {
+            list
+        }
+    }
+
     pub(in crate::dock) fn dialog(&self, bounds: Rect) -> Option<Dialog<Action>> {
         let theme = appearance::theme();
         #[cfg(target_os = "macos")]
         if self.review.is_none() {
             if let Some(form) = self.form.as_ref().filter(|f| !f.discarding) {
-                if let Some(leads) = &form.leads {
-                    if bounds.height < 528. || self.dialog_error.is_some() {
-                        return Some(lead_dialog(form, leads.first, &leads.choices, bounds));
-                    }
+                if form.room {
+                    return Some(self.room_dialog(form, bounds));
                 }
                 if let Some(create) = &form.profile {
                     return form.new.then(|| create.dialog(self, form, bounds));
@@ -610,38 +632,14 @@ impl Crew {
                         )
                         .height(24),
                     );
-                    let members =
-                        Rows::new(self.snapshot.bruhs.iter().enumerate().map(|(i, b)| {
-                            let selected = f.fields.members.contains(&b.agent_id);
-                            let member = Item::new(i as u64, b.name.as_str());
-                            if cfg!(target_os = "macos") {
-                                member.checked(selected)
-                            } else {
-                                member.trailing(if selected { "Included" } else { "Add" })
-                            }
-                        }))
-                        .expect("distinct Crew members");
-                    let list = list_box("crew-members", "Room members", members, |i| {
-                        edit(Edit::Member(i, None))
-                    });
-                    parts.push(if cfg!(target_os = "macos") {
-                        list.on_check(|id, checked| edit(Edit::Member(id, Some(checked))))
-                    } else {
-                        list
-                    });
+                    parts.push(self.room_members(f));
                     let lead = f.fields.lead.as_ref().map_or_else(
                         || NO_LEAD.to_string(),
                         |id| author_name(id, &self.snapshot.bruhs),
                     );
                     let toggle =
                         button("crew-lead", format!("Lead · {lead}"), edit(Edit::Lead)).height(34);
-                    #[cfg(target_os = "macos")]
-                    let toggle = toggle.expanded(f.leads.is_some());
                     parts.push(toggle);
-                    #[cfg(target_os = "macos")]
-                    if let Some(leads) = &f.leads {
-                        parts.push(lead_list(f, leads.first, &leads.choices).height(96));
-                    }
                     if !f.new {
                         parts.push(
                             button(
@@ -913,57 +911,5 @@ impl Sidebar {
             main
         };
         row(side.then(|| self.sidebar(false)).into_iter().chain([main])).gap(0)
-    }
-}
-
-#[cfg(target_os = "macos")]
-fn lead_list(form: &Form, first: u64, choices: &[(String, String)]) -> View<Action> {
-    let active = form.fields.lead.as_deref().unwrap_or_default();
-    let mut selected = first;
-    let rows = Rows::new((first..).zip(choices).map(|(id, (agent, name))| {
-        if agent == active {
-            selected = id;
-        }
-        Item::new(id, name.as_str()).trailing(if agent == active { "Selected" } else { "" })
-    }))
-    .expect("distinct lead choices");
-    list_box("crew-leads", ROOM_LEAD, rows, |id| {
-        edit(Edit::ChooseLead(id))
-    })
-    .initial_selection(selected)
-}
-
-#[cfg(target_os = "macos")]
-fn lead_dialog(
-    form: &Form,
-    first: u64,
-    choices: &[(String, String)],
-    bounds: Rect,
-) -> Dialog<Action> {
-    let width = (bounds.width - 24.).clamp(0., 420.);
-    let height = (bounds.height - 24.).clamp(0., 386.);
-    let cancel = edit(Edit::Cancel);
-    let list = lead_list(form, first, choices);
-    Dialog {
-        bounds: Rect {
-            x: (bounds.width - width) * 0.5,
-            y: (bounds.height - height) * 0.5,
-            width,
-            height,
-        },
-        body: column([
-            heading("crew-title", ROOM_LEAD).height(26),
-            list,
-            row([
-                spacer(),
-                button("crew-cancel", "Cancel", cancel.clone()).width(102),
-            ])
-            .height(34),
-        ])
-        .padding(16)
-        .gap(8)
-        .background(appearance::theme().surface)
-        .corner_radius(14),
-        dismiss: cancel,
     }
 }
