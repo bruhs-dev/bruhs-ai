@@ -310,12 +310,17 @@ impl Sidebar {
         self.details.as_ref().filter(|_| self.layout.inline)
     }
 
-    pub(super) fn transcript_margin(&self, pane: f64, width: u16) -> u16 {
+    pub(super) fn transcript_margin(&self, pane: f64) -> u16 {
         use bruhs_models::num::ToIntSaturating;
         if !cfg!(target_os = "macos") {
             return 0;
         }
-        let margin = ((pane - f64::from(width)) / 2.).round().to_u16_saturating();
+        let Some(limit) = self.layout.width.limit() else {
+            return 0;
+        };
+        let margin = ((pane - f64::from(limit)).max(0.) / 2.)
+            .round()
+            .to_u16_saturating();
         if self.inline_card().is_some() {
             margin.saturating_sub(CARD_WIDTH + RIGHT)
         } else {

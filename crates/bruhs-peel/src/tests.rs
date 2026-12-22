@@ -686,8 +686,16 @@ fn transcript_scrolls_at_the_pane_edge_with_centered_reading_width() {
             );
             let inset = f64::from(style.text_padding.unwrap().0);
             let margin = inset - f64::from(TRANSCRIPT_SIDE_PADDING);
-            assert!((reply.bounds.x + margin - composer.x).abs() <= 0.5);
-            assert!((edge - margin - (composer.x + composer.width)).abs() <= 0.5);
+            let max_width = preset.limit().map_or(reply.bounds.width, f64::from);
+            let column = reply.bounds.width.min(max_width);
+            assert!((reply.bounds.width - 2. * margin - column).abs() <= 1.);
+            let composer_margin = (reply.bounds.width - composer.width) / 2.;
+            assert!(composer_margin >= margin - 0.5);
+            assert!((reply.bounds.x + composer_margin - composer.x).abs() <= 0.5);
+            assert!((edge - composer_margin - (composer.x + composer.width)).abs() <= 0.5);
+            if reply.bounds.width >= max_width + 40. {
+                assert!((composer.width - column).abs() <= 0.5);
+            }
         };
         check(&ui, 1280.);
         ui.resize(945., 740.);
@@ -699,5 +707,39 @@ fn transcript_scrolls_at_the_pane_edge_with_centered_reading_width() {
         ui.dispatch(Action::Panel(panel::Event::Open(panel::Tool::Tasks)));
         assert!(ui.node("panel-resize").is_some());
         check(&ui, 1280. - f64::from(ui.model().panel.docked()));
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn compact_chat_transcript_uses_the_full_pane_before_text_padding() {
+    let mut ui = Session::new(Sidebar::fixture(), 680., 720.);
+    for width in [680., 710., 540., 680.] {
+        ui.resize(width, 720.);
+        if width < bruhs_models::logic::layout::SM_BREAKPOINT {
+            assert!(ui.input("threads", Input::Open(101)));
+        }
+        let reply = ui.node("reply").expect("conversation");
+        assert!(reply.bounds.width < f64::from(tokens::TRANSCRIPT_MAX_WIDTH));
+        let Control::Document {
+            style: Some(style), ..
+        } = &reply.control
+        else {
+            panic!("missing transcript style")
+        };
+        assert_eq!(
+            style.text_padding.unwrap().0,
+            TRANSCRIPT_SIDE_PADDING,
+            "Composer margins reduced the narrow transcript at {width}"
+        );
+        let composer = ui
+            .backgrounds()
+            .iter()
+            .find(|b| b.radius == tokens::CHAT_COMPOSER_RADIUS)
+            .unwrap()
+            .bounds;
+        let left = composer.x - reply.bounds.x;
+        let right = reply.bounds.x + reply.bounds.width - composer.x - composer.width;
+        assert!(left > 0. && (left - right).abs() <= 1.);
     }
 }

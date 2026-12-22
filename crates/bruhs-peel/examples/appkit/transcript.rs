@@ -128,7 +128,11 @@ impl Driver {
         assert!(Instant::now() < self.deadline, "stalled at {i}");
         let window = test_window();
         let w = &*window;
-        let width = self.scene.trim_end_matches("-tail");
+        let automatic = self.scene.ends_with("-auto");
+        let width = self
+            .scene
+            .trim_end_matches("-tail")
+            .trim_end_matches("-auto");
         let save = |name: &str| capture(w, &self.output, &format!("general-{width}-{name}"));
         if i == 0 {
             replace(&draft(w), "Review the fruit counter.");
@@ -231,11 +235,13 @@ impl Driver {
                     return Some(6);
                 }
                 save("activity");
-                let wrap = label("wrap-snippet-0");
-                press(w, "wrap-snippet-0");
-                assert_ne!(label("wrap-snippet-0"), wrap);
-                press(w, "wrap-snippet-0");
-                assert_eq!(label("wrap-snippet-0"), wrap);
+                if !automatic {
+                    let wrap = label("wrap-snippet-0");
+                    press(w, "wrap-snippet-0");
+                    assert_ne!(label("wrap-snippet-0"), wrap);
+                    press(w, "wrap-snippet-0");
+                    assert_eq!(label("wrap-snippet-0"), wrap);
+                }
                 emit([
                     Event::Output {
                         id: "check".into(),
@@ -270,6 +276,12 @@ impl Driver {
                     .is_some_and(|children| children.iter().any(|child| child
                         .downcast_ref::<NSButton>()
                         .is_some_and(|b| std::ptr::eq(b, &*result)))));
+                if automatic {
+                    assert!(w.makeFirstResponder(Some(&view)));
+                    view.setSelectedRange(select());
+                    emit([Event::Done]);
+                    return Some(5);
+                }
                 assert!(result.accessibilityPerformPress());
                 let expanded = action("Used Tool result (failed), collapse activity");
                 assert!(expanded.isAccessibilityExpanded());
@@ -297,6 +309,11 @@ impl Driver {
                     .contains("A follow-up check failed."));
                 let group = action("Read 1 file, ran 1 command and used 1 tool, collapse activity");
                 assert!(group.isAccessibilityExpanded());
+                println!(
+                    "Work summary {width} {:?}, text inset {inset}",
+                    group.frame()
+                );
+                assert!(group.frame().size.height <= 28., "work summary wrapped");
                 assert!(group.accessibilityPerformPress());
                 assert!(!view.string().to_string().contains(title));
                 save("collapsed");
@@ -332,6 +349,13 @@ impl Driver {
                 assert_eq!(label("title"), hint);
                 assert_eq!(title.toolTip().expect("title tooltip").to_string(), hint);
                 save("done");
+                let summary = if automatic {
+                    "Read 1 file, ran 1 command and used 1 tool, expand activity"
+                } else {
+                    "Read 1 file, ran 1 command and used 1 tool, collapse activity"
+                };
+                assert_eq!(action(summary).isAccessibilityExpanded(), !automatic);
+                assert_eq!(text.contains("Used Tool result (failed)"), !automatic);
                 super::turns::hover_reply(w, "The total is seven");
                 for name in ["Copy response", "Export reply", "Fork from this response"] {
                     let button = action(name);

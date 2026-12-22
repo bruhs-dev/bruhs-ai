@@ -631,7 +631,7 @@ impl App for Sidebar {
                 && secret.is_none()
                 && trust.is_none();
             let margin = self
-                .transcript_margin(pane_width, reading_width)
+                .transcript_margin(pane_width)
                 .saturating_sub(if pane_review { 16 } else { 0 });
             let transcript = document(
                 "reply",
