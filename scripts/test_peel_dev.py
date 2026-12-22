@@ -119,6 +119,30 @@ class PeelDevTests(unittest.TestCase):
                         else:
                             self.assertEqual(args, ["--" + scene, str(folder)])
 
+    def test_library_write_rejects_a_shutdown_error_after_the_success_marker(self):
+        with tempfile.TemporaryDirectory() as directory, patch.object(
+            peel_appkit, "ROOT", Path(directory)
+        ), contextlib.redirect_stdout(io.StringIO()):
+            binary = Path(directory) / "appkit"
+            binary.touch()
+            result = json.dumps({"executable": str(binary), "target": {"name": "appkit"}})
+
+            def launch(cmd, **kwargs):
+                if cmd[0] != "open":
+                    return
+                write = "--library-write" in cmd
+                marker = "AppKit library write passed" if write else "AppKit library passed"
+                Path(cmd[cmd.index("--stdout") + 1]).write_text(marker)
+                error = "Could not save chat before closing: conflict" if write else ""
+                Path(cmd[cmd.index("--stderr") + 1]).write_text(error)
+
+            with patch.object(sys, "argv", ["peel_appkit.py", "--library"]), patch.object(
+                subprocess, "check_output", return_value=result
+            ), patch.object(subprocess, "run", launch), self.assertRaisesRegex(
+                RuntimeError, "library-write failed to save on close"
+            ):
+                peel_appkit.main()
+
     def test_watch_includes_transitive_local_sources_and_ignores_unrelated_crates(self):
         def package(name, deps):
             return dict(

@@ -211,7 +211,7 @@ def main():
                     args = [str(folder)]
             if options.scene in ("workspace", "composer-files", "transcript", "calendar-conflict"):
                 args.append(marker.split()[-1])
-            if options.scene in ("background-tasks", "steering", "launcher", "file-browser", "workspace", "board-library", "board-proposals", "board-reject", "composer-files", "transcript", "calendar-conflict", "search-details"):
+            if library or options.scene in ("background-tasks", "steering", "launcher", "file-browser", "workspace", "board-library", "board-proposals", "board-reject", "composer-files", "transcript", "calendar-conflict", "search-details"):
                 renderer.extend(["--env", f"HOME={root}", "--env", f"CFFIXED_USER_HOME={root}"])
             if options.scene in ("calendar-card", "calendar-conflict"):
                 clock = datetime.now().replace(hour=10, minute=15, second=0, microsecond=0)
@@ -220,8 +220,8 @@ def main():
                 renderer.extend(["-g", "--env", "PEEL_CAPTURE_BACKGROUND=1"])
             subprocess.run(["open", "-nW", *renderer, "--stdout", stdout, "--stderr", stderr,
                             app, "--args", action, *args], check=True, timeout=60 if options.dock or options.scene == "dock" else 30)
-            if options.scene == "task-details" and "Could not save chat before closing:" in stderr.read_text():
-                raise RuntimeError(f"Task details failed to save on close. {stderr.read_text()}")
+            if (library or options.scene == "task-details") and "Could not save chat before closing:" in stderr.read_text():
+                raise RuntimeError(f"{action} failed to save on close. {stderr.read_text()}")
             if marker not in stdout.read_text():
                 raise RuntimeError(f"{option} or key window check failed. {stderr.read_text()}")
             if options.hybrid and "Metal board attached" not in stdout.read_text():

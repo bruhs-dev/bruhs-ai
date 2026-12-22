@@ -35,7 +35,7 @@ pub(super) fn navigate(window: &objc2_app_kit::NSWindow, destination: &str) {
 }
 
 pub fn run(probe: Probe) -> std::io::Result<()> {
-    let root = bruhs_os::temp::tempdir()?;
+    let root = std::sync::Arc::new(bruhs_os::temp::tempdir()?);
     let source = root.path().join("saved.json");
     let mut saved = serde_json::json!({
         "threads": [],
@@ -62,7 +62,11 @@ pub fn run(probe: Probe) -> std::io::Result<()> {
     }
     let bytes = serde_json::to_vec(&saved)?;
     fs::write(&source, &bytes)?;
-    let files = FileStore::new(|_, _| unreachable!(), |_| false);
+    let workspace = root.clone();
+    let files = FileStore::new(
+        move |_, _| unreachable!("unexpected file write in {}", workspace.path().display()),
+        |_| false,
+    );
     let services = DesktopServices::from(files);
     let services = if probe == Probe::Licenses {
         services.with_about(bruhs_peel::chat::About {
