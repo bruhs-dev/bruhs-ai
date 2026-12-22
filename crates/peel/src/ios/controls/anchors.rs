@@ -48,11 +48,18 @@ impl Anchors {
         let accessible = actions.is_empty() && !text.has_snippets();
         view.setIsAccessibilityElement(accessible, view.mtm());
         if !unchanged {
-            for button in buttons.drain(..) {
+            let retained = actions.len().min(buttons.len());
+            for button in buttons.drain(retained..) {
                 button.removeFromSuperview();
             }
             let mtm = view.mtm();
-            for a in actions {
+            for (index, a) in actions.iter().enumerate() {
+                if let Some(previous) = buttons.get(index) {
+                    if u64::try_from(previous.tag()) == Ok(a.id()) {
+                        continue;
+                    }
+                    previous.removeFromSuperview();
+                }
                 let button = UIButton::buttonWithType(UIButtonType::Custom, mtm);
                 super::transcript_button(&button);
                 button.setTag(isize::try_from(a.id()).expect("action ID fits NSInteger"));
@@ -77,7 +84,11 @@ impl Anchors {
                     )
                 };
                 view.addSubview(&button);
-                buttons.push(button);
+                if let Some(slot) = buttons.get_mut(index) {
+                    *slot = button;
+                } else {
+                    buttons.push(button);
+                }
             }
         }
 

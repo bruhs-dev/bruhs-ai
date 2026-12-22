@@ -27,6 +27,8 @@ pub(crate) mod details;
 mod drafts;
 #[path = "history.rs"]
 mod history;
+#[path = "live_controls.rs"]
+mod live_controls;
 #[path = "recovery.rs"]
 mod recovery;
 #[path = "rendering.rs"]
@@ -138,6 +140,7 @@ pub(super) fn catalog() -> Catalog {
                 reply.text.push_str(&format!("\nRun {i} · {check} passed"));
             }
             reply.full_bytes = reply.text.len();
+            live_controls::extend(&mut page);
             if arrivals::polling() {
                 arrivals::poll(&mut page, read);
             }
@@ -180,6 +183,7 @@ struct Probe {
     page: Option<MobileThreadSnapshot>,
     frame: usize,
     previous_action: Option<Retained<UIButton>>,
+    controls: live_controls::Controls,
     sent: Option<Instant>,
     observed: Option<Instant>,
     selected: Option<(NSRange, f64)>,
@@ -341,6 +345,7 @@ impl Probe {
                     sent.elapsed().as_micros(),
                     READS.load(Ordering::SeqCst)
                 );
+                self.controls.observe(history, self.frame);
                 let old = self.previous_action.take().expect("earlier action");
                 assert!(old.superview().is_none());
                 old.sendActionsForControlEvents(UIControlEvents::TouchUpInside);
@@ -462,6 +467,7 @@ impl Probe {
                 println!(
                     "PEEL_LIVE actions=expanded,stale_ignored,collapsed copied=preloaded,final"
                 );
+                self.controls.finish();
                 self.frame += 1;
                 press(root, "back");
                 return;
@@ -503,6 +509,7 @@ impl Probe {
             history::copy(history, "copy-snippet-0", PRELOADED);
             arrivals::caption(history, "copy-snippet-0");
         }
+        self.controls.capture(history);
         self.sent = Some(Instant::now());
         if arrivals::polling() {
             arrivals::release(self.frame);
