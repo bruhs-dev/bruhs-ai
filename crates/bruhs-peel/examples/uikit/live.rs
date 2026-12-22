@@ -29,6 +29,8 @@ mod drafts;
 mod history;
 #[path = "live_controls.rs"]
 mod live_controls;
+#[path = "message_options.rs"]
+mod message_options;
 #[path = "recovery.rs"]
 mod recovery;
 #[path = "rendering.rs"]
@@ -62,6 +64,7 @@ pub(super) fn expect_revoked() -> bool {
 
 pub(super) fn enabled() -> bool {
     details::enabled()
+        || message_options::enabled()
         || std::env::args().any(|arg| {
             matches!(
                 arg.as_str(),
@@ -81,6 +84,9 @@ pub(super) fn enabled() -> bool {
 }
 
 pub(super) fn catalog() -> Catalog {
+    if message_options::enabled() {
+        return message_options::catalog();
+    }
     if rendering::enabled() {
         return rendering::catalog();
     }
@@ -192,6 +198,9 @@ struct Probe {
 }
 
 pub(super) fn check(root: &UIView) -> Option<&'static str> {
+    if message_options::enabled() {
+        return message_options::check(root);
+    }
     if details::enabled() {
         return details::check(root);
     }

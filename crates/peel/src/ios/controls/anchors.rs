@@ -7,10 +7,11 @@ use objc2_ui_kit::{
     NSObjectUIAccessibility, UIButton, UIButtonType, UIImage, UIImageView, UITextInput, UITextView,
     UIView, UIViewContentMode,
 };
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 
 #[derive(Default)]
 pub(super) struct Anchors {
+    caption_scale: Cell<f64>,
     controls: RefCell<Vec<Retained<UIButton>>>,
     expanded: RefCell<std::collections::BTreeSet<usize>>,
     headers: RefCell<Vec<super::snippets::Header>>,
@@ -34,7 +35,9 @@ impl Anchors {
                 .iter()
                 .zip(actions)
                 .all(|(button, a)| u64::try_from(button.tag()) == Ok(a.id()));
-        if unchanged && !layout_changed {
+        let scale = super::super::text_scale().clamp(1., 2.2);
+        let rescaled = (self.caption_scale.replace(scale) - scale).abs() > f64::EPSILON;
+        if unchanged && !layout_changed && !rescaled {
             return;
         }
         let spacing_changed = super::super::style::fit_buttons(
@@ -47,7 +50,7 @@ impl Anchors {
         let layout_changed = layout_changed || spacing_changed;
         let accessible = actions.is_empty() && !text.has_snippets();
         view.setIsAccessibilityElement(accessible, view.mtm());
-        if !unchanged {
+        if !unchanged || rescaled {
             let retained = actions.len().min(buttons.len());
             for button in buttons.drain(retained..) {
                 button.removeFromSuperview();
@@ -56,6 +59,9 @@ impl Anchors {
             for (index, a) in actions.iter().enumerate() {
                 if let Some(previous) = buttons.get(index) {
                     if u64::try_from(previous.tag()) == Ok(a.id()) {
+                        if rescaled {
+                            scale_caption(previous, a, scale);
+                        }
                         continue;
                     }
                     previous.removeFromSuperview();
@@ -66,6 +72,9 @@ impl Anchors {
                 let mut label = a.name.as_str();
                 if let Some(b) = &a.button {
                     super::super::style::button(&button, &a.name, &b.style);
+                    if scale > 1. {
+                        scale_caption(&button, a, scale);
+                    }
                     label = b.style.accessibility_label.as_deref().unwrap_or(label);
                 }
                 button.setAccessibilityLabel(Some(&NSString::from_str(label)), mtm);
@@ -321,9 +330,12 @@ impl Anchors {
             button.setHidden(false);
             let frame = if let Some(b) = &a.button {
                 let inset = 5. + f64::from(b.offset);
-                let w = b
-                    .width
-                    .map_or_else(|| (width - 2. * inset).max(0.), f64::from);
+                let available = (width - 2. * inset).max(0.);
+                let mut w = b.width.map_or(available, f64::from);
+                if scale > 1. && b.width.is_some() && !b.style.icon_only {
+                    let needed = button.intrinsicContentSize().width.ceil() + 8.;
+                    w = w.max(needed).min(available);
+                }
                 let x = if b.trailing { width - inset - w } else { inset };
                 let y = first.origin.y + (first.size.height - 44.) / 2.;
                 CGRect::new(CGPoint::new(x, y), CGSize::new(w, 44.))
@@ -349,6 +361,20 @@ impl Anchors {
             count += 1;
         });
         headers.truncate(count);
+    }
+}
+
+fn scale_caption<A>(button: &UIButton, action: &TextAction<A>, scale: f64) {
+    let Some(b) = &action.button else { return };
+    if b.width.is_none() || b.style.icon_only {
+        return;
+    }
+    if let Some(title) = button.titleLabel() {
+        let face = super::super::style::font(b.style.text);
+        let size = f64::from(b.style.text.size.max(1)) * scale;
+        // SAFETY: The button owns its title on the UIKit thread and the label retains the font.
+        unsafe { title.setFont(Some(&face.fontWithSize(size))) };
+        button.invalidateIntrinsicContentSize();
     }
 }
 
