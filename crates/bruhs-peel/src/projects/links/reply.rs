@@ -201,7 +201,12 @@ impl Draft {
                 text_padding: Some((6, 5)),
                 ..Default::default()
             });
-            let card = column([row([field, submit]).gap(6).height(50).center_items(), bar])
+            let input = if self.active && self.retry().is_none() {
+                field.height(50)
+            } else {
+                row([field, submit]).gap(6).height(50).center_items()
+            };
+            let card = column([input, bar])
                 .gap(4)
                 .padding(8)
                 .background(composer.fill)

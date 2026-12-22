@@ -734,3 +734,41 @@ fn linked_project_approval_keeps_context_and_visible_decisions_at_small_sizes() 
     assert!(ui.node("linked-review").is_some());
     assert!(host.sent.lock().unwrap().is_empty());
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn linked_project_uses_the_running_action_instead_of_disabled_send() {
+    let (mut ui, host) = begin(true);
+    host.running.store(true, Relaxed);
+    open(&mut ui, 0);
+    finish(&mut ui);
+    assert!(ui.input(FIELD, Input::Edit("My follow-up".into())));
+    for (width, height) in [(1280., 820.), (790., 580.), (395., 460.)] {
+        ui.resize(width, height);
+        assert!(
+            ui.node("linked-send").is_none(),
+            "An active project still shows a disabled Send next to Stop"
+        );
+        let stop = ui.node("linked-stop").expect("interrupt");
+        assert_eq!(stop.control.name(), "Interrupt");
+        assert_eq!(stop.control.accessibility_label(), Some("Interrupt"));
+        assert!(stop.control.is_enabled());
+        assert!(
+            stop.bounds.x + stop.bounds.width <= width
+                && stop.bounds.y + stop.bounds.height <= height
+        );
+        assert!(stop.bounds.y >= ui.node(FIELD).unwrap().bounds.y);
+        press(&mut ui, "linked-stop");
+        assert!(ui.node("linked-stop-confirm").is_some());
+        assert!(ui.dismiss_dialog());
+    }
+    host.running.store(false, Relaxed);
+    press(&mut ui, "linked-refresh");
+    finish(&mut ui);
+    assert!(ui.node("linked-stop").is_none());
+    assert!(ui.node("linked-send").unwrap().control.is_enabled());
+    assert!(
+        matches!(&ui.node(FIELD).unwrap().control,Control::Editor{value,..} if value == "My follow-up")
+    );
+    assert!(host.actions.lock().unwrap().is_empty() && host.sent.lock().unwrap().is_empty());
+}

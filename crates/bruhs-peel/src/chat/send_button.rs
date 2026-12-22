@@ -51,59 +51,73 @@ impl Live {
         let enabled = available
             && invalid(thread).is_none()
             && (command == ComposerAction::Interrupt || self.can_send(thread));
-        let control = button("send", action_label(command), Action::Submit)
-            .enabled(enabled)
-            .height(height);
         if !cfg!(target_os = "macos") {
+            let control = button("send", action_label(command), Action::Submit)
+                .enabled(enabled)
+                .height(height);
             return (control.width(text_width), text_width);
         }
-        use crate::{appearance, icons};
-        use peel::{ControlStyle, Rgb, TextStyle};
-        let theme = appearance::theme();
-        let interrupt = command == ComposerAction::Interrupt;
-        let send = command == ComposerAction::Send;
-        let (icon, width) = match command {
-            ComposerAction::Send => (Some(icons::ARROW_UP), height),
-            ComposerAction::Interrupt => (Some(icons::SQUARE), if tight { height } else { 114 }),
-            ComposerAction::Resume => (None, 72),
-            _ => (None, 65),
-        };
-        let (fill, ink) = if interrupt {
-            (Rgb::from_hex(0xdf3f37), Rgb::from_hex(0xfef2f2))
-        } else {
-            (
-                Rgb::from_hex(appearance::prose().palette.accent[4]),
-                theme.window,
-            )
-        };
-        let (background, ink) = if enabled {
-            (fill, ink)
-        } else {
-            (
-                appearance::overlay(theme.surface, fill, 30),
-                appearance::overlay(theme.surface, ink, 30),
-            )
-        };
-        let name = if send {
-            "Send message"
-        } else {
-            bruhs_models::logic::follow_up::action_title(command)
-        };
-        let control = control
-            .width(width)
-            .background(background)
-            .corner_radius(height / 2)
-            .control_style(ControlStyle {
-                text: TextStyle {
-                    foreground: Some(ink),
-                    ..appearance::small_action()
-                },
-                icon_only: send || (interrupt && tight),
-                svg: icon.map(|path| appearance::icon(path, "").bytes),
-                svg_size: Some(if interrupt { 12 } else { 16 }),
-                accessibility_label: Some(name.into()),
-                ..Default::default()
-            });
-        (control, width)
+        mac_composer_button("send", Action::Submit, command, enabled, height, tight)
     }
+}
+
+pub(crate) fn mac_composer_button(
+    key: peel::Key,
+    action: Action,
+    command: ComposerAction,
+    enabled: bool,
+    height: u16,
+    tight: bool,
+) -> (View<Action>, u16) {
+    let control = button(key, action_label(command), action)
+        .enabled(enabled)
+        .height(height);
+    use crate::{appearance, icons};
+    use peel::{ControlStyle, Rgb, TextStyle};
+    let theme = appearance::theme();
+    let interrupt = command == ComposerAction::Interrupt;
+    let send = command == ComposerAction::Send;
+    let (icon, width) = match command {
+        ComposerAction::Send => (Some(icons::ARROW_UP), height),
+        ComposerAction::Interrupt => (Some(icons::SQUARE), if tight { height } else { 114 }),
+        ComposerAction::Resume => (None, 72),
+        _ => (None, 65),
+    };
+    let (fill, ink) = if interrupt {
+        (Rgb::from_hex(0xdf3f37), Rgb::from_hex(0xfef2f2))
+    } else {
+        (
+            Rgb::from_hex(appearance::prose().palette.accent[4]),
+            theme.window,
+        )
+    };
+    let (background, ink) = if enabled {
+        (fill, ink)
+    } else {
+        (
+            appearance::overlay(theme.surface, fill, 30),
+            appearance::overlay(theme.surface, ink, 30),
+        )
+    };
+    let name = if send {
+        "Send message"
+    } else {
+        bruhs_models::logic::follow_up::action_title(command)
+    };
+    let control = control
+        .width(width)
+        .background(background)
+        .corner_radius(height / 2)
+        .control_style(ControlStyle {
+            text: TextStyle {
+                foreground: Some(ink),
+                ..appearance::small_action()
+            },
+            icon_only: send || (interrupt && tight),
+            svg: icon.map(|path| appearance::icon(path, "").bytes),
+            svg_size: Some(if interrupt { 12 } else { 16 }),
+            accessibility_label: Some(name.into()),
+            ..Default::default()
+        });
+    (control, width)
 }

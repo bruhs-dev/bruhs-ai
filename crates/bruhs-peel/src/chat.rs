@@ -63,6 +63,7 @@ pub use secret::{Outcome as SecretOutcome, Secret};
 #[cfg(target_os = "macos")]
 mod board_tools;
 mod send_button;
+pub(crate) use send_button::mac_composer_button;
 mod setup;
 mod steer;
 mod thread_calls;

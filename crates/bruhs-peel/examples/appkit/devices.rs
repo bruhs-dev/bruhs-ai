@@ -669,6 +669,16 @@ fn advance(step: Step, directory: &Path) -> Option<Step> {
         }
         Step::Started => {
             assert!(editor().string().is_empty());
+            assert!(find_control(window, "linked-send").is_none());
+            let interrupt = control(window, "linked-stop");
+            assert_eq!(
+                interrupt
+                    .accessibilityLabel()
+                    .expect("running action")
+                    .to_string(),
+                "Interrupt"
+            );
+            assert!(interrupt.bounds().size.width >= 110.);
             let deny = control(window, "linked-decision-deny");
             assert!(deny
                 .accessibilityLabel()
@@ -766,6 +776,7 @@ fn advance(step: Step, directory: &Path) -> Option<Step> {
                 .string()
                 .to_string()
                 .contains("Cancelled"));
+            assert!(find_control(window, "linked-send").is_some());
             capture(window, directory, "linked-stopped");
             esc();
             let list = control(window, "linked-list")

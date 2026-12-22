@@ -136,11 +136,22 @@ impl Page {
             );
         }
         if c.active() {
-            buttons.push(
-                button("linked-stop", "Stop", show(Screen::Stop))
+            let stop = show(Screen::Stop);
+            buttons.push(if self.project_open() {
+                crate::chat::mac_composer_button(
+                    "linked-stop",
+                    stop,
+                    bruhs_models::logic::follow_up::ComposerAction::Interrupt,
+                    can_change,
+                    32,
+                    false,
+                )
+                .0
+            } else {
+                button("linked-stop", "Stop", stop)
                     .width(72)
-                    .enabled(can_change),
-            )
+                    .enabled(can_change)
+            });
         }
         if compact && buttons.len() > split {
             let actions = buttons.split_off(split);
