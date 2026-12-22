@@ -610,15 +610,14 @@ impl Mounted {
         let view = self.view();
         let resized = view.frame().size.width != bounds.size.width;
         let follow_resize = match (&self.widget, &node.control) {
-            (Widget::Document(v, shown, _), Control::Document { text, .. })
+            (Widget::Document(v, shown, _), Control::Document { text, style, .. })
                 if view.frame().size.height != bounds.size.height && !text.starts_at_top() =>
             {
                 shown
                     .borrow()
                     .as_ref()
                     .is_some_and(|old| text.appended_since(old).is_some())
-                    && v.contentOffset().y + v.bounds().size.height >= v.contentSize().height - 1.
-                    && v.selectedTextRange().as_ref().is_none_or(|s| s.isEmpty())
+                    && super::style::follows_end(v, style.as_deref())
             }
             _ => false,
         };
@@ -893,8 +892,12 @@ impl Mounted {
                             && text.utf16_len() > old.utf16_len()
                             && text.same_document(old)
                     })
-                    .and_then(|_| super::style::selected_line(v))
-                    .filter(|y| (0.0..v.bounds().size.height).contains(y));
+                    .filter(|_| {
+                        (style.as_ref().is_some_and(|s| s.scroll_to_end.is_some())
+                            && v.contentOffset().y > 1.)
+                            || v.selectedTextRange().is_some_and(|s| !s.isEmpty())
+                    })
+                    .map(|old| super::style::Suspended::capture(v, old));
                 let old_top = v.textContainerInset().top;
                 padding(
                     v,
@@ -915,6 +918,7 @@ impl Mounted {
                     theme,
                     restyle || (resized && !actions.is_empty()),
                     rescale,
+                    style.as_deref(),
                 );
                 if style.as_ref().is_some_and(|s| s.fit_document) {
                     let mut frame = bounds;
@@ -939,14 +943,8 @@ impl Mounted {
                     text,
                     changed || resized || restyle || shifted,
                 );
-                if let Some(delta) = history_anchor
-                    .and_then(|before| super::style::selected_line(v).map(|after| after - before))
-                {
-                    let mut offset = v.contentOffset();
-                    let bottom = (v.contentSize().height - v.bounds().size.height).max(0.);
-                    offset.y = (offset.y + delta).clamp(0., bottom);
-                    v.setContentOffset(offset);
-                    v.layoutIfNeeded();
+                if let Some(anchor) = history_anchor {
+                    anchor.restore(v, text);
                     buttons.sync(v, &self.target, actions, text, true);
                 }
                 if let Some(saved) = returning {

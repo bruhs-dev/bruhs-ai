@@ -128,11 +128,6 @@ fn position(view: &UITextView, units: usize) -> Option<Retained<UITextPosition>>
     view.positionFromPosition_offset(&view.beginningOfDocument(), isize::try_from(units).ok()?)
 }
 
-pub(super) fn selected_line(view: &UITextView) -> Option<f64> {
-    let selection = view.selectedTextRange().filter(|s| !s.isEmpty())?;
-    Some(view.caretRectForPosition(&selection.start()).origin.y - view.contentOffset().y)
-}
-
 pub(super) struct Suspended {
     text: TextSnapshot,
     reading: Option<Reading>,
@@ -142,7 +137,7 @@ impl Suspended {
     pub(super) fn capture(view: &UITextView, text: &TextSnapshot) -> Self {
         Self {
             text: text.clone(),
-            reading: (!follows_end(view)).then(|| Reading::capture(view, text, text)),
+            reading: (!follows_end(view, None)).then(|| Reading::capture(view, text, text)),
         }
     }
 
@@ -256,8 +251,13 @@ impl Reading {
     }
 }
 
-fn follows_end(view: &UITextView) -> bool {
-    view.contentOffset().y + view.bounds().size.height >= view.contentSize().height - 1.
+pub(super) fn follows_end(view: &UITextView, style: Option<&ControlStyle>) -> bool {
+    let threshold = if style.is_some_and(|s| s.scroll_to_end.is_some()) {
+        24.
+    } else {
+        1.
+    };
+    view.contentOffset().y + view.bounds().size.height >= view.contentSize().height - threshold
         && view.selectedTextRange().is_none_or(|s| s.isEmpty())
 }
 
@@ -299,7 +299,7 @@ pub(super) fn fit_buttons<A>(
     if active == *previous && (!layout_changed || active.is_empty()) {
         return false;
     }
-    let follow = layout_changed && !text.starts_at_top() && follows_end(view);
+    let follow = layout_changed && !text.starts_at_top() && follows_end(view, None);
     let reading = (!follow).then(|| Reading::capture(view, text, text));
     let storage = view.textStorage();
     for &start in previous.union(&active) {
@@ -365,6 +365,7 @@ pub fn document(
     theme: Option<Theme>,
     restyle: bool,
     rescale: bool,
+    style: Option<&ControlStyle>,
 ) {
     let previous = shown.as_ref().filter(|old| next.same_document(old));
     let preserve = !rescale && restyle && previous.is_some_and(|prev| prev.same_text(next));
@@ -378,7 +379,7 @@ pub fn document(
     }
     let selection = view.selectedTextRange();
     let storage = view.textStorage();
-    let follow = follows_end(view);
+    let follow = follows_end(view, style);
     let reveal_start = next.starts_at_top()
         && previous.is_some_and(|old| next.utf16_len() > old.utf16_len())
         && selection.as_ref().is_none_or(|s| s.isEmpty());

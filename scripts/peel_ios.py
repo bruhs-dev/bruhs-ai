@@ -137,6 +137,7 @@ def check_controls(uid, bundle, device, layout):
         ("paired-offline-resume", ["--paired", "--offline-resume"]),
         ("paired-read-only-resume", ["--paired", "--offline-resume", "--read-only-resume"]),
         ("pairing", ["--pairing"]),
+        ("paired-history-reading", ["--paired", "--history", "--history-reading"]),
         ("paired-history", ["--paired", "--history"]),
         ("paired-creation", ["--paired", "--creation"]),
         ("paired-sizing", ["--paired", "--sizing", "--rotate"]),
@@ -188,6 +189,7 @@ def check_controls(uid, bundle, device, layout):
             ("field-refresh", ["--field-refresh"]),
             ("paired-pin", ["--paired", "--grouped-directory", "--paired-pin"]),
             ("paired-working", ["--paired", "--grouped-directory", "--paired-working"]),
+            ("paired-history-reading", ["--paired", "--history", "--history-reading"]),
             ("paired-accessibility", ["--paired", "--sizing", "--rotate", "--accessibility-size"]),
         ])
     finally:
