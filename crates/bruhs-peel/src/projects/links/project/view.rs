@@ -28,6 +28,66 @@ impl Page {
         rows
     }
 
+    pub(in super::super) fn inline_decision(&self) -> Option<View<Action>> {
+        let c = &self.controls;
+        let [request] = c.approvals.as_slice() else {
+            return None;
+        };
+        if request.id.is_empty() || self.draft.locked() || self.draft.sending() || self.draft.fresh
+        {
+            return None;
+        }
+        let host = &self.sources[self.source].title;
+        let name = format!("Approve {} on {host}?", request.tool);
+        let (text, height) = c.preview.get_or_init(|| {
+            let json = serde_json::to_string_pretty(&request.input)
+                .unwrap_or_else(|_| request.input.to_string());
+            let lines = u16::try_from(json.lines().take(9).count()).unwrap_or(9);
+            let mut body = TextBuffer::default();
+            body.push(&json);
+            (
+                body.snapshot().start_at_top(true),
+                (lines * 18 + 16).clamp(58, 160),
+            )
+        });
+        let action = |id, label: &'static str, allow| {
+            appearance::controls()
+                .small_button(
+                    id,
+                    label,
+                    None,
+                    event(Edit::Decide(c.generation, allow)),
+                    bruhs_ui::controls::ButtonStyle::Outline,
+                    appearance::theme().window,
+                )
+                .accessibility(format!("{label} · {} on {host}", request.tool))
+                .width(if allow { 104 } else { 68 })
+        };
+        let theme = appearance::theme();
+        let card = column([
+            label("linked-decision-tool", name).height(24),
+            document("linked-decision-input", "Requested operation", text.clone()).height(*height),
+            row([
+                action("linked-decision-deny", "Deny", false),
+                action("linked-decision-allow", "Allow once", true),
+                peel::spacer(),
+            ])
+            .gap(8)
+            .height(32),
+        ])
+        .gap(6)
+        .padding(10)
+        .background(theme.window)
+        .corner_radius(8);
+        Some(
+            column([card])
+                .padding(1)
+                .background(appearance::card_ring(theme.window))
+                .corner_radius(9)
+                .height(*height + 90),
+        )
+    }
+
     pub(in super::super) fn project_bar(&self, t: &LinkedThreadSummary) -> View<Action> {
         self.project_toolbar(t, false).0
     }

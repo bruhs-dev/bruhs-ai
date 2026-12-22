@@ -662,6 +662,16 @@ fn advance(step: Step, directory: &Path) -> Option<Step> {
         }
         Step::Started => {
             assert!(editor().string().is_empty());
+            let deny = control(window, "linked-decision-deny");
+            assert!(deny
+                .accessibilityLabel()
+                .expect("deny label")
+                .to_string()
+                .contains("Run simulator build"));
+            let input = control(window, "linked-decision-input")
+                .downcast::<NSTextView>()
+                .expect("request input");
+            assert!(input.string().to_string().contains("Fixture iPhone"));
             capture(window, directory, "linked-started");
             let history = control(window, "linked-history")
                 .downcast::<NSTextView>()
@@ -695,8 +705,12 @@ fn advance(step: Step, directory: &Path) -> Option<Step> {
         }
         Step::RestoreApproval => {
             esc();
-            press(window, "linked-review");
-            press(window, "linked-approval-deny");
+            if std::env::var_os("PEEL_PROBE_INLINE_DECISION").is_some() {
+                press(window, "linked-decision-deny");
+            } else {
+                press(window, "linked-review");
+                press(window, "linked-approval-deny");
+            }
             Some(Step::Running)
         }
         Step::Running => {

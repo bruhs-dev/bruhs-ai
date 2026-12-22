@@ -253,6 +253,52 @@ fn new_thread_requires_authorized_inventory_and_discard_removes_the_unsent_row()
     assert!(host.sent.lock().expect("fixture").is_empty());
 }
 #[test]
+fn linked_project_shows_the_pending_request_and_revalidates_each_inline_decision() {
+    let (mut ui, host) = begin(true);
+    host.running.store(true, Relaxed);
+    open(&mut ui, 0);
+    finish(&mut ui);
+    let key = "linked-decision-input";
+    let Some(Control::Document { text, .. }) = ui.node(key).map(|n| &n.control) else {
+        panic!("The project hid the pending request behind Review")
+    };
+    assert!(text.text().contains("Simulator"));
+    let btn = "linked-decision-allow";
+    let Control::Button { action, .. } = &ui.node(btn).unwrap().control else {
+        panic!()
+    };
+    let stale = action.clone();
+    assert!(ui.node("linked-history").unwrap().bounds.height > 250.);
+    assert!(ui.node(key).unwrap().bounds.y < ui.node(btn).unwrap().bounds.y);
+    assert!(ui.node(btn).unwrap().bounds.y < ui.node(FIELD).unwrap().bounds.y);
+    ui.resize(395., 460.);
+    assert!(ui.node(btn).is_none());
+    assert!(ui.node("linked-review").is_some());
+    press(&mut ui, "linked-review");
+    ui.dispatch(stale.clone());
+    assert!(ui
+        .take_requests()
+        .into_iter()
+        .all(|r| r.key() != Some(WORK)));
+    assert!(ui.dismiss_dialog());
+    ui.resize(1250., 810.);
+    ui.dispatch(stale);
+    assert!(ui
+        .take_requests()
+        .into_iter()
+        .all(|r| r.key() != Some(WORK)));
+    press(&mut ui, "linked-decision-deny");
+    run(&mut ui, WORK);
+    finish(&mut ui);
+    let actions = host.actions.lock().unwrap();
+    assert!(
+        matches!(&actions[..],[Decision::Approval{expected,allow:false}]if expected.id=="build-review" && expected.input["target"]=="Simulator")
+    );
+    drop(actions);
+    assert!(host.sent.lock().unwrap().is_empty());
+}
+
+#[test]
 fn reviewed_actions_reject_old_confirmations_and_changed_hosts() {
     let (mut ui, host) = begin(true);
     host.running.store(true, Relaxed);

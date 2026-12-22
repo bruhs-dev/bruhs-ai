@@ -113,6 +113,9 @@ impl Page {
         } else {
             messages.push(self.project_document(history));
             if let Some(t) = self.project_target() {
+                if !compact && bounds.height >= 680. {
+                    messages.extend(self.inline_decision());
+                }
                 let (bar, height) = self.project_toolbar(t, compact);
                 messages.push(self.draft.workspace_composer(shortcut, bar, height));
             } else if self.draft.composing() {
