@@ -103,7 +103,7 @@ fn catalog_drops_late_reads_during_host_switch_and_thread_navigation() {
     let second = Fake::default();
     let hosts = vec![
         directory_endpoint("Laptop", first.clone()),
-        directory_endpoint("Office", second.clone()),
+        directory_endpoint("Office", second),
     ];
     let mut ui = directory(Paired::new(move || Ok(hosts.clone())));
     finish(&mut ui);
