@@ -259,11 +259,11 @@ fn inbox_step(step: usize, captures: Option<std::path::PathBuf>) {
                         assert_eq!(list.selectedRow(), 1);
                         press(&window,"mail-drafts");
                     }
-                    10|13 => {
+                    10|13|16 => {
                         let list=control(&window,"mail-draft-list").downcast::<objc2_app_kit::NSTableView>().expect("saved drafts");
-                        assert_eq!(list.numberOfRows(),2);
-                        assert!(window.makeFirstResponder(Some(&list)));
-                        let index=usize::from(step==13);
+                        assert_eq!(list.numberOfRows(),3);
+                        assert!(window.firstResponder().as_deref()==Some(&*list));
+                        let index=(step-10)/3;
                         list.selectRowIndexes_byExtendingSelection(&objc2_foundation::NSIndexSet::indexSetWithIndex(index),false);
                         enter(&window);
                     }
@@ -279,7 +279,28 @@ fn inbox_step(step: usize, captures: Option<std::path::PathBuf>) {
                         let message=control(&window,"mail-write-status").downcast::<NSTextField>().expect("recovery status");
                         assert!(message.stringValue().to_string().contains(if step==12 {"cancelled"}else{"accepted"}));
                         assert_eq!(find_control(&window,"mail-attach").is_some(),step==12);
+                        let target=if step==12 {"mail-write-body"} else {"mail-write-back"};
+                        assert!(window.firstResponder().as_deref()==Some(&*control(&window,target)));
+                        if step==15 {
+                            save("accepted.png");
+                        }
                         press(&window,"mail-write-back");
+                    }
+                    17 => {
+                        assert!(window.firstResponder().as_deref()==Some(&*control(&window,"mail-check-send")));
+                        for key in ["mail-write-body","mail-send","mail-check-sent","mail-cancel-send"] {
+                            assert!(find_control(&window,key).is_none());
+                        }
+                        let error=control(&window,"mail-write-error").downcast::<NSTextField>().expect("unconfirmed warning");
+                        assert!(error.stringValue().to_string().contains("Nothing will be resent"));
+                        save("interrupted.png");
+                        window.setContentSize(objc2_foundation::NSSize::new(510., 440.));
+                        save("interrupted-compact.png");
+                        send_key(&window, " ", 49, Mod::empty());
+                    }
+                    18 => {
+                        verify_recovered(&window, save);
+                        send_key(&window, "\u{1b}", 53, Mod::empty());
                     }
                     _ => {
                         press(&window,"mail-write-back");
@@ -295,7 +316,7 @@ fn inbox_step(step: usize, captures: Option<std::path::PathBuf>) {
                 }
             })
             .is_ok();
-            if !ok || step == 16 {
+            if !ok || step == 19 {
                 std::process::exit(i32::from(!ok));
             }
             inbox_step(step + 1, captures);
@@ -420,4 +441,46 @@ fn verify_preview(window: &objc2_app_kit::NSWindow) {
     let held=NSEvent::keyEventWithType_location_modifierFlags_timestamp_windowNumber_context_characters_charactersIgnoringModifiers_isARepeat_keyCode(NSEventType::KeyDown,objc2_foundation::NSPoint::new(0.,0.),Mod::Control,0.,window.windowNumber(),None,&chars,&chars,true,36).expect("held Return");
     window.sendEvent(&held);
     assert!(find_control(window, "mail-send").is_some());
+}
+
+fn verify_recovered(window: &objc2_app_kit::NSWindow, save: impl Fn(&str)) {
+    use objc2_app_kit::{NSAccessibility, NSButton};
+    use objc2_foundation::NSSize;
+    let body = control(window, "mail-write-body")
+        .downcast::<NSTextView>()
+        .expect("newer draft body");
+    assert!(window.firstResponder().as_deref() == Some(&*body));
+    assert_eq!(body.string().to_string(), "Tuesday works for me.");
+    assert!(body.isEditable());
+    let name = control(window, "mail-file-name")
+        .downcast::<NSTextField>()
+        .expect("attachment");
+    assert!(name.stringValue().to_string().contains("sample.txt"));
+    let review = control(window, "mail-review")
+        .downcast::<NSButton>()
+        .expect("review");
+    assert!(!review.isEnabled());
+    for key in ["mail-check-send", "mail-write-error", "mail-send"] {
+        assert!(find_control(window, key).is_none());
+    }
+    let status = control(window, "mail-write-status")
+        .downcast::<NSTextField>()
+        .expect("acceptance status");
+    let text = status.stringValue().to_string();
+    assert!(
+        text.contains("Newer edits remain a draft") && text.contains("delivery is not confirmed")
+    );
+    assert_eq!(
+        NSAccessibility::accessibilityLabel(&*status)
+            .expect("status label")
+            .to_string(),
+        format!("Draft status, {text}")
+    );
+    save("newer-compact.png");
+    assert!(status.visibleRect().size.height >= status.fittingSize().height);
+    assert!(control(window, "mail-save").visibleRect().size.height >= 24.);
+    assert!(body.visibleRect().size.height >= 50.);
+    window.setContentSize(NSSize::new(1280., 900.));
+    save("newer.png");
+    println!("AppKit interrupted send checked from keyboard, accepted version identified and newer edits preserved");
 }

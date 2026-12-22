@@ -698,3 +698,215 @@ async fn connected_inbox_attachment_persists_exact_bytes_before_upload_and_unlin
     assert_eq!(requests[5].method, "PUT");
     assert_eq!(requests[6].method, "DELETE");
 }
+
+#[tokio::test]
+async fn connected_inbox_reopening_an_interrupted_send_reads_only_its_status_once() {
+    let server = MockServer::start().await;
+    let client = ServerClient::new(server.uri(), server.uri()).unwrap();
+    let dir = bruhs_os::temp::tempdir().unwrap();
+    let db = dir.path().join("pending.sqlite3");
+    let mut v =
+        DeviceDraft::from_server(device(&client), ServiceProvider::Gmail, remote(3)).unwrap();
+    v.pending_send = Some(MailSendRequest {
+        host_id: "host".into(),
+        connection_id: "old".into(),
+        operation_id: "pending".into(),
+        revision: 3,
+        digest: "reviewed".into(),
+    });
+    let store = MailDeviceStore::open(&db).await.unwrap();
+    store.save(v, None, vec![]).await.unwrap();
+    drop(store);
+    Mock::given(method("GET"))
+        .and(path("/api/mail/mailboxes/box/sends/pending"))
+        .and(query_param("host_id", "host"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(status(MailDispatchState::Accepted)))
+        .mount(&server)
+        .await;
+    let store = MailDeviceStore::open(&db).await.unwrap();
+    let result = run(
+        &client,
+        store.clone(),
+        request(Operation::Open("client".into())),
+    )
+    .await;
+    let draft = result.compose.unwrap().draft.unwrap();
+    assert!(
+        draft.consumed && !draft.pending,
+        "Reopening an interrupted send did not resolve its saved operation"
+    );
+    assert_eq!(result.error, None);
+    assert_eq!(draft.content, value());
+    assert_eq!(draft.reply, remote(3).reply);
+    let requests = server.received_requests().await.unwrap();
+    assert_eq!(requests.len(), 1);
+    assert_eq!(requests[0].method, "GET");
+    assert!(store.list(device(&client), 0).await.unwrap().is_empty());
+    let saved = store
+        .load(device(&client), "client".into())
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(saved.value.pending_send.is_none());
+    assert!(saved.value.consumed());
+}
+
+#[tokio::test]
+async fn connected_inbox_status_refresh_rejects_a_different_draft_and_keeps_local_pending() {
+    let server = MockServer::start().await;
+    let client = ServerClient::new(server.uri(), server.uri()).unwrap();
+    let dir = bruhs_os::temp::tempdir().unwrap();
+    let store = MailDeviceStore::open(dir.path().join("guard.sqlite3"))
+        .await
+        .unwrap();
+    let local = pending(&client, &store, MailDispatchState::Uncertain).await;
+    let mut wrong = status(MailDispatchState::Accepted);
+    wrong.draft_id = "other-draft".into();
+    Mock::given(method("GET"))
+        .and(path("/api/mail/mailboxes/box/sends/pending"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(wrong))
+        .mount(&server)
+        .await;
+    let result = run(
+        &client,
+        store.clone(),
+        request(Operation::Status {
+            client: "client".into(),
+            local,
+        }),
+    )
+    .await;
+    assert!(
+        result.error.is_some(),
+        "Status from another draft cleared the interrupted operation"
+    );
+    let saved = store
+        .load(device(&client), "client".into())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(saved.revision, local);
+    assert!(saved.value.pending_send.is_some());
+    assert_eq!(
+        saved.value.latest_send.unwrap().state,
+        MailDispatchState::Uncertain
+    );
+    assert_eq!(server.received_requests().await.unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn connected_inbox_interrupted_send_hides_the_old_receipt_and_retry_keeps_new_edits() {
+    let server = MockServer::start().await;
+    let client = ServerClient::new(server.uri(), server.uri()).unwrap();
+    let dir = bruhs_os::temp::tempdir().unwrap();
+    let store = MailDeviceStore::open(dir.path().join("retry.sqlite3"))
+        .await
+        .unwrap();
+    let mut v =
+        DeviceDraft::from_server(device(&client), ServiceProvider::Gmail, remote(3)).unwrap();
+    let mut earlier = status(MailDispatchState::Rejected);
+    earlier.operation_id = "previous".into();
+    v.latest_send = Some(earlier);
+    v.pending_send = Some(MailSendRequest {
+        host_id: "host".into(),
+        connection_id: "old".into(),
+        operation_id: "pending".into(),
+        revision: 3,
+        digest: "reviewed".into(),
+    });
+    v.dirty = true;
+    v.content.body = "New edits".into();
+    let local = store.save(v, None, vec![]).await.unwrap().revision;
+    let interrupted = run(
+        &client,
+        store.clone(),
+        request(Operation::Open("client".into())),
+    )
+    .await;
+    let draft = interrupted.compose.unwrap().draft.unwrap();
+    assert!(
+        draft.pending && draft.latest.is_none(),
+        "An older send receipt was presented for an interrupted operation"
+    );
+    assert_eq!(interrupted.error.as_deref(), Some(UNCONFIRMED));
+    assert_eq!(draft.local, Some(local));
+    assert_eq!(draft.content.body, "New edits");
+    Mock::given(method("GET"))
+        .and(path("/api/mail/mailboxes/box/sends/pending"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(status(MailDispatchState::Accepted)))
+        .mount(&server)
+        .await;
+    let retry = run(
+        &client,
+        store.clone(),
+        request(Operation::Status {
+            client: "client".into(),
+            local,
+        }),
+    )
+    .await;
+    assert_eq!(retry.error, None);
+    let restored = retry.compose.unwrap().draft.unwrap();
+    assert!(restored.dirty && !restored.pending && !restored.consumed);
+    assert_eq!(restored.content.body, "New edits");
+    assert_eq!(restored.reply, remote(3).reply);
+    assert_eq!(restored.latest.unwrap().state, MailDispatchState::Accepted);
+    assert_eq!(store.list(device(&client), 0).await.unwrap().len(), 1);
+    let requests = server.received_requests().await.unwrap();
+    assert_eq!(requests.len(), 2);
+    assert!(requests
+        .iter()
+        .all(|r| r.method == "GET" && r.url.path() == "/api/mail/mailboxes/box/sends/pending"));
+}
+
+#[tokio::test]
+async fn connected_inbox_reopens_a_dispatching_operation_but_never_queries_another_host() {
+    for same_host in [true, false] {
+        let server = MockServer::start().await;
+        let client = ServerClient::new(server.uri(), server.uri()).unwrap();
+        let dir = bruhs_os::temp::tempdir().unwrap();
+        let store = MailDeviceStore::open(dir.path().join("dispatch.sqlite3"))
+            .await
+            .unwrap();
+        let revision = pending(&client, &store, MailDispatchState::Dispatching).await;
+        if !same_host {
+            let row = store
+                .load(device(&client), "client".into())
+                .await
+                .unwrap()
+                .unwrap();
+            let mut value = row.value;
+            value.pending_send.as_mut().unwrap().host_id = "other".into();
+            store.save(value, Some(revision), vec![]).await.unwrap();
+        }
+        Mock::given(method("GET"))
+            .and(path("/api/mail/mailboxes/box/sends/pending"))
+            .and(query_param("host_id", "host"))
+            .respond_with(
+                ResponseTemplate::new(200).set_body_json(status(MailDispatchState::Queued)),
+            )
+            .mount(&server)
+            .await;
+        let result = run(
+            &client,
+            store.clone(),
+            request(Operation::Open("client".into())),
+        )
+        .await;
+        let draft = result.compose.unwrap().draft.unwrap();
+        assert!(draft.pending && !draft.consumed);
+        let received = server.received_requests().await.unwrap();
+        if same_host {
+            assert_eq!(received.len(), 1);
+            assert_eq!(result.error, None);
+            assert_eq!(draft.latest.unwrap().state, MailDispatchState::Queued);
+            let reopened = run(&client, store, request(Operation::Open("client".into()))).await;
+            assert!(reopened.compose.unwrap().draft.unwrap().pending);
+            assert_eq!(server.received_requests().await.unwrap().len(), 1);
+        } else {
+            assert!(received.is_empty());
+            assert!(draft.latest.is_none());
+            assert_eq!(result.error.as_deref(), Some(CHANGED));
+        }
+    }
+}

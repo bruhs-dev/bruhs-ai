@@ -327,15 +327,6 @@ impl Composer {
             }
             if matches!(sent, Operation::Open(_)) {
                 self.generation += 1;
-                if visible {
-                    cx.focus(if draft.pending {
-                        "mail-check-send"
-                    } else if draft.consumed {
-                        "mail-write-back"
-                    } else {
-                        "mail-write-body"
-                    });
-                }
             }
             if visible && self.error.is_none() && matches!(sent, Operation::Review { .. }) {
                 let review = result.and_then(|r| r.review.as_ref());
@@ -361,6 +352,23 @@ impl Composer {
             }
             self.error
                 .get_or_insert_with(|| "Couldn’t verify the saved draft. Reopen it.".into());
+        }
+        if visible
+            && !self.closing
+            && matches!(
+                sent,
+                Operation::Open(_) | Operation::Status { .. } | Operation::Recovery { .. }
+            )
+        {
+            if let Some(draft) = &self.draft {
+                cx.focus(if draft.pending {
+                    "mail-check-send"
+                } else if draft.consumed {
+                    "mail-write-back"
+                } else {
+                    "mail-write-body"
+                });
+            }
         }
         let close = self.closing && !self.changed;
         self.closing = false;

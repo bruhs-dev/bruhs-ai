@@ -71,10 +71,11 @@ impl Composer {
         }
         if let Some(draft) = &self.draft {
             let status = self.status(draft);
+            let lines = appearance::wrapped_lines(status, width - 32., 7.2).clamp(1, 4);
             parts.push(
                 caption("mail-write-status", status)
                     .accessibility(format!("Draft status, {status}"))
-                    .height(if narrow && status.len() > 46 { 44 } else { 28 }),
+                    .height(8 + lines * 20),
             );
             if let Some(review) = &self.review {
                 self.preview(&mut parts, review, width, height);
@@ -377,25 +378,27 @@ impl Composer {
             Some(Operation::Review { .. }) => "Preparing preview…",
             Some(Operation::Approve { .. }) => "Sending the reviewed email…",
             Some(Operation::Status { .. }) => "Checking send status…",
-            _ if draft.pending
-                || draft.consumed
-                || (!draft.dirty
-                    && draft
-                        .latest
-                        .as_ref()
-                        .is_some_and(|status| status.draft_revision == draft.revision)) =>
-            {
-                draft
-                    .latest
-                    .as_ref()
-                    .map_or("Check send status before continuing.", |s| {
-                        mail_dispatch_message(s.state, false)
-                    })
+            _ => self.saved_status(draft),
+        }
+    }
+
+    fn saved_status(&self, draft: &Draft) -> &'static str {
+        if let Some(status) = &draft.latest {
+            let newer = draft.dirty || status.draft_revision != draft.revision;
+            if !newer || draft.pending || status.state == MailDispatchState::Accepted {
+                return mail_dispatch_message(status.state, newer);
             }
-            _ if self.changed => "Changes waiting to save.",
-            _ if draft.local.is_none() => "Edits save automatically.",
-            _ if draft.dirty => "Saved on this device.",
-            _ => "Saved on this device and the mail server.",
+        }
+        if draft.pending {
+            "The send needs checking. It will not be sent again automatically."
+        } else if self.changed {
+            "Changes waiting to save."
+        } else if draft.local.is_none() {
+            "Edits save automatically."
+        } else if draft.dirty {
+            "Saved on this device."
+        } else {
+            "Saved on this device and the mail server."
         }
     }
 }

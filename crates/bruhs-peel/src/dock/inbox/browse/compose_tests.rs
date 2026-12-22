@@ -621,3 +621,94 @@ fn connected_inbox_saved_reply_can_leave_through_folders_but_pending_edits_canno
     assert_eq!(ui.model().dock.inbox.browse.filter, InboxFilter::Unread);
     assert_eq!(ui.take_focus(), Some(QUERY));
 }
+
+#[test]
+fn connected_inbox_recovered_acceptance_preserves_newer_edits_and_moves_focus() {
+    for newer in [true, false] {
+        let mut ui = desktop(move |r| {
+            let InboxRequest::Compose(request) = r else {
+                return answer(r);
+            };
+            let pending = match request.operation {
+                mail::Operation::List { .. } => {
+                    return InboxData {
+                        compose: Some(Box::new(mail::Result {
+                            drafts: Some(mail::Listing {
+                                page: 0,
+                                revision: None,
+                                more: false,
+                                rows: vec![mail::PageRow {
+                                    client: "interrupted".into(),
+                                    subject: "Delivery".into(),
+                                    recipients: "team@example.test".into(),
+                                    pending: true,
+                                    device: true,
+                                }],
+                            }),
+                            ..Default::default()
+                        })),
+                        ..Default::default()
+                    }
+                }
+                mail::Operation::Open(id) if id == "interrupted" => true,
+                mail::Operation::Status { client, local: 4 } if client == "interrupted" => false,
+                _ => panic!("Expected status reads only"),
+            };
+            let mut draft = saved(
+                "interrupted".into(),
+                None,
+                MailComposeContent {
+                    body: "Tuesday works for me.".into(),
+                    ..Default::default()
+                },
+                4,
+            );
+            draft.dirty = newer;
+            draft.pending = pending;
+            draft.consumed = !pending && !newer;
+            if !pending {
+                draft.latest = Some(MailSendStatus {
+                    host_id: "host".into(),
+                    mailbox_id: "a".into(),
+                    operation_id: "operation".into(),
+                    draft_id: "draft".into(),
+                    draft_revision: 4,
+                    state: MailDispatchState::Accepted,
+                    provider_message_id: None,
+                    provider_thread_id: None,
+                    problem: None,
+                });
+            }
+            data(draft, None)
+        });
+        launch(&mut ui);
+        for key in ["mail-drafts", "mail-draft-list"] {
+            assert!(ui.input(key, Input::Activate));
+            settle(&mut ui);
+        }
+        assert_eq!(ui.take_focus(), Some("mail-check-send"));
+        assert!(ui.input("mail-check-send", Input::Activate));
+        settle(&mut ui);
+        assert!(
+            ui.node("mail-write-status").unwrap().control.name()
+                == mail_dispatch_message(MailDispatchState::Accepted, newer),
+            "Restored acceptance did not distinguish the reviewed version from newer edits"
+        );
+        assert_eq!(
+            ui.take_focus(),
+            Some(if newer {
+                "mail-write-body"
+            } else {
+                "mail-write-back"
+            })
+        );
+        assert!(ui.node("mail-send").is_none());
+        assert!(ui.node("mail-check-send").is_none());
+        if newer {
+            assert_eq!(field(&ui, "mail-write-body"), "Tuesday works for me.");
+            assert!(!ui.input("mail-review", Input::Activate));
+        } else {
+            assert!(ui.node("mail-write-body").is_none());
+        }
+    }
+}

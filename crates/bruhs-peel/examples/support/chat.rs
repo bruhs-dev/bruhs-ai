@@ -684,6 +684,9 @@ fn saved_mail(
             assert_eq!(request.scope.mailbox, "box-a");
             assert_eq!(request.scope.provider, Gmail);
             if let Some(recovery) = mail_recovery(&request.operation) {
+                if matches!(&request.operation, draft::Operation::Open(id) if id == "interrupted") {
+                    data.error = Some("Sending could not be confirmed. Check send status. Nothing will be resent.".into());
+                }
                 data.compose = Some(Box::new(recovery));
                 return Some(data);
             }
@@ -854,7 +857,7 @@ fn mail_recovery(op: &bruhs_peel::chat::mail::Operation) -> Option<bruhs_peel::c
                 page: 0,
                 revision: Some(2),
                 more: false,
-                rows: ["queued", "uncertain"]
+                rows: ["queued", "uncertain", "interrupted"]
                     .into_iter()
                     .map(|id| PageRow {
                         client: id.into(),
@@ -875,6 +878,9 @@ fn mail_recovery(op: &bruhs_peel::chat::mail::Operation) -> Option<bruhs_peel::c
                 State::Uncertain
             },
         ),
+        Operation::Status { client, local: 1 } if client == "interrupted" => {
+            (client, State::Accepted)
+        }
         Operation::Recovery {
             client,
             operation,
@@ -911,10 +917,10 @@ fn mail_recovery(op: &bruhs_peel::chat::mail::Operation) -> Option<bruhs_peel::c
             attachments: vec!["server-file".into()],
             ..Default::default()
         },
-        dirty: false,
+        dirty: id == "interrupted",
         pending: matches!(state, State::Queued | State::Uncertain),
-        consumed: state == State::Accepted,
-        latest: Some(MailSendStatus {
+        consumed: state == State::Accepted && id != "interrupted",
+        latest: (id != "interrupted" || state == State::Accepted).then(|| MailSendStatus {
             host_id: "host-a".into(),
             mailbox_id: "box-a".into(),
             operation_id: id.clone(),
