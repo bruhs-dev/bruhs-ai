@@ -111,6 +111,30 @@ pub(super) fn catalog() -> Catalog {
     catalog
 }
 
+fn verify_status(root: &UIView, expected: &str) {
+    let label = control(root, "status")
+        .expect("thread status")
+        .downcast::<UILabel>()
+        .expect("status label");
+    assert_eq!(label.text().expect("visible status").to_string(), expected);
+    assert_eq!(
+        label
+            .accessibilityLabel(root.mtm())
+            .expect("spoken status")
+            .to_string(),
+        expected
+    );
+    let mut size = label.bounds().size;
+    size.width = f64::MAX;
+    let needed = label.sizeThatFits(size);
+    assert!(needed.width <= label.bounds().size.width + 1.);
+    println!(
+        "PEEL_RESUME status={expected} width={} required_width={}",
+        label.bounds().size.width,
+        needed.width
+    );
+}
+
 fn verify_anchor(history: &UITextView, anchor: NSRange) -> f64 {
     assert_eq!(selected(history), anchor);
     assert_eq!(
@@ -213,6 +237,7 @@ pub(super) fn check(root: &UIView) -> Option<&'static str> {
         assert_eq!(text.matches(DELTA).count(), 1);
         let y = verify_anchor(&history, anchor);
         if !DELIVERED.replace(true) {
+            verify_status(root, "Atlas");
             println!(
                 "PEEL_RESUME updated_ms={} selected_y={y} draft={}",
                 active.elapsed().as_millis(),
@@ -239,6 +264,7 @@ pub(super) fn check(root: &UIView) -> Option<&'static str> {
     }
     if FALLBACK_TIME.get().is_none() {
         FALLBACK_TIME.set(Some(opened.elapsed()));
+        verify_status(root, "Offline");
     }
     if INACTIVE.get().is_none() && review::hold_at("offline") {
         return None;

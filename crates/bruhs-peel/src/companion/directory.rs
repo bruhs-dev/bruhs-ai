@@ -654,11 +654,13 @@ impl Inbox {
     }
 
     pub(super) fn offline(&self) -> bool {
-        self.pages.connection.is_some()
-            && self
-                .outbox
-                .as_ref()
-                .map_or(self.read_offline, |queue| queue.offline)
+        self.pages.connection.is_some() && self.thread_offline()
+    }
+
+    pub(super) fn thread_offline(&self) -> bool {
+        self.outbox
+            .as_ref()
+            .map_or(self.read_offline, |queue| queue.offline)
     }
 
     fn can_reconnect(&self) -> bool {

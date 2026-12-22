@@ -255,6 +255,7 @@ fn check_cached(root: &UIView, mode: &'static str) -> Option<&'static str> {
         }
         1 => {
             control(root, "history")?;
+            assert_eq!(spoken(root, "status"), "Garden");
             if std::env::args().any(|arg| arg == "--capture-thread") && hold_at("thread-online") {
                 return None;
             }
@@ -267,6 +268,7 @@ fn check_cached(root: &UIView, mode: &'static str) -> Option<&'static str> {
             }
             assert!(control(root, "unavailable").is_none());
             assert!(control(root, "message").is_none());
+            assert_eq!(spoken(root, "status"), "Offline");
             if std::env::args().any(|arg| arg == "--capture-thread") && hold_at("thread-offline") {
                 return None;
             }

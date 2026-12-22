@@ -215,3 +215,66 @@ fn offline_read_only_history_requires_a_current_grant() {
         assert!(ui.take_requests().is_empty());
     }
 }
+
+#[test]
+fn phone_header_reports_read_only_outages_and_restores_the_project_after_refresh() {
+    use crate::companion::outbox::{Outbox, State};
+    struct Header(Inbox);
+    impl App for Header {
+        type Action = Action;
+        fn view(&self) -> View<Action> {
+            column(self.0.phone_header(
+                &self.0.threads[0],
+                Rect {
+                    width: 390.,
+                    height: 844.,
+                    ..Default::default()
+                },
+            ))
+        }
+        fn update(&mut self, event: Action, cx: &mut Context<Action>) {
+            self.0.update(event, cx);
+        }
+    }
+    let mut model = inbox(false, "");
+    model.read_only = true;
+    model
+        .pages
+        .connection
+        .as_mut()
+        .unwrap()
+        .device
+        .scopes
+        .insert(MobileScope::Diff);
+    let Some(History::Ready(page)) = &model.history else {
+        unreachable!()
+    };
+    let page = Arc::new(page.source().clone());
+    let mut ui = Session::new(Header(model), 390., 844.);
+    assert_eq!(ui.node("status").unwrap().control.name(), "local");
+    assert!(ui.node("view-diff").is_some());
+    ui.dispatch(Action::Read(0, None, None));
+    assert_eq!(
+        ui.node("status").unwrap().control.name(),
+        "Offline",
+        "the read-only thread header still shows the project while offline"
+    );
+    assert!(ui.node("view-diff").is_none());
+    assert!(ui.node("refresh").is_some());
+    ui.dispatch(Action::Read(0, None, Some(page)));
+    assert_eq!(ui.node("status").unwrap().control.name(), "local");
+    assert!(ui.node("view-diff").is_some());
+
+    let mut unpaired = inbox(true, "Keep this draft");
+    unpaired.pages.connection = None;
+    let mut queue = Outbox::new(
+        Arc::new(|_| Ok(State::default())),
+        Arc::new(|| panic!("no queued work")),
+        Arc::new(|_, _| panic!("no delivery")),
+    )
+    .unwrap();
+    queue.set_offline(true);
+    unpaired.outbox = Some(queue);
+    let ui = Session::new(Header(unpaired), 390., 844.);
+    assert_eq!(ui.node("status").unwrap().control.name(), "Offline");
+}

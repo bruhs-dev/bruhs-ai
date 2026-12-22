@@ -158,7 +158,7 @@ impl Inbox {
     pub(super) fn phone_header(&self, thread: &MobileThread, bounds: Rect) -> Vec<View<Action>> {
         let p = crate::appearance::prose_for(self.mode);
         let theme = crate::appearance::theme_for(self.mode);
-        let offline = self.outbox.as_ref().is_some_and(|q| q.offline);
+        let offline = self.thread_offline();
         let subtitle = if offline {
             "Offline"
         } else if thread.state != MobileThreadState::Idle || thread.needs_answer {
