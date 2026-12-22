@@ -725,3 +725,70 @@ fn meeting_owner_delete_refuses_replacement_before_dispatch_or_during_commit() {
         );
     }
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn meeting_history_distinguishes_same_title_recordings_without_opening_them() {
+    let dir = bruhs_os::temp::tempdir().unwrap();
+    let path = fixture(dir.path());
+    setup_recordings(&path);
+    let mut data = read(&path);
+    let april = &mut data["meeting_cache"]["records"]["april"];
+    april["thread_id"] = json!("private-id");
+    april["ended_at_ms"] = json!(1800001);
+    april["summary"] = json!({"tldr":"Water the orchard. Hidden sentence.","topics":[],"decisions":[],"action_items":[{"text":"Buy seeds"}]});
+    data["meeting_cache"]["records"]["may"]["status"] = json!("failed");
+    fs::write(&path, data.to_string()).unwrap();
+    let mut ui = saved_meetings(dir.path(), &path, false);
+    press(&mut ui, "meeting-summary-close");
+    let list = ui.node("meeting-history").unwrap();
+    let Control::List { rows, .. } = &list.control else {
+        panic!()
+    };
+    let a = rows.items()[1].display_text(" ");
+    let other = rows.items()[0].display_text(" ");
+    assert!(
+        a.contains("Water the orchard.") && !a.contains("Hidden sentence."),
+        "The meeting list omits the summary preview"
+    );
+    assert!(
+        a.contains("Ended")
+            && a.contains("30m 0s")
+            && a.contains("1 action item")
+            && a.contains("has a chat"),
+        "{a}"
+    );
+    assert!(!a.contains("private-id"));
+    assert!(other.contains("Failed") && !other.contains("orchard"));
+    assert_eq!(rows.items()[0].label, rows.items()[1].label);
+    assert_eq!(list.selected, Some(rows.items()[1].id));
+    assert_eq!(read(&path), data);
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn meeting_history_updates_the_original_row_after_generating_a_summary() {
+    let dir = bruhs_os::temp::tempdir().unwrap();
+    let owner = Arc::new(setup(dir.path()));
+    let mut ui = open_detail(dir.path(), &owner, &Sent::default());
+    press(&mut ui, "meeting-generate");
+    step(&mut ui);
+    assert_eq!(owner.calls(), ["focus", "generate"]);
+    press(&mut ui, "meeting-summary-close");
+    let list = ui.node("meeting-history").unwrap();
+    let Control::List { rows, .. } = &list.control else {
+        panic!()
+    };
+    assert!(
+        rows.items()[1]
+            .display_text(" ")
+            .contains("Water the orchard"),
+        "Returning to the meeting list lost the newly saved summary"
+    );
+    assert!(!rows.items()[0]
+        .display_text(" ")
+        .contains("Water the orchard"));
+    assert_eq!(list.selected, Some(rows.items()[1].id));
+    assert_eq!(ui.take_focus(), Some("meeting-history"));
+    assert_eq!(owner.calls(), ["focus", "generate"]);
+}

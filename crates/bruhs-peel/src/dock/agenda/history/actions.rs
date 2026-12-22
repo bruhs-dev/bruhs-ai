@@ -130,7 +130,16 @@ impl History {
             return;
         }
         if let Some(Ok(rows)) = &mut self.result {
-            for item in &mut Arc::make_mut(rows).links {
+            let data = Arc::make_mut(rows);
+            #[cfg(target_os = "macos")]
+            cards::update_rows(
+                data,
+                self.section.unwrap_or(Section::All),
+                &mut self.next,
+                before,
+                after,
+            );
+            for item in &mut data.links {
                 if let Link::Meeting(record) = item {
                     if Arc::ptr_eq(record, before) {
                         *record = after.clone();

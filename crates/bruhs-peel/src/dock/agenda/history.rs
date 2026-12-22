@@ -4,6 +4,8 @@ use peel::{document, TextBuffer, TextSnapshot};
 use std::{collections::HashMap, path::Path};
 
 mod actions;
+#[cfg(target_os = "macos")]
+mod cards;
 mod detail;
 mod filing;
 mod links;
@@ -199,7 +201,15 @@ fn read_filtered(
     let mut rows = Vec::new();
     let mut links = Vec::new();
     let mut add = |name: &str, detail: &str, link| {
-        rows.push(Item::new(first + rows.len() as u64, name).detail(detail));
+        let id = first + rows.len() as u64;
+        #[cfg(target_os = "macos")]
+        let item = match (section, &link) {
+            (Section::All, Link::Meeting(record)) => cards::recording(id, record),
+            _ => Item::new(id, name).detail(detail),
+        };
+        #[cfg(not(target_os = "macos"))]
+        let item = Item::new(id, name).detail(detail);
+        rows.push(item);
         links.push(link);
     };
     match section {
@@ -240,10 +250,10 @@ fn read_filtered(
             }
         }
     }
-    Ok(Arc::new(Results {
-        rows: Rows::new(rows).map_err(|_| ())?,
-        links,
-    }))
+    let rows = Rows::new(rows).map_err(|_| ())?;
+    #[cfg(target_os = "macos")]
+    let rows = cards::decorate(rows, section);
+    Ok(Arc::new(Results { rows, links }))
 }
 
 #[derive(Default)]
@@ -522,7 +532,7 @@ impl Sidebar {
                     return;
                 }
                 if let Some(detail) = h.summary.take() {
-                    h.close_row(detail.row, a.folders.compact, cx);
+                    h.close_row(&detail, a.folders.compact, cx);
                 }
             }
             Command::Decision(key) if a.form.is_none() => {

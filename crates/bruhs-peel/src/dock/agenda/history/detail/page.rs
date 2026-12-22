@@ -289,15 +289,19 @@ fn ghost(
 }
 
 impl Record {
-    pub(in crate::dock::agenda::history) fn metadata(&self) -> String {
+    pub(in crate::dock::agenda::history) fn started_label(&self) -> String {
         let started = EpochMs::saturating_from_f64(self.started).as_millis();
-        let when = wall(started).map_or_else(String::new, |t| {
+        wall(started).map_or_else(String::new, |t| {
             format!(
                 "{} {}",
                 t.format("%Y-%m-%d"),
                 t.format(bruhs_ui::clock_format::pattern())
             )
-        });
+        })
+    }
+
+    pub(in crate::dock::agenda::history) fn metadata(&self) -> String {
+        let when = self.started_label();
         let Some(end) = self.ended else { return when };
         let seconds = ((end - self.started) / 1000.).to_u64_saturating();
         let duration = match seconds {
