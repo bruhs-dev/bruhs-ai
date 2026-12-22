@@ -175,11 +175,33 @@ pub(super) fn check(root: &UIView, mode: &'static str) -> Option<&'static str> {
             assert_eq!(posts, 1);
             check_draft(root, key, true);
             verify_notice(root, "task-notice", "The host declined this request.");
+            verify_returned_draft(root, key);
             if hold_at("declined") {
                 return None;
             }
-            OLD.set(Some(editor(root, "task-draft")));
+            scroll_after_rejection(root);
+            STEP.set(17);
+            return None;
+        }
+        17 => {
+            let field = editor(root, "task-draft");
+            let offset = field
+                .superview()
+                .expect("details")
+                .downcast::<UIScrollView>()
+                .expect("scroll")
+                .contentOffset()
+                .y;
+            println!("TASK_MANUAL after_layout={offset}");
+            assert!(
+                offset.abs() < 1.,
+                "repeated reveal overrode a manual scroll"
+            );
+            assert_eq!(posts, 1);
+            OLD.set(Some(field));
             activate(root, "tasks-back");
+            STEP.set(4);
+            return None;
         }
         5 => {
             control(root, "task-draft")?;
@@ -248,7 +270,35 @@ pub(super) fn check(root: &UIView, mode: &'static str) -> Option<&'static str> {
             assert!(!SAVED.load(Ordering::SeqCst));
             assert!(editor(root, "task-draft").text().to_string().is_empty());
             assert!(!button(root, key).isEnabled());
-            verify_notice(root, "task-notice", "Accepted by the host.");
+            verify_notice(
+                root,
+                "task-notice",
+                if owner {
+                    "Send message accepted by the host."
+                } else {
+                    "Guest proposal accepted by the host."
+                },
+            );
+            control(root, "task-accepted-icon").expect("acceptance indicator");
+            let notice = control(root, "task-notice")?;
+            let pane = notice.superview()?.downcast::<UIScrollView>().ok()?;
+            let viewport = pane.bounds();
+            let frame = notice.frame();
+            assert!(
+                frame.origin.y >= viewport.origin.y - 1.
+                    && frame.origin.y + frame.size.height
+                        <= viewport.origin.y + viewport.size.height + 1.,
+                "confirmation outside viewport"
+            );
+            if owner {
+                let stop = button(root, "task-cancel").frame().origin.y;
+                let ask = button(root, "task-side").frame().origin.y;
+                let verify = button(root, "task-verify").frame().origin.y;
+                assert!(stop < ask && ask < verify && verify < frame.origin.y);
+            } else {
+                assert!(button(root, key).frame().origin.y < frame.origin.y);
+            }
+            println!("TASK_CONFIRM {key} frame={frame:?} pane={viewport:?}");
             assert_eq!(
                 editor(root, "task-history")
                     .text()
@@ -290,4 +340,60 @@ pub(super) fn check(root: &UIView, mode: &'static str) -> Option<&'static str> {
     }
     STEP.set(stage + 1);
     None
+}
+
+fn verify_returned_draft(root: &UIView, key: &str) {
+    let field = editor(root, "task-draft");
+    let pane = field
+        .superview()
+        .expect("task details")
+        .downcast::<UIScrollView>()
+        .expect("scroll");
+    let submit = button(root, key);
+    let draft = field.frame();
+    let action = submit.frame();
+    let available = pane.bounds();
+    let mut bounds = field.bounds().size;
+    bounds.height = 10000.;
+    let required = field.sizeThatFits(bounds).height;
+    println!(
+        "TASK_RETURN {key} need={required} field={draft:?} submit={action:?} pane={available:?}"
+    );
+    assert!(required <= draft.size.height + 1., "clipped task draft");
+    assert!(
+        draft.origin.y >= available.origin.y - 1.,
+        "editor above viewport"
+    );
+    assert!(
+        action.origin.y + action.size.height <= available.origin.y + available.size.height + 1.,
+        "submission action below viewport"
+    );
+    assert!(!field.isFirstResponder());
+}
+
+fn scroll_after_rejection(root: &UIView) {
+    let field = editor(root, "task-draft");
+    let pane = field
+        .superview()
+        .expect("task details")
+        .downcast::<UIScrollView>()
+        .expect("scroll");
+    pane.setContentOffset(Default::default());
+    let controller = root
+        .window()
+        .and_then(|w| w.rootViewController())
+        .expect("host");
+    let original = controller.additionalSafeAreaInsets();
+    let mut narrower = original;
+    narrower.right += (root.bounds().size.width - 780.).max(4.);
+    let width = pane.bounds().size.width;
+    controller.setAdditionalSafeAreaInsets(narrower);
+    root.setNeedsLayout();
+    root.layoutIfNeeded();
+    assert!(
+        pane.bounds().size.width < width,
+        "task layout did not resize"
+    );
+    controller.setAdditionalSafeAreaInsets(original);
+    root.layoutIfNeeded();
 }

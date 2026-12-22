@@ -94,8 +94,13 @@ impl Style {
         .height(if self.compact { h } else { h + 12 })
     }
 
-    fn warning(&self, key: Key, text: String) -> View<Action> {
-        let ink = Rgb::from_hex(if self.theme.dark { 0xf6ca72 } else { 0x704400 });
+    pub(super) fn feedback(&self, key: Key, text: String, accepted: bool) -> View<Action> {
+        let ink = Rgb::from_hex(match (accepted, self.theme.dark) {
+            (true, true) => PANDAN_400_DARK,
+            (true, false) => 0x235820,
+            (false, true) => 0xf6ca72,
+            (false, false) => 0x704400,
+        });
         let side = display(16);
         let text_style = TextStyle {
             foreground: Some(ink),
@@ -106,16 +111,27 @@ impl Style {
             f64::from(self.width.saturating_sub(side + 36)),
             f64::from(text_style.size) * 0.61,
         );
-        let height = lines.saturating_mul(display(20));
+        let height = lines.saturating_mul(display(20)).saturating_add(24);
         row([
-            label("task-warning-icon", "")
-                .height(side)
-                .width(side)
-                .control_style(ControlStyle {
-                    image: Some(asset!("triangle-alert")),
-                    text: text_style,
-                    ..Default::default()
+            label(
+                if accepted {
+                    "task-accepted-icon"
+                } else {
+                    "task-warning-icon"
+                },
+                "",
+            )
+            .height(side)
+            .width(side)
+            .control_style(ControlStyle {
+                image: Some(if accepted {
+                    asset!("check")
+                } else {
+                    asset!("triangle-alert")
                 }),
+                text: text_style,
+                ..Default::default()
+            }),
             label(key, text).height(height).control_style(ControlStyle {
                 text: text_style,
                 wrap_label: true,
@@ -124,8 +140,8 @@ impl Style {
             }),
         ])
         .gap(10)
-        .padding(12)
-        .height(height.saturating_add(24))
+        .padding_xy(12, 0)
+        .height(height)
         .center_items()
         .background(overlay(self.theme.window, ink, 12))
         .corner_radius(12)
@@ -133,6 +149,14 @@ impl Style {
 }
 
 impl Board {
+    pub(super) fn confirmation(&self) -> Option<&'static str> {
+        self.notice.filter(|text| {
+            self.review.is_none()
+                && self.selected.is_some()
+                && matches!(*text, MESSAGE_ACCEPTED | PROPOSAL_ACCEPTED)
+        })
+    }
+
     pub(super) fn mobile(
         &self,
         bounds: Rect,
@@ -150,6 +174,7 @@ impl Board {
         }
         if let Some(message) = self
             .notice
+            .filter(|_| self.confirmation().is_none())
             .or((!self.online).then_some("Task host unavailable. Refresh before continuing."))
         {
             let lines = wrapped_lines(message, f64::from(s.width), f64::from(s.body.size) * 0.63);
@@ -170,9 +195,10 @@ impl Board {
             } else {
                 "Refresh and review the host before continuing."
             };
-            actions.push(s.warning(
+            actions.push(s.feedback(
                 "task-pending",
                 format!("{} may have reached the host. {help}", pending.description),
+                false,
             ));
             let checked = self.foreground && self.online && !self.busy() && self.checked;
             let mut ack = s.command(false, checked);

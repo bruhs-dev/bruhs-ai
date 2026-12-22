@@ -512,6 +512,13 @@ impl<M: App> Host<M> {
         if let Some((key, range)) = self.ui.take_editor_selection() {
             if let Some(control) = self.mounted.get(key) {
                 let view = control.view();
+                if view.downcast_ref::<UIButton>().is_some()
+                    || view.downcast_ref::<UILabel>().is_some()
+                {
+                    if let Some(scroll) = self.ui.node(key).and_then(|node| node.scroll) {
+                        self.scrolls[scroll].scrollRectToVisible_animated(view.frame(), false);
+                    }
+                }
                 if !view.becomeFirstResponder() && view.downcast_ref::<UIButton>().is_some() {
                     root.endEditing(false);
                 }

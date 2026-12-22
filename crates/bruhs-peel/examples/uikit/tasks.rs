@@ -414,6 +414,14 @@ fn lifecycle(root: &UIView) -> Option<&'static str> {
         }
         Step::Edit => {
             write(root, "task-draft", "Message");
+            let field = editor(root, "task-draft");
+            let range = field
+                .textRangeFromPosition_toPosition(
+                    &field.beginningOfDocument(),
+                    &field.endOfDocument(),
+                )
+                .expect("draft selection");
+            field.setSelectedTextRange(Some(&range));
             Step::Watch
         }
         Step::Watch => {
@@ -428,6 +436,10 @@ fn lifecycle(root: &UIView) -> Option<&'static str> {
                 Step::Watch
             } else {
                 assert_eq!(reads, 1);
+                let range = crate::ios::selected(&draft);
+                assert_eq!(range.location, 0);
+                assert_eq!(range.length, DRAFT.encode_utf16().count());
+                println!("TASK_FOCUS selection={} focused=true", range.length);
                 delegate.sceneWillResignActive(&scene);
                 Step::Inactive(Instant::now())
             }

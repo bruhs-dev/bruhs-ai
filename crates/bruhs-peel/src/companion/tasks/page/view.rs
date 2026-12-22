@@ -363,7 +363,9 @@ impl Board {
             )
         };
         controls.push(if let Some(s) = style {
-            field.height(display(32).max(44)).control_style(s.field())
+            field
+                .height(draft_height(s, draft))
+                .control_style(s.field())
         } else {
             field.height(76)
         });
@@ -386,18 +388,23 @@ impl Board {
             if approvals && style.is_some() {
                 controls.push(review());
             }
-            controls.push(command(
-                "task-side",
-                "Ask side question",
-                Operation::Side,
-                filled,
-            ));
-            controls.push(command(
-                "task-verify",
-                "Verify work",
-                Operation::Verify,
-                true,
-            ));
+            let related = |controls: &mut Vec<_>| {
+                controls.push(command(
+                    "task-side",
+                    "Ask side question",
+                    Operation::Side,
+                    filled,
+                ));
+                controls.push(command(
+                    "task-verify",
+                    "Verify work",
+                    Operation::Verify,
+                    true,
+                ));
+            };
+            if style.is_none() {
+                related(&mut controls);
+            }
             if active(task) {
                 controls.push(command(
                     "task-cancel",
@@ -421,8 +428,14 @@ impl Board {
                     ));
                 }
             }
+            if style.is_some() {
+                related(&mut controls);
+            }
         }
-        if style.is_some() {
+        if let Some(s) = style {
+            if let Some(message) = self.confirmation() {
+                controls.push(s.feedback("task-notice", message.into(), true));
+            }
             return column(controls)
                 .gap(12)
                 .scroll_y_fit("task-details")
@@ -436,6 +449,23 @@ impl Board {
             body
         }
     }
+}
+
+fn draft_height(style: &Style, draft: &str) -> u16 {
+    let width = f64::from(style.width.saturating_sub(20));
+    let size = style.body.size;
+    let lines = if draft.len() > 4096 {
+        4
+    } else {
+        style
+            .body
+            .wrapped_lines(draft, width, 4)
+            .and_then(|n| u16::try_from(n).ok())
+            .unwrap_or_else(|| crate::companion::conversation::review_lines(draft, width, size, 4))
+    };
+    (20 + lines * (size * 5).div_ceil(4))
+        .max(display(32))
+        .max(44)
 }
 
 fn task_title(task: &Task, style: Option<&Style>) -> View<Action> {
