@@ -172,7 +172,8 @@ struct Layout {
 }
 
 impl Layout {
-    fn new(bounds: Rect, seat: Option<&Seat>) -> Self {
+    fn new(bounds: Rect, boards: &Boards) -> Self {
+        let seat = boards.seat.as_ref();
         let header = if bounds.width < 540. { 70 } else { 44 };
         let footer = if bounds.height < 340. { 32 } else { 44 };
         if cfg!(target_os = "macos") && bounds.width >= 582. && bounds.height >= 416. {
@@ -208,27 +209,38 @@ impl Layout {
             u16::try_from(BoardTool::ALL.len().div_ceil(columns)).expect("board toolbar rows");
         let toolbar = rows * 34 + 4;
         let fits = bounds.height >= f64::from(header + footer + toolbar) + 144.;
+        let context = if cfg!(target_os = "macos")
+            && bounds.width >= 280.
+            && bounds.height >= f64::from(header + footer + toolbar) + 180.
+        {
+            36
+        } else {
+            0
+        };
+        let toolbar = if fits { toolbar } else { 0 };
+        let status = if cfg!(target_os = "macos")
+            && (boards.fault.is_some() || seat.is_some_and(|s| s.writer.is_none()))
+            && bounds.width >= 260.
+            && bounds.height >= f64::from(header + footer + toolbar + context + 37) + 144.
+        {
+            37
+        } else {
+            0
+        };
         Self {
             header,
             footer,
             columns,
             desktop: false,
-            status: 0,
-            toolbar: if fits { toolbar } else { 0 },
-            context: if cfg!(target_os = "macos")
-                && bounds.width >= 280.
-                && bounds.height >= f64::from(header + footer + toolbar) + 180.
-            {
-                36
-            } else {
-                0
-            },
+            status,
+            toolbar,
+            context,
         }
     }
 }
 
 pub(super) fn size(boards: &Boards, bounds: Rect) -> (f64, f64) {
-    let layout = Layout::new(bounds, boards.seat.as_ref());
+    let layout = Layout::new(bounds, boards);
     #[cfg(target_os = "macos")]
     let review = if layout.desktop && boards.show_review_action() {
         REVIEW_HEIGHT
@@ -253,7 +265,7 @@ pub(super) fn size(boards: &Boards, bounds: Rect) -> (f64, f64) {
 }
 
 fn canvas(boards: &Boards, seat: &Seat, bounds: Rect) -> View<Action> {
-    let layout = Layout::new(bounds, boards.seat.as_ref());
+    let layout = Layout::new(bounds, boards);
     let theme = appearance::theme();
     let editor = &seat.input.editor;
     let doc = editor.document();
@@ -360,7 +372,7 @@ fn canvas(boards: &Boards, seat: &Seat, bounds: Rect) -> View<Action> {
         }
         if layout.desktop {
             content.push(
-                desktop::status(seat, status)
+                desktop::status(boards, seat, Some(status), bounds.width)
                     .height(layout.status)
                     .background(chrome),
             );
@@ -379,7 +391,14 @@ fn canvas(boards: &Boards, seat: &Seat, bounds: Rect) -> View<Action> {
     } else {
         "Control K"
     };
-    let description = format!("Whiteboard canvas. {}. {status}. {privacy}. {tool}. {zoom}. {selection}. Tab selects the next shape. {shortcut} opens commands.",doc.title);
+    let detail = if cfg!(target_os = "macos") && seat.writer.is_none() {
+        "Another window owns this board. "
+    } else if cfg!(target_os = "macos") && boards.fault.is_some() {
+        "Save failed. Retry save or save a private copy. "
+    } else {
+        ""
+    };
+    let description = format!("Whiteboard canvas. {}. {status}. {detail}{privacy}. {tool}. {zoom}. {selection}. Tab selects the next shape. {shortcut} opens commands.",doc.title);
     content.push(if boards.file_panel().is_some() && canvas_height < 28. {
         spacer()
     } else {
@@ -401,6 +420,13 @@ fn canvas(boards: &Boards, seat: &Seat, bounds: Rect) -> View<Action> {
         )
         .drawing_font(theme.body.font)
     });
+    if !layout.desktop && layout.status > 0 {
+        content.push(
+            desktop::status(boards, seat, None, bounds.width)
+                .height(layout.status)
+                .background(chrome),
+        );
+    }
     let linked = editor
         .selection
         .iter()
@@ -421,7 +447,13 @@ fn canvas(boards: &Boards, seat: &Seat, bounds: Rect) -> View<Action> {
             };
             caption("board-selection", &text).fill_height()
         } else {
-            label("board-notice", &boards.notice)
+            let notice =
+                if cfg!(target_os = "macos") && layout.status == 0 && boards.fault.is_some() {
+                    format!("{} Use Commands to retry or save a copy.", boards.notice)
+                } else {
+                    boards.notice.clone()
+                };
+            label("board-notice", notice)
                 .fill_height()
                 .control_style(ControlStyle {
                     text: theme.body,

@@ -126,7 +126,7 @@ impl Boards {
         });
         if !s.saving {
             self.notice = "Save is busy. Retry save to keep these changes.".into();
-            self.fault = Some(self.notice.clone());
+            self.fault = Some(self.notice.as_str().into());
         }
     }
 
@@ -144,8 +144,12 @@ impl Boards {
                 self.save(cx);
             }
             Err(message) => {
-                self.notice = format!("{message} Retry save or save a copy.");
-                self.fault = Some(self.notice.clone());
+                self.notice = if cfg!(target_os = "macos") && !message.trim().is_empty() {
+                    message
+                } else {
+                    format!("{message} Retry save or save a copy.")
+                };
+                self.fault = Some(self.notice.as_str().into());
             }
         }
     }
@@ -157,7 +161,7 @@ impl Boards {
         cx: &mut Context<Action>,
     ) {
         self.busy = false;
-        self.notice = self.fault.clone().unwrap_or_default();
+        self.notice = self.fault.as_deref().unwrap_or_default().to_owned();
         if let Err(e) = result.and_then(|data| self.receive(Arc::unwrap_or_clone(data), focus, cx))
         {
             self.notice = e;

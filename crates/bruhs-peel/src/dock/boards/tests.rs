@@ -2,6 +2,9 @@ use super::*;
 use peel::{Input, Session};
 use std::sync::Mutex;
 
+#[cfg(target_os = "macos")]
+mod recovery;
+
 const FIRST: &str = "/fixture/first";
 const SECOND: &str = "/fixture/second";
 
@@ -178,15 +181,8 @@ fn with_sources(sources: Vec<board::Source>) -> (Session<Sidebar>, Store) {
 }
 
 fn document(ui: &Session<Sidebar>) -> &BoardDocument {
-    ui.model()
-        .dock
-        .boards
-        .seat
-        .as_ref()
-        .unwrap()
-        .input
-        .editor
-        .document()
+    let seat = ui.model().dock.boards.seat.as_ref().unwrap();
+    seat.input.editor.document()
 }
 
 fn draw(ui: &mut Session<Sidebar>, x: f64) {
@@ -1484,4 +1480,17 @@ fn apple_file_menu_keeps_keyboard_access_when_panel_has_no_room() {
     assert!(ui.dismiss_dialog());
     assert_eq!(ui.take_focus(), Some(SURFACE));
     assert_eq!(document(&ui), &original);
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn save_failure_offers_a_private_copy_without_replacing_the_original() {
+    let (mut ui, store) = failed();
+    let old = document(&ui).id.clone();
+    let copy = ui.input("board-save-copy", Input::Activate);
+    assert!(copy, "No visible way to recover the failed board");
+    finish(&mut ui);
+    assert_ne!(document(&ui).id, old);
+    assert!(!document(&ui).agent_read);
+    assert_eq!(store.0.lock().unwrap().boards[&old].board.revision, 0);
 }

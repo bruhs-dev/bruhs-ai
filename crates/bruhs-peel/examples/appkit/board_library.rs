@@ -20,6 +20,8 @@ use std::{
 
 #[path = "board_library/proposals.rs"]
 pub(super) mod proposals;
+#[path = "board_library/recovery.rs"]
+mod recovery;
 
 const TITLES: [&str; 3] = ["Architecture", "Orchard backlog", "Release map"];
 
@@ -191,6 +193,14 @@ impl BoardStorage for Store {
             .ok_or("Missing board")?;
         let writer = (data.board.title == TITLES[1] && !data.board.shapes.is_empty())
             .then(|| Arc::new(self.clone()) as Arc<dyn BoardSave>);
+        let writer = if data.board.title == "Mermaid board" {
+            Some(
+                Arc::new(recovery::Writer::new(self.clone(), data.board.revision))
+                    as Arc<dyn BoardSave>,
+            )
+        } else {
+            writer
+        };
         Ok(OpenedBoard { data, writer })
     }
     fn create(&self, project: &str, board: PortableBoard) -> Result<OpenedBoard, String> {
@@ -199,7 +209,7 @@ impl BoardStorage for Store {
         board.validate().expect("valid fixture board");
         let data = Arc::new(board);
         self.boards.lock().expect("boards").push(data.clone());
-        Ok(OpenedBoard { data, writer: None })
+        self.open(project, &data.board.id)
     }
 }
 struct Scene {
@@ -255,6 +265,7 @@ fn sharing(w: &NSWindow, name: &str, enabled: bool) {
 }
 fn check_header(w: &NSWindow) {
     sharing(w, "Share with agents", false);
+    check_label(w, "board-revision", "Another window owns this board");
     for (key, expected) in [("board-status", "Read only"), ("board-title", TITLES[1])] {
         check_label(w, key, expected);
     }
@@ -786,9 +797,9 @@ impl Scene {
                 assert!(!copy.board.agent_read);
                 drop(boards);
                 capture(&w, &self.directory, "private-copy");
-                return None;
+                press(&w, "board-back");
             }
-            _ => unreachable!(),
+            _ => return self.recover(step, &w),
         }
         Some(step + 1)
     }
