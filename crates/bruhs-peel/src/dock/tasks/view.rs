@@ -56,7 +56,8 @@ impl Sidebar {
                 bounds.height < 560.
             };
         board.handoff_room = fit.handoff;
-        board.inline_planning = fit.inline_planning;
+        board.inline_planning =
+            fit.inline_planning || (cfg!(target_os = "macos") && board.detail_only);
     }
 
     pub(crate) fn tasks_view(&self, compact: bool, bounds: Rect) -> View<Action> {

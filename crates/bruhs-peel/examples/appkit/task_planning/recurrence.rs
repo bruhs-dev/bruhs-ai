@@ -168,12 +168,16 @@ impl Scene {
                     &fs::read(self.root.path().join("workspace")).expect("read updated workspace"),
                 )
                 .expect("decode updated workspace");
-                if saved["task_view_mode"] != "board" {
+                if saved["task_view_mode"] != "board"
+                    || saved["work_items"][0]["planning"]["estimate_minutes"] != 15
+                {
                     return Some(step);
                 }
                 let items = saved["work_items"].as_array().expect("saved tasks");
                 assert_eq!(items.len(), 4);
                 assert_eq!(items[0]["status"], "done");
+                assert_eq!(items[0]["planning"]["recurrence"], "weekdays");
+                assert_eq!(items[0]["planning"]["dependency_ids"], json!(["style"]));
                 assert_eq!(items[0]["due_date"], "2026-12-18");
                 assert_eq!(items[0]["planning"]["future"], "kept");
                 assert_eq!(
@@ -185,6 +189,8 @@ impl Scene {
                 assert_eq!(next["status"], "todo");
                 assert_eq!(next["due_date"], "2026-12-21");
                 assert_eq!(next["planning"]["recurrence"], "weekdays");
+                assert!(next["planning"]["estimate_minutes"].is_null());
+                println!("Saved a 15 minute estimate only on the original completed task");
                 assert_eq!(next["planning"]["dependency_ids"], json!(["style"]));
                 assert_eq!(next["planning"]["time_block_event_ids"], json!([]));
                 println!("Recurring task advanced once and saved Board mode");

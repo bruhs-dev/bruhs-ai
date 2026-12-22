@@ -953,7 +953,9 @@ fn short_task_editor_keeps_controls_at_editable_size_between_fixed_actions() {
             ("task-detail-title", 30.),
             ("task-detail-priority", 28.),
             ("task-detail-due", 28.),
-            ("task-planning", 28.),
+            ("task-estimate", 28.),
+            ("task-repeat", 28.),
+            ("task-dependencies", 28.),
         ] {
             let node = ui.node(key).unwrap();
             assert_eq!(node.scroll, Some(area.key));
@@ -972,9 +974,9 @@ fn short_task_editor_keeps_controls_at_editable_size_between_fixed_actions() {
                 && delete.y + delete.height <= height
         );
         assert!(delete.height >= 28. && close.height >= 28.);
-        assert!(ui.input("task-planning", Input::Activate));
+        assert!(ui.input("task-dependencies", Input::Activate));
         assert!(ui.dismiss_dialog());
-        assert_eq!(ui.take_focus(), Some("task-planning"));
+        assert_eq!(ui.take_focus(), Some("task-dependencies"));
         assert!(ui.input("task-delete", Input::Activate));
         assert!(ui.input("remove-cancel", Input::Activate));
         assert_eq!(ui.take_focus(), Some("task-delete"));

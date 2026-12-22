@@ -112,3 +112,63 @@ fn task_dates_deferred_cells_keep_the_window_palette() {
     assert!(ui.input("task-search", Input::Edit("Task one".into())));
     check_date_cell(&ui, "task-list", "2026-12-21", "today", light.accent[3]);
 }
+
+#[test]
+fn short_task_details_edit_recurrence_inline_and_retain_dates_across_sheet_resize() {
+    let mut app = Sidebar::fixture();
+    app.dock.board.items = Arc::new(vec![task("one"), task("two")]);
+    let mut ui = Session::with_scroll_areas(
+        Visit(app, |app, cx| {
+            let item = Arc::make_mut(&mut Arc::make_mut(&mut app.dock.board.items)[0]);
+            item.planning.time_block_event_ids = vec!["slot".into()];
+            dated_task(TaskViewMode::Board, "2026-12-21", app, cx);
+        }),
+        320.,
+        400.,
+    );
+    assert!(
+        ui.node("task-repeat").is_some(),
+        "Short task details hide recurrence behind a separate planning sheet"
+    );
+    assert!(ui.node("task-planning").is_none());
+    assert!(ui.input("task-repeat", Input::Activate));
+    assert_eq!(ui.node("task-repeat").unwrap().control.name(), "Daily");
+    assert!(ui.input("task-estimate", Input::Activate));
+    assert!(ui.input("task-cycle", Input::Edit("2026 W52".into())));
+    assert!(ui.input("task-waiting-on", Input::Edit("Review".into())));
+    assert!(ui.input("task-dependencies", Input::Activate));
+    assert_eq!(ui.take_focus(), Some("task-add-dependency"));
+    assert!(ui.input("task-add-dependency", Input::Open(1)));
+    assert_eq!(ui.take_focus(), Some("task-dependencies"));
+    assert_eq!(
+        ui.node("task-dependency-0").unwrap().control.name(),
+        "Review"
+    );
+    assert_eq!(
+        ui.node("task-focus-blocks").unwrap().control.name(),
+        "Scheduled in 1 focus block(s)"
+    );
+    ui.resize(390., 740.);
+    assert!(ui.input("task-planning", Input::Activate));
+    assert_eq!(
+        ui.node("task-estimate").unwrap().control.name(),
+        "15 minutes"
+    );
+    assert_eq!(text(&ui, "task-cycle"), "2026 W52");
+    assert_eq!(text(&ui, "task-waiting-on"), "Review");
+    ui.resize(390., 400.);
+    assert!(ui.input("task-repeat", Input::Activate));
+    assert!(ui.dismiss_dialog());
+    assert_eq!(ui.take_focus(), Some("task-estimate"));
+    assert_eq!(ui.node("task-repeat").unwrap().control.name(), "Weekdays");
+    assert_eq!(text(&ui, "task-detail-due"), "2026-12-21");
+    assert!(ui.input("task-dependencies", Input::Activate));
+    ui.resize(390., 740.);
+    assert!(ui.dismiss_dialog());
+    assert_eq!(ui.take_focus(), Some("task-planning"));
+    let items = &ui.model().0.dock.board.items;
+    assert_eq!(items[0].planning.dependency_ids, ["two"]);
+    assert_eq!(items[0].planning.time_block_event_ids, ["slot"]);
+    assert!(items[1].planning.recurrence.is_none());
+    assert!(items[1].planning.dependency_ids.is_empty());
+}

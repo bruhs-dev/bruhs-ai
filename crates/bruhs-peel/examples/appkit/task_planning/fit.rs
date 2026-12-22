@@ -66,7 +66,8 @@ pub(super) fn check(w: &NSWindow, dir: &Path) {
         assert!(!close.isDescendantOf(&page) && !delete.isDescendantOf(&page));
         let fixed = (close.frame(), delete.frame());
         page.scrollPoint(NSPoint::new(0., 0.));
-        assert!(!shown("task-planning"));
+        assert!(find_control(w, "task-planning").is_none());
+        assert!(!shown("task-estimate"));
         assert!(
             shown("task-detail-title"),
             "At {width}pt, the task title should fit above Delete"
@@ -90,15 +91,68 @@ pub(super) fn check(w: &NSWindow, dir: &Path) {
         control(w, "task-detail-menu");
         escape();
         assert!(focused("task-detail-priority"));
-        let planning = field("task-planning");
-        assert!(w.makeFirstResponder(Some(&planning)));
-        assert!(shown("task-planning"));
+        let estimate = field("task-estimate");
+        assert!(w.makeFirstResponder(Some(&estimate)));
+        assert!(shown("task-estimate"));
+        send_key(w, "\t", 48, Mod::empty());
+        assert!(focused("task-repeat") && shown("task-repeat"));
+        assert_eq!(
+            field("task-repeat")
+                .accessibilityLabel()
+                .expect("recurrence")
+                .to_string(),
+            "Cycle task recurrence, Weekdays"
+        );
+        let heading = field("task-planning-label");
+        let section = heading.convertRect_toView(heading.bounds(), Some(&page));
+        page.scrollPoint(NSPoint::new(0., section.origin.y - 5.));
+        assert!(shown("task-estimate") && shown("task-cycle") && shown("task-waiting-on"));
+        capture(w, dir, &name.replace("-scroll", "-planning"));
+        let picker = field("task-dependencies");
+        assert!(w.makeFirstResponder(Some(&picker)));
+        assert!(shown("task-dependencies"));
+        press(w, "task-dependencies");
+        assert!(focused("task-add-dependency"));
+        escape();
+        assert!(focused("task-dependencies") && shown("task-dependencies"));
+        send_key(w, "\u{f701}", 125, Mod::empty());
+        assert!(focused("task-dependency-0"));
+        assert_eq!(
+            field("task-dependency-0")
+                .accessibilityLabel()
+                .expect("linked task")
+                .to_string(),
+            "Remove dependency: Review style"
+        );
+        page.scrollPoint(NSPoint::new(0., page.frame().size.height));
+        assert!(shown("task-dependency-0") && shown("task-focus-blocks"));
+        let blocks = field("task-focus-blocks")
+            .downcast::<NSTextField>()
+            .expect("scheduled focus blocks");
+        assert_eq!(
+            blocks.stringValue().to_string(),
+            "Scheduled in 2 focus block(s)"
+        );
+        let needed = blocks.attributedStringValue().size().width.ceil();
+        let available = blocks.visibleRect().size.width;
+        assert!(
+            needed > 0. && available >= needed,
+            "Focus summary needs {needed}pt in {available}pt"
+        );
         assert_eq!(fixed, (close.frame(), delete.frame()));
         capture(w, dir, name);
-        send_key(w, " ", 49, Mod::empty());
-        control(w, "task-repeat");
-        escape();
-        assert!(focused("task-planning"));
+        println!("Verified {width}pt inline planning, dependency Escape and {needed}pt focus summary in {available}pt");
+        if width == 390. {
+            assert!(w.makeFirstResponder(Some(&estimate)));
+            send_key(w, " ", 49, Mod::empty());
+            assert_eq!(
+                field("task-estimate")
+                    .accessibilityLabel()
+                    .expect("estimate")
+                    .to_string(),
+                "Cycle task estimate, 15 minutes"
+            );
+        }
         press(w, "task-delete");
         assert!(focused("remove-cancel"));
         escape();
