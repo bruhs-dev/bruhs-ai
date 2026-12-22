@@ -938,6 +938,11 @@ fn apple_whiteboards_library_restores_each_saved_kind_and_protects_unsaved_edito
         name: "Orchard".into(),
         path: FIRST.into(),
     });
+    let grove = model.projects.len() as u64;
+    model.projects.push(crate::projects::Project {
+        name: "Grove".into(),
+        path: SECOND.into(),
+    });
     let mut ui = Session::new(model, 1280., 900.);
     press(&mut ui, "apps");
     assert!(ui.input("apps-list", Input::Open(5)));
@@ -985,6 +990,18 @@ fn apple_whiteboards_library_restores_each_saved_kind_and_protects_unsaved_edito
         }
         assert!(ui.node("knowledge-search").is_some());
     }
+    press(&mut ui, "knowledge-folder");
+    assert!(ui.input("projects", Input::Open(grove)));
+    assert_eq!(ui.model().new_board_project(), Some(SECOND));
+    ui.resize(540., 640.);
+    press(&mut ui, "board-index");
+    finish(&mut ui);
+    assert_eq!(ui.model().dock.boards.project, SECOND);
+    assert_eq!(ui.model().new_board_project(), Some(SECOND));
+    press(&mut ui, "board-library");
+    finish(&mut ui);
+    press(&mut ui, "library-chat");
+    assert_eq!(ui.model().new_board_project(), Some(FIRST));
     assert_eq!(std::fs::read(path).unwrap(), bytes);
 }
 

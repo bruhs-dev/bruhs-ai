@@ -69,6 +69,23 @@ impl Backend for Preview {
     }
 }
 
+struct EmptyBoards;
+impl bruhs_peel::chat::BoardStorage for EmptyBoards {
+    fn list(&self, _: &str) -> Result<Vec<bruhs_models::whiteboard::BoardSummary>, String> {
+        Ok(Vec::new())
+    }
+    fn open(&self, _: &str, _: &str) -> Result<bruhs_peel::chat::OpenedBoard, String> {
+        unreachable!()
+    }
+    fn create(
+        &self,
+        _: &str,
+        _: bruhs_models::whiteboard::PortableBoard,
+    ) -> Result<bruhs_peel::chat::OpenedBoard, String> {
+        unreachable!()
+    }
+}
+
 struct Scene {
     root: bruhs_os::temp::TempDir,
     directory: PathBuf,
@@ -99,6 +116,10 @@ impl Scene {
             "knowledge-search",
             "knowledge-open-error",
             "clip-author",
+            "clip-title",
+            "board-status",
+            "clip-title",
+            "board-status",
             "clip-title",
             "draft",
         ];
@@ -161,6 +182,27 @@ impl Scene {
             }
             assert!(find_control(w, "knowledge-edit").is_none());
         };
+        let check_navigation = || {
+            for (key, name) in [
+                ("knowledge-all", "All, 4"),
+                ("knowledge-documents", "Documents, 3"),
+                ("knowledge-sources", "Sources, 1"),
+                ("knowledge-folder", "Choose project folder…"),
+                ("board-library", "Library"),
+                ("board-index", "Whiteboards"),
+            ] {
+                let button = control(w, key)
+                    .downcast::<objc2_app_kit::NSButton>()
+                    .expect("Knowledge navigation button");
+                assert_eq!(
+                    NSAccessibility::accessibilityLabel(&*button)
+                        .expect("navigation label")
+                        .to_string(),
+                    name,
+                    "Knowledge control {key}"
+                );
+            }
+        };
         let capture = |name| capture(w, &self.directory, name);
         let path = self.root.path().join("desktop.json");
         match step {
@@ -171,7 +213,10 @@ impl Scene {
                 super::library::navigate(w, "Knowledge");
             }
             1 => {
+                w.setContentSize(NSSize::new(1140., 730.));
                 type_field(w, "knowledge-search", "Search knowledge or #tag", "#Spring");
+                check_navigation();
+                capture("document-matched");
                 assert_eq!(field("knowledge-match-count"), "1 document · 0 sources");
                 enter(w);
             }
@@ -291,6 +336,8 @@ impl Scene {
             }
             13 => {
                 check_source();
+                check_navigation();
+                capture("source-detail");
                 press(w, "library-chat");
             }
             14 => {
@@ -358,9 +405,40 @@ impl Scene {
                 assert_eq!(field("clip-author"), "Mina López");
                 capture("source-saved");
                 println!("AppKit saved source page passed");
-                press(w, "library-chat");
+                check_navigation();
+                press(w, "board-index");
             }
             19 => {
+                capture("whiteboards");
+                press(w, "board-library");
+            }
+            20 => {
+                check_source();
+                check_navigation();
+                assert_eq!(field("clip-author"), "Mina López");
+                w.setContentSize(NSSize::new(540., 640.));
+                press(w, "knowledge-folder");
+                let filter = control(w, "project-filter")
+                    .downcast::<NSTextField>()
+                    .expect("workspace chooser");
+                assert!(filter.currentEditor().is_some());
+                capture("compact-picker");
+                send_key(w, "\u{1b}", 53, Mod::empty());
+                assert!(find_control(w, "project-filter").is_none());
+                press(w, "board-index");
+            }
+            21 => {
+                capture("whiteboards-compact");
+                press(w, "board-library");
+            }
+            22 => {
+                check_source();
+                assert_eq!(field("clip-author"), "Mina López");
+                capture("source-compact-return");
+                press(w, "library-chat");
+            }
+            23 => {
+                println!("AppKit Knowledge navigation passed");
                 assert_eq!(draft(w).string().to_string(), DRAFT);
                 return None;
             }
@@ -425,6 +503,7 @@ pub(super) fn run(directory: PathBuf) -> std::io::Result<()> {
     )?;
     let services = DesktopServices::from(FileStore::new(|_, _| unreachable!(), |_| false))
         .with_panel(Preview)
+        .with_boards(EmptyBoards)
         .with_desktop_workspace(path);
     let model = desktop_with_files(
         Some(root.path()),

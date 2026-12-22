@@ -143,7 +143,7 @@ impl Sidebar {
             return Some(menu.dialog(picker, bounds));
         }
         let form = picker.browser.as_ref().and_then(|b| b.clone_form.as_ref());
-        let tasks = self.dock.page == crate::dock::Page::Tasks;
+        let tasks = self.uses_workspace_picker();
         let sources = (cfg!(target_os = "macos")
             && !tasks
             && picker.browser.is_none()
@@ -214,16 +214,24 @@ impl Sidebar {
     pub(super) fn close_picker(&mut self, cx: &mut Context<Action>) {
         cx.cancel(READ);
         self.picker = None;
-        cx.focus(if self.dock.page == crate::dock::Page::Tasks {
-            "task-folder"
-        } else {
-            "draft"
+        cx.focus(match self.dock.page {
+            crate::dock::Page::Tasks => "task-folder",
+            crate::dock::Page::Knowledge if cfg!(target_os = "macos") => "knowledge-folder",
+            _ => "draft",
         });
     }
 
     pub(super) fn set_project(&mut self, index: Option<usize>, cx: &mut Context<Action>) {
-        if self.dock.page == crate::dock::Page::Tasks {
-            return self.choose_task_folder(index, cx);
+        if self.uses_workspace_picker() {
+            let knowledge = self.dock.page == crate::dock::Page::Knowledge;
+            if knowledge && (self.picker.is_none() || !self.knowledge_picker_available()) {
+                return;
+            }
+            self.choose_task_folder(index, cx);
+            if knowledge {
+                self.refresh_knowledge_project();
+            }
+            return;
         }
         if !self.can_choose_project()
             || (!self.allows_general_chat() && index.is_none())

@@ -475,7 +475,11 @@ impl Sidebar {
             Action::Model(event) => return self.model_event(event, cx),
             Action::Folder(event) => return self.folder(event, cx),
             Action::Projects => {
-                if self.dock.page != dock::Page::Tasks && !self.can_choose_project() {
+                if (cfg!(target_os = "macos")
+                    && self.dock.page == dock::Page::Knowledge
+                    && !self.knowledge_picker_available())
+                    || (!self.uses_workspace_picker() && !self.can_choose_project())
+                {
                     return;
                 }
                 cx.cancel(projects::READ);
@@ -484,7 +488,7 @@ impl Sidebar {
                     &self.projects,
                     &self.project_marks,
                     String::new(),
-                    self.dock.page == dock::Page::Tasks,
+                    self.uses_workspace_picker(),
                 ));
                 cx.focus("project-filter");
                 return;

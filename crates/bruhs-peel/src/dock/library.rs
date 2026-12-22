@@ -8,6 +8,7 @@ use std::{
 
 mod editor;
 mod handoff;
+mod project;
 
 pub trait KnowledgeStorage: Send + Sync {
     fn store(&self, path: &Path) -> Result<bruhs_models::AttachmentMeta, &'static str>;
@@ -43,6 +44,9 @@ pub(crate) enum Content {
 #[derive(Clone)]
 pub(crate) enum Edit {
     Ask,
+    NewProjectDocument(Arc<bruhs_models::KnowledgeLink>),
+    ProjectDocument(u64),
+    ToggleProject,
     Editor(editor::Command),
     Knowledge(knowledge::Edit),
     VisitOriginal(Arc<str>),
@@ -68,6 +72,7 @@ pub(crate) struct Library {
     pub(crate) storage: Option<Arc<dyn KnowledgeStorage>>,
     editor: Option<editor::Editor>,
     editor_id: u64,
+    project: project::Projects,
     knowledge: knowledge::State,
     #[cfg(target_os = "macos")]
     last_knowledge: Option<BoardPosition>,
@@ -146,6 +151,7 @@ impl Library {
         cx.cancel(editor::TARGETS);
         cx.cancel(related::READ);
         let next_key = self.people.next_key;
+        self.project.clear();
         #[cfg(target_os = "macos")]
         let last_knowledge = if self.knowledge.content().is_some() {
             self.board_position()
@@ -160,6 +166,7 @@ impl Library {
             speaker_host: self.speaker_host.take(),
             people_host: self.people_host.take(),
             editor_id: self.editor_id,
+            project: std::mem::take(&mut self.project),
             #[cfg(target_os = "macos")]
             last_knowledge,
             return_person: self.return_person.take(),
@@ -225,6 +232,9 @@ impl Sidebar {
                 .profile_origin()
                 .map(|origin| edit(Edit::ReturnInbox(origin.clone())))
                 .or_else(|| self.dock.library.people.cancel()),
+            Page::Knowledge if self.dock.library.project.expanded => {
+                Some(edit(Edit::ToggleProject))
+            }
             Page::Knowledge => self.dock.library.knowledge.cancel(),
             _ => None,
         }
@@ -261,6 +271,7 @@ impl Sidebar {
                 return Err("The linked record is unavailable.".into());
             }
             library.linked = None;
+            library.project.expanded = false;
             library.sync_clip(cx);
             self.compact_detail = true;
             return Ok(());
@@ -348,6 +359,38 @@ impl Sidebar {
             return;
         }
         match event {
+            Edit::ProjectDocument(key)
+                if page == Page::Knowledge && matches!(library.status, Status::Ready) =>
+            {
+                let Some(id) = library.project.document(key).map(str::to_owned) else {
+                    return;
+                };
+                library.project.expanded = false;
+                library.linked = None;
+                library.reveal(page, Kind::Documents, &id, cx);
+            }
+            Edit::NewProjectDocument(link)
+                if page == Page::Knowledge
+                    && library.writable
+                    && matches!(library.status, Status::Ready)
+                    && library.project.owns(&link) =>
+            {
+                library.project.expanded = false;
+                library.linked = None;
+                library.edit(editor::Command::NewProjectNote(link), cx);
+            }
+            Edit::ToggleProject
+                if page == Page::Knowledge
+                    && library.writable
+                    && matches!(library.status, Status::Ready) =>
+            {
+                library.project.expanded = !library.project.expanded;
+                cx.focus(if library.project.expanded {
+                    "knowledge-project-back"
+                } else {
+                    "knowledge-project-menu"
+                });
+            }
             Edit::ReturnInbox(origin) => {
                 if self
                     .profile_origin()
@@ -387,6 +430,7 @@ impl Sidebar {
                                 && Some(&mark.source) == library.source.as_ref()
                         }) {
                             library.knowledge.reopen(data, mark, cx);
+                            self.refresh_knowledge_project();
                             return;
                         }
                         library.knowledge.load(data, cx)
@@ -446,6 +490,7 @@ impl Sidebar {
         }
         if self.dock.page == Page::Knowledge {
             self.dock.library.sync_clip(cx);
+            self.refresh_knowledge_project();
         }
     }
 
@@ -455,9 +500,7 @@ impl Sidebar {
             return spacer();
         }
         match self.dock.page {
-            Page::Knowledge if cfg!(target_os = "macos") && self.dock.boards.storage.is_some() => {
-                column([self.board_sections(), library.knowledge.sidebar()])
-            }
+            Page::Knowledge if cfg!(target_os = "macos") => self.knowledge_navigation(),
             Page::Knowledge => library.knowledge.sidebar(),
             Page::People => library.people.sidebar(),
             _ => spacer(),
@@ -475,8 +518,22 @@ impl Sidebar {
             } else {
                 0.
             };
+        if !people {
+            if let Some(project) = library.project_page() {
+                return project;
+            }
+        }
         if let Some(source) = self.clip_page(bounds, with_sidebar, compact) {
             return source;
+        }
+        if !people
+            && cfg!(target_os = "macos")
+            && matches!(library.status, Status::Ready)
+            && library.writable
+            && library.linked.is_none()
+            && !library.knowledge.has_detail()
+        {
+            return self.knowledge_home(compact, with_sidebar, width);
         }
         let bar = row([
             self.dock_back(compact),
@@ -540,7 +597,11 @@ impl Sidebar {
         } else {
             source.height(24)
         };
-        let mut parts = vec![bar, strip];
+        let mut parts = vec![bar];
+        if !people && !with_sidebar {
+            parts.extend(self.compact_knowledge_navigation());
+        }
+        parts.push(strip);
         if matches!(library.status, Status::Ready) && library.linked.is_some() {
             let message = if people {
                 "Linked person unavailable. Refresh to retry."

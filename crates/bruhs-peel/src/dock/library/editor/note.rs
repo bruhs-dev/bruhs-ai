@@ -30,6 +30,7 @@ pub(super) struct Form {
     original: Option<Arc<KnowledgeDocument>>,
     editor_id: u64,
     record_id: String,
+    project: Option<Arc<bruhs_models::KnowledgeLink>>,
     title: String,
     body: String,
     tags: String,
@@ -53,12 +54,20 @@ impl Form {
                 |row| row.id.clone(),
             ),
             original,
+            project: None,
             editor_id,
             title,
             body,
             tags,
             rendered: None,
             previewing: false,
+        }
+    }
+
+    pub(super) fn project(project: Arc<bruhs_models::KnowledgeLink>, id: u64) -> Self {
+        Self {
+            project: Some(project),
+            ..Self::new(None, id)
         }
     }
 
@@ -130,6 +139,7 @@ impl Form {
         } else {
             let mut next = KnowledgeDocument::new(&self.title, &self.body, now);
             next.id.clone_from(&self.record_id);
+            next.links.extend(self.project.as_deref().cloned());
             next.tags = normalize_tags(self.split_tags());
             next
         };

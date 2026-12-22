@@ -119,6 +119,27 @@ impl Projects {
 }
 
 impl Board {
+    pub(in crate::dock) fn knowledge_project(&self) -> Option<&Project> {
+        let id = self.projects.selected.as_ref()?;
+        self.projects.records.iter().find(|p| &p.id == id)
+    }
+    pub(in crate::dock) fn knowledge_checkout(&self) -> Option<&str> {
+        let project = self.knowledge_project()?;
+        let mut folders = self
+            .projects
+            .checkouts
+            .entries
+            .iter()
+            .filter(|e| e.project_id == project.id)
+            .map(|e| e.path.as_str());
+        let first = folders.next().unwrap_or_default();
+        Some(if folders.all(|folder| folder == first) {
+            first
+        } else {
+            ""
+        })
+    }
+
     pub(super) fn title(&self) -> &str {
         match self.projects.selected.as_deref() {
             Some(id) => self.projects.name(Some(id)).unwrap_or("Project"),

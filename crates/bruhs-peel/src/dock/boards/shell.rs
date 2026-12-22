@@ -328,7 +328,20 @@ fn catalog_bar(boards: &Boards, width: f64) -> View<Action> {
             .width(26),
         );
     }
-    bar.push(icon("board-chat", "Chat", icons::ARROW_LEFT, action(Event::Chat)).width(26));
+    if cfg!(target_os = "macos") && !boards.show_rail && boards.library.is_some() {
+        bar.push(
+            icon(
+                "board-library",
+                "Library",
+                icons::ARROW_LEFT,
+                edit(Command::Library),
+            )
+            .width(26)
+            .enabled(!boards.busy),
+        );
+    } else {
+        bar.push(icon("board-chat", "Chat", icons::ARROW_LEFT, action(Event::Chat)).width(26));
+    }
     bar.push(
         heading("board-title", "Whiteboards")
             .control_style(ControlStyle {

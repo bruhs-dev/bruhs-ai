@@ -501,23 +501,31 @@ impl State {
         }
     }
 
-    fn filters(&self, sidebar: bool) -> [View<Action>; 3] {
+    pub(super) fn has_detail(&self) -> bool {
+        self.detail.is_some()
+    }
+    pub(super) fn filters(&self, sidebar: bool) -> [View<Action>; 3] {
         let theme = appearance::theme();
-        let docs = self.documents.matches.len();
-        let sources = self.sources.matches.len();
+        let native_sidebar = cfg!(target_os = "macos") && sidebar;
+        let (docs, sources) = match self.data.as_deref() {
+            Some(Content::Knowledge(data)) if native_sidebar => {
+                (data.documents.len(), data.sources.len())
+            }
+            _ => (self.documents.matches.len(), self.sources.matches.len()),
+        };
         Kind::ALL.map(|kind| {
             let (key, icon, count) = match kind {
                 Kind::All => ("knowledge-all", icons::BOOK_OPEN, docs + sources),
                 Kind::Documents => ("knowledge-documents", icons::FILE_TEXT, docs),
                 Kind::Sources => ("knowledge-sources", icons::BOOKMARK, sources),
             };
-            let title = if sidebar {
+            let title = if sidebar && !native_sidebar {
                 format!("{}   {count}", kind.label())
             } else {
                 kind.label().to_owned()
             };
-            let control = button(key, title, change(Edit::Filter(kind)))
-                .height(32)
+            let control = button(key, &title, change(Edit::Filter(kind)))
+                .height(if native_sidebar { 36 } else { 32 })
                 .radio_group("knowledge-kind-filter", kind == self.kind)
                 .control_style(ControlStyle {
                     text: if sidebar {
@@ -525,6 +533,17 @@ impl State {
                     } else {
                         appearance::small_action()
                     },
+                    accessibility_label: (native_sidebar && count > 0)
+                        .then(|| format!("{title}, {count}")),
+                    trailing_caption: (native_sidebar && count > 0).then(|| {
+                        (
+                            count.to_string(),
+                            TextStyle {
+                                size: 12,
+                                ..theme.secondary
+                            },
+                        )
+                    }),
                     leading: sidebar,
                     centered: !sidebar,
                     svg: sidebar.then(|| appearance::icon(icon, "").bytes),

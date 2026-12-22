@@ -158,6 +158,15 @@ fn patch(bytes: &[u8], change: &Change) -> Result<Vec<u8>, SaveError> {
     {
         return Err(SaveError::Conflict);
     }
+    if let Change::Document {
+        original: None,
+        next,
+    } = change
+    {
+        for link in &next.links {
+            targets::check_project(&fields, link)?;
+        }
+    }
     let (name, rows) = match change {
         Change::Relationship { before, next } => {
             return relationship::patch(&fields, before.as_deref(), next)

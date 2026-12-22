@@ -259,9 +259,30 @@ impl Boards {
 }
 
 impl Sidebar {
+    fn boards_destination(&self) -> &str {
+        if cfg!(target_os = "macos") {
+            if self.dock.page == Page::Knowledge {
+                if let Some(folder) = self.dock.board.knowledge_checkout() {
+                    return if self.projects.iter().any(|p| p.path == folder) {
+                        folder
+                    } else {
+                        ""
+                    };
+                }
+            } else if self.dock.page == Page::Boards && self.dock.boards.library.is_some() {
+                return if self.dock.boards.blocked {
+                    ""
+                } else {
+                    &self.dock.boards.project
+                };
+            }
+        }
+        self.board_folder()
+    }
+
     pub(crate) fn new_board_project(&self) -> Option<&str> {
         let boards = &self.dock.boards;
-        let project = self.board_folder();
+        let project = self.boards_destination();
         (boards.storage.is_some()
             && !self.dock.open()
             && !boards.busy
@@ -284,8 +305,8 @@ impl Sidebar {
         self.details = None;
         self.dock.agenda.drawer = false;
         self.compact_detail = true;
+        let project = self.boards_destination().to_owned();
         self.dock.page = Page::Boards;
-        let project = self.board_folder().to_owned();
         let boards = &mut self.dock.boards;
         boards.blocked = boards.project != project && (boards.busy || !boards.can_replace());
         if boards.blocked {

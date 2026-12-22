@@ -117,6 +117,7 @@ fn library_read_only_import_does_not_allow_editing_even_after_navigation() {
     launch(&mut ui, 5);
     finish(&mut ui);
     assert!(ui.node("knowledge-new-source").is_none());
+    assert!(ui.node("knowledge-folder").is_none());
     ui.dispatch(editor::new_note());
     assert!(ui.dialog_bounds().is_none());
     assert!(ui.take_requests().is_empty());
@@ -994,4 +995,189 @@ fn saved_clip_page_receives_calendar_updates_without_allowing_stale_navigation()
         assert_eq!(value(&ui, "clip-excerpt"), "New forecast");
     }
     assert_eq!(std::fs::read(&path).unwrap(), bytes);
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn knowledge_nav_counts_saved_records_while_filtering_and_opening_a_source() {
+    let dir = bruhs_os::temp::tempdir().unwrap();
+    let path = dir.path().join("desktop.json");
+    let clip = SourceClip::new("Weather", "https://forecast.invalid", "Mild", 4);
+    let first = KnowledgeDocument::new("Garden", "Spring", 1);
+    let second = KnowledgeDocument::new("Orchard", "Plans", 3);
+    let data = serde_json::json!({"threads":[],"source_clips":[clip],"knowledge_documents":[first,second]});
+    std::fs::write(&path, serde_json::to_vec(&data).unwrap()).unwrap();
+    let mut ui = editable(&path);
+    assert!(ui.input("knowledge-search", Input::Edit("forecast.invalid".into())));
+    let totals = |ui: &Session<Sidebar>| {
+        for (key, title, count) in [
+            ("knowledge-all", "All", "3"),
+            ("knowledge-documents", "Documents", "2"),
+            ("knowledge-sources", "Sources", "1"),
+        ] {
+            let control = &ui.node(key).unwrap().control;
+            assert_eq!(
+                control.accessibility_label(),
+                Some(format!("{title}, {count}").as_str()),
+                "The Knowledge sidebar reported matches instead of saved totals"
+            );
+            let peel::Control::Button {
+                style: Some(style), ..
+            } = control
+            else {
+                panic!("sidebar style")
+            };
+            assert_eq!(style.trailing_caption.as_ref().unwrap().0, count);
+        }
+    };
+    totals(&ui);
+    assert_eq!(
+        ui.node("knowledge-match-count").unwrap().control.name(),
+        "0 documents · 1 source"
+    );
+    assert!(ui.input("knowledge-sources", Input::Activate));
+    assert!(ui.input("knowledge-search", Input::Activate));
+    assert_eq!(ui.take_focus(), Some("clip-title"));
+    totals(&ui);
+    assert!(ui.node("clip-title").unwrap().bounds.width <= 720.);
+    assert!(ui.input("knowledge-all", Input::Activate));
+    assert_eq!(ui.take_focus(), Some("knowledge-search"));
+    assert_eq!(value(&ui, "knowledge-search"), "forecast.invalid");
+    let empty = serde_json::json!({"threads":[],"knowledge_documents":[first]});
+    std::fs::write(&path, serde_json::to_vec(&empty).unwrap()).unwrap();
+    assert!(ui.input("library-reload", Input::Activate));
+    finish(&mut ui);
+    assert_eq!(
+        ui.node("knowledge-sources").unwrap().control.name(),
+        "Sources"
+    );
+    assert!(ui
+        .node("knowledge-sources")
+        .unwrap()
+        .control
+        .accessibility_label()
+        .is_none());
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn knowledge_nav_project_picker_links_documents_without_retargeting_chat() {
+    let dir = bruhs_os::temp::tempdir().unwrap();
+    let path = dir.path().join("desktop.json");
+    let mut doc = KnowledgeDocument::new("Plan", "Citrus", 1);
+    doc.links.push(bruhs_models::KnowledgeLink {
+        kind: bruhs_models::KnowledgeLinkKind::Project,
+        target_id: "p".into(),
+        label: "Former title".into(),
+    });
+    let mut other = KnowledgeDocument::new("Plan", "Unrelated", 3);
+    other.links.push(bruhs_models::KnowledgeLink {
+        kind: bruhs_models::KnowledgeLinkKind::Task,
+        target_id: "p".into(),
+        label: "Task".into(),
+    });
+    let data = serde_json::json!({"threads":[],"projects":[{"id":"p","name":"Grove"}],"knowledge_documents":[other,doc]});
+    std::fs::write(&path, serde_json::to_vec(&data).unwrap()).unwrap();
+    let mut model = Sidebar::fixture();
+    model.dock.library.source = Some(path.clone());
+    model.dock.library.writable = true;
+    let previous = model.threads[&model.current].project;
+    model.projects = vec![crate::projects::Project {
+        name: "Grove".into(),
+        path: "/not-mounted/Grove".into(),
+    }];
+    model
+        .dock
+        .board
+        .checkout_preferences()
+        .entries
+        .push(crate::dock::Checkout {
+            path: "/not-mounted/Grove".into(),
+            project_id: "p".into(),
+            name: "Grove".into(),
+            ..Default::default()
+        });
+    let mut ui = Session::new(model, 1280., 820.);
+    ui.take_requests();
+    assert!(ui.input("draft", Input::Edit("Leave my chat alone".into())));
+    launch(&mut ui, 5);
+    finish(&mut ui);
+    assert!(
+        ui.input("knowledge-folder", Input::Activate),
+        "Knowledge had no workspace project picker"
+    );
+    assert_eq!(ui.take_focus(), Some("project-filter"));
+    assert!(ui.dismiss_dialog());
+    assert_eq!(ui.take_focus(), Some("knowledge-folder"));
+    assert!(ui.input("knowledge-folder", Input::Activate));
+    assert!(ui.input("projects", Input::Open(0)));
+    assert_eq!(
+        ui.node("knowledge-project-name").unwrap().control.name(),
+        "Grove"
+    );
+    let peel::Control::List { rows, .. } = &ui.node("knowledge-project-docs").unwrap().control
+    else {
+        panic!("linked docs")
+    };
+    assert_eq!(rows.items().len(), 1);
+    assert!(ui.input("knowledge-search", Input::Edit("Unrelated".into())));
+    assert!(ui.input("knowledge-project-docs", Input::Activate));
+    let peel::Control::Document { text, .. } = &ui.node("knowledge-detail").unwrap().control else {
+        panic!("linked doc")
+    };
+    assert!(text.text().contains("Citrus"));
+    ui.resize(540., 640.);
+    assert!(ui.input("knowledge-project-menu", Input::Activate));
+    assert_eq!(ui.take_focus(), Some("knowledge-project-back"));
+    assert!(ui.input("knowledge-project-back", Input::Activate));
+    assert_eq!(ui.take_focus(), Some("knowledge-project-menu"));
+    assert!(ui.input("knowledge-project-menu", Input::Activate));
+    assert!(ui.input("knowledge-project-new", Input::Activate));
+    assert!(ui.input("knowledge-title", Input::Edit("Linked".into())));
+    let mut removed = data.clone();
+    removed["projects"] = serde_json::json!([]);
+    let bytes = serde_json::to_vec(&removed).unwrap();
+    std::fs::write(&path, &bytes).unwrap();
+    assert!(ui.input("knowledge-save", Input::Activate));
+    finish(&mut ui);
+    assert!(ui.node("knowledge-edit-error").is_some());
+    assert_eq!(std::fs::read(&path).unwrap(), bytes);
+    assert_eq!(value(&ui, "knowledge-title"), "Linked");
+    std::fs::write(&path, serde_json::to_vec(&data).unwrap()).unwrap();
+    assert!(ui.input("knowledge-save", Input::Activate));
+    finish(&mut ui);
+    let saved: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    let linked = saved["knowledge_documents"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|d| d["title"] == "Linked")
+        .unwrap();
+    assert_eq!(
+        linked["links"],
+        serde_json::json!([{"kind":"project","target_id":"p","label":"Grove"}])
+    );
+    assert!(ui.input("library-chat", Input::Activate));
+    assert_eq!(ui.model().threads[&ui.model().current].project, previous);
+    assert_eq!(value(&ui, "draft"), "Leave my chat alone");
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn knowledge_nav_compact_access_keeps_folder_selection_out_of_chat() {
+    let dir = bruhs_os::temp::tempdir().unwrap();
+    let path = dir.path().join("desktop.json");
+    let mut ui = editable(&path);
+    ui.resize(354., 390.);
+    assert!(
+        ui.input("knowledge-folder", Input::Activate),
+        "Hiding the sidebar removed the Knowledge folder action"
+    );
+    assert!(ui.dismiss_dialog());
+    assert_eq!(ui.take_focus(), Some("knowledge-folder"));
+    assert!(ui.input("knowledge-new-source", Input::Activate));
+    assert!(ui.input("clip-title", Input::Edit("Draft".into())));
+    assert!(!ui.input("knowledge-folder", Input::Activate));
+    assert_eq!(value(&ui, "clip-title"), "Draft");
+    assert!(!path.exists());
 }

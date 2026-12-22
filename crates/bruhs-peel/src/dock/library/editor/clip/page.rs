@@ -63,6 +63,11 @@ impl Sidebar {
             "← Knowledge",
             command(Command::Cancel(form.editor_id)),
         )
+        .control_style(ControlStyle {
+            text: appearance::small_action(),
+            leading: true,
+            ..Default::default()
+        })
         .accessibility("Back to Knowledge")
         .width(120);
         let ask = button("knowledge-ask", "Ask agent", edit(Edit::Ask))
@@ -120,13 +125,16 @@ impl Sidebar {
         .gap(6)
         .padding_xy(10, 4)
         .center_items()
-        .height(if short { 38 } else { 48 });
+        .height(if short { 38 } else { 44 });
         let rule = || {
             spacer()
                 .height(1)
                 .background(appearance::card_ring(theme.window))
         };
         let mut page = vec![title, rule()];
+        if !with_sidebar {
+            page.extend(self.compact_knowledge_navigation());
+        }
         let actions = if narrow {
             page.push(row([back, spacer(), save]).padding_xy(10, 3).height(38));
             let mut buttons = vec![cited, ask];
@@ -147,7 +155,7 @@ impl Sidebar {
                 buttons.push(link.width(122));
             }
             buttons.extend([delete.width(68), save]);
-            let pad = if short { 4 } else { 14 };
+            let pad = if short { 4 } else { 10 };
             row(buttons)
                 .gap(6)
                 .height(32 + 2 * pad)
@@ -170,8 +178,8 @@ impl Sidebar {
             }
         }
         let panel = form.page(width, short);
-        page.push(if width > 856. {
-            row([spacer(), panel.width(856), spacer()]).gap(0)
+        page.push(if width > 760. {
+            row([spacer(), panel.width(760), spacer()]).gap(0)
         } else {
             panel
         });
@@ -217,7 +225,7 @@ impl Form {
                 .control_style(ControlStyle {
                     text: TextStyle {
                         font: appearance::neon(),
-                        size: 12,
+                        size: 11,
                         ..theme.secondary
                     },
                     ..Default::default()
@@ -231,9 +239,9 @@ impl Form {
                 "clip-tags-label" => Some("Source tags, comma separated".into()),
                 _ => None,
             };
-            column([caption(key, title), control.control_style(style).height(36)])
-                .gap(5)
-                .height(59)
+            column([caption(key, title), control.control_style(style).height(32)])
+                .gap(8)
+                .height(58)
         };
         let mut fields = vec![
             line(
@@ -286,7 +294,7 @@ impl Form {
             if stack {
                 fields.extend(pair)
             } else {
-                fields.push(row(pair).gap(12).height(59))
+                fields.push(row(pair).gap(12).height(58))
             }
         }
         fields.push(caption("clip-excerpt-label", "Excerpt or note"));
@@ -303,10 +311,10 @@ impl Form {
                 ..appearance::field_style(true, Some(theme.surface))
             }),
         );
-        let padding = if stack || short { 10 } else { 24 };
+        let padding = if stack || short { 10 } else { 20 };
         let panel = column(fields)
             .gap(12)
-            .padding(18)
+            .padding(16)
             .background(theme.surface)
             .corner_radius(8);
         let ring = column([panel])

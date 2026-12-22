@@ -37,6 +37,7 @@ pub(crate) enum Command {
     Targets(Result<Vec<bruhs_models::KnowledgeLink>, ()>),
     ReturnToEdit,
     NewNote,
+    NewProjectNote(Arc<bruhs_models::KnowledgeLink>),
     NewClip,
     Edit,
     Note(note::Field),
@@ -192,7 +193,10 @@ impl Editor {
 
     fn open(cmd: Command, library: &mut Library, cx: &mut Context<Action>) -> Option<Self> {
         let id = library.editor_id.wrapping_add(1);
-        let creating = matches!(cmd, Command::NewNote | Command::NewClip);
+        let creating = matches!(
+            cmd,
+            Command::NewNote | Command::NewClip | Command::NewProjectNote(_)
+        );
         let form = match cmd {
             Command::ShowIdentity(key, merge) => {
                 Form::Identity(Box::new(identity::Panel::new(library, id, key, merge)?))
@@ -254,6 +258,9 @@ impl Editor {
                 }
             }
             Command::NewNote => Form::Note(note::Form::new(None, id)),
+            Command::NewProjectNote(project) if library.project.owns(&project) => {
+                Form::Note(note::Form::project(project, id))
+            }
             Command::NewClip => Form::Clip(clip::Form::new(None, id)),
             Command::Edit => match library.knowledge.current()? {
                 Original::Document(d) => Form::Note(note::Form::new(Some(d), id)),
@@ -595,7 +602,12 @@ impl Library {
             {
                 return
             }
-            Command::NewNote | Command::NewClip | Command::DeleteSource(_) if !self.editing() => {
+            Command::NewNote
+            | Command::NewProjectNote(_)
+            | Command::NewClip
+            | Command::DeleteSource(_)
+                if !self.editing() =>
+            {
                 self.editor = Editor::open(cmd, self, cx);
                 return;
             }
