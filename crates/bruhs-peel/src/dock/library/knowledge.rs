@@ -6,6 +6,7 @@ use bruhs_models::{
 use peel::{document, input, TextBuffer, TextSnapshot, TextStyle};
 use std::collections::HashMap;
 
+mod cards;
 mod related;
 
 #[cfg(test)]
@@ -71,6 +72,7 @@ impl Section {
                     .width(58),
             ])
             .height(32)
+            .no_shrink()
             .gap(4)
             .center_items(),
         )
@@ -109,6 +111,7 @@ pub(super) struct State {
     documents: Section,
     sources: Section,
     rows: Option<Rows>,
+    compact_rows: Option<Box<Rows>>,
     targets: Vec<Target>,
     next: u64,
     detail: Option<Detail>,
@@ -331,14 +334,33 @@ impl State {
             if self.kind != Kind::All && self.kind != kind {
                 continue;
             }
-            for card in index.page(&section.matches, section.page) {
+            for (position, card) in index
+                .page(&section.matches, section.page)
+                .into_iter()
+                .enumerate()
+            {
                 let id = self.next;
                 self.next += 1;
-                items.push(card_item(id, kind, &card));
+                items.push(if cfg!(target_os = "macos") {
+                    cards::item(
+                        id,
+                        kind,
+                        &card,
+                        (position == 0).then_some(section.matches.len()),
+                    )
+                } else {
+                    card_item(id, kind, &card)
+                });
                 self.targets.push(Target { kind, id: card.id });
             }
         }
-        self.rows = Some(Rows::new(items).expect("distinct knowledge row identifiers"));
+        let rows = Rows::new(items).expect("distinct knowledge row identifiers");
+        self.rows = Some(if cfg!(target_os = "macos") {
+            self.compact_rows = Some(Box::new(cards::styled::<true>(rows.clone())));
+            cards::styled::<false>(rows)
+        } else {
+            rows
+        });
     }
 
     fn open(&mut self, index: usize, cx: &mut Context<Action>) {
@@ -565,14 +587,50 @@ impl State {
             .padding(8)
     }
 
+    fn search_field(&self) -> View<Action> {
+        input(SEARCH, "Search knowledge or #tag", &self.query, |text| {
+            change(Edit::Query(text))
+        })
+        .navigates(LIST)
+        .height(34)
+    }
+
+    fn match_count(&self) -> String {
+        let count = |n: usize, noun: &str| format!("{n} {noun}{}", if n == 1 { "" } else { "s" });
+        let documents = count(self.documents.matches.len(), "document");
+        let sources = count(self.sources.matches.len(), "source");
+        match self.kind {
+            Kind::All => format!("{documents} · {sources}"),
+            Kind::Documents => documents,
+            Kind::Sources => sources,
+        }
+    }
+
+    fn append_pagers(&self, views: &mut Vec<View<Action>>) {
+        if self.kind != Kind::Sources {
+            views.extend(self.documents.pager(
+                Kind::Documents,
+                [
+                    "knowledge-document-prev",
+                    "knowledge-document-page",
+                    "knowledge-document-next",
+                ],
+            ));
+        }
+        if self.kind != Kind::Documents {
+            views.extend(self.sources.pager(
+                Kind::Sources,
+                [
+                    "knowledge-source-prev",
+                    "knowledge-source-page",
+                    "knowledge-source-next",
+                ],
+            ));
+        }
+    }
+
     fn browse(&self, with_sidebar: bool, writable: bool) -> View<Action> {
-        let mut views = vec![
-            input(SEARCH, "Search knowledge or #tag", &self.query, |text| {
-                change(Edit::Query(text))
-            })
-            .navigates(LIST)
-            .height(34),
-        ];
+        let mut views = vec![self.search_field()];
         if writable {
             views.push(
                 row([
@@ -587,17 +645,8 @@ impl State {
             views.push(row(self.filters(false)).gap(4).height(32));
         }
         if !self.query.trim().is_empty() {
-            let count =
-                |n: usize, noun: &str| format!("{n} {noun}{}", if n == 1 { "" } else { "s" });
-            let documents = count(self.documents.matches.len(), "document");
-            let sources = count(self.sources.matches.len(), "source");
-            let total = match self.kind {
-                Kind::All => format!("{documents} · {sources}"),
-                Kind::Documents => documents,
-                Kind::Sources => sources,
-            };
             views.push(
-                label("knowledge-match-count", total)
+                label("knowledge-match-count", self.match_count())
                     .height(20)
                     .control_style(ControlStyle {
                         text: appearance::small_label(),
@@ -615,26 +664,7 @@ impl State {
             } else {
                 list
             });
-            if self.kind != Kind::Sources {
-                views.extend(self.documents.pager(
-                    Kind::Documents,
-                    [
-                        "knowledge-document-prev",
-                        "knowledge-document-page",
-                        "knowledge-document-next",
-                    ],
-                ));
-            }
-            if self.kind != Kind::Documents {
-                views.extend(self.sources.pager(
-                    Kind::Sources,
-                    [
-                        "knowledge-source-prev",
-                        "knowledge-source-page",
-                        "knowledge-source-next",
-                    ],
-                ));
-            }
+            self.append_pagers(&mut views);
         } else {
             let message = if !self.query.trim().is_empty() {
                 "No matching documents or sources"

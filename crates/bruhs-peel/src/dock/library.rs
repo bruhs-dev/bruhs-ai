@@ -533,7 +533,7 @@ impl Sidebar {
             && library.linked.is_none()
             && !library.knowledge.has_detail()
         {
-            return self.knowledge_home(compact, with_sidebar, width);
+            return self.knowledge_home(compact, with_sidebar, width, bounds.height);
         }
         let bar = row([
             self.dock_back(compact),
@@ -552,6 +552,15 @@ impl Sidebar {
                 library.writable,
                 library.people_host.is_some() && self.local_writable(),
             ),
+            Status::Ready
+                if cfg!(target_os = "macos")
+                    && library.linked.is_none()
+                    && !library.knowledge.has_detail() =>
+            {
+                library
+                    .knowledge
+                    .results(width, bounds.height, with_sidebar)
+            }
             Status::Ready => library.knowledge.view(
                 width,
                 with_sidebar,

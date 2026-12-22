@@ -215,6 +215,7 @@ impl Sidebar {
         compact: bool,
         with_sidebar: bool,
         width: f64,
+        height: f64,
     ) -> View<Action> {
         let theme = appearance::theme();
         let small = width < 540.;
@@ -237,14 +238,16 @@ impl Sidebar {
             .height(32);
         let mut title = vec![
             self.dock_back(compact),
-            heading("library-title", "Knowledge").control_style(ControlStyle {
-                text: peel::TextStyle {
-                    size: 16,
-                    ..theme.heading
-                },
-                truncate_tail: true,
-                ..Default::default()
-            }),
+            heading("library-title", "Knowledge")
+                .control_style(ControlStyle {
+                    text: peel::TextStyle {
+                        size: if width < 380. { 13 } else { 16 },
+                        ..theme.heading
+                    },
+                    truncate_tail: true,
+                    ..Default::default()
+                })
+                .height(20),
             button("library-reload", "Refresh", edit(Edit::Reload))
                 .icon(appearance::icon(icons::REFRESH, "").bytes)
                 .width(30),
@@ -262,7 +265,7 @@ impl Sidebar {
             row(title)
                 .center_items()
                 .gap(6)
-                .height(46)
+                .height(44)
                 .padding_xy(if small { 8 } else { 16 }, 6),
             spacer()
                 .height(1)
@@ -271,11 +274,12 @@ impl Sidebar {
         if !with_sidebar {
             actions.extend(self.compact_knowledge_navigation());
         }
-        actions.push(self.dock.library.knowledge.view(
-            width,
-            with_sidebar,
-            knowledge::Access::default(),
-        ));
+        actions.push(
+            self.dock
+                .library
+                .knowledge
+                .results(width - 8., height, with_sidebar),
+        );
         content.push(
             column(actions)
                 .gap(6)

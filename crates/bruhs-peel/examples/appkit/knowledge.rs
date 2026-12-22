@@ -147,6 +147,36 @@ impl Scene {
                 .stringValue()
                 .to_string()
         };
+        let results = || {
+            control(w, "knowledge-list")
+                .downcast::<NSTableView>()
+                .expect("native Knowledge results")
+        };
+        let search =
+            |text: &str| type_field(w, "knowledge-search", "Search knowledge or #tag", text);
+        let visible_result = |index| {
+            let table = results();
+            let row = table.rectOfRow(index);
+            let visible = table.visibleRect();
+            assert!(
+                row.origin.y >= visible.origin.y - 2.
+                    && row.origin.y + row.size.height
+                        <= visible.origin.y + visible.size.height + 2.,
+                "Knowledge row {index} clipped after resize. Row {row:?} visible {visible:?}"
+            );
+        };
+        let check_weather = |index| {
+            let list = results();
+            let name = row_name(&list, index);
+            for text in [
+                "Sources, 1",
+                "Open source Weather",
+                "forecast.invalid",
+                "Mild overnight",
+            ] {
+                assert!(name.contains(text), "{name} omitted {text}");
+            }
+        };
         let check_source = || {
             let title = control(w, "clip-title")
                 .downcast::<NSTextField>()
@@ -214,10 +244,69 @@ impl Scene {
             }
             1 => {
                 w.setContentSize(NSSize::new(1140., 730.));
-                type_field(w, "knowledge-search", "Search knowledge or #tag", "#Spring");
+                let list = results();
+                assert_eq!(list.numberOfRows(), 4);
+                check_weather(3);
+                capture("results-all");
+                search("forecast");
+                assert_eq!(list.numberOfRows(), 2);
+                assert!(row_name(&list, 0).contains("Documents, 1"));
+                check_weather(1);
+                capture("results-two");
+                send_key(w, "\u{f701}", 125, Mod::Function);
+                assert_eq!(list.selectedRow(), 1);
+                w.setContentSize(NSSize::new(354., 390.));
+                assert_eq!(results().selectedRow(), 1);
+                capture("results-selected");
+                visible_result(0);
+                visible_result(1);
+                enter(w);
+                check_source();
+                press(w, "knowledge-back");
+                let list = results();
+                assert_eq!(list.selectedRow(), 1);
+                assert!(
+                    w.firstResponder().as_deref() == Some(&*list),
+                    "Return did not focus the opened source row"
+                );
+                send_key(w, "\u{f700}", 126, Mod::Function);
+                assert_eq!(list.selectedRow(), 0);
+                press(w, "knowledge-all");
+                search("not in this library");
+                assert!(find_control(w, "knowledge-list").is_none());
+                assert_eq!(
+                    field("knowledge-empty-documents"),
+                    "No documents match yet."
+                );
+                assert_eq!(
+                    field("knowledge-empty-sources"),
+                    "Save a web source to cite it later."
+                );
+                capture("results-empty");
+                search("forecast.invalid");
+                check_weather(0);
+                assert_eq!(field("knowledge-documents-count"), "0");
+                capture("results-source-only");
+                visible_result(0);
+                search("#Spring");
+                capture("results-document-only");
+                visible_result(0);
+                w.setContentSize(NSSize::new(1140., 730.));
                 check_navigation();
+                let list = results();
+                assert_eq!(list.numberOfRows(), 1);
+                let name = row_name(&list, 0);
+                for text in [
+                    "Documents, 1",
+                    "Open document Orchard plan",
+                    "Check the forecast before planting.",
+                    "#spring",
+                ] {
+                    assert!(name.contains(text), "{name} omitted {text}");
+                }
+                assert_eq!(field("knowledge-sources-count"), "0");
                 capture("document-matched");
-                assert_eq!(field("knowledge-match-count"), "1 document · 0 sources");
+                println!("AppKit Knowledge results passed");
                 enter(w);
             }
             2 => {
@@ -330,7 +419,7 @@ impl Scene {
                     "Search knowledge or #tag",
                     "forecast.invalid",
                 );
-                assert_eq!(field("knowledge-match-count"), "1 source");
+                check_weather(0);
                 capture("source-filter");
                 enter(w);
             }
@@ -347,7 +436,7 @@ impl Scene {
             15 => {
                 assert!(find_control(w, "knowledge-detail").is_none());
                 assert_eq!(field("knowledge-search"), "forecast.invalid");
-                assert_eq!(field("knowledge-match-count"), "1 source");
+                check_weather(0);
                 capture("source-returned");
                 w.setContentSize(NSSize::new(1280., 820.));
                 enter(w);

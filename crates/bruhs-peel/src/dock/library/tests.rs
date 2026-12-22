@@ -713,8 +713,8 @@ fn apple_knowledge_reopens_the_typed_selection_using_current_workspace_data() {
     assert_eq!(ui.take_focus(), Some("knowledge-search"));
     assert!(ui.node("knowledge-detail").is_none());
     assert_eq!(
-        ui.node("knowledge-match-count").unwrap().control.name(),
-        "0 sources"
+        ui.node("knowledge-sources-count").unwrap().control.name(),
+        "0"
     );
 }
 
@@ -1032,8 +1032,8 @@ fn knowledge_nav_counts_saved_records_while_filtering_and_opening_a_source() {
     };
     totals(&ui);
     assert_eq!(
-        ui.node("knowledge-match-count").unwrap().control.name(),
-        "0 documents · 1 source"
+        ui.node("knowledge-list").unwrap().control.name(),
+        "Knowledge results, 0 documents · 1 source"
     );
     assert!(ui.input("knowledge-sources", Input::Activate));
     assert!(ui.input("knowledge-search", Input::Activate));
@@ -1180,4 +1180,165 @@ fn knowledge_nav_compact_access_keeps_folder_selection_out_of_chat() {
     assert!(!ui.input("knowledge-folder", Input::Activate));
     assert_eq!(value(&ui, "clip-title"), "Draft");
     assert!(!path.exists());
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn knowledge_results_keep_document_cards_and_sources_in_one_keyboard_list() {
+    let root = bruhs_os::temp::tempdir().unwrap();
+    let path = root.path().join("workspace.json");
+    let mut doc = KnowledgeDocument::new("Orchard plan", "Prune fruit trees", 8);
+    let source = SourceClip::new("Weather", "https://forecast.invalid", "Mild overnight", 4);
+    doc.id.clone_from(&source.id);
+    doc.tags = vec!["spring".into()];
+    let data =
+        serde_json::json!({"threads":[],"knowledge_documents":[doc],"source_clips":[source]});
+    std::fs::write(&path, serde_json::to_vec(&data).unwrap()).unwrap();
+    let mut ui = editable(&path);
+    let peel::Control::List { rows, .. } = &ui.node("knowledge-list").unwrap().control else {
+        panic!("results")
+    };
+    assert_eq!(rows.items().len(), 2);
+    assert!(
+        rows.header_height_at(0) > 0 && rows.header_height_at(1) > 0,
+        "The result list omitted document or source section headings"
+    );
+    assert!(rows.cell_height_at(0).unwrap() > rows.header_height_at(0) + 60);
+    for (row, expected) in [
+        (
+            0,
+            [
+                "Documents, 1",
+                "Open document Orchard plan",
+                "Prune fruit trees",
+                "#spring",
+            ],
+        ),
+        (
+            1,
+            [
+                "Sources, 1",
+                "Open source Weather",
+                "forecast.invalid",
+                "Mild overnight",
+            ],
+        ),
+    ] {
+        let text = rows.items()[row].display_text(", ");
+        for phrase in expected {
+            assert!(text.contains(phrase), "{text} omitted {phrase}");
+        }
+    }
+    let source_id = rows.items()[1].id;
+    let wide_height = rows.cell_height_at(1).unwrap();
+    assert!(ui.input("knowledge-search", Input::Down));
+    ui.resize(354., 390.);
+    let list = ui.node("knowledge-list").unwrap();
+    assert_eq!(list.selected, Some(source_id));
+    let peel::Control::List { rows, .. } = &list.control else {
+        panic!("compact results")
+    };
+    assert!(rows.cell_height_at(1).unwrap() < wide_height);
+    assert!(f64::from(rows.cell_height_at(1).unwrap()) <= list.bounds.height);
+    assert!(ui.input("knowledge-search", Input::Activate));
+    assert_eq!(ui.take_focus(), Some("clip-title"));
+    assert_eq!(value(&ui, "clip-title"), "Weather");
+    assert!(ui.input("knowledge-back", Input::Activate));
+    assert_eq!(ui.take_focus(), Some("knowledge-list"));
+    assert_eq!(ui.node("knowledge-list").unwrap().selected, Some(source_id));
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn knowledge_results_empty_sections_reflow_without_becoming_keyboard_stops() {
+    let root = bruhs_os::temp::tempdir().unwrap();
+    let path = root.path().join("workspace.json");
+    let doc = KnowledgeDocument::new("Orchard", "Prune fruit trees", 8);
+    let source = SourceClip::new("Weather", "https://forecast.invalid", "Mild overnight", 4);
+    let data =
+        serde_json::json!({"threads":[],"knowledge_documents":[doc],"source_clips":[source]});
+    std::fs::write(&path, serde_json::to_vec(&data).unwrap()).unwrap();
+    let mut ui = editable(&path);
+    assert!(ui.input("knowledge-search", Input::Edit("fruit".into())));
+    let empty = ui
+        .node("knowledge-empty-sources")
+        .expect("A document hit hid the empty Sources section");
+    assert_eq!(empty.control.name(), "Save a web source to cite it later.");
+    assert_eq!(
+        ui.node("knowledge-sources-count").unwrap().control.name(),
+        "0"
+    );
+    let list = ui.node("knowledge-list").unwrap().bounds;
+    assert!(empty.bounds.y >= list.y + list.height);
+    ui.resize(354., 390.);
+    assert!(ui.input("knowledge-search", Input::Edit("forecast".into())));
+    let docs = ui.node("knowledge-empty-documents").unwrap();
+    assert_eq!(docs.control.name(), "No documents match yet.");
+    let list = ui.node("knowledge-list").unwrap();
+    assert!(docs.bounds.y + docs.bounds.height <= list.bounds.y);
+    assert!(list.bounds.height >= 48.);
+    let peel::Control::List { rows, .. } = &list.control else {
+        panic!("results")
+    };
+    assert_eq!(rows.items().len(), 1);
+    assert!(f64::from(rows.cell_height_at(0).unwrap()) <= list.bounds.height);
+    assert!(ui.input("knowledge-search", Input::Activate));
+    assert_eq!(value(&ui, "clip-title"), "Weather");
+    assert!(ui.input("knowledge-back", Input::Activate));
+    assert!(ui.input("knowledge-search", Input::Edit("no match".into())));
+    assert!(ui.node("knowledge-list").is_none());
+    for key in ["knowledge-empty-documents", "knowledge-empty-sources"] {
+        let rect = ui.node(key).unwrap().bounds;
+        assert!(rect.y >= 0. && rect.y + rect.height <= 390. && rect.height >= 20.);
+    }
+    assert!(ui.input("knowledge-documents", Input::Activate));
+    assert!(ui.node("knowledge-empty-sources").is_none());
+    assert!(ui.node("knowledge-empty-documents").is_some());
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn knowledge_results_counts_cover_all_pages_and_reject_old_page_actions() {
+    let root = bruhs_os::temp::tempdir().unwrap();
+    let path = root.path().join("workspace.json");
+    let docs: Vec<_> = (0..27)
+        .map(|n| {
+            let mut doc = KnowledgeDocument::new(format!("Fruit {n}"), "Plan", n);
+            if n != 0 {
+                doc.tags = vec!["orchard".into()];
+            }
+            doc
+        })
+        .collect();
+    let mut clip = SourceClip::new("Weather", "https://forecast.invalid", "Mild overnight", 4);
+    clip.tags = vec!["orchard".into()];
+    let data = serde_json::json!({"threads":[],"knowledge_documents":docs,"source_clips":[clip]});
+    std::fs::write(&path, serde_json::to_vec(&data).unwrap()).unwrap();
+    let mut ui = editable(&path);
+    assert!(ui.input("knowledge-search", Input::Edit("#orchard".into())));
+    let peel::Control::List { rows, .. } = &ui.node("knowledge-list").unwrap().control else {
+        panic!("results")
+    };
+    assert_eq!(
+        rows.items().len(),
+        bruhs_models::logic::knowledge_library::PAGE_SIZE + 1
+    );
+    assert!(
+        rows.items()[0].display_text(", ").contains("Documents, 26"),
+        "The document section did not announce the filtered total across pages"
+    );
+    assert_eq!(rows.header_height_at(1), 0);
+    let old = rows.items()[0].id;
+    assert!(ui.input("knowledge-document-next", Input::Activate));
+    assert_eq!(ui.take_focus(), Some("knowledge-list"));
+    ui.dispatch(edit(Edit::Knowledge(knowledge::Edit::Open(old))));
+    assert!(ui.node("knowledge-detail").is_none());
+    let list = ui.node("knowledge-list").unwrap();
+    let peel::Control::List { rows, .. } = &list.control else {
+        panic!("results")
+    };
+    assert_eq!(rows.items().len(), 3);
+    assert_eq!(list.selected, Some(rows.items()[0].id));
+    assert!(rows.items()[0].display_text(", ").contains("Documents, 26"));
+    assert!(rows.items()[2].display_text(", ").contains("Sources, 1"));
 }
