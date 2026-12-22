@@ -270,6 +270,7 @@ impl Target {
                     theme,
                     rows.scaled_cell_height(height, super::text_scale()),
                     self.ivars().shows_selection.get(),
+                    rows.selection_style(),
                 );
             }
             if rows.items().get(index).is_some_and(crate::Item::is_header) {

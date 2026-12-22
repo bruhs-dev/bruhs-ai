@@ -275,6 +275,60 @@ fn project_choices(root: &UIView) -> Retained<UITableView> {
     projects
 }
 
+fn check_choice_style(root: &UIView, cell: &UITableViewCell, chosen: bool) {
+    use bruhs_ui::tokens::{ThemeFamily, ThemeMode};
+
+    let frame = cell.convertRect_toView(cell.bounds(), Some(root));
+    assert!(frame.size.height >= 44.);
+    for inset in [2., frame.size.height - 2.] {
+        let mut point = frame.origin;
+        point.x += frame.size.width / 2.;
+        point.y += inset;
+        assert!(
+            root.hitTest_withEvent(point, None)
+                .is_some_and(|v| v.isDescendantOfView(cell)),
+            "project choice clipped at {frame:?}"
+        );
+    }
+    let icons = cell.contentView().subviews().to_vec();
+    let mut images = icons.iter().filter_map(|v| v.downcast_ref::<UIImageView>());
+    let folder = images.next().expect("project folder");
+    assert!(folder.image().is_some());
+    if !chosen {
+        assert!(images.next().is_none(), "stale project checkmark");
+        return;
+    }
+    let mark = images.next().expect("project checkmark");
+    assert!(mark.image().is_some() && images.next().is_none());
+    let selection = cell.selectedBackgroundView().expect("selection fill");
+    let radius = selection.layer().cornerRadius();
+    println!(
+        "PROJECT_STYLE height={} radius={radius} tint={:?}",
+        frame.size.height,
+        mark.tintColor()
+    );
+    let expected = (8. * peel::ios_text_scale().clamp(1., 2.2)).round();
+    assert_eq!(radius, expected, "project selection corners");
+    // SAFETY: UIKit supplies the root view’s current trait collection.
+    let mode =
+        if unsafe { root.traitCollection().userInterfaceStyle() } == UIUserInterfaceStyle::Dark {
+            ThemeMode::Dark
+        } else {
+            ThemeMode::Light
+        };
+    let peel::Rgb(r, g, b) = peel::Rgb::from_hex(ThemeFamily::Bruhs.palette(mode).accent[1]);
+    let accent = UIColor::colorWithRed_green_blue_alpha(
+        f64::from(r) / 255.,
+        f64::from(g) / 255.,
+        f64::from(b) / 255.,
+        1.,
+    );
+    assert_eq!(mark.tintColor().as_ref(), Some(&accent));
+    let recent = control(root, "recent").expect("current view");
+    let tick = recent.viewWithTag(104).expect("view checkmark");
+    assert_eq!(tick.tintColor().as_ref(), Some(&accent));
+}
+
 fn check_choices(root: &UIView, projects: &UITableView, chosen: Option<isize>) {
     let mtm = root.mtm();
     // SAFETY: UIKit owns the process-lifetime selected trait.
@@ -301,6 +355,7 @@ fn check_choices(root: &UIView, projects: &UITableView, chosen: Option<isize>) {
         assert_eq!(label, format!("Show {name}, 1 thread"));
         visible_label(&choice, name);
         visible_label(&choice, "1 thread");
+        check_choice_style(root, &choice, on);
     }
     assert_eq!(current, chosen);
 }

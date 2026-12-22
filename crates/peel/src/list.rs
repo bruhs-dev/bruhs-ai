@@ -512,7 +512,7 @@ impl CardStyle {
 }
 
 /// A flat selection that fills the whole row, for template rows that sit
-/// edge to edge. AppKit draws it without a ring; other hosts keep their own.
+/// edge to edge. AppKit and UIKit draw it without a ring.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SelectionStyle {
     pub fill: crate::Rgb,

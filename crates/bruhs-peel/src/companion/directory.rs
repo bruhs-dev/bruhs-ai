@@ -327,10 +327,20 @@ impl Inbox {
     }
 
     fn choices(&self, bounds: Rect) -> View<Action> {
-        let theme = theme_for(self.mode);
+        let theme = self.theme().expect("companion theme");
         let mobile = cfg!(target_os = "ios");
         let size = display(13);
         let text = TextStyle { size, ..theme.body };
+        let highlight = SelectionStyle {
+            fill: theme.selection,
+            radius: display(8),
+        };
+        let mark = TextStyle {
+            foreground: Some(Rgb::from_hex(
+                crate::appearance::prose_for(self.mode).palette.accent[1],
+            )),
+            ..text
+        };
         let section = |key, title: &str| {
             let view = heading(
                 key,
@@ -392,7 +402,7 @@ impl Inbox {
                 wrap_label: true,
                 image: Some(icon),
                 svg_size: Some(icon_size),
-                trailing_caption: selected.then_some((String::new(), text)),
+                trailing_caption: selected.then_some((String::new(), mark)),
                 accessory: selected.then_some((check.png, icon_size)),
                 accessibility_label: Some(spoken),
                 ..Default::default()
@@ -401,7 +411,8 @@ impl Inbox {
                 .gap(0)
                 .height(height);
             if selected {
-                item.background(theme.selection).corner_radius(10)
+                item.background(highlight.fill)
+                    .corner_radius(highlight.radius)
             } else {
                 item
             }
@@ -477,7 +488,7 @@ impl Inbox {
                         ..Default::default()
                     });
             }
-            let icon = |name, asset| {
+            let icon = |name, asset, text| {
                 label(name, "")
                     .height(icon_size)
                     .width(icon_size)
@@ -506,12 +517,20 @@ impl Inbox {
             ])
             .gap(0)
             .height(display(38));
-            let mut content = vec![icon("folder", asset!("folder")), labels];
+            let mut content = vec![icon("folder", asset!("folder"), text), labels];
             if Some(item.id) == selected {
-                content.push(icon("check", asset!("check")));
+                content.push(icon("check", asset!("check"), mark));
             }
-            row(content).gap(8).center_items().padding_xy(8, 0)
+            row(content)
+                .gap(display(8))
+                .center_items()
+                .padding_xy(display(8), 0)
         });
+        let rows = if mobile {
+            rows.with_selection(highlight).with_dynamic_type_limit(220)
+        } else {
+            rows
+        };
         let projects = list_box("project-list", "Projects", rows, Action::Project);
         let projects = match selected {
             Some(id) => projects.active_row(id),
@@ -523,7 +542,7 @@ impl Inbox {
         }
         let visible = u16::try_from(self.projects.len().min(8)).unwrap_or(8);
         if visible > 0 {
-            choices.push(projects.height(visible * (scaled(56) + 1)));
+            choices.push(projects.height(visible * (display(56) + 1)));
         }
         column(choices)
             .gap(4)
