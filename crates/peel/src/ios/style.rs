@@ -63,6 +63,11 @@ fn position(view: &UITextView, units: usize) -> Option<Retained<UITextPosition>>
     view.positionFromPosition_offset(&view.beginningOfDocument(), isize::try_from(units).ok()?)
 }
 
+pub(super) fn selected_line(view: &UITextView) -> Option<f64> {
+    let selection = view.selectedTextRange().filter(|s| !s.isEmpty())?;
+    Some(view.caretRectForPosition(&selection.start()).origin.y - view.contentOffset().y)
+}
+
 struct Reading {
     selection: Option<std::ops::Range<usize>>,
     anchor: Option<(usize, f64)>,
@@ -238,8 +243,11 @@ pub fn document(
     let visible = view.contentOffset().y + view.bounds().size.height;
     let at_bottom = visible >= view.contentSize().height - 1.;
     let follow = at_bottom && selection.as_ref().is_none_or(|s| s.isEmpty());
+    let reveal_start = next.starts_at_top()
+        && previous.is_some_and(|old| next.utf16_len() > old.utf16_len())
+        && selection.as_ref().is_none_or(|s| s.isEmpty());
     let reading = previous
-        .filter(|_| !preserve && !follow && delta.is_none())
+        .filter(|_| !preserve && !follow && !reveal_start && delta.is_none())
         .map(|old| Reading::capture(view, old, next));
     let start = if let Some(old) = previous.filter(|_| delta.is_none() && !restyle) {
         let (bytes, units) = next.matching_prefix(old);

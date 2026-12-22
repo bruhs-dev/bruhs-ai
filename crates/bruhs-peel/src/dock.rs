@@ -14,6 +14,7 @@ pub(crate) mod inbox;
 pub(crate) mod library;
 mod life;
 pub(crate) mod search;
+mod workbench;
 mod workspace_edit;
 pub(crate) use agenda::DayPlanReceipt;
 pub(crate) mod keyboard;
@@ -27,6 +28,7 @@ pub(crate) use usage::Load;
 pub(super) enum Event {
     Apps,
     OpenSearch,
+    Workbench(workbench::Edit),
     Automation(automations::Edit),
     Capture(capture::Edit),
     Search(search::Edit),
@@ -44,6 +46,7 @@ pub(super) enum Event {
     Usage(Key),
     Report(usage::Edit),
     Inbox(inbox::Edit),
+    Import(crate::chat::thread_import::Edit),
     Task(tasks::Edit),
     PlanDay,
     Agenda(agenda::Edit),
@@ -65,6 +68,7 @@ enum Overlay {
 #[derive(Default)]
 pub(super) struct Dock {
     pub(crate) automations: automations::Automations,
+    workbench: workbench::Workbench,
     capture: Option<capture::Form>,
     capture_id: u64,
     pub(crate) search: search::Search,
@@ -79,6 +83,7 @@ pub(super) struct Dock {
     pub board: tasks::Board,
     pub usage: usage::Usage,
     pub inbox: inbox::Inbox,
+    pub(crate) imports: crate::chat::thread_import::Picker,
     pub(crate) diagnostics: settings::diagnostics::Monitor,
     pub(crate) runtimes: settings::providers::Runtimes,
     pub(crate) about: Option<settings::About>,
@@ -98,6 +103,7 @@ pub(crate) enum Page {
     Chat,
     Search,
     Automations,
+    Workbench,
     Terminal,
     Inbox,
     Tasks,
@@ -117,6 +123,7 @@ impl Page {
     }
     pub fn focus(self) -> Key {
         match self {
+            Self::Workbench => "workbench-refresh",
             Self::Automations => "automation-reload",
             Self::Search => "search-query",
             Self::Chat => "draft",
@@ -138,6 +145,8 @@ impl Dock {
     pub fn open(&self) -> bool {
         self.overlay != Overlay::Closed
             || self.capture.is_some()
+            || self.workbench.reviewing()
+            || self.imports.open()
             || self.automations.editing()
             || self.agenda.editing()
             || self.board.editing()
@@ -152,6 +161,11 @@ impl Dock {
     }
 }
 
+fn project_folder(thread: &crate::Thread) -> Option<&str> {
+    let path = thread.reply.project_path();
+    (thread.project.is_some() && std::path::Path::new(path).is_absolute()).then_some(path)
+}
+
 fn action(event: Event) -> Action {
     Action::Dock(event)
 }
@@ -160,6 +174,7 @@ impl Sidebar {
     pub(super) fn workspace_view(&self, compact: bool, bounds: Rect) -> Option<View<Action>> {
         Some(match self.dock.page {
             Page::Chat => return None,
+            Page::Workbench => self.workbench_view(compact),
             Page::Automations => self.automation_view(compact),
             Page::Search => self.search_view(compact),
             Page::Terminal => self.terminal_page(compact, bounds),
@@ -199,6 +214,7 @@ impl Sidebar {
     }
     pub(super) fn dock(&self, compact: bool) -> View<Action> {
         let (caption, icon) = match self.dock.page {
+            Page::Workbench => ("Workbench", icons::ACTIVITY),
             Page::Automations => ("Workflows", icons::BOT),
             Page::Search => ("Search", icons::SEARCH),
             Page::Knowledge => ("Knowledge", icons::BOOK_OPEN),
@@ -280,6 +296,12 @@ impl Sidebar {
         let theme = appearance::theme();
         let (title, body, width, height) = match self.dock.overlay {
             Overlay::Closed => {
+                if let Some(dialog) = self.dock.imports.dialog(bounds) {
+                    return Some(dialog);
+                }
+                if let Some(dialog) = self.dock.workbench.dialog(bounds) {
+                    return Some(dialog);
+                }
                 if let Some(dialog) = self.dock.automations.dialog(bounds) {
                     return Some(dialog);
                 }
@@ -345,6 +367,7 @@ impl Sidebar {
         let archived = self.dock.archived();
         match event {
             Event::Automation(change) => self.automation_event(change, cx),
+            Event::Workbench(change) => self.workbench_event(change, cx),
             Event::OpenSearch => self.open_search(cx),
             Event::Capture(edit) => self.capture_event(edit, cx),
             Event::Search(edit) => self.search_event(edit, cx),
@@ -379,6 +402,7 @@ impl Sidebar {
                 cx.focus("usage-close");
             }
             Event::Inbox(edit) => self.edit_inbox(edit, cx),
+            Event::Import(edit) => self.import_event(edit, cx),
             Event::Report(edit) => self.dock.usage.update(edit, cx),
             Event::Task(edit) => self.edit_task(edit, cx),
             Event::PlanDay => self.plan_my_day(cx),

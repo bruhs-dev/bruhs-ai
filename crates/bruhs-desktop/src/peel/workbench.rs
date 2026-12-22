@@ -16,6 +16,38 @@ pub(super) fn handoff_url(base: &str, id: &ThreadId) -> String {
 }
 
 impl WorkbenchHost for Host {
+    fn app_url(&self) -> Option<reqwest::Url> {
+        ServerClient::workbench_client().workbench_app_url()
+    }
+    fn can_continue(&self) -> bool {
+        self.app_url().is_some()
+    }
+    fn continue_chat(&self, task: bruhs_models::coordination::NewTask) -> Result<(), String> {
+        use bruhs_models::coordination::{validate_new_task, CoordinationCommand};
+        validate_new_task(&task)?;
+        let client = ServerClient::workbench_client();
+        if client.workbench_app_url().is_none() {
+            return Err("The local Workbench is unavailable.".into());
+        }
+        let project = std::path::Path::new(&task.project_path);
+        if !project.is_absolute()
+            || !project.is_dir()
+            || !bruhs_core::workspace_trust::is_trusted(project)
+        {
+            return Err("Choose a trusted local project before continuing in Workbench.".into());
+        }
+        let command = CoordinationCommand::Create {
+            parent_id: None,
+            task,
+        };
+        self.0
+            .block_on(client.coordination_command(&command))
+            .map(drop)
+            .map_err(|_| {
+                "Couldn’t confirm the new task. Check Workbench before starting it again.".into()
+            })
+    }
+
     fn prepare(&self, request: &WorkItemHandoffRequest) -> Result<WorkItemHandoff, String> {
         self.0
             .block_on(ServerClient::workbench_client().prepare_work_item_handoff(request))

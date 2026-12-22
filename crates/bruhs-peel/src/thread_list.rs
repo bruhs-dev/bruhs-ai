@@ -637,7 +637,12 @@ impl Sidebar {
             (row([brand, spacer(), palette]), search.height(height))
         };
         let header = header.center_items().height(28);
-        if !compact && !matches!(self.dock.page, dock::Page::Chat | dock::Page::Terminal) {
+        if !compact
+            && !matches!(
+                self.dock.page,
+                dock::Page::Chat | dock::Page::Terminal | dock::Page::Workbench
+            )
+        {
             let controls = if self.dock.page == dock::Page::Search {
                 self.search_sidebar()
             } else if self.dock.page == dock::Page::Automations {

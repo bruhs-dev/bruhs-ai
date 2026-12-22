@@ -611,3 +611,52 @@ fn reply_wrap_respects_saved_word_wrap() {
         "reply code ignored saved Word wrap"
     );
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn settings_theme_switch_repaints_the_existing_reply_and_preserves_the_draft() {
+    let mut ui = snapshot(
+        json!({"appearance":{"scheme":"dark","light_theme":"ocean","dark_theme":"grove"},"custom_themes":saved_colors()}),
+    );
+    assert!(ui.input("draft", Input::Edit("Keep this 🍊".into())));
+    let settings = |ui: &mut Session<crate::Sidebar>| {
+        assert!(ui.shortcut(peel::Shortcut::character(',', false, false), Some("draft")));
+        assert!(ui.input("settings-appearance", Input::Activate));
+    };
+    settings(&mut ui);
+    assert!(
+        ui.input("theme-light-family", Input::Activate),
+        "missing light theme chooser"
+    );
+    assert!(ui.input("theme-choices", Input::Open(2)));
+    assert!(ui.input("theme-scheme", Input::Activate));
+    assert!(ui.input("theme-choices", Input::Open(1)));
+    assert!(ui.dismiss_dialog());
+    assert_palette(&ui, ThemeFamily::Ocean, ThemeMode::Light);
+    let Control::Document { text, .. } = &ui.node("reply").unwrap().control else {
+        panic!("reply")
+    };
+    let link = text
+        .runs()
+        .into_iter()
+        .find(|run| run.style.underline)
+        .unwrap();
+    assert_eq!(
+        link.style.foreground,
+        Some(Rgb::from_hex(
+            ThemeFamily::Ocean.palette(ThemeMode::Light).accent[3]
+        )),
+        "existing message retained stale ink"
+    );
+    assert!(
+        matches!(&ui.node("draft").unwrap().control,Control::Editor {value,..} if value=="Keep this 🍊")
+    );
+    settings(&mut ui);
+    assert!(ui.input("theme-scheme", Input::Activate));
+    assert!(ui.input("theme-choices", Input::Open(2)));
+    assert!(ui.input("theme-dark-family", Input::Activate));
+    assert!(ui.dismiss_dialog());
+    assert_eq!(ui.take_focus(), Some("theme-dark-family"));
+    assert!(ui.dismiss_dialog());
+    assert_custom_chrome(&ui);
+}

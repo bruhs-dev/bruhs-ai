@@ -102,6 +102,7 @@ pub struct DesktopServices {
     pub(super) boards: Option<std::sync::Arc<dyn super::BoardStorage>>,
     pub(super) about: Option<super::About>,
     pub(super) appearance: crate::appearance::Desktop,
+    pub(super) themes: crate::appearance::choices::Choices,
     pub(super) phone: Option<crate::phone::Factory>,
     pub(super) desktop_history: Option<std::path::PathBuf>,
     pub(super) live_store: Option<std::path::PathBuf>,
@@ -109,6 +110,7 @@ pub struct DesktopServices {
     pub(super) knowledge_storage: Option<std::sync::Arc<dyn crate::KnowledgeStorage>>,
     pub(crate) automations: Option<Arc<dyn crate::AutomationHost>>,
     pub(super) inbox: Option<super::InboxService>,
+    pub(super) imports: Option<std::sync::Arc<dyn super::thread_import::Host>>,
     pub(crate) diagnostics: Option<crate::dock::settings::diagnostics::Read>,
     pub(super) usage: Option<crate::dock::Load>,
     pub(super) manual_panels: bool,
@@ -162,6 +164,7 @@ impl DesktopServices {
 
     #[must_use]
     pub fn with_appearance(mut self, saved: &serde_json::Value) -> Self {
+        self.themes.saved = Some(saved.clone());
         self.appearance = crate::appearance::Desktop::from_saved(saved);
         self
     }
@@ -176,6 +179,7 @@ impl DesktopServices {
     /// Apply the selected theme for the current appearance without importing workspace data.
     #[must_use]
     pub fn with_custom_themes(mut self, library: Option<serde_json::Value>) -> Self {
+        self.themes.library = library.clone();
         self.appearance = self.appearance.with_custom_themes(library);
         self
     }
@@ -195,6 +199,7 @@ impl DesktopServices {
             files,
             dictation: Some(dictation),
             appearance: Default::default(),
+            themes: Default::default(),
             shortcuts: None,
             keymap: None,
             thread_notifications: None,
@@ -208,6 +213,7 @@ impl DesktopServices {
             edit_library: false,
             knowledge_storage: None,
             inbox: None,
+            imports: None,
             automations: None,
             sampler: None,
             terminal: None,
@@ -389,6 +395,7 @@ impl From<FileStore> for DesktopServices {
             files,
             dictation: None,
             appearance: Default::default(),
+            themes: Default::default(),
             shortcuts: None,
             keymap: None,
             thread_notifications: None,
@@ -402,6 +409,7 @@ impl From<FileStore> for DesktopServices {
             edit_library: false,
             knowledge_storage: None,
             inbox: None,
+            imports: None,
             automations: None,
             sampler: None,
             terminal: None,

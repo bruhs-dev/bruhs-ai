@@ -13,6 +13,7 @@ use paired::Failure;
 pub enum Event {
     Verify,
     Verified(Result<(), Failure>),
+    Empty,
     Start,
     Reserved(Result<Outcome, Failure>),
     Check,
@@ -74,6 +75,7 @@ pub(super) struct Opening {
     review: Option<Arc<MobileLinkedDraft>>,
     continuing: bool,
     recovered: bool,
+    empty: bool,
     interrupted: bool,
     without_project: bool,
     error: Option<&'static str>,
@@ -328,8 +330,14 @@ impl Inbox {
         {
             return;
         }
-        if matches!(event, Event::Start) {
-            if self.opening.is_some() || !self.foreground {
+        if matches!(event, Event::Start | Event::Empty) {
+            let empty = matches!(event, Event::Empty);
+            let ready = if empty {
+                self.pages.can_create_empty()
+            } else {
+                self.pages.form_ready()
+            };
+            if !ready || self.opening.is_some() || !self.foreground || self.capture.active() {
                 return;
             }
             let draft = &mut self.pages.draft;
@@ -339,7 +347,9 @@ impl Inbox {
             };
             let text = draft.text.trim();
             if text.len() > RESPONSE_BYTES
-                || (target.pull_request.is_none() && (text.is_empty() || text.starts_with('/')))
+                || (!empty
+                    && target.pull_request.is_none()
+                    && (text.is_empty() || text.starts_with('/')))
             {
                 draft.error =
                     Some("Send plain text up to 32 KiB. Use the computer for slash commands.");
@@ -351,12 +361,14 @@ impl Inbox {
             let Some(submit) = connection.submit.clone() else {
                 return;
             };
-            let opening = Opening::new(&target, connection);
+            let mut opening = Opening::new(&target, connection);
+            opening.empty = empty;
             if cx.submit("command", move || {
                 Action::Creation(Event::Reserved(submit(MobileAction::OpenLinkedDraft {
                     target,
                 })))
             }) {
+                self.pages.close_picker();
                 self.opening = Some(opening);
             }
             return;
@@ -368,7 +380,7 @@ impl Inbox {
             return;
         }
         match event {
-            Event::Verify | Event::Verified(_) | Event::Start => {}
+            Event::Verify | Event::Verified(_) | Event::Start | Event::Empty => {}
             Event::Continue(link, choice) => {
                 if !self.foreground || !pending.reviewing(&link) {
                     return;
@@ -549,6 +561,10 @@ impl Inbox {
                 };
                 if Some(link.link_id) != pending.link || &snapshot.thread.id != thread_id {
                     pending.error = Some("The computer returned a different thread.");
+                    return;
+                }
+                if pending.empty {
+                    self.show_created(snapshot, cx);
                     return;
                 }
                 if pending.recovered {

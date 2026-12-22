@@ -68,6 +68,8 @@ struct Workspace {
     fonts: Option<crate::appearance::Wrapping>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     browser_preferences: Option<serde_json::Value>,
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    theme_edits: std::collections::BTreeMap<String, serde_json::Value>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     thread_notifications: Option<crate::alerts::Preferences>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -139,6 +141,8 @@ struct Chat {
     side_chat_parent: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     import_context: Option<Arc<str>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    import_key: Option<Arc<str>>,
     title: String,
     updated_at_ms: i64,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -214,6 +218,7 @@ impl Workspace {
                     desktop_history: state.is_some_and(|c| c.desktop_history),
                     side_chat_parent: None,
                     import_context: state.and_then(|c| c.inherited.clone()),
+                    import_key: state.and_then(|c| c.import_key.clone()),
                     title: t.title.clone(),
                     updated_at_ms: t.updated_at_ms,
                     pinned: t.shelf.pinned,
@@ -274,6 +279,7 @@ impl Workspace {
             peel_access: live.access,
             fonts: sidebar.layout.wrapping,
             browser_preferences: sidebar.panel.browser_edits().cloned(),
+            theme_edits: sidebar.layout.themes.edits.clone(),
             chat_width: (sidebar.layout.width != crate::details::ChatWidth::default())
                 .then_some(sidebar.layout.width),
             thread_notifications: sidebar.alerts.saved.then_some(sidebar.alerts.prefs),
@@ -359,7 +365,8 @@ impl Workspace {
                     .as_ref()
                     .is_some_and(|parent| parent == &t.id || !ids.contains(parent))
                 || (t.import_context.is_some()
-                    && (t.side_chat_parent.is_none() || t.session_id.is_some()))
+                    && ((t.side_chat_parent.is_none() && t.import_key.is_none())
+                        || t.session_id.is_some()))
                 || t.model_id.parse::<ModelId>().is_err()
                 || t.session_provider.is_some() != t.session_id.is_some()
                 || (t.fresh_session && t.session_id.is_some())
@@ -435,6 +442,7 @@ impl Workspace {
         sidebar.panel.collapsed = self.diff_collapsed;
         sidebar.layout.width = self.chat_width.unwrap_or_default();
         sidebar.layout.wrapping = self.fonts;
+        sidebar.layout.themes.edits = self.theme_edits;
         if let Some(prefs) = self.browser_preferences {
             sidebar.panel.restore_browser_edits(prefs);
         }
@@ -508,6 +516,7 @@ impl Workspace {
                 import_history: t.fresh_session,
                 desktop_history: t.desktop_history,
                 inherited: t.import_context,
+                import_key: t.import_key,
                 held: !t.prompt_queue.is_empty(),
                 queue: PromptQueue::from_items(t.prompt_queue),
                 role: super::roles::Assigned::restored(t.role, t.instructions_stamp),
@@ -698,6 +707,7 @@ impl Sidebar {
     pub(crate) fn record_change(&mut self, action: &Action, cx: &mut Context<Action>) {
         let stream = match action {
             Action::Open(key) if crate::folds::folder_key(*key) => return,
+            Action::Navigate(event) if event.browsing(self.menu.as_ref()) => return,
             Action::Received { event, .. } => matches!(
                 event.as_ref(),
                 super::Event::Thinking(_) | super::Event::Text(_) | super::Event::Usage(_)

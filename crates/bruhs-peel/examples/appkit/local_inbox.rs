@@ -15,7 +15,7 @@ const TOPIC: &str = "Orchard inspection";
 const BODY: &str = "Will the greenhouse be open on Thursday?";
 const REPLY: &str = "Yes, we should arrive by noon.";
 
-fn write(editor: &NSTextView, text: &str) {
+pub(super) fn write(editor: &NSTextView, text: &str) {
     // SAFETY: This main-thread fixture owns the focused editor and replaces its full UTF-16 range.
     unsafe {
         editor.insertText_replacementRange(
@@ -25,7 +25,7 @@ fn write(editor: &NSTextView, text: &str) {
     }
 }
 
-fn type_field(window: &NSWindow, key: &str, text: &str) {
+pub(super) fn type_field(window: &NSWindow, key: &str, text: &str) {
     let field = control(window, key)
         .downcast::<NSTextField>()
         .expect("input");

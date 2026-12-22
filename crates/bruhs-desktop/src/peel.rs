@@ -71,6 +71,8 @@ mod shell_path;
 mod task_threads;
 #[path = "peel/terminal.rs"]
 mod terminal;
+#[path = "peel/thread_import.rs"]
+mod thread_import;
 #[path = "peel/titles.rs"]
 mod titles;
 #[path = "peel/trust.rs"]
@@ -398,6 +400,7 @@ fn desktop_with_preferences(
         services = services
             .with_scratch(worktrees::Scratch(runtime.clone()))
             .with_desktop_workspace(path.clone())
+            .with_thread_imports(thread_import::Reader::local())
             .with_live_store(path);
     }
     chat::desktop_with_files(

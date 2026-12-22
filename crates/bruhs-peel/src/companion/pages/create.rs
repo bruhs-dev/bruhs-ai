@@ -346,6 +346,14 @@ impl Draft {
                 views.push(label("draft-error", error).height(58));
             }
             if writable {
+                views.push(
+                    action(
+                        "creation-tools",
+                        "Add to thread",
+                        Event::Picker(Some(Picker::Tools)),
+                    )
+                    .enabled(!unavailable),
+                );
                 let (key, title) = if self.pull.is_some() {
                     ("prepare-pull", "Prepare on computer")
                 } else {

@@ -1,13 +1,17 @@
 use super::*;
-use std::sync::atomic::AtomicBool;
-static REVOKED: AtomicBool = AtomicBool::new(false);
 use bruhs_models::{
-    mobile::{MobileProject, MobileScope},
+    mobile::{MobileAction, MobileLinkStatus, MobileLinkedDraft, MobileProject, MobileScope},
     Uuid,
 };
 use bruhs_peel::companion::pages::{Data, Drafts, Request};
 use objc2_foundation::{NSIndexPath, NSString};
 
+use std::sync::atomic::AtomicBool;
+
+static RESERVED: AtomicBool = AtomicBool::new(false);
+static REVOKED: AtomicBool = AtomicBool::new(false);
+const FILE: &str = "notes.txt\nGarden";
+const SPEECH: &str = "by bicycle";
 const FIRST: &str = "Make a café map for the weekend.";
 const DRAFT: &str = "Save this café draft.";
 const NEXT: &str = "Other thread.";
@@ -24,6 +28,17 @@ enum Stage {
     Selected,
     Inactive,
     Resumed,
+    Host,
+    Tools,
+    Attached,
+    Listening,
+    Dictated,
+    EmptyTools,
+    Empty,
+    SwitchDraft,
+    Switch,
+    Reconnected,
+    Fresh,
     Threads,
     First,
     Other,
@@ -55,7 +70,21 @@ pub(super) fn catalog() -> Catalog {
     conn.device
         .scopes
         .extend([MobileScope::Prompt, MobileScope::LinkedDrafts]);
-    conn.submit = Some(Arc::new(|_| panic!("creation probe cannot submit")));
+    conn.device_inputs = Some(bruhs_peel::companion::media::Device {
+        document: || Box::pin(async { Ok(Some(FILE.to_owned())) }),
+        permission: || Box::pin(async { Ok(()) }),
+        record: || Ok(Box::new(|| Box::pin(async { Ok(SPEECH.to_owned()) }))),
+    });
+    conn.submit = Some(Arc::new(|action| {
+        let MobileAction::OpenLinkedDraft { target } = action else {
+            panic!("creation probe must never send a prompt")
+        };
+        assert_eq!(target.project_id, Some(Uuid::from_u128(5)));
+        assert!(!RESERVED.swap(true, Ordering::AcqRel));
+        Ok(bruhs_peel::companion::commands::Outcome::Opened(
+            Uuid::from_u128(7),
+        ))
+    }));
     conn.drafts = Some(Drafts {
         values: Default::default(),
         save: Arc::new(|_, _| Ok(())),
@@ -71,6 +100,19 @@ pub(super) fn catalog() -> Catalog {
             branch: Some("main".into()),
         }])),
         Request::Models(_) => Ok(Data::Models(vec![])),
+        Request::Link(link_id) => {
+            assert_eq!(link_id, Uuid::from_u128(7));
+            assert!(RESERVED.load(Ordering::Acquire));
+            Ok(Data::Linked(MobileLinkedDraft {
+                link_id,
+                state: MobileLinkStatus::Ready {
+                    thread_id: "new".into(),
+                    model: "default".into(),
+                    without_project: false,
+                    model_fallback: false,
+                },
+            }))
+        }
         _ => Err(Failure::Access),
     });
     let mut first = crate::catalog::threads().remove(3);
@@ -83,6 +125,18 @@ pub(super) fn catalog() -> Catalog {
         vec![first.clone(), second.clone()],
         Default::default(),
         move |id, _| {
+            if id == "new" {
+                let mut page = crate::catalog::history(first.clone());
+                page.thread.id = id.into();
+                page.thread.title = "New thread".into();
+                page.thread.state = MobileThreadState::Idle;
+                page.thread.last_turn = None;
+                page.messages.clear();
+                page.next_before = None;
+                page.queued_prompts = 0;
+                page.model = "default".into();
+                return Ok(page);
+            }
             let thread = if id == first.id {
                 first.clone()
             } else {
@@ -145,6 +199,80 @@ pub(super) fn check(root: &UIView) -> Option<&'static str> {
             select(root, "sources", 0);
             return None;
         }
+        Stage::Host => {
+            control(root, "discard-notice")?;
+            control(root, "switch-host")?;
+            advance(Stage::Tools);
+            press(root, "close-creation-tools");
+            press(root, "creation-tools");
+            return None;
+        }
+        Stage::Tools => {
+            let empty = control(root, "create-empty")?
+                .downcast::<UIButton>()
+                .expect("create empty");
+            assert!(!empty.isEnabled());
+            advance(Stage::Attached);
+            press(root, "creation-file");
+            return None;
+        }
+        Stage::EmptyTools => {
+            let empty = control(root, "create-empty")?
+                .downcast::<UIButton>()
+                .expect("create empty");
+            assert!(empty.isEnabled());
+            advance(Stage::Empty);
+            press(root, "create-empty");
+            return None;
+        }
+        Stage::Empty => {
+            let editor = control(root, "message")?
+                .downcast::<UITextView>()
+                .expect("new thread");
+            assert!(editor.text().to_string().is_empty());
+            assert!(RESERVED.load(Ordering::Acquire));
+            advance(Stage::SwitchDraft);
+            press(root, "back");
+            press(root, "new-thread");
+            return None;
+        }
+        Stage::SwitchDraft => {
+            if !control(root, "creation-host")?
+                .downcast::<UIButton>()
+                .expect("host")
+                .isEnabled()
+            {
+                return None;
+            }
+            edit(root, "draft", FIRST);
+            advance(Stage::Switch);
+            press(root, "creation-host");
+            return None;
+        }
+        Stage::Switch => {
+            control(root, "discard-notice")?;
+            advance(Stage::Reconnected);
+            press(root, "switch-host");
+            return None;
+        }
+        Stage::Reconnected => {
+            control(root, "new-thread")?;
+            advance(Stage::Fresh);
+            press(root, "new-thread");
+            return None;
+        }
+        Stage::Fresh => {
+            let editor = control(root, "draft")?
+                .downcast::<UITextView>()
+                .expect("new draft");
+            assert!(editor.text().to_string().is_empty());
+            edit(root, "draft", FIRST);
+            advance(Stage::Revoked);
+            delegate.sceneWillResignActive(&scene);
+            REVOKED.store(true, Ordering::Release);
+            delegate.sceneDidBecomeActive(&scene);
+            return None;
+        }
         Stage::Revoked => {
             control(root, "error")?;
             assert!(
@@ -199,7 +327,17 @@ pub(super) fn check(root: &UIView) -> Option<&'static str> {
             editor.frame(),
             keyboard
         );
-        if !matches!(stage, Stage::Portrait | Stage::Reopen) {
+        if matches!(stage, Stage::Attached | Stage::Listening | Stage::Dictated) {
+            let suffix = if stage == Stage::Dictated {
+                format!(" {SPEECH}")
+            } else {
+                String::new()
+            };
+            assert_eq!(
+                editor.text().to_string(),
+                format!("{FIRST}\n\n{FILE}{suffix}")
+            );
+        } else if !matches!(stage, Stage::Portrait | Stage::Reopen) {
             assert_eq!(editor.text().to_string(), FIRST);
         }
         if matches!(stage, Stage::Editing | Stage::Landscape) {
@@ -246,6 +384,23 @@ pub(super) fn check(root: &UIView) -> Option<&'static str> {
             delegate.sceneWillResignActive(&scene);
         }
         Stage::Resumed => {
+            advance(Stage::Host);
+            press(root, "creation-host");
+        }
+        Stage::Attached => {
+            assert!(control(root, "draft")?.isFirstResponder());
+            advance(Stage::Listening);
+            press(root, "creation-dictate");
+        }
+        Stage::Listening => {
+            let send = control(root, "create-send")?
+                .downcast::<UIButton>()
+                .expect("send");
+            assert!(!send.isEnabled());
+            advance(Stage::Dictated);
+            press(root, "creation-dictate");
+        }
+        Stage::Dictated => {
             advance(Stage::Threads);
             press(root, "back");
         }
@@ -279,11 +434,8 @@ pub(super) fn check(root: &UIView) -> Option<&'static str> {
             press(root, "new-thread");
         }
         Stage::Reopen => {
-            edit(root, "draft", FIRST);
-            advance(Stage::Revoked);
-            delegate.sceneWillResignActive(&scene);
-            REVOKED.store(true, Ordering::Release);
-            delegate.sceneDidBecomeActive(&scene);
+            advance(Stage::EmptyTools);
+            press(root, "creation-tools");
         }
         _ => unreachable!(),
     }

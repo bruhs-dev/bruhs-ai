@@ -106,7 +106,9 @@ impl Transcript {
         if !mobile_reply::prepend(Arc::make_mut(&mut self.page), Arc::unwrap_or_clone(page)) {
             return false;
         }
-        self.document = DocumentId::default();
+        if !self.menu.phone {
+            self.document = DocumentId::default();
+        }
         self.text = render(&self.page, self.mode, &mut self.menu, &self.document);
         self.from_start = true;
         true

@@ -1,12 +1,15 @@
+mod appearance;
 mod presentation;
 use super::mounted::{framed_field, is_image};
 use super::*;
+pub(super) use appearance::apply_theme;
 
 pub(super) struct Covered {
     content: Retained<Content>,
     controls: HashMap<Key, Mounted>,
     areas: HashMap<Key, area::Area>,
     held: Option<(Key, rows::Held)>,
+    refresh_theme: bool,
 }
 
 fn hold_row(controls: &HashMap<Key, Mounted>, key: Key, held: Option<rows::Held>) {
@@ -525,12 +528,17 @@ impl<M: App> Host<M> {
                 for area in self.areas.values() {
                     area.set_hidden_from_accessibility(true);
                 }
+                self.content
+                    .ivars()
+                    .covered_background
+                    .set(self.theme.map(|t| t.window));
                 self.content.addSubview(&layer);
                 self.covered = Some(Covered {
                     content: std::mem::replace(&mut self.content, layer),
                     controls: std::mem::take(&mut self.mounted),
                     areas: std::mem::take(&mut self.areas),
                     held: None,
+                    refresh_theme: false,
                 });
             }
             #[cfg(feature = "webview")]
@@ -576,6 +584,10 @@ impl<M: App> Host<M> {
             self.content = previous.content;
             self.mounted = previous.controls;
             self.areas = previous.areas;
+            self.content.ivars().covered_background.set(None);
+            if previous.refresh_theme {
+                self.refresh_controls();
+            }
             for area in self.areas.values() {
                 area.set_hidden_from_accessibility(false);
             }
@@ -657,6 +669,7 @@ impl<M: App> Host<M> {
                 send(Event::Local);
             });
         });
+        self.sync_theme();
         self.sync_dialog();
         if self.presentation.toggle(
             self.covered.is_some() && self.ui.model().dialog_full_screen(),
@@ -679,7 +692,12 @@ impl<M: App> Host<M> {
                 _ => None,
             },
             |m| m.view().removeFromSuperview(),
-            |m| self.content.addSubview(m.view()),
+            |m| {
+                if m.target.ivars().theme.get() != self.theme {
+                    m.refresh_theme(self.theme, self.scrollbars);
+                }
+                self.content.addSubview(m.view());
+            },
         );
         let mut carried = Vec::new();
         self.mounted.retain(|key, mounted| {

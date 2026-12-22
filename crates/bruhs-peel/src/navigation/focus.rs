@@ -93,6 +93,9 @@ impl Area {
             Self::Sidebar if page == Workspace::Search => &["search-filter-all", "palette"],
             Self::Content if page == Workspace::Search => &["search-query", "search-return"],
             Self::Sidebar => &["filter", "threads", "palette"],
+            Self::Content if page == Workspace::Workbench => {
+                &["workbench-refresh", "workbench-chat"]
+            }
             Self::Content if page == Workspace::Terminal => &["terminal-chat", "toggle", "back"],
             Self::Content if !page.away() => &["reply", "toggle", "back"],
             Self::Content => &["toggle", "back"],

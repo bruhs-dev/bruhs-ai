@@ -295,3 +295,29 @@ fn copying_in_another_thread_clears_the_first_threads_copied_label() {
     assert!(text.contains("Cite in composer  Copy  "), "{text:?}");
     assert!(!text.contains("Copied"), "{text:?}");
 }
+
+#[test]
+fn thread_import_palette_cancels_without_changing_chat_or_saving() {
+    let dir = bruhs_os::temp::tempdir().unwrap();
+    let path = dir.path().join("desktop.json");
+    let (mut app, log) = test_model(None);
+    app.dock.library.source = Some(path.clone());
+    app.dock.library.writable = true;
+    let count = app.threads.len();
+    let mut ui = Session::new(app, 1120., 750.);
+    ui.take_requests();
+    assert!(ui.input("draft", Input::Edit("keep this".into())));
+    assert!(ui.shortcut(peel::Shortcut::character('k', false, false), Some("draft")));
+    assert!(ui.input("command-query", Input::Edit("Import thread".into())));
+    assert!(
+        ui.input("command-query", Input::Activate),
+        "Import thread is missing from the command palette"
+    );
+    assert_eq!(ui.take_focus(), Some("thread-import-query"));
+    assert!(ui.dismiss_dialog());
+    assert_eq!(ui.take_focus(), Some("draft"));
+    assert_eq!(ui.model().threads.len(), count);
+    assert_eq!(ui.model().threads[&ui.model().current].draft, "keep this");
+    assert!(!path.exists());
+    assert!(log.borrow().is_empty());
+}

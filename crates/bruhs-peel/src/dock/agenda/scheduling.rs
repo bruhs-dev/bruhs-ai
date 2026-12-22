@@ -596,6 +596,21 @@ impl Agenda {
 }
 
 impl Sidebar {
+    pub(crate) fn show_scheduling(&mut self, cx: &mut Context<Action>) {
+        if self.dock.open() {
+            return;
+        }
+        if self.panel.overlay {
+            self.close_panel(cx);
+        }
+        self.enter_agenda(false, cx);
+        let calendar = &mut self.dock.agenda;
+        calendar.rail_hidden = false;
+        calendar.rail.planning = true;
+        calendar.drawer = true;
+        cx.focus("toggle-focus-protection");
+    }
+
     fn ask_agent_about_schedule(&mut self, cx: &mut Context<Action>) {
         let agenda = &mut self.dock.agenda;
         let Some(thread) = self.threads.get_mut(&self.current) else {

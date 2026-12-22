@@ -368,6 +368,7 @@ fn overlay(
         import_history: fresh,
         desktop_history: blob.desktop_history,
         inherited,
+        import_key: field(saved, "import_key"),
         held: !queue.is_empty(),
         queue: PromptQueue::from_items(queue),
         role,

@@ -1481,3 +1481,18 @@ fn thread_details_editor_round_trips_distinct_folder_and_file_preferences() {
     assert_eq!(saved["thread_folder_opener"], "zed");
     assert_eq!(saved["editor_id"], "cursor");
 }
+
+#[test]
+fn thread_import_palette_search_and_cancel_do_not_write_an_empty_workspace() {
+    let dir = bruhs_os::temp::tempdir().unwrap();
+    let path = dir.path().join("desktop.json");
+    let mut ui = window(dir.path(), &path).unwrap();
+    assert!(ui.shortcut(peel::Shortcut::character('k', false, false), Some("draft")));
+    assert!(ui.input("command-query", Input::Edit("Import thread".into())));
+    assert!(ui.dismiss_dialog());
+    drop(ui);
+    assert!(
+        !path.exists(),
+        "Canceling a palette search wrote the empty workspace"
+    );
+}

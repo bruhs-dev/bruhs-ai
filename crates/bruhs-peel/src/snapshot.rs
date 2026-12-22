@@ -10,6 +10,7 @@ mod meta;
 mod phone_transcript;
 mod render;
 mod rows;
+mod thread_import;
 use super::{
     appearance, icons, App, EpochMs, FoldOpen, Sidebar, SidebarFacts, TextBuffer, TextSnapshot,
 };
@@ -698,7 +699,7 @@ pub(super) fn decode_selecting(
         .as_ref()
         .map(appearance::Desktop::from_saved)
         .unwrap_or_default()
-        .with_custom_themes(custom_themes)
+        .with_custom_themes(custom_themes.clone())
         .with_fonts(fonts.as_ref());
     let _appearance = desktop.enter();
     let permissions = permission_mode
@@ -852,6 +853,7 @@ pub(super) fn decode_selecting(
         }
     }
     sidebar.appearance = desktop;
+    sidebar.layout.themes = appearance::choices::Choices::new(saved_appearance, custom_themes);
     sidebar
         .panel
         .apply_diff_preferences(diff_preferences.as_ref());

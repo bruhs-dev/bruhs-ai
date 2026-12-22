@@ -195,7 +195,7 @@ impl super::Mounted {
             .map(|cell| cell.cellSize().width - LABEL_INSET);
         frame.origin.x += leading + LABEL_INSET;
         frame.origin.y += if item.detail.is_some()
-            || compact_card(item, self.target.ivars().theme.is_some(), &rows)
+            || compact_card(item, self.target.ivars().theme.get().is_some(), &rows)
         {
             11.
         } else {

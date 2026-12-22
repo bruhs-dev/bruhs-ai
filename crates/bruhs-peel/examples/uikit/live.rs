@@ -18,6 +18,8 @@ use std::{
 
 #[path = "creation.rs"]
 mod creation;
+#[path = "history.rs"]
+mod history;
 #[path = "recovery.rs"]
 mod recovery;
 #[path = "sizing.rs"]
@@ -47,12 +49,15 @@ pub(super) fn enabled() -> bool {
     std::env::args().any(|arg| {
         matches!(
             arg.as_str(),
-            "--live" | "--recovery" | "--sizing" | "--creation"
+            "--live" | "--recovery" | "--sizing" | "--creation" | "--history"
         )
     })
 }
 
 pub(super) fn catalog() -> Catalog {
+    if history::enabled() {
+        return history::catalog();
+    }
     if creation::enabled() {
         return creation::catalog();
     }
@@ -132,6 +137,9 @@ struct Probe {
 }
 
 pub(super) fn check(root: &UIView) -> Option<&'static str> {
+    if history::enabled() {
+        return history::check(root);
+    }
     if creation::enabled() {
         return creation::check(root);
     }

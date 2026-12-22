@@ -345,6 +345,13 @@ impl Bars {
         }
     }
 
+    pub(super) fn update_style(&mut self, style: Option<ScrollbarStyle>) {
+        if self.style != style {
+            self.current.clear();
+            self.style = style;
+        }
+    }
+
     pub(super) fn reset(&mut self) {
         for bar in self.current.values_mut() {
             bar.right = 0.;

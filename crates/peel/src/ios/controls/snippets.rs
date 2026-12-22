@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 
 struct State {
     block: RefCell<Snippet>,
-    until: Cell<Option<Instant>>,
+    copied: RefCell<Option<(Instant, Retained<NSString>)>>,
     #[cfg(feature = "test-support")]
     board: RefCell<Option<Retained<UIPasteboard>>>,
 }
@@ -34,7 +34,7 @@ define_class!(
             // SAFETY: The pasteboard copies the string on the main thread.
             unsafe { board.setString(Some(&source)) };
             let delay = Duration::from_millis(1500);
-            self.ivars().until.set(Some(Instant::now() + delay));
+            self.ivars().copied.replace(Some((Instant::now() + delay, source)));
             self.label();
             // SAFETY: UIKit gets an NSString announcement and the run loop retains this target until reset.
             unsafe {
@@ -52,8 +52,8 @@ define_class!(
 
         #[unsafe(method(peelResetSnippet:))]
         fn reset(&self, _: Option<&objc2::runtime::AnyObject>) {
-            if self.ivars().until.get().is_some_and(|t| Instant::now() >= t) {
-                self.ivars().until.set(None);
+            if self.ivars().copied.borrow().as_ref().is_some_and(|(until,_)| Instant::now() >= *until) {
+                self.ivars().copied.take();
                 self.label();
             }
         }
@@ -63,7 +63,7 @@ define_class!(
 impl CopyButton {
     fn label(&self) {
         let block = self.ivars().block.borrow();
-        let verb = if self.ivars().until.get().is_some() {
+        let verb = if self.ivars().copied.borrow().is_some() {
             "Copied"
         } else {
             "Copy"
@@ -92,7 +92,7 @@ impl Header {
         let mtm = view.mtm();
         let object = CopyButton::alloc(mtm).set_ivars(State {
             block: RefCell::new(block),
-            until: Cell::new(None),
+            copied: RefCell::default(),
             #[cfg(feature = "test-support")]
             board: RefCell::default(),
         });
@@ -120,9 +120,16 @@ impl Header {
     }
 
     pub(super) fn place(&self, view: &UITextView, block: &Snippet, top: f64) {
-        if *self.copy.ivars().block.borrow() != *block {
-            self.copy.ivars().block.replace(block.clone());
-            self.copy.ivars().until.set(None);
+        let state = self.copy.ivars();
+        let replaced = state.copied.borrow().as_ref().is_some_and(|(_, copied)| {
+            let current = view.textStorage().string();
+            let range = &block.utf16;
+            range.end > current.length()
+                || current.substringWithRange(NSRange::new(range.start, range.len())) != *copied
+        });
+        if *state.block.borrow() != *block || replaced {
+            state.block.replace(block.clone());
+            state.copied.take();
             self.copy.label();
         }
         let style = TextStyle {

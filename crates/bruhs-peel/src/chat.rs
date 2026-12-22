@@ -58,6 +58,7 @@ mod send_button;
 mod setup;
 mod steer;
 mod thread_calls;
+pub mod thread_import;
 mod working;
 #[cfg(test)]
 pub(crate) use working::work;
@@ -196,6 +197,7 @@ struct Conversation {
     import_history: bool,
     desktop_history: bool,
     inherited: Option<std::sync::Arc<str>>,
+    import_key: Option<std::sync::Arc<str>>,
     missing_retry_file: bool,
     queue: PromptQueue,
     panel: queued::Panel,
@@ -388,7 +390,7 @@ pub fn desktop_with_files(
     sidebar.panel.external_pulls = services.external_pulls;
     sidebar.panel.service = services.panel;
     sidebar.dock.usage.load = services.usage;
-    sidebar.apply_launch_appearance(services.appearance);
+    sidebar.apply_launch_appearance(services.appearance, services.themes);
     sidebar.dock.boards.storage = services.boards;
     sidebar.dock.about = services.about;
     sidebar.dock.keymap = services.keymap;
@@ -410,6 +412,7 @@ pub fn desktop_with_files(
     sidebar.dock.automations.host = services.automations;
     sidebar.trust.host = services.workspace_trust;
     sidebar.dock.inbox.service = services.inbox;
+    sidebar.dock.imports.host = services.imports;
     sidebar.layout.pictures.host = services.media;
     sidebar.layout.widgets.host = services.widgets;
     if let Some(prefs) = services

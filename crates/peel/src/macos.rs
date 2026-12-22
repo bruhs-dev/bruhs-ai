@@ -30,6 +30,7 @@ mod transfer;
 pub(super) mod web;
 use crate::{App, Completion, Control, Input, Key, Node, Role, Rows, Session};
 use crate::{Shortcut, ShortcutKey, ShortcutRelease, Theme};
+
 use host::Host;
 use mounted::{Mounted, Widget};
 use objc2::{
@@ -226,6 +227,7 @@ struct Surface {
     bar: Option<crate::TitleBar>,
     fills: RefCell<Vec<crate::Background>>,
     dialog: std::cell::Cell<Option<crate::Rect>>,
+    covered_background: std::cell::Cell<Option<crate::Rgb>>,
     backdrop: std::cell::Cell<Option<(crate::Rgb, u8)>>,
     reading: RefCell<Reading>,
 }
@@ -414,7 +416,7 @@ define_class!(
                 style::color(color).colorWithAlphaComponent(f64::from(alpha) / 255.).setFill();
                 NSRectFillUsingOperation(dirty, NSCompositingOperation::SourceOver);
             } else if let Some(window) = self.window() {
-                window.backgroundColor().setFill();
+                self.ivars().covered_background.get().map_or_else(|| window.backgroundColor(), style::color).setFill();
                 NSRectFill(dirty);
             }
             paint_fills(&self.ivars().fills.borrow(),Some(self.bounds().size.height));
@@ -492,7 +494,7 @@ struct TargetState {
     transfer: std::cell::Cell<bool>,
     within: std::cell::Cell<bool>,
     press: std::cell::Cell<Option<Input>>,
-    theme: Option<Theme>,
+    theme: std::cell::Cell<Option<Theme>>,
     key: Key,
     rows: RefCell<Rows>,
     column_width: std::cell::Cell<f64>,
@@ -612,7 +614,7 @@ define_class!(
             let disclosure = position
                 .and_then(|i| rows.disclosure_at(i))
                 .and(rows.disclosure_style());
-            self.ivars().theme.map(|theme| {
+            self.ivars().theme.get().map(|theme| {
                 let row = rows::row(table, theme.selection, outlined, header, card, flat, disclosure);
                 rows::set_hover_fill(&row, hover);
                 row
@@ -622,12 +624,12 @@ define_class!(
         #[unsafe(method(tableView:heightOfRow:))]
         fn row_height(&self, table:&NSTableView, index:isize)->f64 {
             let rows = self.ivars().rows.borrow();
-            if let (Some(style), Some(_)) = (rows.disclosure_style(), self.ivars().theme) {
+            if let (Some(style), Some(_)) = (rows.disclosure_style(), self.ivars().theme.get()) {
                 if usize::try_from(index).ok().and_then(|i| rows.disclosure_at(i)).is_some() {
                     return (f64::from(style.row_height()) - table.intercellSpacing().height).max(1.);
                 }
             }
-            if self.ivars().theme.is_some() && rows.has_variable_cells() {
+            if self.ivars().theme.get().is_some() && rows.has_variable_cells() {
                 if let Some(height) = usize::try_from(index).ok().and_then(|i| rows.cell_height_at(i)) {
                     return f64::from(height);
                 }
@@ -635,7 +637,7 @@ define_class!(
             usize::try_from(index)
                 .ok()
                 .and_then(|i| rows.items().get(i))
-                .map_or(table.rowHeight(), |item| rows::card_height(item, self.ivars().theme.is_some(), &rows, table.rowHeight()))
+                .map_or(table.rowHeight(), |item| rows::card_height(item, self.ivars().theme.get().is_some(), &rows, table.rowHeight()))
         }
 
         #[unsafe(method_id(tableView:viewForTableColumn:row:))]
@@ -763,7 +765,7 @@ impl Target {
             reopen: Default::default(),
             covered: Default::default(),
             held: Default::default(),
-            theme,
+            theme: std::cell::Cell::new(theme),
             key,
             rows: RefCell::default(),
             column_width: Default::default(),
@@ -898,18 +900,8 @@ pub(super) fn run<M: App>(title: &str, width: u16, height: u16, model: M) -> io:
     window.setContentMinSize(NSSize::new(size.width.min(340.), size.height.min(250.)));
     let theme = model.theme();
     let scrollbars = model.scrollbar_style();
-    if let Some(theme) = theme {
-        // SAFETY: Both immutable AppKit appearance names exist on supported macOS releases.
-        let appearance = unsafe {
-            if theme.dark {
-                NSAppearanceNameDarkAqua
-            } else {
-                NSAppearanceNameAqua
-            }
-        };
-        let appearance = NSAppearance::appearanceNamed(appearance);
-        window.setAppearance(appearance.as_deref());
-        window.setBackgroundColor(Some(&style::color(theme.window)));
+    if theme.is_some() {
+        host::apply_theme(&window, theme);
     }
     window.setTitle(&NSString::from_str(title));
     if bar.is_some() {

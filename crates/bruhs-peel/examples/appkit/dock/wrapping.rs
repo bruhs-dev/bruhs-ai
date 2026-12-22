@@ -101,5 +101,81 @@ fn browser(window: &NSWindow, folder: Option<&std::path::Path>) {
         );
     }
     press(window, "settings-appearance");
+    for (name, key, target) in [
+        ("Blueberry", "theme-light-family", 2),
+        ("Light", "theme-scheme", 1),
+        ("Dark", "theme-scheme", 2),
+    ] {
+        press(window, key);
+        let menu = control(window, "theme-choices")
+            .downcast::<objc2_app_kit::NSTableView>()
+            .expect("theme choices");
+        let current = menu.selectedRow();
+        assert!(current >= 0);
+        for _ in current..target {
+            send_key(window, "\u{f701}", 125, Mod::Function);
+        }
+        for _ in target..current {
+            send_key(window, "\u{f700}", 126, Mod::Function);
+        }
+        assert_eq!(menu.selectedRow(), target);
+        enter(window);
+        let chosen = control(window, key)
+            .downcast::<NSButton>()
+            .expect("theme choice");
+        assert!(
+            chosen
+                .accessibilityLabel()
+                .expect("spoken theme")
+                .to_string()
+                .contains(name),
+            "expected {name}, got {}",
+            chosen.title()
+        );
+        if name != "Blueberry" {
+            use bruhs_ui::tokens::{ThemeFamily, ThemeMode};
+            let palette = if name == "Light" {
+                ThemeFamily::Ocean.palette(ThemeMode::Light)
+            } else {
+                ThemeFamily::Bruhs.palette(ThemeMode::Dark)
+            };
+            let rgb = |hex| {
+                let peel::Rgb(r, g, b) = peel::Rgb::from_hex(hex);
+                [r, g, b]
+            };
+            let label = control(window, "theme-scheme-label")
+                .downcast::<objc2_app_kit::NSTextField>()
+                .expect("Color scheme label");
+            super::super::fields::check_color(
+                &label.textColor().expect("label ink"),
+                rgb(palette.text[1]),
+                "live theme label",
+            );
+            super::super::fields::check_color(
+                &window.backgroundColor(),
+                rgb(palette.surface[0]),
+                "live window color",
+            );
+        }
+        if let Some(dir) = folder {
+            super::super::mac::save_view(
+                &window.contentView().expect("theme settings"),
+                &dir.join(format!("theme-{name}.png")),
+            );
+        }
+        if name == "Light" {
+            press(window, "settings-close");
+            let editor = super::draft(window);
+            assert!(window.firstResponder().as_deref() == Some(&*editor));
+            if let Some(dir) = folder {
+                super::super::mac::save_view(
+                    &window.contentView().expect("light workspace"),
+                    &dir.join("theme-restored.png"),
+                );
+            }
+            assert!(super::super::mac::shortcut(window, ",", 43, false));
+            press(window, "settings-appearance");
+        }
+    }
     println!("AppKit browser settings, zoom, accessibility and menu dismissal passed");
 }

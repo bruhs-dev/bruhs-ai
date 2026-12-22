@@ -16,7 +16,7 @@ pub(super) fn patch(
     serde_json::to_vec(&fields)
 }
 
-pub(super) fn browser_bytes(
+pub(super) fn preference_bytes(
     raw: Option<&RawValue>,
     edits: &serde_json::Value,
 ) -> serde_json::Result<Vec<u8>> {
@@ -53,7 +53,24 @@ impl CopyWriter {
     }
 
     pub fn save_browser(&mut self, edits: serde_json::Value, cx: &mut Context<Action>) {
-        self.pending.get_or_insert_default().browser = Some(edits);
+        self.pending
+            .get_or_insert_default()
+            .preferences
+            .insert("browser_preferences", edits);
+        self.schedule(cx);
+    }
+
+    pub fn save_theme(
+        &mut self,
+        edits: &BTreeMap<String, serde_json::Value>,
+        cx: &mut Context<Action>,
+    ) {
+        let preferences = &mut self.pending.get_or_insert_default().preferences;
+        for section in ["appearance", "custom_themes"] {
+            if let Some(value) = edits.get(section) {
+                preferences.insert(section, value.clone());
+            }
+        }
         self.schedule(cx);
     }
 

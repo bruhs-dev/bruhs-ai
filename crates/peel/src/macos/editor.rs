@@ -431,6 +431,12 @@ impl Editor {
         }
     }
 
+    pub(super) fn theme(&mut self, theme: Option<Theme>) {
+        self.default_text = theme.map(|t| t.body).unwrap_or_default();
+        self.default_fill = theme.map(|t| t.surface);
+        self.default_hint = theme.and_then(|t| t.secondary.foreground);
+    }
+
     fn style(&self, style: Option<&ControlStyle>) {
         let padding = style.and_then(|s| s.text_padding);
         let radius = style.map_or(0, |s| s.radius);
@@ -439,7 +445,11 @@ impl Editor {
             line_height: style
                 .and_then(|s| s.line_height)
                 .filter(|h| h.is_finite() && *h > 0.),
-            text: style.map(|s| s.text),
+            text: Some({
+                let mut text = style.map_or(self.default_text, |s| s.text);
+                text.foreground = text.foreground.or(self.default_text.foreground);
+                text
+            }),
             fill: style.and_then(|s| s.fill).or(self.default_fill),
             caret: style.and_then(|s| s.caret),
             selection: style.and_then(|s| s.selection),
