@@ -29,6 +29,7 @@ pub mod companion;
 mod details;
 mod dock;
 pub use dock::automations::AutomationHost;
+pub use dock::move_in::MoveInHost;
 mod folds;
 mod messaging;
 mod model_picker;
@@ -90,7 +91,7 @@ struct Sidebar {
     title_inset: u16,
     alerts: alerts::State,
     appearance: appearance::Desktop,
-    dock: dock::Dock,
+    dock: Box<dock::Dock>,
     terminal: terminal::Drawer,
     panel: panel::Panel,
     live: Option<chat::Live>,

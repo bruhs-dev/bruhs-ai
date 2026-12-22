@@ -1,0 +1,520 @@
+use super::*;
+use record::Request;
+fn note(key: Key, text: impl Into<String>) -> View<Action> {
+    label(key, text.into()).control_style(ControlStyle {
+        text: appearance::theme().secondary,
+        wrap_label: true,
+        ..Default::default()
+    })
+}
+fn composer(
+    key: Key,
+    title: &str,
+    id: u64,
+    value: &str,
+    change: fn(String) -> Action,
+) -> View<Action> {
+    let theme = appearance::theme();
+    peel::editor(key, title, id, value, change).control_style(ControlStyle {
+        text_padding: Some((10, 8)),
+        fill: Some(theme.surface),
+        ..appearance::outline(&theme, theme.surface)
+    })
+}
+
+impl Crew {
+    pub(super) fn rail(&mut self) -> Rows {
+        let mut items = Vec::new();
+        for b in &self.snapshot.bruhs {
+            let id = self.first + items.len() as u64;
+            let mut item = Item::new(id, b.name.as_str()).detail(status_line(b.status, None));
+            if b.unread > 0 {
+                item = item.trailing(b.unread.to_string());
+            }
+            items.push(item);
+            self.targets.push(Target::Bruh(b.agent_id.clone()));
+        }
+        let count = items.len() as u64 + self.first;
+        if rooms_ready(self.snapshot.protocol) {
+            for room in room_rail_rows(&self.snapshot.rooms, &self.snapshot.bruhs) {
+                items.push(Item::new(self.first + items.len() as u64, room.name).detail(room.line));
+                self.targets.push(Target::Room(room.id));
+            }
+        }
+        Rows::new(items)
+            .expect("distinct Crew rows")
+            .with_cells(56, move |i, t| {
+                let icon = if i.id < count {
+                    icons::BOT
+                } else {
+                    icons::USERS
+                };
+                let mut title = i.label.to_string();
+                if let Some(n) = &i.trailing {
+                    title.push_str(&format!(" · {n}"));
+                }
+                row([
+                    label("crew-row-icon", "")
+                        .control_style(ControlStyle {
+                            text: t.secondary,
+                            svg: Some(appearance::icon(icon, "").bytes),
+                            ..Default::default()
+                        })
+                        .width(24),
+                    column([
+                        label("crew-row-name", title)
+                            .control_style(ControlStyle {
+                                text: t.body,
+                                ..Default::default()
+                            })
+                            .height(20),
+                        label("crew-row-status", i.detail.as_deref().unwrap_or_default())
+                            .control_style(ControlStyle {
+                                text: t.secondary,
+                                ..Default::default()
+                            })
+                            .height(18),
+                    ])
+                    .gap(4),
+                ])
+                .center_items()
+                .gap(8)
+                .padding_xy(10, 7)
+            })
+    }
+    fn list(&self) -> View<Action> {
+        let selected = self
+            .targets
+            .iter()
+            .position(|t| Some(t) == self.selected.as_ref())
+            .unwrap_or_default();
+        let active = self.first + selected as u64;
+        list_box(LIST, "Bruhs and rooms", self.rows.clone(), |id| {
+            edit(Edit::Select(id))
+        })
+        .wrap_navigation()
+        .initial_selection(active)
+        .active_row(active)
+    }
+    fn controls(&self, enabled: bool) -> View<Action> {
+        let room = enabled
+            && new_room_block(Some(self.snapshot.protocol), self.snapshot.bruhs.len()).is_none();
+        row([
+            button("crew-new-bruh", "New bruh", edit(Edit::New(false))).enabled(enabled),
+            button("crew-new-room", NEW_ROOM, edit(Edit::New(true))).enabled(room),
+        ])
+        .gap(6)
+        .height(32)
+    }
+    fn stop_all(&self, enabled: bool) -> View<Action> {
+        button(
+            "crew-stop-all",
+            "Stop all",
+            edit(Edit::Review(Intent::StopAll)),
+        )
+        .enabled(enabled && !self.snapshot.bruhs.is_empty())
+        .height(32)
+    }
+    fn content(&self, parts: &mut Vec<View<Action>>, enabled: bool, compact: bool) {
+        if self.bruh().is_some() {
+            let count = self.requests().len();
+            let proposals = self.proposals().len();
+            let tab = |id, name: &str, n, tab| {
+                let title = if n == 0 {
+                    name.to_owned()
+                } else {
+                    format!("{name} ({n})")
+                };
+                let control = button(id, title, edit(Edit::Tab(tab)));
+                if self.tab == tab {
+                    control
+                        .background(appearance::theme().selection)
+                        .corner_radius(7)
+                } else {
+                    control
+                }
+            };
+            parts.push(
+                row([
+                    tab("crew-conversation", "Messages", 0, Tab::Chat),
+                    tab("crew-memory", "Memory", proposals, Tab::Memory),
+                    tab("crew-requests", "Requests", count, Tab::Requests),
+                ])
+                .height(32)
+                .gap(6),
+            );
+        }
+        if self.count() > 1 {
+            parts.push(
+                button(
+                    "crew-next",
+                    format!("Next · {} of {}", self.index + 1, self.count()),
+                    edit(Edit::Next),
+                )
+                .height(30),
+            );
+        }
+        if self.fetching && self.tab == Tab::Chat {
+            parts.push(note("crew-loading", "Loading history…").height(22));
+        } else if self.cursor.is_some() && self.tab == Tab::Chat {
+            parts.push(button("crew-earlier", LOAD_EARLIER, edit(Edit::Earlier)).height(28));
+        }
+        if let Some(detail) = &self.detail {
+            parts.push(document(
+                "crew-transcript",
+                "Crew conversation",
+                detail.clone(),
+            ));
+        }
+        if self.tab == Tab::Chat || self.question().is_some() {
+            if !enabled {
+                parts.push(
+                    note(
+                        "crew-unavailable",
+                        if self.refresh_needed {
+                            "Refresh Crew before sending again."
+                        } else {
+                            "This conversation is read only."
+                        },
+                    )
+                    .height(36),
+                );
+            } else if let Some(reason) = self.block().filter(|_| self.tab == Tab::Chat) {
+                parts.push(note("crew-paused", reason).height(40));
+            } else {
+                let caption = if self.room().is_some() {
+                    "Post to the room · Use @name to hand off work"
+                } else if self.question().is_some() {
+                    "Answer this question"
+                } else {
+                    "Message this bruh"
+                };
+                parts.push(note("crew-message-caption", caption).height(22));
+                parts.push(
+                    composer(WRITE, caption, self.rev, self.draft(), |s| {
+                        edit(Edit::Draft(s))
+                    })
+                    .height(if compact { 52 } else { 82 }),
+                );
+                if self.tab == Tab::Chat {
+                    parts.push(
+                        row([
+                            spacer(),
+                            button(
+                                "crew-send",
+                                if self.room().is_some() {
+                                    "Post"
+                                } else {
+                                    "Send"
+                                },
+                                edit(Edit::Review(Intent::Send)),
+                            )
+                            .enabled(enabled && !self.draft().trim().is_empty())
+                            .width(88)
+                            .background(appearance::theme().selection)
+                            .corner_radius(8),
+                        ])
+                        .height(34),
+                    );
+                }
+            }
+        }
+        if self.tab != Tab::Chat && self.count() > 0 {
+            let (negative, positive) = match self.request() {
+                Some(Request::Run(_)) => ("Dismiss", Some("Run")),
+                Some(Request::Item(item)) if item.approval.is_some() => {
+                    ("Decline", Some("Approve"))
+                }
+                Some(Request::Item(_)) => ("Dismiss", self.question().map(|_| "Answer")),
+                None => ("Decline", Some(imports::APPROVE_MEMORY)),
+            };
+            let mut actions = vec![button(
+                "crew-decline",
+                negative,
+                edit(Edit::Review(Intent::Decide(false))),
+            )
+            .enabled(enabled)];
+            if let Some(title) = positive {
+                actions.push(
+                    button(
+                        "crew-approve",
+                        title,
+                        edit(Edit::Review(Intent::Decide(true))),
+                    )
+                    .enabled(
+                        enabled && (self.question().is_none() || !self.draft().trim().is_empty()),
+                    ),
+                );
+            }
+            parts.push(row(actions).gap(8).height(34));
+        }
+    }
+
+    pub(in crate::dock) fn dialog(&self, bounds: Rect) -> Option<Dialog<Action>> {
+        let theme = appearance::theme();
+        let width = (bounds.width - 24.).clamp(0., 538.);
+        let mut height = (bounds.height - 24.).clamp(0., 504.);
+        let mut parts = Vec::new();
+        let (back, submit, key, event, enabled) = if let Some(review) = &self.review {
+            parts.push(heading("crew-title", format!("{}?", review.title)).height(28));
+            parts.push(document(
+                "crew-review-text",
+                "Review Crew changes",
+                review.summary.clone(),
+            ));
+            (
+                if self.form.is_some() {
+                    "Back"
+                } else {
+                    "Cancel"
+                },
+                review.title,
+                "crew-confirm",
+                Edit::Confirm,
+                true,
+            )
+        } else {
+            let f = self.form.as_ref()?;
+            if f.discarding {
+                height = height.min(170.);
+                parts.push(heading("crew-title", "Discard changes?").height(26));
+                parts.push(note("crew-warning", "Your edits haven’t been saved."));
+                (
+                    "Keep editing",
+                    "Discard",
+                    "crew-discard",
+                    Edit::Discard,
+                    true,
+                )
+            } else {
+                let title = match (f.room, f.new) {
+                    (true, true) => NEW_ROOM,
+                    (true, false) => ROOM_SETTINGS,
+                    (false, true) => "New bruh",
+                    (false, false) => "Edit bruh",
+                };
+                parts.push(heading("crew-title", title).height(26));
+                parts.push(note("crew-label", "Name").height(20));
+                parts.push(
+                    peel::input("crew-name", "Name", &f.fields.name, |s| edit(Edit::Name(s)))
+                        .height(34),
+                );
+                if f.room {
+                    parts.push(
+                        note(
+                            "crew-members-label",
+                            "Members · Select a name to include or remove it",
+                        )
+                        .height(24),
+                    );
+                    let members =
+                        Rows::new(self.snapshot.bruhs.iter().enumerate().map(|(i, b)| {
+                            let selected = f.fields.members.contains(&b.agent_id);
+                            Item::new(i as u64, b.name.as_str()).trailing(if selected {
+                                "Included"
+                            } else {
+                                "Add"
+                            })
+                        }))
+                        .expect("distinct Crew members");
+                    parts.push(list_box("crew-members", "Room members", members, |i| {
+                        edit(Edit::Member(i))
+                    }));
+                    let lead = f.fields.lead.as_ref().map_or_else(
+                        || NO_LEAD.to_string(),
+                        |id| author_name(id, &self.snapshot.bruhs),
+                    );
+                    parts.push(
+                        button("crew-lead", format!("Lead · {lead}"), edit(Edit::Lead)).height(34),
+                    );
+                } else {
+                    parts.push(note("crew-job-label", "Instructions").height(22));
+                    parts.push(composer(
+                        "crew-job",
+                        "Instructions",
+                        self.rev,
+                        &f.instructions,
+                        |s| edit(Edit::Instructions(s)),
+                    ));
+                    let model = if f.model.is_empty() {
+                        "Choose a model"
+                    } else {
+                        &f.model
+                    };
+                    parts.push(
+                        button(
+                            "crew-model",
+                            format!("Model · {model}"),
+                            edit(Edit::NextModel),
+                        )
+                        .height(34)
+                        .enabled(!f.choices.is_empty()),
+                    );
+                    parts.push(
+                        note(
+                            "crew-project",
+                            if f.project.is_empty() {
+                                "No project"
+                            } else {
+                                &f.project
+                            },
+                        )
+                        .height(38),
+                    );
+                }
+                if let Some(e) = &self.dialog_error {
+                    parts.push(note("crew-dialog-error", e).height(42));
+                }
+                (
+                    "Cancel",
+                    "Review",
+                    "crew-review",
+                    Edit::Review(Intent::Save),
+                    f.room || !f.choices.is_empty(),
+                )
+            }
+        };
+        parts.push(
+            row([
+                spacer(),
+                button("crew-cancel", back, edit(Edit::Cancel))
+                    .enabled(!self.saving)
+                    .width(102),
+                button(
+                    key,
+                    if self.saving { "Saving…" } else { submit },
+                    edit(event),
+                )
+                .enabled(enabled && !self.saving)
+                .width(142)
+                .background(theme.selection)
+                .corner_radius(8),
+            ])
+            .height(34)
+            .gap(6),
+        );
+        Some(Dialog {
+            bounds: Rect {
+                x: (bounds.width - width) * 0.5,
+                y: (bounds.height - height) * 0.5,
+                width,
+                height,
+            },
+            body: column(parts)
+                .gap(8)
+                .padding(16)
+                .background(theme.surface)
+                .corner_radius(14),
+            dismiss: edit(Edit::Cancel),
+        })
+    }
+}
+
+impl Sidebar {
+    pub(crate) fn crew_sidebar(&self) -> View<Action> {
+        let page = &self.dock.crew;
+        let enabled = self.can_change_automations() && page.writable();
+        column([page.controls(enabled), page.list(), page.stop_all(enabled)])
+            .padding(8)
+            .gap(6)
+    }
+    pub(in crate::dock) fn crew_view(&self, compact: bool) -> View<Action> {
+        let page = &self.dock.crew;
+        let enabled = self.can_change_automations() && page.writable();
+        let side = self.visible && !compact;
+        let mut parts = vec![row([
+            self.dock_back(compact),
+            heading("crew-heading", "Crew"),
+            button("crew-refresh", "Refresh", edit(Edit::Reload))
+                .width(74)
+                .enabled(!page.loading),
+            button("crew-chat", "Chat", action(Event::Chat)).width(50),
+        ])
+        .height(if compact { 42 } else { 32 })
+        .center_items()];
+        if !side {
+            parts.push(
+                row([page.controls(enabled), page.stop_all(enabled).width(74)])
+                    .gap(6)
+                    .height(32),
+            );
+            if !page.targets.is_empty() {
+                parts.push(page.list().height(114));
+            }
+        }
+        if let Some(error) = &page.error {
+            parts.push(note("crew-error", error).height(44));
+        }
+        if page.loading {
+            parts.push(note("crew-load", "Loading Crew…"));
+        } else if page.detail.is_some() {
+            let mut heading_row = Vec::new();
+            if let Some(b) = page.bruh() {
+                let style = face_view(&b.look, b.status, 0, true).style;
+                let mut scene = peel::Scene::new(appearance::theme().window);
+                for dot in bruhs_models::logic::dither::bruh_dots_styled(34., &style) {
+                    scene.fill(
+                        dot.x - dot.radius,
+                        dot.y - dot.radius,
+                        2. * dot.radius,
+                        2. * dot.radius,
+                        peel::Rgb::from_hex(dot.rgb_in(&style)),
+                    );
+                }
+                heading_row.push(
+                    peel::canvas(
+                        "crew-face",
+                        format!("{} · {}", b.name, b.status.label()),
+                        scene,
+                    )
+                    .width(34)
+                    .height(34),
+                );
+                heading_row.push(heading("crew-name-heading", &b.name));
+                let stop = if b.status == BruhStatus::Paused {
+                    "Resume"
+                } else {
+                    "Stop"
+                };
+                heading_row.push(
+                    button("crew-stop", stop, edit(Edit::Review(Intent::Stop)))
+                        .enabled(enabled)
+                        .width(76),
+                );
+            } else if let Some(r) = page.room() {
+                heading_row.push(heading("crew-name-heading", &r.name));
+            }
+            heading_row.push(
+                button("crew-edit", "Settings", edit(Edit::Modify))
+                    .enabled(enabled)
+                    .width(84),
+            );
+            parts.push(row(heading_row).height(34).center_items());
+            if let (Some(a), Some(b)) = (page.agent(), page.bruh()) {
+                parts.push(
+                    note(
+                        "crew-job-line",
+                        format!(
+                            "{} · {} · {}",
+                            b.status.label(),
+                            b.access.level.label(),
+                            job_line(&a.instructions)
+                        ),
+                    )
+                    .height(24),
+                );
+            }
+            page.content(&mut parts, enabled, compact);
+        } else if page.error.is_none() {
+            parts.push(heading("crew-empty", NO_BRUHS_YET).height(36));
+            parts.push(note(
+                "crew-explainer",
+                "Create a bruh to give it a job, then add it to a room.",
+            ));
+        }
+        let main = column(parts)
+            .gap(if compact { 6 } else { 10 })
+            .padding(if compact { 10 } else { 18 });
+        row(side.then(|| self.sidebar(false)).into_iter().chain([main])).gap(0)
+    }
+}

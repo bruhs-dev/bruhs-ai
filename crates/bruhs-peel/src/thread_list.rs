@@ -11,8 +11,7 @@ const WORKING: &str = "Working";
 impl Sidebar {
     pub(super) fn fixture() -> Self {
         let ids: Vec<_> = (0..512).map(|n| format!("thread-{n}")).collect();
-        let message = parse_markdown("Saved question: café, 日本語 and 👩🏽‍💻.\n\n### Saved response\n\nA short saved result with **Markdown**, café and 日本語.");
-        let reply = appearance::prose().render(&message).snapshot();
+        let reply = snapshot::StoredMessage::sample("Saved question: café, 日本語 and 👩🏽‍💻.\n\n### Saved response\n\nA short saved result with **Markdown**, café and 日本語.");
         Self::new(
             ids.iter().enumerate().map(|(index, id)| {
                 (
@@ -32,7 +31,7 @@ impl Sidebar {
                     },
                     String::new(),
                     format!("Saved thread {index}: café 👩🏽‍💻"),
-                    reply.clone().into(),
+                    snapshot::History::recovered(vec![reply.clone()], String::new()),
                 )
             }),
             Vec::new(),
@@ -645,6 +644,8 @@ impl Sidebar {
         {
             let controls = if self.dock.page == dock::Page::Search {
                 self.search_sidebar()
+            } else if self.dock.page == dock::Page::Crew {
+                self.crew_sidebar()
             } else if self.dock.page == dock::Page::Automations {
                 self.automation_sidebar()
             } else if self.dock.page == dock::Page::Life {

@@ -301,7 +301,14 @@ impl Inbox {
             let model_width =
                 u16::try_from(name.chars().count().min(18)).expect("bounded title") * 8 + 36;
             let model_size = scaled(p.body.size).min(18);
-            let preferred = if model_size > p.body.size {
+            let fallback_width = if model.is_empty() {
+                34 + crate::appearance::small_action_width(&format!(" {name}"), model_size)
+            } else {
+                0
+            };
+            let preferred = if model.is_empty() {
+                fallback_width + 12
+            } else if model_size > p.body.size {
                 crate::appearance::small_action_width(&name, model_size) + 36
             } else {
                 model_width
@@ -322,6 +329,7 @@ impl Inbox {
                                 ..p.body
                             },
                             image: provider_mark(model),
+                            icon_only: model_width < fallback_width,
                             accessibility_label: Some(format!("Thread model, {name}")),
                             radius: 22,
                             fill: Some(overlay(

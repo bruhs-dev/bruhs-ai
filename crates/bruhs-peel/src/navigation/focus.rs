@@ -65,6 +65,7 @@ impl Area {
             "panel-toggle" | "terminal-toggle" | "terminal-chat" | "details-toggle" => {
                 Self::Content
             }
+            "crew-list" | "crew-new-bruh" | "crew-new-room" | "crew-stop-all" => Self::Sidebar,
             _ if key.starts_with("automation-tab-") => Self::Sidebar,
             _ if key.starts_with("search-filter-") => Self::Sidebar,
             "terminal" => Self::Terminal,
@@ -82,6 +83,10 @@ impl Area {
 
     fn defaults(self, page: Workspace) -> &'static [Key] {
         match self {
+            Self::Sidebar if page == Workspace::Crew => &["crew-list", "crew-new-bruh", "palette"],
+            Self::Content if page == Workspace::Crew => {
+                &["crew-write", "crew-memory", "crew-refresh"]
+            }
             Self::Sidebar if page == Workspace::Automations => &[
                 "automation-tab-local",
                 "automation-tab-scheduled",
@@ -134,11 +139,14 @@ impl Sidebar {
             shortcut.alt,
             &ctx,
         )?;
-        Self::workspace_focus_key(command, key)
+        self.workspace_focus_key(command, key)
     }
 
-    pub(crate) fn workspace_focus_key(command: &str, key: Option<Key>) -> Option<Action> {
+    pub(crate) fn workspace_focus_key(&self, command: &str, key: Option<Key>) -> Option<Action> {
         let backwards = match command {
+            "crew.focus" if !self.dock.open() && self.crew_available() => {
+                return Some(Action::Dock(crate::dock::Event::OpenCrew))
+            }
             "workspace.focusNext" => false,
             "workspace.focusPrevious" => true,
             _ => return None,

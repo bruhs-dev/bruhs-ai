@@ -321,3 +321,26 @@ fn thread_import_palette_cancels_without_changing_chat_or_saving() {
     assert!(!path.exists());
     assert!(log.borrow().is_empty());
 }
+
+#[test]
+fn move_in_palette_preserves_the_current_draft_when_preview_is_canceled() {
+    let root = bruhs_os::temp::tempdir().unwrap();
+    let path = root.path().join("desktop.json");
+    let (mut app, calls) = test_model(None);
+    app.dock.library.source = Some(path.clone());
+    app.dock.library.writable = true;
+    let mut ui = Session::new(app, 1060., 750.);
+    assert!(ui.input("draft", Input::Edit("Not yet".into())));
+    assert!(ui.shortcut(peel::Shortcut::character('k', false, false), Some("draft")));
+    assert!(ui.input("command-query", Input::Edit("Move in".into())));
+    assert!(
+        ui.input("command-query", Input::Activate),
+        "Move in is missing from the command palette"
+    );
+    assert_eq!(ui.take_focus(), Some("move-in-folder"));
+    assert!(ui.dismiss_dialog());
+    assert_eq!(ui.take_focus(), Some("draft"));
+    assert_eq!(ui.model().threads[&ui.model().current].draft, "Not yet");
+    assert!(calls.borrow().is_empty());
+    assert!(!path.exists());
+}

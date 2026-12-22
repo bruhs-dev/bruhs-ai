@@ -660,3 +660,24 @@ fn settings_theme_switch_repaints_the_existing_reply_and_preserves_the_draft() {
     assert!(ui.dismiss_dialog());
     assert_custom_chrome(&ui);
 }
+
+#[test]
+fn settings_theme_switch_recolors_saved_sidebar_text_after_dismissal() {
+    let mut ui = Session::new(crate::Sidebar::fixture(), 1280., 900.);
+    let ink = |ui: &Session<crate::Sidebar>| {
+        let Control::Document { text, .. } = &ui.node("reply").unwrap().control else {
+            panic!("reply")
+        };
+        text.runs()
+            .into_iter()
+            .find_map(|run| run.style.foreground)
+            .expect("saved text")
+    };
+    let dark = ink(&ui);
+    assert!(ui.shortcut(peel::Shortcut::character(',', false, false), Some("draft")));
+    assert!(ui.input("settings-appearance", Input::Activate));
+    assert!(ui.input("theme-scheme", Input::Activate));
+    assert!(ui.input("theme-choices", Input::Open(1)));
+    assert!(ui.dismiss_dialog());
+    assert_ne!(ink(&ui), dark, "restored transcript kept dark mode ink");
+}

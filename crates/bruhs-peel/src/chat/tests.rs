@@ -83,7 +83,7 @@ fn test_model(store: Option<FileStore>) -> (Sidebar, Log) {
         }),
     );
     model.live.as_mut().unwrap().store = store;
-    model.dock.imports.host = Some(std::sync::Arc::new(thread_import::tests::Host));
+    thread_import::tests::install_hosts(&mut model);
     model.folds.working = true;
     (model, log)
 }

@@ -11,11 +11,30 @@ pub trait AutomationHost: Send + Sync {
     fn snapshot(&self) -> Result<ReactiveSnapshot, String>;
     /// Load a page of run history for a saved agent.
     fn runs(&self, agent: &str) -> Result<Vec<ReactiveRun>, String>;
+    /// Fetch an older page starting before the last visible run.
+    fn run_page(&self, agent: &str, before: Option<&str>) -> Result<Vec<ReactiveRun>, String> {
+        if before.is_some() {
+            return Err("Earlier runs are unavailable.".into());
+        }
+        self.runs(agent)
+    }
+    /// Read a room's messages newest first. The cursor names the last message shown.
+    fn room_messages(
+        &self,
+        _room: &str,
+        _before: Option<&str>,
+    ) -> Result<Vec<bruhs_models::crew::room::RoomMessage>, String> {
+        Err("Room history is unavailable.".into())
+    }
     /// Inspect existing workspace trust without granting access.
     fn trusted(&self, project: &str) -> bool;
+    /// Check an existing bruh’s workspace, including service-owned private folders.
+    fn trusted_bruh(&self, _agent: &str, project: &str) -> bool {
+        self.trusted(project)
+    }
     /// Discover the models the owner can select for this project.
     fn models(&self, project: &str) -> Result<WriterCatalog, String>;
-    /// Commit one reviewed schedule change and return the server's resulting snapshot.
+    /// Commit one reviewed schedule or Crew change and return the server's resulting snapshot.
     fn change(&self, command: ReactiveCommand) -> Result<ReactiveSnapshot, String>;
 }
 

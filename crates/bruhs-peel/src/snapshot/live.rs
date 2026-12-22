@@ -8,6 +8,16 @@ use bruhs_models::logic::portable::{
 use bruhs_models::logic::rich_response::{rewrite_response_media, CHOICE_FENCE};
 use std::{collections::BTreeMap, sync::Arc};
 
+impl StoredMessage {
+    pub(crate) fn sample(content: &str) -> Arc<Self> {
+        Arc::new(Self {
+            role: "assistant".into(),
+            content: content.into(),
+            ..Default::default()
+        })
+    }
+}
+
 impl History {
     pub(crate) fn first_user_message(&self) -> Option<&Arc<StoredMessage>> {
         self.messages

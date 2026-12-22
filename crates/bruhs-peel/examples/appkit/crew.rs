@@ -1,0 +1,234 @@
+use super::{
+    creation::{capture, replace, row_name},
+    mac::{
+        control, draft, enter, find_control, press, schedule_driver, send_key, shortcut,
+        test_window,
+    },
+};
+use bruhs_models::{
+    delivery::writer_catalog::WriterCatalog,
+    reactive::{ReactiveCommand, ReactiveRun, ReactiveSnapshot},
+};
+use bruhs_peel::{
+    chat::{desktop_with_files, DesktopServices, FileStore},
+    AutomationHost,
+};
+use dispatch2::{DispatchQueue, DispatchTime};
+use objc2_app_kit::{NSAccessibility, NSEventModifierFlags as Mod, NSTableView, NSTextView};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    sync::{Arc, Mutex},
+    time::{Duration, Instant},
+};
+
+const DRAFT: &str = "Preserve this chat";
+const MESSAGE: &str = "When should we pick the apples?";
+fn fixture() -> ReactiveSnapshot {
+    let mut s = ReactiveSnapshot {
+        protocol: bruhs_models::crew::CREW_PROTOCOL,
+        ..Default::default()
+    };
+    for (id, name, job) in [
+        (
+            "ada",
+            "Ada",
+            "Summarize field notes and suggest next steps.",
+        ),
+        ("sol", "Sol", "Track the harvest calendar."),
+    ] {
+        s.agents.push(bruhs_models::reactive::ReactiveAgent {
+            id: id.into(),
+            name: name.into(),
+            instructions: job.into(),
+            model: "codex/fixture".into(),
+            project_path: String::new(),
+            enabled: true,
+            memory: "Talk to the orchard manager before setting dates.".into(),
+        });
+        s.bruhs.push(serde_json::from_value(serde_json::json!({"agent_id":id,"name":name,"look":{},"access":{},"status":"asleep"})).expect("synthetic bruh"));
+    }
+    s.rooms.push(serde_json::from_value(serde_json::json!({"room":{"id":"orchard","name":"Harvest","members":["ada","sol"],"lead":"ada"}})).expect("synthetic room"));
+    s.proposals.push(serde_json::from_value(serde_json::json!({"id":"field-note","created_at":1,"status":"pending","change":{"type":"set_memory","agent_id":"ada","memory":"Check the weather before harvesting."}})).expect("synthetic proposal"));
+    s
+}
+#[derive(Clone)]
+struct Host {
+    root: PathBuf,
+    saved: Arc<Mutex<ReactiveSnapshot>>,
+}
+impl AutomationHost for Host {
+    fn trusted(&self, project: &str) -> bool {
+        self.root == Path::new(project)
+    }
+    fn models(&self, project: &str) -> Result<WriterCatalog, String> {
+        assert!(self.trusted(project));
+        Ok(WriterCatalog::saved_model_metadata())
+    }
+    fn runs(&self, _agent: &str) -> Result<Vec<ReactiveRun>, String> {
+        Ok(vec![])
+    }
+    fn snapshot(&self) -> Result<ReactiveSnapshot, String> {
+        Ok(self.saved.lock().expect("synthetic store lock").clone())
+    }
+    fn change(&self, _: ReactiveCommand) -> Result<ReactiveSnapshot, String> {
+        panic!("unexpected service change")
+    }
+    fn room_messages(
+        &self,
+        room: &str,
+        _: Option<&str>,
+    ) -> Result<Vec<bruhs_models::crew::room::RoomMessage>, String> {
+        assert_eq!(room, "orchard");
+        Ok(vec![serde_json::from_value(serde_json::json!({"id":"note","room_id":"orchard","seq":1,"author":{"type":"bruh","agent_id":"sol"},"text":"The first harvest is scheduled for Friday.","created_at":1})).expect("room note")])
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+enum Step {
+    Chat,
+    Crew,
+    Room,
+}
+fn advance(step: Step, directory: &Path, _: &Host) -> Option<Step> {
+    let window = test_window();
+    let window = &*window;
+    let ready = if matches!(step, Step::Chat) {
+        "draft"
+    } else {
+        "crew-write"
+    };
+    if find_control(window, ready).is_none() || find_control(window, "crew-loading").is_some() {
+        return Some(step);
+    }
+    let field = |key| {
+        control(window, key)
+            .downcast::<NSTextView>()
+            .expect("Crew text")
+    };
+    let esc = || send_key(window, "\u{1b}", 53, Mod::empty());
+    match step {
+        Step::Chat => {
+            let chat = draft(window);
+            assert!(window.makeFirstResponder(Some(&chat)));
+            replace(&chat, DRAFT);
+            assert!(shortcut(window, "b", 11, true));
+            Some(Step::Crew)
+        }
+        Step::Crew => {
+            let list = control(window, "crew-list")
+                .downcast::<NSTableView>()
+                .expect("Crew list");
+            assert!(row_name(&list, 0).contains("Ada"));
+            assert!(row_name(&list, 2).contains("Harvest"));
+            let editor = field("crew-write");
+            assert_eq!(
+                NSAccessibility::accessibilityLabel(&*editor)
+                    .expect("accessible composer")
+                    .to_string(),
+                "Message this bruh"
+            );
+            assert!(window.makeFirstResponder(Some(&editor)));
+            replace(&editor, MESSAGE);
+            capture(window, directory, "bruh");
+            press(window, "crew-send");
+            assert!(field("crew-review-text")
+                .string()
+                .to_string()
+                .contains(MESSAGE));
+            esc();
+            assert_eq!(field("crew-write").string().to_string(), MESSAGE);
+            press(window, "crew-memory");
+            assert!(field("crew-transcript")
+                .string()
+                .to_string()
+                .contains(bruhs_models::imports::MEMORY_CHANGED));
+            capture(window, directory, "memory");
+            press(window, "crew-approve");
+            capture(window, directory, "decision");
+            esc();
+            assert!(window.makeFirstResponder(Some(&list)));
+            for _ in 0..2 {
+                send_key(window, "\u{f701}", 125, Mod::empty());
+            }
+            enter(window);
+            Some(Step::Room)
+        }
+        Step::Room => {
+            let transcript = field("crew-transcript").string().to_string();
+            assert!(transcript.contains("scheduled for Friday"), "{transcript}");
+            let editor = field("crew-write");
+            assert!(window.makeFirstResponder(Some(&editor)));
+            replace(&editor, "@Sol Please check the forecast.");
+            capture(window, directory, "room");
+            press(window, "crew-send");
+            let summary = field("crew-review-text").string().to_string();
+            assert!(summary.contains("Hand work to Sol"), "{summary}");
+            esc();
+            press(window, "crew-edit");
+            capture(window, directory, "room-settings");
+            esc();
+            press(window, "crew-chat");
+            assert_eq!(draft(window).string().to_string(), DRAFT);
+            None
+        }
+    }
+}
+fn drive(
+    root: bruhs_os::temp::TempDir,
+    directory: PathBuf,
+    host: Host,
+    step: Step,
+    deadline: Instant,
+) {
+    let result = std::panic::catch_unwind(|| {
+        assert!(Instant::now() < deadline, "Crew check stalled at {step:?}");
+        advance(step, &directory, &host)
+    });
+    if let Ok(Some(next)) = result {
+        let delay = DispatchTime::try_from(Duration::from_millis(80)).expect("driver delay");
+        DispatchQueue::main()
+            .after(delay, move || drive(root, directory, host, next, deadline))
+            .expect("schedule check");
+        return;
+    }
+    drop(root);
+    if result.is_ok() {
+        println!("AppKit Crew and Rooms passed");
+    }
+    std::process::exit(i32::from(result.is_err()));
+}
+
+pub(super) fn run(directory: PathBuf) -> std::io::Result<()> {
+    let root = bruhs_os::temp::tempdir()?;
+    let project = root.path().join("Orchard");
+    fs::create_dir(&project)?;
+    fs::create_dir_all(&directory)?;
+    let host = Host {
+        root: project.canonicalize()?,
+        saved: Arc::new(Mutex::new(fixture())),
+    };
+    let services = DesktopServices::from(FileStore::new(|_, _| unreachable!(), |_| false))
+        .with_desktop_workspace(root.path().join("desktop.json"))
+        .with_automations(host.clone());
+    let model = desktop_with_files(
+        None,
+        Some(&project),
+        "codex/fixture".into(),
+        |_| unreachable!(),
+        None,
+        services,
+        |_| unreachable!(),
+    )?;
+    peel::assume_key_window(true);
+    schedule_driver(false, move || {
+        drive(
+            root,
+            directory,
+            host,
+            Step::Chat,
+            Instant::now() + Duration::from_secs(12),
+        )
+    });
+    peel::run("Peel checks", 1280, 820, model)
+}

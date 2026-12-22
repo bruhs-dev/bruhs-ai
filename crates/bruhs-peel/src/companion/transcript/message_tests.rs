@@ -1190,3 +1190,44 @@ fn phone_history_prepend_keeps_selection_on_the_original_repeated_message() {
         }
     }
 }
+
+#[test]
+fn phone_default_model_button_fits_its_mark_and_label() {
+    struct Composer(Inbox);
+    impl App for Composer {
+        type Action = Action;
+        fn view(&self) -> View<Action> {
+            self.0.phone_composer(
+                &self.0.threads[0],
+                "",
+                true,
+                Rect {
+                    width: 402.,
+                    height: 844.,
+                    ..Default::default()
+                },
+            )
+        }
+        fn update(&mut self, _: Action, _: &mut Context<Action>) {}
+    }
+    let ui = Session::new(Composer(inbox(true, "")), 402., 844.);
+    let model = ui.node("thread-model").expect("model picker");
+    assert_eq!(model.control.name(), "Bruhs");
+    let Control::Button {
+        style: Some(style), ..
+    } = &model.control
+    else {
+        panic!("styled model button")
+    };
+    assert_eq!(
+        style.accessibility_label.as_deref(),
+        Some("Thread model, Bruhs")
+    );
+    assert!(style.image.is_some() && !style.icon_only);
+    let minimum = 34. + f64::from(appearance::small_action_width(" Bruhs", style.text.size));
+    assert!(
+        model.bounds.width >= minimum,
+        "fallback provider mark clipped the model name"
+    );
+    assert!(model.bounds.x + model.bounds.width <= ui.node("thread-options").unwrap().bounds.x);
+}

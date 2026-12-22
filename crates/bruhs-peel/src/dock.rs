@@ -10,9 +10,11 @@ mod apps;
 pub(crate) mod automations;
 pub(crate) mod boards;
 mod capture;
+mod crew;
 pub(crate) mod inbox;
 pub(crate) mod library;
 mod life;
+pub(crate) mod move_in;
 pub(crate) mod search;
 mod workbench;
 mod workspace_edit;
@@ -29,6 +31,8 @@ pub(super) enum Event {
     Apps,
     OpenSearch,
     Workbench(workbench::Edit),
+    OpenCrew,
+    Crew(crew::Edit),
     Automation(automations::Edit),
     Capture(capture::Edit),
     Search(search::Edit),
@@ -47,6 +51,7 @@ pub(super) enum Event {
     Report(usage::Edit),
     Inbox(inbox::Edit),
     Import(crate::chat::thread_import::Edit),
+    MoveIn(move_in::Edit),
     Task(tasks::Edit),
     PlanDay,
     Agenda(agenda::Edit),
@@ -68,6 +73,7 @@ enum Overlay {
 #[derive(Default)]
 pub(super) struct Dock {
     pub(crate) automations: automations::Automations,
+    crew: crew::Crew,
     workbench: workbench::Workbench,
     capture: Option<capture::Form>,
     capture_id: u64,
@@ -84,6 +90,7 @@ pub(super) struct Dock {
     pub usage: usage::Usage,
     pub inbox: inbox::Inbox,
     pub(crate) imports: crate::chat::thread_import::Picker,
+    pub(crate) move_in: move_in::Picker,
     pub(crate) diagnostics: settings::diagnostics::Monitor,
     pub(crate) runtimes: settings::providers::Runtimes,
     pub(crate) about: Option<settings::About>,
@@ -102,6 +109,7 @@ pub(crate) enum Page {
     #[default]
     Chat,
     Search,
+    Crew,
     Automations,
     Workbench,
     Terminal,
@@ -124,6 +132,7 @@ impl Page {
     pub fn focus(self) -> Key {
         match self {
             Self::Workbench => "workbench-refresh",
+            Self::Crew => "crew-refresh",
             Self::Automations => "automation-reload",
             Self::Search => "search-query",
             Self::Chat => "draft",
@@ -147,6 +156,8 @@ impl Dock {
             || self.capture.is_some()
             || self.workbench.reviewing()
             || self.imports.open()
+            || self.move_in.open()
+            || self.crew.editing()
             || self.automations.editing()
             || self.agenda.editing()
             || self.board.editing()
@@ -175,6 +186,7 @@ impl Sidebar {
         Some(match self.dock.page {
             Page::Chat => return None,
             Page::Workbench => self.workbench_view(compact),
+            Page::Crew => self.crew_view(compact),
             Page::Automations => self.automation_view(compact),
             Page::Search => self.search_view(compact),
             Page::Terminal => self.terminal_page(compact, bounds),
@@ -215,6 +227,7 @@ impl Sidebar {
     pub(super) fn dock(&self, compact: bool) -> View<Action> {
         let (caption, icon) = match self.dock.page {
             Page::Workbench => ("Workbench", icons::ACTIVITY),
+            Page::Crew => ("Crew", icons::USERS),
             Page::Automations => ("Workflows", icons::BOT),
             Page::Search => ("Search", icons::SEARCH),
             Page::Knowledge => ("Knowledge", icons::BOOK_OPEN),
@@ -293,6 +306,9 @@ impl Sidebar {
     }
 
     pub(super) fn dock_dialog(&self, bounds: Rect) -> Option<Dialog<Action>> {
+        if self.dock.move_in.open() {
+            return self.move_in_dialog(bounds);
+        }
         let theme = appearance::theme();
         let (title, body, width, height) = match self.dock.overlay {
             Overlay::Closed => {
@@ -300,6 +316,9 @@ impl Sidebar {
                     return Some(dialog);
                 }
                 if let Some(dialog) = self.dock.workbench.dialog(bounds) {
+                    return Some(dialog);
+                }
+                if let Some(dialog) = self.dock.crew.dialog(bounds) {
                     return Some(dialog);
                 }
                 if let Some(dialog) = self.dock.automations.dialog(bounds) {
@@ -358,6 +377,7 @@ impl Sidebar {
     pub(super) fn workspace_cancel(&self) -> Option<Action> {
         match self.dock.page {
             Page::Inbox => self.dock.inbox.cancel_reader(),
+            Page::Crew => self.dock.crew.cancel(),
             Page::Automations => self.dock.automations.cancel(),
             Page::Search => self.search_cancel(),
             _ => self.library_cancel(),
@@ -366,6 +386,8 @@ impl Sidebar {
     pub(super) fn workspace_action(&mut self, event: Event, cx: &mut Context<Action>) {
         let archived = self.dock.archived();
         match event {
+            Event::OpenCrew => self.open_crew(cx),
+            Event::Crew(change) => self.crew_event(change, cx),
             Event::Automation(change) => self.automation_event(change, cx),
             Event::Workbench(change) => self.workbench_event(change, cx),
             Event::OpenSearch => self.open_search(cx),
@@ -403,6 +425,7 @@ impl Sidebar {
             }
             Event::Inbox(edit) => self.edit_inbox(edit, cx),
             Event::Import(edit) => self.import_event(edit, cx),
+            Event::MoveIn(edit) => self.move_in_event(edit, cx),
             Event::Report(edit) => self.dock.usage.update(edit, cx),
             Event::Task(edit) => self.edit_task(edit, cx),
             Event::PlanDay => self.plan_my_day(cx),

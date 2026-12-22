@@ -281,7 +281,7 @@ impl Sidebar {
     pub(crate) fn automations_available(&self) -> bool {
         self.dock.automations.host.is_some() || self.dock.library.available()
     }
-    fn can_change_automations(&self) -> bool {
+    pub(super) fn can_change_automations(&self) -> bool {
         self.dock.automations.host.is_some()
             && (!self.dock.library.available() || self.dock.library.writable)
             && !self

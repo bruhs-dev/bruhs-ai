@@ -68,7 +68,10 @@ impl Event {
             Self::Open(..) | Self::Query(_) | Self::Close | Self::Records(_) => true,
             Self::Pick(key, _) => menu.is_some_and(|menu| {
                 menu.rows.position(*key).is_some_and(|index| {
-                    matches!(menu.targets[index], Target::Command(Command::ImportThread))
+                    matches!(
+                        menu.targets[index],
+                        Target::Command(Command::ImportThread | Command::MoveIn)
+                    )
                 })
             }),
             _ => false,
@@ -267,6 +270,7 @@ impl Sidebar {
                     Command::NavInbox => self.inbox_available(),
                     Command::ImportConversation => self.can_import_conversation(),
                     Command::ImportThread => self.can_import_thread(),
+                    Command::MoveIn => self.can_move_in(),
                     Command::NewDocument | Command::NewWebClip => self.can_create_knowledge(),
                     Command::NewWhiteboard => {
                         board_project = self.new_board_project().map(str::to_owned);
@@ -298,7 +302,6 @@ impl Sidebar {
                     Command::SettleThread | Command::PinThread | Command::ModelSelect => true,
                     Command::StashPrompt => !self.threads[&self.current].draft.trim().is_empty(),
                     Command::OpenProject => self.can_choose_project(),
-                    _ => false,
                 };
                 if available {
                     let key = PALETTE_ACTIONS
@@ -652,6 +655,7 @@ impl Sidebar {
                     Target::Command(Command::ImportThread) => {
                         cx.emit(self.import_thread(Some(menu.restore)))
                     }
+                    Target::Command(Command::MoveIn) => self.open_move_in(menu.restore, None, cx),
                     Target::Command(Command::NewDocument) => {
                         self.create_knowledge(Creation::Document, cx)
                     }
@@ -691,7 +695,6 @@ impl Sidebar {
                     Target::Command(Command::NavChat) => {
                         self.activate_thread(self.threads[&self.current].key, cx)
                     }
-                    Target::Command(_) => unreachable!("only available commands enter the palette"),
                 }
             }
         }

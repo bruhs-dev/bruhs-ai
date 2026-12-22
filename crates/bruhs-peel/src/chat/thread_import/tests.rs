@@ -11,6 +11,11 @@ use std::{fs, path::Path};
 
 pub(in crate::chat) struct Host;
 
+pub(in crate::chat) fn install_hosts(model: &mut Sidebar) {
+    model.dock.imports.host = Some(Arc::new(Host));
+    crate::dock::move_in::tests::install(model);
+}
+
 fn record(source: ImportSource) -> ImportCandidate {
     let id = "399cd667-d52a-451f-8a20-6b7868296718";
     let provider = match source {
@@ -65,6 +70,10 @@ impl Batch for Host {
         Ok(ImportJobState::Ready {
             batch: Box::new(ImportBatch {
                 candidates: vec![record(ImportSource::ChatGpt)],
+                memory: vec![bruhs_models::imports::MemorySuggestion {
+                    source: ImportSource::ChatGpt,
+                    text: "Favourite fruit is a plum.".into(),
+                }],
                 ..Default::default()
             }),
         })
@@ -88,6 +97,7 @@ fn window(dir: &Path) -> Session<Sidebar> {
     app.dock.library.source = Some(path);
     app.dock.library.writable = true;
     app.dock.imports.host = Some(Arc::new(Host));
+    crate::dock::move_in::tests::install(&mut app);
     let mut ui = Session::new(app, 1120., 750.);
     ui.take_requests();
     ui
@@ -317,4 +327,31 @@ fn thread_import_is_hidden_in_a_read_only_window() {
     let reader = window(dir.path());
     assert!(owner.model().can_import_thread());
     assert!(!reader.model().can_import_thread());
+}
+
+#[test]
+fn move_in_export_memory_opens_an_unsaved_answer_without_importing_the_thread() {
+    let dir = bruhs_os::temp::tempdir().unwrap();
+    let mut ui = window(dir.path());
+    let before = ui.model().current.clone();
+    open(&mut ui);
+    assert!(ui.input("thread-import-exports", Input::Activate));
+    assert!(ui.input("thread-import-files", Input::Activate));
+    let selected = ui
+        .take_file_prompt()
+        .unwrap()
+        .finish(Ok(vec![dir.path().join("test.zip")]))
+        .unwrap();
+    assert!(ui.complete(selected));
+    settle(&mut ui);
+    assert!(ui.input("thread-import-memory", Input::Activate));
+    settle(&mut ui);
+    let Control::Editor { value, .. } = &ui.node("move-in-answer").unwrap().control else {
+        panic!()
+    };
+    assert_eq!(value, "Favourite fruit is a plum.");
+    assert!(ui.dismiss_dialog());
+    assert_eq!(ui.model().current, before);
+    drop(ui);
+    assert!(!dir.path().join("desktop.json").exists());
 }

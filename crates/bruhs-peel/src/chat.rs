@@ -412,7 +412,7 @@ pub fn desktop_with_files(
     sidebar.dock.automations.host = services.automations;
     sidebar.trust.host = services.workspace_trust;
     sidebar.dock.inbox.service = services.inbox;
-    sidebar.dock.imports.host = services.imports;
+    sidebar.install_imports(services.imports, services.move_in);
     sidebar.layout.pictures.host = services.media;
     sidebar.layout.widgets.host = services.widgets;
     if let Some(prefs) = services
