@@ -753,3 +753,185 @@ fn phone_untimed_reply_leaves_only_a_message_gap_until_its_menu_opens() {
         assert!(target(&ui, "Copy message").is_none());
     }
 }
+
+#[test]
+fn phone_transcript_status_tracks_snapshot_without_changing_copied_messages() {
+    use bruhs_models::mobile::MobileThreadState;
+
+    let mut ui = phone(true, "draft");
+    let Some(History::Ready(page)) = &ui.model().history else {
+        panic!("loaded thread");
+    };
+    let mut next = page.source().clone();
+    let original = page.snapshot();
+    press(&mut ui, "Bruhs,");
+    next.thread.state = MobileThreadState::Running;
+    next.queued_prompts = 2;
+    ui.dispatch(Action::Read(0, None, Some(Arc::new(next.clone()))));
+    let Control::Document {
+        text,
+        reveals,
+        actions,
+        ..
+    } = &ui.node("history").unwrap().control
+    else {
+        panic!("history");
+    };
+    assert!(
+        text.text().contains("Working…"),
+        "missing Working… indicator"
+    );
+    assert!(text.text().ends_with("Working…\nQueued on computer (2)"));
+    assert!(text.same_document(&original));
+    assert_eq!(
+        copied_without_reveals(&text.text(), 0..text.utf16_len(), reveals),
+        Some(original.text())
+    );
+    assert!(actions
+        .iter()
+        .all(|action| action.utf16.end <= original.utf16_len()));
+    assert!(target(&ui, "Quote message").is_some());
+    assert!(ui.node("outbox").is_none());
+
+    next.thread.state = MobileThreadState::Idle;
+    next.queued_prompts = 1;
+    ui.dispatch(Action::Read(0, None, Some(Arc::new(next.clone()))));
+    let Control::Document { text, .. } = &ui.node("history").unwrap().control else {
+        panic!("history");
+    };
+    assert!(!text.text().contains("Working…"));
+    assert!(text.text().ends_with("Queued on computer (1)"));
+    next.queued_prompts = 0;
+    ui.dispatch(Action::Read(0, None, Some(Arc::new(next))));
+    let Control::Document { text, .. } = &ui.node("history").unwrap().control else {
+        panic!("history");
+    };
+    assert_eq!(text.appended_since(&original), Some(original.byte_len()));
+    assert_eq!(text.text(), original.text());
+    assert!(target(&ui, "Quote message").is_some());
+}
+
+#[test]
+fn phone_transcript_status_hides_stale_work_and_keeps_the_computer_queue_separate() {
+    use crate::companion::outbox::{Outbox, State};
+    use bruhs_models::mobile::{MobileQueuedPrompt, MobileThreadState};
+
+    for local in [false, true] {
+        let mut model = inbox(local, "");
+        if local {
+            model.outbox = Some(
+                Outbox::new(
+                    Arc::new(|_| {
+                        Ok(State {
+                            items: vec![MobileQueuedPrompt {
+                                id: Uuid::from_u128(1),
+                                thread_id: "test".into(),
+                                text: "Local reply".into(),
+                                issue: None,
+                            }],
+                            pending: None,
+                        })
+                    }),
+                    Arc::new(|| panic!("unexpected probe")),
+                    Arc::new(|_, _| panic!("unexpected delivery")),
+                )
+                .unwrap(),
+            );
+        }
+        let Some(History::Ready(page)) = &model.history else {
+            panic!("loaded thread");
+        };
+        let mut next = page.source().clone();
+        next.thread.state = MobileThreadState::Running;
+        next.queued_prompts = 3;
+        let mut ui = Session::new(model, 390., 844.);
+        ui.dispatch(Action::Read(0, None, Some(Arc::new(next.clone()))));
+        let history = |ui: &Session<Inbox>| {
+            let Control::Document { text, .. } = &ui.node("history").unwrap().control else {
+                panic!("history");
+            };
+            text.text()
+        };
+        assert!(history(&ui).contains("Working…"));
+        ui.dispatch(Action::Read(0, None, None));
+        assert!(!history(&ui).contains("Working…"));
+        assert!(history(&ui).ends_with("Queued on computer (3)"));
+        if local {
+            assert_eq!(
+                ui.node("outbox").unwrap().control.name(),
+                "Outbox (1), Queued"
+            );
+        }
+        next.queued_prompts = 0;
+        ui.dispatch(Action::Read(0, None, Some(Arc::new(next))));
+        assert!(history(&ui).ends_with("Working…"));
+        assert!(!history(&ui).contains("Queued on computer"));
+        assert_eq!(ui.node("outbox").is_some(), local);
+    }
+}
+
+#[test]
+fn phone_transcript_status_shows_the_computer_queue_below_an_empty_thread() {
+    let mut ui = phone(false, "");
+    let Some(History::Ready(page)) = &ui.model().history else {
+        panic!("loaded thread");
+    };
+    let mut next = page.source().clone();
+    next.messages.clear();
+    next.queued_prompts = 1;
+    ui.dispatch(Action::Read(0, None, Some(Arc::new(next))));
+    let title = ui.node("empty-title").unwrap();
+    let queue = ui.node("computer-queue").unwrap();
+    assert_eq!(queue.control.name(), "Queued on computer (1)");
+    assert!(queue.bounds.y >= title.bounds.y + title.bounds.height);
+    assert!(ui.node("thread-working").is_none());
+}
+
+#[test]
+fn phone_transcript_status_keeps_the_selection_and_stream_after_pagination() {
+    use bruhs_models::mobile::MobileThreadState;
+
+    let mut ui = phone(false, "");
+    let Some(History::Ready(page)) = &ui.model().history else {
+        panic!("loaded thread");
+    };
+    let mut next = page.source().clone();
+    next.thread.state = MobileThreadState::Running;
+    next.next_before = Some(5);
+    next.messages[1].streaming = true;
+    ui.dispatch(Action::Read(0, None, Some(Arc::new(next.clone()))));
+    assert!(ui.take_requests().iter().any(|r| r.key() == Some("follow")));
+    let mut older = next.clone();
+    older.next_before = None;
+    older.messages.truncate(1);
+    older.messages[0].index = 4;
+    older.messages[0].reference = "older".into();
+    older.queued_prompts = 9;
+    ui.dispatch(Action::Read(0, Some(5), Some(Arc::new(older))));
+    let history = |ui: &Session<Inbox>| {
+        let Control::Document { text, .. } = &ui.node("history").unwrap().control else {
+            panic!("history");
+        };
+        text.clone()
+    };
+    let full = history(&ui);
+    assert!(full.starts_at_top());
+    assert!(full.text().ends_with("Working…"));
+    assert!(!full.text().contains("Queued on computer"));
+    ui.resize(834., 1210.);
+    assert_eq!(history(&ui).appended_since(&full), Some(full.byte_len()));
+    next.queued_prompts = 4;
+    ui.dispatch(Action::Read(0, None, Some(Arc::new(next.clone()))));
+    let changed = history(&ui);
+    assert!(!changed.starts_at_top());
+    assert_eq!(changed.remap_utf16(&full, 0..2), Some(0..2));
+    let reply = &mut next.messages[1];
+    reply.text.push_str(" continued");
+    reply.full_bytes = reply.text.len();
+    ui.dispatch(Action::Read(0, None, Some(Arc::new(next))));
+    let latest = history(&ui);
+    assert!(latest.text().contains("日本語 continued"));
+    assert!(latest.text().ends_with("Working…\nQueued on computer (4)"));
+    assert_eq!(latest.remap_utf16(&changed, 0..2), Some(0..2));
+    assert!(target(&ui, "Bruhs, streaming, **Hi**\n\n日本語 continued").is_some());
+}

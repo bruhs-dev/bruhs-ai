@@ -466,6 +466,19 @@ impl Panel {
         }
     }
 
+    pub(super) fn diff_document(&self, text: &peel::TextSnapshot) -> View<Action> {
+        peel::document("panel-content", "Diff", text.clone())
+            .text_actions(self.changes.links.clone())
+            .control_style(ControlStyle {
+                search_match: self.changes.match_range(),
+                horizontal_scroll: self.unwrapped,
+                line_height: Some(20.),
+                text_padding: Some((0, 0)),
+                fill: Some(appearance::theme().window),
+                ..Default::default()
+            })
+    }
+
     pub(in crate::panel) fn wide_diff(&self) -> View<Action> {
         let available = self.changes.available();
         let totals = available && !self.rows.items().is_empty();
@@ -497,21 +510,7 @@ impl Panel {
             }
             if let Some(text) = &self.document {
                 body.push(spacer().height(4));
-                body.push(
-                    column([
-                        peel::document("panel-content", "Diff", text.clone()).control_style(
-                            ControlStyle {
-                                search_match: self.changes.match_range(),
-                                horizontal_scroll: self.unwrapped,
-                                line_height: Some(20.),
-                                text_padding: Some((0, 0)),
-                                fill: Some(appearance::theme().window),
-                                ..Default::default()
-                            },
-                        ),
-                    ])
-                    .padding_xy(4, 0),
-                );
+                body.push(column([self.diff_document(text)]).padding_xy(4, 0));
                 body.push(spacer().height(8));
             }
         }

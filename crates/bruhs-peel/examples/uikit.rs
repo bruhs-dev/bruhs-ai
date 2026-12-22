@@ -99,6 +99,13 @@ fn main() -> std::io::Result<()> {
                                 tail.full_bytes = tail.text.len();
                             }
                             tail.streaming = step == 0;
+                            if step == 0 && !std::env::args().any(|arg| arg == "--capture-code") {
+                                page.queued_prompts = 2;
+                                if follow {
+                                    page.thread.state =
+                                        bruhs_models::mobile::MobileThreadState::Running;
+                                }
+                            }
                             if step > 0 {
                                 tail.text.push_str("\n\nFinished 🍊");
                                 tail.full_bytes = tail.text.len();
@@ -527,6 +534,27 @@ mod ios {
                 control(root, "earlier").is_none(),
                 "pagination is pinned outside the transcript"
             );
+            if !std::env::args().any(|arg| arg == "--capture-code") {
+                let complete = text.contains("Finished 🍊");
+                assert_eq!(text.ends_with("Queued on computer (2)"), !complete);
+                assert_eq!(
+                    text.matches("Queued on computer").count(),
+                    usize::from(!complete)
+                );
+                let retry = control(&history, "earlier").is_some_and(|v| {
+                    v.downcast::<UIButton>()
+                        .unwrap()
+                        .currentTitle()
+                        .unwrap()
+                        .to_string()
+                        == "Retry earlier messages"
+                });
+                if refresh.isEnabled() {
+                    let working =
+                        std::env::args().any(|arg| arg == "--follow") && !complete && !retry;
+                    assert_eq!(text.matches("Working…").count(), usize::from(working));
+                }
+            }
             if let Some(earlier) = control(&history, "earlier") {
                 let earlier = earlier.downcast::<UIButton>().expect("history button");
                 assert_eq!(earlier.bounds().size.height, 44.);

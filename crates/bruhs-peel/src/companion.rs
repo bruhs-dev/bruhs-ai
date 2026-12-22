@@ -401,10 +401,11 @@ impl App for Inbox {
                             && earlier.is_none()
                             && thread.state == bruhs_models::mobile::MobileThreadState::Idle =>
                     {
-                        self.empty_thread(page.model())
+                        self.empty_thread(page)
                     }
                     History::Ready(text) => {
-                        let mut history = text.interactive();
+                        let online = self.outbox.as_ref().is_none_or(|q| !q.offline);
+                        let mut history = text.interactive(online);
                         if let Some(earlier) = earlier {
                             let button = row([spacer().width(5), earlier, spacer().width(5)])
                                 .gap(0)
@@ -642,6 +643,7 @@ impl App for Inbox {
                 if let Some(cursor) = before {
                     if let Some(History::Ready(page)) = &mut self.history {
                         if page.cursor() == Some(cursor) {
+                            page.read_failed = unavailable;
                             self.earlier_failed = !result.is_some_and(|older| page.prepend(older));
                         }
                     }
@@ -649,12 +651,15 @@ impl App for Inbox {
                     return;
                 }
                 let Some(snapshot) = result else {
-                    if unavailable && matches!(self.history, Some(History::Ready(_))) {
+                    if let Some(History::Ready(page)) =
+                        self.history.as_mut().filter(|_| unavailable)
+                    {
                         if let Some(queue) = self.outbox.as_mut() {
                             queue.offline = true;
                             self.commands.notice = Some("Computer offline. You can queue a reply.");
                             return;
                         }
+                        page.read_failed = true;
                     }
                     if background {
                         return;

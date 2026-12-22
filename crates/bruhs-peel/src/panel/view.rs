@@ -704,22 +704,15 @@ impl Panel {
             if let Some(image) = &self.image {
                 body.push(image.view(self));
             } else if let Some(text) = &self.document {
-                let document = document("panel-content", self.active.name(), text.clone());
                 if self.active == Tool::Diff {
                     let mut full = body
                         .into_iter()
                         .map(|row| row.padding_xy(4, 0))
                         .collect::<Vec<_>>();
-                    full.push(document.control_style(ControlStyle {
-                        search_match: self.changes.match_range(),
-                        horizontal_scroll: self.unwrapped,
-                        line_height: Some(20.),
-                        text_padding: Some((0, 0)),
-                        fill: Some(appearance::theme().window),
-                        ..Default::default()
-                    }));
+                    full.push(self.diff_document(text));
                     return column(full).padding_xy(4, 8).gap(4);
                 }
+                let document = document("panel-content", self.active.name(), text.clone());
                 if let Some(range) = &self.file_match {
                     body.push(document.control_style(ControlStyle {
                         search_match: Some(range.clone()),

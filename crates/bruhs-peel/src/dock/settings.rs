@@ -270,7 +270,7 @@ impl Settings {
                 PROVIDERS,
                 providers::TITLE,
                 providers::TITLE,
-                "agents runtimes claude code codex cursor antigravity grok opencode enable disable health check refresh interval",
+                "agents runtimes enable disable health check refresh interval",
             ),
             (
                 ARCHIVED,

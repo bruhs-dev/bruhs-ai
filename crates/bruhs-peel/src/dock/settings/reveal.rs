@@ -11,7 +11,9 @@ const SETTLED: u64 = 44;
 const UNCHANGED: u64 = 45;
 const KEEP_WHEN: u64 = 46;
 const FIRST: u64 = ROLES;
-const LAST: u64 = KEEP_WHEN;
+const FIRST_RUNTIME: u64 = KEEP_WHEN + 1;
+const LAST: u64 = KEEP_WHEN + providers::RUNTIMES.len() as u64;
+const _: () = assert!(LAST < keyboard::COMMAND_BASE);
 
 pub(super) fn is_row(id: u64) -> bool {
     (FIRST..=LAST).contains(&id)
@@ -19,13 +21,13 @@ pub(super) fn is_row(id: u64) -> bool {
 
 pub(super) fn page_of(id: u64) -> u64 {
     match id {
-        ROLES | INTERVAL => PROVIDERS,
+        ROLES | INTERVAL | FIRST_RUNTIME..=LAST => PROVIDERS,
         TEMPLATES => SOURCE_CONTROL,
         _ => WORKTREES,
     }
 }
 
-pub(super) fn entries() -> [(u64, &'static str, &'static str, &'static str); 7] {
+pub(super) fn entries<'a>() -> impl Iterator<Item = (u64, &'static str, &'static str, &'a str)> {
     [
         (
             ROLES,
@@ -70,11 +72,31 @@ pub(super) fn entries() -> [(u64, &'static str, &'static str, &'static str); 7] 
             "keep tracked untracked ignored files prevent cleanup",
         ),
     ]
+    .into_iter()
+    .chain(
+        (FIRST_RUNTIME..=LAST)
+            .zip(providers::RUNTIMES)
+            .map(|(id, provider)| {
+                (
+                    id,
+                    provider.label(),
+                    providers::TITLE,
+                    "agents runtimes enable disable health status",
+                )
+            }),
+    )
 }
 
 impl Sidebar {
     pub(super) fn reveal_row(&mut self, id: u64, origin: Key, cx: &mut Context<Action>) {
         match id {
+            FIRST_RUNTIME..=LAST => {
+                let index = usize::try_from(id - FIRST_RUNTIME).expect("built-in runtime index");
+                let provider = providers::RUNTIMES[index];
+                self.open_providers(origin, cx);
+                self.runtime_event(providers::Change::Select(provider), cx);
+                cx.focus(providers::select_key(provider));
+            }
             ROLES | INTERVAL => {
                 self.open_providers(origin, cx);
                 if id == ROLES {

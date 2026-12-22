@@ -1,5 +1,6 @@
 use super::{Action, ThemeMode};
 mod actions;
+mod status;
 use crate::appearance;
 pub use actions::Message;
 use actions::{Anchor, Menu};
@@ -13,9 +14,11 @@ use std::sync::Arc;
 pub(super) struct Transcript {
     pub(super) form: Option<Box<super::question::Form>>,
     pub(super) review: Option<super::approval::Review>,
+    pub(super) read_failed: bool,
     page: Arc<MobileThreadSnapshot>,
     document: DocumentId,
     text: TextBuffer,
+    status: std::cell::RefCell<Option<status::Tail>>,
     from_start: bool,
     mode: ThemeMode,
     menu: Menu,
@@ -65,6 +68,8 @@ impl Transcript {
         Self {
             form: super::question::Form::new(&page).map(Box::new),
             review: super::approval::Review::new(&page, mode),
+            read_failed: false,
+            status: Default::default(),
             menu,
             document,
             text,
@@ -104,6 +109,8 @@ impl Transcript {
     }
 
     pub(super) fn update(&mut self, mut page: Arc<MobileThreadSnapshot>) {
+        self.read_failed = false;
+        self.from_start = false;
         mobile_reply::retain_earlier(Arc::make_mut(&mut page), &self.page);
         if !super::question::same_request(&self.page, &page) {
             self.form = super::question::Form::new(&page).map(Box::new);
@@ -132,7 +139,6 @@ impl Transcript {
                 .append(&self.page, self.text.snapshot().utf16_len(), self.mode);
         } else {
             self.page = page;
-            self.from_start = false;
             self.text = render(&self.page, self.mode, &mut self.menu, &self.document);
         }
     }

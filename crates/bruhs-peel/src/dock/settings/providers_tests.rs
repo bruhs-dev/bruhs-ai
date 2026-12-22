@@ -121,6 +121,58 @@ fn providers_page_needs_a_desktop_host_and_sits_first_under_agents() {
 }
 
 #[test]
+fn providers_search_opens_and_changes_only_the_requested_runtime() {
+    let host = Arc::new(Host::default());
+    let mut ui = open(&host);
+    run(&mut ui);
+    assert!(ui.input("provider-select-grok", Input::Activate));
+    assert!(ui.input(SEARCH, Input::Edit("Codex".into())));
+    assert!(ui.input(SEARCH, Input::Activate));
+    assert_eq!(
+        title(&ui, "provider-title"),
+        "Codex",
+        "search must replace the previously selected runtime"
+    );
+    assert_eq!(ui.take_focus(), Some("provider-select-codex"));
+    run(&mut ui);
+    assert_eq!(title(&ui, "provider-state"), "Signed out");
+    assert!(host.writes.lock().unwrap().is_empty());
+    assert!(ui.input(SWITCH, Input::Check(0, false)));
+    run(&mut ui);
+    run(&mut ui);
+    assert_eq!(
+        *host.writes.lock().unwrap(),
+        [(AgentProvider::Codex, false)]
+    );
+    assert_eq!(title(&ui, "provider-state"), "Disabled");
+}
+
+#[test]
+fn providers_search_lists_only_available_runtimes_and_includes_disabled_ones() {
+    let mut plain = Session::new(Sidebar::fixture(), 1100., 820.);
+    assert!(plain.shortcut(Shortcut::character(',', false, false), Some("draft")));
+    assert!(plain.input(SEARCH, Input::Edit("Codex".into())));
+    assert!(plain.node("settings-empty").is_some());
+
+    let host = Arc::new(Host::default());
+    host.disabled.lock().unwrap().insert(AgentProvider::Cursor);
+    let mut ui = window(&host);
+    ui.resize(650., 820.);
+    assert!(ui.shortcut(Shortcut::character(',', false, false), Some("draft")));
+    for provider in RUNTIMES {
+        assert!(ui.input(SHOW, Input::Activate));
+        let query = format!("enable {}", provider.label());
+        assert!(ui.input(SEARCH, Input::Edit(query)));
+        assert!(ui.input(SEARCH, Input::Activate));
+        assert_eq!(ui.take_focus(), Some(select_key(provider)));
+        run(&mut ui);
+        assert_eq!(title(&ui, "provider-title"), provider.label());
+        assert_eq!(switch(&ui), provider != AgentProvider::Cursor);
+    }
+    assert!(host.writes.lock().unwrap().is_empty());
+}
+
+#[test]
 fn providers_page_shows_the_real_check_state_and_refreshes_on_request() {
     let host = Arc::new(Host::default());
     let mut ui = open(&host);

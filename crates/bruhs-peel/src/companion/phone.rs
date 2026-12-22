@@ -40,7 +40,8 @@ impl Inbox {
         cfg!(target_os = "ios") && self.pages.connection.is_some()
     }
 
-    pub(super) fn empty_thread(&self, model: &str) -> View<Action> {
+    pub(super) fn empty_thread(&self, page: &transcript::Transcript) -> View<Action> {
+        let model = page.model();
         let p = crate::appearance::prose_for(self.mode);
         let title = if self.pages.allowed(MobileScope::Prompt) {
             bruhs_ui::tokens::CHAT_HERO_GENERAL
@@ -83,6 +84,17 @@ impl Inbox {
                             ..p.body
                         },
                         centered: true,
+                        ..Default::default()
+                    }),
+            );
+        }
+        if let Some(queued) = page.queue_caption() {
+            content.push(
+                label("computer-queue", queued)
+                    .height(24)
+                    .control_style(ControlStyle {
+                        centered: true,
+                        text: crate::appearance::theme_for(self.mode).secondary,
                         ..Default::default()
                     }),
             );
