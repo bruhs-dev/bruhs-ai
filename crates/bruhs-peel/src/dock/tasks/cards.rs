@@ -1,4 +1,5 @@
 use super::*;
+use bruhs_ui::calendar::Date;
 use peel::{Rgb, Theme};
 
 pub(super) fn card(row: &Item, priority: Priority, due: Option<&str>) -> Item {
@@ -22,11 +23,15 @@ fn priority_symbol(priority: Priority) -> Option<&'static str> {
     }
 }
 
-pub(super) fn column_rows(items: Vec<Item>, compact: bool) -> Rows {
-    fit_column(Rows::new(items).expect("distinct column keys"), compact)
+pub(super) fn column_rows(items: Vec<Item>, compact: bool, day: Date) -> Rows {
+    fit_column(
+        Rows::new(items).expect("distinct column keys"),
+        compact,
+        day,
+    )
 }
 
-pub(super) fn fit_column(rows: Rows, compact: bool) -> Rows {
+pub(super) fn fit_column(rows: Rows, compact: bool, day: Date) -> Rows {
     let columns = if compact { 10 } else { 20 };
     let two_lines = rows
         .items()
@@ -34,8 +39,10 @@ pub(super) fn fit_column(rows: Rows, compact: bool) -> Rows {
         .any(|item| item.label.chars().nth(columns).is_some());
     let dated = rows.items().iter().any(|item| item.detail.is_some());
     let height = 52 + if two_lines { 18 } else { 0 } + if dated { 24 } else { 0 };
+    let desktop = appearance::Desktop::current();
     rows.with_cells(height, move |item, theme| {
-        layout(item, theme, compact && two_lines)
+        let _appearance = desktop.enter();
+        layout(item, theme, compact && two_lines, day)
     })
     .with_full_width_cells()
 }
@@ -121,7 +128,7 @@ pub(super) fn list_header(title_only: bool) -> View<Action> {
     .height(34)
 }
 
-pub(super) fn list_row(item: &Item, theme: Theme) -> View<()> {
+pub(super) fn list_row(item: &Item, theme: Theme, day: Date) -> View<()> {
     let symbol = item.trailing.as_deref().and_then(|name| {
         [
             Priority::Urgent,
@@ -143,21 +150,13 @@ pub(super) fn list_row(item: &Item, theme: Theme) -> View<()> {
         .gap(0),
         None => spacer(),
     };
-    let prose = appearance::prose();
     row([
         title_row(item, theme),
         spacer().width(COLUMN_GAP - 1),
         priority.width(PRIORITY),
         spacer().width(COLUMN_GAP + 1),
-        label("due", item.detail.as_deref().unwrap_or_default())
-            .control_style(ControlStyle {
-                text: peel::TextStyle {
-                    font: prose.code,
-                    ..theme.secondary
-                },
-                trailing: true,
-                ..Default::default()
-            })
+        dates::label(item, theme, day, true)
+            .unwrap_or_else(|| label("due", ""))
             .width(DUE),
         spacer().width(GUTTER - SCROLLER_GUTTER),
     ])
@@ -209,7 +208,7 @@ pub(super) fn selection(theme: Theme) -> peel::SelectionStyle {
     }
 }
 
-fn layout(item: &Item, theme: Theme, wrap: bool) -> View<()> {
+fn layout(item: &Item, theme: Theme, wrap: bool, day: Date) -> View<()> {
     use appearance::overlay;
     let palette = appearance::prose().palette;
     let surface = overlay(column_fill(Status::Backlog), theme.surface, 60);
@@ -230,15 +229,8 @@ fn layout(item: &Item, theme: Theme, wrap: bool) -> View<()> {
         column([spacer().height(CARD_TITLE_DROP), title]).gap(0),
     ])
     .gap(CARD_TITLE_GAP)];
-    if let Some(date) = &item.detail {
-        body.push(
-            label("due", date.as_ref())
-                .control_style(ControlStyle {
-                    text: theme.secondary,
-                    ..Default::default()
-                })
-                .height(16),
-        );
+    if let Some(date) = dates::label(item, theme, day, false) {
+        body.push(date.height(16));
     }
     let content = column(body)
         .gap(8)
@@ -365,7 +357,11 @@ mod board_tests {
 
     #[test]
     fn board_cards_span_their_column() {
-        let rows = column_rows(vec![Item::new(1, "Review")], false);
+        let rows = column_rows(
+            vec![Item::new(1, "Review")],
+            false,
+            Date::new(2026, 12, 21).unwrap(),
+        );
         assert!(rows.full_width_cells());
     }
 }

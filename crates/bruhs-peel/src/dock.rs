@@ -431,6 +431,7 @@ impl Sidebar {
         self.dock.agenda.drawer = false;
         self.details = None;
         self.dock.page = Page::Tasks;
+        self.arm_task_dates(cx);
         self.compact_detail = true;
         cx.focus("task-new");
     }

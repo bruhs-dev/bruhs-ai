@@ -111,8 +111,12 @@ impl Scene {
                 press(w, "task-detail-close");
             }
             13 => {
+                #[cfg(feature = "test-support")]
+                dates::dates(w, false);
                 snap("list-narrow");
                 w.setContentSize(NSSize::new(1280., 1100.));
+                #[cfg(feature = "test-support")]
+                dates::dates(w, false);
                 snap("list");
                 w.setContentSize(NSSize::new(420., 800.));
                 board_menu(w, &self.dir);
@@ -151,8 +155,12 @@ impl Scene {
                     "Todo card grants {} pt for two title lines",
                     title.frame().size.height
                 );
+                #[cfg(feature = "test-support")]
+                dates::dates(w, true);
                 snap("board-narrow");
                 w.setContentSize(NSSize::new(1280., 1100.));
+                #[cfg(feature = "test-support")]
+                dates::dates(w, true);
                 snap("board");
             }
             14 => {

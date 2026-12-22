@@ -10,6 +10,9 @@ impl Sidebar {
     }
 
     pub(crate) fn prepare_tasks(&mut self, bounds: Rect) {
+        if cfg!(target_os = "macos") {
+            self.update_task_day(self.dock.agenda.planning_now().as_millis());
+        }
         let width = self.task_pane_width(bounds);
         let wide = width >= 820.;
         let embedded = !wide && self.workbench_available() && self.dock.board.selected.is_some();
@@ -40,7 +43,9 @@ impl Sidebar {
         if board.compact_mode != compact_mode {
             board.compact_mode = compact_mode;
             if let Some(columns) = board.columns.take() {
-                board.columns = Some(columns.map(|rows| cards::fit_column(rows, compact_mode)));
+                let day = board.today();
+                board.columns =
+                    Some(columns.map(|rows| cards::fit_column(rows, compact_mode, day)));
             }
         }
         board.docked = fit.docked;

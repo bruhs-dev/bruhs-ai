@@ -158,11 +158,15 @@ impl Sidebar {
             }
         };
         Arc::make_mut(&mut Arc::make_mut(&mut b.items)[i]).updated_at = EpochMs::now();
+        let dated = b.counts.dated;
         if refresh {
             b.refresh();
         }
         if let Some(copy) = &mut self.workspace_copy {
             copy.save_tasks(i, b.items.len(), &b.items, cx);
+        }
+        if dated != b.counts.dated {
+            self.arm_task_dates(cx);
         }
         self.schedule_checkpoint(cx, false);
     }

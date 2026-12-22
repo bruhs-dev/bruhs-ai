@@ -14,6 +14,10 @@ use std::{
     time::{Duration, Instant},
 };
 
+#[cfg(feature = "test-support")]
+#[path = "task_planning/dates.rs"]
+mod dates;
+
 #[path = "task_planning/recurrence.rs"]
 mod recurrence;
 
@@ -39,7 +43,12 @@ fn choose(window: &NSWindow, key: &str, label: &str) {
 }
 
 fn fixture() -> Value {
+    #[cfg(feature = "test-support")]
+    let light = dates::light();
+    #[cfg(not(feature = "test-support"))]
+    let light = false;
     json!({
+        "appearance":{"scheme": if light {"light"} else {"dark"}},
         "threads":[{"id":"t","title":"Hello","project_name":"","messages":[]}],
         "work_items":[
             {"id":"visual-task","title":"Review offline draft","description":"Check selection and focus.",
@@ -242,6 +251,10 @@ pub(super) fn run(dir: PathBuf) -> std::io::Result<()> {
     fs::create_dir_all(&dir)?;
     let source = root.path().join("source");
     fs::write(&source, fixture().to_string())?;
+    #[cfg(feature = "test-support")]
+    let model =
+        bruhs_peel::open_planning_fixture(&source, &root.path().join("workspace"), dates::now())?;
+    #[cfg(not(feature = "test-support"))]
     let model = bruhs_peel::open_workspace_copy(&source, &root.path().join("workspace"))?;
     peel::assume_key_window(true);
     schedule_driver(false, move || {

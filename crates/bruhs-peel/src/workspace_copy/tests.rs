@@ -854,6 +854,13 @@ fn dock_copy_preserves_unknown_task_fields_and_coalesces_recurrence() {
     assert!(ui.input("usage-close", Input::Activate));
     assert!(ui.input("apps", Input::Activate));
     assert!(ui.input("apps-list", Input::Open(1)));
+    #[cfg(target_os = "macos")]
+    {
+        let timers = ui.take_requests();
+        assert_eq!(timers.len(), 1);
+        assert_eq!(timers[0].key(), Some("task-midnight"));
+        assert!(timers[0].delay().is_some());
+    }
     assert!(ui.input("task-list", Input::Check(0, true)));
     assert!(ui.input("task-hide", Input::Activate));
     assert!(ui.input("task-list", Input::Open(1)));
