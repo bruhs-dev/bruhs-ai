@@ -392,33 +392,33 @@ fn linked_task_idle_update_reuses_selected_text_and_never_reflows_earlier_pages(
     );
 }
 
-struct EmptySchedule;
-impl crate::AutomationHost for EmptySchedule {
-    fn snapshot(&self) -> Result<bruhs_models::reactive::ReactiveSnapshot, String> {
-        Ok(Default::default())
-    }
-    fn runs(&self, _: &str) -> Result<Vec<bruhs_models::reactive::ReactiveRun>, String> {
-        unreachable!()
-    }
-    fn trusted(&self, _: &str) -> bool {
-        false
-    }
-    fn models(
-        &self,
-        _: &str,
-    ) -> Result<bruhs_models::delivery::writer_catalog::WriterCatalog, String> {
-        unreachable!()
-    }
-    fn change(
-        &self,
-        _: bruhs_models::reactive::ReactiveCommand,
-    ) -> Result<bruhs_models::reactive::ReactiveSnapshot, String> {
-        unreachable!()
-    }
-}
-
 #[test]
 fn linked_scheduled_tasks_open_from_settings_without_accessing_unrelated_project_threads() {
+    struct EmptySchedule;
+    impl crate::AutomationHost for EmptySchedule {
+        fn snapshot(&self) -> Result<bruhs_models::reactive::ReactiveSnapshot, String> {
+            Ok(Default::default())
+        }
+        fn runs(&self, _: &str) -> Result<Vec<bruhs_models::reactive::ReactiveRun>, String> {
+            unreachable!()
+        }
+        fn trusted(&self, _: &str) -> bool {
+            false
+        }
+        fn models(
+            &self,
+            _: &str,
+        ) -> Result<bruhs_models::delivery::writer_catalog::WriterCatalog, String> {
+            unreachable!()
+        }
+        fn change(
+            &self,
+            _: bruhs_models::reactive::ReactiveCommand,
+        ) -> Result<bruhs_models::reactive::ReactiveSnapshot, String> {
+            unreachable!()
+        }
+    }
+
     let fake = Arc::new(Fake::default());
     let mut model = crate::chat::build(
         "Local".into(),
