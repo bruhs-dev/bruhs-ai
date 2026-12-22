@@ -152,6 +152,7 @@ impl Library {
         cx.cancel(editor::TARGETS);
         cx.cancel(related::READ);
         let next_key = self.people.next_key;
+        let next_result = self.knowledge.next;
         let draft = std::mem::take(&mut self.people.draft);
         self.project.clear();
         #[cfg(target_os = "macos")]
@@ -175,6 +176,7 @@ impl Library {
             ..Self::default()
         };
         self.people.next_key = next_key;
+        self.knowledge.next = next_result;
         self.people.draft = draft;
     }
 
@@ -540,7 +542,7 @@ impl Sidebar {
             && library.linked.is_none()
             && !library.knowledge.has_detail()
         {
-            return self.knowledge_home(compact, with_sidebar, width, bounds.height);
+            return self.knowledge_home(compact, with_sidebar, width, bounds.height, None);
         }
         let native_people = people
             && cfg!(target_os = "macos")
@@ -625,6 +627,16 @@ impl Sidebar {
             ),
             _ => label("library-loading", "Reading the saved workspace…"),
         };
+        if cfg!(target_os = "macos")
+            && !people
+            && matches!(library.status, Status::Ready)
+            && library.linked.is_none()
+            && library.writable
+            && library.knowledge.has_detail()
+            && width >= 660.
+        {
+            return self.knowledge_home(compact, with_sidebar, width, bounds.height, Some(body));
+        }
         let source = label(
             "library-source",
             if !library.writable {

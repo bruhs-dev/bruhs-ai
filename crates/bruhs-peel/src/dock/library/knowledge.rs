@@ -8,6 +8,7 @@ use std::collections::HashMap;
 
 mod cards;
 mod related;
+mod selection;
 
 #[cfg(test)]
 mod tests;
@@ -113,7 +114,8 @@ pub(super) struct State {
     rows: Option<Rows>,
     compact_rows: Option<Box<Rows>>,
     targets: Vec<Target>,
-    next: u64,
+    pub(super) next: u64,
+    split_visible: std::cell::Cell<bool>,
     detail: Option<Detail>,
     related: Option<related::Panel>,
     trail: Vec<related::Origin>,
@@ -259,6 +261,11 @@ impl State {
         cx: &mut Context<Action>,
     ) {
         let target = Target { kind, id };
+        if self.detail.as_ref().is_some_and(|d| d.target == target)
+            && self.refresh_hidden(&content, cx)
+        {
+            return;
+        }
         if self.detail.as_ref().is_none_or(|d| d.target != target) {
             self.leave_related();
         }
@@ -277,6 +284,9 @@ impl State {
     }
 
     pub(super) fn load(&mut self, content: Arc<Content>, cx: &mut Context<Action>) {
+        if self.refresh_hidden(&content, cx) {
+            return;
+        }
         let panel = self.related.take();
         let selected = self.detail.take().map(|d| d.target);
         self.select_content(content, selected, cx);
@@ -374,28 +384,10 @@ impl State {
             return;
         };
         if self.detail.as_ref().is_none_or(|d| d.row != item.id) {
-            let Some((text, has_history, has_files)) = snapshot(data, target) else {
+            let Some(detail) = Detail::render(data, target, item.id) else {
                 return;
             };
-            let original = if cfg!(target_os = "macos") && target.kind == Kind::Sources {
-                data.sources
-                    .iter()
-                    .find(|s| s.id == target.id)
-                    .map(|s| s.source_url.trim())
-                    .filter(|url| crate::panel::valid_preview_url(url))
-                    .map(Arc::from)
-            } else {
-                None
-            };
-            self.detail = Some(Detail {
-                original,
-                link_error: None,
-                target: target.clone(),
-                row: item.id,
-                text,
-                has_history,
-                has_files,
-            });
+            self.detail = Some(detail);
         }
         cx.select(LIST, item.id);
         cx.focus(DETAIL);
@@ -465,7 +457,7 @@ impl State {
                 self.documents
                     .search(&data.document_index, &self.query, None);
                 self.sources.search(&data.source_index, &self.query, None);
-                self.refresh();
+                self.refine(cx);
                 if self.query.is_empty() {
                     cx.focus(SEARCH)
                 }
@@ -474,8 +466,8 @@ impl State {
                 self.leave_related();
                 if self.kind != kind {
                     self.kind = kind;
-                    self.refresh();
-                } else {
+                    self.refine(cx);
+                } else if !self.split_visible.get() {
                     self.detail = None;
                 }
                 cx.focus(SEARCH);
@@ -494,7 +486,7 @@ impl State {
                 }
                 section.page = page;
                 self.leave_related();
-                self.refresh();
+                self.refine(cx);
                 if let Some(index) = self.targets.iter().position(|target| target.kind == kind) {
                     if let Some(item) = self.rows.as_ref().and_then(|rows| rows.items().get(index))
                     {
@@ -516,8 +508,16 @@ impl State {
                 } else if !self.trail.is_empty() {
                     self.return_to_origin(cx);
                 } else if let Some(detail) = self.detail.take() {
-                    cx.select(LIST, detail.row);
-                    cx.focus(LIST);
+                    if self
+                        .rows
+                        .as_ref()
+                        .is_some_and(|rows| rows.position(detail.row).is_some())
+                    {
+                        cx.select(LIST, detail.row);
+                        cx.focus(LIST);
+                    } else {
+                        cx.focus(SEARCH);
+                    }
                 }
             }
         }
@@ -784,8 +784,15 @@ impl State {
         writable: bool,
         reader: View<Action>,
     ) -> View<Action> {
-        if width >= 660. {
-            row([self.browse(with_sidebar, writable).width(320), reader]).gap(16)
+        let split = width >= 660.;
+        self.split_visible
+            .set(cfg!(target_os = "macos") && split && self.related.is_none());
+        if split {
+            if cfg!(target_os = "macos") {
+                row([self.browser_column(with_sidebar), reader]).gap(16)
+            } else {
+                row([self.browse(with_sidebar, writable).width(320), reader]).gap(16)
+            }
         } else {
             reader
         }

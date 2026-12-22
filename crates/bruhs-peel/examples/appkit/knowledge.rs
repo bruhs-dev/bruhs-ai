@@ -427,6 +427,7 @@ impl Scene {
                 check_source();
                 check_navigation();
                 capture("source-detail");
+                assert!(find_control(w, "knowledge-list").is_none());
                 press(w, "library-chat");
             }
             14 => {
@@ -441,7 +442,57 @@ impl Scene {
                 w.setContentSize(NSSize::new(1280., 820.));
                 enter(w);
                 check_source();
+                let split_started = Instant::now();
+                let check_create = || {
+                    for (key, name, minimum) in [
+                        ("knowledge-new-document", "New document", 110.),
+                        ("knowledge-new-source", "Web clip", 80.),
+                    ] {
+                        let button = control(w, key)
+                            .downcast::<objc2_app_kit::NSButton>()
+                            .expect("create control");
+                        assert_eq!(button.title().to_string(), name);
+                        assert!(button.isEnabled());
+                        assert!(button.visibleRect().size.width >= minimum);
+                    }
+                };
+                check_create();
+                check_weather(0);
+                assert_eq!(results().selectedRow(), 0);
+                assert!(results().visibleRect().size.width >= 250.);
                 capture("source-reopened");
+                press(w, "knowledge-all");
+                search("forecast");
+                assert_eq!(results().numberOfRows(), 2);
+                assert_eq!(results().selectedRow(), 1);
+                assert_eq!(field("clip-title"), "Weather");
+                check_weather(1);
+                visible_result(0);
+                visible_result(1);
+                capture("source-search");
+                press(w, "knowledge-documents");
+                search("Citrus");
+                assert_eq!(results().numberOfRows(), 1);
+                assert!(row_name(&results(), 0).contains("Open document Citrus trees"));
+                assert_eq!(field("clip-title"), "Weather");
+                capture("source-documents");
+                enter(w);
+                check_detail(REVISED);
+                check_create();
+                assert_eq!(results().selectedRow(), 0);
+                capture("document-detail");
+                press(w, "knowledge-sources");
+                search("forecast.invalid");
+                check_weather(0);
+                assert!(find_control(w, "knowledge-detail").is_some());
+                capture("document-sources");
+                enter(w);
+                check_source();
+                assert_eq!(results().selectedRow(), 0);
+                println!(
+                    "AppKit Knowledge split passed in {:?} including five captures",
+                    split_started.elapsed()
+                );
                 assert_eq!(VISITS.load(Ordering::SeqCst), 0);
                 press(w, "knowledge-original");
             }
@@ -475,6 +526,8 @@ impl Scene {
                     .expect("source save");
                 assert!(save.isEnabled());
                 assert_eq!(save.title().to_string(), "Save source");
+                assert!(find_control(w, "knowledge-list").is_none());
+                assert!(find_control(w, "knowledge-search").is_none());
                 capture("source-metadata");
                 assert!(shortcut(w, "s", 1, false));
             }
@@ -492,6 +545,8 @@ impl Scene {
                 assert_eq!(saved["knowledge_documents"][1]["body_markdown"], REVISED);
                 assert_eq!(VISITS.load(Ordering::SeqCst), 1);
                 assert_eq!(field("clip-author"), "Mina López");
+                check_weather(0);
+                assert_eq!(results().selectedRow(), 0);
                 capture("source-saved");
                 println!("AppKit saved source page passed");
                 check_navigation();

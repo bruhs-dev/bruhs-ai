@@ -447,3 +447,179 @@ fn knowledge_filter_counts_follow_exact_tag_matches_across_all_pages() {
     assert!(ui.input(SEARCH, Input::Cancel));
     assert!(ui.node("knowledge-match-count").is_none());
 }
+
+#[cfg(target_os = "macos")]
+fn reopen_fixture(path: &std::path::Path) -> Session<Sidebar> {
+    let data = serde_json::json!({"threads":[],"knowledge_documents":[document_record(1),document_record(2)],"source_clips":[source(1),source(2)]});
+    std::fs::write(path, serde_json::to_vec(&data).unwrap()).unwrap();
+    let mut ui = crate::dock::library::tests::editable(path);
+    ui.resize(1280., 820.);
+    ui
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn knowledge_reopen_source_keeps_a_live_results_column_and_protects_unsaved_edits() {
+    let root = bruhs_os::temp::tempdir().unwrap();
+    let path = root.path().join("workspace.json");
+    let mut ui = reopen_fixture(&path);
+    let before = std::fs::read(&path).unwrap();
+    assert!(ui.input("knowledge-sources", Input::Activate));
+    assert!(ui.input(SEARCH, Input::Activate));
+    assert_eq!(ui.take_focus(), Some("clip-title"));
+    let list = ui
+        .node(LIST)
+        .expect("The saved source hides its wide Knowledge results");
+    assert!(list.bounds.width <= 320.);
+    assert!(list.bounds.x + list.bounds.width < ui.node("clip-title").unwrap().bounds.x);
+    assert!(ui.input("knowledge-documents", Input::Activate));
+    assert_eq!(ui.take_focus(), Some(SEARCH));
+    assert!(ui.node("clip-title").is_some());
+    assert!(ui.input(SEARCH, Input::Edit("Details 2".into())));
+    assert!(ui.node("clip-title").is_some());
+    assert!(ui.input(SEARCH, Input::Activate));
+    assert!(ui.node(DETAIL).is_some());
+    assert!(ui.node("clip-title").is_none());
+    assert!(ui.input("knowledge-sources", Input::Activate));
+    assert!(ui.input(SEARCH, Input::Edit("Source 1".into())));
+    assert!(ui.input(SEARCH, Input::Activate));
+    assert!(ui.input("clip-title", Input::Edit("Unsent".into())));
+    assert!(ui.node(SEARCH).is_none());
+    assert!(ui.node(LIST).is_none());
+    ui.dispatch(change(Edit::Filter(Kind::All)));
+    assert!(ui.input("knowledge-back", Input::Activate));
+    assert!(ui.input("knowledge-resume", Input::Activate));
+    let Control::Field { value, .. } = &ui.node("clip-title").unwrap().control else {
+        panic!()
+    };
+    assert_eq!(value.as_str(), "Unsent");
+    assert_eq!(std::fs::read(path).unwrap(), before);
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn knowledge_reopen_search_keeps_the_selected_document_outside_the_current_filter() {
+    let root = bruhs_os::temp::tempdir().unwrap();
+    let path = root.path().join("workspace.json");
+    let mut ui = reopen_fixture(&path);
+    assert!(ui.input(SEARCH, Input::Activate));
+    let Control::Document { text, .. } = &ui.node(DETAIL).unwrap().control else {
+        panic!()
+    };
+    let opened = text.clone();
+    assert!(opened.text().contains("Note 2"));
+    assert!(ui.input(SEARCH, Input::Edit("invisible keyword".into())));
+    let selected = ui
+        .node(DETAIL)
+        .expect("Filtering the wide library dismissed the open document");
+    let Control::Document { text, .. } = &selected.control else {
+        panic!()
+    };
+    assert!(text.same_document(&opened));
+    assert!(ui.node(LIST).is_none());
+    assert!(ui.input("knowledge-back", Input::Activate));
+    assert_eq!(ui.take_focus(), Some(SEARCH));
+    assert!(ui.input(SEARCH, Input::Edit("Note 1".into())));
+    assert!(ui.input(SEARCH, Input::Activate));
+    assert!(ui.input("knowledge-sources", Input::Activate));
+    assert!(ui.input(SEARCH, Input::Edit(String::new())));
+    assert!(ui.node(DETAIL).is_some());
+    assert!(ui.input("knowledge-all", Input::Activate));
+    ui.resize(390., 570.);
+    assert!(ui.node(LIST).is_none());
+    assert!(ui.input("knowledge-back", Input::Activate));
+    assert_eq!(ui.take_focus(), Some(LIST));
+    let list = ui.node(LIST).unwrap();
+    let Control::List { rows, .. } = &list.control else {
+        panic!()
+    };
+    assert_eq!(list.selected, Some(rows.items()[1].id));
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn knowledge_reopen_ignores_a_delayed_row_from_the_previous_workspace_read() {
+    let root = bruhs_os::temp::tempdir().unwrap();
+    let path = root.path().join("workspace.json");
+    let mut ui = reopen_fixture(&path);
+    let Control::List { rows, .. } = &ui.node(LIST).unwrap().control else {
+        panic!()
+    };
+    let old = rows.items()[0].id;
+    assert!(ui.input("library-chat", Input::Activate));
+    let data = serde_json::json!({"threads":[],"knowledge_documents":[document_record(7)]});
+    std::fs::write(&path, serde_json::to_vec(&data).unwrap()).unwrap();
+    assert!(ui.input("apps", Input::Activate));
+    assert!(ui.input("apps-list", Input::Open(5)));
+    let mut jobs = ui.take_requests();
+    assert_eq!(jobs.len(), 1);
+    assert!(ui.complete(jobs.pop().unwrap().run().unwrap()));
+    ui.dispatch(change(Edit::Open(old)));
+    assert!(
+        ui.node(DETAIL).is_none(),
+        "A previous Knowledge row opened a different document after reopening"
+    );
+    assert!(ui.input(SEARCH, Input::Activate));
+    let Control::Document { text, .. } = &ui.node(DETAIL).unwrap().control else {
+        panic!()
+    };
+    assert!(text.text().contains("Note 7"));
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn split_knowledge_preserves_filters_when_saving_a_hidden_source_and_drops_deleted_records() {
+    let root = bruhs_os::temp::tempdir().unwrap();
+    let path = root.path().join("workspace.json");
+    let mut ui = reopen_fixture(&path);
+    assert!(ui.input("knowledge-sources", Input::Activate));
+    assert!(ui.input(SEARCH, Input::Activate));
+    assert!(ui.input("knowledge-documents", Input::Activate));
+    assert!(ui.input(SEARCH, Input::Edit("Details 1".into())));
+    assert!(ui.input("clip-title", Input::Edit("Changed while hidden".into())));
+    assert!(ui.input("knowledge-save", Input::Activate));
+    let complete = |ui: &mut Session<Sidebar>| {
+        let mut jobs = ui.take_requests();
+        assert_eq!(jobs.len(), 1);
+        assert!(ui.complete(jobs.pop().unwrap().run().unwrap()));
+    };
+    complete(&mut ui);
+    let Control::Field { value, .. } = &ui.node(SEARCH).unwrap().control else {
+        panic!()
+    };
+    assert_eq!(value, "Details 1");
+    let Control::Field { value, .. } = &ui.node("clip-title").unwrap().control else {
+        panic!()
+    };
+    assert_eq!(value, "Changed while hidden");
+    let mut data: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    assert_eq!(data["knowledge_documents"][1]["title"], "Note 2");
+    assert_eq!(data["source_clips"][1]["title"], "Changed while hidden");
+    data["source_clips"] = serde_json::json!([source(1)]);
+    std::fs::write(&path, serde_json::to_vec(&data).unwrap()).unwrap();
+    assert!(ui.input("library-reload", Input::Activate));
+    complete(&mut ui);
+    assert!(ui.node("clip-title").is_none());
+    assert_eq!(ui.take_focus(), Some(SEARCH));
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn split_knowledge_paging_keeps_the_open_record_and_restores_its_typed_selection() {
+    let data = content((0..28).map(document_record).collect(), vec![source(26)]);
+    let mut ui = reader(data.clone(), data);
+    let id = rows(&ui).items()[1].id;
+    assert!(ui.input(LIST, Input::Open(id)));
+    let original = detail(&ui).clone();
+    assert!(ui.input("knowledge-document-next", Input::Activate));
+    assert!(detail(&ui).same_document(&original));
+    ui.dispatch(change(Edit::Open(id)));
+    assert!(detail(&ui).same_document(&original));
+    assert!(ui.input("knowledge-document-prev", Input::Activate));
+    assert!(ui.input("knowledge-back", Input::Activate));
+    assert_eq!(
+        ui.node(LIST).unwrap().selected,
+        Some(rows(&ui).items()[1].id)
+    );
+}

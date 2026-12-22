@@ -48,7 +48,13 @@ impl Sidebar {
         let EditorForm::Clip(form) = &editor.form else {
             return None;
         };
+        let locked = library.clip_locked();
+        let wide = bounds.width >= 1280.;
+        let browser = library
+            .knowledge
+            .source_browser(wide && !locked, with_sidebar);
         let width = bounds.width
+            - if wide { 320. } else { 0. }
             - if with_sidebar {
                 f64::from(bruhs_ui::tokens::SIDEBAR_WIDTH)
             } else {
@@ -57,7 +63,6 @@ impl Sidebar {
         let theme = appearance::theme();
         let narrow = width < 610.;
         let short = bounds.height < 500.;
-        let locked = library.clip_locked();
         let back = button(
             "knowledge-back",
             "← Knowledge",
@@ -131,9 +136,12 @@ impl Sidebar {
                 .height(1)
                 .background(appearance::card_ring(theme.window))
         };
-        let mut page = vec![title, rule()];
-        if !with_sidebar {
-            page.extend(self.compact_knowledge_navigation());
+        let mut page = Vec::new();
+        if browser.is_none() {
+            page.extend([title, rule()]);
+            if !with_sidebar {
+                page.extend(self.compact_knowledge_navigation());
+            }
         }
         let actions = if narrow {
             page.push(row([back, spacer(), save]).padding_xy(10, 3).height(38));
@@ -183,6 +191,16 @@ impl Sidebar {
         } else {
             panel
         });
+        let detail = column(page).gap(0).background(theme.window);
+        if let Some(browser) = browser {
+            return Some(self.knowledge_home(
+                compact,
+                with_sidebar,
+                width,
+                bounds.height,
+                Some(row([browser, detail]).gap(0)),
+            ));
+        }
         let side = with_sidebar.then(|| {
             if locked {
                 column([
@@ -206,12 +224,32 @@ impl Sidebar {
                 self.sidebar(false)
             }
         });
-        Some(
-            row(side
-                .into_iter()
-                .chain([column(page).gap(0).background(theme.window)]))
-            .gap(0),
-        )
+        let browser = (wide && locked).then(|| {
+            let title = form
+                .original
+                .as_ref()
+                .map_or("", |source| source.title.as_str());
+            column([
+                label("clip-original-title", "Editing source")
+                    .control_style(ControlStyle {
+                        text: theme.secondary,
+                        ..Default::default()
+                    })
+                    .height(24),
+                label("clip-original", title)
+                    .control_style(ControlStyle {
+                        text: theme.heading,
+                        truncate_tail: true,
+                        ..Default::default()
+                    })
+                    .height(32),
+                spacer(),
+            ])
+            .padding_xy(16, 24)
+            .width(320)
+            .background(theme.window)
+        });
+        Some(row(side.into_iter().chain(browser).chain([detail])).gap(0))
     }
 }
 

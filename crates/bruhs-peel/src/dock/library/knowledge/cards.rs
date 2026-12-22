@@ -282,12 +282,45 @@ fn empty(kind: Kind, narrow: bool) -> View<Action> {
 }
 
 impl State {
+    pub(in crate::dock::library) fn source_browser(
+        &self,
+        wide: bool,
+        with_sidebar: bool,
+    ) -> Option<View<Action>> {
+        self.split_visible.set(wide);
+        wide.then(|| self.browser_column(with_sidebar))
+    }
+
+    pub(super) fn browser_column(&self, with_sidebar: bool) -> View<Action> {
+        let theme = appearance::theme();
+        let content = self
+            .result_column(false, with_sidebar)
+            .padding_xy(20, 20)
+            .background(theme.window);
+        row([
+            content,
+            spacer()
+                .background(appearance::card_ring(theme.window))
+                .width(1),
+        ])
+        .gap(0)
+        .width(320)
+    }
+
     pub(in crate::dock::library) fn results(
         &self,
         width: f64,
         height: f64,
         with_sidebar: bool,
     ) -> View<Action> {
+        let content = self.result_column(width < 540. || height < 500., with_sidebar);
+        if width > f64::from(WIDTH) {
+            row([spacer(), content.width(WIDTH), spacer()]).gap(0)
+        } else {
+            content
+        }
+    }
+    fn result_column(&self, narrow: bool, with_sidebar: bool) -> View<Action> {
         let mut controls = vec![self.search_field().height(32).no_shrink()];
         if !with_sidebar {
             controls.extend([
@@ -295,7 +328,6 @@ impl State {
                 row(self.filters(false)).gap(4).height(32).no_shrink(),
             ]);
         }
-        let narrow = width < 540. || height < 500.;
         let documents = self.kind != Kind::Sources;
         let sources = self.kind != Kind::Documents;
         let trailing = sources && self.sources.matches.is_empty();
@@ -312,6 +344,11 @@ impl State {
             let name = format!("Knowledge results, {}", self.match_count());
             let list = list_box(LIST, name, rows.clone(), |id| change(Edit::Open(id)))
                 .background(appearance::theme().window);
+            let list = if let Some(detail) = &self.detail {
+                list.initial_selection(detail.row).active_row(detail.row)
+            } else {
+                list
+            };
             controls.push(if trailing {
                 let needed = (0..rows.items().len())
                     .map(|index| rows.cell_height_at(index).unwrap_or_default() + 2)
@@ -328,11 +365,6 @@ impl State {
         if trailing || matches.is_none() {
             controls.push(spacer());
         }
-        let content = column(controls).gap(0);
-        if width > f64::from(WIDTH) {
-            row([spacer(), content.width(WIDTH), spacer()]).gap(0)
-        } else {
-            content
-        }
+        column(controls).gap(0)
     }
 }

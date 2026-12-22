@@ -216,6 +216,7 @@ impl Sidebar {
         with_sidebar: bool,
         width: f64,
         height: f64,
+        detail: Option<View<Action>>,
     ) -> View<Action> {
         let theme = appearance::theme();
         let small = width < 540.;
@@ -274,17 +275,22 @@ impl Sidebar {
         if !with_sidebar {
             actions.extend(self.compact_knowledge_navigation());
         }
-        actions.push(
-            self.dock
-                .library
-                .knowledge
-                .results(width - 8., height, with_sidebar),
-        );
-        content.push(
-            column(actions)
-                .gap(6)
-                .padding_xy(if small { 10 } else { 20 }, if small { 6 } else { 20 }),
-        );
+        if let Some(detail) = detail {
+            content.extend(actions);
+            content.push(detail);
+        } else {
+            actions.push(
+                self.dock
+                    .library
+                    .knowledge
+                    .results(width - 8., height, with_sidebar),
+            );
+            content.push(
+                column(actions)
+                    .gap(6)
+                    .padding_xy(if small { 10 } else { 20 }, if small { 6 } else { 20 }),
+            );
+        }
         row(with_sidebar
             .then(|| self.sidebar(false))
             .into_iter()
