@@ -14,7 +14,7 @@ fn check_layout(window: &NSWindow) {
             .to_string(),
         "Lead, Ada"
     );
-    let review = control(window, "crew-review");
+    let review = control(window, "crew-save-room");
     let delete = control(window, "crew-delete-room");
     let cancel = control(window, "crew-cancel");
     let footer = review.frame().origin.y;
@@ -26,7 +26,7 @@ fn check_layout(window: &NSWindow) {
         "crew-name",
         "crew-members",
         "crew-lead",
-        "crew-review",
+        "crew-save-room",
         "crew-cancel",
         "crew-delete-room",
     ] {
@@ -46,18 +46,11 @@ fn review_name(window: &NSWindow, directory: &Path) {
     let escape = || send_key(window, "\u{1b}", 53, Mod::empty());
     assert!(window.makeFirstResponder(Some(&*control(window, "crew-name"))));
     type_field(window, "crew-name", "Name", "Harvest plan");
-    enter(window);
-    let summary = control(window, "crew-review-text")
-        .downcast::<NSTextView>()
-        .expect("room summary");
-    let text = summary.string().to_string();
-    assert!(
-        text.starts_with("Harvest plan") && text.ends_with("Lead\nAda"),
-        "{text}"
-    );
-    assert!(window.firstResponder().as_deref() == Some(&*control(window, "crew-cancel")));
-    capture(window, directory, "room-name-review");
-    escape();
+    let save = control(window, "crew-save-room")
+        .downcast::<NSButton>()
+        .expect("Save");
+    assert_eq!(save.title().to_string(), "Save");
+    capture(window, directory, "room-name-edit");
     let name = control(window, "crew-name")
         .downcast::<NSTextField>()
         .expect("room name");
@@ -177,8 +170,7 @@ pub(super) fn try_save(window: &NSWindow, directory: &Path) {
 
     press(window, "crew-edit");
     type_field(window, "crew-name", "Name", "Harvest retry");
-    press(window, "crew-review");
-    press(window, "crew-confirm");
+    enter(window);
 }
 
 pub(super) fn check_recovery(window: &NSWindow, directory: &Path) {

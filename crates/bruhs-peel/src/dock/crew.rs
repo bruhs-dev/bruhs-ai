@@ -91,6 +91,8 @@ pub(crate) enum Edit {
     Mention(u64),
     HideMentions,
     Review(Intent),
+    #[cfg(target_os = "macos")]
+    SubmitRoom(u64),
     New(bool),
     #[cfg(target_os = "macos")]
     Profile(create::Change),

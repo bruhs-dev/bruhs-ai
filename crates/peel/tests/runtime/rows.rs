@@ -759,3 +759,31 @@ fn row_drag_consumes_cancelled_stale_and_outside_drops_without_replaying_clicks(
     assert!(!ui.row_pointer(end));
     assert_eq!(ui.model().moves, [(7, "done")]);
 }
+
+#[test]
+fn list_return_can_submit_a_form_without_redirecting_row_actions() {
+    struct Form(Vec<&'static str>);
+    impl App for Form {
+        type Action = &'static str;
+        fn view(&self) -> View<Self::Action> {
+            let rows = Rows::new([Item::new(4, "Mira").checked(false)]).unwrap();
+            list_box("members", "Members", rows, |_| "open")
+                .on_check(|_, _| "check")
+                .on_submit("submit")
+        }
+        fn update(&mut self, action: Self::Action, _: &mut Context<Self::Action>) {
+            self.0.push(action);
+        }
+    }
+    let mut ui = Session::new(Form(Vec::new()), 320., 260.);
+    for event in [
+        Input::Open(4),
+        Input::ToggleCheck,
+        Input::Check(4, true),
+        Input::Activate,
+        Input::Extend,
+    ] {
+        assert!(ui.input("members", event));
+    }
+    assert_eq!(ui.model().0, ["open", "check", "check", "submit", "open"]);
+}

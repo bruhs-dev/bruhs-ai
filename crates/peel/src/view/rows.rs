@@ -2,6 +2,7 @@ use super::{Control, Key, Kind, RowTransfer, View};
 
 pub struct RowViewport<A> {
     pub(crate) preview: Option<u64>,
+    pub(crate) submit: Option<Box<A>>,
     pub(crate) above: Option<fn(u64, usize) -> A>,
 }
 
@@ -9,6 +10,7 @@ impl<A> Default for RowViewport<A> {
     fn default() -> Self {
         Self {
             preview: None,
+            submit: None,
             above: None,
         }
     }

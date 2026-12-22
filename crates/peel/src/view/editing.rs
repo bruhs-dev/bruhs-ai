@@ -108,7 +108,13 @@ impl<A> View<A> {
 
     /// On desktop, submit with Return when a structural command did not
     /// consume it. Shift-Return and active composition remain native edits.
+    /// In a list, Return submits the enclosing form while clicks and Space
+    /// keep their row actions.
     pub fn on_submit(mut self, action: A) -> Self {
+        if let Kind::Leaf(_, Control::List { viewport, .. }) = &mut self.kind {
+            viewport.get_or_insert_default().submit = Some(Box::new(action));
+            return self;
+        }
         if let Kind::Leaf(_, Control::Field { submit, .. }) = &mut self.kind {
             *submit = Some(Box::new(action));
             return self;
@@ -120,7 +126,7 @@ impl<A> View<A> {
             },
         ) = &mut self.kind
         else {
-            panic!("on_submit requires an editor or input")
+            panic!("on_submit requires an editor, input or list")
         };
         command.get_or_insert(|_, _, _| None);
         *submit = Some(action);

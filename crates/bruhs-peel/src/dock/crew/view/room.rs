@@ -94,7 +94,7 @@ fn caption(key: Key, name: &'static str) -> View<Action> {
         .height(20)
 }
 
-fn toggle(name: &str, expanded: bool) -> View<Action> {
+fn toggle(name: &str, expanded: bool, saving: bool) -> View<Action> {
     let surface = appearance::controls().modal_surface();
     let field = appearance::field_style(false, Some(surface));
     let trigger = button("crew-lead", name, edit(Edit::Lead))
@@ -106,6 +106,7 @@ fn toggle(name: &str, expanded: bool) -> View<Action> {
             accessibility_label: Some(format!("{ROOM_LEAD}, {name}")),
             ..Default::default()
         })
+        .enabled(!saving)
         .expanded(expanded);
     column([trigger
         .background(field.fill.unwrap_or(surface))
@@ -120,10 +121,10 @@ fn toggle(name: &str, expanded: bool) -> View<Action> {
     .height(32)
 }
 
-fn lead_field(form: &Form, name: &str) -> View<Action> {
+fn lead_field(form: &Form, name: &str, saving: bool) -> View<Action> {
     let field = column([
         caption("crew-lead-label", ROOM_LEAD),
-        toggle(name, form.leads.is_some()),
+        toggle(name, form.leads.is_some(), saving),
     ])
     .gap(8)
     .height(60);
@@ -164,16 +165,22 @@ impl Crew {
                     Edit::Review(Intent::DeleteRoom),
                     ButtonStyle::Ghost,
                 )
-                .enabled(self.deletable().is_some()),
+                .enabled(!self.saving && self.deletable().is_some()),
             );
         }
         actions.extend([
             spacer(),
             button("crew-cancel", "Cancel", Edit::Cancel, ButtonStyle::Ghost).enabled(!self.saving),
             button(
-                "crew-review",
-                if self.saving { "Saving…" } else { "Review" },
-                Edit::Review(Intent::Save),
+                "crew-save-room",
+                if self.saving {
+                    "Saving…"
+                } else if form.new {
+                    CREATE_ROOM
+                } else {
+                    SAVE_ROOM
+                },
+                Edit::SubmitRoom(self.rev),
                 ButtonStyle::Primary,
             )
             .enabled(!self.saving),
@@ -197,7 +204,8 @@ impl Crew {
             false,
             Some(controls.modal_surface()),
         ))
-        .on_submit(edit(Edit::Review(Intent::Save)))
+        .enabled(!self.saving)
+        .on_submit(edit(Edit::SubmitRoom(self.rev)))
         .height(32);
         let mut fields = vec![
             column([caption("crew-label", "Name"), name])
@@ -205,10 +213,12 @@ impl Crew {
                 .height(60),
             column([
                 caption("crew-members-label", ROOM_MEMBERS),
-                self.room_members(form).flex_basis(32),
+                self.room_members(form)
+                    .on_submit(edit(Edit::SubmitRoom(self.rev)))
+                    .flex_basis(32),
             ])
             .gap(2),
-            lead_field(form, &lead),
+            lead_field(form, &lead, self.saving),
         ];
         if let Some(error) = &self.dialog_error {
             fields.push(note("crew-dialog-error", error).height(42));

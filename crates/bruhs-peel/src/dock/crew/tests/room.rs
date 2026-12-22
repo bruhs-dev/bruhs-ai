@@ -1,5 +1,31 @@
 use super::*;
 
+pub(super) const PRIMARY: Key = if cfg!(target_os = "macos") {
+    "crew-save-room"
+} else {
+    "crew-review"
+};
+
+pub(super) fn submit(ui: &mut Session<Sidebar>, lead: &str) {
+    if cfg!(target_os = "macos") {
+        assert!(ui.node("crew-lead").unwrap().control.name().contains(lead));
+        let label = if ui.model().dock.crew.form.as_ref().unwrap().new {
+            CREATE_ROOM
+        } else {
+            SAVE_ROOM
+        };
+        assert_eq!(ui.node(PRIMARY).unwrap().control.name(), label);
+        press(ui, PRIMARY);
+        assert!(!ui.input(PRIMARY, Input::Activate));
+        finish(ui);
+        finish(ui);
+    } else {
+        press(ui, PRIMARY);
+        assert!(doc(ui, "crew-review-text").contains(&format!("Lead\n{lead}")));
+        confirm(ui);
+    }
+}
+
 pub(super) fn choose(ui: &mut Session<Sidebar>, index: usize) {
     press(ui, "crew-lead");
     if cfg!(target_os = "macos") {
@@ -57,7 +83,7 @@ fn choosing_a_room_lead_keeps_room_context_and_the_unsaved_name() {
     let list = ui.node("crew-leads").unwrap().bounds;
     assert!(members.height >= 60. && members.y + members.height <= toggle.y);
     assert!(list.y >= toggle.y + toggle.height && list.height >= 84.);
-    assert!(list.y + list.height <= ui.node("crew-review").unwrap().bounds.y);
+    assert!(list.y + list.height <= ui.node(PRIMARY).unwrap().bounds.y);
     ui.resize(380., 350.);
     assert!(ui.node("crew-leads").unwrap().bounds.height >= 84.);
     assert!(ui.dismiss_dialog());
@@ -92,7 +118,7 @@ fn room_settings_grows_with_lead_choices_and_keeps_a_single_action_row() {
         ui.node("crew-members").unwrap().bounds.height
     );
     assert!((100.0..=116.).contains(&(expanded.height - closed.height)));
-    let review = ui.node("crew-review").unwrap().bounds;
+    let review = ui.node(PRIMARY).unwrap().bounds;
     assert_eq!(ui.node("crew-delete-room").unwrap().bounds.y, review.y);
     assert_eq!(ui.node("crew-cancel").unwrap().bounds.y, review.y);
     assert!(choices.y + choices.height <= review.y);
@@ -117,7 +143,7 @@ fn compact_room_lead_picker_preserves_context_and_keyboard_return() {
     assert!(matches!(&name.control, Control::Field {value, ..} if value == "Unsaved"));
     let bounds = ui.dialog_bounds().unwrap();
     assert!(bounds.height <= 456.);
-    for key in ["crew-members", "crew-lead", "crew-leads", "crew-review"] {
+    for key in ["crew-members", "crew-lead", "crew-leads", PRIMARY] {
         let item = ui.node(key).unwrap().bounds;
         assert!(item.height >= 26. && item.y + item.height <= bounds.y + bounds.height);
     }
@@ -130,24 +156,22 @@ fn compact_room_lead_picker_preserves_context_and_keyboard_return() {
 
 #[cfg(target_os = "macos")]
 #[test]
-fn return_in_room_name_opens_review_without_saving_or_losing_the_lead() {
+fn return_in_room_name_validates_without_losing_the_lead_or_sending() {
     let (mut ui, host) = open(data(), false);
     select(&mut ui, 2);
     press(&mut ui, "crew-edit");
-    write(&mut ui, "crew-name", "Harvest");
-    assert!(
-        ui.input("crew-name", Input::Activate),
-        "Return in the room name does not open Review"
-    );
-    let summary = doc(&ui, "crew-review-text");
-    assert!(summary.starts_with("Harvest") && summary.ends_with("Lead\nAda"));
-    assert_eq!(ui.take_focus(), Some("crew-cancel"));
+    write(&mut ui, "crew-name", " ");
+    assert!(ui.input("crew-name", Input::Activate));
+    assert!(ui.node("crew-dialog-error").is_some());
+    assert!(ui.node("crew-lead").unwrap().control.name().contains("Ada"));
+    assert!(ui.take_requests().is_empty());
+    assert!(host.writes.lock().unwrap().is_empty());
+    assert!(ui.dismiss_dialog());
     assert!(ui.dismiss_dialog());
     assert_eq!(ui.take_focus(), Some("crew-name"));
     assert!(
-        matches!(&ui.node("crew-name").unwrap().control, Control::Field {value, ..} if value == "Harvest")
+        matches!(&ui.node("crew-name").unwrap().control, Control::Field {value, ..} if value == " ")
     );
-    assert!(host.writes.lock().unwrap().is_empty());
 }
 
 #[cfg(target_os = "macos")]
@@ -164,7 +188,7 @@ fn room_settings_keeps_all_members_reachable_with_validation_at_a_small_size() {
     let (mut ui, host) = open(state, false);
     ui.resize(320., 400.);
     press(&mut ui, "crew-new-room");
-    press(&mut ui, "crew-review");
+    press(&mut ui, PRIMARY);
     assert!(ui.node("crew-dialog-error").is_some());
     let members = ui.node("crew-members").unwrap();
     assert!((32.0..=120.).contains(&members.bounds.height));
@@ -172,7 +196,7 @@ fn room_settings_keeps_all_members_reachable_with_validation_at_a_small_size() {
         panic!("Expected membership checklist")
     };
     assert_eq!(rows.items().len(), 18);
-    let review = ui.node("crew-review").unwrap().bounds;
+    let review = ui.node(PRIMARY).unwrap().bounds;
     assert!(review.height >= 26. && review.y + review.height <= 400.);
     assert!(ui.input("crew-members", Input::Check(17, true)));
     write(&mut ui, "crew-name", "A new room");
@@ -196,10 +220,9 @@ fn room_recovery_keeps_the_failed_edit_and_checks_the_original_before_retry() {
         press(&mut ui, "crew-edit");
         write(&mut ui, "crew-name", "Harvest 🍏");
         choose(&mut ui, 2);
-        press(&mut ui, "crew-review");
         ui.take_announcements();
         host.fail.store(true, Ordering::SeqCst);
-        press(&mut ui, "crew-confirm");
+        press(&mut ui, PRIMARY);
         let failed_rev = ui.model().dock.crew.rev;
         assert!(!ui.input("crew-confirm", Input::Activate));
         finish(&mut ui);
@@ -223,8 +246,7 @@ fn room_recovery_keeps_the_failed_edit_and_checks_the_original_before_retry() {
             host.state.lock().unwrap().rooms[0].room.name = "Elsewhere".into();
         }
         write(&mut ui, "crew-name", "Harvest retry");
-        press(&mut ui, "crew-review");
-        press(&mut ui, "crew-confirm");
+        press(&mut ui, PRIMARY);
         ui.dispatch(edit(Edit::Saved(failed_rev, Err("Late failure".into()))));
         assert!(ui.model().dock.crew.saving);
         finish(&mut ui);
@@ -260,8 +282,7 @@ fn room_recovery_never_repeats_a_creation_that_reached_the_service() {
     }
     choose(&mut ui, 1);
     host.fail.store(true, Ordering::SeqCst);
-    press(&mut ui, "crew-review");
-    press(&mut ui, "crew-confirm");
+    press(&mut ui, PRIMARY);
     finish(&mut ui);
     assert!(
         ui.node("crew-name").is_some(),
@@ -276,8 +297,7 @@ fn room_recovery_never_repeats_a_creation_that_reached_the_service() {
         working: Vec::new(),
     });
     host.fail.store(false, Ordering::SeqCst);
-    press(&mut ui, "crew-review");
-    press(&mut ui, "crew-confirm");
+    press(&mut ui, PRIMARY);
     finish(&mut ui);
     assert!(ui.node("crew-dialog-error").is_some());
     assert_eq!(host.writes.lock().unwrap().len(), 1);
@@ -316,4 +336,55 @@ fn room_recovery_requires_the_requested_room_in_the_reply() {
             "an unchanged snapshot passed as a saved room"
         );
     }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn room_submit_uses_return_in_the_name_or_members_and_sends_only_once() {
+    for key in ["crew-name", "crew-members"] {
+        let (mut ui, host) = open(data(), false);
+        select(&mut ui, 2);
+        press(&mut ui, "crew-edit");
+        write(&mut ui, "crew-name", "Conference");
+        if key == "crew-members" {
+            assert!(ui.input(key, Input::Select(1)));
+            assert!(ui.input(key, Input::ToggleCheck));
+            assert!(host.writes.lock().unwrap().is_empty());
+            assert!(ui.take_requests().is_empty());
+        }
+        assert!(ui.input(key, Input::Activate));
+        assert!(
+            ui.model().dock.crew.saving,
+            "Return did not submit room settings"
+        );
+        ui.input(key, Input::Activate);
+        assert!(!ui.input("crew-confirm", Input::Activate));
+        finish(&mut ui);
+        finish(&mut ui);
+        assert_eq!(host.writes.lock().unwrap().len(), 1);
+        let room = ui.model().dock.crew.room().unwrap();
+        assert_eq!(room.name, "Conference");
+        assert_eq!(
+            room.members.len(),
+            if key == "crew-members" { 1 } else { 2 }
+        );
+        assert_eq!(room.lead.as_deref(), Some("ada"));
+        assert!(ui.node("crew-name").is_none());
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn room_submit_closes_unchanged_settings_without_a_request() {
+    let (mut ui, host) = open(data(), false);
+    select(&mut ui, 2);
+    press(&mut ui, "crew-edit");
+    write(&mut ui, "crew-name", " Orchard ");
+    assert!(ui.input("crew-name", Input::Activate));
+    assert!(
+        ui.node("crew-name").is_none(),
+        "unchanged room settings stayed open"
+    );
+    assert!(ui.take_requests().is_empty());
+    assert!(host.writes.lock().unwrap().is_empty());
 }

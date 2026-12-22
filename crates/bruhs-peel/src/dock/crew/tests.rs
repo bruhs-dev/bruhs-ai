@@ -317,20 +317,17 @@ fn room_membership_lead_and_mentions_are_reviewed_at_compact_width() {
     ui.resize(390., 720.);
     press(&mut ui, "crew-new-room");
     write(&mut ui, "crew-name", "Harvest");
-    press(&mut ui, "crew-review");
+    press(&mut ui, room::PRIMARY);
     assert!(ui.node("crew-dialog-error").is_some());
     for i in [0, 1] {
         assert!(ui.input("crew-members", Input::Open(i)));
     }
     room::choose(&mut ui, 1);
-    press(&mut ui, "crew-review");
-    assert!(doc(&ui, "crew-review-text").contains("Lead\nAda"));
-    confirm(&mut ui);
+    room::submit(&mut ui, "Ada");
     assert_eq!(ui.model().dock.crew.room().unwrap().name, "Harvest");
     press(&mut ui, "crew-edit");
     room::choose(&mut ui, 2);
-    press(&mut ui, "crew-review");
-    confirm(&mut ui);
+    room::submit(&mut ui, "Sol");
     assert_eq!(
         ui.model().dock.crew.room().unwrap().lead.as_deref(),
         Some("sol")

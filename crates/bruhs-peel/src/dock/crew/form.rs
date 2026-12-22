@@ -46,6 +46,8 @@ pub(super) struct Form {
     #[cfg(target_os = "macos")]
     room_save_failed: bool,
     #[cfg(target_os = "macos")]
+    pending_room: Option<ReactiveCommand>,
+    #[cfg(target_os = "macos")]
     pub profile: Option<create::Profile>,
 }
 
@@ -116,6 +118,8 @@ impl Crew {
             discarding: false,
             #[cfg(target_os = "macos")]
             room_save_failed: false,
+            #[cfg(target_os = "macos")]
+            pending_room: None,
             #[cfg(target_os = "macos")]
             profile: if room || new {
                 None
@@ -492,7 +496,10 @@ impl Crew {
         cx: &mut Context<Action>,
     ) {
         self.saving = false;
-        let Some(review) = self.review.take() else {
+        let command = self.review.take().map(|review| review.command);
+        #[cfg(target_os = "macos")]
+        let command = command.or_else(|| self.form.as_mut()?.pending_room.take());
+        let Some(command) = command else {
             return;
         };
         #[cfg(target_os = "macos")]
@@ -509,7 +516,7 @@ impl Crew {
         match result {
             Ok(snapshot) => {
                 use ReactiveCommand::*;
-                match review.command {
+                match command {
                     DeleteRoom { id } => {
                         self.drafts.remove(&Target::Room(id));
                         self.selected = None;
@@ -541,6 +548,55 @@ impl Crew {
             }
         }
     }
+    #[cfg(target_os = "macos")]
+    fn submit_room(&mut self, host: Arc<dyn AutomationHost>, cx: &mut Context<Action>) {
+        let Some(form) = self.form.as_mut().filter(|f| f.room && !f.discarding) else {
+            return;
+        };
+        form.leads = None;
+        let existing = if form.new {
+            None
+        } else {
+            let Some(current) = self.snapshot.rooms.iter().find(|r| r.room.id == form.id) else {
+                self.close(cx);
+                return;
+            };
+            Some(&current.room)
+        };
+        let eligible: Vec<_> = self
+            .snapshot
+            .bruhs
+            .iter()
+            .map(|b| b.agent_id.as_str())
+            .collect();
+        let command = match room_command(existing, &form.id, &form.fields, &eligible) {
+            Ok(Some(command)) => command,
+            Ok(None) => {
+                self.close(cx);
+                return;
+            }
+            Err(reason) => {
+                self.dialog_error = Some(reason.into());
+                cx.announce(reason);
+                return;
+            }
+        };
+        let state = self.snapshot.clone();
+        let pending = command.clone();
+        let rev = self.rev + 1;
+        if cx.submit(SAVE, move || {
+            edit(Edit::Saved(
+                rev,
+                service::commit(host.as_ref(), &state, command),
+            ))
+        }) {
+            self.rev = rev;
+            self.saving = true;
+            self.dialog_error = None;
+            form.pending_room = Some(pending);
+        }
+    }
+
     pub(super) fn modal_event(
         &mut self,
         event: Edit,
@@ -634,6 +690,13 @@ impl Crew {
                     });
                 }
                 _ => {}
+            }
+            return;
+        }
+        #[cfg(target_os = "macos")]
+        if let Edit::SubmitRoom(rev) = event {
+            if rev == self.rev {
+                self.submit_room(host, cx);
             }
             return;
         }
