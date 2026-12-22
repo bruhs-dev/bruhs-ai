@@ -3,6 +3,7 @@ use crate::{
     views::web_button::{web_button, ButtonState, WebButtonSize, WebButtonVariant},
 };
 use bruhs_core::{AppState, BackgroundTask, TaskKind, TaskStatus};
+use bruhs_desktop::background_tasks::{subtitle as task_meta_subtitle, timestamp_ms};
 use bruhs_models::time::{format_relative_ms, RelativeTimeStyle};
 use bruhs_models::EpochMs;
 use bruhs_ui::press::on_press_view;
@@ -428,13 +429,7 @@ fn relative_time_from(now: EpochMs, millis: i64) -> String {
 }
 
 fn tasks_panel_timestamp_like_web(task: &BackgroundTask, now: EpochMs) -> String {
-    if task.status == TaskStatus::Running {
-        relative_time_from(now, task.started_at)
-    } else {
-        task.ended_at
-            .map(|ended_at| relative_time_from(now, ended_at))
-            .unwrap_or_default()
-    }
+    timestamp_ms(task).map_or_else(String::new, |millis| relative_time_from(now, millis))
 }
 
 fn desktop_task_completion_mark(success: bool) -> &'static str {
@@ -447,26 +442,6 @@ fn desktop_task_completion_mark(success: bool) -> &'static str {
 
 fn desktop_task_success_like_web(status: &TaskStatus, exit_code: Option<i32>) -> bool {
     status.succeeded(exit_code)
-}
-
-fn task_meta_subtitle(task: &BackgroundTask) -> Option<String> {
-    let mut parts: Vec<&str> = Vec::new();
-    for key in ["swarm_title", "model", "workspace"] {
-        if let Some(value) = task
-            .meta
-            .get(key)
-            .and_then(serde_json::Value::as_str)
-            .map(str::trim)
-            .filter(|s| !s.is_empty() && *s != "inherit")
-        {
-            parts.push(value);
-        }
-    }
-    if parts.is_empty() {
-        None
-    } else {
-        Some(parts.join(", "))
-    }
 }
 
 fn render_task_kind_badge(kind: TaskKind) -> AnyElement {
