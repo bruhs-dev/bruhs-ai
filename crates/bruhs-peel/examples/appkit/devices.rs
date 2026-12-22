@@ -378,6 +378,9 @@ enum Step {
     SharedTasks,
     SharedReply,
 }
+#[path = "devices/scheduled.rs"]
+mod scheduled;
+
 fn advance(step: Step, directory: &Path) -> Option<Step> {
     let window = test_window();
     let window = &*window;
@@ -490,6 +493,7 @@ fn advance(step: Step, directory: &Path) -> Option<Step> {
             Some(Step::History)
         }
         Step::History => {
+            scheduled::check(window, "linked-history");
             capture(window, directory, "linked-history");
             press(window, "linked-earlier");
             Some(Step::Earlier)
@@ -507,6 +511,7 @@ fn advance(step: Step, directory: &Path) -> Option<Step> {
             assert!(find_control(window, "linked-earlier").is_none());
             capture(window, directory, "linked-earlier");
             replace(&editor(), message);
+            scheduled::check(window, "linked-reply");
             capture(window, directory, "linked-reply");
             press(window, "settings-appearance");
             capture(window, directory, "linked-discard");
@@ -558,6 +563,7 @@ fn advance(step: Step, directory: &Path) -> Option<Step> {
                     .height
                     >= 420.
             );
+            scheduled::check(window, "linked-updated");
             capture(window, directory, "linked-updated");
             window.setContentSize(objc2_foundation::NSSize::new(660., 480.));
             Some(Step::Compact)
@@ -586,6 +592,7 @@ fn advance(step: Step, directory: &Path) -> Option<Step> {
                     .height
                     >= 38.
             );
+            scheduled::check(window, "linked-compact");
             capture(window, directory, "linked-compact");
             window.setContentSize(objc2_foundation::NSSize::new(1280., 820.));
             Some(Step::Restored)
@@ -874,6 +881,7 @@ fn advance(step: Step, directory: &Path) -> Option<Step> {
                 .to_string()
                 .ends_with("Last build verified."));
             replace(&editor(), "Which build number?");
+            scheduled::check(window, "scheduled-reply");
             capture(window, directory, "scheduled-reply");
             esc();
             press(window, "linked-keep");

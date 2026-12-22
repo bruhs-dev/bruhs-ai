@@ -53,6 +53,8 @@ pub(super) struct Draft {
     pub(super) notice: Option<String>,
 }
 
+mod scheduled;
+
 impl Draft {
     pub(super) fn bind(&mut self) {
         use std::sync::atomic::{AtomicU64, Ordering};
@@ -130,13 +132,8 @@ impl Draft {
         self.reply_controls(shortcut, Some((bar, height)))
     }
 
-    fn reply_controls(
-        &self,
-        shortcut: SendShortcut,
-        tools: Option<(View<Action>, u16)>,
-    ) -> View<Action> {
-        let mut controls = Vec::new();
-        let hint = if self.sending() {
+    fn hint(&self) -> Option<&str> {
+        if self.sending() {
             Some("Sending reply…")
         } else if exceeds_message_limit(self.text.trim()) {
             Some(MESSAGE_LIMIT_HINT)
@@ -148,7 +145,24 @@ impl Draft {
             Some("The host is working. This thread updates automatically.")
         } else {
             self.notice.as_deref()
-        };
+        }
+    }
+    fn field(&self, shortcut: SendShortcut, name: &str) -> View<Action> {
+        let id = self.id;
+        let field = peel::editor(FIELD, name, id, &self.text, |s| change(Edit::Draft(s)));
+        if shortcut.requires_modifier(&self.text) {
+            field.on_command(crate::chat::composer::plain_newline)
+        } else {
+            field.on_submit(change(Edit::Send(id)))
+        }
+    }
+    fn reply_controls(
+        &self,
+        shortcut: SendShortcut,
+        tools: Option<(View<Action>, u16)>,
+    ) -> View<Action> {
+        let mut controls = Vec::new();
+        let hint = self.hint();
         if let Some(hint) = hint {
             controls.push(label("linked-reply-status", hint).height(28).control_style(
                 ControlStyle {
@@ -158,14 +172,7 @@ impl Draft {
             ));
         }
         let id = self.id;
-        let field = peel::editor(FIELD, "Reply to shared conversation", id, &self.text, |s| {
-            change(Edit::Draft(s))
-        });
-        let field = if shortcut.requires_modifier(&self.text) {
-            field.on_command(crate::chat::composer::plain_newline)
-        } else {
-            field.on_submit(change(Edit::Send(id)))
-        };
+        let field = self.field(shortcut, "Reply to shared conversation");
         let title = if self.retry().is_some() && !self.sending() {
             "Retry"
         } else if self.fresh {

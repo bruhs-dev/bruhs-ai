@@ -458,6 +458,9 @@ impl Editor {
 impl Automations {
     pub(in crate::dock) fn dialog(&self, bounds: Rect) -> Option<Dialog<Action>> {
         if let Some(linked) = &self.linked {
+            if let Some(workspace) = linked.scheduled_workspace(bounds) {
+                return Some(workspace);
+            }
             let width = (bounds.width - 24.).clamp(0., 1050.);
             let height = (bounds.height - 24.).max(0.);
             return Some(Dialog {

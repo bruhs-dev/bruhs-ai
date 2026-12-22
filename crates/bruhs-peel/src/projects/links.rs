@@ -19,6 +19,7 @@ mod transcript;
 mod workspace;
 pub use project::{Decision, Operation, Target, Update};
 mod reply;
+mod scheduled;
 pub use reply::Reply;
 
 const READ: &str = "linked-read";
@@ -564,7 +565,8 @@ impl Page {
                 let prepend = !self.refreshing && !self.messages.is_empty();
                 if self.refreshing
                     && self.history.is_some()
-                    && thread.title == page.thread.title
+                    && (thread.title == page.thread.title
+                        || (cfg!(target_os = "macos") && page.thread.title.trim().is_empty()))
                     && (overlap.is_some() || self.before == page.before)
                 {
                     let current = &self.messages[overlap.unwrap_or_default()..];
@@ -610,21 +612,10 @@ impl Page {
                 self.messages = page.messages;
                 self.before = page.before;
                 self.draft.authorize(writable, None);
-                let mut text = TextBuffer::default();
-                thread.title = page.thread.title;
-                text.push_styled(&thread.title, appearance::theme().heading);
-                for m in &self.messages {
-                    text.push_styled(
-                        if m.assistant {
-                            "\n\nAssistant\n"
-                        } else {
-                            "\n\nYou\n"
-                        },
-                        appearance::theme().secondary,
-                    );
-                    text.push(&m.text);
+                if !cfg!(target_os = "macos") || !page.thread.title.trim().is_empty() {
+                    thread.title = page.thread.title;
                 }
-                self.history = Some(text.snapshot().start_at_top(prepend));
+                self.history = Some(scheduled::history(&thread.title, &self.messages, prepend));
                 Ok(())
             }
             _ => Err(CHANGED.into()),

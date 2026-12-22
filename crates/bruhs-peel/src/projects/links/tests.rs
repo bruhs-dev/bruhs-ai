@@ -455,6 +455,17 @@ fn linked_scheduled_tasks_open_from_settings_without_accessing_unrelated_project
     open(&mut ui, 0);
     finish(&mut ui);
     assert!(history(&ui).contains("Builds passed"));
+    assert_eq!(ui.node("linked-title").unwrap().control.name(), "Updates");
+    assert_eq!(
+        ui.node("linked-read-only").unwrap().control.name(),
+        "Read-only conversation"
+    );
+    assert_eq!(
+        ui.node("linked-back").unwrap().control.name(),
+        "Back to Scheduled tasks"
+    );
+    assert!(!history(&ui).contains("Updates"));
+    assert!(ui.node("linked-send").is_none());
     assert!(ui.node("linked-reply").is_none());
     assert!(ui.dismiss_dialog());
     assert_eq!(ui.take_focus(), Some(LIST));

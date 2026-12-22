@@ -382,6 +382,9 @@ fn linked_task_reader_uses_available_height_and_keeps_the_reply_visible_when_res
         "Shared task messages must fill the available Settings height, got {tall}"
     );
     ui.resize(660., 480.);
+    let access = ui.node("linked-permission").unwrap();
+    assert_eq!(access.control.name(), "Replies enabled");
+    assert!(access.bounds.width >= 120.);
     let compact = ui.node("linked-history").unwrap().bounds;
     let reply = ui.node(FIELD).unwrap().bounds;
     assert!(compact.height >= 120. && compact.height < tall);
@@ -395,4 +398,41 @@ fn linked_task_reader_uses_available_height_and_keeps_the_reply_visible_when_res
     assert!(ui.input("linked-earlier", Input::Activate));
     finish(&mut ui);
     assert!(ui.node("linked-history").unwrap().bounds.height >= tall + 40.);
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn linked_scheduled_workspace_shows_the_thread_title_and_full_width_reply_above_send() {
+    let (mut ui, host) = begin();
+    read(&mut ui, 1);
+    assert_eq!(ui.take_focus(), Some(FIELD));
+    assert!(ui.input(FIELD, Input::Edit("Keep this draft".into())));
+    for (width, height) in [(1280., 820.), (660., 480.)] {
+        ui.resize(width, height);
+        let history = ui.node("linked-history").unwrap().bounds;
+        let editor = ui.node(FIELD).unwrap().bounds;
+        let send = ui.node(SEND).unwrap();
+        assert!(
+            editor.y + editor.height <= send.bounds.y,
+            "A scheduled reply needs a full-width editor with Send reply below"
+        );
+        assert_eq!(send.control.name(), "Send reply");
+        assert!((history.width - editor.width).abs() <= 2.);
+        assert!(editor.height >= 68. && history.height >= 120.);
+        assert!(send.bounds.y + send.bounds.height <= height);
+        assert_eq!(ui.node("linked-title").unwrap().control.name(), "Updates");
+        assert_eq!(ui.node("linked-host").unwrap().control.name(), "Lab");
+        assert_eq!(value(&ui), "Keep this draft");
+        assert!(ui.node("linked-refresh").is_some());
+        assert!(ui.node("linked-reconnect").is_some());
+    }
+    assert!(ui.input("linked-earlier", Input::Activate));
+    finish(&mut ui);
+    assert_eq!(value(&ui), "Keep this draft");
+    assert!(history(&ui).contains("Check builds"));
+    assert!(ui.input("linked-back", Input::Activate));
+    assert!(ui.input("linked-keep", Input::Activate));
+    assert_eq!(ui.take_focus(), Some(FIELD));
+    assert_eq!(value(&ui), "Keep this draft");
+    assert!(host.sent.lock().unwrap().is_empty());
 }

@@ -142,11 +142,10 @@ impl Sidebar {
         if let Some(menu) = &picker.hero {
             return Some(menu.dialog(picker, bounds));
         }
-        if let Some(dialog) = picker
-            .links
-            .as_deref()
-            .and_then(|page| page.workspace(bounds, self))
-        {
+        if let Some(dialog) = picker.links.as_deref().and_then(|page| {
+            page.scheduled_workspace(bounds)
+                .or_else(|| page.workspace(bounds, self))
+        }) {
             return Some(dialog);
         }
         let form = picker.browser.as_ref().and_then(|b| b.clone_form.as_ref());

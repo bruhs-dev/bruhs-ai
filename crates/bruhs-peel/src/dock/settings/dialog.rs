@@ -105,6 +105,29 @@ impl Sidebar {
             return dialog;
         }
         let compact = bounds.width < 768.;
+        if !(compact && self.dock.settings.expanded) {
+            if let Some(mut dialog) = self
+                .linked_devices_page()
+                .and_then(|page| page.scheduled_workspace(bounds))
+            {
+                let rail = if compact { 56 } else { 240 };
+                let nav = self.dock.settings.navigation(
+                    compact,
+                    &self.dock,
+                    bounds.height - 44.,
+                    self.live.is_some(),
+                );
+                let sidebar = column([spacer().height(44), nav])
+                    .gap(0)
+                    .background(appearance::sidebar())
+                    .width(rail - 1);
+                let divider = spacer()
+                    .width(1)
+                    .background(appearance::pane_border(appearance::sidebar()));
+                dialog.body = row([sidebar, divider, dialog.body]).gap(0);
+                return dialog;
+            }
+        }
         let inset: f64 = if compact { 24. } else { 40. };
         let vertical = if cfg!(target_os = "macos") {
             44.
