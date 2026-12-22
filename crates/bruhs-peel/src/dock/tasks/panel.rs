@@ -352,12 +352,17 @@ impl Board {
         inset(column(rows).gap(CHIP_GAP).height(height)).height(height)
     }
 
-    pub(super) fn panel(&self, key: u64, handoff: Option<(View<Action>, u16)>) -> View<Action> {
+    pub(super) fn panel(
+        &self,
+        key: u64,
+        width: u16,
+        handoff: Option<(View<Action>, u16)>,
+    ) -> View<Action> {
         let task = &self.items[self.keys.index(key).expect("loaded task index")];
         let theme = appearance::theme();
         let prose = appearance::prose();
         let tones = tones();
-        let content = CONTENT;
+        let content = width.saturating_sub(WIDTH - CONTENT);
         let status = task.status();
         let priority = task.priority.parse().unwrap_or(Priority::None);
         let input_style = |multiline| {
@@ -524,7 +529,7 @@ impl Board {
         column([panel])
             .padding(1)
             .background(tones.ring)
-            .width(WIDTH)
+            .width(width)
     }
 
     fn planning_button(&self) -> View<Action> {

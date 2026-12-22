@@ -75,7 +75,7 @@ const STATUS_SLOT: u16 = 24;
 pub(super) const ROW_HEIGHT: u16 = 34;
 pub(super) const CHECK_INDENT: u16 = 16;
 
-pub(super) fn list_header() -> View<Action> {
+pub(super) fn list_header(title_only: bool) -> View<Action> {
     let theme = appearance::theme();
     let caption = |key, title: &str, centered, trailing| {
         label(key, title).control_style(ControlStyle {
@@ -89,20 +89,22 @@ pub(super) fn list_header() -> View<Action> {
             ..Default::default()
         })
     };
-    column([
-        spacer().height(9),
-        row([
-            spacer().width(GUTTER + STATUS_SLOT + COLUMN_GAP - CAPTION_INSET),
-            caption("task-column-title", "Title", false, false),
+    let mut columns = vec![
+        spacer().width(GUTTER + STATUS_SLOT + COLUMN_GAP - CAPTION_INSET),
+        caption("task-column-title", "Title", false, false),
+    ];
+    if !title_only {
+        columns.extend([
             spacer().width(COLUMN_GAP),
             caption("task-column-priority", "Pri", true, false).width(PRIORITY),
             spacer().width(COLUMN_GAP + PRIORITY_CAPTION_LEAD),
             caption("task-column-due", "Due", false, true).width(DUE),
             spacer().width(GUTTER - CAPTION_INSET),
-        ])
-        .center_items()
-        .gap(0)
-        .height(24),
+        ]);
+    }
+    column([
+        spacer().height(9),
+        row(columns).center_items().gap(0).height(24),
         spacer()
             .height(1)
             .background(appearance::pane_border(theme.window)),
@@ -134,6 +136,29 @@ pub(super) fn list_row(item: &Item, theme: Theme) -> View<()> {
         None => spacer(),
     };
     let prose = appearance::prose();
+    row([
+        title_row(item, theme),
+        spacer().width(COLUMN_GAP - 1),
+        priority.width(PRIORITY),
+        spacer().width(COLUMN_GAP + 1),
+        label("due", item.detail.as_deref().unwrap_or_default())
+            .control_style(ControlStyle {
+                text: peel::TextStyle {
+                    font: prose.code,
+                    ..theme.secondary
+                },
+                trailing: true,
+                ..Default::default()
+            })
+            .width(DUE),
+        spacer().width(GUTTER - SCROLLER_GUTTER),
+    ])
+    .gap(0)
+    .center_items()
+}
+
+pub(super) fn title_row(item: &Item, theme: Theme) -> View<()> {
+    let prose = appearance::prose();
     let leading = GUTTER + STATUS_SLOT + COLUMN_GAP - CHECK_INDENT - CHECK_CELL_INSET - 1;
     row([
         spacer().width(leading),
@@ -151,20 +176,6 @@ pub(super) fn list_row(item: &Item, theme: Theme) -> View<()> {
             }),
         ])
         .gap(0),
-        spacer().width(COLUMN_GAP - 1),
-        priority.width(PRIORITY),
-        spacer().width(COLUMN_GAP + 1),
-        label("due", item.detail.as_deref().unwrap_or_default())
-            .control_style(ControlStyle {
-                text: peel::TextStyle {
-                    font: prose.code,
-                    ..theme.secondary
-                },
-                trailing: true,
-                ..Default::default()
-            })
-            .width(DUE),
-        spacer().width(GUTTER - SCROLLER_GUTTER),
     ])
     .gap(0)
     .center_items()

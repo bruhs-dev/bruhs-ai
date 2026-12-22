@@ -169,6 +169,7 @@ pub(crate) struct Board {
     inline_planning: bool,
     pub items: Arc<Vec<Arc<Task>>>,
     rows: Rows,
+    title_rows: Rows,
     columns: Option<[Rows; 4]>,
     projects: Projects,
     form: Option<form::Form>,
@@ -523,9 +524,14 @@ impl Board {
             });
         let rows = Rows::new(rows).expect("distinct task indices");
         self.rows = if cfg!(target_os = "macos") && self.columns.is_none() {
+            self.title_rows = rows
+                .clone()
+                .with_cells(cards::ROW_HEIGHT, cards::title_row)
+                .with_selection(cards::selection(appearance::theme()));
             rows.with_cells(cards::ROW_HEIGHT, cards::list_row)
                 .with_selection(cards::selection(appearance::theme()))
         } else {
+            self.title_rows = Rows::default();
             rows
         };
         self.counts = counts;

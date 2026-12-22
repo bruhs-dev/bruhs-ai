@@ -6,6 +6,8 @@ use std::sync::Mutex;
 
 #[derive(Default)]
 struct Fake {
+    mismatched: bool,
+    origin: Option<&'static str>,
     prepared: Mutex<Vec<WorkItemHandoffRequest>>,
     opened: Mutex<Vec<ThreadId>>,
     checks: Mutex<Vec<String>>,
@@ -15,7 +17,11 @@ struct Fake {
 
 impl WorkbenchHost for Fake {
     fn app_url(&self) -> Option<url::Url> {
-        Some(url::Url::parse("http://127.0.0.1:39117/api/workbench/ui").unwrap())
+        url::Url::parse(
+            self.origin
+                .unwrap_or("http://127.0.0.1:39117/api/workbench/ui"),
+        )
+        .ok()
     }
 
     fn prepare(&self, request: &WorkItemHandoffRequest) -> Result<WorkItemHandoff, String> {
@@ -23,9 +29,13 @@ impl WorkbenchHost for Fake {
         if let Some(error) = &self.fail {
             return Err(error.clone());
         }
+        let mut request = request.clone();
+        if self.mismatched {
+            request.item.title.push_str(" from another copy");
+        }
         Ok(WorkItemHandoff {
             id: handoff_id(),
-            request: request.clone(),
+            request,
             created_at: EpochMs::now(),
             started: None,
         })
@@ -114,6 +124,9 @@ fn saved_desktop(host: Arc<Fake>) -> (bruhs_os::temp::TempDir, Session<impl App>
 struct SharedFake(Arc<Fake>);
 
 impl WorkbenchHost for SharedFake {
+    fn app_url(&self) -> Option<url::Url> {
+        self.0.app_url()
+    }
     fn prepare(&self, request: &WorkItemHandoffRequest) -> Result<WorkItemHandoff, String> {
         self.0.prepare(request)
     }
@@ -217,7 +230,12 @@ fn checking_finds_no_run_then_a_run_that_opens_in_workbench() {
     assert!(ui.node(RESULT).unwrap().bounds.y < note);
     assert!(ui.input(RESULT, Input::Activate));
     settle(&mut ui);
-    assert_eq!(*host.opened.lock().unwrap(), vec![run_id()]);
+    if cfg!(target_os = "macos") {
+        assert!(host.opened.lock().unwrap().is_empty());
+        assert!(ui.node("workbench-page").is_some());
+    } else {
+        assert_eq!(*host.opened.lock().unwrap(), vec![run_id()]);
+    }
 }
 
 #[test]
@@ -261,7 +279,14 @@ fn saved_tasks_prepare_a_handoff_and_open_it() {
     assert_eq!(prepared[0].project_path, "");
     assert_eq!(prepared[0].permission_mode, PermissionMode::Default);
     assert!(!prepared[0].model.is_empty());
-    assert_eq!(*host.opened.lock().unwrap(), vec![handoff_id()]);
+    if cfg!(target_os = "macos") {
+        assert!(host.opened.lock().unwrap().is_empty());
+        assert!(ui.node("workbench-page").is_some());
+        assert!(ui.input("workbench-task", Input::Activate));
+        settle(&mut ui);
+    } else {
+        assert_eq!(*host.opened.lock().unwrap(), vec![handoff_id()]);
+    }
     assert!(ui.node("task-agent-preparing").is_none());
     assert!(enabled(&ui, REVIEW));
 }
@@ -283,6 +308,8 @@ fn an_edit_while_preparing_keeps_the_task_open() {
     settle(&mut ui);
     assert_eq!(host.prepared.lock().unwrap().len(), 1);
     assert!(host.opened.lock().unwrap().is_empty());
+    assert!(ui.node("workbench-page").is_none());
+    assert!(ui.node("task-detail-title").is_some());
 }
 
 #[test]
@@ -413,4 +440,216 @@ fn apple_workbench_palette_uses_the_app_session_without_launching_the_browser() 
     assert!(ui.input("workbench-chat", Input::Activate));
     assert_eq!(ui.take_focus(), Some("draft"));
     assert_eq!(ui.model().threads[&ui.model().current].draft, "retain work");
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn task_handoff_latest_run_opens_in_place_and_returns_to_the_same_edited_task() {
+    let host = Arc::new(Fake {
+        run: Some((run_id(), "Running in /repo".into())),
+        ..Fake::default()
+    });
+    let mut ui = window(Some(host.clone()));
+    open_task(&mut ui);
+    assert!(ui.input("task-detail-title", Input::Edit("New title".into())));
+    assert!(ui.input(STATUS, Input::Activate));
+    settle(&mut ui);
+    assert!(ui.input(RESULT, Input::Activate));
+    settle(&mut ui);
+    assert!(
+        host.opened.lock().unwrap().is_empty(),
+        "Task run must open inside Workbench without launching an external browser"
+    );
+    let Control::WebView { url, session, .. } = &ui.node("workbench-page").unwrap().control else {
+        panic!("expected embedded task run")
+    };
+    assert_eq!(url, "http://127.0.0.1:39117/api/workbench/ui#handoff=run-7");
+    assert!(session.options().profile.is_none());
+    assert_eq!(ui.take_focus(), Some("workbench-task"));
+    assert!(ui.input("workbench-task", Input::Activate));
+    settle(&mut ui);
+    assert_eq!(ui.take_focus(), Some(STATUS));
+    assert_eq!(name(&ui, "task-agent-run"), "Running in /repo");
+    assert_eq!(ui.model().dock.board.items[0].title, "New title");
+    let checks = host.checks.lock().unwrap().clone();
+    assert_eq!(checks, vec![ui.model().dock.board.items[0].id.clone(); 2]);
+    assert!(host.prepared.lock().unwrap().is_empty());
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn task_handoff_is_reachable_on_a_compact_task_with_a_saved_edit() {
+    let host = Arc::new(Fake::default());
+    let (_dir, mut ui) = saved_desktop(host.clone());
+    open_task(&mut ui);
+    ui.resize(610., 570.);
+    assert!(ui.input("task-detail-title", Input::Edit("Updated task".into())));
+    settle(&mut ui);
+    assert!(
+        ui.node(REVIEW).is_some(),
+        "Compact task detail must offer saved agent work for review"
+    );
+    assert!(ui.input(REVIEW, Input::Activate));
+    assert!(!ui.input(REVIEW, Input::Activate));
+    settle(&mut ui);
+    let copies = host.prepared.lock().unwrap().clone();
+    assert_eq!(copies.len(), 1);
+    assert_eq!(copies[0].item.title, "Updated task");
+    assert!(host.opened.lock().unwrap().is_empty());
+    assert!(ui.node("workbench-page").is_some());
+    assert!(ui.input("workbench-task", Input::Activate));
+    settle(&mut ui);
+    assert_eq!(name(&ui, "task-agent-run"), NO_RUN);
+    assert_eq!(host.prepared.lock().unwrap().len(), 1);
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn task_handoff_requires_a_valid_local_owner_page_and_an_exact_saved_response() {
+    for origin in [
+        "http://127.0.0.1:39117/api/workbench/ui?test=1",
+        "http://127.0.0.1:39117/api/workbench/ui#handoff=other",
+        "https://example.invalid/api/workbench/ui",
+        "unavailable",
+    ] {
+        let host = Arc::new(Fake {
+            origin: Some(origin),
+            ..Fake::default()
+        });
+        let (_dir, mut ui) = saved_desktop(host.clone());
+        open_task(&mut ui);
+        settle(&mut ui);
+        assert!(ui.node(REVIEW).is_none());
+        assert!(ui.node(STATUS).is_none());
+        assert!(host.opened.lock().unwrap().is_empty());
+        assert!(host.prepared.lock().unwrap().is_empty());
+    }
+    let mut model = Sidebar::fixture();
+    model.dock.board.handoff.host = Some(Arc::new(Fake::default()));
+    model.dock.library.source = Some("/fixture/read-only.json".into());
+    let mut ui = Session::new(model, 1280., 900.);
+    open_task(&mut ui);
+    assert!(ui.node(REVIEW).is_none() && ui.node(STATUS).is_none());
+    let host = Arc::new(Fake {
+        mismatched: true,
+        ..Fake::default()
+    });
+    let (_dir, mut ui) = saved_desktop(host.clone());
+    open_task(&mut ui);
+    settle(&mut ui);
+    assert!(ui.input(REVIEW, Input::Activate));
+    settle(&mut ui);
+    assert!(ui.node("workbench-page").is_none());
+    assert!(ui.node("task-agent-error").is_some());
+    assert!(ui.node("task-detail-title").is_some());
+    assert_eq!(host.prepared.lock().unwrap().len(), 1);
+    assert!(host.opened.lock().unwrap().is_empty());
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn task_handoff_ignores_stale_status_access_and_workbench_returns() {
+    let host = Arc::new(Fake {
+        run: Some((run_id(), "Running in /repo".into())),
+        ..Fake::default()
+    });
+    let mut ui = window(Some(host.clone()));
+    open_task(&mut ui);
+    assert!(ui.input(STATUS, Input::Activate));
+    settle(&mut ui);
+    let button_action = |ui: &Session<Sidebar>, key| {
+        let Control::Button { action, .. } = &ui.node(key).unwrap().control else {
+            panic!("expected button")
+        };
+        action.clone()
+    };
+    let open = button_action(&ui, RESULT);
+    let check = button_action(&ui, STATUS);
+    ui.dispatch(open.clone());
+    let back = button_action(&ui, "workbench-task");
+    ui.dispatch(back.clone());
+    settle(&mut ui);
+    assert!(ui.input(RESULT, Input::Activate));
+    ui.dispatch(back);
+    assert!(ui.node("workbench-page").is_some());
+    assert!(ui.input("workbench-task", Input::Activate));
+    settle(&mut ui);
+    assert!(ui.input("task-detail-close", Input::Activate));
+    ui.dispatch(open);
+    ui.dispatch(check);
+    settle(&mut ui);
+    assert!(ui.node("workbench-page").is_none());
+    assert_eq!(host.checks.lock().unwrap().len(), 3);
+    assert!(host.opened.lock().unwrap().is_empty());
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn task_handoff_stays_reachable_with_close_and_delete_on_small_screens() {
+    let host = Arc::new(Fake::default());
+    let mut model = Sidebar::fixture();
+    model.dock.board.handoff.host = Some(host);
+    let mut ui = Session::with_scroll_areas(model, 1280., 1100.);
+    open_task(&mut ui);
+    for width in [320., 390., 599., 600., 610., 819., 820., 1270.] {
+        ui.resize(width, 570.);
+        for key in [REVIEW, STATUS, "task-detail-close", "task-delete"] {
+            let control = ui.node(key).unwrap().bounds;
+            assert!(
+                control.x >= 0. && control.x + control.width <= width,
+                "{key} at {width}"
+            );
+            assert!(
+                control.width > 0. && control.height >= 26.,
+                "{key} at {width} was {control:?}"
+            );
+        }
+        let area = ui
+            .scroll_areas()
+            .iter()
+            .find(|area| area.key == "task-detail-scroll")
+            .unwrap();
+        assert!(
+            area.viewport.height > 150. && area.content_height > area.viewport.height,
+            "task details at {width}"
+        );
+        assert_eq!(ui.node(REVIEW).unwrap().scroll, Some(area.key));
+        assert_eq!(ui.node(STATUS).unwrap().scroll, Some(area.key));
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn task_handoff_keeps_the_selected_title_visible_beside_the_compact_panel() {
+    struct Cell(Rows);
+    impl App for Cell {
+        type Action = ();
+        fn view(&self) -> View<()> {
+            self.0.cell(0, appearance::theme()).unwrap()
+        }
+        fn update(&mut self, (): (), _: &mut Context<()>) {}
+    }
+    let mut model = Sidebar::fixture();
+    model.dock.board.handoff.host = Some(Arc::new(Fake::default()));
+    let mut ui = Session::with_scroll_areas(model, 1280., 900.);
+    open_task(&mut ui);
+    for width in [600., 610., 639.] {
+        ui.resize(width, 570.);
+        let list = ui.node("task-list").expect("visible task list");
+        let Control::List { rows, .. } = &list.control else {
+            panic!("expected a list")
+        };
+        let cell = Session::new(Cell(rows.clone()), list.bounds.width - 64., 34.);
+        assert!(
+            cell.node("title").unwrap().bounds.width >= 140.,
+            "Task titles must have room beside the compact panel at {width}"
+        );
+        assert!(cell.node("due").is_none());
+        assert!(ui.node("task-detail-heading").unwrap().bounds.y < 85.);
+        assert!(ui.node("task-column-title").is_some());
+        for key in ["task-search", "task-hide", "task-mode-board", "task-new"] {
+            let node = ui.node(key).unwrap();
+            assert!(node.bounds.width > 50., "{key} at {width}");
+        }
+    }
 }

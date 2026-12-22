@@ -29,6 +29,9 @@ use std::{
 };
 use url::Url;
 
+#[path = "embedded/task.rs"]
+mod task;
+
 const PROMPT: &str = "Summarize this orchard's latest harvest";
 const REPLY: &str = "Four crates of plums and twelve crates of pears.";
 const DRAFT: &str = "Leave this draft in chat";
@@ -37,6 +40,7 @@ const DRAFT: &str = "Leave this draft in chat";
 struct Host {
     url: Url,
     starts: Arc<AtomicUsize>,
+    handoff: Arc<task::Fixture>,
 }
 
 impl WorkbenchHost for Host {
@@ -56,11 +60,11 @@ impl WorkbenchHost for Host {
     fn open(&self, _: &ThreadId) -> Result<(), String> {
         panic!("unexpected external browser")
     }
-    fn prepare(&self, _: &WorkItemHandoffRequest) -> Result<WorkItemHandoff, String> {
-        panic!("unexpected handoff")
+    fn prepare(&self, request: &WorkItemHandoffRequest) -> Result<WorkItemHandoff, String> {
+        self.handoff.prepare(request)
     }
-    fn latest_run(&self, _: &str) -> Result<Option<(ThreadId, String)>, String> {
-        panic!("unexpected lookup")
+    fn latest_run(&self, id: &str) -> Result<Option<(ThreadId, String)>, String> {
+        Ok(self.handoff.status(id))
     }
 }
 
@@ -71,16 +75,31 @@ impl Turn for Reply {
     }
 }
 
-fn respond(mut stream: TcpStream, start: usize) -> io::Result<()> {
+fn respond(mut stream: TcpStream, host: &Host) -> io::Result<()> {
     stream.set_read_timeout(Some(Duration::from_secs(2)))?;
     stream.set_write_timeout(Some(Duration::from_secs(2)))?;
-    let mut lines = BufReader::new(&stream).take(8192).lines();
-    let request = lines.next().transpose()?.unwrap_or_default();
-    for line in lines {
-        if line?.is_empty() {
+    let mut reader = BufReader::new(&stream).take(131072);
+    let mut request = String::new();
+    reader.read_line(&mut request)?;
+    let mut length = 0;
+    loop {
+        let mut line = String::new();
+        if reader.read_line(&mut line)? == 0 || line.trim().is_empty() {
             break;
         }
+        if let Some((key, value)) = line.split_once(':') {
+            if key.eq_ignore_ascii_case("content-length") {
+                length = value.trim().parse::<usize>().unwrap_or_default().min(65536);
+            }
+        }
     }
+    let mut payload = vec![0; length];
+    reader.read_exact(&mut payload)?;
+    drop(reader);
+    if host.handoff.prepared() {
+        return host.handoff.respond(stream, &request, &payload);
+    }
+    let start = host.starts.load(Ordering::SeqCst);
     if !request.starts_with("GET /api/workbench/ui HTTP/") {
         return stream.write_all(
             b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
@@ -120,6 +139,8 @@ enum Step {
     Reply,
     Started,
     Reopen,
+    Task(task::Phase),
+    Saved,
 }
 
 fn advance(step: Step, directory: &Path, host: &Host) -> Option<Step> {
@@ -171,12 +192,29 @@ fn advance(step: Step, directory: &Path, host: &Host) -> Option<Step> {
             if !ready(window, "Workbench-1") {
                 return Some(step);
             }
+            command(window, "New task");
+            Some(Step::Task(task::Phase::Create))
+        }
+        Step::Task(phase) => {
+            if let Some(next) = host.handoff.drive(phase, window, directory, &host.url) {
+                return Some(Step::Task(next));
+            }
             command(window, "Smart scheduling");
             assert!(find_control(window, "toggle-focus-protection").is_some());
             assert!(find_control(window, "availability-start-plus").is_some());
             capture(window, directory, "planning");
             assert_eq!(host.starts.load(Ordering::SeqCst), 1);
-            None
+            if find_control(window, "calendar-drawer-close").is_some() {
+                press(window, "calendar-drawer-close");
+            }
+            command(window, "Tasks");
+            Some(Step::Saved)
+        }
+        Step::Saved => {
+            let review = control(window, "task-agent-review")
+                .downcast::<objc2_app_kit::NSButton>()
+                .expect("saved review");
+            (!review.isEnabled()).then_some(step)
         }
     }
 }
@@ -190,7 +228,11 @@ fn drive(
 ) {
     let result = std::panic::catch_unwind(|| {
         assert!(Instant::now() < deadline, "Workbench stalled at {step:?}");
-        advance(step, &directory, &host)
+        let next = advance(step, &directory, &host);
+        if next.is_none() {
+            host.handoff.verify_saved(root.path());
+        }
+        next
     });
     if let Ok(Some(next)) = result {
         let delay = DispatchTime::try_from(Duration::from_millis(100)).expect("wait");
@@ -211,6 +253,16 @@ pub(super) fn run(directory: PathBuf) -> io::Result<()> {
     let project = root.path().join("Orchard");
     fs::create_dir(&project)?;
     fs::create_dir_all(&directory)?;
+    for image in [
+        "task-review-web.png",
+        "task-run-web.png",
+        "task-existing-web.png",
+    ] {
+        let path = directory.join(image);
+        if path.is_file() {
+            fs::remove_file(path)?;
+        }
+    }
     let listener = TcpListener::bind(("127.0.0.1", 0))?;
     let url = Url::parse(&format!(
         "http://{}/api/workbench/ui",
@@ -220,11 +272,13 @@ pub(super) fn run(directory: PathBuf) -> io::Result<()> {
     let starts = Arc::new(AtomicUsize::new(0));
     let host = Host {
         url,
-        starts: starts.clone(),
+        starts,
+        handoff: Arc::default(),
     };
+    let server = host.clone();
     std::thread::spawn(move || {
         for stream in listener.incoming().flatten() {
-            let _ = respond(stream, starts.load(Ordering::SeqCst));
+            let _ = respond(stream, &server);
         }
     });
     let services = DesktopServices::from(FileStore::new(
@@ -233,7 +287,7 @@ pub(super) fn run(directory: PathBuf) -> io::Result<()> {
     ))
     .with_workbench(host.clone());
     let app = desktop_with_files(
-        None,
+        Some(root.path()),
         Some(&project),
         "codex/fixture".into(),
         |_| panic!("unexpected catalog"),
@@ -253,7 +307,7 @@ pub(super) fn run(directory: PathBuf) -> io::Result<()> {
             directory,
             host,
             Step::Chat,
-            Instant::now() + Duration::from_secs(14),
+            Instant::now() + Duration::from_secs(24),
         )
     });
     peel::run("Peel checks", 1280, 900, app)

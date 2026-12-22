@@ -10,7 +10,9 @@ impl Sidebar {
     }
 
     pub(crate) fn prepare_tasks(&mut self, bounds: Rect) {
-        let wide = self.task_pane_width(bounds) >= 820.;
+        let width = self.task_pane_width(bounds);
+        let wide = width >= 820.;
+        let embedded = !wide && self.workbench_available() && self.dock.board.selected.is_some();
         let height = bounds.height.to_bits();
         let selected = self.dock.board.selected;
         let section = match (selected, self.dock.board.handoff_fit) {
@@ -28,9 +30,19 @@ impl Sidebar {
         } else {
             0.
         };
-        let fit = panel::fit(panel::SCROLLS, wide, bounds.height - source_height, section);
+        let fit = panel::fit(
+            panel::SCROLLS,
+            wide || embedded,
+            bounds.height - source_height,
+            section,
+        );
         board.docked = fit.docked;
-        board.detail_only = !wide && bounds.height < 560.;
+        board.detail_only = !wide
+            && if embedded {
+                width < 600. || board.columns.is_some()
+            } else {
+                bounds.height < 560.
+            };
         board.handoff_room = fit.handoff;
         board.inline_planning = fit.inline_planning;
     }
@@ -39,6 +51,7 @@ impl Sidebar {
         let board = &self.dock.board;
         let width = self.task_pane_width(bounds);
         let narrow = width < 820.;
+        let split = narrow && board.docked && !board.detail_only && board.selected.is_some();
         let tasks = &self.components(narrow, board.hide_done).tasks;
         let modes = if width < 435. {
             let (key, mode) = if board.columns.is_some() {
@@ -116,15 +129,18 @@ impl Sidebar {
             .gap(0)
             .padding_xy(if narrow { 1 } else { 0 }, 0),
         ];
-        let wide_controls = width >= 700.;
+        let wide_controls = width >= 700. && !split;
         let mut controls = if wide_controls {
             vec![row([modes, hide.width(HIDE_WIDTH)])
                 .gap(0)
                 .width(MODES_WIDTH + HIDE_WIDTH)]
+        } else if split {
+            vec![modes, hide.width(76)]
         } else {
             vec![modes, hide]
         };
         if !self.visible || compact {
+            let controls = if split { &mut bar } else { &mut controls };
             controls.push(
                 button(
                     "task-project-menu",
@@ -187,10 +203,19 @@ impl Sidebar {
         );
         body.push(row(bar).gap(tasks.gap).height(32).center_items());
         if !controls.is_empty() {
-            body.push(row(controls).gap(2).height(32).center_items());
+            let controls = row(controls).gap(2).height(32).center_items();
+            body.push(if split {
+                column([controls]).padding_xy(4, 0).height(32)
+            } else {
+                controls
+            });
         }
         if !board.items.is_empty() && !inline_search {
-            body.push(search().height(34));
+            body.push(if split {
+                column([search()]).padding_xy(8, 0).height(30)
+            } else {
+                search().height(34)
+            });
         }
         let list = |key, name: &str, rows: &Rows| {
             let list = list_box(key, name, rows.clone(), |key| edit(Edit::Select(key)));
@@ -326,16 +351,35 @@ impl Sidebar {
             parts.push(spacer());
             column(parts).gap(0)
         } else {
-            list("task-list", board.title(), &board.rows).background(theme.window)
+            list(
+                "task-list",
+                board.title(),
+                if split {
+                    &board.title_rows
+                } else {
+                    &board.rows
+                },
+            )
+            .background(theme.window)
         };
-        let list = if cfg!(target_os = "macos") && board.columns.is_none() && !narrow {
-            column([cards::list_header(), list]).gap(4)
+        let list = if cfg!(target_os = "macos") && board.columns.is_none() && (!narrow || split) {
+            column([cards::list_header(split), list]).gap(4)
         } else {
             list
         };
-        let docked = board.selected.filter(|_| !narrow && board.docked);
+        let docked = board
+            .selected
+            .filter(|_| (!narrow || split) && board.docked);
         body.push(match board.selected {
-            Some(key) if narrow => {
+            Some(key) if narrow && board.docked && board.detail_only => {
+                use bruhs_models::num::ToIntSaturating;
+                let panel_width = panel::WIDTH.min((width - 32.).to_u16_saturating());
+                let section_width = panel_width.saturating_sub(panel::WIDTH - panel::CONTENT);
+                let detail =
+                    board.panel(key, panel_width, self.handoff_section(key, section_width));
+                row([spacer(), detail, spacer()]).gap(0)
+            }
+            Some(key) if narrow && !board.docked => {
                 let detail = board.details(key, width - 32.);
                 if board.detail_only {
                     detail
@@ -348,7 +392,7 @@ impl Sidebar {
             }
             _ => list,
         });
-        let bleed = cfg!(target_os = "macos") && !narrow && board.columns.is_none();
+        let bleed = cfg!(target_os = "macos") && (!narrow || split) && board.columns.is_none();
         if let Some(copy) = &self.workspace_copy {
             let notice = copy.notice().height(32);
             body.push(if bleed {
@@ -357,7 +401,7 @@ impl Sidebar {
                 notice
             });
         }
-        let pane = if narrow {
+        let pane = if narrow && !split {
             column(body).padding_xy(16, 6)
         } else {
             let mut body = body.into_iter();
@@ -380,6 +424,7 @@ impl Sidebar {
                         content,
                         board.panel(
                             key,
+                            panel::WIDTH,
                             board
                                 .handoff_room
                                 .then(|| self.handoff_section(key, panel::CONTENT))
