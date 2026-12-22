@@ -1,4 +1,5 @@
 use super::{Action, Context, Event, Sidebar};
+use crate::appearance;
 use bruhs_models::{
     coordination::linked_thread::{LinkedThread, LinkedThreadSummary},
     reactive::{LinkedThreadMessage, LinkedThreadPage, ScheduledThreadLink},
@@ -491,7 +492,7 @@ impl Page {
             }
             Content::Scheduled(mut page) if matches!(self.level, Level::History) => {
                 let Thread::Scheduled { thread, .. } =
-                    &self.projects[self.project].threads[self.thread]
+                    &mut self.projects[self.project].threads[self.thread]
                 else {
                     return Err(CHANGED.into());
                 };
@@ -511,6 +512,24 @@ impl Page {
                 } else {
                     None
                 };
+                let prepend = !self.refreshing && !self.messages.is_empty();
+                if self.refreshing
+                    && self.history.is_some()
+                    && thread.title == page.thread.title
+                    && (overlap.is_some() || self.before == page.before)
+                {
+                    let current = &self.messages[overlap.unwrap_or_default()..];
+                    if current.len() == page.messages.len()
+                        && current.iter().zip(&page.messages).all(|(old, new)| {
+                            old.key == new.key
+                                && old.assistant == new.assistant
+                                && old.text == new.text
+                        })
+                    {
+                        self.draft.authorize(writable, None);
+                        return Ok(());
+                    }
+                }
                 if let Some(index) = overlap {
                     self.messages.truncate(index);
                     self.messages.append(&mut page.messages);
@@ -543,16 +562,20 @@ impl Page {
                 self.before = page.before;
                 self.draft.authorize(writable, None);
                 let mut text = TextBuffer::default();
-                text.push(&page.thread.title);
+                thread.title = page.thread.title;
+                text.push_styled(&thread.title, appearance::theme().heading);
                 for m in &self.messages {
-                    text.push(if m.assistant {
-                        "\n\nAssistant\n"
-                    } else {
-                        "\n\nYou\n"
-                    });
+                    text.push_styled(
+                        if m.assistant {
+                            "\n\nAssistant\n"
+                        } else {
+                            "\n\nYou\n"
+                        },
+                        appearance::theme().secondary,
+                    );
                     text.push(&m.text);
                 }
-                self.history = Some(text.snapshot().start_at_top(!self.refreshing));
+                self.history = Some(text.snapshot().start_at_top(prepend));
                 Ok(())
             }
             _ => Err(CHANGED.into()),

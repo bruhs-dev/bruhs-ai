@@ -338,3 +338,56 @@ fn linked_scheduled_refresh_keeps_earlier_messages_when_the_new_page_overlaps() 
     assert!(ui.node("linked-history").is_none());
     assert!(ui.node("linked-error").is_some());
 }
+
+#[test]
+fn linked_task_history_opens_at_the_latest_reply_and_prepend_reveals_earlier_rows() {
+    let (mut ui, _) = picker(false);
+    threads(&mut ui);
+    open(&mut ui, 1);
+    finish(&mut ui);
+    let Control::Document { text, .. } = &ui.node("linked-history").unwrap().control else {
+        panic!()
+    };
+    assert!(
+        !text.starts_at_top(),
+        "Opening a shared task must reveal its latest reply"
+    );
+    assert!(ui.input("linked-earlier", Input::Activate));
+    finish(&mut ui);
+    let Control::Document { text, .. } = &ui.node("linked-history").unwrap().control else {
+        panic!()
+    };
+    assert!(text.starts_at_top());
+    assert!(text.text().contains("Check builds"));
+}
+
+#[test]
+fn linked_task_idle_update_reuses_selected_text_and_never_reflows_earlier_pages() {
+    let (mut ui, _) = picker(false);
+    threads(&mut ui);
+    open(&mut ui, 1);
+    finish(&mut ui);
+    assert!(ui.input("linked-earlier", Input::Activate));
+    finish(&mut ui);
+    let Control::Document { text, .. } = &ui.node("linked-history").unwrap().control else {
+        panic!()
+    };
+    let before = text.clone();
+    for _ in 0..2 {
+        let pending = ui
+            .take_requests()
+            .into_iter()
+            .find(|r| r.key() == Some("linked-follow"))
+            .expect("follow shared history");
+        assert!(ui.complete(pending.run().unwrap()));
+    }
+    let Control::Document { text, .. } = &ui.node("linked-history").unwrap().control else {
+        panic!()
+    };
+    assert_eq!(text.text(), before.text());
+    assert_eq!(
+        text.appended_since(&before),
+        Some(before.byte_len()),
+        "Unchanged task history must keep its native document"
+    );
+}

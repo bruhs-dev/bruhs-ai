@@ -42,7 +42,7 @@ struct LinkedFixture {
     thread: Option<ThreadId>,
     reconnected: bool,
     sent: Option<String>,
-    shown: bool,
+    sent_reads: u32,
     project: Option<ThreadId>,
     state: Option<TaskState>,
 }
@@ -233,20 +233,28 @@ impl Host for Fake {
                     .into(),
                 }];
                 let mut shared = self.1.lock().expect("linked fixture");
-                if let Some(text) = shared.sent.clone() {
+                if let Some(text) = shared.sent.clone().filter(|_| !earlier) {
                     messages.push(LinkedThreadMessage {
                         key: "3".into(),
                         assistant: false,
                         text,
                     });
-                    if shared.shown {
+                    if shared.sent_reads > 0 {
                         messages.push(LinkedThreadMessage {
                             key: "4".into(),
                             assistant: true,
                             text: "Release build verified.".into(),
                         })
                     }
-                    shared.shown = true;
+                    if shared.sent_reads >= 2 {
+                        messages.push(LinkedThreadMessage {
+                            key: "5".into(),
+                            assistant: true,
+                            text: "Verification passed on the simulator.\n".repeat(60)
+                                + "Last build verified.",
+                        });
+                    }
+                    shared.sent_reads += 1;
                 }
                 drop(shared);
                 Ok(Content::WithReply(Box::new(Content::Scheduled(
@@ -332,6 +340,8 @@ enum Step {
     Reconnected,
     Sent,
     Updated,
+    Latest,
+    Prepended,
     New,
     Models,
     Started,
@@ -348,7 +358,7 @@ fn advance(step: Step, directory: &Path) -> Option<Step> {
         Step::Granted => "device-status",
         Step::Inventory => "device-list",
         Step::Projects => "linked-list",
-        Step::New | Step::Stopped => "linked-history",
+        Step::Latest | Step::Prepended | Step::New | Step::Stopped => "linked-history",
         Step::Models => "linked-options",
         Step::Started => "linked-review",
         Step::Running => "linked-stop",
@@ -495,6 +505,39 @@ fn advance(step: Step, directory: &Path) -> Option<Step> {
             assert_eq!(editor().string().to_string(), "Which build number?");
             capture(window, directory, "linked-updated");
             replace(&editor(), "");
+            esc();
+            open("linked-list", "Nightly build");
+            Some(Step::Latest)
+        }
+        Step::Latest | Step::Prepended => {
+            let history = control(window, "linked-history")
+                .downcast::<NSTextView>()
+                .expect("long task history");
+            assert!(history
+                .string()
+                .to_string()
+                .ends_with("Last build verified."));
+            let visible = history.visibleRect();
+            assert!(history.bounds().size.height > visible.size.height * 2.);
+            if matches!(step, Step::Latest) {
+                assert!(
+                    (history.bounds().size.height - visible.origin.y - visible.size.height).abs()
+                        < 2.,
+                    "latest reply is below the viewport"
+                );
+                capture(window, directory, "linked-latest");
+                press(window, "linked-earlier");
+                return Some(Step::Prepended);
+            }
+            assert!(history
+                .string()
+                .to_string()
+                .contains("Check the simulator build."));
+            assert!(
+                visible.origin.y.abs() < 2.,
+                "earlier replies are above the viewport"
+            );
+            capture(window, directory, "linked-prepended");
             esc();
             press(window, "linked-new-thread");
             Some(Step::New)
