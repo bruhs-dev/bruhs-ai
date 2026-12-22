@@ -374,7 +374,8 @@ impl Picker {
         }
         self.tabs = marks::rail(Rows::new(tabs).expect("unique provider tabs"), tab_marks);
         self.active = browser.map(|b| b.active);
-        self.inline = marks::Inline::new(&rows, &self.targets);
+        let looks = Arc::new(looks);
+        self.inline = marks::Inline::new(&rows, &looks);
         self.models = marks::models(Rows::new(rows).expect("unique model rows"), looks);
         let mut rows = Vec::new();
         self.choices.clear();

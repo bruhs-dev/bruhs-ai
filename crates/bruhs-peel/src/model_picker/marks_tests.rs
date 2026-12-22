@@ -377,3 +377,27 @@ fn tint_recolours_fills_and_current_colour_but_keeps_unfilled_shapes() {
         r##"<svg><path fill="#123456" stroke="#123456"/><path fill="none"/></svg>"##
     );
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn wide_inline_efforts_keep_the_compact_model_template() {
+    let (mut ui, _dir) = window();
+    let tab = list(&ui, RAIL)
+        .items()
+        .iter()
+        .find(|item| &*item.label == "Cursor")
+        .unwrap()
+        .id;
+    assert!(ui.input(RAIL, Input::Open(tab)));
+    let models = list(&ui, "models");
+    assert!(!models.buttons().is_empty());
+    assert_eq!(
+        models.cell_height(),
+        Some(34),
+        "Wide inline model choices lost their compact row template"
+    );
+    let row = cell(&models, "GPT-5.5");
+    assert_eq!(row.node("model-name").unwrap().control.name(), "GPT-5.5");
+    assert!(row.node("model-mark").is_some());
+    assert!(row.node("model-effort-menu").is_none());
+}

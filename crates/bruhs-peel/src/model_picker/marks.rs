@@ -250,7 +250,7 @@ pub(super) struct Inline {
 }
 
 impl Inline {
-    pub(super) fn new(items: &[Item], targets: &[Entry]) -> Option<Self> {
+    pub(super) fn new(items: &[Item], looks: &Arc<HashMap<u64, Look>>) -> Option<Self> {
         const TITLE_AND_INSETS: f64 = 176.;
         const BUTTON_GAP: u16 = 6;
         const CHECK_AND_PADDING: u16 = 26;
@@ -275,18 +275,14 @@ impl Inline {
         if buttons.is_empty() {
             return None;
         }
-        let rows = items
-            .iter()
-            .cloned()
-            .zip(targets)
-            .map(|(item, target)| match target {
-                Entry::Model(id, _) if cfg!(target_os = "macos") => {
-                    item.detail_icons(provider_mark(AgentProvider::for_model(id)), None)
-                }
-                _ => item,
-            });
+        let rows = Rows::with_buttons(items.iter().cloned(), buttons).expect("unique model rows");
+        let rows = if cfg!(target_os = "macos") {
+            models(rows, Arc::clone(looks))
+        } else {
+            rows
+        };
         Some(Self {
-            rows: Rows::with_buttons(rows, buttons).expect("unique model rows"),
+            rows,
             min_width: f64::from(widest) + TITLE_AND_INSETS,
         })
     }
@@ -312,7 +308,7 @@ fn chip(key: peel::Key, text: &str, fill: Rgb, ink: Rgb, theme: Theme) -> View<(
         .corner_radius(3)
 }
 
-fn model_cell(look: Option<&Look>, item: &Item, theme: Theme) -> View<()> {
+fn model_cell(look: Option<&Look>, item: &Item, theme: Theme, inline: bool) -> View<()> {
     let mut title = theme.body;
     title.foreground = Some(ink(0));
     let mut parts = Vec::new();
@@ -357,7 +353,7 @@ fn model_cell(look: Option<&Look>, item: &Item, theme: Theme) -> View<()> {
                 14,
             ));
         }
-        if item.commands.is_some() {
+        if !inline && item.commands.is_some() {
             let text = match look.effort {
                 Some("Extra high") => "XHigh",
                 Some(effort) => effort,
@@ -384,11 +380,16 @@ fn model_cell(look: Option<&Look>, item: &Item, theme: Theme) -> View<()> {
     row(parts).center_items().gap(6).padding_xy(4, 0)
 }
 
-pub(super) fn models(rows: Rows, looks: HashMap<u64, Look>) -> Rows {
-    rows.with_cells(MODEL_ROW, move |item, theme| {
-        model_cell(looks.get(&item.id), item, theme)
-    })
-    .with_menu_mark(4, MENU_WIDTH)
+pub(super) fn models(rows: Rows, looks: Arc<HashMap<u64, Look>>) -> Rows {
+    let inline = !rows.buttons().is_empty();
+    let rows = rows.with_cells(MODEL_ROW, move |item, theme| {
+        model_cell(looks.get(&item.id), item, theme, inline)
+    });
+    if inline {
+        rows
+    } else {
+        rows.with_menu_mark(4, MENU_WIDTH)
+    }
 }
 
 #[cfg(test)]

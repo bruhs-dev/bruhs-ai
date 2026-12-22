@@ -493,10 +493,11 @@ impl Target {
             });
             button.setBordered(image.is_none());
             button.setToolTip(image.is_some().then_some(&title));
-            button.setAccessibilityLabel(Some(&NSString::from_str(&format!(
-                "{} {}",
-                command.label, item.label
-            ))));
+            let name = NSString::from_str(&format!("{} {}", command.label, item.label));
+            button.setAccessibilityLabel(Some(&name));
+            if let Some(cell) = button.cell() {
+                cell.setAccessibilityLabel(Some(&name));
+            }
             if let Some(theme) = self.ivars().theme.get() {
                 button.setFont(Some(&style::font(theme.secondary)));
                 button.setContentTintColor(theme.secondary.foreground.map(style::color).as_deref());

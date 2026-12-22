@@ -5,7 +5,8 @@ use bruhs_models::{
     runtime_models::{ModelChoice, RuntimeModels},
 };
 use bruhs_peel::chat::{desktop_with_files, DesktopServices, FileStore, RuntimeModelHost};
-use objc2_app_kit::{NSTableView, NSView};
+use objc2::rc::Retained;
+use objc2_app_kit::{NSAccessibility, NSButton, NSTableView, NSTextField, NSView};
 use std::{
     collections::{HashMap, HashSet},
     io,
@@ -70,6 +71,76 @@ fn open(step: usize, directory: PathBuf) {
     after(0, move |step| check(step, directory));
 }
 
+fn effort(models: &NSTableView, name: &str) -> Retained<NSButton> {
+    for row in 0..models.numberOfRows() {
+        let cell = models
+            .viewAtColumn_row_makeIfNecessary(0, row, true)
+            .expect("model cell");
+        for view in cell.subviews().to_vec() {
+            let Ok(button) = view.downcast::<NSButton>() else {
+                continue;
+            };
+            if !button.isHidden()
+                && NSAccessibility::accessibilityLabel(&*button)
+                    .is_some_and(|label| label.to_string() == name)
+            {
+                assert!(button.isEnabled());
+                let target = button.cell().expect("effort button cell");
+                assert!(target.isAccessibilityElement());
+                assert_eq!(
+                    target
+                        .accessibilityLabel()
+                        .expect("effort name")
+                        .to_string(),
+                    name
+                );
+                let frame = button.frame();
+                assert!(
+                    frame.origin.x >= 0.
+                        && frame.origin.x + frame.size.width <= cell.bounds().size.width
+                );
+                return button;
+            }
+        }
+    }
+    panic!("missing effort button {name}")
+}
+
+fn selected(step: usize, directory: PathBuf) {
+    if step < 8 {
+        return after(step, move |step| selected(step, directory));
+    }
+    let window = test_window();
+    let models = control(&window, "models")
+        .downcast::<NSTableView>()
+        .expect("model rows");
+    assert_eq!(
+        effort(&models, "✓ High GPT-5.5").title().to_string(),
+        "✓ High"
+    );
+    let options = control(&window, "model-options")
+        .downcast::<NSTableView>()
+        .expect("model options");
+    assert!(options.selectedRow() >= 0);
+    save_window(&window, &directory.join("picker-high.png"));
+    let option = options
+        .viewAtColumn_row_makeIfNecessary(0, options.selectedRow(), true)
+        .expect("selected effort");
+    let labels: Vec<_> = option
+        .subviews()
+        .to_vec()
+        .into_iter()
+        .filter_map(|view| view.downcast::<NSTextField>().ok())
+        .filter(|label| !label.isHidden() && label.isAccessibilityElement())
+        .map(|label| label.stringValue().to_string())
+        .collect();
+    for name in ["High", "Effort", "✓"] {
+        assert!(labels.iter().any(|label| label == name), "{labels:?}");
+    }
+    println!("AppKit accessibility press selected High in the model and options lists");
+    std::process::exit(0);
+}
+
 fn check(step: usize, directory: PathBuf) {
     if step < 60 {
         return after(step, move |step| check(step, directory));
@@ -95,7 +166,15 @@ fn check(step: usize, directory: PathBuf) {
     assert!(window.makeFirstResponder(None));
     save_window(&window, &directory.join("picker-cursor.png"));
     println!("AppKit provider rail tooltips {tips:?}, model chips and accents captured");
-    std::process::exit(0);
+    assert_eq!(
+        effort(&models, "✓ Medium GPT-5.5").title().to_string(),
+        "✓ Medium"
+    );
+    let _ = effort(&models, "High GPT-5.5")
+        .cell()
+        .expect("High effort cell")
+        .accessibilityPerformPress();
+    after(0, move |step| selected(step, directory));
 }
 
 /// Open the model picker on a Cursor thread beside a coloured Kiro
