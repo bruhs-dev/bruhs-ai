@@ -72,7 +72,7 @@ pub struct Outbox {
     worker: Worker,
     probe: Probe,
     pub(super) offline: bool,
-    open: bool,
+    pub(super) open: bool,
     selected: Option<Uuid>,
     retry: Option<MobileCommand>,
     held: Option<Uuid>,
@@ -420,7 +420,7 @@ impl Inbox {
             Event::Select(key) => {
                 queue.selected = queue
                     .visible(self.opened.map(|i| {
-                        self.threads[usize::try_from(i).expect("thread index")]
+                        self.threads[self.keys.position(i).expect("thread key")]
                             .id
                             .as_str()
                     }))

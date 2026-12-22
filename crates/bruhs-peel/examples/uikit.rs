@@ -30,6 +30,9 @@ fn main() -> std::io::Result<()> {
         eprintln!("Timed out waiting for a presented window");
         std::process::exit(2);
     });
+    if projects::keys::field_refresh::enabled() {
+        return projects::keys::field_refresh::run();
+    }
     if projects::connections::enabled() {
         return peel::run("Peel checks", 390, 844, projects::connections::app());
     }
@@ -165,7 +168,7 @@ mod control;
 
 #[cfg(target_os = "ios")]
 mod ios {
-    pub(super) use super::control::{control, press};
+    pub(super) use super::control::{control, press, select_first};
     use super::sidebar::{check_switch, check_thread_sidebar, select_thread, SWITCHING};
     use objc2_foundation::{MainThreadMarker, NSIndexPath, NSRange, NSString};
     use objc2_ui_kit::*;
@@ -270,14 +273,6 @@ mod ios {
         assert!(!button().isSelected());
         assert_eq!(status(), "Closed");
         Some("checks")
-    }
-
-    pub(super) fn select_first(table: &UITableView) {
-        let path = NSIndexPath::indexPathForRow_inSection(0, 0);
-        table
-            .delegate()
-            .expect("delegate")
-            .tableView_didSelectRowAtIndexPath(table, &path);
     }
 
     pub(super) fn check_directory(root: &UIView) {
@@ -827,6 +822,9 @@ mod ios {
             .ok()?;
         let window = scene.keyWindow()?;
         let root = window.rootViewController()?.view()?;
+        if super::projects::keys::field_refresh::enabled() {
+            return super::projects::keys::field_refresh::check(&root);
+        }
         if super::projects::connections::enabled() {
             return super::projects::connections::check(&root);
         }

@@ -191,29 +191,51 @@ struct Host<M: App> {
 }
 
 impl<M: App> Host<M> {
-    fn reveal_field_result(&self, field: Key) {
-        let Some(crate::Control::Field {
+    fn field_results(&self, field: Key) -> Option<(&UITableView, &crate::Node<M::Action>)> {
+        let crate::Control::Field {
             target: Some(list), ..
-        }) = self.ui.node(field).map(|node| &node.control)
+        } = &self.ui.node(field)?.control
         else {
-            return;
+            return None;
         };
-        if self
+        let input = self
             .mounted
-            .get(field)
-            .and_then(|control| control.view().downcast_ref::<UITextField>())
-            .is_some_and(|field| field.markedTextRange().is_some())
+            .get(field)?
+            .view()
+            .downcast_ref::<UITextField>()?;
+        if input.markedTextRange().is_some() {
+            return None;
+        }
+        let table = self
+            .mounted
+            .get(list)?
+            .view()
+            .downcast_ref::<UITableView>()?;
+        Some((table, self.ui.node(list)?))
+    }
+
+    fn visible_result(&self) -> Option<(Key, Key, u64, usize)> {
+        let field = self.ui.focused()?;
+        let (table, node) = self.field_results(field)?;
+        if !self.mounted.get(field)?.view().isFirstResponder()
+            || table.isTracking()
+            || table.isDragging()
+            || table.isDecelerating()
         {
-            return;
+            return None;
         }
-        if let (Some(table), Some(node)) = (
-            self.mounted
-                .get(list)
-                .and_then(|control| control.view().downcast_ref::<UITableView>()),
-            self.ui.node(list),
-        ) {
-            focus_row(table, node);
+        let path = table.indexPathForSelectedRow()?;
+        let rect = table.rectForRowAtIndexPath(&path);
+        let top = rect.origin.y - table.bounds().origin.y;
+        if top < -0.5 || top + rect.size.height > table.bounds().size.height + 0.5 {
+            return None;
         }
+        Some((
+            field,
+            node.key,
+            node.selected?,
+            usize::try_from(path.row()).ok()?,
+        ))
     }
 
     fn handle(&mut self, event: Event) -> bool {
@@ -299,6 +321,7 @@ impl<M: App> Host<M> {
             }
             Event::Local => {}
             Event::Ready(result) => {
+                let before = self.visible_result();
                 if !result.downcast::<Completion<M::Action>>().is_ok_and(|r| {
                     self.ui.complete_with_focus(*r, |key| {
                         self.mounted
@@ -308,6 +331,14 @@ impl<M: App> Host<M> {
                 }) {
                     return false;
                 }
+                navigated = before.and_then(|(field, list, id, old)| {
+                    let (_, node) = self.field_results(field)?;
+                    let crate::Control::List { rows, .. } = &node.control else {
+                        return None;
+                    };
+                    (node.key == list && node.selected == Some(id) && rows.position(id)? != old)
+                        .then_some(field)
+                });
             }
             Event::Drawing(key, event) => {
                 if !self.ui.draw_input(key, event) {
@@ -475,8 +506,8 @@ impl<M: App> Host<M> {
             }
         }
         groups::sync(self.ui.nodes(), &self.mounted, &self.scrolls, &root);
-        if let Some(field) = navigated {
-            self.reveal_field_result(field);
+        if let Some((table, node)) = navigated.and_then(|field| self.field_results(field)) {
+            focus_row(table, node);
         }
         if let Some((key, range)) = self.ui.take_editor_selection() {
             if let Some(control) = self.mounted.get(key) {

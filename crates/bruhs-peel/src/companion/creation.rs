@@ -849,11 +849,7 @@ impl Inbox {
     }
 
     pub(super) fn include_thread(&mut self, thread: &MobileThread) -> u64 {
-        *self.keys.entry(thread.id.clone()).or_insert_with(|| {
-            let key = u64::try_from(self.threads.len()).expect("catalog size");
-            self.threads.push(thread.clone());
-            key
-        })
+        self.keys.include(&mut self.threads, thread)
     }
 
     fn show_created(&mut self, snapshot: Arc<MobileThreadSnapshot>, cx: &mut Context<Action>) {

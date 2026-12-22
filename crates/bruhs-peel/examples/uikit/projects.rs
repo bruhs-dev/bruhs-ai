@@ -375,6 +375,9 @@ pub(super) fn check_paired(root: &UIView) -> Option<&'static str> {
     if usage::enabled() {
         return usage::check(root);
     }
+    if keys::catalog_refresh::enabled() {
+        return keys::catalog_refresh::check(root);
+    }
     if keys::directory() {
         return keys::navigate(root);
     }

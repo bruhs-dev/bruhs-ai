@@ -70,6 +70,9 @@ fn advance(stage: Stage) {
 }
 
 pub(super) fn catalog() -> Catalog {
+    if crate::projects::keys::catalog_refresh::enabled() {
+        return crate::projects::keys::catalog_refresh::catalog();
+    }
     if let Some(mode) = crate::projects::preferences::mode() {
         return crate::projects::preferences::catalog(read_only(), mode);
     }

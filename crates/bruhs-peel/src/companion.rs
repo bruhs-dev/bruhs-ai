@@ -26,6 +26,7 @@ macro_rules! asset {
 }
 
 mod approval;
+mod catalog;
 mod changes;
 pub mod commands;
 mod conversation;
@@ -55,7 +56,8 @@ enum History {
 
 pub struct Inbox {
     threads: Vec<MobileThread>,
-    keys: HashMap<String, u64>,
+    keys: catalog::Keys,
+    catalog: catalog::Poll,
     pinned: BTreeSet<String>,
     filter: Filter,
     project: Option<String>,
@@ -103,6 +105,7 @@ pub struct Inbox {
 #[derive(Clone)]
 pub enum Action {
     Connection(paired::Event),
+    Catalog(catalog::Update),
     Page(pages::Event),
     Terminal(pages::terminal::Edit),
     Changes(changes::Change),
@@ -142,15 +145,11 @@ impl Inbox {
     /// Keys are stable across sorting, searching and pinning within a catalog.
     /// Reject duplicate thread IDs instead of pointing at the wrong detail.
     pub fn new(threads: Vec<MobileThread>, pinned: BTreeSet<String>) -> Result<Self, String> {
-        let mut keys = HashMap::with_capacity(threads.len());
-        for (key, thread) in (0u64..).zip(&threads) {
-            if keys.insert(thread.id.clone(), key).is_some() {
-                return Err(thread.id.clone());
-            }
-        }
+        let keys = catalog::Keys::default().updated(&threads)?;
         let mut inbox = Self {
             threads,
             keys,
+            catalog: Default::default(),
             pinned,
             filter: Filter::Recent,
             project: None,
@@ -324,8 +323,9 @@ impl Inbox {
         cx: &mut Context<Action>,
     ) {
         self.read_offline = false;
+        self.catalog.offline = false;
         self.commands.revalidate_models(&snapshot, cx);
-        let thread = &mut self.threads[usize::try_from(key).expect("valid catalog index")];
+        let thread = &mut self.threads[self.keys.position(key).expect("valid catalog key")];
         let changed = *thread != snapshot.thread;
         if changed {
             thread.clone_from(&snapshot.thread);
@@ -346,7 +346,7 @@ impl Inbox {
     }
 
     pub fn opened(&self) -> Option<&MobileThread> {
-        self.threads.get(usize::try_from(self.opened?).ok()?)
+        self.threads.get(self.keys.position(self.opened?)?)
     }
 
     pub fn pins(&self) -> &BTreeSet<String> {
@@ -584,6 +584,7 @@ impl App for Inbox {
 
     fn update(&mut self, action: Action, cx: &mut Context<Action>) {
         match action {
+            Action::Catalog(event) => return self.catalog_update(event, cx),
             Action::Terminal(event) => return self.terminal_event(event, cx),
             Action::ThreadAccess(key) => {
                 if self.opened == Some(key) && self.has_read_only_footer() {
@@ -754,10 +755,7 @@ impl App for Inbox {
             }
             Action::SwitchThread(key) => {
                 let Some(current) = self.opened else { return };
-                if current == key
-                    || self.commands.busy()
-                    || !usize::try_from(key).is_ok_and(|index| index < self.threads.len())
-                {
+                if current == key || self.commands.busy() || self.keys.position(key).is_none() {
                     cx.select("thread-sidebar", current);
                     return;
                 }

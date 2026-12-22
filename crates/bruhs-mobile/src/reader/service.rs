@@ -382,6 +382,40 @@ fn catalog_with_feeds<
         validate(client.host())?;
         result
     });
+    let directory = service.clone();
+    let grant = device.clone();
+    let serial = tokio::sync::Mutex::new(());
+    catalog.set_directory_reader(move |active| {
+        let (runtime, client, validate) = &*directory;
+        let host = client.host();
+        validate(host)?;
+        thread::expiry(&grant, &grant, host.expires_at_ms)?;
+        let result = runtime.block_on(async {
+            tokio::select! {
+                biased;
+                _ = async {
+                    while active.strong_count() != 0 {
+                        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+                    }
+                } => Err(Failure::Unavailable),
+                result = async {
+                    let _guard = serial.lock().await;
+                    validate(host)?;
+                    let fresh = authorize(client).await?;
+                    let deadline = thread::expiry(&grant, &fresh, host.expires_at_ms)?;
+                    validate(host)?;
+                    let threads = client.thread_catalog().await.map_err(classify);
+                    if deadline <= now_ms() {
+                        return Err(Failure::Access);
+                    }
+                    threads
+                } => result,
+            }
+        });
+        validate(host)?;
+        thread::expiry(&grant, &grant, host.expires_at_ms)?;
+        result
+    });
     #[cfg(any(feature = "peel-actions", test))]
     let actions = service.clone();
     if let Some(watch) = thread {

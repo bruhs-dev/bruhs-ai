@@ -144,12 +144,20 @@ pub struct Catalog {
     outbox: Option<super::outbox::Outbox>,
     threads: Vec<MobileThread>,
     pins: BTreeSet<String>,
+    directory: Option<super::catalog::Read>,
     read: super::Reader,
     watch: Option<super::live::Watch>,
     connection: Option<super::pages::Connection>,
 }
 
 impl Catalog {
+    pub fn set_directory_reader(
+        &mut self,
+        read: impl Fn(std::sync::Weak<()>) -> Result<Vec<MobileThread>, Failure> + Send + Sync + 'static,
+    ) {
+        self.directory = Some(Arc::new(read));
+    }
+
     pub fn set_link_writer(&mut self, writer: SaveLink) {
         self.save_link = Some(writer);
     }
@@ -228,6 +236,7 @@ impl Catalog {
             origin: None,
             outbox: None,
             pins,
+            directory: None,
             read: Arc::new(read),
             watch: None,
             connection: None,
@@ -331,6 +340,7 @@ impl Inbox {
                 self.stop_media(cx);
             }
         }
+        self.sync_catalog(active, cx);
     }
 }
 
@@ -435,6 +445,7 @@ impl Paired {
         }
         cx.cancel("computers");
         cx.cancel("directory-reconnect");
+        cx.cancel("directory-refresh");
         cx.cancel("retry-delay");
         cx.cancel("tasks");
         cx.cancel("history");
@@ -614,6 +625,7 @@ impl App for Paired {
         let Action::Connection(event) = action else {
             if let Screen::Open(inbox) = &mut self.screen {
                 inbox.update(action, cx);
+                inbox.sync_catalog(false, cx);
                 if self.incoming.is_some() {
                     inbox.stop_follow(cx);
                     cx.cancel("outbox");
@@ -779,6 +791,7 @@ impl App for Paired {
                     threads,
                     outbox,
                     pins,
+                    directory,
                     read,
                     watch,
                     connection,
@@ -800,6 +813,10 @@ impl App for Paired {
                         inbox.deliver_next(cx);
                     }
                     inbox.refresh();
+                    if self.recover_saved {
+                        inbox.catalog.read = directory;
+                        inbox.sync_catalog(false, cx);
+                    }
                     inbox.read_only = true;
                     self.screen = Screen::Open(Box::new(inbox));
                 } else {

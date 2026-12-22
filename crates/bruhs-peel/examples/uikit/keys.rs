@@ -1,3 +1,7 @@
+#[path = "catalog_refresh.rs"]
+pub(crate) mod catalog_refresh;
+#[path = "field_refresh.rs"]
+pub(crate) mod field_refresh;
 use super::{control, press};
 use crate::live::review::{hold_at, verify_notice};
 use objc2::{rc::Retained, MainThreadOnly};

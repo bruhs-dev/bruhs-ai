@@ -1,4 +1,5 @@
 use objc2::rc::Retained;
+use objc2_foundation::NSIndexPath;
 use objc2_ui_kit::*;
 
 pub(super) fn control(view: &UIView, key: &str) -> Option<Retained<UIView>> {
@@ -22,4 +23,12 @@ pub(super) fn press(view: &UIView, key: &str) {
         .downcast::<UIButton>()
         .expect("button")
         .sendActionsForControlEvents(UIControlEvents::TouchUpInside);
+}
+
+pub(crate) fn select_first(table: &UITableView) {
+    let path = NSIndexPath::indexPathForRow_inSection(0, 0);
+    table
+        .delegate()
+        .expect("delegate")
+        .tableView_didSelectRowAtIndexPath(table, &path);
 }

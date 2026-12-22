@@ -1,5 +1,6 @@
 use super::*;
 use std::time::Duration;
+mod directory;
 
 #[test]
 fn outbox_recovers_a_pending_receipt_after_session_failure_without_a_second_post() {
@@ -1164,4 +1165,51 @@ fn first_prompt_preserves_another_edit_during_reservation() {
         fake.0.lock().unwrap().commands.as_deref(),
         Some([MobileAction::OpenLinkedDraft{..}, MobileAction::Prompt{thread_id,text}]) if thread_id=="created" && text=="Keep the café"
     ));
+}
+
+#[test]
+fn reader_refreshes_the_visible_catalog_and_stops_on_background_or_denial() {
+    let fake = Fake::default();
+    let app = model(fake.clone()).with_restore(|| Ok(bruhs_peel::companion::paired::Launch::Setup));
+    let mut ui = Session::with_scroll_areas(app, 390., 844.);
+    finish(&mut ui);
+    assert!(ui.input("computers", Input::Activate));
+    finish(&mut ui);
+    assert!(ui.input("hosts", Input::Open(0)));
+    finish(&mut ui);
+    let mut timers = ui.take_requests();
+    assert_eq!(
+        timers.len(),
+        1,
+        "paired directory never schedules a catalog refresh"
+    );
+    let timer = timers.pop().unwrap();
+    assert_eq!(timer.delay(), Some(Duration::from_secs(8)));
+    assert!(ui.complete(timer.run().unwrap()));
+    fake.0.lock().unwrap().requests.clear();
+    finish(&mut ui);
+    assert_eq!(
+        fake.0.lock().unwrap().requests,
+        [
+            "/api/mobile/session",
+            "/api/mobile/threads?offset=0",
+            "/api/mobile/threads?offset=2"
+        ]
+    );
+    finish(&mut ui);
+    let read = ui.take_requests().pop().unwrap();
+    ui.set_active(false);
+    assert!(read.run().is_none());
+    assert!(ui.take_requests().is_empty());
+    {
+        let mut server = fake.0.lock().unwrap();
+        server.requests.clear();
+        server.revoked = true;
+    }
+    ui.set_active(true);
+    finish(&mut ui);
+    assert!(ui.node("results").is_none());
+    assert!(ui.node("error").is_some());
+    assert!(ui.take_requests().is_empty());
+    assert_eq!(fake.0.lock().unwrap().requests, ["/api/mobile/session"]);
 }

@@ -674,7 +674,8 @@ impl Inbox {
     }
 
     pub(super) fn offline(&self) -> bool {
-        self.pages.connection.is_some() && self.thread_offline()
+        self.pages.connection.is_some()
+            && (self.thread_offline() || self.opened.is_none() && self.catalog.offline)
     }
 
     pub(super) fn thread_offline(&self) -> bool {
@@ -730,6 +731,7 @@ impl Inbox {
                 if let Some(queue) = &mut self.outbox {
                     queue.set_offline(false);
                 }
+                self.catalog.offline = false;
                 cx.announce(self.access_status(false));
             }
             Err(paired::Failure::Unavailable) => {
@@ -743,6 +745,9 @@ impl Inbox {
             Err(reason) => cx.emit(Action::Connection(paired::Event::Failed(reason))),
         }
         self.reconnecting = None;
+        if result.is_ok() {
+            self.sync_catalog(true, cx);
+        }
     }
 
     fn offline_line(&self, bounds: Rect) -> View<Action> {
