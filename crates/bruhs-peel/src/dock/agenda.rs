@@ -440,13 +440,11 @@ impl Sidebar {
         if self.dock.open() {
             return Err("Finish the current edit before opening a meeting note.".into());
         }
-        let note = MeetingNote::find_unique(&self.dock.agenda.notes, id)
-            .map_err(|error| error.to_string())?;
-        let draft = MeetingNoteDraft::edit(note);
+        MeetingNote::find_unique(&self.dock.agenda.notes, id).map_err(|error| error.to_string())?;
         self.dock.agenda.query.clear();
+        self.dock.agenda.leave_folder();
         self.enter_agenda(true, cx);
-        self.dock.agenda.begin(Form::Note(draft), cx);
-        self.inspect_note(cx);
+        self.open_note(id, cx);
         Ok(())
     }
 
@@ -526,6 +524,7 @@ impl Sidebar {
             self.update_form(cmd, meetings, cx);
             return;
         }
+        a.dismiss_note_navigation(&cmd, cx);
         match cmd {
             Edit::Conflict(command) if !meetings && (a.drawer || !a.rail_hidden) => {
                 return self.resolve_invitation(command, cx)
@@ -571,6 +570,7 @@ impl Sidebar {
                 });
                 return;
             }
+            Edit::New if meetings && a.retained_note() => return self.resume_note(cx),
             Edit::New => {
                 a.history.clear(cx);
                 let form = if meetings {

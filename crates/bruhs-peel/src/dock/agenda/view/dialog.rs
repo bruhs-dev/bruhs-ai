@@ -11,7 +11,10 @@ impl Agenda {
             return Some(dialog);
         }
         if !self.link.editing() {
-            if let Some(dialog) = self.history.dialog(bounds, writable && self.form.is_none()) {
+            if let Some(dialog) = self.history.dialog(
+                bounds,
+                writable && self.form.is_none() && !self.viewing_note(),
+            ) {
                 return Some(dialog);
             }
         }
@@ -66,7 +69,7 @@ impl Agenda {
                 n.title.as_str(),
                 n.body.as_str(),
                 n.expected.is_some(),
-                !writable && n.recording_id.is_some(),
+                !writable && (n.expected.is_some() || n.recording_id.is_some()),
             ),
             Form::Event(f) => (
                 "Event",
@@ -192,7 +195,18 @@ impl Agenda {
             if existing {
                 actions.push(button("agenda-delete", "Delete", edit(Edit::Delete)));
             }
-            actions.extend([cancel, button("agenda-save", "Save", edit(Edit::Save))]);
+            actions.push(cancel);
+            if !writable && matches!(form, Form::Note(_)) {
+                fields.push(
+                    label(
+                        "note-read-only",
+                        "Read-only workspace. Copy this draft before closing.",
+                    )
+                    .height(22),
+                );
+            } else {
+                actions.push(button("agenda-save", "Save", edit(Edit::Save)));
+            }
         }
         if let Some(err) = self.error {
             fields.push(label("agenda-error", err).height(46));

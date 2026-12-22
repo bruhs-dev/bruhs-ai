@@ -455,7 +455,8 @@ impl Sidebar {
         let modal = self.dock.open();
         let allowed = self.local_writable()
             && self.workspace_copy.is_none()
-            && self.dock.agenda.form.is_none();
+            && self.dock.agenda.form.is_none()
+            && !self.dock.agenda.viewing_note();
         let library = &self.dock.library;
         let service = library
             .source
@@ -478,6 +479,10 @@ impl Sidebar {
             self.file_meeting(change, cx);
             return;
         }
+        if matches!(cmd, Command::Show(_) | Command::Open(_)) && !modal {
+            a.dismiss_note_page(cx);
+        }
+        let viewing_note = a.viewing_note();
         let h = &mut a.history;
         if h.filing.is_some() {
             return;
@@ -511,7 +516,7 @@ impl Sidebar {
                 cx.cancel(detail::SOURCES);
                 cx.cancel(detail::LOAD);
                 cx.cancel(actions::INSPECT);
-                if a.form.is_some() {
+                if a.form.is_some() || viewing_note {
                     h.summary = None;
                     cx.focus("note-recording");
                     return;

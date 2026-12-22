@@ -173,7 +173,13 @@ impl Sidebar {
             return;
         };
         let form = match target {
-            Target::Note(i) => Some(Form::Note(MeetingNoteDraft::edit(&a.notes[i]))),
+            Target::Note(i) => {
+                if !meetings {
+                    return;
+                }
+                let id = a.notes[i].id.clone();
+                return self.open_note(&id, cx);
+            }
             Target::Event(i) => EventForm::from(&a.events[i], false).map(Form::Event),
             Target::Provider(i) => EventForm::from(&a.provider[i], true).map(Form::Event),
             Target::Task(id) => {
@@ -186,9 +192,6 @@ impl Sidebar {
             f.bind(a, &self.dock.board.items, origin, cx.button_anchor());
         }
         a.begin(form, cx);
-        if meetings {
-            self.inspect_note(cx);
-        }
     }
 
     pub(super) fn handle_calendar_card(&mut self, cmd: &Edit, cx: &mut Context<Action>) -> bool {

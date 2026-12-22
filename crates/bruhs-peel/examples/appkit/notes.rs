@@ -1,11 +1,14 @@
 use super::{
     creation::{capture, replace, type_field},
     local_inbox,
-    mac::{control, draft, enter, find_control, press, schedule_driver, shortcut, test_window},
+    mac::{
+        control, draft, enter, find_control, press, schedule_driver, send_key, shortcut,
+        test_window,
+    },
 };
 use bruhs_peel::chat::{desktop_with_files, DesktopServices, FileStore};
 use dispatch2::{DispatchQueue, DispatchTime};
-use objc2_app_kit::{NSTableView, NSTextField, NSTextView};
+use objc2_app_kit::{NSAccessibility, NSEventModifierFlags, NSTableView, NSTextField, NSTextView};
 use std::{
     fs,
     path::PathBuf,
@@ -37,21 +40,33 @@ impl Scene {
             "meeting-summary",
             "note-recording",
             "note-restore-link",
+            "note-content",
             "agenda-list",
+            "note-content",
+            "agenda-body",
+            "note-keep-editing",
+            "agenda-body",
+            "note-content",
+            "agenda-list",
+            "search-results",
+            "note-content",
             "draft",
         ];
         if find_control(w, ready[step]).is_none() {
             return Some(step);
         }
         let snap = |key| capture(w, &self.dir, key);
-        let saved = || {
+        let workspace = || {
             let data: serde_json::Value = serde_json::from_slice(
                 &fs::read(self.root.path().join("desktop.json")).expect("read workspace"),
             )
             .expect("workspace JSON");
             assert_eq!(data["meeting_cache"]["private"], "kept");
-            data["meeting_notes"][0].clone()
+            data
         };
+        let all = || workspace()["meeting_notes"].clone();
+        let saved = || all()[0].clone();
+        let escape = || send_key(w, "\u{1b}", 53, NSEventModifierFlags::empty());
         match step {
             0 => {
                 let editor = draft(w);
@@ -111,7 +126,7 @@ impl Scene {
                 let list = control(w, "agenda-list")
                     .downcast::<NSTableView>()
                     .expect("notes");
-                assert_eq!(list.numberOfRows(), 1);
+                assert_eq!(list.numberOfRows(), 3);
                 assert!(w.makeFirstResponder(Some(&list)));
                 enter(w);
             }
@@ -122,6 +137,8 @@ impl Scene {
                 if !recording.isEnabled() {
                     return Some(step);
                 }
+                snap("linked");
+                press(w, "note-edit");
                 local_inbox::type_field(w, "agenda-title", "Orchard review · revised");
                 snap("reopened");
                 press(w, "note-recording");
@@ -148,11 +165,141 @@ impl Scene {
                 if !note["recording_id"].is_null() || note["title"] != "Orchard review · revised" {
                     return Some(step);
                 }
+                assert!(find_control(w, "note-recording").is_none());
+                escape();
+            }
+            15 => {
+                let list = control(w, "agenda-list")
+                    .downcast::<NSTableView>()
+                    .expect("notes");
+                assert!(w.firstResponder().as_deref() == Some(&*list));
+                list.selectRowIndexes_byExtendingSelection(
+                    &objc2_foundation::NSIndexSet::indexSetWithIndex(2),
+                    false,
+                );
+                enter(w);
+            }
+            16 => {
+                let content = control(w, "note-content")
+                    .downcast::<NSTextView>()
+                    .expect("note body");
+                assert!(w.firstResponder().as_deref() == Some(&*content));
+                assert!(content.string().to_string().contains("Jules"));
+                assert_eq!(
+                    NSAccessibility::accessibilityLabel(&*content)
+                        .expect("note name")
+                        .to_string(),
+                    "Meeting note content"
+                );
+                assert!(find_control(w, "note-recording").is_none());
+                let edited = control(w, "note-edited")
+                    .downcast::<NSTextField>()
+                    .expect("edited date");
+                assert!(edited
+                    .stringValue()
+                    .to_string()
+                    .starts_with("Edited 2026-04-"));
+                snap("detail");
+                let edit = control(w, "note-edit");
+                assert_eq!(
+                    NSAccessibility::accessibilityLabel(&*edit)
+                        .expect("edit label")
+                        .to_string(),
+                    "Edit note"
+                );
+                assert!(w.makeFirstResponder(Some(&edit)));
+                send_key(w, " ", 49, NSEventModifierFlags::empty());
+            }
+            17 => {
+                snap("edit");
+                local_inbox::type_field(w, "agenda-title", "");
+                let field = control(w, "agenda-body")
+                    .downcast::<NSTextView>()
+                    .expect("edit note body");
+                assert!(w.makeFirstResponder(Some(&field)));
+                replace(&field, "Wednesday planting list 🍊");
+                press(w, "agenda-save");
+                control(w, "agenda-error");
+                snap("invalid");
+                escape();
+            }
+            18 => {
+                assert!(w.firstResponder().as_deref() == Some(&*control(w, "note-keep-editing")));
+                press(w, "note-keep-editing");
+            }
+            19 => {
+                let body = control(w, "agenda-body")
+                    .downcast::<NSTextView>()
+                    .expect("retained text");
+                assert_eq!(body.string().to_string(), "Wednesday planting list 🍊");
+                local_inbox::type_field(w, "agenda-title", "Orchard review");
+                press(w, "agenda-cancel");
+                snap("keep");
+                press(w, "note-pause");
+                snap("retained");
+                press(w, "note-back");
+                assert!(all()[2]["body"]
+                    .as_str()
+                    .expect("original note")
+                    .contains("Jules"));
+                press(w, "note-resume");
+                let resumed = control(w, "agenda-body")
+                    .downcast::<NSTextView>()
+                    .expect("resumed draft");
+                assert_eq!(resumed.string().to_string(), "Wednesday planting list 🍊");
+                press(w, "agenda-save");
+            }
+            20 => {
+                let notes = all();
+                if notes[2]["body"] != "Wednesday planting list 🍊" {
+                    return Some(step);
+                }
+                assert_eq!(notes[2]["id"], "april");
+                assert_eq!(notes[1]["body"], "Leave the existing plan alone.");
+                assert!(notes[2]["recording_id"].is_null());
+                w.setContentSize(objc2_foundation::NSSize::new(460., 480.));
+                snap("compact");
+                escape();
+            }
+            21 => {
+                let list = control(w, "agenda-list")
+                    .downcast::<NSTableView>()
+                    .expect("returned list");
+                assert_eq!(list.selectedRow(), 2);
+                assert!(w.firstResponder().as_deref() == Some(&*list));
+                w.setContentSize(objc2_foundation::NSSize::new(1280., 820.));
+                assert!(shortcut(w, "f", 3, true));
+                local_inbox::type_field(w, "search-query", "Wednesday planting list");
+            }
+            22 => enter(w),
+            23 => {
+                let content = control(w, "note-content")
+                    .downcast::<NSTextView>()
+                    .expect("search result");
+                assert_eq!(content.string().to_string(), "Wednesday planting list 🍊");
+                assert!(find_control(w, "note-recording").is_none());
+                snap("restored");
+                press(w, "note-file");
+                local_inbox::type_field(w, "meeting-folder-name", "Orchard");
+                snap("folder");
+                press(w, "meeting-folder-save");
+                control(w, "note-content");
+                println!("AppKit note identity, validation, edit recovery, row selection and Search passed");
                 assert!(shortcut(w, "k", 40, false));
                 type_field(w, "command-query", "Search commands and threads", "Threads");
                 enter(w);
             }
-            15 => {
+            24 => {
+                let data = workspace();
+                let folder = &data["meeting_folders"][0];
+                if folder.is_null() {
+                    return Some(step);
+                }
+                assert_eq!(folder["name"], "Orchard");
+                assert_eq!(
+                    folder["items"],
+                    serde_json::json!([{"kind":"note","id":"april"}])
+                );
                 assert_eq!(draft(w).string().to_string(), "Keep this draft");
                 return None;
             }
@@ -195,7 +342,10 @@ pub(super) fn run(dir: PathBuf) -> std::io::Result<()> {
     fs::write(
         &path,
         serde_json::to_vec(&serde_json::json!({
-            "threads":[],"meeting_notes":[],"meeting_cache":{"private":"kept","records":{
+            "threads":[],"meeting_notes":[
+            {"id":"other","title":"Orchard review","body":"Leave the existing plan alone.","created_at":1,"updated_at":2},
+            {"id":"april","title":"Orchard review","body":"Confirm planting dates with Jules.\n\nOrder supplies before Friday 🍊","created_at":1775664000000_i64,"updated_at":1775664000000_i64}
+        ],"meeting_cache":{"private":"kept","records":{
                 "april":{"id":"april","title":"Planning review","started_at_ms":1775664000000.0,"created_at":1,"updated_at":1,"status":"ended"},
                 "may":{"id":"may","title":"Planning review","started_at_ms":1778256000000.0,"created_at":2,"updated_at":2,"status":"ended"}
             },"transcripts":{"april":[

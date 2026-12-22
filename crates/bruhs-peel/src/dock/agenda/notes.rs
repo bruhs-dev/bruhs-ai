@@ -1,4 +1,6 @@
 use super::*;
+mod detail;
+mod retained;
 use bruhs_models::Meeting;
 use std::path::PathBuf;
 
@@ -17,6 +19,10 @@ enum Purpose {
 
 #[derive(Clone)]
 pub(crate) enum Command {
+    Pause(u64),
+    Resume(u64),
+    Edit(u64, bool),
+    Back(u64),
     New(u64),
     Loaded(u64, Option<Arc<Meeting>>),
     Remove(u64),
@@ -37,6 +43,8 @@ pub(super) fn new_action(row: u64) -> Action {
 
 #[derive(Default)]
 pub(super) struct State {
+    retained: Option<retained::Retained>,
+    detail: Option<detail::Detail>,
     origin: Option<String>,
     pending: Option<Purpose>,
     sequence: u64,
@@ -56,6 +64,7 @@ impl State {
             cx.cancel(READ);
         }
         *self = Self {
+            retained: self.retained.take(),
             sequence: self.sequence.wrapping_add(1),
             ..Self::default()
         };
@@ -114,14 +123,14 @@ impl State {
             return false;
         };
         let dirty = if let Some(original) = &note.expected {
-            original.recording_id.is_some()
-                && (note.title != original.title
-                    || note.body != original.body
-                    || note.recording_id != original.recording_id)
+            note.title != original.title
+                || note.body != original.body
+                || note.recording_id != original.recording_id
         } else {
-            self.editing() && (!note.title.is_empty() || !note.body.is_empty())
+            !note.title.is_empty() || !note.body.is_empty()
         };
-        let dirty = dirty || filing && (self.editing() || note.recording_id.is_some());
+        let dirty = dirty
+            || filing && (self.editing() || self.detail.is_some() || note.recording_id.is_some());
         if dirty {
             self.discard = true;
             cx.focus(KEEP);
@@ -135,19 +144,23 @@ impl State {
         }
         let (heading_text, dismiss, controls) = if self.discard {
             let keep = action(Command::Keep(self.sequence));
-            (
-                "Discard changes to this note?",
-                keep.clone(),
-                row([
-                    button(KEEP, "Keep editing", keep),
-                    appearance::destructive(
-                        "note-discard",
-                        "Discard",
-                        action(Command::Discard(self.sequence)),
-                    ),
-                ])
-                .gap(8),
-            )
+            let mut choices = vec![button(KEEP, "Keep editing", keep.clone())];
+            if self.detail.is_some() {
+                choices.push(
+                    button(
+                        "note-pause",
+                        "Keep draft",
+                        action(Command::Pause(self.sequence)),
+                    )
+                    .accessibility("Keep draft until the app closes"),
+                );
+            }
+            choices.push(appearance::destructive(
+                "note-discard",
+                "Discard",
+                action(Command::Discard(self.sequence)),
+            ));
+            ("Discard changes to this note?", keep, row(choices).gap(8))
         } else {
             let cancel = action(Command::Cancel(self.sequence));
             (
@@ -156,8 +169,20 @@ impl State {
                 button(CANCEL, "Cancel", cancel),
             )
         };
-        let width = (bounds.width - 24.).clamp(0., 390.);
-        let height = (bounds.height - 24.).clamp(0., 112.);
+        let retain = self.discard && self.detail.is_some();
+        let width = (bounds.width - 24.).clamp(0., if retain { 448. } else { 390. });
+        let height = (bounds.height - 24.).clamp(0., if retain { 148. } else { 112. });
+        let mut body = vec![heading("note-check-title", heading_text).height(30)];
+        if retain {
+            body.push(
+                label(
+                    "note-draft-lifetime",
+                    "Kept drafts last until you close the app.",
+                )
+                .height(24),
+            );
+        }
+        body.push(controls.height(34));
         Some(Dialog {
             bounds: Rect {
                 x: (bounds.width - width) / 2.,
@@ -165,14 +190,11 @@ impl State {
                 width,
                 height,
             },
-            body: column([
-                heading("note-check-title", heading_text).height(30),
-                controls.height(34),
-            ])
-            .gap(12)
-            .padding(16)
-            .background(appearance::theme().surface)
-            .corner_radius(12),
+            body: column(body)
+                .gap(12)
+                .padding(16)
+                .background(appearance::theme().surface)
+                .corner_radius(12),
             dismiss,
         })
     }
@@ -237,14 +259,30 @@ impl State {
     }
 }
 
+impl Agenda {
+    fn note_recording(&self) -> Option<&str> {
+        match &self.form {
+            Some(Form::Note(note)) => note.recording_id.as_deref(),
+            Some(Form::Event(_)) => None,
+            None => self.saved_note()?.recording_id.as_deref(),
+        }
+    }
+
+    pub(super) fn dismiss_note_navigation(&mut self, cmd: &Edit, cx: &mut Context<Action>) {
+        if matches!(cmd, Edit::Search(_) | Edit::Upcoming { .. } | Edit::New) {
+            self.dismiss_note_page(cx);
+        }
+    }
+}
+
 impl Sidebar {
     pub(super) fn inspect_note(&mut self, cx: &mut Context<Action>) {
         let a = &mut self.dock.agenda;
-        a.link.clear(cx);
-        if let (Some(Form::Note(note)), Some(path)) = (&a.form, self.dock.library.source.clone()) {
-            if let Some(id) = note.recording_id.clone() {
-                a.link.load(path, id, None, Purpose::Check, cx);
-            }
+        if let (Some(id), Some(path)) = (
+            a.note_recording().map(str::to_owned),
+            self.dock.library.source.clone(),
+        ) {
+            a.link.load(path, id, None, Purpose::Check, cx);
         }
     }
 
@@ -252,6 +290,7 @@ impl Sidebar {
         let writable = self.local_writable();
         let path = self.dock.library.source.clone();
         let a = &mut self.dock.agenda;
+        let recording = a.note_recording().map(str::to_owned);
         let link = &mut a.link;
         match cmd {
             Command::Loaded(sequence, result) if sequence == link.sequence => {
@@ -265,8 +304,13 @@ impl Sidebar {
                             cx.announce("Recording unavailable. Refresh saved meetings.");
                         }
                         Purpose::Save | Purpose::Show => {
-                            a.error = Some(STALE);
-                            cx.focus("agenda-title");
+                            if a.form.is_none() {
+                                link.available = None;
+                                cx.focus("note-content");
+                            } else {
+                                a.error = Some(STALE);
+                                cx.focus("agenda-title");
+                            }
                         }
                         Purpose::Check => link.available = None,
                     }
@@ -286,12 +330,10 @@ impl Sidebar {
                             cx,
                         );
                     }
-                    Purpose::Check if matches!(&a.form,Some(Form::Note(note)) if note.recording_id.as_ref()==Some(&meeting.id)) =>
-                    {
+                    Purpose::Check if recording.as_ref() == Some(&meeting.id) => {
                         link.available = Some((meeting.title.clone(), meeting.started_at_ms));
                     }
-                    Purpose::Show if matches!(&a.form,Some(Form::Note(note)) if note.recording_id.as_ref()==Some(&meeting.id)) =>
-                    {
+                    Purpose::Show if recording.as_ref() == Some(&meeting.id) => {
                         a.history.preview(Arc::unwrap_or_clone(meeting), cx);
                     }
                     Purpose::Save
@@ -302,6 +344,11 @@ impl Sidebar {
                         self.apply_form(false, true, cx);
                     }
                     _ => cx.announce("The recording or workspace changed. No note was saved."),
+                }
+            }
+            Command::Pause(sequence) if link.discard && sequence == link.sequence && writable => {
+                if let Some(path) = path {
+                    a.retain_note(path, cx);
                 }
             }
             Command::Keep(sequence) if link.discard && sequence == link.sequence => {
@@ -318,11 +365,33 @@ impl Sidebar {
                 cx.cancel(READ);
                 if a.form.is_some() {
                     cx.focus("agenda-title");
+                } else if link.detail.is_some() {
+                    cx.focus("note-recording");
                 } else {
                     a.history.restore_focus(cx);
                 }
             }
-            _ if link.blocked() || a.confirm => {}
+            _ if link.blocked()
+                || a.confirm
+                || (link.detail.is_some() && a.history.summary.is_some()) => {}
+            Command::Resume(sequence) if sequence == link.sequence => self.resume_note(cx),
+            Command::Back(editor) if editor == a.editor_id && a.form.is_none() => {
+                a.back_to_notes(cx)
+            }
+            Command::Edit(editor, folders)
+                if writable && editor == a.editor_id && a.form.is_none() =>
+            {
+                if link.retained.is_some() {
+                    self.resume_note(cx);
+                } else if folders && a.meeting_folders.is_empty() {
+                    a.create_note_folder(cx);
+                } else {
+                    a.edit_saved_note(folders, cx)
+                }
+            }
+            Command::New(_) if link.retained.is_some() => {
+                cx.announce("Resume and finish your unsaved note first.")
+            }
             Command::New(row) if writable && a.form.is_none() => {
                 let (Some(path), Some((id, started))) = (path, a.history.recording(row)) else {
                     return;
@@ -332,12 +401,9 @@ impl Sidebar {
             Command::Show(editor)
                 if a.editor_id == editor && !link.editing() && a.history.summary.is_none() =>
             {
-                let (Some(Form::Note(note)), Some(path), Some((_, started))) =
-                    (&a.form, path, &link.available)
-                else {
-                    return;
-                };
-                if let Some(id) = note.recording_id.clone() {
+                if let (Some(id), Some(path), Some((_, started))) =
+                    (recording, path, &link.available)
+                {
                     link.load(path, id, Some(*started), Purpose::Show, cx);
                 }
             }

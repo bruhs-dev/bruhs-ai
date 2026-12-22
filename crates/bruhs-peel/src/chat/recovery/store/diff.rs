@@ -9,6 +9,7 @@ use std::{
     sync::Arc,
 };
 
+mod meeting_notes;
 mod scripts;
 mod shortcuts;
 
@@ -264,6 +265,10 @@ fn merge(
             continue;
         }
         let current = present(saved.and_then(|saved| saved.get(name)));
+        if name == "meeting_notes" {
+            edit.set(name, meeting_notes::merge(old, value, current)?);
+            continue;
+        }
         if name == "meeting_folders" {
             let previous: Vec<bruhs_models::MeetingFolder> = old
                 .map(|v| serde_json::from_value(v.clone()))

@@ -192,6 +192,9 @@ impl Agenda {
         };
         self.confirm = false;
         self.error = None;
+        if self.return_to_note(cx) {
+            return;
+        }
         let returning = self.link.editing();
         self.link.clear(cx);
         if returning {
@@ -266,11 +269,13 @@ impl Sidebar {
                     return;
                 }
             }
-            if read_only
-                && matches!(form,Form::Note(note) if note.recording_id.is_some())
-                && !matches!(cmd, Edit::Cancel)
-            {
-                return;
+            if let Form::Note(note) = form {
+                let scratch_edit = note.expected.is_none()
+                    && note.recording_id.is_none()
+                    && matches!(cmd, Edit::Title(_) | Edit::Body(_));
+                if read_only && !scratch_edit && !matches!(cmd, Edit::Cancel) {
+                    return;
+                }
             }
             a.error = None;
             match cmd {

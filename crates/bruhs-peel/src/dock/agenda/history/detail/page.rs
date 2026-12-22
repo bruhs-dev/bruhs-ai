@@ -10,7 +10,7 @@ impl Agenda {
                 .history
                 .summary
                 .as_ref()
-                .is_some_and(|d| d.panel.is_some() || d.confirming_delete())
+                .is_some_and(|d| !d.saved || d.panel.is_some() || d.confirming_delete())
     }
 
     pub(in crate::dock::agenda) fn blocks_detail_action(
@@ -45,6 +45,7 @@ impl Sidebar {
             .summary
             .as_ref()
             .map(|_| command(Command::Close))
+            .or_else(|| self.dock.agenda.note_back())
     }
 
     pub(in crate::dock) fn saved_meeting_page(
@@ -53,6 +54,9 @@ impl Sidebar {
         bounds: Rect,
     ) -> Option<View<Action>> {
         let agenda = &self.dock.agenda;
+        if let Some(view) = self.saved_note_page(compact, bounds) {
+            return Some(view);
+        }
         let detail = agenda
             .history
             .summary

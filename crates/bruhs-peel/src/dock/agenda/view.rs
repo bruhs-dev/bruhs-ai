@@ -719,6 +719,11 @@ impl Sidebar {
         } else {
             bar.height(32)
         }];
+        if meetings {
+            if let Some(resume) = a.resume_button() {
+                body.push(resume);
+            }
+        }
         if !sidebar && !docked {
             body.push(edge(
                 row([
