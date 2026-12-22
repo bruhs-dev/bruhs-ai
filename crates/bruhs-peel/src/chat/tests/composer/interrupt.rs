@@ -18,6 +18,10 @@ fn interrupt_insets_the_stop_glyph_and_keeps_the_footer_still_while_typing() {
     assert!(!style.icon_only);
     assert_eq!(style.svg_spacing + 2, 6);
     let glyph = style.svg.expect("stop glyph");
+    assert!(
+        glyph == crate::appearance::icon(crate::icons::SQUARE, "").bytes,
+        "Interrupt should use the shared outline square"
+    );
     let bounds = interrupt.bounds;
     assert!(ui.hover_at(Some((bounds.x + 12., bounds.y + 12.))));
     assert!(ui.hover_at(None));

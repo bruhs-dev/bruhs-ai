@@ -5,7 +5,6 @@ use peel::{button, ControlStyle, Rgb, TextStyle, View};
 
 pub(crate) const STOP_GAP: u16 = if cfg!(target_os = "macos") { 6 } else { 4 };
 const ACTION_WIDTH: u16 = 72;
-const STOP_GLYPH: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 12 12"><rect width="12" height="12" rx="3" fill="black"/></svg>"#;
 
 pub(crate) fn stop_control(
     control: View<Action>,
@@ -32,7 +31,7 @@ pub(crate) fn stop_control(
                 ..appearance::small_action()
             },
             radius,
-            svg: Some(STOP_GLYPH),
+            svg: Some(appearance::icon(icons::SQUARE, "").bytes),
             svg_size: Some(12),
             icon_only,
             leading: !icon_only,
