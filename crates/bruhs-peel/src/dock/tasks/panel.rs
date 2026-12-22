@@ -268,6 +268,11 @@ fn select(key: Key, value: String, name: &str, action: Action, tones: &Tones) ->
         )),
         ..Default::default()
     });
+    let control = if key == "task-dependencies" {
+        planning::dependency_navigation(control)
+    } else {
+        control
+    };
     framed(row([spacer().width(SELECT_INSET), control]).gap(0), tones)
 }
 
@@ -336,31 +341,12 @@ impl Board {
                     ..Default::default()
                 })
         };
-        let mut rows = Vec::new();
-        let mut current_row = Vec::new();
-        let mut used = 0;
-        for &status in Status::all() {
-            let w = chip_width(status);
-            let needed = if current_row.is_empty() {
-                w
-            } else {
-                used + CHIP_GAP + w
-            };
-            if !current_row.is_empty() && needed > width {
-                current_row.push(spacer());
-                rows.push(
-                    row(std::mem::take(&mut current_row))
-                        .gap(CHIP_GAP)
-                        .height(CHIP_HEIGHT),
-                );
-                used = w;
-            } else {
-                used = needed;
-            }
-            current_row.push(chip(status));
-        }
-        current_row.push(spacer());
-        rows.push(row(current_row).gap(CHIP_GAP).height(CHIP_HEIGHT));
+        let rows = chip_rows(
+            width,
+            Status::all()
+                .iter()
+                .map(|&status| (chip_width(status), chip(status))),
+        );
         let count = u16::try_from(rows.len()).unwrap_or(u16::MAX);
         let height = count * (CHIP_HEIGHT + CHIP_GAP) - CHIP_GAP;
         inset(column(rows).gap(CHIP_GAP).height(height)).height(height)
@@ -503,6 +489,9 @@ impl Board {
         ));
         if self.inline_planning {
             body.push(planning(&task.planning, &tones));
+            if let Some((links, height)) = self.planning_links(key, task, content) {
+                body.push(inset(links).height(height));
+            }
         } else {
             body.push(
                 inset(
@@ -774,4 +763,36 @@ fn planning(plan: &WorkItemPlanning, tones: &Tones) -> View<Action> {
     ])
     .gap(PLANNING_GAP)
     .height(1 + 18 + 28 + 2 * pair + 5 * PLANNING_GAP)
+}
+
+pub(super) fn chip_rows(
+    width: u16,
+    chips: impl IntoIterator<Item = (u16, View<Action>)>,
+) -> Vec<View<Action>> {
+    let mut rows = Vec::new();
+    let mut current_row = Vec::new();
+    let mut used = 0;
+    for (w, chip) in chips {
+        let needed = if current_row.is_empty() {
+            w
+        } else {
+            used + CHIP_GAP + w
+        };
+        if !current_row.is_empty() && needed > width {
+            current_row.push(spacer());
+            rows.push(
+                row(std::mem::take(&mut current_row))
+                    .gap(CHIP_GAP)
+                    .height(CHIP_HEIGHT),
+            );
+            used = w;
+        } else {
+            used = needed;
+        }
+        current_row.push(chip);
+    }
+    current_row.push(spacer());
+    rows.push(row(current_row).gap(CHIP_GAP).height(CHIP_HEIGHT));
+
+    rows
 }

@@ -162,6 +162,7 @@ pub(crate) struct Board {
     source_loading: bool,
     confirmation: Option<Confirmation>,
     planning: Option<planning::Sheet>,
+    next_dependency: u64,
     menu: Option<panel::OpenMenu>,
     docked: bool,
     detail_only: bool,

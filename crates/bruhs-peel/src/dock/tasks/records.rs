@@ -475,3 +475,136 @@ fn task_source_meeting_pages_linked_tasks_and_rejects_a_stale_key() {
     assert!(ui.input("meeting-linked-tasks", Input::Open(last)));
     assert_eq!(text(&ui, "task-body"), "Task t100");
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn task_planning_reveals_and_removes_the_named_dependency_without_losing_scheduled_blocks() {
+    let mut ui = visit(|app, cx| {
+        let task = Arc::make_mut(&mut Arc::make_mut(&mut app.dock.board.items)[1]);
+        task.planning.dependency_ids = vec!["missing".into(), "one".into()];
+        task.planning.time_block_event_ids = vec!["a".into(), "b".into()];
+        app.open_task_record("two", cx).unwrap();
+    });
+    ui.resize(1280., 900.);
+    assert!(
+        ui.node("task-dependency-0").is_some(),
+        "Task details must expose removable dependencies beside the picker"
+    );
+    assert_eq!(
+        ui.node("task-dependency-0").unwrap().control.name(),
+        "Missing task"
+    );
+    assert_eq!(
+        ui.node("task-dependency-1").unwrap().control.name(),
+        "Review"
+    );
+    let first = ui.node("task-dependency-0").unwrap().bounds;
+    let second = ui.node("task-dependency-1").unwrap().bounds;
+    assert_eq!(first.y, second.y);
+    assert!(first.x + first.width <= second.x);
+    assert!(ui.input("task-dependencies", Input::Down));
+    assert_eq!(ui.take_focus(), Some("task-dependency-0"));
+    assert!(ui.input("task-dependency-0", Input::Right));
+    assert_eq!(ui.take_focus(), Some("task-dependency-1"));
+    assert!(ui.input("task-dependency-1", Input::Up));
+    assert_eq!(ui.take_focus(), Some("task-dependency-0"));
+    let blocks = "Scheduled in 2 focus block(s)";
+    assert_eq!(ui.node("task-focus-blocks").unwrap().control.name(), blocks);
+    let Control::Button { action, .. } = &ui.node("task-dependency-0").unwrap().control else {
+        panic!("expected remove button");
+    };
+    let stale = action.clone();
+    assert!(ui.input("task-dependency-0", Input::Activate));
+    assert_eq!(ui.take_focus(), Some("task-dependencies"));
+    ui.dispatch(stale);
+    assert_eq!(
+        ui.node("task-dependency-0").unwrap().control.name(),
+        "Review"
+    );
+    assert!(ui.node("task-dependency-1").is_none());
+    assert_eq!(
+        ui.model().0.dock.board.items[1].planning.dependency_ids,
+        ["one"]
+    );
+    ui.resize(390., 570.);
+    assert!(ui.input("task-planning", Input::Activate));
+    assert_eq!(ui.node("task-focus-blocks").unwrap().control.name(), blocks);
+    assert!(ui.input("task-dependency-0", Input::Activate));
+    assert_eq!(ui.take_focus(), Some("task-dependencies"));
+    assert!(ui.node("task-dependency-0").is_none());
+    let plan = &ui.model().0.dock.board.items[1].planning;
+    assert!(plan.dependency_ids.is_empty());
+    assert_eq!(plan.time_block_event_ids, ["a", "b"]);
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn task_planning_ignores_old_remove_rows_and_cross_task_actions() {
+    let mut ui = visit(|app, cx| {
+        for t in Arc::make_mut(&mut app.dock.board.items) {
+            Arc::make_mut(t).planning.dependency_ids = vec!["missing".into(), "retired".into()];
+        }
+        app.open_task_record("two", cx).unwrap();
+    });
+    ui.resize(1280., 1100.);
+    assert!(ui.node("task-focus-blocks").is_none());
+    let Control::Button { action, .. } = &ui.node("task-dependency-0").unwrap().control else {
+        panic!("remove button")
+    };
+    let stale = action.clone();
+    assert!(ui.input("task-dependencies", Input::Activate));
+    let remove = |ui: &Session<Visit>| {
+        let Control::List { rows, activate, .. } =
+            &ui.node("task-remove-dependency").unwrap().control
+        else {
+            panic!("remove menu")
+        };
+        activate(rows.items()[0].id)
+    };
+    let action = remove(&ui);
+    ui.dispatch(action.clone());
+    assert!(ui.input("task-dependencies", Input::Activate));
+    ui.dispatch(action);
+    assert!(ui.node("task-remove-dependency").is_some());
+    assert_eq!(
+        ui.model().0.dock.board.items[1].planning.dependency_ids,
+        ["retired"]
+    );
+    assert!(ui.dismiss_dialog());
+    assert!(ui.input("board-done", Input::Open(0)));
+    assert_eq!(text(&ui, "task-body"), "Task one");
+    ui.dispatch(stale);
+    assert_eq!(
+        ui.model().0.dock.board.items[0].planning.dependency_ids,
+        ["missing", "retired"]
+    );
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn task_planning_can_reach_all_dependencies_and_cancel_the_picker_without_writing() {
+    let mut ui = visit(|app, cx| {
+        let task = Arc::make_mut(&mut Arc::make_mut(&mut app.dock.board.items)[1]);
+        task.planning.dependency_ids = (0..20).map(|i| format!("outside-{i}")).collect();
+        app.open_task_record("two", cx).unwrap();
+    });
+    ui.resize(1280., 1100.);
+    let original = ui.model().0.dock.board.items[1].clone();
+    assert!(ui.input("task-all-dependencies", Input::Activate));
+    let Control::List { rows, .. } = &ui.node("task-add-dependency").unwrap().control else {
+        panic!("add menu")
+    };
+    let placeholder = rows.items()[0].id;
+    assert_eq!(rows.items()[0].label.as_ref(), "Add dependency…");
+    assert!(ui.input("task-add-dependency", Input::Open(placeholder)));
+    assert!(Arc::ptr_eq(&original, &ui.model().0.dock.board.items[1]));
+    assert!(ui.input("task-all-dependencies", Input::Activate));
+    let Control::List { rows, .. } = &ui.node("task-remove-dependency").unwrap().control else {
+        panic!("remove menu")
+    };
+    assert_eq!(rows.items().len(), 20);
+    let key = rows.items()[19].id;
+    assert!(ui.input("task-remove-dependency", Input::Open(key)));
+    let plan = &ui.model().0.dock.board.items[1].planning;
+    assert_eq!(plan.dependency_ids, original.planning.dependency_ids[..19]);
+}

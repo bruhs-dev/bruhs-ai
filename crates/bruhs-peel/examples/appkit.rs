@@ -189,6 +189,9 @@ mod shortcuts;
 #[path = "appkit/task_details.rs"]
 mod task_details;
 #[cfg(target_os = "macos")]
+#[path = "appkit/task_planning.rs"]
+mod task_planning;
+#[cfg(target_os = "macos")]
 #[path = "appkit/task_scroll.rs"]
 mod task_scroll;
 #[cfg(target_os = "macos")]
@@ -391,6 +394,9 @@ fn main() -> std::io::Result<()> {
             Some("--dock") => return dock::run(args.next().map(Into::into)),
             Some("--task-details") => {
                 return task_details::run(args.next().expect("capture directory").into())
+            }
+            Some("--task-planning") => {
+                return task_planning::run(args.next().expect("capture directory").into())
             }
             Some("--task-scroll") => {
                 return task_scroll::run(args.next().expect("capture directory").into())
