@@ -3,6 +3,7 @@ use bruhs_models::{reactive::*, AutomationState, EpochMs};
 use peel::TextSnapshot;
 use std::sync::Arc;
 mod service;
+mod threads;
 pub use service::AutomationHost;
 #[cfg(target_os = "macos")]
 pub use service::{ComputerFeed, FeedConnector, ScreenUpdate};
@@ -47,6 +48,7 @@ pub(crate) enum Edit {
     Timing(Timing),
     Day(u8),
     Branch(branches::Change),
+    Thread(threads::Change),
     Workspace(checkout::Change),
     ChooseDestination,
     SetDestination(u64),
@@ -194,6 +196,9 @@ impl Automations {
         let Some(form) = &mut self.editor else { return };
         // Model lookup belongs to the editor even while a nested picker owns input.
         if !matches!(event, Edit::Models(..)) {
+            if form.thread_picker.is_some() || matches!(event, Edit::Thread(_)) {
+                return self.thread_event(event, cx);
+            }
             if form.choosing_destination {
                 form.destination_event(event, cx);
                 return;
@@ -245,7 +250,7 @@ impl Automations {
                 }
             }
             Edit::Cancel => {
-                if matches!(form.plan, Some(Intent::Save(_))) {
+                if matches!(form.plan, Some(Intent::Save(..))) {
                     form.plan = None;
                     form.error = None;
                     cx.focus("automation-title");

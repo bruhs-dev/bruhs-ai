@@ -5,12 +5,10 @@ const OPEN: Key = "automation-destination";
 
 fn hint(mode: TaskConversation) -> &'static str {
     match mode {
-        TaskConversation::NewThread => "Each run opens a new thread with this model and workspace.",
-        TaskConversation::Continue => {
-            "The first run creates a thread. Later runs continue the conversation."
-        }
+        TaskConversation::NewThread => "Open a new thread with this model and workspace.",
+        TaskConversation::Continue => "The first run creates a thread. Later runs continue it.",
         TaskConversation::FreshSession => "Each run starts a fresh session in the same thread.",
-        TaskConversation::Agent => "Runs use the agent’s own conversation in the project folder.",
+        TaskConversation::Agent => "Use the agent’s conversation in the project folder.",
     }
 }
 
@@ -19,8 +17,13 @@ impl Editor {
         let title = format!("Destination · {}", self.destination.label());
         if self.can_change_destination {
             children.push(button(OPEN, title, edit(Edit::ChooseDestination)).height(32));
-            children
-                .push(view::note("automation-destination-hint", hint(self.destination)).height(38));
+            if self.can_pick_thread() {
+                self.thread_fields(children);
+            } else {
+                children.push(
+                    view::note("automation-destination-hint", hint(self.destination)).height(38),
+                );
+            }
         } else {
             children.push(view::note("automation-destination-fixed", title).height(38));
         }
@@ -37,7 +40,7 @@ impl Editor {
 
     pub(super) fn destination_dialog(&self, bounds: Rect) -> Dialog<Action> {
         let width = (bounds.width - 24.).clamp(0., 540.);
-        let height = (bounds.height - 24.).clamp(0., 370.);
+        let height = (bounds.height - 24.).clamp(0., 420.);
         let rows = Rows::new(
             (0..)
                 .zip(TaskConversation::ALL)

@@ -30,6 +30,9 @@ pub(super) struct Editor {
     pub choosing_destination: bool,
     pub can_change_destination: bool,
     pub delete_with_thread: bool,
+    pub threads_available: bool,
+    pub thread: Option<Arc<threads::Binding>>,
+    pub thread_picker: Option<threads::Picker>,
     pub branches: Option<branches::Picker>,
     pub workspace: Option<checkout::Workspace>,
     pub timing: Timing,
@@ -152,6 +155,13 @@ impl Editor {
             id,
             new,
             locked,
+            threads_available: !locked
+                && snapshot.selected_task_threads.is_some()
+                && !snapshot
+                    .task_threads
+                    .contains_key(&original.subscription.id),
+            thread: None,
+            thread_picker: None,
             branches: None,
             destination: original.subscription.task_conversation,
             choosing_destination: false,
@@ -192,6 +202,7 @@ impl Editor {
 
     pub(super) fn bind_routine(&mut self, owner: &ReactiveAgent) {
         self.locked = true;
+        self.threads_available = false;
         self.model.clone_from(&owner.model);
         self.original.agent.clone_from(owner);
         self.original.subscription.agent_id.clone_from(&owner.id);
@@ -285,7 +296,7 @@ impl Editor {
         {
             return Err("Shorten the title or prompt before saving.".into());
         }
-        if self.checking || !self.models.contains(&self.model) {
+        if self.checking || !self.model_available() {
             return Err("Choose an available model for this project.".into());
         }
         let mut task = self.original.clone();
@@ -304,17 +315,26 @@ impl Editor {
         }
         task.source.kind = self.kind()?;
         task.subscription.task_conversation = self.destination;
-        if self.destination.is_agent() && self.can_change_destination {
+        let binding = self.selected_thread();
+        if let Some(binding) = binding {
+            binding.apply(&mut task, &self.prompt);
+            if self.original.enabled() && !task.agent.enabled {
+                return Err("Pause this task before moving it to an inactive conversation.".into());
+            }
+            if task.subscription.instructions.chars().count() > MAX_TEXT_CHARS {
+                return Err("Shorten the task instructions before saving.".into());
+            }
+        } else if self.destination.is_agent() && self.can_change_destination {
             task.subscription.task_checkout = TaskCheckout::Project;
         } else if let Some(workspace) = &self.workspace {
             task.subscription.task_checkout = workspace.build()?;
         }
         task.subscription.task_title = Some(title);
-        Ok(Intent::Save(Box::new(task)))
+        Ok(Intent::Save(Box::new(task), binding.cloned()))
     }
 
     pub fn next_model(&mut self) {
-        if self.locked || self.models.is_empty() {
+        if self.locked || self.selected_thread().is_some() || self.models.is_empty() {
             return;
         }
         let index = self

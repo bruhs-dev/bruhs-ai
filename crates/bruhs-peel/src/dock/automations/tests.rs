@@ -11,6 +11,8 @@ const PROJECT: &str = "/synthetic/orchard";
 #[derive(Default)]
 struct Host {
     snapshot: Mutex<ReactiveSnapshot>,
+    conversations: Mutex<Vec<TaskThreadChoice>>,
+    hide_binding: AtomicBool,
     untrusted: AtomicBool,
     unavailable: AtomicBool,
     fail: AtomicBool,
@@ -28,6 +30,18 @@ impl AutomationHost for Host {
         } else {
             WriterCatalog::saved_model_metadata()
         })
+    }
+    fn task_threads(&self, project: &str, query: &str) -> Result<Vec<TaskThreadChoice>, String> {
+        assert!(self.trusted(project));
+        let needle = query.to_lowercase();
+        Ok(self
+            .conversations
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|c| c.title.to_lowercase().contains(&needle))
+            .cloned()
+            .collect())
     }
     fn base_branches(&self, project: &str) -> Result<Vec<String>, String> {
         assert_eq!(project, PROJECT);
@@ -68,8 +82,35 @@ impl AutomationHost for Host {
                 automation,
                 enabled,
                 signing_secret: None,
-                destination: None,
+                destination,
             } => {
+                if let Some(change) = destination {
+                    let (thread_id, desktop) = match change {
+                        TaskDestinationEdit::Desktop { thread_id } => (thread_id, true),
+                        TaskDestinationEdit::Existing { thread_id } => (thread_id, false),
+                        TaskDestinationEdit::FirstRun { .. } => panic!("unexpected detach"),
+                    };
+                    let choice = self
+                        .conversations
+                        .lock()
+                        .unwrap()
+                        .iter()
+                        .find(|c| c.thread_id == thread_id)
+                        .unwrap()
+                        .clone();
+                    assert_eq!(desktop, choice.desktop_model.is_some());
+                    assert_eq!(automation.agent.id, choice.agent_id);
+                    assert_eq!(automation.subscription.agent_id, choice.agent_id);
+                    assert_eq!(automation.subscription.task_checkout, choice.checkout);
+                    if !self.hide_binding.load(Ordering::SeqCst) {
+                        let id = automation.subscription.id.clone();
+                        data.task_threads.insert(id.clone(), thread_id);
+                        data.selected_task_threads
+                            .as_mut()
+                            .unwrap()
+                            .insert(id, choice);
+                    }
+                }
                 assert_eq!(enabled, automation.enabled());
                 assert!(!automation.subscription.auto_run);
                 data.agents.retain(|a| a.id != automation.agent.id);
@@ -153,7 +194,7 @@ fn fixture() -> ReactiveSnapshot {
     form.models.push(form.model.clone());
     form.change(Field::Title, "Harvest".into());
     form.change(Field::Prompt, "Check apples".into());
-    let Intent::Save(task) = form.build().unwrap() else {
+    let Intent::Save(task, None) = form.build().unwrap() else {
         panic!()
     };
     ReactiveSnapshot {
@@ -703,7 +744,7 @@ fn apple_scheduled_task_preserves_legacy_seconds_and_exact_once_instants() {
         form.timing = Timing::Daily;
         assert_eq!(form.schedule(), "09:00");
         form.timing = timing;
-        let Intent::Save(task) = form.build().unwrap() else {
+        let Intent::Save(task, None) = form.build().unwrap() else {
             panic!()
         };
         assert_eq!(task.source.kind, kind);
@@ -900,4 +941,161 @@ fn apple_destination_dialog_receives_pending_model_and_keeps_the_deletion_warnin
     assert!(ui.input("automation-destinations", Input::Open(0)));
     assert!(ui.node("automation-destination-delete").is_none());
     assert_eq!(host.sent.load(Ordering::SeqCst), 0);
+}
+
+#[test]
+fn apple_schedule_finds_existing_threads_only_on_a_capable_project() {
+    for supported in [false, true] {
+        let host = Arc::new(Host::default());
+        host.snapshot.lock().unwrap().selected_task_threads = supported.then(Default::default);
+        let mut ui = open(&host);
+        start(&mut ui);
+        assert!(ui.dismiss_dialog());
+        assert!(ui.node("automation-thread").is_none());
+        press(&mut ui, "automation-destination");
+        assert!(ui.input("automation-destinations", Input::Open(1)));
+        if supported {
+            assert!(
+                ui.input("automation-thread", Input::Activate),
+                "Missing the existing thread picker for a persistent schedule"
+            );
+            assert_eq!(ui.take_focus(), Some("automation-thread-query"));
+            assert!(ui.dismiss_dialog());
+            assert_eq!(ui.take_focus(), Some("automation-thread"));
+            assert!(ui.take_requests().is_empty());
+        } else {
+            assert!(ui.node("automation-thread").is_none());
+            assert!(ui.take_requests().is_empty());
+        }
+        press(&mut ui, "automation-review");
+        assert!(doc(&ui, "automation-review-detail").contains("Review the harvest."));
+        assert_eq!(host.sent.load(Ordering::SeqCst), 0);
+    }
+}
+
+fn thread_picker_host(desktop: bool) -> Arc<Host> {
+    let host = Arc::new(Host::default());
+    let mut agent = fixture().agents.remove(0);
+    agent.id = "late".into();
+    agent.instructions = "Keep the agent rules".into();
+    let model = agent.model.clone();
+    let choice = TaskThreadChoice {
+        thread_id: bruhs_models::ids::ThreadId::try_from("late").unwrap(),
+        agent_id: agent.id.clone(),
+        title: "Harvest · late 🍎".into(),
+        checkout: TaskCheckout::Project,
+        desktop_model: desktop.then(|| model.clone()),
+        agent_model: (!desktop).then_some(model),
+    };
+    host.conversations.lock().unwrap().push(choice);
+    *host.snapshot.lock().unwrap() = ReactiveSnapshot {
+        selected_task_threads: Some(Default::default()),
+        agents: if desktop { vec![] } else { vec![agent] },
+        ..Default::default()
+    };
+    host
+}
+
+fn open_thread_picker(host: &Arc<Host>) -> Session<Sidebar> {
+    let mut ui = open(host);
+    start(&mut ui);
+    assert!(ui.dismiss_dialog());
+    change(&mut ui, "automation-base", "feature/🍎");
+    press(&mut ui, "automation-destination");
+    assert!(ui.input("automation-destinations", Input::Open(1)));
+    press(&mut ui, "automation-thread");
+    ui
+}
+
+#[test]
+fn schedule_search_binds_the_reviewed_project_thread_without_overwriting_its_agent() {
+    for desktop in [false, true] {
+        let host = thread_picker_host(desktop);
+        let before = host.snapshot().unwrap();
+        let mut ui = open_thread_picker(&host);
+        let stale = ui.take_requests().pop().unwrap().run().unwrap();
+        change(&mut ui, "automation-thread-query", "JUNE");
+        assert!(!ui.complete(stale));
+        finish(&mut ui);
+        finish(&mut ui);
+        assert!(ui.node("automation-threads").is_none());
+        change(&mut ui, "automation-thread-query", "HARVEST");
+        finish(&mut ui);
+        finish(&mut ui);
+        press(&mut ui, "automation-thread-query");
+        assert!(ui.node("automation-base").is_none());
+        assert!(!ui.input("automation-model", Input::Activate));
+        press(&mut ui, "automation-review");
+        let review = doc(&ui, "automation-review-detail");
+        assert!(review.contains("Harvest · late 🍎"), "{review}");
+        assert!(review.contains("Review the harvest."));
+        assert!(review.contains("Never perform writes"));
+        assert!(!review.contains("feature/🍎"));
+        assert_eq!(host.sent.load(Ordering::SeqCst), 0);
+        press(&mut ui, "automation-confirm");
+        finish(&mut ui);
+        assert!(ui.node("automation-confirm").is_none());
+        let saved = host.snapshot().unwrap();
+        assert_eq!(host.sent.load(Ordering::SeqCst), 1);
+        if desktop {
+            assert_eq!(
+                saved.agents[0].instructions,
+                "Continue the selected desktop conversation."
+            );
+        } else {
+            assert_eq!(saved.agents, before.agents);
+        }
+        let task = &saved.subscriptions[0];
+        assert!(!task.enabled && !task.auto_run);
+        assert_eq!(saved.task_threads[&task.id].as_str(), "late");
+        assert_eq!(task.task_checkout, TaskCheckout::Project);
+        assert!(task.instructions.contains("Review the harvest."));
+    }
+}
+
+#[test]
+fn schedule_rejects_stale_or_unconfirmed_thread_bindings_and_preserves_the_draft() {
+    for kind in [
+        "trust",
+        "owner",
+        "removed",
+        "duplicate",
+        "capability",
+        "unconfirmed",
+    ] {
+        let host = thread_picker_host(false);
+        let mut ui = open_thread_picker(&host);
+        finish(&mut ui);
+        press(&mut ui, "automation-thread-query");
+        press(&mut ui, "automation-review");
+        match kind {
+            "trust" => host.untrusted.store(true, Ordering::SeqCst),
+            "owner" => host.snapshot.lock().unwrap().agents[0].instructions.clear(),
+            "removed" => host.conversations.lock().unwrap().clear(),
+            "duplicate" => {
+                let mut choices = host.conversations.lock().unwrap();
+                let copy = choices[0].clone();
+                choices.push(copy);
+            }
+            "capability" => host.snapshot.lock().unwrap().selected_task_threads = None,
+            _ => host.hide_binding.store(true, Ordering::SeqCst),
+        }
+        press(&mut ui, "automation-confirm");
+        finish(&mut ui);
+        assert_eq!(
+            host.sent.load(Ordering::SeqCst),
+            usize::from(kind == "unconfirmed"),
+            "{kind}"
+        );
+        assert!(ui.node("automation-form-error").is_some(), "{kind}");
+        assert!(ui.dismiss_dialog());
+        press(&mut ui, "automation-thread");
+        press(&mut ui, "automation-thread-clear");
+        press(&mut ui, "automation-review");
+        let text = doc(&ui, "automation-review-detail");
+        assert!(
+            text.contains("feature/🍎") && text.contains("Review the harvest."),
+            "{text}"
+        );
+    }
 }

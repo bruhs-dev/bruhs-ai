@@ -103,6 +103,7 @@ impl Automations {
     pub(super) fn branch_event(&mut self, event: Edit, cx: &mut Context<Action>) {
         let Some(form) = &mut self.editor else { return };
         if form.destination.is_agent()
+            || form.selected_thread().is_some()
             || form.saving
             || form.discard
             || form.plan.is_some()

@@ -128,6 +128,15 @@ pub(super) fn task(
     task: &AutomationSetup,
     review: bool,
 ) -> TextSnapshot {
+    task_detail(snapshot, task, review, None)
+}
+
+pub(super) fn task_detail(
+    snapshot: &ReactiveSnapshot,
+    task: &AutomationSetup,
+    review: bool,
+    selected: Option<&TaskThreadChoice>,
+) -> TextSnapshot {
     let mut detail = Detail::new(task.title());
     detail.section("Trigger", &schedule(&task.source.kind));
     detail.section("Project", &task.agent.project_path);
@@ -138,13 +147,11 @@ pub(super) fn task(
         "Access",
         &event_policy_line(task.subscription.auto_run, level),
     );
-    detail.section(
-        "Conversation",
-        service::destination(snapshot, task)
-            .map_or(task.subscription.task_conversation.label(), |dest| {
-                dest.title.as_str()
-            }),
-    );
+    detail.section("Conversation", task.subscription.task_conversation.label());
+    if let Some(choice) = selected.or_else(|| service::destination(snapshot, task)) {
+        detail.section("Thread", threads::title(choice));
+        detail.section("Thread ID", choice.thread_id.as_str());
+    }
     detail.section(
         "Task workspace",
         &bruhs_ui::calendar::schedule::workspace_summary(&task.subscription.task_checkout),

@@ -37,6 +37,30 @@ impl AutomationHost for Host {
     fn trusted(&self, project: &str) -> bool {
         self.root == Path::new(project)
     }
+    fn task_threads(
+        &self,
+        project: &str,
+        query: &str,
+    ) -> Result<Vec<bruhs_models::reactive::TaskThreadChoice>, String> {
+        assert!(self.trusted(project));
+        let model = WriterCatalog::saved_model_metadata().models[0].id.clone();
+        Ok([
+            ("june", "June notes"),
+            ("early", "Harvest · early"),
+            ("late", "Harvest · late 🍎"),
+        ]
+        .into_iter()
+        .filter(|(_, title)| title.to_lowercase().contains(&query.to_lowercase()))
+        .map(|(id, title)| bruhs_models::reactive::TaskThreadChoice {
+            thread_id: bruhs_models::ids::ThreadId::try_from(id).expect("synthetic thread ID"),
+            agent_id: id.into(),
+            title: title.into(),
+            desktop_model: Some(model.clone()),
+            agent_model: None,
+            checkout: TaskCheckout::Project,
+        })
+        .collect())
+    }
     fn base_branches(&self, project: &str) -> Result<Vec<String>, String> {
         assert!(self.trusted(project));
         Ok(vec![
@@ -120,6 +144,7 @@ enum Step {
     Editor,
     Small,
     Branches,
+    Threads,
     Detail,
     Running,
     History,
@@ -137,6 +162,7 @@ fn advance(step: Step, directory: &Path, host: &Host) -> Option<Step> {
         Step::Editor => "automation-model",
         Step::Small => "automation-choose-base",
         Step::Branches => "automation-branches",
+        Step::Threads => "automation-threads",
         Step::Detail | Step::Running | Step::Paused => "automation-toggle",
         Step::History => "automation-detail",
         Step::Reopened => "automation-list",
@@ -280,9 +306,77 @@ fn advance(step: Step, directory: &Path, host: &Host) -> Option<Step> {
             assert_eq!(modes.selectedRow(), 0);
             send_key(window, "\u{f701}", 125, Mod::empty());
             assert_eq!(modes.selectedRow(), 1);
+            let last = modes.rectOfRow(3);
+            let visible = modes.visibleRect();
+            assert!(
+                visible.origin.y <= modes.rectOfRow(0).origin.y + 1.
+                    && last.origin.y + last.size.height
+                        <= visible.origin.y + visible.size.height + 1.,
+                "All four conversation modes must be visible"
+            );
             capture(window, directory, "destinations");
             enter(window);
             assert!(title("automation-destination").contains(TaskConversation::Continue.label()));
+            window.setContentSize(objc2_foundation::NSSize::new(640., 480.));
+            let thread = control(window, "automation-thread");
+            assert!(window.makeFirstResponder(Some(&thread)));
+            send_key(window, " ", 49, Mod::empty());
+            type_field(
+                window,
+                "automation-thread-query",
+                "Search project threads",
+                "HARVEST",
+            );
+            Some(Step::Threads)
+        }
+        Step::Threads => {
+            let list = control(window, "automation-threads")
+                .downcast::<NSTableView>()
+                .expect("thread list");
+            assert_eq!(list.numberOfRows(), 2);
+            assert_eq!(list.selectedRow(), 0);
+            send_key(window, "\u{f701}", 125, Mod::empty());
+            assert_eq!(list.selectedRow(), 1);
+            assert_eq!(
+                list.accessibilityLabel()
+                    .expect("thread list label")
+                    .to_string(),
+                "Project threads"
+            );
+            let cell = list
+                .viewAtColumn_row_makeIfNecessary(0, 1, true)
+                .expect("selected thread");
+            assert!(
+                cell.subviews().to_vec().iter().any(|child| {
+                    child
+                        .downcast_ref::<objc2_app_kit::NSTextField>()
+                        .is_some_and(|label| {
+                            label.isAccessibilityElement()
+                                && label.stringValue().to_string().contains("Harvest · late")
+                        })
+                }),
+                "Missing accessible thread title"
+            );
+            capture(window, directory, "threads");
+            enter(window);
+            assert!(title("automation-thread").contains("Harvest · late"));
+            assert!(find_control(window, "automation-base").is_none());
+            press(window, "automation-review");
+            let review = control(window, "automation-review-detail")
+                .downcast::<NSTextView>()
+                .expect("review");
+            assert!(review.string().to_string().contains("Harvest · late 🍎"));
+            assert!(review.string().to_string().contains(PROMPT));
+            capture(window, directory, "thread-review");
+            assert!(host
+                .snapshot()
+                .expect("synthetic tasks")
+                .subscriptions
+                .is_empty());
+            escape();
+            press(window, "automation-thread");
+            press(window, "automation-thread-clear");
+            window.setContentSize(objc2_foundation::NSSize::new(1280., 820.));
             let remote = control(window, "automation-prefer-remote");
             assert_eq!(title("automation-prefer-remote"), "✓ Prefer remote");
             assert!(window.makeFirstResponder(Some(&remote)));
@@ -455,7 +549,10 @@ pub(super) fn run(directory: PathBuf) -> std::io::Result<()> {
     fs::create_dir_all(&directory)?;
     let host = Host {
         root: project.canonicalize()?,
-        saved: Arc::default(),
+        saved: Arc::new(Mutex::new(ReactiveSnapshot {
+            selected_task_threads: Some(Default::default()),
+            ..Default::default()
+        })),
     };
     let services = DesktopServices::from(FileStore::new(|_, _| unreachable!(), |_| false))
         .with_desktop_workspace(root.path().join("desktop.json"))

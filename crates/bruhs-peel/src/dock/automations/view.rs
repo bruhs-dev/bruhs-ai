@@ -296,7 +296,7 @@ impl Editor {
             .height(34),
             note(
                 "automation-prompt-label",
-                if self.locked {
+                if self.locked || self.selected_thread().is_some() {
                     "Task instructions · shared agent stays unchanged"
                 } else {
                     "Agent instructions"
@@ -401,19 +401,22 @@ impl Editor {
                 if self.checking {
                     "Loading models…".into()
                 } else {
-                    format!("Model · {}", self.model)
+                    format!("Model · {}", self.selected_model())
                 },
                 edit(Edit::NextModel),
             )
             .enabled(
                 !self.locked
+                    && self.selected_thread().is_none()
                     && !self.models.is_empty()
                     && (self.models.len() > 1 || !self.models.contains(&self.model)),
             )
             .height(32),
         );
         self.destination_fields(&mut children);
-        if !self.destination.is_agent() || !self.can_change_destination {
+        if self.selected_thread().is_none()
+            && (!self.destination.is_agent() || !self.can_change_destination)
+        {
             self.workspace_fields(&mut children);
         }
         children
@@ -423,6 +426,9 @@ impl Editor {
 impl Automations {
     pub(in crate::dock) fn dialog(&self, bounds: Rect) -> Option<Dialog<Action>> {
         let form = self.editor.as_ref()?;
+        if let Some(picker) = &form.thread_picker {
+            return Some(picker.dialog(bounds, form.selected_thread().is_some()));
+        }
         if form.choosing_destination {
             return Some(form.destination_dialog(bounds));
         }
@@ -458,7 +464,7 @@ impl Automations {
             )
         } else if let Some(intent) = &form.plan {
             let (task, title, confirm, back) = match intent {
-                Intent::Save(task) => (
+                Intent::Save(task, _) => (
                     task.as_ref(),
                     if task.enabled() {
                         "Review changes to active task"
@@ -479,7 +485,12 @@ impl Automations {
             children.push(document(
                 "automation-review-detail",
                 "Review scheduled task",
-                record::task(snapshot, task, true),
+                record::task_detail(
+                    snapshot,
+                    task,
+                    true,
+                    form.selected_thread().map(|binding| &binding.choice),
+                ),
             ));
             (back, confirm, "automation-confirm", Edit::Confirm, true)
         } else {
@@ -498,7 +509,7 @@ impl Automations {
                 "Review",
                 "automation-review",
                 Edit::Review,
-                !form.checking && form.models.contains(&form.model),
+                !form.checking && form.model_available(),
             )
         };
         if let Some(error) = form
@@ -509,7 +520,7 @@ impl Automations {
         {
             children.push(note("automation-form-error", error).height(42));
         } else if form.plan.is_none() && !form.discard {
-            let hint = if !form.checking && !form.models.contains(&form.model) {
+            let hint = if !form.checking && !form.model_available() {
                 "Select an available model before saving."
             } else if form.new {
                 "Starts paused. Each event needs approval before it runs."

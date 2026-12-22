@@ -96,6 +96,10 @@ pub trait AutomationHost: Send + Sync {
     }
     /// Discover the models the owner can select for this project.
     fn models(&self, project: &str) -> Result<WriterCatalog, String>;
+    /// Search saved conversations in a trusted project without changing any binding.
+    fn task_threads(&self, _project: &str, _query: &str) -> Result<Vec<TaskThreadChoice>, String> {
+        Err("Thread search is unavailable on this service.".into())
+    }
     fn base_branches(&self, _project: &str) -> Result<Vec<String>, String> {
         Err("This host can’t list branches. Enter the base branch in the task editor.".into())
     }
@@ -234,7 +238,7 @@ pub(super) fn models(host: &dyn AutomationHost, project: &str) -> Result<Vec<Str
 
 #[derive(Clone)]
 pub(super) enum Intent {
-    Save(Box<AutomationSetup>),
+    Save(Box<AutomationSetup>, Option<Arc<threads::Binding>>),
     Toggle(bool),
 }
 
@@ -275,7 +279,7 @@ pub(super) fn shared(snapshot: &ReactiveSnapshot, setup: &AutomationSetup) -> bo
             .any(|s| s.id != setup.subscription.id && s.agent_id == setup.agent.id)
 }
 
-fn same_owner(
+pub(super) fn same_owner(
     before: &ReactiveSnapshot,
     current: &ReactiveSnapshot,
     agent: &ReactiveAgent,
@@ -346,13 +350,29 @@ pub(super) fn commit(
     {
         return Err(conflict.into());
     }
+    let mut selected = None;
     let (command, expected) = match intent {
-        Intent::Save(mut task) => {
+        Intent::Save(mut task, binding) => {
             if task.subscription.id != id || !task.source.kind.is_scheduled_task() {
                 return Err(conflict.into());
             }
+            let destination = if let Some(binding) = binding {
+                if (old.as_ref().is_some_and(AutomationSetup::enabled) && !task.agent.enabled)
+                    || current.task_threads.contains_key(id)
+                    || old
+                        .as_ref()
+                        .is_some_and(|original| shared(&current, original))
+                {
+                    return Err(conflict.into());
+                }
+                let change = binding.recheck(host, before, &current, &task)?;
+                selected = Some(binding);
+                Some(change)
+            } else {
+                None
+            };
             if let Some(original) = &old {
-                if task.agent.id != original.agent.id
+                if (destination.is_none() && task.agent.id != original.agent.id)
                     || task.agent.project_path != original.agent.project_path
                     || task.subscription.auto_run != original.subscription.auto_run
                     || (shared(&current, original) && task.agent != original.agent)
@@ -368,7 +388,7 @@ pub(super) fn commit(
                     task.source.id = bruhs_models::Uuid::new_v4().to_string();
                     task.subscription.source_id.clone_from(&task.source.id);
                 }
-            } else if !can_attach(before, &current, &task.agent)
+            } else if (destination.is_none() && !can_attach(before, &current, &task.agent))
                 || task.subscription.agent_id != task.agent.id
                 || task.subscription.source_id != task.source.id
                 || current.sources.iter().any(|s| s.id == task.source.id)
@@ -386,7 +406,7 @@ pub(super) fn commit(
                     automation: task,
                     enabled,
                     signing_secret: None,
-                    destination: None,
+                    destination,
                 },
                 expected,
             )
@@ -420,7 +440,10 @@ pub(super) fn commit(
         }
     };
     let after = validate(host.change(command)?)?;
-    if setup(&after, id).as_ref() != Some(&expected)
+    if selected.is_some_and(|binding| {
+        after.task_threads.get(id) != Some(&binding.choice.thread_id)
+            || destination(&after, &expected) != Some(&binding.choice)
+    }) || setup(&after, id).as_ref() != Some(&expected)
         || (current
             .bruhs
             .iter()

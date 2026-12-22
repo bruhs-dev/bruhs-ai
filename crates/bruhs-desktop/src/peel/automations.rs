@@ -191,6 +191,19 @@ impl AutomationHost for Host {
             .map_err(|_| "Couldn’t load run history. Showing recent records only.".into())
     }
 
+    fn task_threads(
+        &self,
+        project: &str,
+        query: &str,
+    ) -> Result<Vec<bruhs_models::reactive::TaskThreadChoice>, String> {
+        if !Path::new(project).is_absolute() || !self.trusted(project) {
+            return Err("Select a trusted project before searching threads.".into());
+        }
+        self.0
+            .block_on(owner()?.task_threads(project, query))
+            .map_err(|_| "Couldn’t load threads. Check the project and try again.".into())
+    }
+
     fn base_branches(&self, project: &str) -> Result<Vec<String>, String> {
         self.0
             .block_on(owner()?.task_base_branches(project))
@@ -222,7 +235,11 @@ fn supported(command: &ReactiveCommand) -> bool {
         command,
         ReactiveCommand::SaveScheduledTask {
             signing_secret: None,
-            destination: None,
+            destination: None
+                | Some(
+                    bruhs_models::reactive::TaskDestinationEdit::Existing { .. }
+                        | bruhs_models::reactive::TaskDestinationEdit::Desktop { .. }
+                ),
             ..
         } | ReactiveCommand::SetAutomationEnabled { .. }
             | ReactiveCommand::Chat { .. }
