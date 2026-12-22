@@ -3,7 +3,7 @@ use crate::{
     appearance, icons,
     panel::{review::Find, Action, Event, Panel},
 };
-use peel::{column, label, list_box, row, spacer, ControlStyle, Item, Rgb, TextStyle, Theme, View};
+use peel::{column, label, list_box, row, spacer, ControlStyle, Item, Rgb, TextStyle, View};
 
 const TOOLBAR: u16 = 35;
 const REVIEW_BAR: u16 = 31;
@@ -17,12 +17,45 @@ fn tone(dark: u32, light: u32) -> Rgb {
     })
 }
 
-pub(in crate::panel) fn added() -> Rgb {
-    tone(bruhs_ui::tokens::PANDAN_400_DARK, 0x286924)
+#[derive(Clone, Copy)]
+pub(in crate::panel) struct Colors {
+    pub added: Rgb,
+    pub removed: Rgb,
+    pub added_text: Rgb,
+    pub removed_text: Rgb,
 }
 
-pub(in crate::panel) fn removed() -> Rgb {
-    tone(0xf06b65, 0xa03138)
+impl Panel {
+    pub(crate) fn apply_diff_preferences(&mut self, saved: Option<&serde_json::Value>) {
+        let enabled = |key: &str| {
+            saved
+                .and_then(|v| v.get(key))
+                .and_then(serde_json::Value::as_bool)
+                .unwrap_or(false)
+        };
+        self.blue_orange = enabled("blue_orange");
+        self.hide_whitespace = enabled("hide_whitespace");
+        self.collapsed = enabled("collapsed");
+    }
+
+    pub(in crate::panel) fn diff_colors(&self) -> Colors {
+        if self.blue_orange {
+            let accent = appearance::prose().palette.accent;
+            Colors {
+                added: tone(0x5b9adf, 0x225b96),
+                removed: Rgb::from_hex(accent[3]),
+                added_text: tone(0xa1cbff, 0x214d7c),
+                removed_text: Rgb::from_hex(accent[2]),
+            }
+        } else {
+            Colors {
+                added: tone(bruhs_ui::tokens::PANDAN_400_DARK, 0x286924),
+                removed: appearance::danger_menu(),
+                added_text: tone(0x7fcc6e, 0x245521),
+                removed_text: appearance::danger_text(),
+            }
+        }
+    }
 }
 
 fn ink(index: usize) -> Rgb {
@@ -86,7 +119,13 @@ fn text(key: peel::Key, caption: &str, style: TextStyle, width: u16) -> View<Act
     )
 }
 
-fn counts<A>(keys: [peel::Key; 2], totals: &str, style: fn(Rgb) -> TextStyle, gap: u16) -> View<A> {
+fn counts<A>(
+    colors: Colors,
+    keys: [peel::Key; 2],
+    totals: &str,
+    style: fn(Rgb) -> TextStyle,
+    gap: u16,
+) -> View<A> {
     let (plus, minus) = totals.split_once(' ').unwrap_or((totals, ""));
     let part = |key, caption: &str, color| {
         label(key, caption)
@@ -99,8 +138,8 @@ fn counts<A>(keys: [peel::Key; 2], totals: &str, style: fn(Rgb) -> TextStyle, ga
             })
     };
     row([
-        part(keys[0], plus, added()),
-        part(keys[1], minus, removed()),
+        part(keys[0], plus, colors.added),
+        part(keys[1], minus, colors.removed),
     ])
     .gap(gap.saturating_sub(4))
     .width(mono_width(totals.chars().count().saturating_sub(1), 75) + gap + 4)
@@ -131,7 +170,7 @@ fn icon_button(
     }
 }
 
-pub(in crate::panel) fn file_cell(item: &Item, _: Theme) -> View<()> {
+pub(in crate::panel) fn file_cell(item: &Item, colors: Colors) -> View<()> {
     let lead = item.leading.as_deref().unwrap_or_default();
     let (changed, lead) = lead
         .strip_prefix("Changed")
@@ -140,8 +179,8 @@ pub(in crate::panel) fn file_cell(item: &Item, _: Theme) -> View<()> {
     let arrow = marks.next().unwrap_or_default();
     let badge = marks.next().unwrap_or_default();
     let badge_color = match badge {
-        "A" => added(),
-        "D" => removed(),
+        "A" => colors.added,
+        "D" => colors.removed,
         _ => tone(bruhs_ui::tokens::DURIAN_400_DARK, 0x7f5707),
     };
     let cell = |key, caption: &str, style: TextStyle, width: Option<u16>| {
@@ -189,6 +228,7 @@ pub(in crate::panel) fn file_cell(item: &Item, _: Theme) -> View<()> {
     });
     if let Some(totals) = item.trailing.as_deref() {
         parts.push(counts(
+            colors,
             ["panel-file-added", "panel-file-removed"],
             totals,
             neon,
@@ -227,7 +267,13 @@ impl Panel {
         if totals {
             let totals = &self.changes.totals;
             items.push(lowered(
-                counts(["panel-note", "panel-note-removed"], totals, tracked, 6),
+                counts(
+                    self.diff_colors(),
+                    ["panel-note", "panel-note-removed"],
+                    totals,
+                    tracked,
+                    6,
+                ),
                 mono_width(totals.chars().count().saturating_sub(1), 77) + 10,
             ));
         }

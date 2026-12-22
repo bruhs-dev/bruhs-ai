@@ -1,9 +1,49 @@
 use super::style;
 use crate::{Control, Item, Rect, Theme, View};
-use objc2::{rc::Retained, MainThreadOnly};
+use objc2::{rc::Retained, sel, MainThreadOnly};
 use objc2_core_foundation::{CGPoint, CGRect, CGSize};
-use objc2_foundation::NSString;
+use objc2_foundation::{NSObjectProtocol, NSString};
 use objc2_ui_kit::*;
+
+pub(super) fn set_expansion(view: &UIView, open: Option<bool>) {
+    if view.respondsToSelector(sel!(setAccessibilityExpandedStatus:)) {
+        let status = match open {
+            Some(true) => UIAccessibilityExpandedStatus::Expanded,
+            Some(false) => UIAccessibilityExpandedStatus::Collapsed,
+            None => UIAccessibilityExpandedStatus::Unsupported,
+        };
+        if view.accessibilityExpandedStatus(view.mtm()) != status {
+            view.setAccessibilityExpandedStatus(status, view.mtm());
+        }
+    }
+}
+
+pub(super) fn accessibility(cell: &UITableViewCell, item: &Item) {
+    let mtm = cell.mtm();
+    let label = if item.is_header() {
+        item.label.as_ref().into()
+    } else {
+        item.display_text(", ")
+    };
+    let value = item
+        .disclosure
+        .map(|open| NSString::from_str(if open { "Expanded" } else { "Collapsed" }));
+    // SAFETY: UIKit owns these process-lifetime accessibility traits.
+    let traits = unsafe {
+        if item.is_disclosure() {
+            UIAccessibilityTraitButton
+        } else if item.heading {
+            UIAccessibilityTraitHeader
+        } else {
+            UIAccessibilityTraitNone
+        }
+    };
+    cell.setIsAccessibilityElement(true, mtm);
+    cell.setAccessibilityLabel(Some(&NSString::from_str(&label)), mtm);
+    cell.setAccessibilityValue(value.as_deref(), mtm);
+    cell.setAccessibilityTraits(traits, mtm);
+    set_expansion(cell, item.disclosure);
+}
 
 pub(super) fn render(
     table: &UITableView,
@@ -18,15 +58,13 @@ pub(super) fn render(
     let cell = table
         .dequeueReusableCellWithIdentifier(&key)
         .unwrap_or_else(|| {
-            let cell = UITableViewCell::initWithStyle_reuseIdentifier(
+            UITableViewCell::initWithStyle_reuseIdentifier(
                 UITableViewCell::alloc(mtm),
                 UITableViewCellStyle::Default,
                 Some(&key),
-            );
-            cell.setIsAccessibilityElement(true, mtm);
-            cell
+            )
         });
-    if shows_selection {
+    if shows_selection && !item.is_header() {
         cell.setSelectionStyle(UITableViewCellSelectionStyle::Default);
         let selected = cell
             .selectedBackgroundView()
@@ -37,7 +75,7 @@ pub(super) fn render(
         cell.setSelectionStyle(UITableViewCellSelectionStyle::None);
         cell.setSelectedBackgroundView(None);
     }
-    cell.setAccessibilityLabel(Some(&NSString::from_str(&item.display_text(", "))), mtm);
+    accessibility(&cell, item);
     cell.setBackgroundColor(Some(&style::color(theme.window)));
     let content = cell.contentView();
     let children = content.subviews().to_vec();

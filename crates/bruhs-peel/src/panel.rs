@@ -231,6 +231,7 @@ pub(super) struct Panel {
     pub(super) viewed: Arc<bruhs_models::logic::review::ViewedBook>,
     pub(super) collapsed: bool,
     hide_whitespace: bool,
+    blue_orange: bool,
     unwrapped: bool,
     busy: bool,
     error: Option<String>,
@@ -515,6 +516,7 @@ fn patch_code(
     columns: &[[Option<usize>; 2]],
     gaps: &[usize],
     headers: Vec<review::Header>,
+    colors: view::patch::Colors,
 ) -> (TextSnapshot, review::FileLinks) {
     use peel::Rgb;
     let mut buffer = TextBuffer::default();
@@ -527,14 +529,14 @@ fn patch_code(
         ..style
     };
     let tint = |ink, wash| {
-        let background = appearance::overlay(theme.window, Rgb::from_hex(wash), 10);
+        let background = appearance::overlay(theme.window, wash, 10);
         let line = TextStyle {
-            foreground: Some(Rgb::from_hex(ink)),
+            foreground: Some(ink),
             background: Some(background),
             ..style
         };
         let sign = TextStyle {
-            foreground: Some(appearance::overlay(background, Rgb::from_hex(ink), 60)),
+            foreground: Some(appearance::overlay(background, ink, 60)),
             ..line
         };
         (sign, line)
@@ -551,8 +553,8 @@ fn patch_code(
         foreground: Some(Rgb::from_hex(appearance::prose().palette.text[3])),
         ..style
     };
-    let added = tint(0x7fcc6e, 0x5ab44a);
-    let removed = tint(0xf8a09c, 0xf06b65);
+    let added = tint(colors.added_text, colors.added);
+    let removed = tint(colors.removed_text, colors.removed);
     for (i, line) in body.split_inclusive('\n').enumerate() {
         if let Some(header) = headers.next_if(|header| header.line == i) {
             actions.push(header.render(&mut buffer, line, style));

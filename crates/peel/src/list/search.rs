@@ -136,7 +136,7 @@ impl RowSearch {
         let terms: Vec<_> = self.query.split_whitespace().collect();
         let items = self.source.items();
         let matches = |i: usize, text: &str| {
-            !items[i].is_disclosure() && terms.iter().all(|word| text.contains(*word))
+            !items[i].is_header() && terms.iter().all(|word| text.contains(*word))
         };
         let Some(first_miss) = self
             .fields

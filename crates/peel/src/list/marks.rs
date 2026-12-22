@@ -27,6 +27,19 @@ pub struct FooterTag {
 }
 
 impl Item {
+    /// Make a passive section heading. List navigation skips it, and
+    /// activation cannot open it. UIKit exposes it as a heading.
+    pub fn heading(mut self) -> Self {
+        self.heading = true;
+        self.disclosure = None;
+        self
+    }
+
+    /// Whether this item is a disclosure or a passive heading.
+    pub fn is_header(&self) -> bool {
+        self.heading || self.is_disclosure()
+    }
+
     /// Right-align a value and optional glyph on the detail line. Cap its
     /// text at a percentage of the line. Text-only lists retain the full
     /// value and icon description. Empty text clears the value.
@@ -145,11 +158,36 @@ impl Rows {
         self
     }
 
+    /// Whether any row is a section header made by [`Item::disclosure`].
+    pub fn has_disclosures(&self) -> bool {
+        self.data.disclosures
+    }
+
+    /// The section header at `index`, if that row is one: its open state.
+    pub fn disclosure_at(&self, index: usize) -> Option<bool> {
+        self.items().get(index)?.disclosure
+    }
+
+    pub(crate) fn has_headers(&self) -> bool {
+        self.data.headers
+    }
+
+    pub(crate) fn selectable(&self, id: u64) -> bool {
+        self.position(id).is_some_and(|i| !self.items()[i].heading)
+    }
+
+    pub(crate) fn first_selectable(&self) -> Option<u64> {
+        self.items()
+            .iter()
+            .find(|item| !item.heading)
+            .map(|item| item.id)
+    }
+
     /// The next row up or down from `index` that is not a section header.
     /// With none that way, the row at `index` stays.
     pub fn step_past_headers(&self, index: usize, up: bool) -> u64 {
         let items = self.items();
-        let row = |item: &&Item| !item.is_disclosure();
+        let row = |item: &&Item| !item.is_header();
         let next = if up {
             items[..index].iter().rfind(row)
         } else {
@@ -163,7 +201,7 @@ impl Rows {
     /// The first row, or the last when `last` is set, that is not a section
     /// header. Home and End go there in lists with headers.
     pub fn edge_row(&self, last: bool) -> Option<u64> {
-        let row = |item: &&Item| !item.is_disclosure();
+        let row = |item: &&Item| !item.is_header();
         let items = self.items();
         if last {
             items.iter().rfind(row)

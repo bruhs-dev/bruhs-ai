@@ -499,14 +499,15 @@ impl Panel {
                 self.changes.totals
             ),
         };
+        let colors = self.diff_colors();
         self.rows = Rows::new(rows)
             .expect("unique file ids")
             .with_cells(
                 if cfg!(target_os = "macos") { 30 } else { 40 },
-                super::view::patch::file_cell,
+                move |item, _| super::view::patch::file_cell(item, colors),
             )
             .with_plain_checks();
-        let (document, links) = patch_code(&body, &columns, &gaps, headers);
+        let (document, links) = patch_code(&body, &columns, &gaps, headers, colors);
         self.changes.links = links;
         self.document = (!self.rows.items().is_empty()).then_some(document);
     }

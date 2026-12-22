@@ -61,7 +61,7 @@ pub(crate) struct Library {
 }
 
 impl Library {
-    pub(super) fn available(&self) -> bool {
+    pub(crate) fn available(&self) -> bool {
         self.source.is_some()
     }
 }
@@ -161,7 +161,7 @@ impl Sidebar {
         Ok(())
     }
 
-    pub(super) fn open_library(&mut self, page: Page, cx: &mut Context<Action>) {
+    pub(crate) fn open_library(&mut self, page: Page, cx: &mut Context<Action>) {
         if !self.dock.library.available() || !page.library() {
             return;
         }

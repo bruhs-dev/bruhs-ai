@@ -599,3 +599,81 @@ fn sidebar_rename_hiding_the_sidebar_commits_once_and_drops_the_editor() {
     assert_eq!(ui.model().threads["alpha"].title, "Background");
     assert_eq!(ui.model().current, "general");
 }
+
+#[test]
+fn apple_palette_hides_unavailable_destinations_and_restores_the_draft_on_escape() {
+    let mut ui = workspace();
+    assert!(ui.input("draft", Input::Edit("still typing".into())));
+    assert!(ui.shortcut(primary(), Some("draft")));
+    assert!(ui.node("command-results").is_some());
+    for query in ["Knowledge", "People", "Life", "Whiteboards"] {
+        assert!(ui.input("command-query", Input::Edit(query.into())));
+        assert!(ui.node("command-empty").is_some(), "{query}");
+        assert!(!ui.input("command-query", Input::Activate));
+    }
+    assert!(ui.input("command-query", Input::Cancel));
+    assert_eq!(ui.take_focus(), Some("draft"));
+    assert_eq!(
+        ui.model().threads[&ui.model().current].draft,
+        "still typing"
+    );
+}
+
+#[test]
+fn palette_shows_catalog_hints_groups_and_keyboard_help_without_extra_stops() {
+    let mut ui = workspace();
+    assert!(ui.shortcut(primary(), Some("draft")));
+    let all = ui.node("command-results").unwrap().bounds.height;
+    let Control::List { rows, .. } = &ui.node("command-results").unwrap().control else {
+        panic!()
+    };
+    let mut previous = None;
+    for (index, item) in rows.items().iter().enumerate() {
+        let group = super::PALETTE_ACTIONS
+            .iter()
+            .find(|a| a.label == item.label.as_ref())
+            .unwrap()
+            .group;
+        assert_eq!(rows.header_height_at(index) > 0, previous != Some(group));
+        previous = Some(group);
+    }
+    assert!(ui.input("command-query", Input::Edit("Toggle sidebar".into())));
+    let list = ui.node("command-results").unwrap();
+    let Control::List { rows, .. } = &list.control else {
+        panic!()
+    };
+    let action = super::PALETTE_ACTIONS
+        .iter()
+        .find(|a| a.action == super::Command::ToggleSidebar)
+        .unwrap();
+    assert_eq!(rows.items().len(), 1);
+    assert_eq!(
+        rows.items()[0].detail.as_deref(),
+        Some(action.hint),
+        "missing command hint"
+    );
+    assert_eq!(rows.items()[0].leading.as_deref(), Some(action.group));
+    assert!(rows.header_height_at(0) > 0);
+    assert!(list.bounds.height < all);
+    assert!(list.bounds.height >= f64::from(rows.cell_height_at(0).unwrap()));
+    assert!(ui
+        .node("command-keys")
+        .unwrap()
+        .control
+        .name()
+        .contains("Return"));
+    assert!(ui.input("command-query", Input::Up));
+    assert!(ui.input("command-query", Input::Activate));
+    assert!(ui.node("threads").is_none());
+    assert!(ui.shortcut(primary(), Some("draft")));
+    assert!(ui.input("command-query", Input::Edit("unmatched-🍊".into())));
+    assert!(ui.node("command-empty").is_some());
+    assert!(!ui
+        .node("command-keys")
+        .unwrap()
+        .control
+        .name()
+        .contains("Return"));
+    assert!(ui.input("command-query", Input::Cancel));
+    assert_eq!(ui.take_focus(), Some("draft"));
+}

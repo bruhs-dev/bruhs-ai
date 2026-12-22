@@ -33,7 +33,7 @@ pub fn run(folder: PathBuf) -> std::io::Result<()> {
     peel::run("Peel checks", 1280, 900, model)
 }
 
-fn check_color(color: &NSColor, expected: [u8; 3], message: &str) {
+pub(super) fn check_color(color: &NSColor, expected: [u8; 3], message: &str) {
     let rgb = color
         .colorUsingColorSpace(&NSColorSpace::sRGBColorSpace())
         .expect("sRGB field ink");

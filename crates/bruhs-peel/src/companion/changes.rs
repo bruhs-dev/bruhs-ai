@@ -219,20 +219,29 @@ impl Changes {
             } else if page.text.is_empty() {
                 views.push(label("empty-diff", "No changes."));
             } else {
-                views.push(document("diff", "Changes", render(&page.text, mode)));
+                let (patch, totals) = render(&page.text, mode);
+                let mut toolbar = vec![totals];
+                if cfg!(target_os = "ios") {
+                    let (title, icon) = if self.copied {
+                        ("Copied diff page", asset!("check"))
+                    } else {
+                        ("Copy diff page", asset!("copy"))
+                    };
+                    toolbar.push(
+                        command("copy-diff", title, Change::Copy)
+                            .width(44)
+                            .control_style(ControlStyle {
+                                image: Some(icon),
+                                icon_only: true,
+                                text: crate::appearance::theme_for(mode).secondary,
+                                ..Default::default()
+                            }),
+                    );
+                }
+                views.push(row(toolbar).height(44).center_items());
+                views.push(document("diff", "Changes", patch));
                 if page.source_truncated {
                     views.push(label("truncated", "Diff truncated by the computer.").height(36));
-                }
-                if cfg!(target_os = "ios") {
-                    views.push(command(
-                        "copy-diff",
-                        if self.copied {
-                            "Copied diff page"
-                        } else {
-                            "Copy diff page"
-                        },
-                        Change::Copy,
-                    ));
                 }
             }
             let idle = self.pending.is_none();
@@ -252,7 +261,7 @@ impl Changes {
     }
 }
 
-fn render(text: &str, mode: ThemeMode) -> TextSnapshot {
+fn render(text: &str, mode: ThemeMode) -> (TextSnapshot, View<Action>) {
     let mut out = TextBuffer::default();
     let p = crate::appearance::prose_for(mode);
     let body = TextStyle {
@@ -262,6 +271,9 @@ fn render(text: &str, mode: ThemeMode) -> TextSnapshot {
     let mut hunk = Hunk::default();
     let mut lines = text.lines();
     let dark = mode == ThemeMode::Dark;
+    let green = if dark { 0x7fcc6e } else { 0x245521 };
+    let red = if dark { 0xf8a09c } else { 0x8f2930 };
+    let (mut added, mut removed) = (0usize, 0usize);
     while let Some(line) = lines.next() {
         let number = hunk.advance(line);
         if let Some(path) = file_header(line, &mut lines) {
@@ -280,17 +292,11 @@ fn render(text: &str, mode: ThemeMode) -> TextSnapshot {
         let ink = if number.is_none() && (line.starts_with("+++ ") || line.starts_with("--- ")) {
             p.palette.text[2]
         } else if line.starts_with('+') {
-            if dark {
-                0x7fcc6e
-            } else {
-                0x245521
-            }
+            added += usize::from(!line.starts_with("+++ "));
+            green
         } else if line.starts_with('-') {
-            if dark {
-                0xf8a09c
-            } else {
-                0x8f2930
-            }
+            removed += usize::from(!line.starts_with("--- "));
+            red
         } else if line.starts_with("@@") {
             if dark {
                 0xa1cbff
@@ -308,5 +314,24 @@ fn render(text: &str, mode: ThemeMode) -> TextSnapshot {
             },
         );
     }
-    out.snapshot().start_at_top(true)
+    let mut summary = TextBuffer::default();
+    let style = crate::appearance::theme_for(mode).secondary;
+    summary.push_styled("On this page", style);
+    for (value, color) in [
+        (format!("  +{added}"), green),
+        (format!("  −{removed}"), red),
+    ] {
+        summary.push_styled(
+            &value,
+            TextStyle {
+                foreground: Some(Rgb::from_hex(color)),
+                ..style
+            },
+        );
+    }
+    let totals = rich_label("diff-totals", summary.snapshot()).control_style(ControlStyle {
+        accessibility_label: Some(format!("On this page, {added} added, {removed} removed")),
+        ..Default::default()
+    });
+    (out.snapshot().start_at_top(true), totals)
 }

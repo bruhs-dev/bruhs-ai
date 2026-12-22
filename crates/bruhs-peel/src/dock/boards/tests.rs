@@ -608,3 +608,19 @@ fn whiteboard_source_check_rejects_wrong_revision_board_and_unknown_source_witho
     assert!(ui.take_requests().is_empty());
     assert_eq!(store.0.lock().unwrap().attempts, [1]);
 }
+
+#[test]
+fn apple_palette_whiteboards_reopens_the_current_board_without_reloading() {
+    let (mut ui, store) = open();
+    let lists = store.0.lock().unwrap().lists.clone();
+    press(&mut ui, "board-chat");
+    assert!(ui.shortcut(peel::Shortcut::character('k', false, false), Some("draft")));
+    assert!(ui.input("command-query", Input::Edit("Whiteboards".into())));
+    assert!(
+        ui.input("command-query", Input::Activate),
+        "missing palette destination Whiteboards"
+    );
+    assert_eq!(ui.take_focus(), Some(SURFACE));
+    assert!(ui.node(SURFACE).is_some());
+    assert_eq!(store.0.lock().unwrap().lists, lists);
+}

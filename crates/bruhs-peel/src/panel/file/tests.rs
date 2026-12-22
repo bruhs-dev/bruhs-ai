@@ -730,3 +730,58 @@ fn thread_details_scripts_open_the_project_editor_without_running_a_command() {
     };
     assert_eq!(value, "keep this prompt");
 }
+
+#[test]
+fn panel_turn_diff_saved_palette_matches_the_theme_without_changing_source() {
+    for (scheme, alternate, added, removed) in [
+        ("light", false, 0x245521, 0x8f2930),
+        ("dark", false, 0x7fcc6e, 0xf8a09c),
+        ("dark", true, 0xa1cbff, 0xf29e58),
+        (
+            "light",
+            true,
+            0x214d7c,
+            bruhs_ui::tokens::ThemeFamily::Bruhs
+                .palette(bruhs_ui::tokens::ThemeMode::Light)
+                .accent[2],
+        ),
+    ] {
+        let state = serde_json::json!({
+            "threads":[{"id":"t", "title":"Review", "project_name":"Example", "messages":[]}],
+            "appearance":{"scheme": scheme},
+            "diff_preferences":{"blue_orange": alternate, "hide_whitespace": true}
+        });
+        let mut app = crate::snapshot::decode(
+            &serde_json::to_vec(&state).unwrap(),
+            bruhs_models::EpochMs::now(),
+        )
+        .unwrap();
+        let _theme = app.appearance.enter();
+        let source = "diff --git a/a b/a\n@@ -1 +1 @@\n-old\n+new 🍊\n";
+        app.panel
+            .patch_loaded(Arc::new(crate::panel::review::Patch::working(
+                "/repo",
+                source.into(),
+                1,
+                false,
+            )));
+        let text = app.panel.document.as_ref().unwrap();
+        assert_eq!(text.text(), "-old\n+new 🍊\n");
+        for (word, color) in [("new", added), ("old", removed)] {
+            let offset = text.text().find(word).unwrap();
+            let ink = text
+                .runs()
+                .into_iter()
+                .find(|run| run.bytes.contains(&offset))
+                .unwrap()
+                .style
+                .foreground;
+            assert_eq!(
+                ink,
+                Some(peel::Rgb::from_hex(color)),
+                "diff ink must follow the saved theme and palette"
+            );
+        }
+        assert!(app.panel.hide_whitespace);
+    }
+}

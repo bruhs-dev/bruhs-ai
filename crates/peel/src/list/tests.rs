@@ -212,3 +212,38 @@ fn list_button_placement_and_hover_invalidate_only_the_styled_snapshot() {
     assert!(hovered.same_snapshot(&hovered.clone()));
     assert!(std::ptr::eq(rows.items(), hovered.items()));
 }
+
+#[test]
+fn static_headings_are_skipped_by_selection_navigation_and_search() {
+    let rows = Rows::new([
+        Item::new(1, "First").disclosure(true).heading(),
+        Item::new(2, "Thread A"),
+        Item::new(3, "Second").heading().checked(true),
+        Item::new(4, "Thread B"),
+    ])
+    .unwrap();
+    assert!(rows.has_headers());
+    assert!(!rows.has_disclosures());
+    assert_eq!(rows.disclosure_at(0), None);
+    assert_eq!(rows.items()[2].checked, None);
+    assert!(!rows.selectable(1));
+    assert_eq!(rows.first_selectable(), Some(2));
+    assert_eq!(rows.edge_row(false), Some(2));
+    assert_eq!(rows.step_past_headers(1, false), 4);
+    assert_eq!(rows.step_past_headers(3, true), 2);
+    assert_eq!(rows.next_header(None, false), None);
+    let mut search = rows.searchable(str::to_lowercase, |row| row.label.to_string());
+    assert!(search.set_query("first"));
+    assert!(search.rows().items().is_empty());
+    assert!(search.set_query(""));
+    let restored = search.rows().map_items(|row| {
+        if row.heading {
+            row.clone().disclosure(true)
+        } else {
+            row.clone()
+        }
+    });
+    assert_eq!(restored.first_selectable(), Some(1));
+    assert_eq!(restored.next_header(None, false), Some(1));
+    assert!(restored.selectable(3));
+}

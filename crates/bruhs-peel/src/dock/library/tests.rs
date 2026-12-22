@@ -326,3 +326,34 @@ fn people_live_record_protects_the_draft_and_retains_the_selected_person_on_save
 }
 
 mod linked;
+
+#[test]
+fn apple_palette_library_pages_restore_search_focus_and_preserve_the_draft() {
+    let data = bruhs_os::temp::tempdir().unwrap();
+    let path = data.path().join("workspace.json");
+    std::fs::write(&path, b"{}").unwrap();
+    let mut ui = open(&path, 1280.);
+    assert!(ui.input("draft", Input::Edit("Keep 🍊".into())));
+    for (query, key, back) in [
+        ("Knowledge", "knowledge-search", "library-chat"),
+        ("People", "people-search", "library-chat"),
+        ("Life", "life-chat", "life-chat"),
+    ] {
+        assert!(ui.shortcut(peel::Shortcut::character('k', false, false), Some("draft")));
+        assert_eq!(ui.take_focus(), Some("command-query"));
+        assert!(ui.input("command-query", Input::Edit(query.into())));
+        assert!(
+            ui.input("command-query", Input::Activate),
+            "missing palette destination {query}"
+        );
+        finish(&mut ui);
+        assert!(ui.node(key).is_some(), "{query}");
+        if query != "Life" {
+            assert_eq!(ui.take_focus(), Some(key));
+        }
+        assert!(ui.input(back, Input::Activate));
+        assert_eq!(ui.take_focus(), Some("draft"));
+        assert_eq!(ui.model().threads[&ui.model().current].draft, "Keep 🍊");
+        ui.resize(650., 720.);
+    }
+}

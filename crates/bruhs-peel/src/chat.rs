@@ -356,6 +356,9 @@ pub fn desktop_with_files(
     live.context.api_key = services.claude_api_key;
     live.export.host = services.export;
     live.kiro.host.clone_from(&services.runtime_models);
+    sidebar
+        .panel
+        .apply_diff_preferences(services.diff_preferences.as_ref());
     if let Some(dir) = data_dir {
         sidebar = match &services.live_store {
             Some(path) => recovery::open_store(sidebar, dir, path)?,

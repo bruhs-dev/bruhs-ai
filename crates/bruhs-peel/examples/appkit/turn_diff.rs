@@ -5,13 +5,54 @@ use objc2_foundation::{NSRange, NSString};
 
 pub fn run(capture: bool) -> std::io::Result<()> {
     let root = bruhs_os::temp::tempdir()?;
-    let model = super::chat::turn_diff(root.path())?;
+    let model = super::chat::turn_diff_with(root.path(), |services| {
+        let scheme = if option("--light") { "light" } else { "dark" };
+        let preferences = serde_json::json!({ "blue_orange": option("--blue-orange") });
+        services
+            .with_appearance(&serde_json::json!({ "scheme": scheme }))
+            .with_diff_preferences(Some(&preferences))
+    })?;
     if capture {
         super::mac::schedule_driver(true, || schedule(0, 0));
     } else {
         schedule(0, 0);
     }
     peel::run("Peel checks", 1280, if capture { 900 } else { 740 }, model)
+}
+
+fn option(name: &str) -> bool {
+    std::env::args_os().skip(2).any(|arg| arg == name)
+}
+
+fn check_palette(doc: &NSTextView, patch: &str, git: bool) {
+    let (added, removed) = match (option("--light"), option("--blue-orange")) {
+        (false, false) => (0x7fcc6e_u32, 0xf8a09c_u32),
+        (false, true) => (0xa1cbff, 0xf29e58),
+        (true, false) => (0x245521, 0x8f2930),
+        (true, true) => (0x214d7c, 0x893904),
+    };
+    let source = doc.attributedString();
+    for (needle, expected) in [
+        (if git { "+fn changed" } else { "+historical" }, added),
+        (if git { "-fn original" } else { "-old" }, removed),
+    ] {
+        let byte = patch.find(needle).expect("edit in patch") + 1;
+        let at = patch[..byte].encode_utf16().count();
+        assert!(at < source.length());
+        // SAFETY: This index is within the attributed string and no range is requested.
+        let color = unsafe {
+            source.attribute_atIndex_effectiveRange(
+                NSForegroundColorAttributeName,
+                at,
+                std::ptr::null_mut(),
+            )
+        }
+        .expect("edit ink")
+        .downcast::<NSColor>()
+        .expect("native color");
+        let [_, r, g, b] = expected.to_be_bytes();
+        super::fields::check_color(&color, [r, g, b], needle);
+    }
 }
 
 fn schedule(step: usize, attempts: usize) {
@@ -160,6 +201,7 @@ fn check(step: usize, attempts: usize) {
             let doc = control(&window, key)
                 .downcast::<NSTextView>()
                 .expect("patch view");
+            check_palette(&doc, &patch, git);
             let removed = patch
                 .find(if git { "-fn original()" } else { "-old" })
                 .expect("removed line");

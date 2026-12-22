@@ -935,3 +935,105 @@ fn phone_transcript_status_keeps_the_selection_and_stream_after_pagination() {
     assert_eq!(latest.remap_utf16(&changed, 0..2), Some(0..2));
     assert!(target(&ui, "Bruhs, streaming, **Hi**\n\n日本語 continued").is_some());
 }
+
+#[test]
+fn apple_diff_totals_follow_the_visible_page_and_exclude_file_headers() {
+    use crate::companion::pages::{Data, Request};
+    use bruhs_models::mobile::MobileTextPage;
+    let mut model = inbox(true, "keep draft");
+    let host = model.pages.connection.as_mut().unwrap();
+    host.device.scopes.insert(MobileScope::Diff);
+    host.read = Arc::new(|request| {
+        let Request::Text {
+            source: TextSource::Diff,
+            offset,
+            ..
+        } = request
+        else {
+            panic!("unexpected request");
+        };
+        let first = "diff --git a/a b/a\n--- a/a\n+++ b/a\n@@ -1 +1,2 @@\n-old\n+🍊\n+two\n";
+        Ok(Data::Text(MobileTextPage {
+            revision: "rev".into(),
+            text: if offset == 0 { first } else { "-three\n" }.into(),
+            offset,
+            next_offset: (offset == 0).then_some(first.len()),
+            source_truncated: false,
+        }))
+    });
+    let mut ui = Session::new(model, 390., 844.);
+    for (button, expected) in [
+        ("view-diff", "On this page  +2  −1"),
+        ("next", "On this page  +0  −1"),
+        ("previous", "On this page  +2  −1"),
+    ] {
+        assert!(ui.input(button, Input::Activate));
+        let work = ui
+            .take_requests()
+            .into_iter()
+            .find(|job| job.delay().is_none())
+            .unwrap();
+        assert!(ui.complete(work.run().unwrap()));
+        let totals = &ui.node("diff-totals").expect("missing page totals").control;
+        assert_eq!(totals.name(), expected);
+        let Control::Document { text, .. } = &ui.node("diff").unwrap().control else {
+            panic!()
+        };
+        assert!(!text.text().contains("On this page"));
+    }
+    assert!(ui.input("back", Input::Activate));
+    assert!(ui.node("diff-totals").is_none());
+}
+
+#[test]
+fn phone_project_disclosures_toggle_once_and_search_opens_a_thread() {
+    for (width, height) in [(390., 844.), (834., 1210.)] {
+        let mut model = inbox(false, "");
+        model.opened = None;
+        let mut ui = Session::new(model, width, height);
+        assert!(ui.input("filter", Input::Activate));
+        assert!(ui.input("projects", Input::Activate));
+        let rows = &ui.model().results;
+        let group = rows.items()[0].id;
+        assert_eq!(rows.items()[0].label.as_ref(), "local, 2 threads");
+        assert_eq!(
+            rows.disclosure_at(0),
+            Some(true),
+            "project heading must expose its expanded state"
+        );
+        assert!(ui.input("results", Input::Open(group)));
+        let rows = &ui.model().results;
+        assert_eq!(rows.disclosure_at(0), Some(false));
+        assert_eq!(rows.items().len(), 1);
+        assert!(ui.model().opened().is_none());
+        assert!(ui.input("results", Input::Select(group)));
+        assert!(ui.input("results", Input::ToggleCheck));
+        assert_eq!(ui.model().results.disclosure_at(0), Some(true));
+        assert_eq!(ui.node("results").unwrap().selected, Some(group));
+        assert!(ui.input("results", Input::Activate));
+        assert_eq!(ui.model().results.disclosure_at(0), Some(false));
+        assert_eq!(
+            ui.take_announcements(),
+            ["local, Collapsed", "local, Expanded", "local, Collapsed"]
+        );
+        assert!(ui.input("search-inbox", Input::Activate));
+        assert!(ui.input("search", Input::Edit("local".into())));
+        let rows = &ui.model().results;
+        assert_eq!(rows.disclosure_at(0), None);
+        assert_eq!(rows.items().len(), 3);
+        let first = rows.items()[1].id;
+        let second = rows.items()[2].id;
+        assert_eq!(ui.node("results").unwrap().selected, Some(first));
+        assert!(!ui.input("results", Input::Open(group)));
+        assert!(ui.take_announcements().is_empty());
+        assert!(ui.input("search", Input::Up));
+        assert_eq!(ui.node("results").unwrap().selected, Some(first));
+        assert!(ui.input("search", Input::Down));
+        assert_eq!(ui.node("results").unwrap().selected, Some(second));
+        assert!(ui.input("search", Input::Activate));
+        assert_eq!(ui.model().opened, Some(second));
+        assert!(ui.input("back", Input::Activate));
+        assert!(ui.input("search", Input::Cancel));
+        assert_eq!(ui.model().results.disclosure_at(0), Some(false));
+    }
+}

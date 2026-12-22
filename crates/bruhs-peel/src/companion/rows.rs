@@ -35,7 +35,6 @@ enum Cell {
         title: String,
         count: usize,
         order: u8,
-        collapsed: Option<bool>,
     },
     Thread(Thread),
 }
@@ -110,18 +109,23 @@ impl Inbox {
             if filter == Filter::Projects {
                 let key = (section.order, section.name.to_owned());
                 let id = u64::MAX - self.keys[&section.rows[0].id];
-                let collapsed = self.query.trim().is_empty() && self.collapsed.contains(&key);
+                let searching = !self.query.trim().is_empty();
+                let collapsed = !searching && self.collapsed.contains(&key);
                 groups.insert(id, key);
                 let count = section.rows.len();
                 let noun = if count == 1 { "thread" } else { "threads" };
-                items.push(Item::new(id, format!("{}, {count} {noun}", section.name)));
+                let header = Item::new(id, format!("{}, {count} {noun}", section.name));
+                items.push(if searching {
+                    header.heading()
+                } else {
+                    header.disclosure(!collapsed)
+                });
                 cells.insert(
                     id,
                     Cell::Group {
                         title: section.name.to_owned(),
                         count,
                         order: section.order,
-                        collapsed: self.query.trim().is_empty().then_some(collapsed),
                     },
                 );
                 if collapsed {
@@ -228,8 +232,7 @@ impl Inbox {
                     title,
                     count,
                     order,
-                    collapsed,
-                } => group_row(title, *count, *order, *collapsed, &style),
+                } => group_row(title, *count, *order, item.disclosure, &style),
             }
         };
         let rows = if sidebar {
@@ -239,11 +242,7 @@ impl Inbox {
                 layout,
             )
         } else if filter == Filter::Projects {
-            rows.with_variable_cells(
-                73,
-                |item| if item.detail.is_none() { 44 } else { 73 },
-                layout,
-            )
+            rows.with_variable_cells(73, |item| if item.is_header() { 44 } else { 73 }, layout)
         } else {
             rows.with_cells(73, layout)
         };
@@ -251,7 +250,7 @@ impl Inbox {
     }
 }
 
-fn group_row(title: &str, count: usize, order: u8, collapsed: Option<bool>, p: &Prose) -> View<()> {
+fn group_row(title: &str, count: usize, order: u8, expanded: Option<bool>, p: &Prose) -> View<()> {
     let muted = TextStyle {
         size: 12,
         foreground: Some(Rgb::from_hex(p.palette.text[3])),
@@ -279,13 +278,13 @@ fn group_row(title: &str, count: usize, order: u8, collapsed: Option<bool>, p: &
                 ..Default::default()
             }),
     ];
-    if let Some(closed) = collapsed {
+    if let Some(open) = expanded {
         line.push(icon(
             "arrow",
-            if closed {
-                asset!("chevron-right")
-            } else {
+            if open {
                 asset!("chevron-down")
+            } else {
+                asset!("chevron-right")
             },
             muted,
             15,

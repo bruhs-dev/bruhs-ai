@@ -247,6 +247,13 @@ pub fn pending_edit() -> Option<std::task::Waker> {
 
 /// Same successful historical edit and unrelated working tree on each host.
 pub fn turn_diff(root: &std::path::Path) -> std::io::Result<impl peel::App> {
+    turn_diff_with(root, std::convert::identity)
+}
+
+pub fn turn_diff_with(
+    root: &std::path::Path,
+    configure: impl FnOnce(bruhs_peel::chat::DesktopServices) -> bruhs_peel::chat::DesktopServices,
+) -> std::io::Result<impl peel::App> {
     use bruhs_models::logic::transcript::ToolCall;
     use bruhs_peel::chat::{desktop_with_files, DesktopServices, Event, FileStore, Turn};
     use std::task::{Context, Poll};
@@ -268,7 +275,7 @@ pub fn turn_diff(root: &std::path::Path) -> std::io::Result<impl peel::App> {
         "codex/fixture".into(),
         |_| unreachable!(),
         None,
-        with_tools(services),
+        with_tools(configure(services)),
         |request| {
             assert_eq!(request.prompt, "Review");
             let input = serde_json::json!({
