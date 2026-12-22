@@ -240,6 +240,51 @@ pub(super) fn models(host: &dyn AutomationHost, project: &str) -> Result<Vec<Str
 pub(super) enum Intent {
     Save(Box<AutomationSetup>, Option<Arc<threads::Binding>>),
     Toggle(bool),
+    Run(String),
+}
+
+pub(super) fn can_run(task: &AutomationSetup) -> bool {
+    cfg!(target_os = "macos")
+        && task.agent.enabled
+        && task.source.enabled
+        && matches!(
+            task.source.kind,
+            SourceKind::Calendar { .. } | SourceKind::Once { .. } | SourceKind::Schedule { .. }
+        )
+}
+
+fn run_once(
+    host: &dyn AutomationHost,
+    current: ReactiveSnapshot,
+    task: &AutomationSetup,
+    run_id: String,
+) -> Result<ReactiveSnapshot, String> {
+    let id = &task.subscription.id;
+    let confirmed = |data: &ReactiveSnapshot| {
+        data.runs.iter().any(|run| {
+            run.id == run_id
+                && run.agent_id == task.agent.id
+                && run.subscription_id.as_ref() == Some(id)
+                && run.trigger == Some(RunTrigger::ManualTask)
+        })
+    };
+    if confirmed(&current) {
+        return Ok(current);
+    }
+    check_execution(host, &current, task)?;
+    let unknown =
+        "Couldn’t confirm this run. Retry here or check History before starting another run.";
+    let after = host
+        .change(ReactiveCommand::RunScheduledTask {
+            id: id.clone(),
+            run_id: run_id.clone(),
+        })
+        .and_then(validate)
+        .map_err(|_| unknown)?;
+    if !confirmed(&after) {
+        return Err(unknown.into());
+    }
+    Ok(after)
 }
 
 pub(super) fn setup(snapshot: &ReactiveSnapshot, id: &str) -> Option<AutomationSetup> {
@@ -411,6 +456,10 @@ pub(super) fn commit(
                 expected,
             )
         }
+        Intent::Run(run_id) => {
+            let task = old.as_ref().filter(|task| can_run(task)).ok_or(conflict)?;
+            return run_once(host, current, task, run_id);
+        }
         Intent::Toggle(enabled) => {
             let task = old.as_ref().ok_or(conflict)?;
             if enabled == task.enabled() {
@@ -460,13 +509,21 @@ fn check_access(
     snapshot: &ReactiveSnapshot,
     task: &AutomationSetup,
 ) -> Result<(), String> {
+    if matches!(task.source.kind,SourceKind::Once{due_at} if due_at<=EpochMs::now()) {
+        return Err("Choose a future time before saving or resuming this task.".into());
+    }
+    check_execution(host, snapshot, task)
+}
+
+fn check_execution(
+    host: &dyn AutomationHost,
+    snapshot: &ReactiveSnapshot,
+    task: &AutomationSetup,
+) -> Result<(), String> {
     if destination(snapshot, task).is_some_and(|d| {
         d.checkout != task.subscription.task_checkout || d.agent_id != task.agent.id
     }) {
         return Err("Review the selected conversation before enabling this task.".into());
-    }
-    if matches!(task.source.kind,SourceKind::Once{due_at} if due_at<=EpochMs::now()) {
-        return Err("Choose a future time before saving or resuming this task.".into());
     }
     task.subscription.task_checkout.validate()?;
     if let TaskCheckout::Existing { path } = &task.subscription.task_checkout {

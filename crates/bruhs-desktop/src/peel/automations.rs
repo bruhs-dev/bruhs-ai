@@ -228,7 +228,10 @@ impl AutomationHost for Host {
 }
 
 fn supported(command: &ReactiveCommand) -> bool {
-    if matches!(command, ReactiveCommand::ResumeAll) {
+    if matches!(
+        command,
+        ReactiveCommand::ResumeAll | ReactiveCommand::RunScheduledTask { .. }
+    ) {
         return cfg!(target_os = "macos");
     }
     matches!(

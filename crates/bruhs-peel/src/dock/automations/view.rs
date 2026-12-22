@@ -195,6 +195,9 @@ impl Sidebar {
                         && !matches!(task.source.kind, SourceKind::Webhook)
                     {
                         controls.push(button("automation-edit", "Edit", edit(Edit::Modify)));
+                        if page.routine.is_none() && service::can_run(&task) {
+                            controls.push(button("automation-run", "Run now", edit(Edit::Run)));
+                        }
                     }
                     controls.push(button(
                         "automation-toggle",
@@ -474,6 +477,7 @@ impl Automations {
                     "Save task",
                     "Back",
                 ),
+                Intent::Run(_) => (&form.original, "Run this task once?", "Run now", "Cancel"),
                 Intent::Toggle(true) => {
                     (&form.original, "Resume scheduled task?", "Resume", "Cancel")
                 }
@@ -490,6 +494,7 @@ impl Automations {
                     task,
                     true,
                     form.selected_thread().map(|binding| &binding.choice),
+                    matches!(intent, Intent::Run(_)),
                 ),
             ));
             (back, confirm, "automation-confirm", Edit::Confirm, true)
@@ -537,7 +542,13 @@ impl Automations {
                     .enabled(!form.saving),
                 button(
                     key,
-                    if form.saving { "Saving…" } else { submit },
+                    if !form.saving {
+                        submit
+                    } else if matches!(form.plan, Some(Intent::Run(_))) {
+                        "Starting…"
+                    } else {
+                        "Saving…"
+                    },
                     edit(event),
                 )
                 .width(104)

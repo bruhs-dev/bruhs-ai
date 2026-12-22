@@ -43,6 +43,7 @@ pub(crate) enum Edit {
     New,
     Modify,
     Toggle,
+    Run,
     Models(u64, Result<Arc<Vec<String>>, String>),
     Field(Field, String),
     Timing(Timing),
@@ -188,6 +189,8 @@ impl Automations {
             "automation-new"
         } else if matches!(form.plan, Some(Intent::Toggle(_))) {
             "automation-toggle"
+        } else if matches!(form.plan, Some(Intent::Run(_))) {
+            "automation-run"
         } else {
             "automation-edit"
         });
@@ -213,8 +216,18 @@ impl Automations {
             }
             form.saving = false;
             match result {
-                Err(error) => form.error = Some(error),
+                Err(error) => {
+                    if matches!(form.plan, Some(Intent::Run(_))) {
+                        cx.announce(&error);
+                    }
+                    form.error = Some(error);
+                }
                 Ok(snapshot) => {
+                    if let Some(Intent::Run(run_id)) = &form.plan {
+                        if let Some(run) = snapshot.runs.iter().find(|r| &r.id == run_id) {
+                            cx.announce(&format!("Manual run. {}", run_label(run.status)));
+                        }
+                    }
                     let id = &form.original.subscription.id;
                     let index = snapshot.subscriptions.iter().position(|sub| sub.id == *id);
                     self.editor = None;
@@ -460,7 +473,7 @@ impl Sidebar {
                     }
                 }
             }
-            Edit::New | Edit::Modify | Edit::Toggle
+            Edit::New | Edit::Modify | Edit::Toggle | Edit::Run
                 if writable && page.tab == Tab::Scheduled && !page.history =>
             {
                 let (Some(snapshot), Some(host)) = (&page.data.remote, page.host.clone()) else {
@@ -468,6 +481,11 @@ impl Sidebar {
                 };
                 let task = page.task();
                 if matches!(event, Edit::New) != task.is_none() {
+                    return;
+                }
+                if matches!(event, Edit::Run)
+                    && (routine || !task.as_ref().is_some_and(service::can_run))
+                {
                     return;
                 }
                 if matches!(event, Edit::Modify)
@@ -499,7 +517,11 @@ impl Sidebar {
                 if let Some(owner) = page.routine.as_ref().filter(|_| form.new) {
                     form.bind_routine(owner);
                 }
-                if matches!(event, Edit::Toggle) {
+                if matches!(event, Edit::Run) {
+                    // Each review keeps its request ID across retries after a lost response.
+                    form.plan = Some(Intent::Run(bruhs_models::Uuid::new_v4().to_string()));
+                    cx.focus("automation-cancel");
+                } else if matches!(event, Edit::Toggle) {
                     form.plan = Some(Intent::Toggle(!form.original.enabled()));
                     cx.focus("automation-cancel");
                 } else {

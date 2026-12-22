@@ -128,7 +128,7 @@ pub(super) fn task(
     task: &AutomationSetup,
     review: bool,
 ) -> TextSnapshot {
-    task_detail(snapshot, task, review, None)
+    task_detail(snapshot, task, review, None, false)
 }
 
 pub(super) fn task_detail(
@@ -136,17 +136,50 @@ pub(super) fn task_detail(
     task: &AutomationSetup,
     review: bool,
     selected: Option<&TaskThreadChoice>,
+    manual: bool,
 ) -> TextSnapshot {
     let mut detail = Detail::new(task.title());
+    if manual {
+        let message = if task.enabled() {
+            "Run now without changing the regular schedule."
+        } else {
+            "Run now and leave the schedule paused."
+        };
+        detail.section("One-time run", message);
+    } else if !review {
+        if let Some(run) = snapshot
+            .runs
+            .iter()
+            .filter(|r| {
+                r.agent_id == task.agent.id
+                    && r.subscription_id.as_ref() == Some(&task.subscription.id)
+                    && r.trigger == Some(RunTrigger::ManualTask)
+            })
+            .max_by_key(|r| r.created_at)
+        {
+            detail.section(
+                "Last manual run",
+                &format!(
+                    "{} · {}",
+                    run_label(run.status),
+                    time(run.created_at.as_millis())
+                ),
+            );
+        }
+    }
     detail.section("Trigger", &schedule(&task.source.kind));
     detail.section("Project", &task.agent.project_path);
     let model = service::model(snapshot, task);
     detail.section("Model", model);
     let level = agent_run_level(Some(snapshot), &task.agent.id, model);
-    detail.section(
-        "Access",
-        &event_policy_line(task.subscription.auto_run, level),
-    );
+    if manual {
+        detail.section("Access", bruhs_models::crew::access_summary(level));
+    } else {
+        detail.section(
+            "Access",
+            &event_policy_line(task.subscription.auto_run, level),
+        );
+    }
     detail.section("Conversation", task.subscription.task_conversation.label());
     if let Some(choice) = selected.or_else(|| service::destination(snapshot, task)) {
         detail.section("Thread", threads::title(choice));

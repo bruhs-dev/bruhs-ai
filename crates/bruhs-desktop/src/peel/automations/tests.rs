@@ -28,6 +28,13 @@ fn crew_private_work_requires_an_owned_real_folder_for_the_selected_bruh() {
 #[test]
 fn crew_changes_restrict_resume_all_to_mac_and_reject_vault() {
     use super::{supported, ReactiveCommand};
+    assert_eq!(
+        supported(&ReactiveCommand::RunScheduledTask {
+            id: "orchard".into(),
+            run_id: bruhs_models::Uuid::new_v4().to_string(),
+        }),
+        cfg!(target_os = "macos")
+    );
     assert!(supported(&ReactiveCommand::SetBruh {
         agent_id: "ada".into(),
         look: Default::default(),

@@ -17,6 +17,8 @@ struct Host {
     unavailable: AtomicBool,
     fail: AtomicBool,
     sent: AtomicUsize,
+    manual: Mutex<Vec<String>>,
+    lose_receipt: AtomicBool,
 }
 
 impl AutomationHost for Host {
@@ -78,6 +80,22 @@ impl AutomationHost for Host {
         }
         let mut data = self.snapshot.lock().unwrap();
         match command {
+            ReactiveCommand::RunScheduledTask { id, run_id } => {
+                self.manual.lock().unwrap().push(run_id.clone());
+                assert_eq!(id, data.subscriptions[0].id);
+                assert!(data.agents[0].enabled && data.sources[0].enabled);
+                if !data.runs.iter().any(|run| run.id == run_id) {
+                    let run = serde_json::from_value(serde_json::json!({
+                        "id":run_id, "agent_id": data.agents[0].id, "subscription_id":id,
+                        "trigger":{"type":"manual_task"}, "status":"queued", "thread_id":"synthetic",
+                        "prompt":"private input", "created_at":1000,"updated_at":1000,"not_before":1000
+                    })).unwrap();
+                    data.runs.push(run);
+                }
+                if self.lose_receipt.swap(false, Ordering::SeqCst) {
+                    return Err("Lost receipt".into());
+                }
+            }
             ReactiveCommand::SaveScheduledTask {
                 automation,
                 enabled,
@@ -1098,4 +1116,125 @@ fn schedule_rejects_stale_or_unconfirmed_thread_bindings_and_preserves_the_draft
             "{text}"
         );
     }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn apple_run_now_reviews_a_paused_schedule_without_resuming_it() {
+    let host = Arc::new(Host::default());
+    let mut saved = fixture();
+    saved.agents[0].enabled = true;
+    saved.sources[0].enabled = true;
+    assert!(!saved.subscriptions[0].enabled);
+    *host.snapshot.lock().unwrap() = saved.clone();
+    let mut ui = open(&host);
+    press(&mut ui, LIST);
+    assert!(
+        ui.node("automation-run").is_some(),
+        "Missing Run now on the selected paused schedule"
+    );
+    press(&mut ui, "automation-run");
+    assert_eq!(ui.take_focus(), Some("automation-cancel"));
+    let detail = doc(&ui, "automation-review-detail");
+    assert!(detail.contains("Check apples") && detail.contains("Harvest"));
+    assert!(ui.dismiss_dialog());
+    assert_eq!(host.snapshot().unwrap(), saved);
+    assert_eq!(host.sent.load(Ordering::SeqCst), 0);
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn apple_run_now_checks_the_target_and_recovers_the_same_request_after_interruption() {
+    let host = Arc::new(Host::default());
+    let mut saved = fixture();
+    saved.agents[0].enabled = true;
+    saved.sources[0].enabled = true;
+    *host.snapshot.lock().unwrap() = saved.clone();
+    let mut ui = open(&host);
+    press(&mut ui, LIST);
+    press(&mut ui, "automation-run");
+    let review = doc(&ui, "automation-review-detail");
+    assert!(review.contains("leave the schedule paused") && !review.contains("Each event waits"));
+    host.snapshot.lock().unwrap().subscriptions[0].instructions = "Other instructions".into();
+    press(&mut ui, "automation-confirm");
+    finish(&mut ui);
+    assert!(ui.node("automation-form-error").is_some());
+    *host.snapshot.lock().unwrap() = saved.clone();
+    host.untrusted.store(true, Ordering::SeqCst);
+    press(&mut ui, "automation-confirm");
+    finish(&mut ui);
+    assert_eq!(host.sent.load(Ordering::SeqCst), 0);
+    host.untrusted.store(false, Ordering::SeqCst);
+    host.lose_receipt.store(true, Ordering::SeqCst);
+    press(&mut ui, "automation-confirm");
+    assert!(!ui.input("automation-confirm", Input::Activate));
+    finish(&mut ui);
+    assert!(ui.node("automation-form-error").is_some());
+    let accepted = host.snapshot().unwrap();
+    assert_eq!(accepted.runs.len(), 1);
+    press(&mut ui, "automation-confirm");
+    finish(&mut ui);
+    assert_eq!(host.sent.load(Ordering::SeqCst), 1);
+    assert_eq!(host.snapshot().unwrap(), accepted);
+    assert_eq!(accepted.subscriptions, saved.subscriptions);
+    assert_eq!(accepted.sources, saved.sources);
+    assert_eq!(accepted.agents, saved.agents);
+    let details = doc(&ui, "automation-detail");
+    assert!(details.contains("Queued") && !details.contains("private input"));
+
+    press(&mut ui, "automation-run");
+    host.lose_receipt.store(true, Ordering::SeqCst);
+    press(&mut ui, "automation-confirm");
+    finish(&mut ui);
+    host.snapshot.lock().unwrap().runs.pop();
+    press(&mut ui, "automation-confirm");
+    finish(&mut ui);
+    let requests = host.manual.lock().unwrap();
+    assert_eq!(requests.len(), 3);
+    assert_ne!(requests[0], requests[1]);
+    assert_eq!(requests[1], requests[2]);
+    assert_eq!(host.snapshot().unwrap().runs.len(), 2);
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn apple_run_now_excludes_webhooks_read_only_history_and_disabled_parents() {
+    let host = Arc::new(Host::default());
+    let mut saved = fixture();
+    saved.agents[0].enabled = true;
+    saved.sources[0].enabled = true;
+    saved.subscriptions[0].enabled = true;
+    *host.snapshot.lock().unwrap() = saved.clone();
+    let mut readonly = ui(&host, true);
+    press(&mut readonly, "settings-scheduled");
+    finish(&mut readonly);
+    press(&mut readonly, LIST);
+    assert!(readonly.node("automation-run").is_none());
+    let mut ui = open(&host);
+    press(&mut ui, LIST);
+    press(&mut ui, "automation-run");
+    assert!(doc(&ui, "automation-review-detail").contains("without changing the regular schedule"));
+    press(&mut ui, "automation-confirm");
+    finish(&mut ui);
+    assert_eq!(host.snapshot().unwrap().subscriptions, saved.subscriptions);
+    press(&mut ui, "automation-history");
+    finish(&mut ui);
+    assert!(ui.node("automation-run").is_none());
+    for (agent, source, webhook) in [
+        (false, true, false),
+        (true, false, false),
+        (true, true, true),
+    ] {
+        let mut task = saved.clone();
+        task.agents[0].enabled = agent;
+        task.sources[0].enabled = source;
+        if webhook {
+            task.sources[0].kind = SourceKind::Webhook;
+        }
+        *host.snapshot.lock().unwrap() = task;
+        let mut ui = open(&host);
+        press(&mut ui, LIST);
+        assert!(ui.node("automation-run").is_none());
+    }
+    assert_eq!(host.sent.load(Ordering::SeqCst), 1);
 }

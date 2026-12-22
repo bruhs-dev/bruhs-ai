@@ -94,6 +94,19 @@ impl AutomationHost for Host {
     }
     fn change(&self, command: ReactiveCommand) -> Result<ReactiveSnapshot, String> {
         let mut saved = self.saved.lock().expect("synthetic store lock");
+        if let ReactiveCommand::RunScheduledTask { id, run_id } = command {
+            assert!(saved.runs.is_empty());
+            assert_eq!(id, saved.subscriptions[0].id);
+            assert!(!saved.subscriptions[0].enabled);
+            let run = serde_json::from_value(serde_json::json!({
+                "id":run_id,"agent_id":saved.agents[0].id,"subscription_id":id,
+                "trigger":{"type":"manual_task"},"status":"queued","thread_id":"synthetic-thread",
+                "prompt":"private input","created_at":1000,"updated_at":1000,"not_before":1000
+            }))
+            .expect("manual run");
+            saved.runs.push(run);
+            return Ok(saved.clone());
+        }
         if let ReactiveCommand::SetAutomationEnabled { id, enabled } = command {
             assert_eq!(id, saved.subscriptions[0].id);
             assert_ne!(saved.subscriptions[0].enabled, enabled);
@@ -149,6 +162,7 @@ enum Step {
     Running,
     History,
     Paused,
+    Manual,
     Reopened,
 }
 
@@ -163,7 +177,7 @@ fn advance(step: Step, directory: &Path, host: &Host) -> Option<Step> {
         Step::Small => "automation-choose-base",
         Step::Branches => "automation-branches",
         Step::Threads => "automation-threads",
-        Step::Detail | Step::Running | Step::Paused => "automation-toggle",
+        Step::Detail | Step::Running | Step::Paused | Step::Manual => "automation-toggle",
         Step::History => "automation-detail",
         Step::Reopened => "automation-list",
     };
@@ -493,6 +507,36 @@ fn advance(step: Step, directory: &Path, host: &Host) -> Option<Step> {
         Step::Paused => {
             assert!(!enabled());
             assert_eq!(title("automation-toggle"), "Resume");
+            window.setContentSize(objc2_foundation::NSSize::new(640., 480.));
+            let action = control(window, "automation-run");
+            assert_eq!(title("automation-run"), "Run now");
+            assert!(window.makeFirstResponder(Some(&action)));
+            send_key(window, " ", 49, Mod::empty());
+            assert_eq!(title("automation-confirm"), "Run now");
+            let detail = control(window, "automation-review-detail")
+                .downcast::<NSTextView>()
+                .expect("review");
+            let text = detail.string().to_string();
+            assert!(text.contains(NAME) && text.contains("leave the schedule paused"));
+            capture(window, directory, "run-review");
+            escape();
+            assert!(host.snapshot().expect("synthetic tasks").runs.is_empty());
+            press(window, "automation-run");
+            let confirm = control(window, "automation-confirm");
+            assert!(window.makeFirstResponder(Some(&confirm)));
+            send_key(window, " ", 49, Mod::empty());
+            Some(Step::Manual)
+        }
+        Step::Manual => {
+            assert!(!enabled());
+            assert_eq!(host.snapshot().expect("synthetic tasks").runs.len(), 1);
+            let detail = control(window, "automation-detail")
+                .downcast::<NSTextView>()
+                .expect("run receipt");
+            let text = detail.string().to_string();
+            assert!(text.contains("Queued") && !text.contains("private input"));
+            capture(window, directory, "run-receipt");
+            window.setContentSize(objc2_foundation::NSSize::new(1280., 820.));
             press(window, "automation-chat");
             assert_eq!(draft(window).string().to_string(), DRAFT);
             assert!(shortcut(window, ",", 43, false));
