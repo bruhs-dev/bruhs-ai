@@ -38,6 +38,7 @@ impl Composer {
             None => ("Email drafts", "Back to email"),
             Some(_) if self.review.is_some() => ("Compose email", "Close editor"),
             Some(d) if d.locked() => ("Send status", "Close editor"),
+            Some(_) if self.unsaved() => ("Compose email", "Keep in Drafts"),
             Some(_) if self.list.is_some() => ("Compose email", "Back to drafts"),
             _ => ("Compose email", "Close editor"),
         };
@@ -281,6 +282,10 @@ impl Composer {
                 &c.body,
                 |s| action(Event::Update(4, s)),
             )
+            .control_style(ControlStyle {
+                editor_reveal_below: 12,
+                ..appearance::outline(&appearance::theme(), appearance::theme().surface)
+            })
         } else {
             let mut text = TextBuffer::default();
             text.push(&c.body);
@@ -383,6 +388,9 @@ impl Composer {
     }
 
     fn saved_status(&self, draft: &Draft) -> &'static str {
+        if self.unsaved() {
+            return "Unsaved. Keep this app open to resume from Drafts.";
+        }
         if let Some(status) = &draft.latest {
             let newer = draft.dirty || status.draft_revision != draft.revision;
             if !newer || draft.pending || status.state == MailDispatchState::Accepted {

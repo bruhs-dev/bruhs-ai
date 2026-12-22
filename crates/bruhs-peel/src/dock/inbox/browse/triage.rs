@@ -387,6 +387,11 @@ impl Inbox {
         cx: &mut Context<Action>,
     ) {
         if let Some(service) = &self.service {
+            if let Some(Pending::Remove { host, mailbox }) = &self.browse.triage.pending {
+                if data.removed {
+                    self.retained.forget(host, mailbox);
+                }
+            }
             self.browse.finish(data, service, cx);
         }
     }

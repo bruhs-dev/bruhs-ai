@@ -484,6 +484,9 @@ impl MailSignal {
     }
 }
 
+#[path = "mail_interruption.rs"]
+mod mail_interruption;
+
 pub fn inbox() -> std::io::Result<impl peel::App> {
     use bruhs_models::{
         apps::{AppMailbox, AppsBruh, AppsListing},
@@ -495,10 +498,17 @@ pub fn inbox() -> std::io::Result<impl peel::App> {
         desktop_with_files, DesktopServices, FileStore, InboxData, InboxRequest, InboxService,
     };
     let missed = std::cell::Cell::new(true);
+    let failed = std::cell::Cell::new(false);
     let signal = std::rc::Rc::new(MailSignal::default());
     let events = signal.clone();
     let service = InboxService::new(move |request| {
         if let InboxRequest::Compose(r) = &request {
+            if let Some(result) = mail_interruption::interrupted_save(&r.operation, &failed) {
+                assert_eq!(r.scope.host, "host-a");
+                assert_eq!(r.scope.mailbox, "box-a");
+                assert_eq!(r.scope.provider, ServiceProvider::Gmail);
+                return std::future::ready(result);
+            }
             if matches!(&r.operation, bruhs_peel::chat::mail::Operation::Save { .. }) {
                 signal.reconnect();
             }

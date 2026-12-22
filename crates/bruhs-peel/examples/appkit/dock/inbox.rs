@@ -314,9 +314,12 @@ fn inbox_step(step: usize, captures: Option<std::path::PathBuf>) {
                         check_file(&window,false,false);
                         window.setContentSize(objc2_foundation::NSSize::new(1280.,900.));
                         save("attachment-removed.png");
-                        send_key(&window,"\u{1b}",53,Mod::empty());
+                        let body=control(&window,"mail-write-body").downcast::<NSTextView>().expect("edited body");
+                        assert!(window.makeFirstResponder(Some(&body)));
+                        crate::creation::replace(&body,"Keep the latest plan for Wednesday.");
                         println!("AppKit mixed attachment states, compact names, Tab and targeted Space removal passed");
                     }
+                    22..=25 => resume_unsaved(&window,step,save),
                     _ => {
                         press(&window,"mail-write-back");
                         println!("AppKit synthetic queued cancellation, Sent check and attachment state passed");
@@ -331,7 +334,7 @@ fn inbox_step(step: usize, captures: Option<std::path::PathBuf>) {
                 }
             })
             .is_ok();
-            if !ok || step == 22 {
+            if !ok || step == 26 {
                 std::process::exit(i32::from(!ok));
             }
             inbox_step(step + 1, captures);
@@ -589,4 +592,85 @@ fn check_mixed_files(window: &objc2_app_kit::NSWindow, save: impl Fn(&str)) {
         status.visibleRect().size.height >= status.frame().size.height - 1.,
         "Tab revealed Remove but hid the local attachment upload state"
     );
+}
+
+fn resume_unsaved(w: &objc2_app_kit::NSWindow, step: usize, save: impl Fn(&str)) {
+    use objc2_app_kit::{NSAccessibility, NSTableView};
+    let text = "Keep the latest plan for Wednesday.";
+    let status = || {
+        let view = control(w, "mail-write-status");
+        NSAccessibility::accessibilityLabel(&*view)
+            .expect("draft status")
+            .to_string()
+    };
+    let body = || {
+        control(w, "mail-write-body")
+            .downcast::<NSTextView>()
+            .expect("unsent message")
+    };
+    match step {
+        22 => {
+            assert!(status().contains("Unsaved"));
+            assert_eq!(body().string().to_string(), text);
+            assert!(find_control(w, "mail-send").is_none());
+            save("failed.png");
+            send_key(w, "\u{1b}", 53, Mod::empty());
+        }
+        23 => {
+            let list = control(w, "mail-draft-list")
+                .downcast::<NSTableView>()
+                .expect("saved and unsaved drafts");
+            assert_eq!(list.numberOfRows(), 4);
+            assert!(w.firstResponder().as_deref() == Some(&*list));
+            let row = list
+                .viewAtColumn_row_makeIfNecessary(0, 0, true)
+                .expect("unsaved row");
+            assert!(row
+                .subviews()
+                .iter()
+                .filter_map(|v| v.downcast::<NSTextField>().ok())
+                .any(|v| v.stringValue().to_string().contains("Unsaved")));
+            save("held.png");
+            list.selectRowIndexes_byExtendingSelection(
+                &objc2_foundation::NSIndexSet::indexSetWithIndex(0),
+                false,
+            );
+            enter(w);
+        }
+        24 => {
+            let restored = body();
+            assert!(w.firstResponder().as_deref() == Some(&*restored));
+            assert_eq!(restored.string().to_string(), text);
+            assert!(status().contains("Unsaved"));
+            assert!(find_control(w, "mail-send").is_none());
+            let file = control(w, "mail-file-name")
+                .downcast::<NSTextField>()
+                .expect("retained attachment");
+            assert_eq!(file.stringValue().to_string(), "sample.txt");
+            save("resumed.png");
+            w.setContentSize(objc2_foundation::NSSize::new(510., 440.));
+            save("resumed-compact.png");
+            assert!(w.firstResponder().as_deref() == Some(&*restored));
+            assert!(
+                restored.visibleRect().size.height >= 80.,
+                "The focused compact message body is hidden"
+            );
+            assert_eq!(restored.string().to_string(), text);
+            let retry = control(w, "mail-save");
+            assert!(retry.visibleRect().size.height >= 24.);
+            assert!(w.makeFirstResponder(Some(&retry)));
+            send_key(w, " ", 49, Mod::empty());
+        }
+        25 => {
+            assert_eq!(body().string().to_string(), text);
+            assert!(status().contains("mail server"));
+            assert!(find_control(w, "mail-save").is_none());
+            assert!(find_control(w, "mail-send").is_none());
+            w.setContentSize(objc2_foundation::NSSize::new(1280., 900.));
+            save("retried.png");
+            press(w, "mail-write-back");
+            println!("AppKit retained unsaved draft, attachment, accessible status and keyboard retry passed");
+        }
+        _ => unreachable!(),
+    }
 }

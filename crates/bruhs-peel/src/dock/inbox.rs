@@ -91,6 +91,7 @@ pub(crate) struct Inbox {
     local: Option<local::Local>,
     composer: Option<mail::Composer>,
     compose_serial: u64,
+    retained: mail::Retained,
     listening: bool,
     missed_updates: bool,
     reload: bool,

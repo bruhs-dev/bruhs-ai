@@ -5,6 +5,9 @@ impl Drop for Inbox {
         let Some(flush) = self.service.as_ref().and_then(|s| s.flush.as_ref()) else {
             return;
         };
+        for draft in self.retained.checkpoints() {
+            flush(draft);
+        }
         let Some(composer) = &self.composer else {
             return;
         };
