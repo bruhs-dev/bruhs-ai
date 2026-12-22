@@ -800,3 +800,109 @@ fn workspace_search_life_hides_previous_finances_before_revealing_a_health_recor
     assert!(peel::App::dialog_backdrop(ui.model()).is_none());
     assert_eq!(fs::read(path).unwrap(), bytes);
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn meeting_transcript_result_announces_the_matching_time_and_speaker_for_repeated_words() {
+    let root = bruhs_os::temp::tempdir().unwrap();
+    let path = root.path().join("workspace.json");
+    let mut data: serde_json::Value = serde_json::from_slice(&saved(&path)).unwrap();
+    data["meeting_cache"]["records"]["m"]["speakers"] =
+        json!([{"id":"them_1","label":"Taylor 🍊"},{"id":"me","label":"Me"}]);
+    data["meeting_cache"]["transcripts"]["m"] = json!([
+        {"id":"first","meeting_id":"m","speaker_id":"them_1","start_ms":1000,"end_ms":2000,"text":"🍊 Escalation policy","confidence":1.0,"partial":false},
+        {"id":"later","meeting_id":"m","speaker_id":"me","start_ms":65000,"end_ms":66000,"text":"🍊 Escalation policy","confidence":1.0,"partial":false}
+    ]);
+    let bytes = serde_json::to_vec(&data).unwrap();
+    fs::write(&path, &bytes).unwrap();
+    let mut ui = start(&path);
+    assert!(ui.input(QUERY, Input::Edit("escalation".into())));
+    complete(&mut ui);
+    let Control::List { rows, .. } = &ui.node(LIST).unwrap().control else {
+        panic!()
+    };
+    assert!(ui.input(LIST, Input::Open(rows.items()[1].id)));
+    complete(&mut ui);
+    complete(&mut ui);
+    let position = ui
+        .node("meeting-find-position")
+        .expect("Transcript search omits the matched timestamp and speaker");
+    assert_eq!(position.control.name(), "1:05 · Me");
+    assert_eq!(ui.take_focus(), Some("meeting-find"));
+    let announced = ui.take_announcements();
+    assert!(announced
+        .iter()
+        .any(|s| s.contains("2 of 2") && s.contains("1:05") && s.contains("Me")));
+    assert!(ui.input("meeting-find", Input::Activate));
+    assert_eq!(
+        ui.node("meeting-find-position").unwrap().control.name(),
+        "0:01 · Taylor 🍊"
+    );
+    assert!(ui
+        .take_announcements()
+        .iter()
+        .any(|s| s.contains("1 of 2") && s.contains("0:01")));
+    assert_eq!(fs::read(path).unwrap(), bytes);
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn meeting_transcript_explicit_section_jump_clears_the_located_passage() {
+    let root = bruhs_os::temp::tempdir().unwrap();
+    let path = root.path().join("workspace.json");
+    let bytes = saved(&path);
+    let mut ui = start(&path);
+    assert!(ui.input(QUERY, Input::Edit("escalation".into())));
+    complete(&mut ui);
+    assert!(ui.input(QUERY, Input::Activate));
+    complete(&mut ui);
+    complete(&mut ui);
+    assert!(ui.input("meeting-transcript-tab", Input::Activate));
+    let Control::Document { style, .. } = &ui.node("meeting-transcript").unwrap().control else {
+        panic!()
+    };
+    assert!(
+        style.as_ref().unwrap().search_match.is_none(),
+        "Jumping to Transcript leaves the old passage selected"
+    );
+    assert_eq!(ui.take_focus(), Some("meeting-find"));
+    assert!(ui.node("meeting-find-position").is_none());
+    assert!(ui.take_requests().is_empty());
+    assert_eq!(fs::read(path).unwrap(), bytes);
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn meeting_transcript_clear_keeps_the_recording_open_and_its_text_selectable() {
+    let root = bruhs_os::temp::tempdir().unwrap();
+    let path = root.path().join("workspace.json");
+    let bytes = saved(&path);
+    let mut ui = start(&path);
+    assert!(ui.input(QUERY, Input::Edit("escalation".into())));
+    complete(&mut ui);
+    assert!(ui.input(QUERY, Input::Activate));
+    complete(&mut ui);
+    complete(&mut ui);
+    assert!(ui.input("meeting-find", Input::Edit("unknown phrase".into())));
+    assert_eq!(
+        ui.node("meeting-find-count").unwrap().control.name(),
+        "No matches"
+    );
+    assert!(
+        ui.input("meeting-find-clear", Input::Activate),
+        "Transcript search has no clear action"
+    );
+    assert_eq!(ui.take_focus(), Some("meeting-find"));
+    assert!(ui.input("meeting-find", Input::Edit("policy".into())));
+    assert!(ui.input("meeting-find", Input::Cancel));
+    assert_eq!(ui.node("meeting-find-count").unwrap().control.name(), "");
+    let Control::Document { style, text, .. } = &ui.node("meeting-transcript").unwrap().control
+    else {
+        panic!()
+    };
+    assert!(style.as_ref().unwrap().search_match.is_none());
+    assert!(text.text().contains("Escalation policy"));
+    assert!(ui.input("meeting-summary-close", Input::Activate));
+    assert_eq!(ui.take_focus(), Some("meeting-history"));
+    assert_eq!(fs::read(path).unwrap(), bytes);
+}

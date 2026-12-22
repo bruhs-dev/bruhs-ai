@@ -207,6 +207,8 @@ pub struct ControlStyle {
     /// Frame the matching text line in AppKit and select the matching characters.
     #[cfg(target_os = "macos")]
     pub search_line: Option<Rgb>,
+    #[cfg(target_os = "macos")]
+    pub search_passage: Option<SearchOutline>,
     /// Line height on UIKit labels and AppKit plain labels, whose glyphs sit
     /// centered in each line, and minimum numbered row height on AppKit.
     /// AppKit editors apply this height to every line, including soft wraps.

@@ -7,8 +7,15 @@ pub(in crate::macos) struct Outline {
     first: usize,
     last: usize,
     after: u16,
-    line: bool,
+    kind: Kind,
     ink: Rgb,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    Frame,
+    Line,
+    Passage,
 }
 
 thread_local! {
@@ -20,6 +27,49 @@ pub(super) fn forget(view: &NSTextView) {
     let _ = OUTLINES.try_with(|all| all.borrow_mut().retain(|item| item.key != key));
 }
 
+fn locate(
+    key: usize,
+    style: &ControlStyle,
+    units: usize,
+    matched: Option<std::ops::Range<usize>>,
+) -> Option<Outline> {
+    let block = |item: &crate::SearchOutline, kind: Kind| {
+        (!item.range.is_empty() && item.range.end <= units).then(|| Outline {
+            key,
+            first: item.range.start,
+            last: item.range.end - 1,
+            after: item.after,
+            ink: item.ink,
+            kind,
+        })
+    };
+    if let Some(frame) = style
+        .search_outline
+        .as_ref()
+        .filter(|_| style.search_match.is_some())
+        .and_then(|item| block(item, Kind::Frame))
+    {
+        return Some(frame);
+    }
+    let range = matched.filter(|range| !range.is_empty() && range.end <= units)?;
+    if let Some(passage) = style
+        .search_passage
+        .as_ref()
+        .filter(|item| item.range.start <= range.start && range.end <= item.range.end)
+        .and_then(|item| block(item, Kind::Passage))
+    {
+        return Some(passage);
+    }
+    Some(Outline {
+        key,
+        first: range.start,
+        last: range.end - 1,
+        after: 0,
+        ink: style.search_line?,
+        kind: Kind::Line,
+    })
+}
+
 pub(super) fn update(
     view: &NSTextView,
     style: Option<&ControlStyle>,
@@ -28,31 +78,8 @@ pub(super) fn update(
     gutter: Option<&Gutter>,
 ) -> bool {
     let key = std::ptr::from_ref(view).addr();
-    let next = style
-        .filter(|style| style.search_match.is_some())
-        .and_then(|style| style.search_outline.as_ref())
-        .filter(|item| !item.range.is_empty() && item.range.end <= units)
-        .map(|item| Outline {
-            key,
-            first: item.range.start,
-            last: item.range.end - 1,
-            after: item.after,
-            ink: item.ink,
-            line: false,
-        })
-        .or_else(|| {
-            let range = matched?;
-            let ink = style?.search_line?;
-            (!range.is_empty() && range.end <= units).then(|| Outline {
-                key,
-                first: range.start,
-                last: range.end - 1,
-                after: 0,
-                ink,
-                line: true,
-            })
-        });
-    let framed = next.is_some_and(|outline| !outline.line);
+    let next = style.and_then(|style| locate(key, style, units, matched));
+    let framed = next.is_some_and(|outline| outline.kind == Kind::Frame);
     let next = if let Some(gutter) = gutter {
         gutter.set_outline(next);
         None
@@ -104,12 +131,20 @@ pub(in crate::macos) fn draw(view: &NSTextView, item: Outline) {
         NSPoint::new(0.5, top + 0.5),
         NSSize::new(width - 1., bottom - top - 1.),
     );
-    let path = if item.line {
+    let path = if item.kind == Kind::Line {
         NSBezierPath::bezierPathWithRect(frame)
     } else {
         NSBezierPath::bezierPathWithRoundedRect_xRadius_yRadius(frame, 4., 4.)
     };
+    if item.kind == Kind::Passage {
+        color(item.ink).colorWithAlphaComponent(0.08).setFill();
+        path.fill();
+        return;
+    }
     color(item.ink).setStroke();
     path.setLineWidth(1.);
     path.stroke();
 }
+
+#[cfg(test)]
+mod tests;

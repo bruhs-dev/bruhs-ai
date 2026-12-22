@@ -127,11 +127,19 @@ impl Recording {
     }
 }
 
+struct Segment {
+    offset: usize,
+    #[cfg(target_os = "macos")]
+    row: usize,
+    #[cfg(target_os = "macos")]
+    units: std::ops::Range<usize>,
+}
+
 struct Transcript {
     editable: bool,
     snapshot: TextSnapshot,
     recording: Arc<Recording>,
-    starts: HashMap<String, usize>,
+    starts: HashMap<String, Segment>,
 }
 
 impl Transcript {
@@ -158,16 +166,47 @@ impl Transcript {
                 start += 2 + speaker.display.chars().count();
             }
             let prefix = format!("\n{}  ", segment.time_label());
-            text.push_styled(&prefix, theme.secondary);
+            #[cfg(target_os = "macos")]
+            let first = {
+                text.push("\n");
+                let first = text.snapshot().utf16_len();
+                text.set_paragraph(Some(peel::Paragraph {
+                    first_line_inset: Some(6),
+                    inset: 54,
+                    before: 4,
+                    after: 3,
+                    line_height: 22,
+                    ..Default::default()
+                }));
+                text.push_styled(prefix.trim_start(), theme.secondary);
+                text.push_styled(&segment.text, theme.body);
+                first
+            };
+            #[cfg(not(target_os = "macos"))]
+            {
+                text.push_styled(&prefix, theme.secondary);
+                text.push(&segment.text);
+            }
             start += prefix.chars().count();
-            starts.insert(segment.id.clone(), start);
-            text.push(&segment.text);
+            let offset = start;
             start += segment.text.chars().count();
             if let Some(confidence) = segment.speaker_confidence.filter(|c| *c < 0.85) {
                 let hint = format!("  ·  {:.0}% speaker match", (confidence * 100.).trunc());
                 text.push_styled(&hint, theme.secondary);
                 start += hint.chars().count();
             }
+            #[cfg(target_os = "macos")]
+            text.set_paragraph(None);
+            starts.insert(
+                segment.id.clone(),
+                Segment {
+                    offset,
+                    #[cfg(target_os = "macos")]
+                    row: index,
+                    #[cfg(target_os = "macos")]
+                    units: first..text.snapshot().utf16_len(),
+                },
+            );
         }
         if segments.is_empty() {
             text.push("\n\nNo transcript has been saved for this meeting yet.");
@@ -189,7 +228,7 @@ impl Transcript {
             .collect::<Vec<_>>();
         let mut hits = search_texts(query, &sources);
         for hit in &mut hits {
-            let offset = self.starts[&hit.source_id];
+            let offset = self.starts[&hit.source_id].offset;
             hit.start += offset;
             hit.end += offset;
         }
@@ -213,6 +252,7 @@ pub(in crate::dock::agenda) struct Detail {
     origin: Option<links::Passage>,
     hits: Vec<TextHit>,
     current: usize,
+    located: bool,
     pub(super) speakers_enabled: bool,
     pub(super) panel: Option<Box<speakers::Panel>>,
 }
@@ -235,6 +275,7 @@ impl Detail {
             origin: None,
             hits: vec![],
             current: 0,
+            located: false,
             speakers_enabled: false,
             panel: None,
         }
@@ -303,6 +344,9 @@ impl Detail {
     pub(super) fn show(&mut self, path: &Path, cx: &mut Context<Action>) {
         self.showing = true;
         if matches!(self.transcript, Some(Ok(_))) {
+            if self.located {
+                self.clear_find();
+            }
             cx.focus(FIND);
             return;
         }
@@ -316,6 +360,35 @@ impl Detail {
         });
         cx.focus("meeting-transcript-tab");
     }
+    fn clear_find(&mut self) {
+        self.located = false;
+        self.query.clear();
+        self.hits.clear();
+        self.current = 0;
+    }
+
+    #[cfg(target_os = "macos")]
+    fn location(&self) -> Option<String> {
+        let transcript = self.transcript.as_ref()?.as_ref().ok()?;
+        let hit = self.hits.get(self.current)?;
+        let index = transcript.starts.get(&hit.source_id)?.row;
+        let segment = transcript.recording.segments.get(index)?;
+        let speaker = bruhs_models::SpeakerIdentity::resolve(
+            segment.speaker_id.as_deref(),
+            &transcript.recording.meeting.speakers,
+        );
+        Some(format!("{} · {}", segment.time_label(), speaker.display))
+    }
+
+    fn feedback(&self) -> String {
+        let count = self.count();
+        #[cfg(target_os = "macos")]
+        if let Some(position) = self.location() {
+            return format!("{count}, {position}");
+        }
+        count
+    }
+
     fn find(&mut self) {
         let Some(Ok(text)) = &self.transcript else {
             return;
@@ -349,8 +422,7 @@ impl Detail {
             Ok(r) => r,
             Err(message) => {
                 self.transcript = Some(Err(message));
-                self.query.clear();
-                self.hits.clear();
+                self.clear_find();
                 self.preview = None;
                 self.sources = Default::default();
                 cx.announce(message);
@@ -374,6 +446,11 @@ impl Detail {
                 .position(|hit| hit.source_id == passage.id())
             {
                 self.current = index;
+                #[cfg(target_os = "macos")]
+                {
+                    self.located = true;
+                    cx.announce(&self.feedback());
+                }
                 if passage.decision {
                     self.origin = Some(passage);
                     cx.focus(BODY);
@@ -404,12 +481,18 @@ impl Detail {
                 self.preview = Some(recording.preview());
             }
             Command::Find(value) if self.showing => {
-                self.query = value;
-                self.find();
+                if cfg!(target_os = "macos") && value.is_empty() {
+                    self.clear_find();
+                    cx.focus(FIND);
+                } else if !cfg!(target_os = "macos") || self.query != value {
+                    self.located = false;
+                    self.query = value;
+                    self.find();
+                }
             }
             Command::Step(forward) if self.showing => {
                 self.current = cycle(self.hits.len(), self.current, forward);
-                cx.announce(&self.count());
+                cx.announce(&self.feedback());
                 cx.focus(FIND);
             }
             _ => {}
@@ -538,11 +621,37 @@ impl Detail {
             None => body.push(label("meeting-transcript-loading", "Reading transcript…")),
             Some(Err(message)) => body.push(label("meeting-transcript-error", *message)),
             Some(Ok(text)) => {
-                let field = peel::input(FIND, "Find in transcript", &self.query, |value| {
+                let mut field = peel::input(FIND, "Find in transcript", &self.query, |value| {
                     command(Command::Find(value))
                 })
                 .on_submit(command(Command::Step(true)))
                 .on_arrows(command(Command::Step(false)), command(Command::Step(true)));
+                if cfg!(target_os = "macos") && !self.query.is_empty() {
+                    let clear = command(Command::Find(String::new()));
+                    field = row([
+                        field.on_cancel(clear.clone()),
+                        button("meeting-find-clear", "Clear", clear)
+                            .accessibility("Clear transcript search")
+                            .width(54),
+                    ])
+                    .gap(4);
+                }
+                #[cfg(target_os = "macos")]
+                {
+                    let mut caption =
+                        vec![heading("meeting-transcript-heading", "Transcript").width(136)];
+                    if let Some(position) = self.location() {
+                        caption.push(label("meeting-find-position", position).control_style(
+                            ControlStyle {
+                                text: appearance::theme().secondary,
+                                truncate_tail: true,
+                                accessibility_label: Some(self.feedback()),
+                                ..Default::default()
+                            },
+                        ));
+                    }
+                    body.push(row(caption).gap(8).center_items().height(24));
+                }
                 let steps = row([
                     label("meeting-find-count", self.count()).width(92),
                     button(
@@ -567,6 +676,18 @@ impl Detail {
                     document(BODY, "Saved meeting transcript", text.snapshot.clone())
                         .control_style(ControlStyle {
                             search_match: self.hits.get(self.current).map(|hit| hit.start..hit.end),
+                            #[cfg(target_os = "macos")]
+                            search_passage: self.hits.get(self.current).map(|hit| {
+                                peel::SearchOutline {
+                                    range: text.starts[&hit.source_id].units.clone(),
+                                    ink: if appearance::theme().dark {
+                                        peel::Rgb(255, 255, 255)
+                                    } else {
+                                        peel::Rgb(0, 0, 0)
+                                    },
+                                    after: 0,
+                                }
+                            }),
                             ..Default::default()
                         }),
                 );
