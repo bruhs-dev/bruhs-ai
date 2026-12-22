@@ -615,7 +615,7 @@ pub struct Session<M: App> {
     positions: HashMap<Key, usize>,
     backgrounds: Vec<crate::Background>,
     scrolls: Option<Vec<crate::ScrollArea>>,
-    scroll_offsets: HashMap<Key, f64>,
+    scroll_offsets: HashMap<Key, (bool, f64)>,
     bounds: Rect,
     context: Context<M::Action>,
     revision: u64,
@@ -718,24 +718,25 @@ impl<M: App> Session<M> {
     }
 
     /// Record a host's native scroll position for an area, in points from
-    /// the top of its content. Buttons inside a reported area then carry
+    /// its leading edge (left or top). Buttons inside a reported area carry
     /// window anchors. Unknown keys are ignored.
     pub fn set_scroll_offset(&mut self, key: &str, offset: f64) {
         let Some(area) = self.scroll_areas().iter().find(|area| area.key == key) else {
             return;
         };
-        let limit = (area.content_height - area.viewport.height).max(0.);
+        let limit = area.limit();
         let offset = if offset.is_finite() {
             offset.clamp(0., limit)
         } else {
             0.
         };
-        self.scroll_offsets.insert(area.key, offset);
+        self.scroll_offsets
+            .insert(area.key, (area.horizontal(), offset));
     }
 
     /// The last scroll position a host reported for an area.
     pub fn scroll_offset(&self, key: &str) -> Option<f64> {
-        self.scroll_offsets.get(key).copied()
+        self.scroll_offsets.get(key).map(|(_, offset)| *offset)
     }
 
     fn window_rect(&self, scroll: Option<Key>, bounds: Rect) -> Option<Rect> {
@@ -745,8 +746,8 @@ impl<M: App> Session<M> {
         let area = self.scroll_areas().iter().find(|area| area.key == key)?;
         let offset = self.scroll_offset(key)?;
         Some(Rect {
-            x: area.viewport.x + bounds.x,
-            y: area.viewport.y + bounds.y - offset,
+            x: area.viewport.x + bounds.x - if area.horizontal() { offset } else { 0. },
+            y: area.viewport.y + bounds.y - if area.horizontal() { 0. } else { offset },
             ..bounds
         })
     }

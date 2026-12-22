@@ -222,12 +222,12 @@ impl<M: App> Session<M> {
         );
         self.input_styles.finish();
         let areas = scrolls.as_deref().unwrap_or_default();
-        self.scroll_offsets.retain(|key, offset| {
+        self.scroll_offsets.retain(|key, (horizontal, offset)| {
             let Some(area) = areas.iter().find(|area| area.key == *key) else {
                 return false;
             };
-            *offset = offset.min((area.content_height - area.viewport.height).max(0.));
-            true
+            *offset = offset.min(area.limit());
+            *horizontal == area.horizontal()
         });
         self.scrolls = scrolls;
         self.viewports = viewports;

@@ -441,6 +441,7 @@ impl<A> Control<A> {
 pub struct ScrollArea {
     pub key: Key,
     pub viewport: Rect,
+    pub content_width: f64,
     pub content_height: f64,
     pub label: &'static str,
 }
@@ -544,7 +545,7 @@ pub struct RowTransfer<A> {
 /// A layout tree. Rows and columns share remaining space between flexible children.
 pub struct View<A> {
     kind: Kind<A>,
-    scroll: Option<(Key, f64, &'static str)>,
+    scroll: Option<(Key, layout::Extent, &'static str)>,
     width: Option<f64>,
     height: Option<f64>,
     flex_basis: u16,
@@ -972,14 +973,14 @@ impl<A> View<A> {
     /// viewport by key. Flat backends and nested areas use normal stack
     /// sizing.
     pub fn scroll_y(mut self, key: Key, content_height: u16) -> Self {
-        self.scroll = Some((key, content_height.into(), ""));
+        self.scroll = Some((key, layout::Extent::Height(content_height.into()), ""));
         self
     }
 
     /// Scroll vertically like `scroll_y`, keeping this view's natural
     /// height as the content height.
     pub fn scroll_y_fit(mut self, key: Key) -> Self {
-        self.scroll = Some((key, self.natural_height(), ""));
+        self.scroll = Some((key, layout::Extent::Height(self.natural_height()), ""));
         self
     }
 

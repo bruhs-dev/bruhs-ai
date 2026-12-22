@@ -158,7 +158,7 @@ impl Scene {
                 #[cfg(feature = "test-support")]
                 dates::dates(w, true);
                 snap("board-narrow");
-                w.setContentSize(NSSize::new(1280., 1100.));
+                columns::check(w, &self.dir);
                 #[cfg(feature = "test-support")]
                 dates::dates(w, true);
                 snap("board");

@@ -18,6 +18,9 @@ use std::{
 #[path = "task_planning/dates.rs"]
 mod dates;
 
+#[path = "task_planning/columns.rs"]
+mod columns;
+
 #[path = "task_planning/recurrence.rs"]
 mod recurrence;
 

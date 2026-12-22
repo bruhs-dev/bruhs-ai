@@ -619,20 +619,18 @@ impl<M: App> Host<M> {
         changed
     }
 
-    fn sync_areas(&mut self) {
+    fn sync_areas(&mut self) -> Vec<area::Area> {
+        let mut retired = Vec::new();
         let areas = self.ui.scroll_areas();
         let height = self.content.bounds().size.height;
         for area in areas {
-            let view = self.areas.entry(area.key).or_insert_with(|| {
-                area::Area::new(
-                    self.window.mtm(),
-                    area.key,
-                    area.label,
-                    &self.content,
-                    self.scrollbars,
-                )
-            });
-            view.sync(area, height);
+            let create =
+                || area::Area::new(self.window.mtm(), area, &self.content, self.scrollbars);
+            let view = self.areas.entry(area.key).or_insert_with(create);
+            if view.horizontal != area.horizontal() {
+                retired.push(std::mem::replace(view, create()));
+            }
+            view.sync(area, height, self.ui.nodes());
         }
         let mut reading = Reading::default();
         if !areas.is_empty() {
@@ -647,6 +645,7 @@ impl<M: App> Host<M> {
             }
         }
         self.content.ivars().reading.replace(reading);
+        retired
     }
 
     pub(super) fn sync(&mut self, initial: bool) {
@@ -676,7 +675,7 @@ impl<M: App> Host<M> {
 
     fn sync_controls(&mut self) {
         let mtm = self.window.mtm();
-        self.sync_areas();
+        let _retired = self.sync_areas();
         let fills_changed = self.sync_fills();
         self.ui.sync_suspended_editor(
             &mut self.suspended,

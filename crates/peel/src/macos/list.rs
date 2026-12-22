@@ -100,7 +100,7 @@ define_class!(
                 if title {
                     if self.ivars().ivars().within.get() {
                         self.autoscroll(event);
-                    }
+                    } else if let Some(page)=area::columns(self) { page.drag_to_edge(event); }
                     if let Some((x,y)) = self.pointer(event) {
                         send(Event::Row(crate::RowPointer::MoveOver(x,y,self.spot(event))));
                     }
@@ -143,6 +143,12 @@ define_class!(
         #[unsafe(method(scrollWheel:))]
         fn scroll_wheel(&self, event: &NSEvent) {
             super::rows::tooltip::dismiss();
+            if event.scrollingDeltaX().abs() > event.scrollingDeltaY().abs() {
+                if let Some(scroll)=area::columns(self).and_then(|page|page.enclosingScrollView()) {
+                    scroll.scrollWheel(event);
+                    return;
+                }
+            }
             // SAFETY: Forward the same event so the enclosing scroll view scrolls.
             unsafe { let _: () = msg_send![super(self), scrollWheel: event]; }
             if self.ivars().ivars().hover.get().is_some() {
@@ -178,6 +184,8 @@ define_class!(
             if event.keyCode() == 53 && send(Event::Row(crate::RowPointer::Cancel)) { return; }
             let modifiers = NSEventModifierFlags::Command | NSEventModifierFlags::Option
                 | NSEventModifierFlags::Control;
+            if matches!(event.keyCode(),123|124) && !event.modifierFlags().intersects(modifiers|NSEventModifierFlags::Shift)
+              && area::columns(self).is_some_and(|page|page.step(self,event.keyCode()==124)){return;}
             if event.keyCode() == 48 && !event.modifierFlags().intersects(modifiers) {
                 let back = event.modifierFlags().contains(NSEventModifierFlags::Shift);
                 if let Some(id) = self.tab_after_selection(back) {

@@ -308,8 +308,9 @@ impl Sidebar {
             } else {
                 f64::from(panel::WIDTH) + if board.docked { 0. } else { 10. }
             };
-            let count = if board.hide_done { 3. } else { 4. };
-            let wrap = width - detail_width - 32. < count * 190. + (count - 1.) * 12.;
+            let count = if board.hide_done { 3 } else { 4 };
+            let minimum = count * 190 + (count - 1) * 12;
+            let wrap = width - detail_width - 32. < f64::from(minimum);
             let mut cards = Status::board_columns()
                 .iter()
                 .enumerate()
@@ -361,7 +362,17 @@ impl Sidebar {
                         .background(cards::column_fill(*status))
                         .corner_radius(8)
                 });
-            if narrow {
+            if cfg!(target_os = "macos") && (narrow || wrap) {
+                let grid = row(cards)
+                    .gap(12)
+                    .scroll_x_or_wrap("task-columns", minimum, 2)
+                    .scroll_label("Task board columns");
+                if narrow {
+                    grid
+                } else {
+                    column([spacer().height(16), grid, spacer().height(10)]).gap(0)
+                }
+            } else if narrow {
                 column([row(cards.by_ref().take(2)), row(cards)])
             } else {
                 let grid = if wrap {

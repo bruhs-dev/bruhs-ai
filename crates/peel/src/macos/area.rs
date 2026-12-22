@@ -55,35 +55,39 @@ pub(super) struct Area {
     scroll: Retained<NSScrollView>,
     page: Retained<Page>,
     before_resize: Option<NSRect>,
+    pub(super) horizontal: bool,
+    active: Option<(Key, u64)>,
 }
 
 impl Area {
     pub(super) fn new(
         mtm: MainThreadMarker,
-        key: Key,
-        label: &str,
+        area: &ScrollArea,
         parent: &NSView,
         style: Option<ScrollbarStyle>,
     ) -> Self {
         let scroll = NSScrollView::new(mtm);
         let page = Page::new_page(mtm);
         scroll.setDrawsBackground(false);
-        scroll.setHasVerticalScroller(true);
-        scroll.setHasHorizontalScroller(false);
+        let horizontal = area.horizontal();
+        scroll.setHasVerticalScroller(!horizontal);
+        scroll.setHasHorizontalScroller(horizontal);
         scroll.setAutohidesScrollers(true);
         scroll.setDocumentView(Some(&page));
-        scroll.setAccessibilityIdentifier(Some(&NSString::from_str(key)));
-        if !label.is_empty() {
-            scroll.setAccessibilityLabel(Some(&NSString::from_str(label)));
+        scroll.setAccessibilityIdentifier(Some(&NSString::from_str(area.key)));
+        if !area.label.is_empty() {
+            scroll.setAccessibilityLabel(Some(&NSString::from_str(area.label)));
         }
         if let Some(style) = style {
-            scrollbar::install(&scroll, style, false);
+            scrollbar::install(&scroll, style, horizontal);
         }
         parent.addSubview_positioned_relativeTo(&scroll, NSWindowOrderingMode::Below, None);
         Self {
             scroll,
             page,
             before_resize: None,
+            horizontal,
+            active: None,
         }
     }
 
@@ -95,7 +99,12 @@ impl Area {
         &self.page
     }
 
-    pub(super) fn sync(&mut self, area: &ScrollArea, parent_height: f64) {
+    pub(super) fn sync<A>(
+        &mut self,
+        area: &ScrollArea,
+        parent_height: f64,
+        nodes: &[crate::Node<A>],
+    ) {
         let b = area.viewport;
         let frame = NSRect::new(
             NSPoint::new(b.x, parent_height - b.y - b.height),
@@ -106,17 +115,50 @@ impl Area {
         if self.scroll.frame() != frame {
             self.scroll.setFrame(frame);
         }
-        let size = NSSize::new(b.width, area.content_height);
+        let size = NSSize::new(area.content_width, area.content_height);
         if self.page.frame().size != size {
             let offset = self.offset();
             self.page.setFrameSize(size);
-            let limit = (area.content_height - b.height).max(0.);
-            self.page
-                .scrollPoint(NSPoint::new(0., offset.clamp(0., limit)));
+            let offset = offset.clamp(0., area.limit());
+            self.page.scrollPoint(if self.horizontal {
+                NSPoint::new(offset, 0.)
+            } else {
+                NSPoint::new(0., offset)
+            });
+        }
+        if self.horizontal {
+            let selected = nodes
+                .iter()
+                .filter(|node| node.scroll == Some(area.key))
+                .find_map(|node| {
+                    let crate::Control::List {
+                        rows,
+                        active: Some(id),
+                        ..
+                    } = &node.control
+                    else {
+                        return None;
+                    };
+                    rows.position(*id)?;
+                    Some(((node.key, *id), node.bounds))
+                });
+            let previous = self.active.take();
+            if let Some((active, rect)) = selected {
+                if previous != Some(active) {
+                    self.page.scrollRectToVisible(NSRect::new(
+                        NSPoint::new(rect.x, rect.y),
+                        NSSize::new(rect.width, rect.height),
+                    ));
+                }
+                self.active = Some(active);
+            }
         }
     }
 
     pub(super) fn reveal_if_focused(&self, control: &Mounted, moved: bool) -> bool {
+        if self.horizontal {
+            return moved || self.before_resize.is_some();
+        }
         if !moved {
             let Some(visible) = self.before_resize else {
                 return false;
@@ -136,7 +178,12 @@ impl Area {
     }
 
     pub(super) fn offset(&self) -> f64 {
-        self.page.visibleRect().origin.y
+        let origin = self.page.visibleRect().origin;
+        if self.horizontal {
+            origin.x
+        } else {
+            origin.y
+        }
     }
 
     pub(super) fn set_fills<'a>(&self, fills: impl Iterator<Item = &'a Background>) -> bool {
@@ -202,5 +249,64 @@ pub(super) fn clear_covered_fills(view: &NSView, fills: &RefCell<Vec<Background>
     }
     if changed {
         view.setNeedsDisplay(true);
+    }
+}
+
+pub(super) fn columns(table: &NSView) -> Option<Retained<Page>> {
+    let scroll = table.enclosingScrollView()?;
+    // SAFETY: AppKit retains the enclosing scroll view's parent on the main thread.
+    let page = unsafe { scroll.superview() }?.downcast::<Page>().ok()?;
+    (page.bounds().size.width > page.enclosingScrollView()?.frame().size.width).then_some(page)
+}
+
+impl Page {
+    pub(super) fn step(&self, table: &NSView, right: bool) -> bool {
+        let Some(scroll) = table.enclosingScrollView() else {
+            return false;
+        };
+        let current = scroll.frame().origin.x;
+        let next = self
+            .subviews()
+            .iter()
+            .filter_map(|view| {
+                let dx = view.frame().origin.x - current;
+                if (right && dx <= 0.) || (!right && dx >= 0.) {
+                    return None;
+                }
+                let target = view
+                    .downcast_ref::<NSScrollView>()?
+                    .documentView()?
+                    .downcast::<objc2_app_kit::NSTableView>()
+                    .ok()?;
+                Some((dx.abs(), target))
+            })
+            .min_by(|a, b| a.0.total_cmp(&b.0));
+        next.is_some_and(|(_, view)| {
+            self.window()
+                .is_some_and(|window| window.makeFirstResponder(Some(&view)))
+        })
+    }
+
+    pub(super) fn drag_to_edge(&self, event: &objc2_app_kit::NSEvent) {
+        let rect = self.visibleRect();
+        let point = self.convertPoint_fromView(event.locationInWindow(), None);
+        let offset = rect.origin.x;
+        let x = point.x - offset;
+        if point.y < rect.origin.y
+            || point.y >= rect.origin.y + rect.size.height
+            || x < 0.
+            || x >= rect.size.width
+        {
+            return;
+        }
+        let delta = if x < 20. {
+            -16.
+        } else if x > rect.size.width - 20. {
+            16.
+        } else {
+            return;
+        };
+        let limit = self.bounds().size.width - rect.size.width;
+        self.scrollPoint(NSPoint::new((offset + delta).clamp(0., limit), 0.));
     }
 }

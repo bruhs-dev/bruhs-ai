@@ -322,6 +322,11 @@ pub(super) fn install(scroll: &NSScrollView, style: ScrollbarStyle, both: bool) 
             break;
         }
         let track = Track::create(scroll, style, vertical, both);
+        if !vertical && doc.downcast_ref::<super::area::Page>().is_some() {
+            if let Some(name) = scroll.accessibilityLabel() {
+                track.setAccessibilityLabel(Some(&name));
+            }
+        }
         // SAFETY: The track implements the notification selector and unregisters on drop.
         unsafe {
             for (view, name) in [
