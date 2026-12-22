@@ -861,6 +861,9 @@ impl Sidebar {
                 }
             }
             Event::Remove(tool) => {
+                if !self.panel.open || self.panel.adding || !self.panel.tabs.contains(&tool) {
+                    return;
+                }
                 self.panel.tabs.retain(|t| *t != tool);
                 if tool == Tool::Preview {
                     self.panel.preview.deactivate(cx);

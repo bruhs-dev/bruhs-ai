@@ -70,6 +70,9 @@ impl Area {
         let page = Page::new_page(mtm);
         scroll.setDrawsBackground(false);
         let horizontal = area.horizontal();
+        if horizontal {
+            scroll.setAutomaticallyAdjustsContentInsets(false);
+        }
         scroll.setHasVerticalScroller(!horizontal);
         scroll.setHasHorizontalScroller(horizontal);
         scroll.setAutohidesScrollers(true);

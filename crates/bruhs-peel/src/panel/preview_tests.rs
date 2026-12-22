@@ -974,3 +974,105 @@ fn apple_palette_copy_pull_actions_follow_the_visible_review() {
     assert_eq!(*writes.borrow(), [url, "#42"]);
     assert!(host.opened.lock().unwrap().is_empty());
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn panel_launcher_keeps_open_tabs_out_of_add_at_minimum_width() {
+    let (mut ui, _) = window();
+    press(&mut ui, "panel-toggle");
+    press(&mut ui, "panel-diff");
+    press(&mut ui, "panel-add");
+    press(&mut ui, "panel-files");
+    for width in [768., 640., 1280.] {
+        ui.resize(width, 740.);
+        press(&mut ui, "panel-add");
+        assert!(
+            ui.node("panel-diff").is_none(),
+            "Add must not offer an existing tab at minimum width"
+        );
+        assert!(ui.node("panel-files").is_none());
+        assert_eq!(ui.take_focus(), Some("panel-tasks"));
+        assert!(ui.dismiss_dialog());
+        assert_eq!(ui.take_focus(), Some("panel-add"));
+        press(&mut ui, "panel-diff");
+        press(&mut ui, "panel-files");
+    }
+    ui.resize(768., 740.);
+    press(&mut ui, "panel-remove");
+    assert!(ui.node("panel-files").is_none());
+    press(&mut ui, "panel-remove");
+    assert_eq!(ui.take_focus(), Some("panel-diff"));
+    assert!(ui.node("panel-files").is_some());
+    assert!(ui.node("panel-remove").is_none());
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn panel_launcher_closes_inactive_tab_without_disrupting_preview() {
+    let (mut ui, service) = window();
+    press(&mut ui, "panel-toggle");
+    press(&mut ui, "panel-files");
+    press(&mut ui, "panel-add");
+    press(&mut ui, "panel-preview");
+    let scan = ready(&mut ui);
+    assert!(
+        ui.input("panel-remove-files", Input::Activate),
+        "Inactive Files must have its own close action"
+    );
+    assert!(ui.node("panel-files").is_none());
+    assert!(ui.complete(scan));
+    assert!(ui.take_requests().is_empty());
+    let url = "https://fixture.test/inspection";
+    enter(&mut ui, url);
+    press(&mut ui, "panel-close");
+    press(&mut ui, "panel-toggle");
+    assert_current(&ui, url);
+    assert!(ui.take_requests().is_empty());
+    assert!(service.opened.lock().unwrap().is_empty());
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn panel_launcher_reveals_the_selected_tab_and_ignores_covered_close_actions() {
+    let mut app = Sidebar::fixture();
+    app.panel.service = Some(Arc::new(Preview::default()));
+    let mut ui = Session::with_scroll_areas(app, 1280., 740.);
+    press(&mut ui, "panel-toggle");
+    press(&mut ui, "panel-diff");
+    press(&mut ui, "panel-add");
+    press(&mut ui, "panel-files");
+    let remove = || Action::Panel(Event::Remove(Tool::Files));
+    press(&mut ui, "panel-close");
+    ui.dispatch(remove());
+    press(&mut ui, "panel-toggle");
+    press(&mut ui, "panel-add");
+    ui.dispatch(remove());
+    assert!(ui.dismiss_dialog());
+    for width in [1280., 850., 768., 640., 768., 1280.] {
+        ui.resize(width, 740.);
+        let close = ui.node("panel-remove").unwrap();
+        let active = ui.node("panel-files").unwrap();
+        let diff = ui.node("panel-diff").unwrap();
+        assert_eq!(active.scroll, close.scroll);
+        assert_eq!(active.scroll, diff.scroll);
+        for key in ["panel-add", "panel-close"] {
+            let button = ui.node(key).unwrap();
+            assert!(button.scroll.is_none());
+            assert_eq!(button.bounds.width, 24.);
+            assert!(button.bounds.x + button.bounds.width <= width);
+        }
+        if let Some(key) = active.scroll {
+            let strip = ui.scroll_areas().iter().find(|s| s.key == key).unwrap();
+            assert_eq!(strip.label, "Panel tabs");
+            assert!(strip.content_width > strip.viewport.width);
+            assert!(close.bounds.x + close.bounds.width <= strip.viewport.width);
+            assert!(ui.input("panel-files", Input::Right));
+            assert_eq!(ui.take_focus(), Some("panel-diff"));
+            assert!(ui.input("panel-diff", Input::Left));
+            assert_eq!(ui.take_focus(), Some("panel-files"));
+        } else {
+            assert_ne!(width, 768.);
+            assert!(diff.bounds.x < active.bounds.x);
+        }
+    }
+}

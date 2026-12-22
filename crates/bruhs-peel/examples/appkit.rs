@@ -91,6 +91,9 @@ mod inbox_split;
 #[path = "appkit/knowledge.rs"]
 mod knowledge;
 #[cfg(target_os = "macos")]
+#[path = "appkit/launcher.rs"]
+mod launcher;
+#[cfg(target_os = "macos")]
 #[path = "appkit/library.rs"]
 mod library;
 #[cfg(target_os = "macos")]
@@ -508,6 +511,9 @@ fn main() -> std::io::Result<()> {
         }
         if option == "--rename" {
             return rename::run(args.next().expect("capture directory").into());
+        }
+        if option == "--launcher" {
+            return launcher::run(args.next().expect("capture directory").into());
         }
         if option == "--background-tasks" {
             return background_tasks::run(args.next().expect("capture directory").into());
