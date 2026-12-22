@@ -102,6 +102,7 @@ struct Driver {
     root: bruhs_os::temp::TempDir,
     output: PathBuf,
     scene: String,
+    thinking_y: std::sync::OnceLock<f64>,
     deadline: Instant,
 }
 
@@ -183,6 +184,11 @@ impl Driver {
             1 => {
                 assert!(jump.isHidden());
                 if !long {
+                    let pending = control(w, "working-thinking");
+                    let frame = pending.convertRect_toView(pending.bounds(), Some(&view));
+                    self.thinking_y
+                        .set(frame.origin.y)
+                        .expect("one pending turn");
                     save("pending");
                 }
                 emit([
@@ -206,6 +212,14 @@ impl Driver {
                 );
                 if !long {
                     save("progress");
+                    let thought = action("Thought process, expand activity");
+                    let frame = thought.convertRect_toView(thought.bounds(), Some(&view));
+                    let previous = self.thinking_y.get().expect("pending row");
+                    println!("First response {frame:?}, pending y={previous}");
+                    assert!(
+                        (frame.origin.y - previous).abs() <= 6.,
+                        "Thinking jumped when the reply began"
+                    );
                 }
                 emit([
                     Event::Output {
@@ -474,6 +488,7 @@ pub(super) fn run(output: PathBuf, scene: String) -> std::io::Result<()> {
         root,
         output,
         scene,
+        thinking_y: std::sync::OnceLock::new(),
         deadline: Instant::now() + Duration::from_secs(19),
     };
     peel::assume_key_window(true);

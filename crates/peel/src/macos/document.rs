@@ -475,7 +475,13 @@ impl Document {
             layout.ensureLayoutForCharacterRange(NSRange::new(units - 1, 1));
         }
         let used = layout.usedRectForTextContainer(&container);
-        let y = (self.view.textContainerOrigin().y + used.origin.y + used.size.height).ceil();
+        let mut end = used.origin.y + used.size.height;
+        if footer.is_some()
+            && layout.extraLineFragmentTextContainer().as_deref() == Some(&*container)
+        {
+            end = end.min(layout.extraLineFragmentRect().origin.y);
+        }
+        let y = (self.view.textContainerOrigin().y + end).ceil();
         let size = self.view.frame().size;
         let height = f64::from(self.footer_height.get());
         if let Some(page) = footer {
