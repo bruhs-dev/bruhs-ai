@@ -20,7 +20,7 @@ const NOTE: &str = "Orchard notes";
 const CLIP: &str = "Weather forecast";
 const TASK: &str = "Check the irrigation schedule";
 
-fn replace(view: &NSTextView, text: &str) {
+pub(super) fn replace(view: &NSTextView, text: &str) {
     // SAFETY: The test owns this focused editor. Replace its entire UTF-16 range.
     unsafe {
         view.insertText_replacementRange(
@@ -30,7 +30,7 @@ fn replace(view: &NSTextView, text: &str) {
     }
 }
 
-fn type_field(window: &NSWindow, key: &str, label: &str, text: &str) {
+pub(super) fn type_field(window: &NSWindow, key: &str, label: &str, text: &str) {
     let field = control(window, key)
         .downcast::<NSTextField>()
         .expect("input");
@@ -48,7 +48,7 @@ fn type_field(window: &NSWindow, key: &str, label: &str, text: &str) {
     replace(&editor, text);
 }
 
-fn row_name(table: &NSTableView, row: isize) -> String {
+pub(super) fn row_name(table: &NSTableView, row: isize) -> String {
     let cell = table
         .viewAtColumn_row_makeIfNecessary(0, row, true)
         .expect("result");
@@ -79,7 +79,7 @@ fn results(window: &NSWindow, query: &str, labels: &[&str]) {
     }
 }
 
-fn capture(window: &NSWindow, directory: &Path, name: &str) {
+pub(super) fn capture(window: &NSWindow, directory: &Path, name: &str) {
     save_view(
         &window.contentView().expect("content"),
         &directory.join(format!("{name}.png")),

@@ -151,6 +151,8 @@ pub(in crate::chat) fn open(
             load::restore(&mut initial, &backup, false)?
         }
     };
+    #[cfg(target_os = "macos")]
+    sidebar.panel.track_saved_profiles();
     let initial_model = sidebar.models.initial.id.clone();
     let recovery = Recovery {
         root: path.display().to_string(),

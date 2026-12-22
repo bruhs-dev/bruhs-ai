@@ -61,6 +61,7 @@ const WORKTREES: u64 = 15;
 const TRUSTED: u64 = 16;
 const WORD_WRAP: u64 = 17;
 const BROWSER: u64 = 18;
+const SCHEDULED: u64 = 19;
 const NOTICES: Key = "settings-notices";
 const SITE: Key = "settings-site";
 
@@ -127,6 +128,7 @@ fn edit(change: Edit) -> Action {
 
 #[derive(Clone, Copy)]
 struct Offered {
+    scheduled: bool,
     about: bool,
     phone: bool,
     voice: bool,
@@ -139,6 +141,7 @@ struct Offered {
 impl Offered {
     fn of(dock: &super::Dock) -> Self {
         Self {
+            scheduled: dock.automations.host.is_some(),
             about: dock.about.is_some(),
             phone: dock.phone.available,
             voice: dock.voice.available(),
@@ -154,6 +157,7 @@ impl Offered {
             reveal::ROLES => self.runtimes && self.roles,
             id if reveal::is_row(id) => self.has(reveal::page_of(id)),
             ABOUT | LICENSES => self.about,
+            SCHEDULED => self.scheduled,
             BROWSER => cfg!(target_os = "macos"),
             SHARING => self.phone || self.trusted,
             VOICE => self.voice,
@@ -248,7 +252,8 @@ impl Settings {
             source,
             worktrees,
             notifications::search_entry(),
-            (BROWSER, "Browser", "Browser", "preview links search engine default profile page zoom appearance viewport"),
+            (SCHEDULED,"Scheduled tasks","Agent workflows","automations schedule recurring jobs prompt"),
+            (BROWSER, "Browser", "Browser", "preview links search engine default profile page zoom appearance viewport recording frame rate fps key presses mouse clicks holds"),
             trusted::search_entry(),
             (
                 ABOUT,
@@ -465,6 +470,15 @@ impl Settings {
                     self.browser.is_some(),
                 ));
             }
+            if dock.automations.host.is_some() {
+                content.push(link(
+                    "settings-scheduled",
+                    "Scheduled tasks",
+                    icons::CLOCK,
+                    SCHEDULED,
+                    false,
+                ));
+            }
             let group = |key, title: &'static str| {
                 column([
                     spacer().height(GROUP_LABEL_TOP),
@@ -642,6 +656,10 @@ impl Sidebar {
     }
 
     pub(super) fn edit_settings(&mut self, change: Edit, cx: &mut Context<Action>) {
+        #[cfg(target_os = "macos")]
+        if let Edit::Browser(browser::Change::Removed(id, result)) = change {
+            return self.browser_removed(id, result, cx);
+        }
         if let Edit::Code(event) = change {
             return self.code_edit(*event, cx);
         }
@@ -764,6 +782,13 @@ impl Sidebar {
                     return self.reveal_row(id, origin, cx);
                 }
                 match id {
+                    SCHEDULED => {
+                        if inbox {
+                            self.dock.inbox.back(cx);
+                        }
+                        self.dock.overlay = Overlay::Closed;
+                        self.open_automations(true, cx);
+                    }
                     BROWSER => {
                         if inbox {
                             self.dock.inbox.back(cx);

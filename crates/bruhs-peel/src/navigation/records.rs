@@ -215,7 +215,7 @@ impl Sidebar {
             .records
             .pool
             .as_ref()
-            .is_some_and(|pool| pool.captured(&hit.document.id));
+            .is_some_and(|pool| pool.captured(&hit.document));
         if self.dock.open() || self.terminal_context() != menu.terminal_context {
             cancel(cx);
             cx.focus(menu.restore);

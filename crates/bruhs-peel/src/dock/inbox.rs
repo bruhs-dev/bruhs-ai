@@ -13,6 +13,7 @@ use std::sync::Arc;
 
 mod access;
 mod browse;
+mod local;
 pub mod mail;
 mod service;
 pub use service::{CalendarUpdates, InboxData, InboxRequest, InboxService};
@@ -24,6 +25,7 @@ const JOB: Key = "inbox-account-request";
 pub(crate) enum Edit {
     Compose(mail::Event),
     Browse(browse::Change),
+    Local(local::Command),
     MailFinished(Arc<InboxData>),
     Open(Key),
     Add,
@@ -89,6 +91,7 @@ pub(crate) struct Inbox {
     pub(crate) service: Option<InboxService>,
     work: Work,
     browse: browse::Browse,
+    local: Option<local::Local>,
     composer: Option<mail::Composer>,
     compose_serial: u64,
     listening: bool,
@@ -700,9 +703,16 @@ impl Sidebar {
         let opened = matches!(self.dock.overlay, Overlay::Inbox(_));
         let restore_focus = opened && !self.dock.settings.expanded;
         match change {
-            Edit::Compose(event) => inbox.compose(event, self.dock.page == Page::Inbox, cx),
+            Edit::Local(event) => self.local_event(event, cx),
+            Edit::Compose(event) => inbox.compose(
+                event,
+                self.dock.page == Page::Inbox && inbox.local.is_none(),
+                cx,
+            ),
             Edit::MailFinished(data) => inbox.mail_finished(&data, cx),
-            Edit::Browse(event) if self.dock.page == Page::Inbox => inbox.browse_event(event, cx),
+            Edit::Browse(event) if self.dock.page == Page::Inbox && inbox.local.is_none() => {
+                inbox.browse_event(event, cx)
+            }
             Edit::Open(key) => {
                 inbox.overview.details = false;
                 inbox.overview.cursor = None;

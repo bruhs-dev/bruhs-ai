@@ -163,6 +163,16 @@ impl super::Panel {
         self.preview.options().map(|_| self.preview.prefs.as_ref())
     }
 
+    #[cfg(target_os = "macos")]
+    pub(crate) fn track_saved_profiles(&mut self) {
+        let Ok(prefs) = self.browser_settings() else {
+            return;
+        };
+        if !prefs.profiles.is_empty() {
+            self.preview.edits = Some(serde_json::json!({"profiles":prefs.profiles}));
+        }
+    }
+
     pub(crate) fn browser_edits(&self) -> Option<&serde_json::Value> {
         self.preview.edits.as_ref()
     }

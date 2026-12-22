@@ -68,12 +68,13 @@ pub struct Inbox {
     pages: pages::Pages,
     terminal: Option<pages::terminal::Viewer>,
     changes: Option<changes::Changes>,
-    draft_failed: bool,
+    draft_errors: HashMap<String, &'static str>,
     pin_failed: bool,
     commands: commands::Commands,
     outbox: Option<outbox::Outbox>,
     prompts: prompts::Prompts,
     opening: Option<creation::Opening>,
+    creation_access: creation::Access,
     capture: media::Capture,
     media_error: Option<&'static str>,
     foreground: bool,
@@ -154,12 +155,13 @@ impl Inbox {
             pages: pages::Pages::default(),
             terminal: None,
             changes: None,
-            draft_failed: false,
+            draft_errors: HashMap::new(),
             pin_failed: false,
             commands: Default::default(),
             outbox: None,
             prompts: Default::default(),
             opening: None,
+            creation_access: Default::default(),
             capture: Default::default(),
             media_error: None,
             foreground: true,
@@ -203,6 +205,47 @@ impl Inbox {
         self
     }
 
+    fn write_draft(&mut self, value: String, sent: bool, cx: &mut Context<Action>) {
+        let Some(id) = self.opened().map(|thread| thread.id.clone()) else {
+            return;
+        };
+        let Some(drafts) = self
+            .pages
+            .connection
+            .as_mut()
+            .and_then(|c| c.drafts.as_mut())
+        else {
+            return;
+        };
+        self.media_error = None;
+        match (drafts.save)(&id, &value) {
+            Ok(()) => {
+                self.draft_errors.remove(&id);
+            }
+            Err(paired::Failure::Access) => {
+                cx.emit(Action::Connection(paired::Event::Failed(
+                    paired::Failure::Access,
+                )));
+                return;
+            }
+            Err(_) if sent => {
+                self.draft_errors
+                    .insert(id, "Sent, but couldn’t clear this draft.");
+                return;
+            }
+            Err(_) => {
+                self.draft_errors
+                    .insert(id.clone(), "Couldn’t save this draft.");
+            }
+        }
+        if value.is_empty() {
+            drafts.values.remove(&id);
+        } else {
+            drafts.values.insert(id, value);
+        }
+        self.sidebar.take();
+    }
+
     fn close(&mut self, cx: &mut Context<Action>) {
         self.cancel_terminal(cx);
         cx.cancel("history");
@@ -218,7 +261,6 @@ impl Inbox {
         self.commands.close_thread();
         self.prompts = Default::default();
         self.changes = None;
-        self.draft_failed = false;
         self.pin_failed = false;
         if self
             .pages
@@ -366,6 +408,9 @@ impl App for Inbox {
             return view;
         }
         if let Some(view) = self.queue_view() {
+            return view;
+        }
+        if let Some(view) = self.creation_access.view() {
             return view;
         }
         if let Some(opening) = &self.opening {
@@ -539,23 +584,10 @@ impl App for Inbox {
                 return;
             }
             Action::Draft(value) => {
-                let Some(id) = self.opened().map(|t| t.id.clone()) else {
-                    return;
-                };
-                let Some(drafts) = self
-                    .pages
-                    .connection
-                    .as_mut()
-                    .and_then(|c| c.drafts.as_mut())
-                else {
-                    return;
-                };
-                self.media_error = None;
-                self.draft_failed = (drafts.save)(&id, &value).is_err();
-                drafts.values.insert(id, value);
-                self.sidebar.take();
+                self.write_draft(value, false, cx);
                 return;
             }
+            Action::Page(_) if self.creation_access != creation::Access::Ready => return,
             Action::Page(event) => {
                 if self.pages.update(event, self.project.as_deref(), cx) {
                     self.query.clear();

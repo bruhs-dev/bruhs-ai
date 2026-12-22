@@ -23,6 +23,8 @@ use tokio::{
 mod about;
 #[path = "peel/account.rs"]
 mod account;
+#[path = "peel/automations.rs"]
+mod automations;
 #[path = "peel/boards.rs"]
 mod boards;
 #[path = "peel/code.rs"]
@@ -363,6 +365,7 @@ fn desktop_with_preferences(
     services = services.with_export(export::Host {
         runtime: runtime.clone(),
     });
+    services = services.with_automations(automations::Host(runtime.clone()));
     services = services.with_task_threads(task_threads::Host {
         runtime: runtime.clone(),
     });

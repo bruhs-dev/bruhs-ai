@@ -66,6 +66,7 @@ impl TextSource {
 
 pub enum Request {
     CheckPreview,
+    CheckCreation,
     Text {
         source: TextSource,
         thread: String,
@@ -87,7 +88,9 @@ impl Request {
             Self::ThreadModels(_) => MobileScope::Prompt,
             Self::Text { source, .. } => source.scope(),
             Self::Limits(_) | Self::History(_) => MobileScope::Usage,
-            Self::Projects | Self::Models(_) | Self::Link(_) => MobileScope::LinkedDrafts,
+            Self::CheckCreation | Self::Projects | Self::Models(_) | Self::Link(_) => {
+                MobileScope::LinkedDrafts
+            }
         }
     }
 }
@@ -95,6 +98,7 @@ impl Request {
 #[derive(Clone)]
 pub enum Data {
     PreviewAllowed,
+    CreationAllowed,
     Text(MobileTextPage),
     Limits(MobileLimits),
     History(Box<MobileUsageHistory>),
@@ -132,6 +136,7 @@ pub(super) struct Pages {
     pub appearance: Option<bool>,
     sharing: bool,
     models: Option<Vec<ModelChoice>>,
+    resume_draft: bool,
     loading: bool,
     failed: bool,
     usage: usage::Report,
@@ -161,6 +166,17 @@ impl Pages {
             .is_some_and(|c| c.device.scopes.contains(&scope))
     }
 
+    pub(super) fn resume_creation(&mut self, cx: &mut Context<Action>) {
+        if self.tab == Tab::Create && self.loading {
+            let request = if self.draft.destination_ready() {
+                Request::Models(self.draft.project)
+            } else {
+                Request::Projects
+            };
+            self.load(request, cx);
+        }
+    }
+
     fn load(&mut self, request: Request, cx: &mut Context<Action>) {
         if !self.allowed(request.scope()) {
             return;
@@ -188,6 +204,7 @@ impl Pages {
             Event::Switch(tab) => {
                 cx.cancel("page");
                 self.sharing = false;
+                self.resume_draft = false;
                 self.models = None;
                 self.failed = false;
                 self.loading = false;
@@ -236,7 +253,13 @@ impl Pages {
                     self.loading = false;
                     self.failed = false;
                 }
+                if matches!(edit, create::Edit::Choose) {
+                    self.resume_draft = cfg!(target_os = "ios") && cx.focused() == Some("draft");
+                }
                 self.draft.update(edit, cx);
+                if !self.draft.choosing && std::mem::take(&mut self.resume_draft) {
+                    cx.focus("draft");
+                }
             }
             Event::Loaded(data) => {
                 self.loading = false;
@@ -256,7 +279,12 @@ impl Pages {
                                 _ => {}
                             }
                         }
-                        Data::Models(rows) => self.models = Some(rows),
+                        Data::Models(rows) => {
+                            self.resume_draft = cfg!(target_os = "ios")
+                                && self.tab == Tab::Create
+                                && cx.focused() == Some("draft");
+                            self.models = Some(rows);
+                        }
                         data => self.usage.receive(data),
                     }
                 }
@@ -272,7 +300,7 @@ impl Pages {
                 },
                 _ => {}
             },
-            Event::CloseModels => self.models = None,
+            Event::CloseModels => self.close_models(cx),
             Event::Model(id) => {
                 let Some(models) = &self.models else {
                     return false;
@@ -299,10 +327,17 @@ impl Pages {
                     c.model = choice;
                     self.failed = false;
                 }
-                self.models = None;
+                self.close_models(cx);
             }
         }
         false
+    }
+
+    fn close_models(&mut self, cx: &mut Context<Action>) {
+        self.models = None;
+        if std::mem::take(&mut self.resume_draft) {
+            cx.focus("draft");
+        }
     }
 
     pub fn view(&self, can_disconnect: bool) -> View<Action> {

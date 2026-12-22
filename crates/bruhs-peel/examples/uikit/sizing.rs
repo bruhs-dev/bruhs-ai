@@ -84,7 +84,7 @@ fn advance(stage: Stage) {
     STARTED.set(None);
 }
 
-fn rotate(root: &UIView, mask: UIInterfaceOrientationMask) {
+pub(super) fn rotate(root: &UIView, mask: UIInterfaceOrientationMask) {
     let scene = root
         .window()
         .and_then(|w| w.windowScene())

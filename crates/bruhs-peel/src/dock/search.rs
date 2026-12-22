@@ -187,7 +187,7 @@ impl Sidebar {
                 let Some(hit) = search.visible().nth(i).cloned() else {
                     return;
                 };
-                let captured = search.pool.captured(&hit.document.id);
+                let captured = search.pool.captured(&hit.document);
                 let doc = hit.document.clone();
                 match self.open_record_hit(hit, captured, cx) {
                     Ok(Some(detail)) => {
@@ -249,6 +249,9 @@ impl Sidebar {
                 cx,
             )?,
             Kind::Person => self.open_library_record(Page::People, id, cx)?,
+            Kind::Conversation if !captured && self.local_writable() => {
+                self.open_local_record(id, cx)?
+            }
             _ => {
                 let mut text = TextBuffer::default();
                 let theme = appearance::theme();

@@ -82,11 +82,8 @@ impl App for Sidebar {
         if self.dock.open() {
             return None;
         }
-        if self.dock.page == dock::Page::Inbox {
-            return self.dock.inbox.cancel_reader();
-        }
         if self.dock.page.away() {
-            return self.search_cancel().or_else(|| self.library_cancel());
+            return self.workspace_cancel();
         }
         self.mention_cancel(focus)
             .or_else(|| self.slash_cancel(focus))
@@ -145,6 +142,9 @@ impl App for Sidebar {
         }
         let editable = focus.is_some_and(|f| f.accepts_text);
         let focus = focus.map(|f| f.key);
+        if let Some(action) = self.local_reply_key(shortcut, focus) {
+            return Some(ShortcutPress::Action(action));
+        }
         if let Some(action) = self.composer_key(shortcut, focus, selection) {
             return Some(ShortcutPress::Action(action));
         }

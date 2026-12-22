@@ -109,8 +109,8 @@ impl Pool {
         pool
     }
 
-    pub(crate) fn captured(&self, id: &str) -> bool {
-        self.saved.captured_notes.contains(id)
+    pub(crate) fn captured(&self, doc: &Record) -> bool {
+        self.saved.captures.contains(&(doc.kind, doc.id.clone()))
     }
 
     pub(super) fn len(&self) -> usize {

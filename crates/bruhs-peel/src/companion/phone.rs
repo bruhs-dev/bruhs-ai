@@ -124,7 +124,13 @@ impl Inbox {
         column(content).gap(12).center_items()
     }
 
-    fn icon_action(&self, id: Key, title: &str, icon: Raster, action: Action) -> View<Action> {
+    pub(super) fn icon_action(
+        &self,
+        id: Key,
+        title: &str,
+        icon: Raster,
+        action: Action,
+    ) -> View<Action> {
         let p = crate::appearance::prose_for(self.mode);
         button(id, title, action)
             .height(44)
@@ -257,7 +263,6 @@ impl Inbox {
     ) -> View<Action> {
         use bruhs_models::num::ToIntSaturating;
         let inline = inline_composer(bounds);
-        let font_size = (16. * text_scale()).round().to_u16_saturating();
         let p = crate::appearance::prose_for(self.mode);
         let theme = crate::appearance::theme_for(self.mode);
         let editor = editor(
@@ -267,14 +272,7 @@ impl Inbox {
             value,
             Action::Draft,
         )
-        .control_style(ControlStyle {
-            text: TextStyle {
-                size: font_size,
-                ..p.body
-            },
-            text_padding: inline.then_some((5, 22u16.saturating_sub((font_size * 3).div_ceil(5)))),
-            ..Default::default()
-        });
+        .control_style(self.composer_style(bounds));
         let ready = !self.commands.busy()
             && !self.commands.review
             && !self.commands.loading
@@ -397,6 +395,35 @@ impl Inbox {
                     }),
             );
         }
+        self.composer_surface(bounds, editor, actions, actions_width)
+    }
+
+    pub(super) fn composer_style(&self, bounds: Rect) -> ControlStyle {
+        use bruhs_models::num::ToIntSaturating;
+        let font_size = (16. * text_scale()).round().to_u16_saturating();
+        let inline = inline_composer(bounds);
+        let p = crate::appearance::prose_for(self.mode);
+        ControlStyle {
+            text: TextStyle {
+                size: font_size,
+                ..p.body
+            },
+            text_padding: inline.then_some((5, 22u16.saturating_sub((font_size * 3).div_ceil(5)))),
+            ..Default::default()
+        }
+    }
+
+    pub(super) fn composer_surface(
+        &self,
+        bounds: Rect,
+        editor: View<Action>,
+        actions: Vec<View<Action>>,
+        actions_width: u16,
+    ) -> View<Action> {
+        use bruhs_models::num::ToIntSaturating;
+        let font_size = self.composer_style(bounds).text.size;
+        let inline = inline_composer(bounds);
+        let theme = crate::appearance::theme_for(self.mode);
         let actions = row(actions).gap(4).height(44);
         let body = if inline {
             row([editor, actions.width(actions_width)])
@@ -417,11 +444,9 @@ impl Inbox {
             .padding(1)
             .background(overlay(theme.surface, ring, 15))
             .corner_radius(24);
-        let lines = if font_size > 20 && bounds.height >= 480. {
-            2
-        } else {
-            1
-        };
+        let expanded = bounds.height >= 480.
+            || (self.pages.tab == pages::Tab::Create && bounds.height >= 360.);
+        let lines = if font_size > 20 && expanded { 2 } else { 1 };
         let extra = (font_size * 11).div_ceil(8) * lines;
         let height = if inline {
             let room = bounds.height.to_u16_saturating().saturating_sub(101);

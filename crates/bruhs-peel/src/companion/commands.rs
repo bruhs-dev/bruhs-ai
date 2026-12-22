@@ -107,8 +107,8 @@ impl Inbox {
                             .and_then(|c| c.drafts.as_ref())
                             .and_then(|d| d.values.get(thread_id))
                             .is_some_and(|v| v.trim() == text);
-                        if same {
-                            cx.emit(Action::Draft(String::new()));
+                        if same && self.opened().is_some_and(|t| t.id == *thread_id) {
+                            self.write_draft(String::new(), true, cx);
                         }
                     }
                     self.load(None, cx);
@@ -152,7 +152,7 @@ impl Inbox {
             }
             return;
         }
-        if self.capture.active() || (self.draft_failed && matches!(cmd, Command::Send)) {
+        if self.capture.active() {
             return;
         }
         let scope = match cmd {

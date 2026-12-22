@@ -7,6 +7,7 @@ mod agenda;
 mod keys;
 use keys::Keys;
 mod apps;
+pub(crate) mod automations;
 pub(crate) mod boards;
 mod capture;
 pub(crate) mod inbox;
@@ -26,6 +27,7 @@ pub(crate) use usage::Load;
 pub(super) enum Event {
     Apps,
     OpenSearch,
+    Automation(automations::Edit),
     Capture(capture::Edit),
     Search(search::Edit),
     Chat,
@@ -62,6 +64,7 @@ enum Overlay {
 
 #[derive(Default)]
 pub(super) struct Dock {
+    pub(crate) automations: automations::Automations,
     capture: Option<capture::Form>,
     capture_id: u64,
     pub(crate) search: search::Search,
@@ -94,6 +97,7 @@ pub(crate) enum Page {
     #[default]
     Chat,
     Search,
+    Automations,
     Terminal,
     Inbox,
     Tasks,
@@ -113,6 +117,7 @@ impl Page {
     }
     pub fn focus(self) -> Key {
         match self {
+            Self::Automations => "automation-reload",
             Self::Search => "search-query",
             Self::Chat => "draft",
             Self::Terminal => "terminal",
@@ -133,6 +138,7 @@ impl Dock {
     pub fn open(&self) -> bool {
         self.overlay != Overlay::Closed
             || self.capture.is_some()
+            || self.automations.editing()
             || self.agenda.editing()
             || self.board.editing()
             || self.library.editing()
@@ -154,6 +160,7 @@ impl Sidebar {
     pub(super) fn workspace_view(&self, compact: bool, bounds: Rect) -> Option<View<Action>> {
         Some(match self.dock.page {
             Page::Chat => return None,
+            Page::Automations => self.automation_view(compact),
             Page::Search => self.search_view(compact),
             Page::Terminal => self.terminal_page(compact, bounds),
             Page::Tasks => self.tasks_view(compact, bounds),
@@ -192,6 +199,7 @@ impl Sidebar {
     }
     pub(super) fn dock(&self, compact: bool) -> View<Action> {
         let (caption, icon) = match self.dock.page {
+            Page::Automations => ("Workflows", icons::BOT),
             Page::Search => ("Search", icons::SEARCH),
             Page::Knowledge => ("Knowledge", icons::BOOK_OPEN),
             Page::People => ("People", icons::USERS),
@@ -272,6 +280,9 @@ impl Sidebar {
         let theme = appearance::theme();
         let (title, body, width, height) = match self.dock.overlay {
             Overlay::Closed => {
+                if let Some(dialog) = self.dock.automations.dialog(bounds) {
+                    return Some(dialog);
+                }
                 if let Some(form) = &self.dock.capture {
                     return Some(form.dialog(bounds));
                 }
@@ -322,9 +333,18 @@ impl Sidebar {
         self.compact_detail = true;
         cx.focus("task-new");
     }
+    pub(super) fn workspace_cancel(&self) -> Option<Action> {
+        match self.dock.page {
+            Page::Inbox => self.dock.inbox.cancel_reader(),
+            Page::Automations => self.dock.automations.cancel(),
+            Page::Search => self.search_cancel(),
+            _ => self.library_cancel(),
+        }
+    }
     pub(super) fn workspace_action(&mut self, event: Event, cx: &mut Context<Action>) {
         let archived = self.dock.archived();
         match event {
+            Event::Automation(change) => self.automation_event(change, cx),
             Event::OpenSearch => self.open_search(cx),
             Event::Capture(edit) => self.capture_event(edit, cx),
             Event::Search(edit) => self.search_event(edit, cx),

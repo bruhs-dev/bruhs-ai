@@ -143,6 +143,14 @@ impl Sidebar {
         if self.appearance.wrap_code.is_some() {
             names.push("Word wrap");
         }
+        #[cfg(target_os = "macos")]
+        if self
+            .panel
+            .browser_settings()
+            .is_ok_and(|prefs| prefs.has_changed_settings())
+        {
+            names.push("Browser preferences");
+        }
         names
     }
 
@@ -204,6 +212,8 @@ impl Sidebar {
                     if self.appearance.wrap_code.is_some() {
                         self.set_word_wrap(None, cx);
                     }
+                    #[cfg(target_os = "macos")]
+                    self.restore_browser_defaults(cx);
                     self.change_alert_preferences(Preferences::default(), cx);
                     cx.focus(LINK);
                 }

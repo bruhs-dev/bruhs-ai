@@ -1,3 +1,5 @@
+#[cfg(target_os = "ios")]
+mod phone;
 use super::*;
 use bruhs_models::logic::app_link::{
     parse_prompt_link, LinkedPrompt, PromptDestination, PromptPullRequest, PromptRepository,
@@ -49,7 +51,7 @@ pub(in crate::companion) struct Draft {
     projects: Vec<MobileProject>,
     pub(super) access: ProjectAccess,
     pub preferred: Option<String>,
-    choosing: bool,
+    pub(super) choosing: bool,
     cloning: bool,
     repository: String,
     source: Option<String>,

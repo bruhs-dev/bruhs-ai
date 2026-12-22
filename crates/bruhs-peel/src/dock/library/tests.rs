@@ -533,3 +533,43 @@ fn global_capture_shortcut_saves_a_linked_backlog_task_without_touching_chat() {
     assert_eq!(disk["captures"][0]["target_id"], task.id);
     assert_eq!(disk["work_items"][0]["id"], task.id);
 }
+
+#[test]
+fn local_inbox_palette_import_opens_a_saved_conversation_without_a_mail_service() {
+    let root = bruhs_os::temp::tempdir().unwrap();
+    let path = root.path().join("desktop.json");
+    std::fs::write(&path, br#"{"threads":[]}"#).unwrap();
+    let mut app = Sidebar::fixture();
+    app.dock.library.source = Some(path.clone());
+    app.dock.library.writable = true;
+    let mut ui = Session::new(app, 1120., 750.);
+    ui.take_requests();
+    assert!(ui.input("draft", Input::Edit("keep this".into())));
+    assert!(ui.shortcut(peel::Shortcut::character('k', false, false), Some("draft")));
+    assert!(ui.input("command-query", Input::Edit("Import conversation".into())));
+    assert!(
+        ui.input("command-query", Input::Activate),
+        "Import conversation is missing from the writable workspace"
+    );
+    assert_eq!(ui.take_focus(), Some("local-from"));
+    assert!(ui.input("local-from", Input::Edit("Avery".into())));
+    assert!(ui.input("local-subject", Input::Edit("Inspection".into())));
+    assert!(ui.input("local-body", Input::Edit("Are we ready?".into())));
+    assert!(ui.input("local-import-save", Input::Activate));
+    let jobs = ui.take_requests();
+    assert!(!jobs.is_empty());
+    for job in jobs {
+        if let Some(result) = job.run() {
+            ui.complete(result);
+        }
+    }
+    assert!(ui.node("local-reply").is_some());
+    let disk: serde_json::Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+    assert_eq!(
+        disk["inbox_conversations"][0]["messages"][0]["body"],
+        "Are we ready?"
+    );
+    assert!(ui.input("local-back", Input::Activate));
+    assert!(ui.node("local-threads").is_some());
+    assert_eq!(ui.model().threads[&ui.model().current].draft, "keep this");
+}

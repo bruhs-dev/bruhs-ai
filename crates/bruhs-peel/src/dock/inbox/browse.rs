@@ -13,6 +13,7 @@ mod durability_tests;
 mod tests;
 mod triage;
 mod view;
+pub(super) use view::timestamp;
 
 const READ: Key = "mail-read";
 const THREADS: Key = "mail-threads";
@@ -346,6 +347,9 @@ impl Browse {
 
 impl Inbox {
     pub(crate) fn cancel_reader(&self) -> Option<Action> {
+        if let Some(local) = &self.local {
+            return local.cancel();
+        }
         if self.composer.is_some() {
             return Some(mail::action(mail::Event::Back));
         }
@@ -357,6 +361,7 @@ impl Inbox {
     }
 
     pub(crate) fn leave(&mut self, cx: &mut Context<Action>) {
+        self.leave_local(cx);
         self.leave_composer();
         cx.cancel(READ);
         self.browse = Browse {
@@ -375,6 +380,14 @@ impl Inbox {
 
 impl Sidebar {
     pub(crate) fn open_inbox(&mut self, cx: &mut Context<Action>) {
+        if self.dock.library.available() && self.dock.inbox.composer.is_none() {
+            self.show_local(None, false, cx);
+        } else {
+            self.open_connected(cx);
+        }
+    }
+
+    pub(super) fn open_connected(&mut self, cx: &mut Context<Action>) {
         if !self.dock.inbox.available() {
             return;
         }

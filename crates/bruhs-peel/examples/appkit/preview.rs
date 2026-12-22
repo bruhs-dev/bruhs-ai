@@ -401,7 +401,13 @@ impl Probe {
     }
 }
 
+#[path = "preview/profiles.rs"]
+mod profiles;
+
 pub(super) fn run(frontmost: bool) -> io::Result<()> {
+    if std::env::args_os().any(|arg| arg == "--profiles") {
+        return profiles::run(frontmost);
+    }
     let root = bruhs_os::temp::tempdir()?;
     let model = fixture(root.path())?;
     let listener = TcpListener::bind(("127.0.0.1", 0))?;

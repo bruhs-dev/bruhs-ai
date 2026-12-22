@@ -28,6 +28,7 @@ mod archive;
 pub mod companion;
 mod details;
 mod dock;
+pub use dock::automations::AutomationHost;
 mod folds;
 mod messaging;
 mod model_picker;

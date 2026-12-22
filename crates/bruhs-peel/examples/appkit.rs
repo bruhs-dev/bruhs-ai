@@ -1,4 +1,7 @@
 #[cfg(target_os = "macos")]
+#[path = "appkit/automations.rs"]
+mod automations;
+#[cfg(target_os = "macos")]
 #[path = "support/boards.rs"]
 mod board_fixture;
 #[cfg(target_os = "macos")]
@@ -36,6 +39,9 @@ mod folders;
 #[cfg(target_os = "macos")]
 #[path = "appkit/library.rs"]
 mod library;
+#[cfg(target_os = "macos")]
+#[path = "appkit/local_inbox.rs"]
+mod local_inbox;
 #[cfg(target_os = "macos")]
 #[path = "appkit/media.rs"]
 mod media;
@@ -153,8 +159,14 @@ fn main() -> std::io::Result<()> {
                 )
             }
             Some("--fields") => return fields::run(args.next().expect("capture directory").into()),
+            Some("--local-inbox") => {
+                return local_inbox::run(args.next().expect("capture directory").into())
+            }
             Some("--capture") => {
                 return capture::run(args.next().expect("capture directory").into())
+            }
+            Some("--automations") => {
+                return automations::run(args.next().expect("capture directory").into())
             }
             Some("--creation") => {
                 return creation::run(args.next().expect("capture directory").into())

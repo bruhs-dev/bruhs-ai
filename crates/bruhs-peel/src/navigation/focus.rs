@@ -49,6 +49,8 @@ impl Area {
                 | "settings-worktrees"
                 | "settings-source-control"
                 | "settings-projects"
+                | "settings-browser"
+                | "settings-scheduled"
                 | "settings-voice"
                 | "settings-providers" => Self::SettingsNav,
                 _ => Self::SettingsContent,
@@ -63,6 +65,7 @@ impl Area {
             "panel-toggle" | "terminal-toggle" | "terminal-chat" | "details-toggle" => {
                 Self::Content
             }
+            _ if key.starts_with("automation-tab-") => Self::Sidebar,
             _ if key.starts_with("search-filter-") => Self::Sidebar,
             "terminal" => Self::Terminal,
             _ if key.starts_with("terminal-") => Self::Terminal,
@@ -79,6 +82,14 @@ impl Area {
 
     fn defaults(self, page: Workspace) -> &'static [Key] {
         match self {
+            Self::Sidebar if page == Workspace::Automations => &[
+                "automation-tab-local",
+                "automation-tab-scheduled",
+                "palette",
+            ],
+            Self::Content if page == Workspace::Automations => {
+                &["automation-list", "automation-back", "automation-reload"]
+            }
             Self::Sidebar if page == Workspace::Search => &["search-filter-all", "palette"],
             Self::Content if page == Workspace::Search => &["search-query", "search-return"],
             Self::Sidebar => &["filter", "threads", "palette"],

@@ -14,6 +14,7 @@ pub(crate) enum Field {
     Zoom,
     Viewport,
     Profile,
+    FrameRate,
 }
 
 impl Field {
@@ -24,6 +25,7 @@ impl Field {
             Self::Appearance => ("browser-appearance", "Appearance"),
             Self::Zoom => ("browser-zoom", "Page zoom"),
             Self::Viewport => ("browser-viewport", "Viewport"),
+            Self::FrameRate => ("browser-frame-rate", "Frame rate"),
             Self::Profile => ("browser-profile", "Default profile"),
         }
     }
@@ -63,6 +65,10 @@ impl Field {
                 };
                 (items, at)
             }
+            Self::FrameRate => options(
+                Prefs::FRAME_RATES,
+                &prefs.effective_recording_frame_rate().to_string(),
+            ),
             Self::Profile => {
                 let mut items = vec!["Built-in profile".into()];
                 items.extend(prefs.profiles.iter().map(|p| p.name.clone()));
@@ -102,6 +108,9 @@ impl Field {
                 1 => "responsive",
                 _ => BrowserViewport::PRESETS.get(at - 2)?.0,
             }),
+            Self::FrameRate => {
+                prefs.recording_frame_rate = Prefs::FRAME_RATES.get(at)?.0.parse().ok()?
+            }
             Self::Profile => {
                 prefs.default_profile = if at == 0 {
                     None
@@ -118,6 +127,12 @@ impl Field {
 pub(crate) enum Change {
     #[cfg(target_os = "macos")]
     Loaded(crate::panel::preferences::Page),
+    #[cfg(target_os = "macos")]
+    Removed(bruhs_models::Uuid, Result<(), &'static str>),
+    #[cfg(target_os = "macos")]
+    Delete(bruhs_models::Uuid),
+    #[cfg(target_os = "macos")]
+    Confirm(bruhs_models::Uuid),
     Choose(Field),
     Pick(Field, u64),
     Close,
@@ -126,12 +141,20 @@ pub(crate) enum Change {
     Template(String),
     SaveTemplate,
     TogglePreview,
+    ToggleKeys,
+    ToggleClicks,
     Size(bool, String),
     ApplySize,
 }
 
 #[derive(Default)]
 pub(super) struct Page {
+    #[cfg(target_os = "macos")]
+    confirming: Option<bruhs_models::Uuid>,
+    #[cfg(target_os = "macos")]
+    can_delete: bool,
+    #[cfg(target_os = "macos")]
+    removing: bool,
     field: Option<Field>,
     name: String,
     custom: Option<String>,
@@ -147,7 +170,17 @@ fn act(change: Change) -> Action {
 impl Sidebar {
     pub(super) fn open_browser_settings(&mut self, origin: Key, cx: &mut Context<Action>) {
         self.dock.settings = Settings {
-            browser: Some(Page::default()),
+            browser: Some(Page {
+                #[cfg(target_os = "macos")]
+                can_delete: self
+                    .live
+                    .as_ref()
+                    .and_then(|l| l.writable_store_generation())
+                    .is_some(),
+                #[cfg(target_os = "macos")]
+                removing: self.panel.removing_profile.is_some(),
+                ..Default::default()
+            }),
             ..Default::default()
         };
         self.dock.overlay = Overlay::Settings(origin);
@@ -169,6 +202,12 @@ impl Sidebar {
             self.panel.finish_browser_read(value);
             return;
         }
+        #[cfg(target_os = "macos")]
+        if self.panel.removing_profile.is_some()
+            || (page.confirming.is_some() && !matches!(change, Change::Close | Change::Confirm(_)))
+        {
+            return;
+        }
         let Ok(current) = self.panel.browser_settings() else {
             return;
         };
@@ -176,7 +215,38 @@ impl Sidebar {
         page.problem = None;
         match change {
             #[cfg(target_os = "macos")]
-            Change::Loaded(_) => return,
+            Change::Loaded(_) | Change::Removed(..) => return,
+            #[cfg(target_os = "macos")]
+            Change::Delete(id) => {
+                if page.can_delete && current.default_profile == Some(id) {
+                    page.field = None;
+                    page.confirming = Some(id);
+                    cx.focus("browser-keep");
+                }
+                return;
+            }
+            #[cfg(target_os = "macos")]
+            Change::Confirm(id) => {
+                let Some(generation) = self
+                    .live
+                    .as_ref()
+                    .and_then(|l| l.writable_store_generation())
+                else {
+                    return;
+                };
+                if current.default_profile != Some(id) || page.confirming.take() != Some(id) {
+                    return;
+                }
+                next.default_profile = None;
+                if let Err(msg) = self.panel.update_browser(next) {
+                    page.problem = Some(msg);
+                    return;
+                }
+                self.panel.removing_profile = Some((id, Some(generation)));
+                page.removing = true;
+                cx.focus(LINK);
+                return self.save_browser_settings(cx);
+            }
             Change::Choose(field) => {
                 page.field = Some(field);
                 if let Some(at) = field.choices(current).1 {
@@ -186,6 +256,10 @@ impl Sidebar {
                 return;
             }
             Change::Close => {
+                #[cfg(target_os = "macos")]
+                if page.confirming.take().is_some() {
+                    cx.focus("browser-delete");
+                }
                 if let Some(field) = page.field.take() {
                     cx.focus(field.label().0);
                 }
@@ -269,6 +343,12 @@ impl Sidebar {
                     return;
                 }
             },
+            Change::ToggleKeys => {
+                next.recording_show_key_presses = !current.recording_show_key_presses
+            }
+            Change::ToggleClicks => {
+                next.recording_show_mouse_presses = !current.recording_show_mouse_presses
+            }
             Change::TogglePreview => {
                 next.auto_show_floating_preview = !current.auto_show_floating_preview
             }
@@ -284,6 +364,10 @@ impl Sidebar {
         if added {
             page.name.clear();
         }
+        self.save_browser_settings(cx);
+    }
+
+    fn save_browser_settings(&mut self, cx: &mut Context<Action>) {
         if let (Some(copy), Some(edits)) = (&mut self.workspace_copy, self.panel.browser_edits()) {
             copy.save_browser(edits.clone(), cx);
         }
@@ -291,8 +375,28 @@ impl Sidebar {
     }
 }
 
+fn switch(key: Key, title: Key, name: &'static str, on: bool, change: Change) -> View<Action> {
+    let theme = appearance::theme();
+    let control = appearance::controls().switch(
+        key,
+        name,
+        (on, true),
+        act(change),
+        theme.window,
+        theme.surface,
+    );
+    row([label(title, name), control.height(36)])
+        .gap(10)
+        .center_items()
+        .height(40)
+}
+
 impl Page {
     pub(super) fn choosing(&self) -> bool {
+        #[cfg(target_os = "macos")]
+        if self.confirming.is_some() {
+            return true;
+        }
         self.field.is_some()
     }
 
@@ -305,6 +409,21 @@ impl Page {
             };
             return label("browser-read-error", msg).height(48);
         };
+        #[cfg(target_os = "macos")]
+        if self.removing {
+            return label("browser-removing", "Deleting profile…").height(40);
+        }
+        #[cfg(target_os = "macos")]
+        if let Some(id) = self.confirming {
+            if let Some(profile) = prefs.profiles.iter().find(|p| p.id == id) {
+                return column([
+                    label("browser-profile-heading",format!("Delete “{}”?",profile.name)).height(50),
+                    label("browser-warning","This permanently removes cookies, sign-ins and site storage for this profile.").height(if width<485.{64}else{36}),
+                    button("browser-keep","Cancel",act(Change::Close)).height(36),
+                    button("browser-confirm","Delete profile",act(Change::Confirm(id))).height(36)
+                ]).gap(10);
+            }
+        }
         let theme = appearance::theme();
         let mut body = Vec::new();
         let compact = width < 485.;
@@ -315,7 +434,43 @@ impl Page {
             Field::Zoom,
             Field::Viewport,
             Field::Profile,
+            Field::FrameRate,
         ] {
+            if field == Field::FrameRate {
+                #[cfg(target_os = "macos")]
+                if let Some(id) = prefs.default_profile.filter(|_| self.can_delete) {
+                    body.push(
+                        button(
+                            "browser-delete",
+                            "Delete selected profile…",
+                            act(Change::Delete(id)),
+                        )
+                        .height(34),
+                    );
+                }
+                body.push(
+                    row([
+                        input(PROFILE, "New browser profile", &self.name, |s| {
+                            act(Change::Name(s))
+                        })
+                        .on_submit(act(Change::Add))
+                        .height(34),
+                        button("browser-add-profile", "Add profile", act(Change::Add))
+                            .width(118)
+                            .height(34),
+                    ])
+                    .gap(8)
+                    .height(36),
+                );
+                body.push(switch(
+                    "browser-auto-preview",
+                    "browser-auto-label",
+                    "Show floating preview automatically",
+                    prefs.auto_show_floating_preview,
+                    Change::TogglePreview,
+                ));
+                body.push(heading("browser-recording", "Recording").height(30));
+            }
             let (key, name) = field.label();
             let (names, selected) = field.choices(prefs);
             let value =
@@ -343,6 +498,7 @@ impl Page {
                     Field::Appearance => "browser-appearance-label",
                     Field::Viewport => "browser-viewport-label",
                     Field::Profile => "browser-profile-label",
+                    Field::FrameRate => "browser-frame-rate-label",
                 },
                 name,
             )
@@ -363,6 +519,7 @@ impl Page {
                     Field::Zoom => |id| act(Change::Pick(Field::Zoom, id)),
                     Field::Viewport => |id| act(Change::Pick(Field::Viewport, id)),
                     Field::Profile => |id| act(Change::Pick(Field::Profile, id)),
+                    Field::FrameRate => |id| act(Change::Pick(Field::FrameRate, id)),
                 };
                 let mut list = list_box(LIST, name, rows, pick)
                     .wrap_navigation()
@@ -425,35 +582,101 @@ impl Page {
                 );
             }
         }
-        body.push(
-            row([
-                input(PROFILE, "New browser profile", &self.name, |s| {
-                    act(Change::Name(s))
-                })
-                .on_submit(act(Change::Add))
-                .height(34),
-                button("browser-add-profile", "Add profile", act(Change::Add))
-                    .width(118)
-                    .height(34),
-            ])
-            .gap(8)
-            .height(36),
-        );
-        body.push(
-            button(
-                "browser-auto-preview",
-                if prefs.auto_show_floating_preview {
-                    "✓  Show floating preview automatically"
-                } else {
-                    "Show floating preview automatically"
-                },
-                act(Change::TogglePreview),
-            )
-            .height(36),
-        );
+        for (key, title, name, on, change) in [
+            (
+                "browser-show-keys",
+                "browser-keys-label",
+                "Show key presses",
+                prefs.recording_show_key_presses,
+                Change::ToggleKeys,
+            ),
+            (
+                "browser-show-clicks",
+                "browser-clicks-label",
+                "Highlight clicks and holds",
+                prefs.recording_show_mouse_presses,
+                Change::ToggleClicks,
+            ),
+        ] {
+            body.push(switch(key, title, name, on, change));
+        }
         if let Some(problem) = self.problem {
             body.push(label("browser-problem", problem).height(44));
         }
         column(body).gap(10)
+    }
+}
+
+#[cfg(target_os = "macos")]
+impl Sidebar {
+    pub(super) fn restore_browser_defaults(&mut self, cx: &mut Context<Action>) {
+        let Ok(current) = self.panel.browser_settings() else {
+            return;
+        };
+        if !current.has_changed_settings() || self.panel.removing_profile.is_some() {
+            return;
+        }
+        let mut prefs = current.clone();
+        prefs.restore_defaults();
+        if self.panel.update_browser(prefs).is_ok() {
+            self.save_browser_settings(cx);
+        }
+    }
+
+    pub(crate) fn browser_checkpoint(
+        &mut self,
+        generation: u64,
+        written: bool,
+        cx: &mut Context<Action>,
+    ) {
+        let Some((id, Some(after))) = self.panel.removing_profile else {
+            return;
+        };
+        if generation <= after {
+            return;
+        }
+        self.panel.removing_profile = Some((id, None));
+        if !written {
+            self.browser_removed(
+                id,
+                Err("Could not save the profile change. No browser data was deleted."),
+                cx,
+            );
+            return;
+        }
+        cx.local("browser-remove", async move {
+            act(Change::Removed(
+                id,
+                peel::WebSession::remove_profile(id.into_bytes()).await,
+            ))
+        });
+    }
+
+    pub(super) fn browser_removed(
+        &mut self,
+        id: bruhs_models::Uuid,
+        result: Result<(), &'static str>,
+        cx: &mut Context<Action>,
+    ) {
+        if self.panel.removing_profile != Some((id, None)) {
+            return;
+        }
+        self.panel.removing_profile = None;
+        let result = result.and_then(|()| {
+            let mut prefs = self.panel.browser_settings()?.clone();
+            prefs.profiles.retain(|profile| profile.id != id);
+            self.panel.update_browser(prefs)?;
+            self.save_browser_settings(cx);
+            Ok(())
+        });
+        let message = result.err().unwrap_or("Browser profile deleted.");
+        cx.announce(message);
+        if let Some(page) = &mut self.dock.settings.browser {
+            page.removing = false;
+            page.problem = Some(message);
+            if matches!(self.dock.overlay, Overlay::Settings(_)) {
+                cx.focus("browser-profile");
+            }
+        }
     }
 }

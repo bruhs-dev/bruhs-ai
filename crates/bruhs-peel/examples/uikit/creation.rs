@@ -1,0 +1,291 @@
+use super::*;
+use std::sync::atomic::AtomicBool;
+static REVOKED: AtomicBool = AtomicBool::new(false);
+use bruhs_models::{
+    mobile::{MobileProject, MobileScope},
+    Uuid,
+};
+use bruhs_peel::companion::pages::{Data, Drafts, Request};
+use objc2_foundation::{NSIndexPath, NSString};
+
+const FIRST: &str = "Make a café map for the weekend.";
+const DRAFT: &str = "Save this café draft.";
+const NEXT: &str = "Other thread.";
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Stage {
+    Directory,
+    Portrait,
+    Editing,
+    Landscape,
+    Restored,
+    Models,
+    Chosen,
+    Projects,
+    Selected,
+    Inactive,
+    Resumed,
+    Threads,
+    First,
+    Other,
+    Return,
+    Check,
+    Reopen,
+    Revoked,
+}
+thread_local! {
+    static STAGE: Cell<Stage> = const { Cell::new(Stage::Directory) };
+    static START: Cell<Option<Instant>> = const { Cell::new(None) };
+}
+
+pub(super) fn expect_revoked() -> bool {
+    STAGE.get() == Stage::Revoked
+}
+
+pub(super) fn enabled() -> bool {
+    std::env::args().any(|arg| arg == "--creation")
+}
+
+fn advance(stage: Stage) {
+    STAGE.set(stage);
+    START.set(None);
+}
+
+pub(super) fn catalog() -> Catalog {
+    let mut conn = read_only();
+    conn.device
+        .scopes
+        .extend([MobileScope::Prompt, MobileScope::LinkedDrafts]);
+    conn.submit = Some(Arc::new(|_| panic!("creation probe cannot submit")));
+    conn.drafts = Some(Drafts {
+        values: Default::default(),
+        save: Arc::new(|_, _| Ok(())),
+    });
+    conn.read = Arc::new(|request| match request {
+        Request::CheckCreation if REVOKED.load(Ordering::Acquire) => Err(Failure::Access),
+        Request::CheckCreation => Ok(Data::CreationAllowed),
+        Request::Projects => Ok(Data::Projects(vec![MobileProject {
+            name: "Garden".into(),
+            id: Uuid::from_u128(5),
+            existing_only: false,
+            current: true,
+            branch: Some("main".into()),
+        }])),
+        Request::Models(_) => Ok(Data::Models(vec![])),
+        _ => Err(Failure::Access),
+    });
+    let mut first = crate::catalog::threads().remove(3);
+    first.needs_answer = false;
+    let mut second = first.clone();
+    second.id = "next".into();
+    second.title = "Check the map".into();
+    second.updated_at_ms = first.updated_at_ms.saturating_sub(1000);
+    Catalog::new(
+        vec![first.clone(), second.clone()],
+        Default::default(),
+        move |id, _| {
+            let thread = if id == first.id {
+                first.clone()
+            } else {
+                assert_eq!(id, second.id);
+                second.clone()
+            };
+            Ok(crate::catalog::history(thread))
+        },
+    )
+    .with_connection(conn)
+}
+
+fn select(root: &UIView, key: &str, index: isize) {
+    let list = control(root, key)
+        .expect("list")
+        .downcast::<UITableView>()
+        .expect("table");
+    let path = NSIndexPath::indexPathForRow_inSection(index, 0);
+    list.delegate()
+        .expect("delegate")
+        .tableView_didSelectRowAtIndexPath(&list, &path);
+}
+
+fn edit(root: &UIView, key: &str, text: &str) {
+    let editor = control(root, key)
+        .expect("visible editor")
+        .downcast::<UITextView>()
+        .expect("editor");
+    assert!(editor.becomeFirstResponder());
+    editor.insertText(&NSString::from_str(text));
+    assert_eq!(editor.text().to_string(), text);
+}
+
+pub(super) fn check(root: &UIView) -> Option<&'static str> {
+    let stage = STAGE.get();
+    let size = root.bounds().size;
+    let scene = root.window()?.windowScene()?;
+    let delegate = scene.delegate()?;
+    match stage {
+        Stage::Directory => {
+            control(root, "new-thread")?;
+            advance(Stage::Portrait);
+            press(root, "new-thread");
+            return None;
+        }
+        Stage::Portrait => {
+            control(root, "change-project")?;
+        }
+        Stage::Landscape if size.width < size.height => return None,
+        Stage::Restored if size.width > size.height => return None,
+        Stage::Models => {
+            control(root, "models")?;
+            advance(Stage::Chosen);
+            select(root, "models", 0);
+            return None;
+        }
+        Stage::Projects => {
+            control(root, "sources")?;
+            advance(Stage::Selected);
+            select(root, "sources", 0);
+            return None;
+        }
+        Stage::Revoked => {
+            control(root, "error")?;
+            assert!(
+                control(root, "draft").is_none()
+                    && control(root, "create-send").is_none()
+                    && control(root, "message").is_none()
+            );
+            return Some("paired-creation");
+        }
+        Stage::Inactive => {
+            assert!(control(root, "draft").is_none() && control(root, "create-send").is_none());
+            advance(Stage::Resumed);
+            delegate.sceneDidBecomeActive(&scene);
+            return None;
+        }
+        Stage::Threads => {
+            control(root, "directory")?;
+            advance(Stage::First);
+            select(root, "results", 0);
+            return None;
+        }
+        Stage::First | Stage::Other | Stage::Return | Stage::Check => {
+            control(root, "message")?;
+        }
+        _ => {
+            control(root, "draft")?;
+        }
+    }
+    let Some(since) = START.get() else {
+        println!("CREATION_READY {stage:?}");
+        START.set(Some(Instant::now()));
+        return None;
+    };
+    let snap = matches!(stage, Stage::Portrait | Stage::Editing | Stage::Landscape)
+        && std::env::args().any(|arg| arg == "--capture-creation");
+    if since.elapsed()
+        < Duration::from_millis(if snap {
+            2000
+        } else if matches!(stage, Stage::Landscape | Stage::Restored | Stage::Editing) {
+            900
+        } else {
+            180
+        })
+    {
+        return None;
+    }
+    if let Some(draft) = control(root, "draft") {
+        let editor = draft.downcast::<UITextView>().expect("draft");
+        let keyboard = root.keyboardLayoutGuide().layoutFrame();
+        println!(
+            "CREATION_SIZE {stage:?} editor={:?} keyboard={:?}",
+            editor.frame(),
+            keyboard
+        );
+        if !matches!(stage, Stage::Portrait | Stage::Reopen) {
+            assert_eq!(editor.text().to_string(), FIRST);
+        }
+        if matches!(stage, Stage::Editing | Stage::Landscape) {
+            assert!(
+                editor.frame().size.height >= 38.,
+                "creation draft collapsed under the keyboard"
+            );
+            let send = control(root, "create-send")?.frame();
+            assert!(send.size.height >= 44. && send.size.width >= 44.);
+            assert!(send.origin.y + send.size.height <= keyboard.origin.y);
+        }
+    }
+    match stage {
+        Stage::Portrait => {
+            advance(Stage::Editing);
+            edit(root, "draft", FIRST);
+        }
+        Stage::Editing => {
+            advance(Stage::Landscape);
+            sizing::rotate(root, UIInterfaceOrientationMask::Landscape);
+        }
+        Stage::Landscape => {
+            advance(Stage::Restored);
+            sizing::rotate(root, UIInterfaceOrientationMask::Portrait);
+        }
+        Stage::Restored => {
+            advance(Stage::Models);
+            press(root, "model");
+        }
+        Stage::Chosen => {
+            assert!(
+                control(root, "draft")?.isFirstResponder(),
+                "model picker dropped creation focus"
+            );
+            advance(Stage::Projects);
+            press(root, "change-project");
+        }
+        Stage::Selected => {
+            assert!(
+                control(root, "draft")?.isFirstResponder(),
+                "project picker dropped creation focus"
+            );
+            advance(Stage::Inactive);
+            delegate.sceneWillResignActive(&scene);
+        }
+        Stage::Resumed => {
+            advance(Stage::Threads);
+            press(root, "back");
+        }
+        Stage::First | Stage::Other => {
+            let first = stage == Stage::First;
+            edit(root, "message", if first { DRAFT } else { NEXT });
+            advance(if first { Stage::Other } else { Stage::Return });
+            if control(root, "thread-sidebar").is_some() {
+                select(root, "thread-sidebar", isize::from(first));
+            } else {
+                press(root, "back");
+                select(root, "results", isize::from(first));
+            }
+        }
+        Stage::Return => {
+            let editor = control(root, "message")?
+                .downcast::<UITextView>()
+                .expect("draft");
+            assert_eq!(editor.text().to_string(), DRAFT);
+            advance(Stage::Check);
+            delegate.sceneWillResignActive(&scene);
+            delegate.sceneDidBecomeActive(&scene);
+        }
+        Stage::Check => {
+            let editor = control(root, "message")?
+                .downcast::<UITextView>()
+                .expect("draft");
+            assert_eq!(editor.text().to_string(), DRAFT);
+            advance(Stage::Reopen);
+            press(root, "back");
+            press(root, "new-thread");
+        }
+        Stage::Reopen => {
+            edit(root, "draft", FIRST);
+            advance(Stage::Revoked);
+            delegate.sceneWillResignActive(&scene);
+            REVOKED.store(true, Ordering::Release);
+            delegate.sceneDidBecomeActive(&scene);
+        }
+        _ => unreachable!(),
+    }
+    None
+}
