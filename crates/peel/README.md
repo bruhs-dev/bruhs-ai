@@ -5,6 +5,8 @@ uses only the standard library. The native feature adds AppKit on macOS, UIKit o
 iOS, GTK 3 on Linux and Win32 on Windows. The macOS canvas uses Metal.
 The [Bruhs trial](../bruhs-peel/README.md) includes native checks for each host.
 
+Design, direction and measurement live in [docs](docs/README.md).
+
 ## Integrated macOS windows
 
 The standard title bar is the default. To use the top row for app controls,
