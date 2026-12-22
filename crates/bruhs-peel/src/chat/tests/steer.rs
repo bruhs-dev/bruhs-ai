@@ -342,3 +342,40 @@ fn saved_send_shortcut_unknown_and_default_leave_shift_modifier_inert() {
         assert_eq!(log.borrow()[0].borrow().request.prompt, "one");
     }
 }
+
+#[test]
+fn late_steer_refusal_keeps_the_next_identical_prompt_and_new_draft() {
+    let (mut ui, log, steered) = claude(Err("Turn disconnected".into()), false);
+    send(&mut ui, "start");
+    let repeated = "continue 🍊";
+    assert!(ui.input("draft", Input::Edit(repeated.into())));
+    assert!(ui.shortcut(COMMAND_ENTER, Some("draft")));
+    let delivery = ui
+        .take_requests()
+        .into_iter()
+        .find(|r| r.key() == Some("steer"))
+        .unwrap();
+    for event in [Event::Text("First answer".into()), Event::Done] {
+        log.borrow()[0].borrow_mut().send(event);
+        ui.poll_local(|| {});
+    }
+    send(&mut ui, repeated);
+    assert_eq!(log.borrow().len(), 2);
+    assert!(ui.input("draft", Input::Edit("a newer draft".into())));
+    assert!(ui.complete(delivery.run().unwrap()));
+    let model = ui.model();
+    let history = model.threads[&model.current].reply.search_messages();
+    assert_eq!(
+        history
+            .iter()
+            .map(|m| m.content.as_str())
+            .collect::<Vec<_>>(),
+        ["start", "First answer", repeated],
+        "Late steering failure removed the next turn instead of the refused message"
+    );
+    assert_eq!(draft(&ui), "a newer draft");
+    assert_eq!(*steered.borrow(), [repeated]);
+    assert_eq!(log.borrow().len(), 2);
+    assert!(ui.node("queued").is_none());
+    assert!(notice(&ui).contains("Turn disconnected"));
+}

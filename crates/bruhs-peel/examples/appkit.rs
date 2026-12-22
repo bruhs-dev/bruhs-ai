@@ -192,6 +192,9 @@ mod shelves;
 #[path = "appkit/shortcuts.rs"]
 mod shortcuts;
 #[cfg(target_os = "macos")]
+#[path = "appkit/steering.rs"]
+mod steering;
+#[cfg(target_os = "macos")]
 #[path = "appkit/task_details.rs"]
 mod task_details;
 #[cfg(target_os = "macos")]
@@ -517,6 +520,9 @@ fn main() -> std::io::Result<()> {
         }
         if option == "--background-tasks" {
             return background_tasks::run(args.next().expect("capture directory").into());
+        }
+        if option == "--steering" {
+            return steering::run(args.next().expect("capture directory").into());
         }
         if option == "--picker" {
             return picker::run(args.next().expect("capture directory").into());

@@ -17,8 +17,7 @@ pub(super) struct Pending {
 }
 
 struct Sent {
-    inserted: bool,
-    visible: String,
+    inserted: Option<std::sync::Arc<crate::snapshot::StoredMessage>>,
     draft: String,
     chips: Vec<ContextChip>,
     files: Vec<UploadedFile>,
@@ -78,10 +77,9 @@ impl Conversation {
             self.steer.error = Some(STEER_BUSY.into());
             return false;
         }
-        let inserted = thread.reply.steer(visible.clone(), files.clone());
+        let inserted = thread.reply.steer(visible, files.clone());
         self.steer.sent = Some(Sent {
             inserted,
-            visible,
             draft: std::mem::take(&mut thread.draft),
             chips: std::mem::take(&mut thread.chips),
             files,
@@ -113,8 +111,8 @@ impl Sidebar {
             return;
         };
         let Some(sent) = sent else { return };
-        if sent.inserted {
-            thread.reply.unsteer(&sent.visible);
+        if let Some(message) = sent.inserted {
+            thread.reply.unsteer(&message);
         }
         if thread.draft.trim().is_empty() && thread.files.is_empty() {
             thread.draft = sent.draft;
