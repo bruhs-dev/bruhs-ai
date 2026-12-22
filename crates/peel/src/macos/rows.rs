@@ -362,7 +362,12 @@ impl Target {
             }
         }
         if let Some(rows) = changed_heights {
-            table.noteHeightOfRowsWithIndexesChanged(&rows);
+            NSAnimationContext::runAnimationGroup(&block2::StackBlock::new(
+                |_: std::ptr::NonNull<NSAnimationContext>| {
+                    NSAnimationContext::currentContext().setDuration(0.);
+                    table.noteHeightOfRowsWithIndexesChanged(&rows);
+                },
+            ));
             if let Some(row) = grown_footer(&previous, next) {
                 reveal_bottom_edge(table, row);
             }

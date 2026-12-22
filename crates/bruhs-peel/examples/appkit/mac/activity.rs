@@ -326,6 +326,27 @@ pub fn permission(path: Option<std::path::PathBuf>) -> std::io::Result<()> {
             if let Some(path) = path {
                 save_window(&window, &path);
             }
+            let table = control(&window, "threads")
+                .downcast::<NSTableView>()
+                .expect("threads");
+            let selected = table.selectedRow();
+            let cell = table
+                .viewAtColumn_row_makeIfNecessary(0, selected, true)
+                .expect("active thread card");
+            let fields = cell.subviews().to_vec();
+            let footer = fields
+                .iter()
+                .filter_map(|child| child.downcast_ref::<NSTextField>())
+                .find(|field| field.stringValue().to_string() == "Code: fixture")
+                .expect("active model label");
+            let visible = footer.visibleRect();
+            let bounds = footer.bounds();
+            assert!(
+                visible.origin.y <= bounds.origin.y + 1.
+                    && visible.origin.y + visible.size.height
+                        >= bounds.origin.y + bounds.size.height - 1.,
+                "The active model label is clipped on the first permission frame"
+            );
             press(&window, "permission-deny");
             let second = control(&window, "permission-approve")
                 .downcast::<NSButton>()

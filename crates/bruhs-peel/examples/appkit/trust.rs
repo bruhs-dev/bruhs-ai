@@ -210,6 +210,41 @@ fn folders(directory: PathBuf) {
     );
     assert!(window.makeFirstResponder(None));
     save_window(&window, &directory.join("trust-settings.png"));
+    assert!(window.makeFirstResponder(Some(&revoke)));
+    super::mac::send_key(
+        &window,
+        " ",
+        49,
+        objc2_app_kit::NSEventModifierFlags::empty(),
+    );
+    wait(0, revoked, check_revocation, directory);
+}
+
+fn revoked(window: &NSWindow) -> bool {
+    find_control(window, "settings-trusted-folders-notice").is_some()
+        && !listed(window)
+        && text(window, "settings-trusted-folders-notice") == "Trust revoked. No trusted folders."
+}
+
+fn check_revocation(directory: PathBuf) {
+    let window = test_window();
+    let refresh = control(&window, "settings-refresh-trusted-folders");
+    assert!(
+        window.firstResponder().as_deref() == Some(&*refresh),
+        "Revoke did not return keyboard focus to Refresh"
+    );
+    assert!(find_control(&window, "settings-trusted-folder-0").is_none());
+    save_window(&window, &directory.join("trust-empty.png"));
+    press(&window, "settings-close");
+    wait(0, shown, check_return, directory);
+}
+
+fn check_return(directory: PathBuf) {
+    let window = test_window();
+    assert!(text(&window, "trust-summary").starts_with("Untrusted folder"));
+    assert!(find_control(&window, "trust-detail").is_none());
+    check_button(&window, "Trust folder");
+    save_window(&window, &directory.join("trust-revoked.png"));
     println!("AppKit workspace trust passed");
     std::process::exit(0);
 }
