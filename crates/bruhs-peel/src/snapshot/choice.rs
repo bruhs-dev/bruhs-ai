@@ -5,6 +5,10 @@ use bruhs_ui::text::{document::parse_markdown, Prose};
 use peel::{Paragraph, Rgb, TextAction, TextBuffer, TextDecoration, TextStyle};
 use std::cell::{OnceCell, RefMut};
 
+const PANEL_PADDING_X: u16 = 12;
+const PANEL_PADDING_Y: u16 = 8;
+const PANEL_GAP: u16 = 6;
+
 pub(super) struct Panel {
     selected: usize,
     controls: Vec<TextAction<Action>>,
@@ -85,7 +89,14 @@ impl Choices<'_> {
             }
             self.panel(buffer, actions, prose, column, &block);
             cursor = block.range.end;
-            if !text[cursor..].trim().is_empty() {
+            buffer.push_styled("\n", prose.body);
+            buffer.set_paragraph(Some(Paragraph {
+                line_height: PANEL_PADDING_Y + PANEL_GAP,
+                ..Paragraph::default()
+            }));
+            if text[cursor..].trim().is_empty() {
+                buffer.push_styled(" ", prose.body);
+            } else {
                 buffer.push_styled("\n", prose.body);
                 buffer.set_paragraph(Some(column));
             }
@@ -145,16 +156,12 @@ impl Choices<'_> {
         };
         buffer.set_paragraph(Some(Paragraph {
             before: 8,
+            after: 6,
             ..column
         }));
         buffer.push_styled(block.title, strong);
         buffer.push_styled("\n", strong);
-        buffer.set_paragraph(Some(Paragraph {
-            line_height: 34,
-            before: 2,
-            after: 8,
-            ..column
-        }));
+        buffer.set_paragraph(Some(column));
         let surface = Rgb::from_hex(prose.palette.surface[1]);
         for (i, (label, _)) in block.views.iter().enumerate() {
             let selected = i == panel.selected;
@@ -165,7 +172,7 @@ impl Choices<'_> {
                 control.name.push_str(", selected");
             }
             if i > 0 {
-                buffer.push_styled("  ", prose.body);
+                buffer.push_styled("   ", prose.body);
             }
             let start = buffer.snapshot().utf16_len();
             let style = TextStyle {
@@ -179,26 +186,37 @@ impl Choices<'_> {
                 underline: !selected,
                 ..prose.body
             };
-            let mark = if selected { "✓ " } else { "" };
-            buffer.push_styled(&format!(" {mark}{label} ").replace(' ', "\u{a0}"), style);
+            let caption = if selected {
+                format!(" ✓ {label} ")
+            } else {
+                (*label).to_owned()
+            };
+            buffer.push_styled(&caption.replace(' ', "\u{a0}"), style);
             control.utf16 = start..buffer.snapshot().utf16_len();
             actions.push(control);
         }
         buffer.push_styled("\n", prose.body);
-        buffer.set_paragraph(Some(Paragraph {
-            inset: column.inset + 12,
-            end_inset: column.end_inset + 12,
-            after: 12,
+        let body = Paragraph {
+            inset: column.inset + PANEL_PADDING_X,
+            end_inset: column.end_inset + PANEL_PADDING_X,
             decoration: Some(TextDecoration::Background {
                 color: surface,
                 radius: 10,
-                padding_x: 12,
-                padding_y: 8,
+                padding_x: PANEL_PADDING_X,
+                padding_y: PANEL_PADDING_Y,
                 border: None,
             }),
             ..column
+        };
+        let content = block.views[panel.selected].1;
+        let first = content.find('\n').map_or(content.len(), |end| end + 1);
+        buffer.set_paragraph(Some(Paragraph {
+            before: PANEL_PADDING_Y + PANEL_GAP,
+            ..body
         }));
-        buffer.push_styled(block.views[panel.selected].1, prose.body);
+        buffer.push_styled(&content[..first], prose.body);
+        buffer.set_paragraph(Some(body));
+        buffer.push_styled(&content[first..], prose.body);
     }
 }
 

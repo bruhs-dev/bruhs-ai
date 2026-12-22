@@ -108,3 +108,31 @@ fn choice_renders_the_same_however_the_provider_splits_the_text() {
         assert_eq!(shown(size), whole, "chunks of {size}");
     }
 }
+
+#[test]
+fn choice_panel_padding_stays_clear_of_the_labels_and_what_follows() {
+    for tail in ["", "\n\nMore"] {
+        let mut history = History::default();
+        history.begin("Compare".into(), vec![]);
+        let source = RUNS.replace("1 failed", "1 failed\n2 passed");
+        history.apply(Event::Text(format!("{source}{tail}")));
+        let shown = history.snapshot(None);
+        let (text, runs) = (shown.text(), shown.runs());
+        let layout = |needle: &str| {
+            let at = text.find(needle).unwrap();
+            let run = runs.iter().find(|run| run.bytes.contains(&at));
+            run.unwrap().paragraph.unwrap()
+        };
+        let (first, second) = (layout("1 failed"), layout("2 passed"));
+        let Some(TextDecoration::Background { padding_y, .. }) = first.decoration else {
+            panic!("the first line has the panel behind it");
+        };
+        assert!(first.before > padding_y);
+        assert!(second.before == 0 && second.decoration == first.decoration);
+        let end = text.find("2 passed").unwrap() + "2 passed\n".len();
+        let gap = runs.iter().find(|run| run.bytes.start == end);
+        let gap = gap.unwrap().paragraph.unwrap();
+        assert!(gap.decoration.is_none() && gap.line_height > padding_y);
+        assert!(text.contains("\u{a0}✓\u{a0}First\u{a0}   Second\n"));
+    }
+}
