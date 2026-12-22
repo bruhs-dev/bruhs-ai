@@ -23,7 +23,9 @@ pub fn chat() -> std::io::Result<()> {
                 .downcast::<NSButton>()
                 .expect("interrupt button");
             assert_eq!(interrupt.title().to_string(), "Interrupt");
-            assert_eq!(interrupt.image().expect("stop icon").size().width, 12.);
+            let icon = interrupt.image().expect("stop icon").size();
+            assert_eq!(icon.height, 12.);
+            assert!(icon.width >= icon.height + 9., "missing stop icon inset");
             let table = control(&window, "threads")
                 .downcast::<NSTableView>()
                 .expect("threads");

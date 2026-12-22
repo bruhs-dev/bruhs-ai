@@ -126,7 +126,7 @@ impl Sidebar {
         if compact {
             44
         } else {
-            32
+            bruhs_ui::tokens::CONTROL_HEIGHT
         }
     }
 
@@ -318,7 +318,7 @@ impl Sidebar {
         } else {
             gap
         };
-        let stop_gap = if native_files { 6 } else { 4 };
+        let stop_gap = crate::chat::STOP_GAP;
         let stop_width = stop.as_ref().map_or(0, |_| {
             if cfg!(target_os = "macos") {
                 height

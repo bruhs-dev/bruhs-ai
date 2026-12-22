@@ -86,7 +86,7 @@ use bruhs_models::{
 };
 use peel::{Context, View};
 pub(crate) use queued::Command as QueueCommand;
-pub(crate) use send_button::disabled_send_button;
+pub(crate) use send_button::{disabled_send_button, STOP_GAP};
 use std::{
     cell::RefCell,
     collections::HashMap,

@@ -15,6 +15,10 @@ and [bruhs.ai/changelog](https://bruhs.ai/changelog) shows the same entries.
 
 ### Changed
 
+- On Mac, the conversation scrollbar now follows the right edge of the chat pane. Messages and the composer stay centered at your chosen reading width.
+
+- On Mac, Interrupt now pairs a filled stop square with a softer red background. The model picker stays in place as you type a follow-up or edit a queued message.
+
 - Pull request review guides now walk through the change in sections, one per intent, list the files each section covers and flag calls that are yours to make on security, privacy, compatibility, behavior, accessibility, performance, the approach, or what to check before merging. Guides you already wrote still open.
 
 - The version note on the Claude Code and Codex cards in Settings now names the first release that runs chats with every Bruhs setting, such as effort, compaction and read-only access: Claude Code 2.1.221 (2.1.248 for every Bruhs feature) and Codex 0.161.0.
