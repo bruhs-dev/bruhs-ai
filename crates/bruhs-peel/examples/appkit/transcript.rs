@@ -292,6 +292,23 @@ impl Driver {
                 assert_eq!(label("title"), hint);
                 assert_eq!(title.toolTip().expect("title tooltip").to_string(), hint);
                 save("done");
+                super::turns::hover_reply(w, "The total is seven");
+                for name in ["Copy response", "Export reply", "Fork from this response"] {
+                    let button = action(name);
+                    assert!(button.isAccessibilityElement() && !button.isHidden());
+                    assert_eq!(
+                        button.toolTip().expect("reply action hint").to_string(),
+                        name
+                    );
+                    assert_eq!(button.image().expect("reply icon").size().width, 14.);
+                }
+                save("actions");
+                super::turns::hover_reply(w, "Review the fruit counter.");
+                let copy = action("Copy response");
+                assert!(copy.image().is_none() && copy.toolTip().is_none());
+                assert!(w.makeFirstResponder(Some(&copy)));
+                assert!(copy.image().is_some());
+                assert!(w.makeFirstResponder(Some(&view)));
                 return None;
             }
             6 => {

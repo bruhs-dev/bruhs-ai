@@ -100,7 +100,7 @@ fn finished(context: u64) -> Vec<Event> {
     ]
 }
 
-fn hover_reply(window: &objc2_app_kit::NSWindow, needle: &str) {
+pub(super) fn hover_reply(window: &objc2_app_kit::NSWindow, needle: &str) {
     use objc2_app_kit::{NSEvent, NSEventModifierFlags, NSEventType};
     let reply = control(window, "reply")
         .downcast::<NSTextView>()
@@ -174,7 +174,7 @@ fn copy_check(window: &objc2_app_kit::NSWindow) {
         .downcast::<NSTextView>()
         .expect("transcript");
     let text = reply.string().to_string();
-    let meta = text[..text.find("Copy").expect("meta row")]
+    let meta = text[..text.find("Cite in composer").expect("meta row")]
         .encode_utf16()
         .count();
     assert!(hidden_at(&reply, meta), "the meta row starts hidden");
@@ -183,7 +183,10 @@ fn copy_check(window: &objc2_app_kit::NSWindow) {
     let kind = unsafe { NSPasteboardTypeString };
     let before = board.stringForType(kind);
     assert!(window.makeFirstResponder(Some(&reply)));
-    reply.setSelectedRange(NSRange::new(meta, 0));
+    let copy = text[..text.find("Copy").expect("copy action")]
+        .encode_utf16()
+        .count();
+    reply.setSelectedRange(NSRange::new(copy, 0));
     assert!(
         !hidden_at(&reply, meta),
         "keyboard focus reveals the meta row"

@@ -344,3 +344,51 @@ fn move_in_palette_preserves_the_current_draft_when_preview_is_canceled() {
     assert!(calls.borrow().is_empty());
     assert!(!path.exists());
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn response_actions_show_named_mac_icons_with_text_fallback() {
+    let (mut ui, log) = window();
+    send(&mut ui, "Question");
+    finish(&mut ui, &log, 0, "An answer 🍊", usage(42, 4, None));
+    let Control::Document {
+        text,
+        actions,
+        reveals,
+        ..
+    } = &ui.node("reply").unwrap().control
+    else {
+        panic!()
+    };
+    let text = text.text();
+    let units: Vec<u16> = text.encode_utf16().collect();
+    for (name, fallback) in [
+        ("Copy response", "Copy"),
+        ("Export reply", "Export"),
+        ("Fork from this response", "Fork"),
+    ] {
+        let a = actions
+            .iter()
+            .find(|a| a.name == name)
+            .expect("accessible action");
+        let Some(button) = &a.button else {
+            panic!("Completed reply actions have no Mac icons")
+        };
+        assert!(
+            button.style.icon_only
+                && button.style.svg.is_some()
+                && button.style.svg_size == Some(14)
+        );
+        assert_eq!(
+            String::from_utf16(&units[a.utf16.clone()]).unwrap(),
+            fallback
+        );
+        assert!(reveals[0].shown.contains(&a.utf16.start));
+    }
+    assert!(actions
+        .iter()
+        .find(|a| a.name == "Cite in composer")
+        .unwrap()
+        .button
+        .is_none());
+}

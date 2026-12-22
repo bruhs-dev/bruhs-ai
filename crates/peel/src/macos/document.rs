@@ -299,7 +299,15 @@ impl Drop for Document {
     }
 }
 
+fn action_icon<A>(action: &crate::TextAction<A>) -> Option<(&'static [u8], u16)> {
+    let style = &action.button.as_ref()?.style;
+    style
+        .icon_only
+        .then_some((style.svg?, style.svg_size.unwrap_or(16)))
+}
+
 struct Anchor {
+    icon: Option<(&'static [u8], u16)>,
     id: u64,
     range: std::ops::Range<usize>,
     name: String,
@@ -312,6 +320,7 @@ impl Anchor {
             && self.range == action.utf16
             && self.name == action.name
             && self.expanded == action.expanded
+            && self.icon == action_icon(action)
     }
 }
 
@@ -322,6 +331,7 @@ pub(super) struct Document {
     pub view: Retained<NSTextView>,
     links: RefCell<Vec<Anchor>>,
     presses: RefCell<Vec<Retained<NSButton>>>,
+    icons: RefCell<std::rc::Rc<[super::reveal::Icon]>>,
     jump: RefCell<Option<Retained<jump::Jump>>>,
     #[cfg(feature = "webview")]
     media: media::Previews,
@@ -375,6 +385,7 @@ impl Document {
             view,
             links: RefCell::default(),
             presses: RefCell::default(),
+            icons: RefCell::default(),
             jump: RefCell::default(),
             #[cfg(feature = "webview")]
             media: media::Previews::default(),
@@ -473,7 +484,7 @@ impl Document {
     }
 
     pub fn set_reveals(&self, reveals: &std::rc::Rc<[crate::HoverReveal]>, edited: Option<usize>) {
-        super::reveal::set(&self.view, reveals, edited);
+        super::reveal::set(&self.view, reveals, edited, &self.icons.borrow());
     }
 
     fn line_y(&self, at: usize) -> Option<f64> {
@@ -520,6 +531,11 @@ impl Document {
             return;
         }
         let keep = actions.len().min(presses.len());
+        if rebuild {
+            for icon in self.icons.borrow().iter() {
+                icon.reset();
+            }
+        }
         for old in presses.drain(keep..) {
             old.removeFromSuperview();
         }
@@ -535,6 +551,16 @@ impl Document {
             press.setAccessibilityLabel(Some(&NSString::from_str(&action.name)));
             press.setAccessibilityElement(!action.name.is_empty());
             press.setAccessibilityExpanded(action.expanded.unwrap_or(false));
+        }
+        if rebuild {
+            *self.icons.borrow_mut() = presses
+                .iter()
+                .zip(actions)
+                .filter_map(|(press, action)| {
+                    let (svg, size) = action_icon(action)?;
+                    super::reveal::Icon::new(press, action.utf16.clone(), svg, size)
+                })
+                .collect();
         }
         // SAFETY: The attached view owns its text system on the main thread.
         let (Some(layout), Some(container)) =
@@ -766,6 +792,7 @@ impl Document {
             if relink {
                 links.clear();
                 links.extend(actions.iter().map(|a| Anchor {
+                    icon: action_icon(a),
                     id: a.id(),
                     range: a.utf16.clone(),
                     name: a.name.clone(),
