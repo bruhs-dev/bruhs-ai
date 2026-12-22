@@ -1,5 +1,6 @@
 use super::super::creation::row_name;
 use super::*;
+use objc2_app_kit::{NSAccessibility, NSButton};
 use objc2_foundation::NSSize;
 
 pub(super) fn seed(saved: &mut serde_json::Value) {
@@ -43,12 +44,68 @@ fn capture_history(name: &str) {
     }
 }
 
+fn check_threads(name: &str, width: f64) {
+    let window = test_window();
+    window.setContentSize(NSSize::new(width, 570.));
+    capture_history(&format!("{name}-{width}.png"));
+    let back = control(&window, "back")
+        .downcast::<NSButton>()
+        .expect("Threads");
+    let cell = back.cell().expect("Threads cell");
+    let title = back.title().to_string();
+    let icon = back.image().is_some();
+    let required = cell.cellSize().width;
+    let shown = back.frame().size.width.min(back.visibleRect().size.width);
+    let x = back.frame().origin.x;
+    let ax = cell.accessibilityLabel().expect("Threads name").to_string();
+    println!("{name} {width} pt Threads title={title:?} icon={icon} AX={ax:?} visible={shown} intrinsic={required} frame={:?}",back.frame());
+    assert!(cell.isAccessibilityElement() && back.isEnabled());
+    assert_eq!(ax, "Threads");
+    assert_eq!(
+        back.accessibilityLabel()
+            .expect("accessible control")
+            .to_string(),
+        "Threads"
+    );
+    assert!(
+        shown >= required,
+        "Native Threads label is clipped at {width} points"
+    );
+    assert!(x >= 88., "Threads overlaps the title bar inset at {width}");
+    if icon {
+        assert!(title.is_empty());
+        assert_eq!(
+            back.toolTip().expect("Threads tooltip").to_string(),
+            "Threads"
+        );
+    } else {
+        assert_eq!(title, "Threads");
+    }
+    assert_eq!(icon, width < 388.);
+    let new = control(&window, "agenda-new")
+        .downcast::<NSButton>()
+        .expect("New note");
+    let heading = control(&window, "agenda-heading-page");
+    assert!(new.isEnabled());
+    assert_eq!(new.title().to_string(), "New note");
+    assert!(new.frame().size.width >= new.cell().expect("New note cell").cellSize().width);
+    assert!(heading.frame().origin.x >= x + shown);
+    assert!(heading.frame().size.width >= 100.);
+    assert!(new.frame().origin.x >= heading.frame().origin.x + heading.frame().size.width);
+    assert!(new.frame().origin.x + new.frame().size.width <= width);
+}
+
 fn capture_sizes(name: &str) {
     let window = test_window();
     window.setContentSize(NSSize::new(1180., 820.));
     capture_history(&format!("{name}.png"));
     window.setContentSize(NSSize::new(390., 570.));
     capture_history(&format!("{name}-narrow.png"));
+    if name == "all" {
+        for width in [340., 354., 387., 388., 540., 390.] {
+            check_threads(name, width);
+        }
+    }
     window.setContentSize(NSSize::new(1180., 820.));
 }
 
@@ -161,4 +218,14 @@ pub(super) fn check_owner() {
     let editor = draft(&window);
     assert!(window.firstResponder().as_deref() == Some(&*editor));
     assert_eq!(editor.string().to_string(), "untouched draft");
+    navigate(&window, "Meetings");
+    window.setContentSize(NSSize::new(354., 570.));
+    let back = control(&window, "back");
+    assert!(window.makeFirstResponder(Some(&*back)));
+    send_key(&window, " ", 49, Mod::empty());
+    assert!(find_control(&window, "threads").is_some());
+    assert!(find_control(&window, "back").is_none());
+    capture_history("threads.png");
+    window.setContentSize(NSSize::new(1180., 820.));
+    assert_eq!(draft(&window).string().to_string(), "untouched draft");
 }

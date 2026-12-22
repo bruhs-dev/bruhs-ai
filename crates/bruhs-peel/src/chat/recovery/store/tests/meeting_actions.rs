@@ -792,3 +792,54 @@ fn meeting_history_updates_the_original_row_after_generating_a_summary() {
     assert_eq!(ui.take_focus(), Some("meeting-history"));
     assert_eq!(owner.calls(), ["focus", "generate"]);
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn compact_meeting_header_keeps_threads_clear_of_window_buttons_and_returns_to_the_draft() {
+    let dir = bruhs_os::temp::tempdir().unwrap();
+    let path = fixture(dir.path());
+    setup_recordings(&path);
+    let mut ui = saved_meetings(dir.path(), &path, true);
+    let current = ui.model().current.clone();
+    let key = ui.model().threads[&current].key;
+    let draft = ui.model().threads[&current].draft.clone();
+    press(&mut ui, "meeting-summary-close");
+    for (width, full) in [
+        (390., false),
+        (354., false),
+        (320., false),
+        (540., false),
+        (390., true),
+        (390., false),
+    ] {
+        ui.resize_window(width, 570., full);
+        let back = ui.node("back").unwrap();
+        let Control::Button { icon, .. } = &back.control else {
+            panic!()
+        };
+        let rect = back.bounds;
+        assert!(
+            icon.is_some() || rect.width >= 82.,
+            "Threads is drawn in a clipped compact button at {width} points: {rect:?}"
+        );
+        assert!(
+            full || rect.x >= 88.,
+            "Threads crosses the window controls: {rect:?}"
+        );
+        assert!(rect.width >= 28. && rect.height >= 24.);
+        assert_eq!(back.control.name(), "Threads");
+        if width >= 540. || full {
+            assert!(icon.is_none());
+        }
+        let heading = ui.node("agenda-heading-page").unwrap().bounds;
+        let new = ui.node("agenda-new").unwrap().bounds;
+        assert!(heading.x >= rect.x + rect.width && heading.width >= 60.);
+        assert!(new.x >= heading.x + heading.width && new.x + new.width <= width);
+        assert!(new.width >= 78., "New note clipped: {new:?}");
+    }
+    assert!(ui.input("back", Input::Activate));
+    assert_eq!(ui.node("threads").unwrap().selected, Some(key));
+    assert!(ui.input("threads", Input::Open(key)));
+    assert_eq!(ui.model().current, current);
+    assert_eq!(ui.model().threads[&current].draft, draft);
+}

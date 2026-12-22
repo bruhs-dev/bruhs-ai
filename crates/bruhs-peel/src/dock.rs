@@ -254,18 +254,33 @@ impl Sidebar {
                 },
                 Action::ToggleSidebar,
             )
-            .icon(appearance::icon(icons::PANEL_LEFT, "").bytes)
         };
-        let width = if compact { 82 } else { 32 };
+        let room = self.panel.bounds.width - f64::from(self.title_inset);
+        let text_min = if self.dock.page == Page::Meetings {
+            300.
+        } else {
+            360.
+        };
+        let (back, width) = if compact && (!cfg!(target_os = "macos") || room >= text_min) {
+            (back, 82)
+        } else {
+            (back.icon(appearance::icon(icons::PANEL_LEFT, "").bytes), 32)
+        };
         let back = back.width(width);
-        if self.title_inset > 0 && (compact || !self.visible) {
+        let group = if self.title_inset > 0 && (compact || !self.visible) {
             row([spacer().width(self.title_inset), back])
                 .gap(0)
                 .width(self.title_inset + width)
         } else {
             back
+        };
+        if compact && cfg!(target_os = "macos") {
+            group.no_shrink()
+        } else {
+            group
         }
     }
+
     pub(super) fn dock(&self, compact: bool) -> View<Action> {
         let (caption, icon) = match self.dock.page {
             Page::Workbench => ("Workbench", icons::ACTIVITY),
