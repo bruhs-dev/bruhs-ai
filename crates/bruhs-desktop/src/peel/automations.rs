@@ -191,6 +191,13 @@ impl AutomationHost for Host {
             .map_err(|_| "Couldn’t load run history. Showing recent records only.".into())
     }
 
+    fn base_branches(&self, project: &str) -> Result<Vec<String>, String> {
+        self.0
+            .block_on(owner()?.task_base_branches(project))
+            .map(|list| list.branches)
+            .map_err(|_| "Couldn’t list branches. Check the project and try again.".into())
+    }
+
     fn models(&self, project: &str) -> Result<WriterCatalog, String> {
         self.0
             .block_on(owner()?.task_models(project))

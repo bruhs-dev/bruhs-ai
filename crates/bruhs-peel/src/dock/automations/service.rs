@@ -96,6 +96,9 @@ pub trait AutomationHost: Send + Sync {
     }
     /// Discover the models the owner can select for this project.
     fn models(&self, project: &str) -> Result<WriterCatalog, String>;
+    fn base_branches(&self, _project: &str) -> Result<Vec<String>, String> {
+        Err("This host can’t list branches. Enter the base branch in the task editor.".into())
+    }
     /// Commit one reviewed schedule or Crew change and return the server's resulting snapshot.
     fn change(&self, command: ReactiveCommand) -> Result<ReactiveSnapshot, String>;
 }
