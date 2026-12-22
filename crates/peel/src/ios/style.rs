@@ -131,6 +131,11 @@ fn position(view: &UITextView, units: usize) -> Option<Retained<UITextPosition>>
 pub(super) struct Suspended {
     text: TextSnapshot,
     reading: Option<Reading>,
+    restore_focus: bool,
+}
+
+fn has_responder(view: &objc2_ui_kit::UIView) -> bool {
+    view.isFirstResponder() || view.subviews().iter().any(|child| has_responder(&child))
 }
 
 impl Suspended {
@@ -138,6 +143,14 @@ impl Suspended {
         Self {
             text: text.clone(),
             reading: (!follows_end(view, None)).then(|| Reading::capture(view, text, text)),
+            restore_focus: false,
+        }
+    }
+
+    pub(super) fn detach(view: &UITextView, text: &TextSnapshot) -> Self {
+        Self {
+            restore_focus: view.isFirstResponder(),
+            ..Self::capture(view, text)
         }
     }
 
@@ -166,6 +179,18 @@ impl Suspended {
                 if reading.selection.is_none() {
                     Reading::set_offset(view, reading.offset);
                     view.layoutIfNeeded();
+                }
+                if self.restore_focus
+                    && reading
+                        .selection
+                        .as_ref()
+                        .is_some_and(|range| !range.is_empty())
+                    && !view.isEditable()
+                    && view
+                        .window()
+                        .is_some_and(|window| window.isKeyWindow() && !has_responder(&window))
+                {
+                    view.becomeFirstResponder();
                 }
                 reading.restore(view);
                 if anchor.is_some() {

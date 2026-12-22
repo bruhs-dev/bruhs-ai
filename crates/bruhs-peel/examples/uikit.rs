@@ -69,7 +69,7 @@ fn main() -> std::io::Result<()> {
     } else if std::env::args().any(|arg| arg == "--paired") {
         use bruhs_peel::companion::paired::{Catalog, Computer, Failure, Paired};
         let app = Paired::new(|| {
-            if projects::preferences::mode().is_some() {
+            if projects::preferences::mode().is_some() || live::details::enabled() {
                 return Ok(vec![projects::preferences::computer()]);
             }
             Ok(vec![Computer::new("Test laptop".into(), || {

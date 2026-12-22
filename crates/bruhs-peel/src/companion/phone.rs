@@ -171,23 +171,25 @@ impl Inbox {
             &thread.project
         };
         let inline = inline_composer(bounds);
+        let large = self.has_read_only_footer() && !inline && text_scale() > 1.;
+        let size = if large { display } else { scaled };
         let labels = [
             heading("title", &thread.title)
-                .height(scaled(21))
+                .height(size(21))
                 .control_style(ControlStyle {
                     text: TextStyle {
-                        size: scaled(p.body.size),
+                        size: size(p.body.size),
                         font: p.strong,
                         ..p.body
                     },
                     ..Default::default()
                 }),
             label("status", subtitle)
-                .height(scaled(19))
+                .height(size(19))
                 .control_style(ControlStyle {
                     text: TextStyle {
                         foreground: Some(Rgb::from_hex(p.palette.text[3])),
-                        size: scaled(theme.secondary.size),
+                        size: size(theme.secondary.size),
                         ..theme.secondary
                     },
                     ..Default::default()
@@ -199,14 +201,12 @@ impl Inbox {
             if inline {
                 row(labels).gap(12).center_items()
             } else {
-                column(labels).gap(0).padding(4)
+                column(labels)
+                    .gap(0)
+                    .padding_xy(if large { 0 } else { 4 }, 4)
             },
         ];
-        let height = if inline {
-            44
-        } else {
-            8 + scaled(21) + scaled(19)
-        };
+        let height = if inline { 44 } else { 8 + size(21) + size(19) };
         if self
             .pages
             .connection
@@ -552,19 +552,19 @@ impl Inbox {
         } else {
             "Read only"
         };
-        let size = display(14).min(26);
-        let caption = display(13).min(24);
+        let size = display(14);
+        let caption = display(13);
         let width = (bounds.width.min(760.) - 96.).max(1.);
         let stacked = self.phone_layout()
             && f64::from(
-                crate::appearance::small_action_width(unavailable, size)
+                crate::appearance::small_action_width(title, size)
                     + crate::appearance::small_action_width("Details", caption)
                     + 8,
             ) > width;
         let text = TextStyle { size, ..p.body };
         let height = if stacked {
             let lines = text
-                .wrapped_lines(unavailable, width, 3)
+                .wrapped_lines(title, width, 3)
                 .and_then(|n| u16::try_from(n).ok())
                 .unwrap_or(2);
             lines * (size + 6) + caption + size / 2 + 14
@@ -604,7 +604,26 @@ impl Inbox {
         .height(height + 9)
     }
 
-    pub(super) fn thread_access_view(&self) -> View<Action> {
+    pub(super) fn reviewing_thread_access(&self) -> bool {
+        self.thread_access
+            && self.has_read_only_footer()
+            && self.opened().is_some()
+            && self
+                .pages
+                .connection
+                .as_ref()
+                .is_some_and(|c| c.can_read_at(bruhs_models::EpochMs::now().as_millis()))
+    }
+
+    pub(super) fn thread_access_view(&self, bounds: Rect) -> View<Action> {
+        if let Some(conn) = self
+            .pages
+            .connection
+            .as_ref()
+            .filter(|_| self.phone_layout())
+        {
+            return self.connection_details(bounds, conn);
+        }
         let mut rows = Vec::new();
         self.pages.access_rows(&mut rows);
         let header = row([

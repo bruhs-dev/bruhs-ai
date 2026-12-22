@@ -107,7 +107,7 @@ pub(crate) fn catalog(mut conn: Connection, mode: &'static str) -> Catalog {
     catalog
 }
 
-pub(super) fn spoken(root: &UIView, key: &str) -> String {
+pub(crate) fn spoken(root: &UIView, key: &str) -> String {
     control(root, key)
         .unwrap_or_else(|| panic!("missing {key}"))
         .accessibilityLabel(root.mtm())
@@ -115,7 +115,7 @@ pub(super) fn spoken(root: &UIView, key: &str) -> String {
         .to_string()
 }
 
-pub(super) fn button(root: &UIView, key: &str) -> Retained<UIButton> {
+pub(crate) fn button(root: &UIView, key: &str) -> Retained<UIButton> {
     let view = control(root, key)
         .unwrap_or_else(|| panic!("missing {key}"))
         .downcast::<UIButton>()
@@ -129,7 +129,7 @@ pub(super) fn button(root: &UIView, key: &str) -> Retained<UIButton> {
     view
 }
 
-pub(super) fn activate(root: &UIView, key: &str) {
+pub(crate) fn activate(root: &UIView, key: &str) {
     let button = button(root, key);
     assert!(button.isEnabled(), "unexpected disabled control {key}");
     if let Some(view) = button.superview() {
@@ -305,50 +305,7 @@ pub(super) fn check(root: &UIView, mode: &'static str) -> Option<&'static str> {
         return None;
     }
     if stage == 2 {
-        let permission = control(root, "terminal-input").expect("terminal access");
-        assert_eq!(
-            permission
-                .accessibilityLabel(root.mtm())
-                .expect("permission")
-                .to_string(),
-            "Control the active terminal and run shell commands, not allowed",
-            "missing terminal impact"
-        );
-        assert_eq!(spoken(root, "host-origin"), "https://test.invalid");
-        assert_eq!(
-            spoken(root, "grant-count"),
-            if read_only { "1 of 8" } else { "3 of 8" }
-        );
-        assert!(spoken(root, "expires").starts_with("Expires in "));
-        assert_eq!(spoken(root, "device"), "Test");
-        for key in [
-            "read",
-            "prompt",
-            "approve",
-            "diff",
-            "create",
-            "limits",
-            "terminal",
-            "terminal-input",
-        ] {
-            let allowed = key == "read" || (!read_only && matches!(key, "prompt" | "create"));
-            assert!(spoken(root, key).ends_with(if allowed {
-                ", allowed"
-            } else {
-                ", not allowed"
-            }));
-            let label = control(root, key)
-                .expect("permission")
-                .downcast::<UILabel>()
-                .expect("label");
-            let size = label.bounds().size;
-            let mut proposal = size;
-            proposal.height = f64::MAX;
-            assert!(
-                label.sizeThatFits(proposal).height <= size.height + 1.,
-                "clipped {key}"
-            );
-        }
+        check_permissions(root, read_only);
         activate(root, "back");
         assert!(control(root, "terminal-input").is_none());
     }
@@ -382,4 +339,51 @@ pub(super) fn check(root: &UIView, mode: &'static str) -> Option<&'static str> {
         STAGE.set(3);
     }
     None
+}
+
+pub(crate) fn check_permissions(root: &UIView, read_only: bool) {
+    let permission = control(root, "terminal-input").expect("terminal access");
+    assert_eq!(
+        permission
+            .accessibilityLabel(root.mtm())
+            .expect("permission")
+            .to_string(),
+        "Control the active terminal and run shell commands, not allowed",
+        "missing terminal impact"
+    );
+    assert_eq!(spoken(root, "host-origin"), "https://test.invalid");
+    assert_eq!(
+        spoken(root, "grant-count"),
+        if read_only { "1 of 8" } else { "3 of 8" }
+    );
+    assert!(spoken(root, "expires").starts_with("Expires in "));
+    assert_eq!(spoken(root, "device"), "Test");
+    for key in [
+        "read",
+        "prompt",
+        "approve",
+        "diff",
+        "create",
+        "limits",
+        "terminal",
+        "terminal-input",
+    ] {
+        let allowed = key == "read" || (!read_only && matches!(key, "prompt" | "create"));
+        assert!(spoken(root, key).ends_with(if allowed {
+            ", allowed"
+        } else {
+            ", not allowed"
+        }));
+        let label = control(root, key)
+            .expect("permission")
+            .downcast::<UILabel>()
+            .expect("label");
+        let size = label.bounds().size;
+        let mut proposal = size;
+        proposal.height = f64::MAX;
+        assert!(
+            label.sizeThatFits(proposal).height <= size.height + 1.,
+            "clipped {key}"
+        );
+    }
 }

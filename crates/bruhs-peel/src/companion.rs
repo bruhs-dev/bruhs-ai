@@ -460,7 +460,7 @@ impl App for Inbox {
         }
         if let (Some(thread), Some(key)) = (self.opened(), self.opened) {
             if self.thread_access && self.has_read_only_footer() {
-                return self.thread_access_view();
+                return self.thread_access_view(bounds);
             }
             let wide = if self.phone_layout() {
                 bounds.width >= 720. * phone::text_scale().max(1.)
@@ -606,7 +606,9 @@ impl App for Inbox {
             }
             Action::Back if self.thread_access => {
                 self.thread_access = false;
-                cx.focus("reply-access");
+                if !self.phone_layout() {
+                    cx.focus("reply-access");
+                }
                 return;
             }
             Action::Back if self.terminal.is_some() => {
@@ -837,11 +839,7 @@ impl App for Inbox {
                         } else if let Some(c) =
                             self.pages.connection.as_ref().filter(|_| self.read_only)
                         {
-                            if c.device.revoked
-                                || c.device.expires_at_ms
-                                    <= bruhs_models::EpochMs::now().as_millis()
-                                || !self.pages.allowed(bruhs_models::mobile::MobileScope::Read)
-                            {
+                            if !c.can_read_at(bruhs_models::EpochMs::now().as_millis()) {
                                 cx.emit(Action::Connection(paired::Event::Failed(
                                     paired::Failure::Access,
                                 )));

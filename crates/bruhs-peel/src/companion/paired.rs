@@ -543,7 +543,10 @@ impl App for Paired {
         let Screen::Open(inbox) = &self.screen else {
             return None;
         };
-        if !inbox.foreground || inbox.opening.is_some() || inbox.changes.is_none() {
+        if !inbox.foreground || inbox.opening.is_some() {
+            return None;
+        }
+        if inbox.changes.is_none() && !inbox.reviewing_thread_access() {
             return None;
         }
         match inbox.history.as_ref()? {

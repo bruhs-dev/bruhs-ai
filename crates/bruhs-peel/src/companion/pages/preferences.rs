@@ -403,6 +403,96 @@ fn note(key: Key, text: &str, style: TextStyle, width: u16) -> View<Action> {
 }
 
 impl Inbox {
+    pub(in crate::companion) fn connection_details(
+        &self,
+        bounds: Rect,
+        conn: &Connection,
+    ) -> View<Action> {
+        let s = Style::new(bounds.width, self.mode);
+        let now = EpochMs::now().as_millis();
+        let valid = conn.can_read_at(now);
+        let status = if valid {
+            self.access_status(true)
+        } else {
+            "Pairing expired or revoked"
+        };
+        let title = "Connection details";
+        let mut size = display(17);
+        while size > 14 && small_action_width(title, size) > s.width.saturating_sub(52) {
+            size -= 1;
+        }
+        let header = row([
+            self.icon_action("back", "Back", asset!("chevron-left"), Action::Back),
+            heading("access-title", title)
+                .height(50)
+                .control_style(ControlStyle {
+                    text: TextStyle { size, ..s.strong },
+                    ..Default::default()
+                }),
+        ])
+        .gap(8)
+        .height(52)
+        .center_items();
+        let name = paired::display_name(&conn.host);
+        let width = s.inside().saturating_sub(56);
+        let host = note(
+            "computer",
+            name,
+            TextStyle {
+                size: display(16),
+                ..s.strong
+            },
+            width,
+        );
+        let state = note("host-status", status, s.body, width.saturating_sub(15));
+        let dot = if valid && !self.offline() {
+            Rgb::from_hex(if s.theme.dark {
+                PANDAN_400_DARK
+            } else {
+                0x235820
+            })
+        } else {
+            s.muted.foreground.unwrap_or(s.divider)
+        };
+        let height = state.natural_height().ceil().to_u16_saturating();
+        let info = column([
+            host,
+            row([
+                spacer().height(7).width(7).background(dot).corner_radius(4),
+                state,
+            ])
+            .gap(8)
+            .height(height)
+            .center_items(),
+        ])
+        .gap(4);
+        let height = info.natural_height().ceil().to_u16_saturating().max(44);
+        let icon = label("computer-icon", "")
+            .width(44)
+            .height(44)
+            .control_style(ControlStyle {
+                image: Some(asset!("monitor")),
+                text: s.muted,
+                ..Default::default()
+            });
+        let computer = row([icon, info]).gap(12).height(height).center_items();
+        let mut content = vec![];
+        self.pages
+            .sharing_page(&mut content, &s, conn, computer, now, valid);
+        let page = column([
+            header,
+            s.divider(),
+            column(content)
+                .gap(display(12))
+                .scroll_y_fit("thread-grants")
+                .scroll_label("Connection permissions"),
+        ])
+        .padding_xy(17, 4)
+        .gap(8)
+        .width(760);
+        row([spacer(), page, spacer()]).gap(0)
+    }
+
     pub(in crate::companion) fn settings_page(&self, bounds: Rect) -> View<Action> {
         let s = Style::new(bounds.width, self.mode);
         let page = &self.pages;
@@ -523,6 +613,7 @@ impl Inbox {
                 .accessibility(format!("Switch computer, {host}, {status}"));
             if page.sharing {
                 page.sharing_page(&mut content, &s, conn, computer, now, valid);
+                content.push(s.section("connection-title", "Connection"));
                 if let Some(management) = &page.management {
                     s.management(
                         &mut content,
@@ -681,6 +772,5 @@ impl Pages {
             s.muted,
             s.width,
         ));
-        views.push(s.section("connection-title", "Connection"));
     }
 }

@@ -592,7 +592,7 @@ impl Mounted {
         let shown = shown.borrow();
         let text = shown.as_ref()?;
         id.same(&text.identity())
-            .then(|| super::style::Suspended::capture(view, text))
+            .then(|| super::style::Suspended::detach(view, text))
     }
     pub fn sync<A>(
         &self,

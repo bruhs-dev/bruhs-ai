@@ -21,6 +21,8 @@ use std::{
 pub(crate) mod arrivals;
 #[path = "creation.rs"]
 mod creation;
+#[path = "details.rs"]
+pub(crate) mod details;
 #[path = "drafts.rs"]
 mod drafts;
 #[path = "history.rs"]
@@ -57,22 +59,23 @@ pub(super) fn expect_revoked() -> bool {
 }
 
 pub(super) fn enabled() -> bool {
-    std::env::args().any(|arg| {
-        matches!(
-            arg.as_str(),
-            "--live"
-                | "--poll"
-                | "--recovery"
-                | "--offline-resume"
-                | "--sizing"
-                | "--creation"
-                | "--history"
-                | "--review-return"
-                | "--switch-drafts"
-                | "--rendering"
-                | "--grouped-directory"
-        )
-    })
+    details::enabled()
+        || std::env::args().any(|arg| {
+            matches!(
+                arg.as_str(),
+                "--live"
+                    | "--poll"
+                    | "--recovery"
+                    | "--offline-resume"
+                    | "--sizing"
+                    | "--creation"
+                    | "--history"
+                    | "--review-return"
+                    | "--switch-drafts"
+                    | "--rendering"
+                    | "--grouped-directory"
+            )
+        })
 }
 
 pub(super) fn catalog() -> Catalog {
@@ -99,6 +102,10 @@ pub(super) fn catalog() -> Catalog {
     }
     let mut thread = super::catalog::threads().remove(0);
     thread.last_turn = None;
+    let mut connection = read_only();
+    if details::enabled() {
+        connection.device.expires_at_ms = bruhs_models::EpochMs::now().as_millis() + 86_399_000;
+    }
     let mut catalog = Catalog::new(
         vec![thread.clone()],
         Default::default(),
@@ -106,6 +113,9 @@ pub(super) fn catalog() -> Catalog {
             assert_eq!(id, thread.id);
             assert_eq!(before, None);
             let read = READS.fetch_add(1, Ordering::SeqCst);
+            if read > 0 && details::offline() {
+                return Err(Failure::Unavailable);
+            }
             let mut page = super::catalog::history(thread.clone());
             let previous = &mut page.messages[1];
             previous.text = format!("```rust\n{PRELOADED}\n```");
@@ -134,7 +144,7 @@ pub(super) fn catalog() -> Catalog {
             Ok(page)
         },
     )
-    .with_connection(read_only());
+    .with_connection(connection);
     catalog.set_pin_writer(Arc::new(|_, _| panic!("unexpected pin write")));
     if arrivals::polling() {
         return catalog;
@@ -178,6 +188,9 @@ struct Probe {
 }
 
 pub(super) fn check(root: &UIView) -> Option<&'static str> {
+    if details::enabled() {
+        return details::check(root);
+    }
     if rendering::enabled() {
         return rendering::check(root);
     }

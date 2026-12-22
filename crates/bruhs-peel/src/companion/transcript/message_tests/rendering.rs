@@ -350,3 +350,44 @@ fn phone_project_picker_selects_only_the_current_filter() {
         assert_eq!(selected(&ui), None);
     }
 }
+
+#[test]
+fn phone_read_only_details_suspend_only_the_foreground_transcript() {
+    use crate::companion::paired::{Event, Paired};
+    let model = Paired::with_test_inbox(inbox(false, ""));
+    let mut ui = Session::with_scroll_areas(model, 390., 844.);
+    let Control::Document { text, .. } = &ui.node("history").unwrap().control else {
+        panic!("missing history");
+    };
+    let history = text.clone();
+    assert!(ui.model().suspended_document().is_none());
+    assert!(ui.input("reply-access", Input::Activate));
+    assert!(ui.node("history").is_none());
+    let id = ui
+        .model()
+        .suspended_document()
+        .expect("read-only details discarded the open transcript");
+    assert!(peel::TextBuffer::for_document(&id)
+        .snapshot()
+        .same_document(&history));
+    assert!(ui.input("back", Input::Activate));
+    assert!(ui.model().suspended_document().is_none());
+    assert!(ui.input("reply-access", Input::Activate));
+    ui.set_active(false);
+    assert!(ui.model().suspended_document().is_none());
+    ui.set_active(true);
+    assert!(ui.model().suspended_document().is_some());
+    ui.dispatch(Action::Connection(Event::Disconnect));
+    assert!(ui.model().suspended_document().is_none());
+    for expired in [false, true] {
+        let mut model = inbox(false, "");
+        let device = &mut model.pages.connection.as_mut().unwrap().device;
+        device.revoked = !expired;
+        if expired {
+            device.expires_at_ms = 0;
+        }
+        let mut ui = Session::new(Paired::with_test_inbox(model), 390., 844.);
+        assert!(ui.input("reply-access", Input::Activate));
+        assert!(ui.model().suspended_document().is_none());
+    }
+}
