@@ -1,5 +1,10 @@
 use super::*;
 
+pub(super) const SPEND: [Key; 3] = [
+    "life-spend-merchant",
+    "life-spend-amount",
+    "life-spend-category",
+];
 const PEER_INPUTS: [Key; 3] = ["life-peer-first", "life-peer-second", "life-peer-third"];
 const CAPTIONS: [Key; 3] = ["life-label-first", "life-label-second", "life-label-third"];
 const PEER_CAPTIONS: [Key; 3] = [
@@ -11,7 +16,7 @@ const PEER_CAPTIONS: [Key; 3] = [
 impl Life {
     pub(super) fn finance_cards(&self, writable: bool) -> View<Action> {
         row([Kind::Spend, Kind::Account].map(|kind| {
-            let primary = kind == self.kind;
+            let primary = kind == self.ledger_kind();
             let heading = label(
                 if primary {
                     "life-ledger-title"
@@ -61,10 +66,22 @@ impl Life {
     fn card_form(&self, kind: Kind) -> View<Action> {
         let form = kind.form();
         let values = self.drafts.get(&kind);
-        let primary = kind == self.kind;
-        let inputs = if primary { INPUTS } else { PEER_INPUTS };
+        let primary = kind == self.ledger_kind();
         let captions = if primary { CAPTIONS } else { PEER_CAPTIONS };
-        let changes: [fn(String) -> Action; 3] = if primary {
+        let (inputs, submit_key) = if !primary {
+            (PEER_INPUTS, "life-peer-save")
+        } else if self.kind == Kind::Csv {
+            (SPEND, "life-spend-save")
+        } else {
+            (INPUTS, "life-save")
+        };
+        let changes: [fn(String) -> Action; 3] = if primary && self.kind == Kind::Csv {
+            [
+                |v| edit(Command::CardField(Kind::Spend, 0, v)),
+                |v| edit(Command::CardField(Kind::Spend, 1, v)),
+                |v| edit(Command::CardField(Kind::Spend, 2, v)),
+            ]
+        } else if primary {
             [
                 |v| edit(Command::Field(0, v)),
                 |v| edit(Command::Field(1, v)),
@@ -108,17 +125,9 @@ impl Life {
             .gap(4)
             .height(58)
         };
-        let add = button(
-            if primary {
-                "life-save"
-            } else {
-                "life-peer-save"
-            },
-            form.submit,
-            edit(save.clone()),
-        )
-        .button_binding(&self.binding)
-        .height(36);
+        let add = button(submit_key, form.submit, edit(save.clone()))
+            .button_binding(&self.binding)
+            .height(36);
         if kind == Kind::Spend {
             column([
                 row([field(0), field(1)]).height(58).gap(8),

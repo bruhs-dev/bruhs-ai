@@ -39,6 +39,9 @@ fn capture(name: &str) {
                 .downcast::<NSTextView>()
                 .expect("local import instructions");
             assert!(help.string().to_string().ends_with("Nothing is uploaded."));
+            if suffix.is_empty() && matches!(name, "review" | "reopened") {
+                show_on_dashboard(&help);
+            }
             // SAFETY: The live text view owns its layout objects on the main thread.
             let (layout, container) = unsafe {
                 (
@@ -60,9 +63,87 @@ fn capture(name: &str) {
                 "Clipped import instructions at {width}x{height}"
             );
         }
+        if suffix.is_empty() && matches!(name, "invalid" | "imported") {
+            compare_dashboard(name);
+        }
         let content = window.contentView().expect("window content");
         super::super::mac::save_view(&content, &dir.join(format!("{name}{suffix}.png")));
     }
+}
+
+fn show_on_dashboard(view: &objc2_app_kit::NSView) {
+    let page = control(&test_window(), "life-dashboard")
+        .downcast::<objc2_app_kit::NSScrollView>()
+        .expect("Finance scroll area")
+        .documentView()
+        .expect("Finance dashboard");
+    page.scrollRectToVisible(view.convertRect_toView(view.bounds(), Some(&page)));
+}
+
+fn compare_dashboard(name: &str) {
+    use objc2_app_kit::{NSAccessibility, NSScrollView};
+    use objc2_foundation::NSPoint;
+    let window = test_window();
+    let scroll = control(&window, "life-dashboard")
+        .downcast::<NSScrollView>()
+        .expect("Scrollable CSV dashboard");
+    assert_eq!(
+        scroll
+            .accessibilityLabel()
+            .expect("Finance label")
+            .to_string(),
+        "Finance"
+    );
+    let page = scroll.documentView().expect("Finance cards");
+    let before = page.visibleRect();
+    let position = |key| {
+        let view = control(&window, key);
+        view.convertRect_toView(view.bounds(), Some(&page))
+    };
+    let transaction = position("life-ledger-title");
+    let account = position("life-peer-title");
+    let budget = position("life-budget-title");
+    let csv = position("life-import-title");
+    let submit = position("life-save");
+    let source = position("life-source-title");
+    assert!(page.isFlipped());
+    assert!(transaction.origin.x < account.origin.x);
+    assert!((transaction.origin.y - account.origin.y).abs() < 1.);
+    assert!(transaction.origin.y < budget.origin.y && budget.origin.y < csv.origin.y);
+    assert!(csv.origin.y < submit.origin.y && submit.origin.y < source.origin.y);
+    println!(
+        "Finance CSV {name} page={:?} viewport={before:?} submit={submit:?}",
+        page.bounds()
+    );
+    assert!(submit.origin.y + submit.size.height <= before.origin.y + before.size.height + 1.);
+    assert!(csv.origin.y >= before.origin.y && submit.size.height >= 30.);
+    if name == "invalid" {
+        page.scrollPoint(NSPoint::new(
+            0.,
+            page.bounds().size.height - before.size.height,
+        ));
+        assert!(
+            source.origin.y + source.size.height
+                <= page.visibleRect().origin.y + before.size.height + 1.
+        );
+        dashboard_capture("invalid-dashboard");
+    } else {
+        page.scrollPoint(NSPoint::new(0., 0.));
+        dashboard_capture("imported-dashboard");
+        page.scrollPoint(NSPoint::new(0., transaction.origin.y - 13.));
+        let records = position("life-records");
+        let top = page.visibleRect().origin.y;
+        assert!(
+            records.origin.y >= top
+                && records.origin.y + records.size.height <= top + before.size.height + 1.
+        );
+        assert!(csv.origin.y + csv.size.height <= top + before.size.height);
+        println!(
+            "Finance review at y={top} transactions={records:?} budgets={budget:?} import={csv:?}"
+        );
+        dashboard_capture("review-dashboard");
+    }
+    page.scrollPoint(before.origin);
 }
 
 fn pressed(key: &str) -> bool {
@@ -147,6 +228,7 @@ fn review() {
         .expect("transactions");
     assert_eq!(rows.numberOfRows(), 2);
     capture("imported");
+    show_on_dashboard(&rows);
     assert!(window.makeFirstResponder(Some(&rows)));
     send_key(&window, "\u{f729}", 115, Mod::Function);
     enter(&window);
@@ -266,6 +348,7 @@ fn restored() {
         .expect("transactions");
     assert_eq!(rows.numberOfRows(), 2);
     capture("reopened");
+    show_on_dashboard(&rows);
     let cell = rows
         .viewAtColumn_row_makeIfNecessary(0, 1, true)
         .expect("Rent row");

@@ -279,8 +279,18 @@ fn life_csv_review_keeps_the_local_import_instructions_and_example_visible() {
             editor.control.accessibility_label(),
             Some("Finance CSV rows")
         );
-        let submit = ui.node("life-save").unwrap().bounds;
-        assert!(submit.height >= 30. && submit.y + submit.height <= height + 0.1);
+        let save = ui.node("life-save").unwrap();
+        let submit = save.bounds;
+        let limit = if let Some(key) = save.scroll {
+            assert_eq!(key, "life-dashboard");
+            let area = ui.scroll_areas().iter().find(|s| s.key == key).unwrap();
+            assert!(area.viewport.y + area.viewport.height <= height + 0.1);
+            assert!(submit.y + submit.height - summary.y <= area.viewport.height);
+            area.content_height
+        } else {
+            height
+        };
+        assert!(submit.height >= 30. && submit.y + submit.height <= limit + 0.1);
     }
 }
 
@@ -801,6 +811,147 @@ fn finance_dashboard_explains_local_import_and_disconnected_bank_access() {
     }
     press(&mut ui, "life-privacy");
     assert!(ui.node("life-source-title").is_none());
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn finance_csv_tab_keeps_the_dashboard_during_import_and_transaction_review() {
+    let root = bruhs_os::temp::tempdir().unwrap();
+    let path = root.path().join("workspace.json");
+    let mut ui = open(&path, true);
+    assert!(ui.input(FIRST, Input::Edit("Orchard".into())));
+    assert!(ui.input("life-peer-first", Input::Edit("Checking".into())));
+    let csv = "Coffee, Food, -5.25, client meeting\nRent, Home, -1200";
+    assert!(ui.input("life-import-rows", Input::Edit(csv.into())));
+    let stale = action_of(&ui, "life-import-save");
+    press(&mut ui, "life-csv");
+    assert_eq!(ui.take_focus(), Some(FIRST));
+    assert_eq!(field(&ui, FIRST), csv);
+    assert_eq!(
+        ui.node(FIRST).unwrap().scroll,
+        Some("life-dashboard"),
+        "CSV import detached the editor from the Finance dashboard"
+    );
+    let cards = |ui: &Session<Sidebar>| {
+        for key in [
+            "life-ledger-title",
+            "life-peer-first",
+            "life-budget-category",
+            "life-income-name",
+            "life-holding-symbol",
+            "life-summary",
+            FIRST,
+            "life-save",
+            "life-source-title",
+        ] {
+            assert_eq!(
+                ui.node(key).unwrap().scroll,
+                Some("life-dashboard"),
+                "{key}"
+            );
+        }
+        assert!(ui.node("life-import-rows").is_none());
+        assert!(ui.node("life-import-save").is_none());
+        assert_eq!(field(ui, "life-peer-first"), "Checking");
+        assert_eq!(
+            ui.node("life-access").unwrap().control.toggled(),
+            Some(false)
+        );
+    };
+    cards(&ui);
+    ui.dispatch(stale);
+    assert!(ui.take_requests().is_empty());
+    assert!(ui.input(FIRST, Input::Edit("Personal".into())));
+    press(&mut ui, "life-save");
+    finish(&mut ui);
+    assert_eq!(field(&ui, FIRST), "Personal");
+    assert_eq!(ui.take_focus(), Some(FIRST));
+    assert_eq!(ui.take_announcements(), ["No valid CSV rows found."]);
+    cards(&ui);
+    assert!(!path.exists());
+    ui.resize(540., 580.);
+    assert!(ui.node("life-peer-first").is_none());
+    assert_eq!(field(&ui, FIRST), "Personal");
+    assert!(ui.input(FIRST, Input::Edit(csv.into())));
+    ui.resize(1280., 900.);
+    assert_eq!(field(&ui, FIRST), csv);
+    press(&mut ui, "life-save");
+    assert!(!ui.input("life-save", Input::Activate));
+    finish(&mut ui);
+    assert_eq!(
+        ui.take_announcements(),
+        ["Imported 2 transactions locally."]
+    );
+    assert_eq!(ui.take_focus(), Some(FIRST));
+    assert_eq!(field(&ui, FIRST), "");
+    first(&mut ui);
+    cards(&ui);
+    for key in [LIST, "life-action", "life-detail"] {
+        assert_eq!(ui.node(key).unwrap().scroll, Some("life-dashboard"));
+    }
+    let area = ui
+        .scroll_areas()
+        .iter()
+        .find(|a| a.key == "life-dashboard")
+        .unwrap();
+    let sources = ui.node("life-source-title").unwrap().bounds;
+    assert!(sources.y > area.viewport.height);
+    assert!(sources.y + sources.height <= area.content_height);
+    assert_eq!(storage::read(&path).unwrap().finance.transactions.len(), 2);
+    press(&mut ui, "life-spend");
+    assert_eq!(field(&ui, FIRST), "Orchard");
+    assert_eq!(field(&ui, "life-import-rows"), "");
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn finance_csv_tab_disambiguates_manual_entries_from_unsubmitted_imports() {
+    let root = bruhs_os::temp::tempdir().unwrap();
+    let path = root.path().join("workspace.json");
+    let mut ui = open(&path, true);
+    press(&mut ui, "life-csv");
+    assert!(ui.input(FIRST, Input::Edit("Coffee, Food, -5.25".into())));
+    assert!(
+        ui.node("life-spend-merchant").is_some(),
+        "Manual transaction fields disappeared during CSV review"
+    );
+    for (key, text, next) in [
+        ("life-spend-merchant", "Orchard", "life-spend-amount"),
+        ("life-spend-amount", "8.95", "life-spend-category"),
+    ] {
+        assert!(ui.input(key, Input::Edit(text.into())));
+        press(&mut ui, key);
+        assert_eq!(ui.take_focus(), Some(next));
+    }
+    assert!(ui.input("life-spend-category", Input::Edit("Fruit".into())));
+    let stale = action_of(&ui, "life-spend-save");
+    press(&mut ui, "life-spend-category");
+    finish(&mut ui);
+    assert_eq!(ui.take_focus(), Some("life-spend-merchant"));
+    assert_eq!(field(&ui, "life-spend-merchant"), "");
+    assert_eq!(field(&ui, FIRST), "Coffee, Food, -5.25");
+    let data = storage::read(&path).unwrap().finance;
+    assert_eq!(data.transactions.len(), 1);
+    assert_eq!(data.transactions[0].merchant, "Orchard");
+    assert_eq!(data.transactions[0].amount_minor, -895);
+    ui.dispatch(stale);
+    assert!(ui.take_requests().is_empty());
+    let before = fs::read(&path).unwrap();
+    let mut reader = open(&path, false);
+    press(&mut reader, "life-csv");
+    assert!(reader.node("life-summary").is_some());
+    assert!(reader.node(LIST).is_some());
+    for key in [
+        FIRST,
+        "life-save",
+        "life-spend-save",
+        "life-peer-save",
+        "life-import-save",
+    ] {
+        assert!(reader.node(key).is_none());
+    }
+    assert!(reader.take_requests().is_empty());
+    assert_eq!(fs::read(path).unwrap(), before);
 }
 
 #[cfg(target_os = "macos")]

@@ -106,11 +106,19 @@ pub(super) struct Peer {
 }
 
 impl Life {
+    pub(super) fn ledger_kind(&self) -> Kind {
+        if self.kind == Kind::Csv {
+            Kind::Spend
+        } else {
+            self.kind
+        }
+    }
+
     pub(super) fn peer_kind(&self) -> Option<Kind> {
         if !cfg!(target_os = "macos") || self.panel != Panel::Entries {
             return None;
         }
-        match self.kind {
+        match self.ledger_kind() {
             Kind::Account => Some(Kind::Spend),
             Kind::Spend => Some(Kind::Account),
             _ => None,

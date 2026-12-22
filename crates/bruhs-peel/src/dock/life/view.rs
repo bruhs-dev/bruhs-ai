@@ -102,6 +102,7 @@ impl Life {
                 editor(FIRST, field.placeholder, self.first, value, handlers[i])
                     .control_style(ControlStyle {
                         accessibility_label: Some(field.label.into()),
+                        editor_reveal_below: 54,
                         ..appearance::field_style(true, None)
                     })
                     .height(csv_height)
@@ -402,7 +403,11 @@ impl Sidebar {
                 if overview {
                     parts.push(spacer());
                 }
-            } else if overview && width >= 860. && life.peer_kind().is_some() {
+            } else if overview
+                && width >= 860.
+                && life.kind != Kind::Csv
+                && life.peer_kind().is_some()
+            {
                 parts.push(life.finance_cards(writable));
             } else {
                 if life.panel == Panel::Entries {

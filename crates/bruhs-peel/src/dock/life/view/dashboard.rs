@@ -25,10 +25,11 @@ impl Life {
         self.panel == Panel::Entries
             && (kind == self.kind
                 || self.peer_kind().is_some()
-                    && matches!(
-                        kind,
-                        Kind::Budget | Kind::Income | Kind::Holding | Kind::Csv
-                    ))
+                    && (kind == self.ledger_kind()
+                        || matches!(
+                            kind,
+                            Kind::Budget | Kind::Income | Kind::Holding | Kind::Csv
+                        )))
     }
 
     pub(in crate::dock::life) fn entry_focus(&self, kind: Kind) -> Key {
@@ -36,6 +37,7 @@ impl Life {
             return FIRST;
         }
         match kind {
+            Kind::Spend if self.kind == Kind::Csv => cards::SPEND[0],
             Kind::Budget => BUDGET,
             Kind::Income => INCOME,
             Kind::Holding => SYMBOL,
@@ -139,32 +141,48 @@ impl Life {
             .get(&Kind::Csv)
             .and_then(|d| d.first())
             .map_or("", String::as_str);
-        let rows = editor(CSV, field.placeholder, self.first, draft, |s| {
-            edit(Command::CardField(Kind::Csv, 0, s))
-        })
+        let rows = editor(
+            self.entry_focus(Kind::Csv),
+            field.placeholder,
+            self.first,
+            draft,
+            |s| edit(Command::CardField(Kind::Csv, 0, s)),
+        )
         .control_style(ControlStyle {
             accessibility_label: Some(field.label.into()),
+            editor_reveal_below: 54,
             ..appearance::field_style(true, None)
         })
         .height(96);
+        let (submit_key, help, help_height) = if self.kind == Kind::Csv {
+            let text = self.summary.clone().expect("CSV instructions");
+            (
+                "life-save",
+                document("life-summary", "Summary", text).height(54),
+                54,
+            )
+        } else {
+            ("life-import-save", note("life-import-note", CSV_HELP), 18)
+        };
         let submit = self
-            .save_button("life-import-save", form.submit, Change::Add(Kind::Csv))
+            .save_button(submit_key, form.submit, Change::Add(Kind::Csv))
             .width(116);
         overview::card(
             column([
                 title("life-import-title", form.title),
-                note("life-import-note", CSV_HELP),
+                help,
                 rows,
                 row([submit, spacer()]).height(32),
             ])
             .gap(8)
             .padding(12),
         )
-        .height(214)
+        .height(196 + help_height)
     }
 
     pub(super) fn dashboard(&self, data: &LifeContext) -> View<Action> {
-        let (purchases, accounts) = if self.kind == Kind::Spend {
+        let primary = self.ledger_kind();
+        let (purchases, accounts) = if primary == Kind::Spend {
             (self.records.len(), self.peer.records.len())
         } else {
             (self.peer.records.len(), self.records.len())
@@ -176,8 +194,8 @@ impl Life {
                 * 52
         };
         let extra = if self.detail.is_some() { 128 } else { 0 };
-        let spend = 228 + rows(purchases) + if self.kind == Kind::Spend { extra } else { 0 };
-        let accounts = 118 + rows(accounts) + if self.kind == Kind::Account { extra } else { 0 };
+        let spend = 228 + rows(purchases) + if primary == Kind::Spend { extra } else { 0 };
+        let accounts = 118 + rows(accounts) + if primary == Kind::Account { extra } else { 0 };
         column([
             self.overview(data, true),
             self.finance_cards(true).height(spend.max(accounts)),
