@@ -278,3 +278,31 @@ fn phone_header_reports_read_only_outages_and_restores_the_project_after_refresh
     let ui = Session::new(Header(unpaired), 390., 844.);
     assert_eq!(ui.node("status").unwrap().control.name(), "Offline");
 }
+
+#[test]
+fn phone_reservation_error_wraps_before_the_back_button() {
+    use crate::companion::{creation::Event, pages::Tab, paired::Failure};
+    let mut model = inbox(true, "");
+    model.opened = None;
+    model.history = None;
+    model.opening = Some(Default::default());
+    model.pages.tab = Tab::Create;
+    let connection = model.pages.connection.as_mut().unwrap();
+    connection.device.scopes.insert(MobileScope::LinkedDrafts);
+    connection.submit = Some(Arc::new(|_| panic!("unexpected reservation")));
+    let mut ui = Session::with_scroll_areas(model, 320., 520.);
+    ui.dispatch(Action::Creation(Event::Reserved(Err(Failure::Unavailable))));
+    let error = ui.node("progress").expect("reservation feedback");
+    assert!(error.control.name().contains("uncertain"));
+    assert!(
+        matches!(&error.control, Control::Label { style:Some(style), .. } if style.wrap_label)
+            && error.bounds.height >= 38.,
+        "reservation feedback is restricted to one line"
+    );
+    let back = ui.node("close-progress").expect("return to the draft");
+    assert!(back.bounds.y >= error.bounds.y + error.bounds.height);
+    assert!(back.bounds.height >= 44.);
+    assert!(ui.input("close-progress", Input::Activate));
+    assert!(ui.node("progress").is_none());
+    assert!(ui.take_requests().is_empty());
+}

@@ -438,7 +438,7 @@ impl App for Inbox {
             return view;
         }
         if let Some(opening) = &self.opening {
-            return opening.view();
+            return opening.view(bounds, self.mode);
         }
         if let Some(view) = self.pages.creation_picker() {
             #[cfg(target_os = "ios")]

@@ -115,8 +115,37 @@ impl Opening {
             .is_some_and(|current| Arc::ptr_eq(current, link))
     }
 
-    pub fn view(&self) -> View<Action> {
-        let mut controls = vec![heading("opening-title", "New thread").height(44)];
+    pub fn view(&self, bounds: Rect, mode: ThemeMode) -> View<Action> {
+        let progress =
+            cfg!(any(test, target_os = "ios")) && self.review.is_none() && self.pull.is_none();
+        let theme = crate::appearance::theme_for(mode);
+        let title = heading("opening-title", "New thread");
+        let title = if progress {
+            let size = phone::display(18).min(32);
+            title
+                .height((size + 16).max(44))
+                .control_style(ControlStyle {
+                    text: TextStyle {
+                        size,
+                        ..theme.heading
+                    },
+                    ..Default::default()
+                })
+        } else {
+            title.height(44)
+        };
+        let command = |key, name: &'static str, action| {
+            let button = button(key, name, action);
+            if !progress {
+                return button.height(44);
+            }
+            let mut style = crate::appearance::outline(&theme, theme.window);
+            style.text.size = phone::display(14).min(28);
+            button
+                .height((style.text.size + 20).max(44))
+                .control_style(style)
+        };
+        let mut controls = vec![title];
         if let Some(pull) = &self.pull {
             controls.push(label("pull-target", pull.as_str()).height(48));
             controls.push(label("pull-computer", self.computer.as_str()).height(44));
@@ -124,6 +153,18 @@ impl Opening {
         self.controls(
             &mut controls,
             |key, text| {
+                if progress && key == "progress" {
+                    return conversation::phone_notice(
+                        mode,
+                        ("reservation-state", key),
+                        text,
+                        self.error.is_some(),
+                        Rect {
+                            width: bounds.width - 32.,
+                            ..bounds
+                        },
+                    );
+                }
                 let caption = label(key, text);
                 match key {
                     "progress" if self.review.is_none() || self.continuing => caption,
@@ -131,13 +172,23 @@ impl Opening {
                     _ => caption.height(58),
                 }
             },
-            |key, title, action| button(key, title, action).height(44),
+            command,
         );
         if self.can_close() {
-            controls
-                .push(button("close-progress", "Back", Action::Creation(Event::Close)).height(44));
+            controls.push(command(
+                "close-progress",
+                "Back",
+                Action::Creation(Event::Close),
+            ));
         }
-        column(controls).padding(16)
+        let panel = column(controls).padding(16);
+        if progress {
+            panel
+                .scroll_y_fit("reservation-progress")
+                .scroll_label("New thread")
+        } else {
+            panel
+        }
     }
 
     pub(super) fn can_close(&self) -> bool {

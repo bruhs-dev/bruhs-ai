@@ -97,7 +97,10 @@ pub(super) fn catalog() -> Catalog {
     }));
     conn.drafts = Some(Drafts {
         values: Default::default(),
-        save: Arc::new(|_, _| Ok(())),
+        save: Arc::new(|_, _| {
+            assert!(reservation().is_none(), "unexpected unguarded write");
+            Ok(())
+        }),
     });
     conn.read = Arc::new(|request| match request {
         Request::Limits(None) => Ok(Data::Limits(crate::projects::usage::limits())),
@@ -149,7 +152,7 @@ pub(super) fn catalog() -> Catalog {
     if crate::projects::working::enabled() {
         crate::projects::working::append(&mut entries);
     }
-    Catalog::new(entries.clone(), Default::default(), move |id, _| {
+    let mut catalog = Catalog::new(entries.clone(), Default::default(), move |id, _| {
         if id == "new" {
             let mut page = crate::catalog::history(first.clone());
             page.thread.id = id.into();
@@ -168,7 +171,11 @@ pub(super) fn catalog() -> Catalog {
             .expect("synthetic thread");
         Ok(crate::catalog::history(thread.clone()))
     })
-    .with_connection(conn)
+    .with_connection(conn);
+    if reservation().is_some() {
+        catalog.set_link_writer(Arc::new(save_reserved));
+    }
+    catalog
 }
 
 fn select(root: &UIView, key: &str, index: isize) {
@@ -223,6 +230,9 @@ fn navigation(root: &UIView, active: Option<&str>) {
 }
 
 pub(super) fn check(root: &UIView) -> Option<&'static str> {
+    if let Some(mode) = reservation() {
+        return check_reservation(root, mode);
+    }
     let stage = STAGE.get();
     let size = root.bounds().size;
     let scene = root.window()?.windowScene()?;
@@ -629,5 +639,175 @@ pub(super) fn check(root: &UIView) -> Option<&'static str> {
         }
         _ => unreachable!(),
     }
+    None
+}
+
+static SAVE_STARTED: AtomicBool = AtomicBool::new(false);
+static RELEASE_SAVE: AtomicBool = AtomicBool::new(false);
+static SAVE_DONE: AtomicBool = AtomicBool::new(false);
+static STORED: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
+const OTHER_EDIT: &str = "Concurrent café edit 🍊";
+
+fn reservation() -> Option<&'static str> {
+    if std::env::args().any(|arg| arg == "--reservation-conflict") {
+        Some("reservation-conflict")
+    } else if std::env::args().any(|arg| arg == "--reservation-interrupt") {
+        Some("reservation-interrupt")
+    } else {
+        None
+    }
+}
+
+fn save_reserved(thread: &str, expected: &str, value: &str) -> Result<(), Failure> {
+    assert_eq!(thread, "new");
+    assert!(expected.is_empty());
+    assert_eq!(value, FIRST);
+    assert!(!SAVE_STARTED.swap(true, Ordering::AcqRel));
+    let start = Instant::now();
+    while !RELEASE_SAVE.load(Ordering::Acquire) {
+        assert!(
+            start.elapsed() < Duration::from_secs(20),
+            "saving the first draft blocked the UI"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let mut stored = STORED.lock().expect("draft storage");
+    let result = if stored.as_str() == expected {
+        *stored = value.to_owned();
+        Ok(())
+    } else {
+        Err(Failure::Storage)
+    };
+    drop(stored);
+    SAVE_DONE.store(true, Ordering::Release);
+    result
+}
+
+fn check_reservation(root: &UIView, mode: &'static str) -> Option<&'static str> {
+    use crate::live::review::hold_at;
+    thread_local! {static STEP:Cell<usize>=const{Cell::new(0)};}
+    let conflict = mode == "reservation-conflict";
+    let scene = root.window()?.windowScene()?;
+    let delegate = scene.delegate()?;
+    let editor = |key| {
+        control(root, key)
+            .expect("draft")
+            .downcast::<UITextView>()
+            .expect("editor")
+            .text()
+            .to_string()
+    };
+    let step = STEP.get();
+    match step {
+        0 => {
+            control(root, "new-thread")?;
+            press(root, "new-thread");
+        }
+        1 => {
+            control(root, "draft")?;
+            control(root, "change-project")?;
+            edit(root, "draft", FIRST);
+        }
+        2 => {
+            let send = control(root, "create-send")?
+                .downcast::<UIButton>()
+                .expect("first prompt");
+            if !send.isEnabled() || hold_at("draft") {
+                return None;
+            }
+            assert_eq!(editor("draft"), FIRST);
+            START.set(Some(Instant::now()));
+            press(root, "create-send");
+        }
+        3 => {
+            if !SAVE_STARTED.load(Ordering::Acquire) {
+                return None;
+            }
+            assert!(RESERVED.load(Ordering::Acquire));
+            assert!(control(root, "close-progress").is_none());
+            assert!(control(root, "message").is_none());
+            let caption = control(root, "progress")?
+                .accessibilityLabel(root.mtm())?
+                .to_string();
+            assert_eq!(caption, "Saving draft…");
+            if let Some(start) = START.take() {
+                println!("RESERVATION saving_ms={}", start.elapsed().as_millis());
+            }
+            if hold_at("saving") {
+                return None;
+            }
+            if conflict {
+                *STORED.lock().expect("draft storage") = OTHER_EDIT.to_owned();
+            } else {
+                delegate.sceneWillResignActive(&scene);
+            }
+            RELEASE_SAVE.store(true, Ordering::Release);
+        }
+        4 => {
+            if !SAVE_DONE.load(Ordering::Acquire) {
+                return None;
+            }
+            if conflict {
+                let back = control(root, "close-progress")?
+                    .downcast::<UIButton>()
+                    .expect("back");
+                assert!(back.isEnabled() && back.bounds().size.height >= 44.);
+                assert_eq!(back.accessibilityLabel(root.mtm())?.to_string(), "Back");
+                let error = control(root, "progress")?
+                    .downcast::<UILabel>()
+                    .expect("conflict");
+                let font = review::verify_notice(
+                    root,
+                    "progress",
+                    "Couldn’t update the saved draft. Check it before trying again.",
+                );
+                assert_eq!(error.numberOfLines(), 0);
+                let size = error.bounds().size;
+                let mut limit = size;
+                limit.height = f64::MAX;
+                let needed = error.sizeThatFits(limit);
+                assert!(needed.width <= size.width + 1. && needed.height <= size.height + 1.);
+                if START.get().is_none() {
+                    START.set(Some(Instant::now()));
+                    println!("RESERVATION font={font} width={} height={} needed_width={} needed_height={}",size.width,size.height,needed.width,needed.height);
+                }
+                if hold_at("conflict") {
+                    return None;
+                }
+                press(root, "close-progress");
+            } else {
+                assert!(control(root, "message").is_none());
+                assert!(control(root, "draft").is_none());
+                delegate.sceneDidBecomeActive(&scene);
+            }
+        }
+        5 => {
+            let key = if conflict { "draft" } else { "message" };
+            control(root, key)?;
+            assert_eq!(editor(key), FIRST);
+            if conflict {
+                assert!(control(root, "message").is_none());
+            } else {
+                assert!(control(root, "draft-mode")?
+                    .accessibilityLabel(root.mtm())?
+                    .to_string()
+                    .contains("Review"));
+            }
+            assert_eq!(
+                STORED.lock().expect("draft storage").as_str(),
+                if conflict { OTHER_EDIT } else { FIRST }
+            );
+            if hold_at(if conflict { "kept" } else { "review" }) {
+                return None;
+            }
+            println!(
+                "RESERVATION {mode} reservations=1 writes={} prompts=0",
+                usize::from(!conflict)
+            );
+            return Some(mode);
+        }
+        _ => unreachable!(),
+    }
+    STEP.set(step + 1);
     None
 }

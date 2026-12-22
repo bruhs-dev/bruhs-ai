@@ -139,10 +139,10 @@ fn composer_notice(
     phone_notice(mode, (icon, key), message, error, bounds)
 }
 
-fn phone_notice(
+pub(super) fn phone_notice(
     mode: ThemeMode,
     keys: (Key, Key),
-    message: &'static str,
+    message: &str,
     error: bool,
     bounds: Rect,
 ) -> View<Action> {
