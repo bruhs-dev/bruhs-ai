@@ -644,3 +644,57 @@ fn knowledge_document_status_and_linked_revision_survive_a_busy_retry() {
     assert!(ui.input("knowledge-edit", Input::Activate));
     assert_eq!(value(&ui, "knowledge-title"), "Orchard");
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn apple_knowledge_reopens_the_typed_selection_using_current_workspace_data() {
+    let dir = bruhs_os::temp::tempdir().unwrap();
+    let path = dir.path().join("desktop.json");
+    let mut clip =
+        bruhs_models::SourceClip::new("Weather", "https://forecast.invalid", "Mild overnight", 4);
+    let mut doc = bruhs_models::KnowledgeDocument::new("Forecast", "Unrelated document", 1);
+    doc.id.clone_from(&clip.id);
+    let save = |clips: &[bruhs_models::SourceClip]| {
+        let data =
+            serde_json::json!({"threads":[],"knowledge_documents":[doc],"source_clips":clips});
+        std::fs::write(&path, serde_json::to_vec(&data).unwrap()).unwrap();
+    };
+    save(std::slice::from_ref(&clip));
+    let mut ui = editable(&path);
+    assert!(ui.input("knowledge-sources", Input::Activate));
+    assert!(ui.input("knowledge-search", Input::Edit("forecast".into())));
+    assert!(ui.input("knowledge-search", Input::Activate));
+    assert_eq!(ui.take_focus(), Some("knowledge-detail"));
+    assert!(ui.input("library-chat", Input::Activate));
+    let old = clip.id.clone();
+    clip =
+        bruhs_models::SourceClip::new("Weather", "https://forecast.invalid", "Snow overnight", 5);
+    clip.id = old;
+    let newer =
+        bruhs_models::SourceClip::new("Another forecast", "https://other.invalid", "Wrong row", 9);
+    save(&[newer, clip]);
+    launch(&mut ui, 5);
+    finish(&mut ui);
+    assert_eq!(
+        value(&ui, "knowledge-search"),
+        "forecast",
+        "Reopening Knowledge dropped the previous search"
+    );
+    assert_eq!(ui.take_focus(), Some("knowledge-search"));
+    assert!(ui.node("knowledge-detail").is_none());
+    assert!(ui.input("knowledge-search", Input::Activate));
+    let peel::Control::Document { text, .. } = &ui.node("knowledge-detail").unwrap().control else {
+        panic!("missing source")
+    };
+    assert!(text.text().contains("Snow overnight"));
+    assert!(ui.input("library-chat", Input::Activate));
+    save(&[]);
+    launch(&mut ui, 5);
+    finish(&mut ui);
+    assert_eq!(ui.take_focus(), Some("knowledge-search"));
+    assert!(ui.node("knowledge-detail").is_none());
+    assert_eq!(
+        ui.node("knowledge-match-count").unwrap().control.name(),
+        "0 sources"
+    );
+}

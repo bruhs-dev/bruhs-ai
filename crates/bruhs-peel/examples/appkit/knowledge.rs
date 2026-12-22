@@ -66,6 +66,11 @@ impl Scene {
             "knowledge-related-search",
             "knowledge-detail",
             "draft",
+            "knowledge-search",
+            "knowledge-detail",
+            "draft",
+            "knowledge-search",
+            "draft",
         ];
         if find_control(w, ready[step]).is_none() {
             return Some(step);
@@ -187,6 +192,44 @@ impl Scene {
                 press(w, "library-chat");
             }
             11 => {
+                assert_eq!(draft(w).string().to_string(), DRAFT);
+                w.setContentSize(NSSize::new(1140., 730.));
+                super::library::navigate(w, "Knowledge");
+            }
+            12 => {
+                assert!(find_control(w, "knowledge-detail").is_none());
+                assert_eq!(field("knowledge-search"), "#Spring");
+                capture("document-filter");
+                press(w, "knowledge-sources");
+                type_field(
+                    w,
+                    "knowledge-search",
+                    "Search knowledge or #tag",
+                    "forecast.invalid",
+                );
+                assert_eq!(field("knowledge-match-count"), "1 source");
+                capture("source-filter");
+                enter(w);
+            }
+            13 => {
+                check_detail("Mild overnight");
+                press(w, "library-chat");
+            }
+            14 => {
+                assert_eq!(draft(w).string().to_string(), DRAFT);
+                super::library::navigate(w, "Knowledge");
+            }
+            15 => {
+                assert!(find_control(w, "knowledge-detail").is_none());
+                assert_eq!(field("knowledge-search"), "forecast.invalid");
+                assert_eq!(field("knowledge-match-count"), "1 source");
+                capture("source-returned");
+                enter(w);
+                check_detail("Mild overnight");
+                capture("source-reopened");
+                press(w, "library-chat");
+            }
+            16 => {
                 assert_eq!(draft(w).string().to_string(), DRAFT);
                 return None;
             }

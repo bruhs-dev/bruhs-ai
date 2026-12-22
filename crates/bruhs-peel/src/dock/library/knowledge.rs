@@ -136,6 +136,23 @@ impl State {
         self.query = mark.query;
         [self.documents.page, self.sources.page] = mark.pages;
     }
+    #[cfg(target_os = "macos")]
+    pub(super) fn reopen(
+        &mut self,
+        content: Arc<Content>,
+        mut mark: BoardPosition,
+        cx: &mut Context<Action>,
+    ) {
+        let selected = mark.selection.take().map(|(kind, id)| Target { kind, id });
+        self.resume_position(mark);
+        if let Some(index) = self.index_content(content, selected) {
+            if let Some(item) = self.rows.as_ref().and_then(|rows| rows.items().get(index)) {
+                cx.select(LIST, item.id);
+            }
+        }
+        cx.focus(SEARCH);
+    }
+
     pub(super) fn focus_after_edit(&self) -> Key {
         if self.detail.is_some() {
             DETAIL
@@ -253,8 +270,16 @@ impl State {
         selected: Option<Target>,
         cx: &mut Context<Action>,
     ) {
+        if let Some(index) = self.index_content(content, selected) {
+            self.open(index, cx);
+        } else {
+            cx.focus(SEARCH);
+        }
+    }
+
+    fn index_content(&mut self, content: Arc<Content>, selected: Option<Target>) -> Option<usize> {
         let Content::Knowledge(data) = content.as_ref() else {
-            return;
+            return None;
         };
         let retain = |kind| {
             selected
@@ -268,13 +293,7 @@ impl State {
             .search(&data.source_index, &self.query, retain(Kind::Sources));
         self.data = Some(content);
         self.refresh();
-        if let Some(index) =
-            selected.and_then(|target| self.targets.iter().position(|t| *t == target))
-        {
-            self.open(index, cx);
-        } else {
-            cx.focus(SEARCH);
-        }
+        selected.and_then(|target| self.targets.iter().position(|t| *t == target))
     }
 
     fn refresh(&mut self) {

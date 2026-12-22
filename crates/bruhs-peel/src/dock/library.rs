@@ -67,6 +67,8 @@ pub(crate) struct Library {
     editor: Option<editor::Editor>,
     editor_id: u64,
     knowledge: knowledge::State,
+    #[cfg(target_os = "macos")]
+    last_knowledge: Option<BoardPosition>,
     people: people::State,
     status: Status,
     linked: Option<(Kind, String)>,
@@ -90,6 +92,10 @@ impl Library {
         if self.source.as_ref() == Some(&mark.source)
             && matches!(self.status, Status::Reading(None))
         {
+            #[cfg(target_os = "macos")]
+            {
+                self.last_knowledge = None;
+            }
             self.linked = mark.selection.take();
             self.knowledge.resume_position(mark);
         }
@@ -138,6 +144,12 @@ impl Library {
         cx.cancel(editor::TARGETS);
         cx.cancel(related::READ);
         let next_key = self.people.next_key;
+        #[cfg(target_os = "macos")]
+        let last_knowledge = if self.knowledge.content().is_some() {
+            self.board_position()
+        } else {
+            self.last_knowledge.take()
+        };
         *self = Self {
             source: self.source.take(),
             writable: self.writable,
@@ -146,6 +158,8 @@ impl Library {
             speaker_host: self.speaker_host.take(),
             people_host: self.people_host.take(),
             editor_id: self.editor_id,
+            #[cfg(target_os = "macos")]
+            last_knowledge,
             return_person: self.return_person.take(),
             ..Self::default()
         };
@@ -358,7 +372,18 @@ impl Sidebar {
                 library.status = Status::Ready;
                 match (page, data.as_ref()) {
                     (Page::People, Content::People(..)) => library.people.load(data, cx),
-                    (Page::Knowledge, Content::Knowledge(_)) => library.knowledge.load(data, cx),
+                    (Page::Knowledge, Content::Knowledge(_)) => {
+                        #[cfg(target_os = "macos")]
+                        if let Some(mark) = library.last_knowledge.take().filter(|mark| {
+                            creation.is_none()
+                                && library.linked.is_none()
+                                && Some(&mark.source) == library.source.as_ref()
+                        }) {
+                            library.knowledge.reopen(data, mark, cx);
+                            return;
+                        }
+                        library.knowledge.load(data, cx)
+                    }
                     _ => {
                         library.status = Status::Failed;
                         cx.focus("library-reload");
