@@ -2,6 +2,7 @@ use super::*;
 use crate::{folds::CheckoutMode, panel::scripts, terminal};
 use bruhs_models::logic::project_action::ProjectAction;
 
+mod commands;
 pub(super) mod icon;
 
 pub(super) const BACK: Key = "project-settings-back";
@@ -34,6 +35,7 @@ pub(crate) enum Event {
     Pick(u64),
     Add(u64),
     Edit(u64),
+    Remove(u64),
     Run(u64),
     Preview(u64),
     Terminal(u64),
@@ -61,6 +63,8 @@ pub(in crate::dock::settings) struct Detail {
     pub(super) first: u64,
     pub(super) selected: usize,
     book: Option<Arc<scripts::Book>>,
+    slots: Vec<commands::Slot>,
+    editor_origin: Key,
     editor: Option<scripts::Form>,
     pub(super) choosing: bool,
     launch: Option<Launch>,
@@ -131,16 +135,21 @@ impl Detail {
         app.terminal.available() && app.trust.host.is_some()
     }
     pub(super) fn can_preview(&self, app: &Sidebar) -> bool {
+        self.all()
+            .nth(self.selected)
+            .is_some_and(|a| Self::preview_available(app, a))
+    }
+    pub(super) fn preview_available(app: &Sidebar, script: &ProjectAction) -> bool {
         cfg!(target_os = "macos")
             && app.panel.available()
-            && self
-                .all()
-                .nth(self.selected)
-                .and_then(|s| s.preview_url.as_deref())
+            && script
+                .preview_url
+                .as_deref()
                 .is_some_and(scripts::valid_url)
     }
     fn bind(&mut self, app: &mut Sidebar) {
         self.book.clone_from(&app.panel.scripts.book);
+        self.bind_commands();
         let count = self.all().count();
         self.selected = self.selected.min(count.saturating_sub(1));
         self.first = app.dock.code.project_generation + 1;
@@ -284,6 +293,8 @@ impl Sidebar {
                 first: 0,
                 selected: 0,
                 book: None,
+                slots: Vec::new(),
+                editor_origin: ADD,
                 editor: None,
                 choosing: false,
                 launch: None,
@@ -321,7 +332,7 @@ impl Sidebar {
                 || d.icon.as_ref().is_some_and(|icon| icon.loading) => {}
             _ if d.choosing
                 && !matches!(event, Event::Group(_) | Event::Rule(_) | Event::CloseRules) => {}
-            Event::Pick(id) => {
+            Event::Pick(id) if d.slots.is_empty() => {
                 if let Some(i) = id
                     .checked_sub(d.first)
                     .and_then(|n| usize::try_from(n).ok())
@@ -388,19 +399,29 @@ impl Sidebar {
                 d.editor = Some(scripts::Form::new(None));
                 cx.focus("script-name");
             }
-            Event::Edit(id) if id == d.key() => {
+            Event::Remove(_) if d.slots.is_empty() => {}
+            Event::Edit(id) | Event::Remove(id) if d.select_command(id) => {
                 if let Some(script) = d.local().get(d.selected).cloned() {
-                    d.editor = Some(scripts::Form::new(Some(script)));
-                    cx.focus("script-name");
+                    let mut form = scripts::Form::new(Some(script));
+                    let keys = d.keys(d.selected);
+                    if matches!(event, Event::Remove(_)) {
+                        d.editor_origin = keys.expect("direct command").remove;
+                        form.ask_delete();
+                        cx.focus("script-cancel");
+                    } else {
+                        d.editor_origin = keys.map_or("settings-project-edit", |keys| keys.edit);
+                        cx.focus("script-name");
+                    }
+                    d.editor = Some(form);
                 }
             }
-            Event::Run(id) if id == d.key() => {
+            Event::Run(id) if d.select_command(id) => {
                 let script = d.all().nth(d.selected).cloned();
                 if let Some(script) = script {
                     d.verify(self, Some(script), cx);
                 }
             }
-            Event::Preview(id) if id == d.key() && d.can_preview(self) => {
+            Event::Preview(id) if d.select_command(id) && d.can_preview(self) => {
                 if let Some(url) = d.all().nth(d.selected).and_then(|s| s.preview_url.clone()) {
                     self.close_project_settings(cx);
                     self.dock.page = crate::dock::Page::Chat;
@@ -440,7 +461,7 @@ impl Sidebar {
             use scripts::Command::*;
             match cmd {
                 Back | Close => cx.focus(if form.existing() {
-                    "settings-project-edit"
+                    d.editor_origin
                 } else {
                     ADD
                 }),
@@ -455,12 +476,7 @@ impl Sidebar {
                     if let Some(index) = d.local().iter().position(|item| item.id == form.id()) {
                         d.selected = index;
                     }
-                    if d.all().next().is_some() {
-                        cx.select(ACTIONS, d.key());
-                        cx.focus(ACTIONS);
-                    } else {
-                        cx.focus(ADD);
-                    }
+                    d.focus_command(cx);
                 }
                 _ => {
                     form.update(cmd);

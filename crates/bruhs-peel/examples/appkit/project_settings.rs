@@ -14,6 +14,8 @@ use std::{
 
 #[path = "project_settings/artwork.rs"]
 mod artwork;
+#[path = "project_settings/commands.rs"]
+mod commands;
 
 struct Scene {
     _root: bruhs_os::temp::TempDir,
@@ -101,10 +103,7 @@ impl Scene {
                 press(w, "script-save");
             }
             6 => {
-                let rows = list("settings-project-actions");
-                assert!(row_name(&rows, 0).contains("Check orchard"));
-                capture(w, &self.dir, "saved");
-                press(w, "settings-project-edit");
+                commands::check(w, &self.dir);
             }
             7 => {
                 assert_eq!(
@@ -357,7 +356,7 @@ pub(super) fn run(dir: PathBuf) -> std::io::Result<()> {
         "codex/fixture".into(),
         |_: &Path| unreachable!(),
         None,
-        services,
+        super::chat::with_tools(services),
         |_| unreachable!(),
     )?;
     peel::assume_key_window(true);

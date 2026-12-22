@@ -481,13 +481,16 @@ fn settings_projects_use_the_registered_worktree_for_scripts_and_new_shells() {
         let host = Arc::new(Host::default());
         let mut ui = window(&host, &runs, "echo local");
         settings_view(&mut ui);
-        if mode == "environment" {
+        if mode == "environment" && !cfg!(target_os = "macos") {
             let id = row(&ui, "settings-project-actions") + 1;
             assert!(ui.input("settings-project-actions", Input::Open(id)));
             assert!(ui.node("settings-project-edit").is_none());
         }
         let key = if mode == "terminal" {
             "settings-project-terminal"
+        } else if mode == "environment" && cfg!(target_os = "macos") {
+            assert!(ui.node("settings-environment-edit").is_none());
+            "settings-environment-run"
         } else {
             "settings-project-run"
         };

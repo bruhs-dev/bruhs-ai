@@ -301,8 +301,7 @@ impl Sidebar {
                 return false;
             }
             if !form.deleting {
-                form.deleting = true;
-                form.error = Some("Delete this script from the project?");
+                form.ask_delete();
                 return false;
             }
         }
@@ -517,5 +516,12 @@ impl Sidebar {
             (Some(Popup::Edit(form)), cmd) => form.update(cmd),
             _ => {}
         }
+    }
+}
+
+impl Form {
+    pub(crate) fn ask_delete(&mut self) {
+        self.deleting = true;
+        self.error = Some("Delete this script from the project?");
     }
 }

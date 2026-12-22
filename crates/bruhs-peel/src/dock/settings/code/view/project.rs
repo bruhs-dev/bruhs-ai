@@ -1,6 +1,7 @@
 use super::super::projects::{action, Detail, Event, ACTIONS, ADD, BACK, GROUP, PROJECT_NAME};
 use super::super::projects::{OPTIONS as RULE_LIST, RULES};
 use super::*;
+mod commands;
 mod icon;
 
 impl Setting<'_> {
@@ -162,7 +163,9 @@ impl Sidebar {
 
         let mut commands = vec![];
         let count = d.all().count();
-        if count > 0 {
+        if d.keys(0).is_some() {
+            commands = commands::direct(self, d, s, width, scripts && !d.choosing);
+        } else if count > 0 {
             let local = d.local().len();
             let rows = Rows::new(d.all().enumerate().map(|(i, item)| {
                 let title = if i < local {
@@ -187,7 +190,16 @@ impl Sidebar {
             .active_row(d.key())
             .height(h);
             commands.push((list, h));
-            let mut buttons = vec![button(
+            let heading = d.all().nth(d.selected).map_or("", |a| a.name.as_str());
+            let command_button = |key, title: &str, event, active, primary| {
+                let view = button(key, title, event, active, primary);
+                if cfg!(target_os = "macos") {
+                    view.accessibility(format!("{title} {heading}"))
+                } else {
+                    view
+                }
+            };
+            let mut buttons = vec![command_button(
                 "settings-project-run",
                 "Run",
                 Event::Run(d.key()),
@@ -195,7 +207,7 @@ impl Sidebar {
                 false,
             )];
             if d.can_preview(self) {
-                buttons.push(button(
+                buttons.push(command_button(
                     "settings-project-preview",
                     "Preview",
                     Event::Preview(d.key()),
@@ -204,7 +216,7 @@ impl Sidebar {
                 ));
             }
             if d.selected < local {
-                buttons.push(button(
+                buttons.push(command_button(
                     "settings-project-edit",
                     "Edit",
                     Event::Edit(d.key()),
@@ -212,23 +224,30 @@ impl Sidebar {
                     false,
                 ));
             }
-            let heading = d.all().nth(d.selected).map_or("", |a| a.name.as_str());
             let width = 88 * u16::try_from(buttons.len()).expect("at most three commands");
-            commands.push(
-                Setting::new(
-                    (
-                        "settings-project-selected",
-                        "settings-project-selected-detail",
-                    ),
-                    heading,
-                    if d.selected >= local {
-                        "Inherited environment action"
-                    } else {
-                        ""
-                    },
-                )
-                .view(Some(row(buttons).gap(6)), (width, SMALL), s),
-            );
+            if cfg!(target_os = "macos") {
+                commands.push((
+                    row([row(buttons).gap(6).width(width), spacer()])
+                        .padding_xy(ROW_INSET, ROW_PADDING),
+                    SMALL + 2 * ROW_PADDING,
+                ));
+            } else {
+                commands.push(
+                    Setting::new(
+                        (
+                            "settings-project-selected",
+                            "settings-project-selected-detail",
+                        ),
+                        heading,
+                        if d.selected >= local {
+                            "Inherited environment action"
+                        } else {
+                            ""
+                        },
+                    )
+                    .view(Some(row(buttons).gap(6)), (width, SMALL), s),
+                );
+            }
         }
         commands.push(
             Setting::new(
@@ -243,16 +262,24 @@ impl Sidebar {
                     ""
                 },
             )
-            .view(
-                Some(button(
+            .project(
+                button(
                     ADD,
                     "Add action",
                     Event::Add(d.first),
-                    scripts,
-                    true,
-                )),
-                (114, SMALL),
+                    scripts && !d.choosing,
+                    !cfg!(target_os = "macos"),
+                ),
+                (
+                    if cfg!(target_os = "macos") {
+                        Controls::small_width("Add action", false)
+                    } else {
+                        114
+                    },
+                    SMALL,
+                ),
                 s,
+                narrow,
             ),
         );
         parts.push(section(

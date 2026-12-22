@@ -1070,3 +1070,57 @@ fn settings_project_icon_changes_one_checkout_and_survives_restart_and_reset() {
         .remove("artwork");
     assert_eq!(read(&path)["project_defaults"], data["project_defaults"]);
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn settings_projects_render_inherited_commands_once_and_edit_only_local_actions() {
+    let root = bruhs_os::temp::tempdir().unwrap();
+    let path = root.path().join("desktop-state.json");
+    let mut data = workspace();
+    data["project_actions"] = json!({"":[{"id":"shared","name":"Check environment","command":"echo environment"}],
+       "/alpha":[{"id":"shared","name":"Check orchard","command":"echo synthetic"}]});
+    fs::write(&path, serde_json::to_vec(&data).unwrap()).unwrap();
+    let mut ui = window(root.path(), &path).unwrap();
+    select_project(&mut ui, "/alpha");
+    for (width, height) in [(1280., 900.), (880., 760.)] {
+        ui.resize(width, height);
+        assert!(
+            ui.node("settings-project-actions").is_none(),
+            "Project actions must not duplicate the selected command in a separate table"
+        );
+        assert_eq!(
+            ui.node("settings-environment-detail")
+                .unwrap()
+                .control
+                .name(),
+            "Environment action: echo environment"
+        );
+        assert_eq!(
+            ui.node("settings-environment-run")
+                .unwrap()
+                .control
+                .accessibility_label(),
+            Some("Run Check environment")
+        );
+        assert!(ui.node("settings-environment-edit").is_none());
+        assert_eq!(
+            ui.node("settings-project-edit")
+                .unwrap()
+                .control
+                .accessibility_label(),
+            Some("Edit Check orchard")
+        );
+        assert!(ui.input("settings-project-edit", Input::Activate));
+        assert!(
+            matches!(&ui.node("script-command").unwrap().control,Control::Field{value,..} if value.as_str()=="echo synthetic")
+        );
+        assert!(ui.dismiss_dialog());
+        assert_eq!(ui.take_focus(), Some("settings-project-edit"));
+    }
+    assert!(ui.take_requests().is_empty());
+    assert_eq!(read(&path)["project_actions"], data["project_actions"]);
+}
+
+#[cfg(target_os = "macos")]
+#[path = "project_commands.rs"]
+mod project_commands;
