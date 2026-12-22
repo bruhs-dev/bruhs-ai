@@ -67,8 +67,26 @@ fn field(root: &UIView) -> Retained<UITextField> {
         .expect("field")
 }
 
+fn selection_color(list: &UITableView, index: isize) -> Retained<UIColor> {
+    let cell = super::super::row(list, index);
+    let selection = cell
+        .selectedBackgroundView()
+        .expect("selected search result background");
+    let color = selection
+        .backgroundColor()
+        .expect("selected background color");
+    println!(
+        "SEARCH_SELECTION row={index} tag={} attached={} visible={} fill={color:?}",
+        selection.tag(),
+        selection.superview().is_some(),
+        !selection.isHidden()
+    );
+    color
+}
+
 pub(crate) fn check(root: &UIView) -> Option<&'static str> {
     thread_local! {
+        static FILL: std::cell::RefCell<Option<Retained<UIColor>>> = const {std::cell::RefCell::new(None)};
         static STEP: Cell<u8> = const {Cell::new(0)};
         static TIME: Cell<Option<Instant>> = const {Cell::new(None)};
     }
@@ -100,6 +118,7 @@ pub(crate) fn check(root: &UIView) -> Option<&'static str> {
                 return None;
             }
             expect_visible(&list, 2);
+            FILL.replace(Some(selection_color(&list, 2)));
             let scene = root.window()?.windowScene()?;
             scene
                 .delegate()
@@ -138,6 +157,14 @@ pub(crate) fn check(root: &UIView) -> Option<&'static str> {
             assert_eq!(READS.load(Ordering::Acquire), 1);
             assert_eq!(query.text().expect("query").to_string(), "Garden");
             expect_visible(&list, 3);
+            let fill = selection_color(&list, 3);
+            FILL.with_borrow(|original| {
+                assert_eq!(
+                    Some(&fill),
+                    original.as_ref(),
+                    "selection changed color after reveal"
+                )
+            });
             let row = super::super::row(&list, 3);
             let name = row
                 .accessibilityLabel(root.mtm())

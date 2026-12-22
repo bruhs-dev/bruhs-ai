@@ -236,3 +236,101 @@ fn catalog_keeps_thread_identity_and_never_reassigns_removed_row_keys() {
         "/api/mobile/thread?thread_id=phone-1"
     );
 }
+
+#[test]
+fn catalog_resumes_after_pairing_and_draft_reviews_without_delivering_stale_results() {
+    use bruhs_peel::companion::paired::{Offer, Route};
+    for pair in [true, false] {
+        for in_flight in [true, false] {
+            let fake = Fake::default();
+            {
+                let mut state = fake.0.lock().unwrap();
+                state.diff = true;
+                state.commands = Some(Vec::new());
+                state.drafts.insert("phone-1".into(), "Keep this".into());
+            }
+            let app = model(fake.clone()).with_pairing_links(|_| {
+                Ok(Offer::new(
+                    "https://desktop.invalid".into(),
+                    true,
+                    Route::Direct,
+                    || panic!("review cannot pair automatically"),
+                ))
+            });
+            let mut ui = directory(app);
+            if in_flight {
+                finish(&mut ui);
+            }
+            let stale = ui.take_requests().pop().unwrap().run().unwrap();
+            let (url, cancel) = if pair {
+                ("bruhs://pair?url=review", "back")
+            } else {
+                ("bruhs://thread/phone-1?prompt=Extra", "dismiss-link")
+            };
+            assert!(ui.open_url(url));
+            assert!(ui.node("results").is_none());
+            assert!(!ui.complete(stale));
+            ui.set_active(false);
+            ui.set_active(true);
+            assert!(ui.take_requests().is_empty());
+            fake.0.lock().unwrap().requests.clear();
+            assert!(ui.input(cancel, Input::Activate));
+            finish(&mut ui);
+            assert!(ui.node("results").is_some());
+            let next = timer(&mut ui);
+            assert_eq!(next.delay(), Some(Duration::from_secs(8)));
+            let state = fake.0.lock().unwrap();
+            assert_eq!(
+                state.requests,
+                [
+                    "/api/mobile/session",
+                    "/api/mobile/threads?offset=0",
+                    "/api/mobile/threads?offset=2"
+                ]
+            );
+            assert!(state.posted.is_empty());
+            assert!(state.commands.as_ref().unwrap().is_empty());
+            assert_eq!(state.drafts["phone-1"], "Keep this");
+            drop(state);
+        }
+    }
+}
+
+#[test]
+fn catalog_remains_visible_and_refreshable_under_an_invalid_link_banner() {
+    let fake = Fake::default();
+    let mut ui = directory(model(fake));
+    let pending = timer(&mut ui);
+    assert!(ui.open_url("bruhs://thread/phone-1?prompt=a&prompt=b"));
+    assert!(ui.node("invalid-link").is_some());
+    assert!(ui.node("results").is_some());
+    assert!(ui.complete(pending.run().unwrap()));
+    finish(&mut ui);
+    assert!(ui.input("dismiss-invalid-link", Input::Activate));
+    assert!(ui.node("results").is_some());
+    assert!(ui.node("invalid-link").is_none());
+    let _ = timer(&mut ui);
+}
+
+#[test]
+fn catalog_rearms_after_interrupted_explicit_reconnect() {
+    let fake = Fake::default();
+    let mut ui = directory(model(fake.clone()));
+    finish(&mut ui);
+    fake.0.lock().unwrap().offline = true;
+    finish(&mut ui);
+    let delay = timer(&mut ui);
+    assert!(ui.input("reconnect", Input::Activate));
+    assert!(delay.run().is_none());
+    let stale = ui.take_requests().pop().unwrap().run().unwrap();
+    ui.set_active(false);
+    assert!(!ui.complete(stale));
+    assert!(ui.take_requests().is_empty());
+    fake.0.lock().unwrap().offline = false;
+    ui.set_active(true);
+    finish(&mut ui);
+    assert!(ui.node("reconnect").is_none());
+    assert!(ui.node("results").is_some());
+    let next = timer(&mut ui);
+    assert_eq!(next.delay(), Some(Duration::from_secs(8)));
+}

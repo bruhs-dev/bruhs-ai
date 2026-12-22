@@ -66,10 +66,16 @@ pub(super) fn render(
             )
         });
     if shows_selection && !item.is_header() {
+        const SELECTION: isize = 105;
         cell.setSelectionStyle(UITableViewCellSelectionStyle::Default);
         let selected = cell
             .selectedBackgroundView()
-            .unwrap_or_else(|| UIView::new(mtm));
+            .filter(|view| view.tag() == SELECTION)
+            .unwrap_or_else(|| {
+                let view = UIView::new(mtm);
+                view.setTag(SELECTION);
+                view
+            });
         let highlight = selection.unwrap_or(crate::SelectionStyle {
             fill: theme.selection,
             radius: 0,
