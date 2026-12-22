@@ -10,6 +10,8 @@ const COPIED: &str = "Copied, message options";
 
 thread_local! {
     static STEP: Cell<u8> = const {Cell::new(0)};
+    static OLD_FILL: RefCell<Option<Retained<UIView>>> = const { RefCell::new(None) };
+    static WRONG_CORNER: Cell<bool> = const {Cell::new(false)};
     static TIGHT: Cell<bool> = const {Cell::new(false)};
     static TOO_SMALL: Cell<bool> = const {Cell::new(false)};
 }
@@ -37,7 +39,23 @@ pub(super) fn catalog() -> Catalog {
     let mut catalog = Catalog::new(vec![thread], Default::default(), move |id, before| {
         assert_eq!(id, "phone-0");
         assert_eq!(before, None);
-        Ok(page.clone())
+        let mut next = page.clone();
+        let message = &mut next.messages[0];
+        match READS.fetch_add(1, Ordering::SeqCst) {
+            0 => {}
+            1 => {
+                message.role = "assistant".into();
+                message.text = "```rust\nlet n = 1;\n```".into();
+                message.reference = "code".into();
+            }
+            2 => {
+                message.text = "Outline?\nLine two".into();
+                message.reference = "two-lines".into();
+            }
+            _ => panic!("unexpected history read"),
+        }
+        message.full_bytes = message.text.len();
+        Ok(next)
     })
     .with_connection(read_only());
     catalog.set_pin_writer(Arc::new(|id, value| {
@@ -110,6 +128,41 @@ fn checked(history: &UITextView, name: &str) -> Retained<UIButton> {
     button
 }
 
+fn radius(fill: &UIView, corner: UIRectCorner) -> f64 {
+    if let Some(mask) = fill.maskView() {
+        assert!(!mask.isAccessibilityElement(mask.mtm()));
+        assert!(!mask.isUserInteractionEnabled());
+        assert_eq!(mask.frame(), fill.bounds());
+        if mask.layer().maskedCorners().0 & corner.0 != 0 {
+            assert_eq!(fill.layer().maskedCorners().0 & corner.0, 0);
+            return mask.layer().cornerRadius();
+        }
+    }
+    assert_ne!(fill.layer().maskedCorners().0 & corner.0, 0);
+    fill.layer().cornerRadius()
+}
+
+fn corners(fill: &UIView, expected: f64, bubble: bool) -> f64 {
+    let [tl, tr, bl, br] = [
+        UIRectCorner::TopLeft,
+        UIRectCorner::TopRight,
+        UIRectCorner::BottomLeft,
+        UIRectCorner::BottomRight,
+    ]
+    .map(|corner| radius(fill, corner));
+    println!("CORNERS bubble={bubble} tl={tl} tr={tr} bl={bl} br={br}");
+    assert!([tl, tr, bl].iter().all(|r| (r - expected).abs() <= 1.));
+    if bubble {
+        if (br - 6.).abs() > 0.5 {
+            WRONG_CORNER.set(true);
+        }
+    } else {
+        assert_eq!(br, expected, "code background inherited a message corner");
+        assert!(fill.maskView().is_none());
+    }
+    tl
+}
+
 fn bubbles(history: &UITextView) {
     history.layoutIfNeeded();
     let mut fills = history.subviews().to_vec();
@@ -122,12 +175,15 @@ fn bubbles(history: &UITextView) {
     });
     fills.sort_by(|a, b| a.frame().origin.y.total_cmp(&b.frame().origin.y));
     assert_eq!(fills.len(), 2, "one background per user message");
+    OLD_FILL.with_borrow_mut(|first| {
+        first.get_or_insert_with(|| fills[0].clone());
+    });
     let scale = peel::ios_text_scale().clamp(1., 2.2);
     let text = history.text().to_string();
     for (fill, word) in fills.iter().zip([QUESTION, "OK."]) {
         let frame = fill.frame();
         let (w, h) = (frame.size.width, frame.size.height);
-        let radius = fill.layer().cornerRadius();
+        let radius = corners(fill, 14. * scale, true);
         let at = text.find(word).expect("user message");
         let start = isize::try_from(text[..at].encode_utf16().count()).expect("short message");
         let pos = history
@@ -244,7 +300,41 @@ pub(super) fn check(root: &UIView) -> Option<&'static str> {
             checked(&history, LONG);
             checked(&history, AGE);
         }
+        8 => {
+            press(root, "refresh");
+        }
+        9 => {
+            if !history.text().to_string().contains("let n = 1;") {
+                return None;
+            }
+            history.layoutIfNeeded();
+            OLD_FILL.with_borrow(|first| {
+                let fill = first.as_ref().expect("original user fill");
+                assert_eq!(
+                    fill.superview().as_deref(),
+                    Some(history.as_ref() as &UIView)
+                );
+                corners(fill, 12., false);
+            });
+            press(root, "refresh");
+        }
         _ => {
+            if !history.text().to_string().contains("Line two") {
+                return None;
+            }
+            history.layoutIfNeeded();
+            let fill = OLD_FILL.take().expect("reused code fill");
+            assert_eq!(
+                fill.superview().as_deref(),
+                Some(history.as_ref() as &UIView)
+            );
+            let scale = peel::ios_text_scale().clamp(1., 2.2);
+            corners(&fill, 14. * scale, true);
+            let h = fill.frame().size.height;
+            println!("CORNERS_REUSED two_line_height={h} scale={scale}");
+            assert!(h > 55. * scale);
+            message_action(&history, "Line two", false);
+            assert_eq!(READS.load(Ordering::SeqCst), 3);
             press(root, "pin");
             pin(root, "Unpin");
             press(root, "pin");
@@ -256,6 +346,10 @@ pub(super) fn check(root: &UIView) -> Option<&'static str> {
                 "message options text did not track Dynamic Type"
             );
             assert!(!TIGHT.get(), "message bubble spacing ignored Dynamic Type");
+            assert!(
+                !WRONG_CORNER.get(),
+                "user message lower-right corner must remain six points"
+            );
             return Some("message-options");
         }
     }

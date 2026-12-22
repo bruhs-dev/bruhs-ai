@@ -308,7 +308,7 @@ impl Anchors {
                 let fill = &fills[used];
                 fill.setFrame(frame);
                 fill.setBackgroundColor(Some(&super::color(color)));
-                fill.layer().setCornerRadius(radius);
+                corners(fill, radius, p.right_aligned && border.is_none());
                 fill.layer()
                     .setBorderWidth(if border.is_some() { 1. } else { 0. });
                 if let Some(ink) = border {
@@ -365,6 +365,37 @@ impl Anchors {
         });
         headers.truncate(count);
     }
+}
+
+fn corners(fill: &UIView, radius: f64, bubble: bool) {
+    use objc2_quartz_core::CACornerMask;
+    const SMALL: f64 = 6.;
+    let layer = fill.layer();
+    layer.setCornerRadius(radius);
+    if !bubble || radius <= SMALL {
+        if fill.maskView().is_some() {
+            fill.setMaskView(None);
+            layer.setMaskedCorners(CACornerMask::all());
+        }
+        return;
+    }
+    let bounds = fill.bounds();
+    if let Some(mask) = fill.maskView() {
+        if mask.frame() != bounds {
+            mask.setFrame(bounds);
+        }
+        return;
+    }
+    let corner = CACornerMask::LayerMaxXMaxYCorner;
+    layer.setMaskedCorners(CACornerMask::all() - corner);
+    let mask = UIView::new(fill.mtm());
+    mask.setUserInteractionEnabled(false);
+    mask.setIsAccessibilityElement(false, fill.mtm());
+    mask.setBackgroundColor(Some(&objc2_ui_kit::UIColor::blackColor()));
+    mask.setFrame(bounds);
+    mask.layer().setMaskedCorners(corner);
+    mask.layer().setCornerRadius(SMALL);
+    fill.setMaskView(Some(&mask));
 }
 
 fn scale_caption<A>(button: &UIButton, action: &TextAction<A>, scale: f64) {
