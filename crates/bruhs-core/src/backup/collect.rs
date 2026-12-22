@@ -113,14 +113,15 @@ pub(super) fn inventory_with(
     options: &BackupOptions,
     before_open: &mut dyn FnMut(&str),
 ) -> Result<Inventory, BackupError> {
+    let core = opened_root(&roots.core)?;
+    let desktop = opened_root(&roots.desktop)?;
     let mut walk = Walk {
         options,
+        desktop_id: desktop.as_ref().map(|root| root.id),
         inventory: Inventory::default(),
         before_open,
         names: Names::default(),
     };
-    let core = opened_root(&roots.core)?;
-    let desktop = opened_root(&roots.desktop)?;
     let config = if roots.config == roots.core {
         None
     } else {
@@ -235,6 +236,7 @@ fn names(fd: &OwnedFd) -> io::Result<Vec<CString>> {
 }
 
 struct Walk<'a> {
+    desktop_id: Option<RootId>,
     options: &'a BackupOptions,
     inventory: Inventory,
     before_open: &'a mut dyn FnMut(&str),
@@ -304,6 +306,12 @@ impl Walk<'_> {
             Err(error) => return Err(io::Error::from(error).into()),
         };
         let kind = FileType::from_raw_mode(stat.st_mode);
+        if kind == FileType::RegularFile
+            && Some(root.id) == self.desktop_id
+            && rel.eq_ignore_ascii_case("desktop-state.json.owner")
+        {
+            return Ok(());
+        }
         let why = excluded(&rel, kind == FileType::Directory);
         let goes_in = match why {
             Excluded::No => true,

@@ -946,3 +946,48 @@ fn a_rollback_database_copies_through_writes_between_steps() {
         .unwrap();
     assert_eq!(check, "ok");
 }
+
+#[test]
+fn backup_inventory_leaves_the_active_desktop_lease_out_and_keeps_the_workspace() {
+    use bruhs_os::state_file::OwnerLease;
+    for layout in [two_roots, one_root] {
+        let (_dir, base) = temp();
+        let roots = layout(&base);
+        let state = roots.desktop.join("desktop-state.json");
+        write(&state, br#"{"threads":[]}"#);
+        write(
+            &roots.desktop.join("notes/desktop-state.json.owner"),
+            b"note",
+        );
+        write(&roots.desktop.join("report.owner"), b"owner data");
+        if !roots.same() {
+            write(
+                &roots.core.join("desktop-state.json.owner"),
+                b"not a desktop lease",
+            );
+        }
+        let lease = OwnerLease::acquire(&state, "backup test").unwrap();
+        let files = inventory_of(&roots, &BackupOptions::default());
+        let key = if roots.same() {
+            RootKey::Core
+        } else {
+            RootKey::Desktop
+        };
+        let contains = |name: &str| files.iter().any(|(root, rel)| *root == key && rel == name);
+        if !roots.same() {
+            assert!(files.contains(&(RootKey::Core, "desktop-state.json.owner".into())));
+        }
+        assert!(
+            !contains("desktop-state.json.owner"),
+            "Backup attempted to archive the active desktop lease"
+        );
+        assert!(contains("desktop-state.json"));
+        assert!(contains("notes/desktop-state.json.owner"));
+        assert!(contains("report.owner"));
+        assert!(OwnerLease::acquire(&state, "unexpected").is_err());
+        drop(lease);
+        assert!(!inventory_of(&roots, &BackupOptions::default())
+            .iter()
+            .any(|(root, rel)| *root == key && rel == "desktop-state.json.owner"));
+    }
+}
