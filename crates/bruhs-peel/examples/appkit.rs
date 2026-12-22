@@ -171,6 +171,9 @@ mod runtimes;
 #[path = "appkit/scrollbars.rs"]
 mod scrollbars;
 #[cfg(target_os = "macos")]
+#[path = "appkit/search_details.rs"]
+mod search_details;
+#[cfg(target_os = "macos")]
 #[path = "appkit/secret.rs"]
 mod secret;
 #[cfg(target_os = "macos")]
@@ -314,6 +317,9 @@ fn main() -> std::io::Result<()> {
             }
             Some("--calendar-card") => {
                 return calendar_card::run(args.next().expect("capture directory").into())
+            }
+            Some("--search-details") => {
+                return search_details::run(args.next().expect("capture directory").into())
             }
             Some("--calendar-conflict") => {
                 return calendar_conflict::run(

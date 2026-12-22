@@ -462,7 +462,7 @@ impl Sidebar {
             Page::Calendar
         };
         self.dock.agenda.refresh(meetings, &self.dock.board.items);
-        if !meetings {
+        if !meetings && !self.dock.search.inspecting() {
             self.dock.inbox.refresh(false, cx);
         }
         cx.focus("agenda-new");

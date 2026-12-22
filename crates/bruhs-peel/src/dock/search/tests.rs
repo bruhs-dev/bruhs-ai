@@ -626,3 +626,177 @@ fn workspace_search_decision_refetches_unique_evidence_without_a_service_or_writ
     assert!(ui.node("meeting-decision-sources").is_none());
     assert_eq!(fs::read(path).unwrap(), bytes);
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn workspace_search_schedule_record_opens_calendar_with_current_buffers_and_returns_to_query() {
+    let mut app = Sidebar::fixture();
+    let mut link = bruhs_models::SchedulingLink::new("Orchard inspections", 45);
+    link.enabled = false;
+    link.buffer_before_minutes = 12;
+    link.buffer_after_minutes = 27;
+    Arc::make_mut(&mut app.dock.agenda.preferences)
+        .links
+        .push(link.clone());
+    let mut ui = Session::new(app, 390., 600.);
+    ui.take_requests();
+    assert!(ui.shortcut(Shortcut::character('f', true, false), Some("draft")));
+    assert!(ui.input(QUERY, Input::Edit("Orchard inspections".into())));
+    assert!(ui.input(QUERY, Input::Activate));
+    assert!(
+        ui.model().dock.page == Page::Calendar,
+        "Scheduling link stayed in the search excerpt"
+    );
+    assert_eq!(ui.take_focus(), Some("search-return"));
+    let Control::Document { text, .. } = &ui.node("search-detail").unwrap().control else {
+        panic!()
+    };
+    for phrase in [
+        "#/book/orchard-inspections",
+        "45 minutes",
+        "12 minutes",
+        "27 minutes",
+        "4 hours",
+        "30 days",
+        "Disabled",
+        &link.id,
+    ] {
+        assert!(text.text().contains(phrase), "{phrase}");
+    }
+    assert!(ui.dismiss_dialog());
+    assert_eq!(ui.take_focus(), Some(QUERY));
+    assert!(ui.input(QUERY, Input::Activate));
+    assert!(ui.input("record-overview", Input::Activate));
+    assert!(ui.node("search-detail").is_none());
+    assert!(ui.model().dock.page == Page::Calendar);
+    assert_eq!(ui.take_focus(), Some("agenda-new"));
+    assert!(ui.model().dock.agenda.preferences.links.contains(&link));
+    assert!(ui.take_requests().is_empty());
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn workspace_search_life_record_reloads_for_owner_and_keeps_amounts_out_of_the_index() {
+    let root = bruhs_os::temp::tempdir().unwrap();
+    let path = root.path().join("workspace.json");
+    let bytes = saved(&path);
+    let mut ui = start(&path);
+    assert!(ui.input(QUERY, Input::Edit("Allowance".into())));
+    complete(&mut ui);
+    assert!(!ui.model().dock.search.hits[0]
+        .document
+        .body
+        .contains("90.01"));
+    assert!(ui.input(QUERY, Input::Activate));
+    assert!(
+        ui.model().dock.page == Page::Life,
+        "Account result did not open in Life"
+    );
+    complete(&mut ui);
+    let Control::Document { text, .. } = &ui.node("search-detail").unwrap().control else {
+        panic!()
+    };
+    for phrase in ["Allowance", "Balance", "$90.01 USD", "Updated", "Record ID"] {
+        assert!(text.text().contains(phrase), "{phrase}");
+    }
+    assert!(ui.input("search-return", Input::Activate));
+    assert_eq!(ui.take_focus(), Some(QUERY));
+    assert_eq!(fs::read(&path).unwrap(), bytes);
+    assert!(ui.input(QUERY, Input::Activate));
+    let stale = ui.take_requests().pop().unwrap().run().unwrap();
+    assert!(ui.dismiss_dialog());
+    assert_eq!(ui.take_focus(), Some(QUERY));
+    assert!(!ui.complete(stale));
+    assert!(ui.node("search-detail").is_none());
+    let mut changed: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    changed["life_context"]["finance"]["accounts"][0]["name"] = json!("Another person");
+    fs::write(&path, changed.to_string()).unwrap();
+    assert!(ui.input(QUERY, Input::Activate));
+    complete(&mut ui);
+    let Control::Document { text, .. } = &ui.node("search-detail").unwrap().control else {
+        panic!()
+    };
+    assert!(text.text().contains("unavailable"));
+    assert!(!text.text().contains("90.01"));
+    assert!(!text.text().contains("Another person"));
+    assert!(ui.dismiss_dialog());
+    assert_eq!(ui.take_focus(), Some(QUERY));
+    assert_eq!(fs::read_to_string(&path).unwrap(), changed.to_string());
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn workspace_search_palette_habit_opens_health_without_changing_grants_or_chat() {
+    let root = bruhs_os::temp::tempdir().unwrap();
+    let path = root.path().join("workspace.json");
+    let bytes = saved(&path);
+    let mut app = Sidebar::fixture();
+    app.dock.library.source = Some(path.clone());
+    app.dock.library.writable = true;
+    let mut ui = Session::new(app, 1280., 810.);
+    ui.take_requests();
+    assert!(ui.input("draft", Input::Edit("Unsent".into())));
+    assert!(ui.shortcut(Shortcut::character('k', false, false), Some("draft")));
+    assert!(ui.input("command-query", Input::Edit("Stretch".into())));
+    complete(&mut ui);
+    assert!(ui.input("command-query", Input::Activate));
+    assert!(
+        ui.model().dock.page == Page::Life,
+        "Habit opened a command preview without its Life details"
+    );
+    complete(&mut ui);
+    assert_eq!(ui.take_focus(), Some("record-overview"));
+    let Control::Document { text, .. } = &ui.node("search-detail").unwrap().control else {
+        panic!()
+    };
+    for phrase in [
+        "Habit",
+        "Stretch",
+        "3 days per week",
+        "Completed days",
+        "Active",
+    ] {
+        assert!(text.text().contains(phrase), "{phrase}");
+    }
+    assert!(ui.dismiss_dialog());
+    assert_eq!(ui.take_focus(), Some("life-refresh"));
+    assert!(ui.node("life-habit").is_some());
+    assert!(ui.input("life-chat", Input::Activate));
+    assert!(
+        matches!(&ui.node("draft").unwrap().control,Control::Editor{value,..} if value=="Unsent")
+    );
+    assert_eq!(fs::read(path).unwrap(), bytes);
+    assert!(ui.take_requests().is_empty());
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn workspace_search_life_hides_previous_finances_before_revealing_a_health_record() {
+    let root = bruhs_os::temp::tempdir().unwrap();
+    let path = root.path().join("workspace.json");
+    let bytes = saved(&path);
+    let mut app = Sidebar::fixture();
+    app.dock.library.source = Some(path.clone());
+    let mut ui = Session::new(app, 1280., 810.);
+    ui.take_requests();
+    assert!(ui.input("apps", Input::Activate));
+    assert!(ui.input("apps-list", Input::Open(7)));
+    complete(&mut ui);
+    assert!(ui.input("life-account", Input::Activate));
+    assert!(ui.shortcut(Shortcut::character('k', false, false), Some("life-account")));
+    assert!(ui.input("command-query", Input::Edit("Stretch".into())));
+    complete(&mut ui);
+    assert!(ui.input("command-query", Input::Activate));
+    assert!(
+        matches!(peel::App::dialog_backdrop(ui.model()), Some((_, 255))),
+        "Health details left previous financial records visible"
+    );
+    complete(&mut ui);
+    assert!(matches!(
+        peel::App::dialog_backdrop(ui.model()),
+        Some((_, 255))
+    ));
+    assert!(ui.dismiss_dialog());
+    assert!(peel::App::dialog_backdrop(ui.model()).is_none());
+    assert_eq!(fs::read(path).unwrap(), bytes);
+}

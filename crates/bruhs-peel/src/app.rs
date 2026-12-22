@@ -332,7 +332,7 @@ impl App for Sidebar {
             return Some((appearance::theme().window, 0));
         }
         (self.dock.open() || self.snooze.custom() || self.removing().is_some())
-            .then(|| appearance::controls().modal_backdrop())
+            .then(|| self.dock.modal_backdrop())
     }
 
     fn input_style(&self, multiline: bool, background: Option<peel::Rgb>) -> Option<ControlStyle> {

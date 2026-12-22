@@ -3,6 +3,7 @@ use bruhs_models::{SearchHit, SearchIndex, SearchKind as Kind};
 use peel::{TextBuffer, TextSnapshot};
 use std::sync::Arc;
 mod index;
+mod inspected;
 mod pool;
 pub(crate) use pool::Pool;
 mod view;
@@ -68,6 +69,7 @@ pub(crate) enum Edit {
     Ranked(Arc<[SearchHit]>),
     Query(String),
     Filter(Filter),
+    CloseRecord { overview: bool },
     Open(u64),
     Cancel,
 }
@@ -85,11 +87,15 @@ pub(crate) struct Search {
     first: u64,
     hits: Arc<[SearchHit]>,
     rows: Rows,
+    selected: Option<inspected::Selected>,
     detail: Option<(Arc<bruhs_models::SearchDocument>, TextSnapshot)>,
 }
 
 impl Search {
     pub(crate) fn leave(&mut self, cx: &mut Context<Action>) {
+        if self.inspecting() {
+            return;
+        }
         cx.cancel(READ);
         cx.cancel(RANK);
         *self = Self {
@@ -119,7 +125,7 @@ impl Search {
     fn select_first(&mut self, cx: &mut Context<Action>) {
         self.first += LIMIT as u64;
         self.rows = self.results();
-        if self.detail.is_none() && !self.rows.items().is_empty() {
+        if self.detail.is_none() && !self.inspecting() && !self.rows.items().is_empty() {
             cx.select(LIST, self.first);
         }
     }
@@ -150,7 +156,11 @@ impl Sidebar {
     }
 
     pub(super) fn search_event(&mut self, cmd: Edit, cx: &mut Context<Action>) {
-        if self.dock.page != Page::Search
+        if let Edit::CloseRecord { overview } = cmd {
+            self.close_record(overview, cx);
+            return;
+        }
+        if (self.dock.page != Page::Search && !self.dock.search.inspecting())
             || (self.dock.open() && !matches!(cmd, Edit::Loaded(_) | Edit::Ranked(_)))
         {
             return;
@@ -167,7 +177,7 @@ impl Sidebar {
                 search.pending = false;
                 search.select_first(cx);
             }
-            Edit::Loaded(_) | Edit::Ranked(_) => {}
+            Edit::Loaded(_) | Edit::Ranked(_) | Edit::CloseRecord { .. } => {}
             Edit::Query(query) => {
                 search.query = query;
                 search.detail = None;
@@ -192,9 +202,9 @@ impl Sidebar {
                 let Some(hit) = search.visible().nth(i).cloned() else {
                     return;
                 };
-                let captured = search.pool.captured(&hit.document);
+                let pool = search.pool.clone();
                 let doc = hit.document.clone();
-                match self.open_record_hit(hit, captured, QUERY, cx) {
+                match self.open_record_hit(hit, &pool, None, cx) {
                     Ok(Some(detail)) => {
                         self.dock.search.detail = Some((doc, detail));
                         cx.focus("search-return");
@@ -228,12 +238,22 @@ impl Sidebar {
     pub(crate) fn open_record_hit(
         &mut self,
         hit: SearchHit,
-        captured: Option<SavedCapture>,
-        origin: Key,
+        pool: &Pool,
+        origin: Option<Key>,
         cx: &mut Context<Action>,
     ) -> Result<Option<TextSnapshot>, String> {
         let doc = hit.document;
         let id = &doc.id;
+        if cfg!(target_os = "macos")
+            && matches!(
+                doc.kind,
+                Kind::SchedulingLink | Kind::Finance | Kind::Health
+            )
+        {
+            self.inspect_record(doc, pool, origin.is_none(), cx)?;
+            return Ok(None);
+        }
+        let captured = pool.captured(&doc);
         if captured
             .as_ref()
             .is_some_and(|c| self.dock.library.source.as_ref() != Some(&c.path))
@@ -242,7 +262,7 @@ impl Sidebar {
         }
         if cfg!(target_os = "macos") && self.can_capture() {
             if let Some(target) = captured {
-                self.open_capture_form(origin, Some(target), cx);
+                self.open_capture_form(origin.unwrap_or(QUERY), Some(target), cx);
                 return Ok(None);
             }
         }

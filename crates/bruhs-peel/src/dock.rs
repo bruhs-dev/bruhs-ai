@@ -168,6 +168,14 @@ impl Page {
     }
 }
 impl Dock {
+    pub(super) fn modal_backdrop(&self) -> (peel::Rgb, u8) {
+        if self.search.inspecting() {
+            (appearance::theme().window, 255)
+        } else {
+            appearance::controls().modal_backdrop()
+        }
+    }
+
     pub(super) fn archived(&self) -> bool {
         matches!(self.overlay, Overlay::Archived(_))
     }
@@ -175,6 +183,7 @@ impl Dock {
     pub fn open(&self) -> bool {
         self.overlay != Overlay::Closed
             || self.capture.is_some()
+            || self.search.inspecting()
             || self.recording.reviewing()
             || self.workbench.reviewing()
             || self.imports.open()
@@ -353,6 +362,9 @@ impl Sidebar {
                     return Some(dialog);
                 }
                 if let Some(dialog) = self.dock.recording.dialog(bounds) {
+                    return Some(dialog);
+                }
+                if let Some(dialog) = self.dock.search.record_dialog(bounds) {
                     return Some(dialog);
                 }
                 if let Some(form) = &self.dock.capture {
