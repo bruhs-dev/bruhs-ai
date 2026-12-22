@@ -201,6 +201,12 @@ impl Board {
             })
     }
     pub(super) fn details(&self, key: u64, width: f64) -> View<Action> {
+        #[cfg(target_os = "macos")]
+        if self.detail_only {
+            use bruhs_models::num::ToIntSaturating;
+            let panel = self.panel(key, panel::WIDTH.min(width.to_u16_saturating()), None);
+            return row([spacer(), panel, spacer()]).gap(0);
+        }
         let task = &self.items[self.keys.index(key).expect("loaded task index")];
         let theme = appearance::theme();
         let prose = appearance::prose();

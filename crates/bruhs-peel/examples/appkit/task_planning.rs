@@ -21,6 +21,9 @@ mod dates;
 #[path = "task_planning/columns.rs"]
 mod columns;
 
+#[path = "task_planning/fit.rs"]
+mod fit;
+
 #[path = "task_planning/recurrence.rs"]
 mod recurrence;
 

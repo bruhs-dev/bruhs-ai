@@ -918,3 +918,73 @@ fn returning_to_the_task_board_restores_the_open_card_for_the_keyboard() {
         "Returning to Tasks bypassed the open card"
     );
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn short_task_editor_keeps_controls_at_editable_size_between_fixed_actions() {
+    let mut app = Sidebar::fixture();
+    app.dock.board.items = Arc::new(vec![task("one"), task("two")]);
+    app.dock.board.set_mode(TaskViewMode::Board);
+    let mut ui = Session::with_scroll_areas(
+        Visit(app, |app, cx| app.open_task_record("two", cx).unwrap()),
+        390.,
+        400.,
+    );
+    for (width, height) in [(390., 400.), (320., 400.), (640., 480.), (420., 510.)] {
+        ui.resize(width, height);
+        let field = |key| ui.node(key).unwrap().bounds;
+        assert!(
+            field("task-body").height >= 110.,
+            "Short task editor compressed the description below its editing height"
+        );
+        let area = ui
+            .scroll_areas()
+            .iter()
+            .find(|s| s.key == "task-detail-scroll")
+            .unwrap();
+        assert!(area.content_height > area.viewport.height);
+        assert_eq!(area.label, "Task details");
+        assert_eq!(field("task-backlog").y, field("task-progress").y);
+        assert!(field("task-detail-due").width >= 94.);
+        let title = field("task-detail-title");
+        assert!(title.y + title.height <= area.viewport.height);
+        for (key, minimum) in [
+            ("task-progress", 28.),
+            ("task-detail-title", 30.),
+            ("task-detail-priority", 28.),
+            ("task-detail-due", 28.),
+            ("task-planning", 28.),
+        ] {
+            let node = ui.node(key).unwrap();
+            assert_eq!(node.scroll, Some(area.key));
+            assert!(
+                node.bounds.height >= minimum
+                    && node.bounds.y + node.bounds.height <= area.content_height,
+                "{key}: {:?}",
+                node.bounds
+            );
+        }
+        let close = field("task-detail-close");
+        let delete = field("task-delete");
+        assert!(close.y + close.height <= area.viewport.y);
+        assert!(
+            delete.y >= area.viewport.y + area.viewport.height
+                && delete.y + delete.height <= height
+        );
+        assert!(delete.height >= 28. && close.height >= 28.);
+        assert!(ui.input("task-planning", Input::Activate));
+        assert!(ui.dismiss_dialog());
+        assert_eq!(ui.take_focus(), Some("task-planning"));
+        assert!(ui.input("task-delete", Input::Activate));
+        assert!(ui.input("remove-cancel", Input::Activate));
+        assert_eq!(ui.take_focus(), Some("task-delete"));
+        assert_eq!(text(&ui, "task-body"), "Task two");
+    }
+    assert!(ui.input("task-body", Input::Edit("Edited in compact".into())));
+    ui.resize(1280., 900.);
+    assert_eq!(text(&ui, "task-body"), "Edited in compact");
+    assert_eq!(
+        ui.model().0.dock.board.items[0].description.as_deref(),
+        Some("Task one")
+    );
+}
