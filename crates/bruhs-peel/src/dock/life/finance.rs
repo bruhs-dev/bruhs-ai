@@ -95,7 +95,7 @@ pub(super) fn records(data: &LifeContext, kind: Kind, _now: i64) -> Vec<Record> 
                 operation: Some(Operation::DeleteAccount(account.id.clone())),
             })
             .collect(),
-        Kind::Spend => ledger
+        Kind::Spend | Kind::Csv => ledger
             .transactions
             .iter()
             .take(TRANSACTION_ROWS)
@@ -136,11 +136,6 @@ pub(super) fn records(data: &LifeContext, kind: Kind, _now: i64) -> Vec<Record> 
                 operation: None,
             })
             .collect(),
-        Kind::Csv => vec![Record {
-            title: "Paste local rows as merchant, category, signed amount, optional note.".into(),
-            detail: "Nothing is uploaded.".into(),
-            operation: None,
-        }],
         _ => Vec::new(),
     }
 }

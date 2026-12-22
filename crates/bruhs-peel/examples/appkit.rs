@@ -432,6 +432,7 @@ fn main() -> std::io::Result<()> {
             Some("--library") => return library::run(library::Probe::Read),
             Some("--library-write") => return library::run(library::Probe::Write),
             Some("--licenses") => return library::run(library::Probe::Licenses),
+            Some("--life-ledger") => return library::run(library::Probe::Ledger),
             Some("--life-write") => return library::run(library::Probe::Life),
             Some("--people-write") => return library::run(library::Probe::People),
             Some("--sharing") => return sharing::run(false),

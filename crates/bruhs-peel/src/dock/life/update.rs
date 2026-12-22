@@ -7,12 +7,19 @@ impl Sidebar {
             return;
         };
         let writable = self.dock.library.writable;
+        let foreground = visible && !self.dock.open();
         let life = &mut self.dock.life;
         if let Command::Saved(change, result) = cmd {
             if life.pending != Pending::Saving {
                 return;
             }
             life.pending = Pending::Idle;
+            if foreground && life.kind == Kind::Csv && matches!(change, Change::Add) {
+                let message = match &result {
+                    Ok((_, message)) | Err(message) => message,
+                };
+                cx.announce(message);
+            }
             match result {
                 Ok((data, message)) => {
                     if matches!(change, Change::Add) {

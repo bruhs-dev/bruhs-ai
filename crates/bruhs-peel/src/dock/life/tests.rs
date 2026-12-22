@@ -248,3 +248,89 @@ fn short_desktop_keeps_life_records_and_actions_reachable_during_resize() {
         }
     }
 }
+
+#[test]
+fn life_csv_review_keeps_the_local_import_instructions_and_example_visible() {
+    let root = bruhs_os::temp::tempdir().unwrap();
+    let mut ui = open(&root.path().join("workspace.json"), true);
+    press(&mut ui, "life-csv");
+    for (width, height) in [(390., 520.), (540., 580.), (900., 420.), (1280., 820.)] {
+        ui.resize(width, height);
+        let summary = ui.node("life-summary").unwrap().bounds;
+        assert!(
+            summary.height >= 54.,
+            "Local import instructions clipped at {width}x{height}: {summary:?}"
+        );
+        let editor = ui.node(FIRST).unwrap();
+        assert_eq!(editor.control.name(), "Coffee, Food, -5.25, client meeting");
+        assert_eq!(
+            editor.control.accessibility_label(),
+            Some("Finance CSV rows")
+        );
+        let submit = ui.node("life-save").unwrap().bounds;
+        assert!(submit.height >= 30. && submit.y + submit.height <= height + 0.1);
+    }
+}
+
+#[test]
+fn life_csv_review_exposes_imported_transactions_without_switching_sections() {
+    let root = bruhs_os::temp::tempdir().unwrap();
+    let path = root.path().join("workspace.json");
+    let mut ui = open(&path, true);
+    press(&mut ui, "life-csv");
+    let csv = "Coffee, Food, -5.25, client meeting\nRent, Home, -1200";
+    assert!(ui.input(FIRST, Input::Edit(csv.into())));
+    press(&mut ui, "life-save");
+    finish(&mut ui);
+    assert_eq!(field(&ui, FIRST), "");
+    assert_eq!(ui.take_focus(), Some(FIRST));
+    let records = &ui.model().dock.life.records;
+    assert_eq!(
+        records.iter().map(|r| r.title.as_str()).collect::<Vec<_>>(),
+        ["Coffee", "Rent"],
+        "The CSV import view hides the saved transactions"
+    );
+    first(&mut ui);
+    assert!(ui.node("life-detail").is_some());
+    let Control::Document { text, .. } = &ui.node("life-summary").unwrap().control else {
+        panic!("missing import instructions");
+    };
+    assert!(text.text().ends_with("Nothing is uploaded."));
+    let stale = action_of(&ui, "life-action");
+    press(&mut ui, "life-health");
+    ui.dispatch(stale);
+    assert!(ui.take_requests().is_empty());
+    press(&mut ui, "life-finance");
+    press(&mut ui, "life-csv");
+    first(&mut ui);
+    press(&mut ui, "life-action");
+    finish(&mut ui);
+    let data = storage::read(&path).unwrap();
+    assert_eq!(data.finance.transactions.len(), 1);
+    assert_eq!(data.finance.transactions[0].merchant, "Rent");
+}
+
+#[test]
+fn life_csv_review_announces_invalid_rows_and_result_once_without_draft_contents() {
+    let root = bruhs_os::temp::tempdir().unwrap();
+    let mut ui = open(&root.path().join("workspace.json"), true);
+    press(&mut ui, "life-csv");
+    ui.take_announcements();
+    for (entry, message, retained) in [
+        ("Personal", "No valid CSV rows found.", "Personal"),
+        (
+            "Coffee, Food, -5.25\nRent, Home, -1200",
+            "Imported 2 transactions locally.",
+            "",
+        ),
+    ] {
+        assert!(ui.input(FIRST, Input::Edit(entry.into())));
+        press(&mut ui, "life-save");
+        finish(&mut ui);
+        assert_eq!(field(&ui, FIRST), retained);
+        assert_eq!(ui.take_focus(), Some(FIRST));
+        assert_eq!(ui.take_announcements(), [message], "CSV result was silent");
+        ui.resize(390., 520.);
+        assert!(ui.take_announcements().is_empty());
+    }
+}

@@ -86,11 +86,17 @@ impl Life {
             |v| edit(Command::Field(1, v)),
             |v| edit(Command::Field(2, v)),
         ];
+        let csv_height = if short { 74 } else { 96 };
         let labels = ["life-label-first", "life-label-second", "life-label-third"];
         for (i, field) in form.fields.iter().enumerate() {
             let value = data.and_then(|v| v.get(i)).map_or("", String::as_str);
             let control = if self.kind == Kind::Csv {
-                editor(FIRST, field.label, self.first, value, handlers[i]).height(96)
+                editor(FIRST, field.placeholder, self.first, value, handlers[i])
+                    .control_style(ControlStyle {
+                        accessibility_label: Some(field.label.into()),
+                        ..appearance::field_style(true, None)
+                    })
+                    .height(csv_height)
             } else {
                 let submit = if i + 1 < form.fields.len() {
                     Command::Focus(INPUTS[i + 1])
@@ -122,7 +128,11 @@ impl Life {
                 parts.push(
                     column([caption, control])
                         .gap(4)
-                        .height(if self.kind == Kind::Csv { 118 } else { 56 }),
+                        .height(if self.kind == Kind::Csv {
+                            csv_height + 22
+                        } else {
+                            56
+                        }),
                 );
             }
         }
@@ -131,7 +141,7 @@ impl Life {
             .height(34);
         if self.kind == Kind::Csv {
             parts.push(submit);
-            return column(parts).height(158).gap(6);
+            return column(parts).height(csv_height + 62).gap(6);
         }
         if narrow {
             let count = u16::try_from(parts.len()).expect("bounded fields");
@@ -355,7 +365,9 @@ impl Sidebar {
                 if life.panel == Panel::Entries {
                     if let Some(summary) = &life.summary {
                         parts.push(document("life-summary", "Summary", summary.clone()).height(
-                            if short {
+                            if short && life.kind == Kind::Csv {
+                                58
+                            } else if short {
                                 36
                             } else if narrow {
                                 76

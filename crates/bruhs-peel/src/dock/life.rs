@@ -386,6 +386,11 @@ impl Sidebar {
             return;
         }
         let mut summary = TextBuffer::default();
+        if life.kind == Kind::Csv {
+            summary.push("Paste local rows as merchant, category, signed amount, optional note. Nothing is uploaded.");
+            life.summary = Some(summary.snapshot().start_at_top(true));
+            return;
+        }
         let totals = if finance {
             finance::summary(&data)
         } else {

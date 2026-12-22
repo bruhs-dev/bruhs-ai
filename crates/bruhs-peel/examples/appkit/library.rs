@@ -13,6 +13,9 @@ use std::{
     time::{Duration, Instant},
 };
 
+#[path = "library/ledger.rs"]
+mod ledger;
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Probe {
     Read,
@@ -20,6 +23,7 @@ pub enum Probe {
     People,
     Meetings,
     Life,
+    Ledger,
     Licenses,
 }
 
@@ -122,7 +126,7 @@ pub fn run(probe: Probe) -> std::io::Result<()> {
                 &window,
                 match probe {
                     Probe::Meetings => "Meetings",
-                    Probe::Life => "Life",
+                    Probe::Life | Probe::Ledger => "Life",
                     Probe::People => "People",
                     Probe::Read | Probe::Write => "Knowledge",
                     Probe::Licenses => unreachable!(),
@@ -166,6 +170,14 @@ pub fn run(probe: Probe) -> std::io::Result<()> {
                         });
                     },
                 );
+            });
+            return;
+        }
+        if probe == Probe::Ledger {
+            ledger::run(move || {
+                drop(root);
+                println!("AppKit Life ledger passed");
+                std::process::exit(0);
             });
             return;
         }
