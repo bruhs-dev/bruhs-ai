@@ -497,7 +497,9 @@ fn advance(step: Step, directory: &Path) -> Option<Step> {
             Some(Step::Sent)
         }
         Step::Sent => {
-            assert!(editor().string().is_empty());
+            if !editor().string().is_empty() {
+                return Some(step);
+            }
             let history = control(window, "linked-history")
                 .downcast::<NSTextView>()
                 .expect("history")

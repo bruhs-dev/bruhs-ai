@@ -650,7 +650,8 @@ impl TextSnapshot {
             .then_some(previous.end)
     }
 
-    pub fn same_text(&self, other: &Self) -> bool {
+    #[cfg(any(test, all(target_os = "ios", feature = "native")))]
+    pub(crate) fn same_text(&self, other: &Self) -> bool {
         self.end == other.end
             && (Rc::ptr_eq(&self.data, &other.data) || *self.slice(0) == *other.slice(0))
     }
