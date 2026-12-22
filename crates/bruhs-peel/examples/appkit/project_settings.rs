@@ -268,7 +268,13 @@ impl Scene {
                     .expect("path input");
                 assert_eq!(
                     field.stringValue().to_string(),
-                    format!("{}/Orchard West/", root.display())
+                    format!(
+                        "{}/",
+                        root.join("Orchard West")
+                            .canonicalize()
+                            .expect("selected folder")
+                            .display()
+                    )
                 );
                 capture(w, &self.dir, "entered");
                 type_field(w, key, root.join("Orch").to_str().expect("path"));
