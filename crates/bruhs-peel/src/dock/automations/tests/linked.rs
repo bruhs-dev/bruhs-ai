@@ -172,3 +172,63 @@ fn saved_thread_prefers_a_linked_desktop_chat_and_preserves_its_draft() {
     assert_eq!(session.take_focus(), Some("draft"));
     assert_eq!(host.sent.load(Ordering::SeqCst), 0);
 }
+
+#[test]
+fn apple_schedule_pending_reply_refreshes_in_place_and_keeps_the_next_draft() {
+    let host = linked();
+    let mut ui = view(&host);
+    ui.resize(640., 480.);
+    change(&mut ui, "automation-message", "How many trees?");
+    press(&mut ui, "automation-thread-send");
+    finish(&mut ui);
+    let mut timers = ui.take_requests();
+    assert_eq!(
+        timers.len(),
+        1,
+        "Pending replies must refresh without pressing Refresh"
+    );
+    assert!(timers[0].delay().is_some());
+    let text = doc(&ui, "automation-messages");
+    assert!(text.contains("How many trees?") && text.ends_with("Waiting for a reply\n"));
+    assert!(
+        ui.node("automation-messages").unwrap().bounds.x
+            >= f64::from(bruhs_ui::tokens::SIDEBAR_WIDTH)
+    );
+    change(&mut ui, "automation-message", "Which orchard?");
+    let mut saved = host.snapshot().unwrap();
+    saved.runs[0].status = RunStatus::Completed;
+    saved.runs[0].result = Some("Twelve trees.".into());
+    *host.snapshot.lock().unwrap() = saved;
+    assert!(ui.complete(timers.pop().unwrap().run().unwrap()));
+    finish(&mut ui);
+    let text = doc(&ui, "automation-messages");
+    assert!(text.contains("Twelve trees.") && !text.contains("Waiting for a reply"));
+    assert_eq!(draft(&ui), "Which orchard?");
+    assert!(ui.take_requests().is_empty());
+    assert_eq!(host.sent.load(Ordering::SeqCst), 1);
+}
+
+#[test]
+fn scheduled_thread_switching_tabs_cancels_background_results_and_preserves_the_new_draft() {
+    let host = linked();
+    let mut ui = view(&host);
+    change(&mut ui, "automation-message", "How many trees?");
+    press(&mut ui, "automation-thread-send");
+    let result = ui.take_requests().pop().unwrap().run().unwrap();
+    change(&mut ui, "automation-message", "Next question");
+    press(&mut ui, "automation-tab-agents");
+    assert!(ui.node("automation-message").is_none());
+    assert!(ui.complete(result));
+    press(&mut ui, "automation-tab-scheduled");
+    press(&mut ui, LIST);
+    press(&mut ui, "automation-open-thread");
+    finish(&mut ui);
+    assert_eq!(draft(&ui), "Next question");
+    let timer = ui.take_requests().pop().unwrap().run().unwrap();
+    assert!(ui.complete(timer));
+    let update = ui.take_requests().pop().unwrap().run().unwrap();
+    press(&mut ui, "automation-thread-back");
+    assert!(!ui.complete(update));
+    assert!(ui.take_requests().is_empty());
+    assert_eq!(host.sent.load(Ordering::SeqCst), 1);
+}

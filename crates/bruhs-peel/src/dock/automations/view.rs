@@ -121,6 +121,13 @@ impl Sidebar {
 
     pub(in crate::dock) fn automation_view(&self, compact: bool, bounds: Rect) -> View<Action> {
         let page = &self.dock.automations;
+        if let Some(main) = page.conversations.view() {
+            return row((self.visible && !compact)
+                .then(|| self.sidebar(false))
+                .into_iter()
+                .chain([main]))
+            .gap(0);
+        }
         let narrow = compact || (cfg!(target_os = "macos") && self.visible && bounds.width < 840.);
         let mut children = vec![row([
             self.dock_back(compact),
@@ -440,9 +447,6 @@ impl Editor {
 
 impl Automations {
     pub(in crate::dock) fn dialog(&self, bounds: Rect) -> Option<Dialog<Action>> {
-        if let Some(dialog) = self.conversations.dialog(bounds) {
-            return Some(dialog);
-        }
         let form = self.editor.as_ref()?;
         if let Some(picker) = &form.thread_picker {
             return Some(picker.dialog(bounds, form.selected_thread().is_some()));

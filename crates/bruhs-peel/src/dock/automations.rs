@@ -90,6 +90,9 @@ pub(crate) struct Automations {
 
 impl Automations {
     pub(super) fn cancel(&self) -> Option<Action> {
+        if let Some(back) = self.conversations.back() {
+            return Some(back);
+        }
         self.active.map(|_| {
             edit(if self.history {
                 Edit::History
@@ -99,7 +102,7 @@ impl Automations {
         })
     }
     pub(super) fn editing(&self) -> bool {
-        self.editor.is_some() || self.conversations.visible()
+        self.editor.is_some()
     }
     fn task(&self) -> Option<AutomationSetup> {
         let snapshot = self.data.remote.as_ref()?;
@@ -382,6 +385,7 @@ impl Sidebar {
         self.load_automations(cx);
     }
     pub(super) fn load_automations(&mut self, cx: &mut Context<Action>) {
+        self.dock.automations.leave_conversation(cx);
         let routine = self.dock.automations.routine.clone();
         let path = if routine.is_some() {
             None
@@ -411,6 +415,11 @@ impl Sidebar {
         });
     }
     pub(super) fn automation_event(&mut self, event: Edit, cx: &mut Context<Action>) {
+        if let Edit::Conversation(ref change) = event {
+            if self.dock.automations.returned(change, cx) {
+                return;
+            }
+        }
         let routine = self.dock.page == Page::Crew
             && self.dock.crew.routine_agent().is_some()
             && self.dock.crew.routine_agent() == self.dock.automations.routine.as_ref();
@@ -424,7 +433,11 @@ impl Sidebar {
             return;
         }
         if self.dock.automations.conversations.visible() {
-            return;
+            if matches!(event, Edit::Tab(_)) {
+                self.dock.automations.leave_conversation(cx);
+            } else {
+                return;
+            }
         }
         let writable =
             self.can_change_automations() && (!routine || self.dock.crew.routines_writable());

@@ -208,6 +208,7 @@ enum Step {
     Thread,
     Draft,
     Sent,
+    Replied,
     Reopened,
     Deleted,
 }
@@ -225,7 +226,7 @@ fn advance(step: Step, directory: &Path, host: &Host) -> Option<Step> {
         Step::Threads => "automation-threads",
         Step::Detail | Step::Running | Step::Paused | Step::Manual => "automation-toggle",
         Step::History => "automation-detail",
-        Step::Thread | Step::Draft | Step::Sent => "automation-message",
+        Step::Thread | Step::Draft | Step::Sent | Step::Replied => "automation-message",
         Step::Reopened => "automation-list",
         Step::Deleted => "automation-empty",
     };
@@ -626,7 +627,38 @@ fn advance(step: Step, directory: &Path, host: &Host) -> Option<Step> {
             assert_eq!(transcript.matches(REPLY).count(), 1, "{transcript}");
             assert!(transcript.contains(PROMPT));
             assert!(!transcript.contains("private sibling result"));
+            assert_eq!(transcript.matches("Waiting for a reply").count(), 2);
             capture(window, directory, "thread-reply");
+            let field = control(window, "automation-message")
+                .downcast::<NSTextView>()
+                .expect("composer");
+            assert!(window.firstResponder().as_deref() == Some(&*field));
+            replace(&field, "Which row?");
+            let mut saved = host.saved.lock().expect("synthetic store");
+            for run in &mut saved.runs {
+                run.status = bruhs_models::reactive::RunStatus::Completed;
+            }
+            saved.runs[1].result = Some("Check the three trees near the gate.".into());
+            drop(saved);
+            Some(Step::Replied)
+        }
+        Step::Replied => {
+            let transcript = control(window, "automation-messages")
+                .downcast::<NSTextView>()
+                .expect("updated conversation")
+                .string()
+                .to_string();
+            if !transcript.contains("near the gate") {
+                return Some(step);
+            }
+            assert!(!transcript.contains("Waiting for a reply"));
+            assert_eq!(transcript.matches(REPLY).count(), 1);
+            let field = control(window, "automation-message")
+                .downcast::<NSTextView>()
+                .expect("draft after update");
+            assert_eq!(field.string().to_string(), "Which row?");
+            assert!(window.firstResponder().as_deref() == Some(&*field));
+            capture(window, directory, "thread-updated");
             press(window, "automation-thread-back");
             window.setContentSize(objc2_foundation::NSSize::new(1280., 820.));
             press(window, "automation-chat");
@@ -736,7 +768,7 @@ pub(super) fn run(directory: PathBuf) -> std::io::Result<()> {
             directory,
             host,
             Step::Chat,
-            Instant::now() + Duration::from_secs(12),
+            Instant::now() + Duration::from_secs(20),
         )
     });
     peel::run("Peel checks", 1280, 820, model)

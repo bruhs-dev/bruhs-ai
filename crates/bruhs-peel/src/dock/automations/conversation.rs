@@ -7,6 +7,8 @@ use bruhs_models::{
 use peel::{document, editor, TextBuffer};
 use std::collections::HashSet;
 
+const TICK: Key = "automation-chat-tick";
+const UPDATE: Key = "automation-chat-update";
 const READ_PAGE: Key = "automation-chat-page";
 const SEND: Key = "automation-chat-send";
 const MESSAGE: Key = "automation-message";
@@ -25,6 +27,8 @@ pub(crate) enum Change {
     Back,
     Refresh,
     Earlier,
+    Check(u64),
+    Updated(u64, Result<Arc<Vec<ReactiveRun>>, String>),
     Loaded(u64, Option<String>, Result<Arc<Vec<ReactiveRun>>, String>),
     Draft(String),
     Send(u64),
@@ -39,6 +43,7 @@ fn action_for(change: Change) -> Action {
 pub(super) struct Conversations {
     open: Option<Chat>,
     drafts: Vec<(Link, String)>,
+    detached: Option<(u64, Link)>,
 }
 
 struct Chat {
@@ -82,11 +87,14 @@ impl Automations {
 
     pub(super) fn open_thread_button(&self) -> Option<View<Action>> {
         let link = self.link()?;
-        Some(button(
-            "automation-open-thread",
-            "Open thread",
-            action_for(Change::Open(link)),
-        ))
+        Some(
+            button(
+                "automation-open-thread",
+                "Open thread",
+                action_for(Change::Open(link)),
+            )
+            .enabled(self.conversations.detached.is_none()),
+        )
     }
 
     fn read_messages(&mut self, earlier: bool, cx: &mut Context<Action>) {
@@ -107,6 +115,7 @@ impl Automations {
         let data = self.data.clone();
         let link = chat.link.clone();
         let id = chat.id;
+        chat.stop_updates(cx);
         chat.reading = true;
         chat.error = None;
         cx.latest(READ_PAGE, move || {
@@ -123,13 +132,33 @@ impl Automations {
         };
         match change {
             Change::Back if !chat.sending => {
-                cx.cancel(READ_PAGE);
-                let chat = self.conversations.open.take().expect("open thread");
-                if !chat.draft.is_empty() {
-                    self.conversations.drafts.push((chat.link, chat.draft));
-                }
+                self.leave_conversation(cx);
                 cx.focus("automation-open-thread");
             }
+            Change::Check(id) if id == chat.id && !chat.reading && !chat.sending && chat.ready => {
+                let Some(host) = self.host.clone() else {
+                    return;
+                };
+                let link = chat.link.clone();
+                let data = self.data.clone();
+                cx.latest(UPDATE, move || {
+                    action_for(Change::Updated(
+                        id,
+                        link.page(host.as_ref(), &data, None).map(Arc::new),
+                    ))
+                });
+            }
+            Change::Updated(id, result) if id == chat.id => match result {
+                Ok(page) => {
+                    chat.apply_update(Arc::unwrap_or_clone(page));
+                    chat.watch(cx);
+                }
+                Err(error) => {
+                    cx.announce(&error);
+                    chat.error = Some(error);
+                    chat.ready = false;
+                }
+            },
             Change::Refresh | Change::Earlier => {
                 self.read_messages(matches!(change, Change::Earlier), cx)
             }
@@ -152,6 +181,7 @@ impl Automations {
                         }
                         chat.ready = true;
                         chat.render();
+                        chat.watch(cx);
                         if before.is_none() && chat.writable {
                             cx.focus(MESSAGE);
                         }
@@ -173,6 +203,7 @@ impl Automations {
                 let draft = chat.draft.clone();
                 let data = self.data.clone();
                 chat.error = None;
+                chat.stop_updates(cx);
                 chat.sending = cx.submit(SEND, move || {
                     let result = link.reply(host.as_ref(), &data, draft).map(Arc::new);
                     action_for(Change::Sent(id, result))
@@ -187,6 +218,7 @@ impl Automations {
                         }
                         chat.runs.insert(0, Arc::unwrap_or_clone(run));
                         chat.render();
+                        chat.watch(cx);
                         cx.announce("Message sent.");
                         cx.focus(MESSAGE);
                     }
@@ -201,12 +233,55 @@ impl Automations {
     }
 }
 
+impl Automations {
+    pub(in crate::dock) fn leave_conversation(&mut self, cx: &mut Context<Action>) {
+        if let Some(chat) = self.conversations.open.take() {
+            chat.stop_updates(cx);
+            cx.cancel(READ_PAGE);
+            if chat.sending {
+                self.conversations.detached = Some((chat.id, chat.link.clone()));
+            }
+            if !chat.draft.is_empty() {
+                self.conversations.drafts.push((chat.link, chat.draft));
+            }
+        }
+    }
+    pub(super) fn returned(&mut self, change: &Change, cx: &mut Context<Action>) -> bool {
+        let Change::Sent(id, receipt) = change else {
+            return false;
+        };
+        let state = &mut self.conversations;
+        let Some((pending, link)) = state.detached.as_ref() else {
+            return false;
+        };
+        if id != pending {
+            return false;
+        }
+        match receipt {
+            Ok(run) => {
+                state.drafts.retain(|(saved, text)| {
+                    saved != link || run.owner_message.as_ref() != Some(text)
+                });
+                cx.announce("Message sent.");
+            }
+            Err(error) => cx.announce(error),
+        }
+        state.detached = None;
+        true
+    }
+}
+
 impl Sidebar {
     pub(super) fn scheduled_chat(&mut self, change: Change, cx: &mut Context<Action>) {
         let writable = self.can_change_automations();
         let page = &mut self.dock.automations;
         if let Change::Open(link) = change {
-            if page.loading || page.editing() || page.link().as_ref() != Some(&link) {
+            if page.loading
+                || page.editing()
+                || page.conversations.visible()
+                || page.conversations.detached.is_some()
+                || page.link().as_ref() != Some(&link)
+            {
                 return;
             }
             let thread = link.thread.as_str();
@@ -354,6 +429,46 @@ impl Link {
 }
 
 impl Chat {
+    fn stop_updates(&self, cx: &mut Context<Action>) {
+        cx.cancel(TICK);
+        cx.cancel(UPDATE);
+    }
+    fn watch(&self, cx: &mut Context<Action>) {
+        if self
+            .runs
+            .iter()
+            .take(HISTORY_LIMIT)
+            .any(|run| matches!(run.status, RunStatus::Queued | RunStatus::Running))
+        {
+            cx.after(
+                TICK,
+                std::time::Duration::from_secs(3),
+                action_for(Change::Check(self.id)),
+            );
+        }
+    }
+    fn apply_update(&mut self, mut newest: Vec<ReactiveRun>) {
+        if newest.len() < HISTORY_LIMIT {
+            self.cursor = None;
+        } else if let Some(end) = newest.last() {
+            if let Some(i) = self.runs.iter().position(|old| old.id == end.id) {
+                let seen: HashSet<_> = newest.iter().map(|run| run.id.as_str()).collect();
+                let extra: Vec<_> = self.runs[i + 1..]
+                    .iter()
+                    .filter(|old| !seen.contains(old.id.as_str()))
+                    .cloned()
+                    .collect();
+                newest.extend(extra);
+            } else {
+                self.cursor = Some(end.id.clone());
+            }
+        }
+        if self.runs != newest {
+            self.runs = newest;
+            self.render();
+        }
+    }
+
     fn can_send(&self) -> bool {
         self.ready
             && self.writable
@@ -381,12 +496,16 @@ impl Chat {
                     pending,
                     ..
                 } => {
-                    let name = caption.as_deref().unwrap_or(if pending {
-                        "You · Pending"
-                    } else {
-                        "You"
-                    });
-                    prose::owner(&mut text, name, &body);
+                    prose::owner(&mut text, caption.as_deref().unwrap_or("You"), &body);
+                    if pending {
+                        text.set_paragraph(Some(peel::Paragraph {
+                            right_aligned: true,
+                            line_height: 18,
+                            ..Default::default()
+                        }));
+                        text.push_styled("Waiting for a reply\n", appearance::theme().secondary);
+                        text.set_paragraph(None);
+                    }
                 }
                 TranscriptItem::Bruh {
                     text: body,
@@ -417,25 +536,55 @@ impl Conversations {
     pub(super) fn visible(&self) -> bool {
         self.open.is_some()
     }
-    pub(super) fn dialog(&self, bounds: Rect) -> Option<Dialog<Action>> {
+    pub(super) fn back(&self) -> Option<Action> {
+        self.open.as_ref().map(|_| action_for(Change::Back))
+    }
+    pub(super) fn view(&self) -> Option<View<Action>> {
         let chat = self.open.as_ref()?;
         let theme = appearance::theme();
-        let back = action_for(Change::Back);
-        let mut children = vec![row([
-            button("automation-thread-back", "Back", back.clone())
-                .enabled(!chat.sending)
-                .width(68),
-            heading("automation-thread-title", chat.title.clone()),
+        let controls = row([
+            button(
+                "automation-thread-back",
+                "Back to task",
+                action_for(Change::Back),
+            )
+            .enabled(!chat.sending)
+            .height(32)
+            .width(96)
+            .icon(appearance::icon(icons::ARROW_LEFT, "").bytes),
+            spacer(),
             button(
                 "automation-thread-refresh",
                 "Refresh",
                 action_for(Change::Refresh),
             )
             .enabled(!chat.sending && !chat.reading)
-            .width(84),
+            .height(32)
+            .width(84)
+            .icon(appearance::icon(icons::REFRESH, "").bytes),
         ])
-        .height(36)
-        .gap(8)];
+        .center_items()
+        .height(44)
+        .padding_xy(12, 0);
+        let rule = || {
+            spacer()
+                .height(1)
+                .background(appearance::pane_border(theme.window))
+        };
+        let title =
+            label("automation-thread-title", chat.title.clone()).control_style(ControlStyle {
+                text: peel::TextStyle {
+                    font: theme.heading.font,
+                    ..theme.body
+                },
+                ..Default::default()
+            });
+        let mut children = vec![
+            controls,
+            rule(),
+            row([title]).height(36).padding_xy(24, 0).center_items(),
+            rule(),
+        ];
         if let Some(error) = &chat.error {
             children.push(view::note("automation-thread-error", error).height(48));
         }
@@ -452,14 +601,29 @@ impl Conversations {
                 .enabled(!chat.sending),
             );
         }
-        children.push(document(
-            "automation-messages",
-            "Scheduled conversation",
-            chat.text.clone(),
-        ));
+        children.push(
+            row([
+                spacer(),
+                document(
+                    "automation-messages",
+                    "Scheduled conversation",
+                    chat.text.clone(),
+                )
+                .control_style(ControlStyle {
+                    fill: Some(theme.window),
+                    text_padding: Some((0, 10)),
+                    ..Default::default()
+                })
+                .width(720),
+                spacer(),
+            ])
+            .gap(0)
+            .padding_xy(24, 8),
+        );
+        children.push(rule());
         if chat.writable {
             let send = action_for(Change::Send(chat.id));
-            let field = editor(MESSAGE, "Message this thread", chat.id, &chat.draft, |s| {
+            let field = editor(MESSAGE, "Message", chat.id, &chat.draft, |s| {
                 action_for(Change::Draft(s))
             })
             .on_submit(send.clone())
@@ -470,19 +634,31 @@ impl Conversations {
             });
             children.push(
                 row([
-                    field,
-                    button(
-                        "automation-thread-send",
-                        if chat.sending { "Sending…" } else { "Send" },
-                        send,
-                    )
-                    .width(88)
-                    .enabled(chat.can_send())
-                    .background(theme.selection)
-                    .corner_radius(8),
+                    spacer(),
+                    row([
+                        field,
+                        column([
+                            spacer(),
+                            button(
+                                "automation-thread-send",
+                                if chat.sending { "Sending…" } else { "Send" },
+                                send,
+                            )
+                            .height(30)
+                            .enabled(chat.can_send())
+                            .background(theme.selection)
+                            .corner_radius(8),
+                        ])
+                        .gap(0)
+                        .width(if chat.sending { 84 } else { 50 }),
+                    ])
+                    .gap(8)
+                    .width(720),
+                    spacer(),
                 ])
-                .height(62)
-                .gap(8),
+                .height(86)
+                .padding_xy(24, 15)
+                .gap(0),
             );
         } else {
             children.push(
@@ -493,21 +669,6 @@ impl Conversations {
                 .height(34),
             );
         }
-        let width = (bounds.width - 24.).clamp(0., 780.);
-        let height = (bounds.height - 24.).clamp(0., 720.);
-        Some(Dialog {
-            bounds: Rect {
-                x: (bounds.width - width) * 0.5,
-                y: (bounds.height - height) * 0.5,
-                width,
-                height,
-            },
-            body: column(children)
-                .padding(16)
-                .gap(8)
-                .background(theme.surface)
-                .corner_radius(14),
-            dismiss: back,
-        })
+        Some(column(children).gap(0))
     }
 }
