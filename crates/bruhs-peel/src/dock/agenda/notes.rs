@@ -5,6 +5,8 @@ mod retained;
 use bruhs_models::Meeting;
 use std::path::PathBuf;
 
+const APPLIED: &str =
+    "Changes applied locally. Check workspace save status before closing the app.";
 const READ: Key = "note-recording-read";
 const CANCEL: Key = "note-recording-cancel";
 const KEEP: Key = "note-keep-editing";
@@ -23,6 +25,7 @@ pub(crate) enum Command {
     Save(u64),
     Close(u64),
     Delete(u64),
+    DecideDelete(u64, bool),
     Pause(u64),
     Resume(u64),
     Edit(u64, bool),
@@ -55,6 +58,8 @@ pub(super) struct State {
     sequence: u64,
     available: Option<(String, f64)>,
     discard: bool,
+    review: u64,
+    applied_editor: Option<u64>,
 }
 
 impl State {
@@ -70,6 +75,7 @@ impl State {
         }
         *self = Self {
             retained: self.retained.take(),
+            review: self.review,
             sequence: self.sequence.wrapping_add(1),
             ..Self::default()
         };
@@ -125,6 +131,7 @@ impl State {
         cx: &mut Context<Action>,
     ) -> bool {
         if matches!(form, Form::Note(note) if self.dirty(note, filing)) {
+            self.review = self.review.wrapping_add(1);
             self.discard = true;
             cx.focus(KEEP);
             return true;
@@ -148,14 +155,14 @@ impl State {
             return None;
         }
         let (heading_text, dismiss, controls) = if self.discard {
-            let keep = action(Command::Keep(self.sequence));
+            let keep = action(Command::Keep(self.review));
             let mut choices = vec![button(KEEP, "Keep editing", keep.clone())];
             if self.detail.is_some() {
                 choices.push(
                     button(
                         "note-pause",
                         "Keep draft",
-                        action(Command::Pause(self.sequence)),
+                        action(Command::Pause(self.review)),
                     )
                     .accessibility("Keep draft until the app closes"),
                 );
@@ -163,7 +170,7 @@ impl State {
             choices.push(appearance::destructive(
                 "note-discard",
                 "Discard",
-                action(Command::Discard(self.sequence)),
+                action(Command::Discard(self.review)),
             ));
             ("Discard changes to this note?", keep, row(choices).gap(8))
         } else {
@@ -265,6 +272,14 @@ impl State {
 }
 
 impl Agenda {
+    pub(super) fn deletion_decision(&self, delete: bool) -> Action {
+        if self.confirm && self.viewing_note() {
+            action(Command::DecideDelete(self.link.review, delete))
+        } else {
+            edit(if delete { Edit::Confirm } else { Edit::Cancel })
+        }
+    }
+
     fn note_recording(&self) -> Option<&str> {
         match &self.form {
             Some(Form::Note(note)) => note.recording_id.as_deref(),
@@ -304,6 +319,9 @@ impl Sidebar {
         let writable = self.local_writable();
         let path = self.dock.library.source.clone();
         let a = &mut self.dock.agenda;
+        if a.viewing_note() && a.folder_open() && !matches!(cmd, Command::Loaded(..)) {
+            return;
+        }
         let recording = a.note_recording().map(str::to_owned);
         let inline = a.inline_note();
         let link = &mut a.link;
@@ -361,16 +379,16 @@ impl Sidebar {
                     _ => cx.announce("The recording or workspace changed. No note was saved."),
                 }
             }
-            Command::Pause(sequence) if link.discard && sequence == link.sequence && writable => {
+            Command::Pause(review) if link.discard && review == link.review && writable => {
                 if let Some(path) = link.workspace.clone() {
                     a.retain_note(path, cx);
                 }
             }
-            Command::Keep(sequence) if link.discard && sequence == link.sequence => {
+            Command::Keep(review) if link.discard && review == link.review => {
                 link.discard = false;
                 cx.focus("agenda-title");
             }
-            Command::Discard(sequence) if link.discard && sequence == link.sequence => {
+            Command::Discard(review) if link.discard && review == link.review => {
                 a.finish_editor(cx)
             }
             Command::Cancel(sequence)
@@ -386,6 +404,15 @@ impl Sidebar {
                     a.history.restore_focus(cx);
                 }
             }
+            Command::DecideDelete(review, delete)
+                if review == link.review
+                    && a.confirm
+                    && link.detail.is_some()
+                    && !link.blocked()
+                    && (!delete || (writable && path == link.workspace)) =>
+            {
+                self.update_form(if delete { Edit::Confirm } else { Edit::Cancel }, true, cx);
+            }
             _ if link.blocked()
                 || a.confirm
                 || (link.detail.is_some() && a.history.summary.is_some()) => {}
@@ -400,7 +427,10 @@ impl Sidebar {
                     Command::Close(_) => Edit::Cancel,
                     _ if !writable || path != link.workspace => return,
                     Command::Save(_) => Edit::Save,
-                    _ => Edit::Delete,
+                    _ => {
+                        link.review = link.review.wrapping_add(1);
+                        Edit::Delete
+                    }
                 };
                 self.update_form(intent, true, cx);
             }

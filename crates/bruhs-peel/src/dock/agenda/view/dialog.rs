@@ -86,7 +86,7 @@ impl Agenda {
         let cancel = button(
             "agenda-cancel",
             if read_only { "Close" } else { "Cancel" },
-            edit(Edit::Cancel),
+            self.deletion_decision(false),
         );
         let mut actions = vec![];
         if read_only {
@@ -114,7 +114,7 @@ impl Agenda {
             fields.push(label("agenda-question", format!("Delete “{title}”?")));
             actions.extend([
                 cancel,
-                button("agenda-confirm", "Delete", edit(Edit::Confirm)),
+                button("agenda-confirm", "Delete", self.deletion_decision(true)),
             ]);
         } else {
             if let Form::Note(note) = form {
@@ -228,7 +228,7 @@ impl Agenda {
                 .padding(16)
                 .background(appearance::theme().surface)
                 .corner_radius(14),
-            dismiss: edit(Edit::Cancel),
+            dismiss: self.deletion_decision(false),
         })
     }
 }

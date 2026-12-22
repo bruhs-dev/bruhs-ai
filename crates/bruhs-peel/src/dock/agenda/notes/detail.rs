@@ -6,19 +6,34 @@ const CLOSE: Key = "note-back";
 pub(super) struct Detail {
     id: String,
     created: i64,
-    body: TextSnapshot,
+    body: std::cell::RefCell<Option<(TextStyle, TextSnapshot)>>,
 }
 
 impl Detail {
     fn new(note: &MeetingNote) -> Self {
-        let mut body = TextBuffer::default();
-        body.push(&note.body);
         Self {
             id: note.id.clone(),
             created: note.created_at,
-            body: body.snapshot(),
+            body: Default::default(),
         }
     }
+    fn snapshot(&self, note: &MeetingNote, style: TextStyle) -> TextSnapshot {
+        if let Some((previous, snapshot)) = self.body.borrow().as_ref() {
+            if *previous == style {
+                return snapshot.clone();
+            }
+        }
+        let mut body = TextBuffer::default();
+        body.set_paragraph(Some(peel::Paragraph {
+            line_height: 21,
+            ..Default::default()
+        }));
+        body.push_styled(&note.body, style);
+        let snapshot = body.snapshot();
+        self.body.replace(Some((style, snapshot.clone())));
+        snapshot
+    }
+
     fn current<'a>(&self, notes: &'a [MeetingNote]) -> Option<&'a MeetingNote> {
         MeetingNote::find_unique(notes, &self.id)
             .ok()
@@ -78,11 +93,26 @@ impl Agenda {
         if let Some(note) = self.saved_note() {
             self.link.detail = Some(Detail::new(note));
             self.link.discard = false;
+            self.link.applied_editor = None;
             cx.focus(BODY);
         } else {
             self.back_to_notes(cx);
         }
         true
+    }
+
+    pub(in crate::dock::agenda) fn continue_note_edit(&mut self, cx: &mut Context<Action>) {
+        let Some(note) = self.saved_note() else {
+            self.finish_editor(cx);
+            return;
+        };
+        let draft = MeetingNoteDraft::edit(note);
+        self.link.detail = Some(Detail::new(note));
+        self.link.applied_editor.get_or_insert(self.editor_id);
+        self.editor_id += 1;
+        self.begin_filing(draft.id.clone(), false);
+        self.form = Some(Form::Note(draft));
+        cx.announce(APPLIED);
     }
 
     pub(super) fn edit_saved_note(&mut self, folders: bool, cx: &mut Context<Action>) {
@@ -158,6 +188,7 @@ impl Sidebar {
         ));
         toolbar.push(spacer());
         let inline = a.inline_note();
+        let failed = self.live.as_ref().is_some_and(|live| live.failed_save());
         let mut content = Vec::new();
         if let Some(note) = note {
             let writable = self.local_writable();
@@ -200,7 +231,7 @@ impl Sidebar {
                 ));
             }
             if inline {
-                a.inline_editor(width, writable, &mut content);
+                a.inline_editor(width, writable, failed, &mut content);
             }
             content.push(
                 heading("note-title", &note.title)
@@ -213,7 +244,7 @@ impl Sidebar {
                         ..Default::default()
                     })
                     .accessibility(&note.title)
-                    .height(30),
+                    .height(27),
             );
             let edited = wall(note.updated_at).map_or_else(String::new, |at| {
                 format!(
@@ -233,7 +264,7 @@ impl Sidebar {
                         })
                         .width(16),
                     label("note-edited", format!("Edited {edited}")).control_style(ControlStyle {
-                        text: theme.secondary,
+                        text: appearance::small_action(),
                         ..Default::default()
                     }),
                 ])
@@ -258,14 +289,18 @@ impl Sidebar {
                 );
             }
             content.push(spacer().height(8));
-            let body = document(BODY, "Meeting note content", detail.body.clone()).control_style(
-                ControlStyle {
+            let text = TextStyle {
+                font: appearance::neon(),
+                size: 14,
+                ..theme.body
+            };
+            let body = document(BODY, "Meeting note content", detail.snapshot(note, text))
+                .control_style(ControlStyle {
                     fill: Some(theme.window),
                     text_padding: Some((0, 0)),
-                    text: theme.body,
+                    text,
                     ..Default::default()
-                },
-            );
+                });
             content.push(if inline {
                 let lines = note.body.lines().take(14).fold(0u16, |n, line| {
                     n.saturating_add(appearance::wrapped_lines(line, width.min(760.) - 32., 9.))
@@ -293,7 +328,7 @@ impl Sidebar {
             )),
         ];
         let body = column(content)
-            .padding_xy(16, if bounds.height < 480. { 16 } else { 30 })
+            .padding_xy(16, if bounds.height < 480. { 16 } else { 34 })
             .gap(6);
         let body = if inline {
             body.scroll_y_fit("note-editor-scroll")
@@ -306,7 +341,7 @@ impl Sidebar {
         } else {
             body
         });
-        if self.live.as_ref().is_some_and(|live| live.failed_save()) {
+        if failed {
             page.push(button("retry-save", "Save failed, retry", Action::RetrySave).height(32));
         }
         if let Some(error) = a.error.filter(|_| a.form.is_none()) {

@@ -341,7 +341,11 @@ impl Sidebar {
             a.error = Some(message);
             return;
         }
-        a.finish_editor(cx);
+        if a.inline_note() {
+            a.continue_note_edit(cx);
+        } else {
+            a.finish_editor(cx);
+        }
         a.refresh(meetings, &self.dock.board.items);
         self.schedule_checkpoint(cx, false);
     }

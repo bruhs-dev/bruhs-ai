@@ -171,6 +171,10 @@ impl Scene {
                     return Some(step);
                 }
                 assert!(find_control(w, "note-recording").is_none());
+                assert!(find_control(w, "note-restore-link").is_none());
+                control(w, "note-save-status");
+                press(w, "agenda-cancel");
+                assert!(w.firstResponder().as_deref() == Some(&*control(w, "note-content")));
                 escape();
             }
             15 => {
@@ -190,6 +194,23 @@ impl Scene {
                     .expect("note body");
                 assert!(w.firstResponder().as_deref() == Some(&*content));
                 assert!(content.string().to_string().contains("Jules"));
+                // SAFETY: The AppKit view owns its nonempty fixture storage. No effective range is requested.
+                let font = unsafe {
+                    content
+                        .textStorage()
+                        .expect("saved note storage")
+                        .attribute_atIndex_effectiveRange(
+                            objc2_app_kit::NSFontAttributeName,
+                            0,
+                            std::ptr::null_mut(),
+                        )
+                        .expect("saved note font")
+                        .downcast::<objc2_app_kit::NSFont>()
+                        .expect("font type")
+                };
+                assert_eq!(font.fontName().to_string(), "MonaspaceNeon-Regular");
+                assert_eq!(font.pointSize(), 14.);
+                println!("AppKit verified the saved note uses the 14 pt Neon interface fallback");
                 assert_eq!(
                     NSAccessibility::accessibilityLabel(&*content)
                         .expect("note name")
@@ -337,11 +358,64 @@ impl Scene {
                 assert_eq!(notes[2]["id"], "april");
                 assert_eq!(notes[1]["body"], "Leave the existing plan alone.");
                 assert!(notes[2]["recording_id"].is_null());
+                let editor = control(w, "agenda-body")
+                    .downcast::<NSTextView>()
+                    .expect("saved editor");
+                let contents = || {
+                    control(w, "note-content")
+                        .downcast::<NSTextView>()
+                        .expect("saved content")
+                        .string()
+                        .to_string()
+                };
+                let text = "Wednesday planting list 🍊";
+                assert_eq!(contents(), text);
+                assert_eq!(editor.string().to_string(), text);
+                let status = control(w, "note-save-status")
+                    .downcast::<NSTextField>()
+                    .expect("save status");
+                assert!(status.stringValue().to_string().contains("applied locally"));
+                assert!(status.visibleRect().size.height >= 18.);
+                snap("saved");
+                assert!(w.makeFirstResponder(Some(&editor)));
+                let revision = "Wednesday planting list 🍊\nOrder two trees.";
+                replace(&editor, revision);
+                assert_eq!(contents(), text);
+                assert!(find_control(w, "note-save-status").is_none());
+                send_key(w, "\t", 48, NSEventModifierFlags::empty());
+                let save = control(w, "agenda-save");
+                assert!(w.firstResponder().as_deref() == Some(&*save));
+                send_key(w, " ", 49, NSEventModifierFlags::empty());
+                assert!(w.firstResponder().as_deref() == Some(&*save));
+                assert!(std::ptr::eq(
+                    &*editor,
+                    &*control(w, "agenda-body")
+                        .downcast::<NSTextView>()
+                        .expect("same editor")
+                ));
+                assert_eq!(contents(), revision);
+                assert_eq!(editor.string().to_string(), revision);
+                control(w, "note-save-status");
+                snap("saved-again");
+                send_key(w, "\t", 48, NSEventModifierFlags::Shift);
+                assert!(w.firstResponder().as_deref() == Some(&*editor));
+                escape();
+                assert!(find_control(w, "note-discard").is_none());
+                assert!(find_control(w, "agenda-body").is_none());
+                assert!(w.firstResponder().as_deref() == Some(&*control(w, "note-content")));
                 w.setContentSize(objc2_foundation::NSSize::new(460., 480.));
                 snap("compact");
                 escape();
             }
             21 => {
+                let notes = all();
+                if notes[2]["body"] != "Wednesday planting list 🍊\nOrder two trees." {
+                    return Some(step);
+                }
+                assert_eq!(notes[2]["id"], "april");
+                assert_eq!(notes[2]["created_at"], 1775664000000_i64);
+                assert_eq!(notes[1]["body"], "Leave the existing plan alone.");
+                println!("AppKit repeat save preserved editor identity, keyboard focus, updated saved content and original note ID");
                 let list = control(w, "agenda-list")
                     .downcast::<NSTableView>()
                     .expect("returned list");
@@ -356,7 +430,10 @@ impl Scene {
                 let content = control(w, "note-content")
                     .downcast::<NSTextView>()
                     .expect("search result");
-                assert_eq!(content.string().to_string(), "Wednesday planting list 🍊");
+                assert_eq!(
+                    content.string().to_string(),
+                    "Wednesday planting list 🍊\nOrder two trees."
+                );
                 assert!(find_control(w, "note-recording").is_none());
                 snap("restored");
                 press(w, "note-file");

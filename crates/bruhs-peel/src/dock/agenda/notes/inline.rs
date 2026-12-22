@@ -6,7 +6,13 @@ impl Agenda {
         self.viewing_note() && matches!(self.form, Some(Form::Note(_))) && !self.confirm
     }
 
-    pub(super) fn inline_editor(&self, width: f64, writable: bool, fields: &mut Vec<View<Action>>) {
+    pub(super) fn inline_editor(
+        &self,
+        width: f64,
+        writable: bool,
+        failed: bool,
+        fields: &mut Vec<View<Action>>,
+    ) {
         let Some(Form::Note(draft)) = &self.form else {
             return;
         };
@@ -16,7 +22,11 @@ impl Agenda {
             let lines = appearance::wrapped_lines(text, width.min(760.) - 32., 8.5).clamp(1, 4);
             label(key, text)
                 .control_style(ControlStyle {
-                    text: theme.secondary,
+                    text: TextStyle {
+                        font: appearance::neon(),
+                        size: 13,
+                        ..theme.secondary
+                    },
                     wrap_label: true,
                     ..Default::default()
                 })
@@ -25,7 +35,7 @@ impl Agenda {
         let caption = |key, name| {
             label(key, name)
                 .control_style(ControlStyle {
-                    text: appearance::small_label(),
+                    text: appearance::small_action(),
                     ..Default::default()
                 })
                 .height(26)
@@ -39,8 +49,9 @@ impl Agenda {
             heading("agenda-heading", "Edit local meeting note")
                 .control_style(ControlStyle {
                     text: TextStyle {
-                        size: 15,
-                        ..theme.heading
+                        size: 14,
+                        font: appearance::neon(),
+                        ..theme.body
                     },
                     ..Default::default()
                 })
@@ -58,14 +69,18 @@ impl Agenda {
             .control_style(field.clone())
             .height(34),
         );
-        fields.push(caption("note-editor-body", "Notes").height(32));
+        fields.push(caption("note-editor-body", "Notes").height(28));
         fields.push(
-            editor("agenda-body", "Notes", self.editor_id, &draft.body, |s| {
-                edit(Edit::Body(s))
-            })
+            editor(
+                "agenda-body",
+                "Notes",
+                self.link.applied_editor.unwrap_or(self.editor_id),
+                &draft.body,
+                |s| edit(Edit::Body(s)),
+            )
             .control_style(ControlStyle {
                 tab_moves_focus: true,
-                editor_reveal_below: 44,
+                editor_reveal_below: 76,
                 ..field
             })
             .height(220),
@@ -74,9 +89,6 @@ impl Agenda {
         if let Some(folders) = self.filing_list() {
             fields.push(caption("note-folders-label", "Folders"));
             fields.push(folders);
-        }
-        if let Some(error) = self.error {
-            fields.push(hint("agenda-error", error));
         }
         let mut actions = Vec::new();
         let action_style = ControlStyle {
@@ -134,6 +146,18 @@ impl Agenda {
             );
         }
         fields.push(row(actions).gap(6).height(34));
-        fields.push(spacer().height(28));
+        if let Some(error) = self.error {
+            fields.push(hint("agenda-error", error));
+        } else if failed {
+            fields.push(hint(
+                "note-sync-warning",
+                "Workspace save failed. Retry before closing the app.",
+            ));
+        } else if self.link.applied_editor.is_some()
+            && !self.link.dirty(draft, self.filing_changed())
+        {
+            fields.push(hint("note-save-status", APPLIED));
+        }
+        fields.push(spacer().height(26));
     }
 }

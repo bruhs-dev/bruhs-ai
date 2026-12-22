@@ -18,7 +18,9 @@ impl Agenda {
         cmd: &Edit,
         cx: &mut Context<Action>,
     ) -> bool {
-        if self.meeting_modal() {
+        if self.meeting_modal()
+            || (self.viewing_note() && matches!(cmd, Edit::Save | Edit::Delete | Edit::Confirm))
+        {
             return true;
         }
         if self.history.summary.is_none()
