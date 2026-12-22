@@ -639,6 +639,8 @@ impl Sidebar {
         if !compact && self.dock.page.away() {
             let controls = if self.dock.page == dock::Page::Life {
                 self.dock.life.sidebar()
+            } else if self.dock.page == dock::Page::Inbox {
+                self.dock.inbox.sidebar()
             } else if self.dock.page.library() {
                 self.library_sidebar()
             } else if self.dock.page.agenda() {

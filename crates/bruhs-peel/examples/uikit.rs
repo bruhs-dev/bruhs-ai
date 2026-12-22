@@ -556,9 +556,9 @@ mod ios {
                 );
                 let retry = control(&history, "earlier").is_some_and(|v| {
                     v.downcast::<UIButton>()
-                        .unwrap()
+                        .expect("history paging button")
                         .currentTitle()
-                        .unwrap()
+                        .expect("history paging label")
                         .to_string()
                         == "Retry earlier messages"
                 });

@@ -244,20 +244,16 @@ impl Panel {
         let width = (mono_width(chars, 77) + 34)
             .min(256)
             .min(self.width.saturating_sub(230));
-        let button = panel_button("panel-scope", &self.review.label, Event::Scopes)
+        panel_button("panel-scope", &self.review.label, Event::Scopes)
             .height(24)
-            .width(width.saturating_sub(9))
+            .width(width)
             .control_style(ControlStyle {
                 text: tracked(ink(0)),
                 leading: true,
                 text_padding: Some((9, 0)),
                 accessory: Some((appearance::icon(icons::CHEVRON_DOWN, "").bytes, 12)),
                 ..Default::default()
-            });
-        row([spacer().width(9), button])
-            .gap(0)
-            .width(width)
-            .height(24)
+            })
             .background(Rgb::from_hex(appearance::prose().palette.surface[2]))
             .corner_radius(8)
     }

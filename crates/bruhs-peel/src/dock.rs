@@ -85,6 +85,7 @@ pub(super) struct Dock {
 pub(crate) enum Page {
     #[default]
     Chat,
+    Inbox,
     Tasks,
     Calendar,
     Meetings,
@@ -103,6 +104,7 @@ impl Page {
     pub fn focus(self) -> Key {
         match self {
             Self::Chat => "draft",
+            Self::Inbox => "mail-refresh",
             Self::Knowledge | Self::People => "library-reload",
             Self::Tasks => "task-new",
             Self::Life => "life-refresh",
@@ -168,6 +170,7 @@ impl Sidebar {
             Page::Life => ("Life", icons::ACTIVITY),
             Page::Boards => ("Whiteboard", icons::PEN_LINE),
             Page::Tasks => ("Tasks", icons::LIST_CHECKS),
+            Page::Inbox => ("Inbox", icons::INBOX),
             Page::Chat => ("Chat", icons::MESSAGE_SQUARE),
             _ => ("Agenda", icons::CALENDAR),
         };

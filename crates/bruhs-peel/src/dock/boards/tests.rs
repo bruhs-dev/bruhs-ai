@@ -624,3 +624,81 @@ fn apple_palette_whiteboards_reopens_the_current_board_without_reloading() {
     assert!(ui.node(SURFACE).is_some());
     assert_eq!(store.0.lock().unwrap().lists, lists);
 }
+
+#[test]
+fn apple_palette_create_whiteboard_uses_the_active_project_once() {
+    let (mut ui, store) = open();
+    let first = document(&ui).clone();
+    press(&mut ui, "board-chat");
+    ui.dispatch(Action::Open(4));
+    assert!(ui.input("draft", Input::Edit("keep 🍊".into())));
+    let palette = Shortcut::character('k', false, false);
+    assert!(ui.shortcut(palette, Some("draft")));
+    assert!(ui.input("command-query", Input::Edit("New whiteboard".into())));
+    assert!(
+        ui.input("command-query", Input::Activate),
+        "missing palette action New whiteboard"
+    );
+    assert!(ui.model().dock.boards.busy);
+    assert!(ui.shortcut(palette, Some("board-chat")));
+    assert!(ui.input("command-query", Input::Edit("New whiteboard".into())));
+    assert!(ui.node("command-empty").is_some());
+    assert!(ui.input("command-query", Input::Cancel));
+    finish(&mut ui);
+    assert_eq!(ui.take_focus(), Some(SURFACE));
+    let board = document(&ui);
+    assert_eq!(board.title, "Untitled board");
+    assert_eq!(board.project_path, SECOND);
+    assert!(board.shapes.is_empty());
+    assert!(!board.agent_read);
+    let db = store.0.lock().unwrap();
+    assert_eq!(db.lists, [FIRST]);
+    assert_eq!(db.boards.len(), 2);
+    assert_eq!(&db.boards[&board.id].board, board);
+    assert_eq!(db.boards[&first.id].board, first);
+    drop(db);
+    press(&mut ui, "board-chat");
+    assert_eq!(ui.model().threads["thread-4"].draft, "keep 🍊");
+}
+
+#[test]
+fn apple_palette_create_whiteboard_requires_a_stable_project_and_saved_edits() {
+    let palette = Shortcut::character('k', false, false);
+    let query = |ui: &mut Session<Sidebar>| {
+        assert!(ui.shortcut(palette, Some("draft")));
+        assert!(ui.input("command-query", Input::Edit("New whiteboard".into())));
+    };
+
+    let mut model = Sidebar::fixture();
+    model.dock.boards.storage = Some(Arc::new(Store::default()));
+    model.threads.get_mut(&model.current).unwrap().project = None;
+    let mut ui = Session::new(model, 1280., 740.);
+    query(&mut ui);
+    assert!(ui.node("command-empty").is_some());
+    assert!(ui.input("command-query", Input::Edit("Whiteboards".into())));
+    assert!(ui.node("command-results").is_some());
+
+    let (mut ui, store) = open();
+    press(&mut ui, "board-chat");
+    query(&mut ui);
+    assert!(ui.node("command-results").is_some());
+    ui.dispatch(Action::Open(4));
+    assert_eq!(ui.model().current, "thread-4");
+    press(&mut ui, "command-query");
+    assert_eq!(ui.take_focus(), Some("draft"));
+    assert!(!ui.model().dock.boards.busy);
+    assert_eq!(store.0.lock().unwrap().boards.len(), 1);
+
+    let (mut ui, store) = failed();
+    let dirty = document(&ui).clone();
+    press(&mut ui, "board-chat");
+    for key in [0, 4] {
+        ui.dispatch(Action::Open(key));
+        query(&mut ui);
+        assert!(ui.node("command-empty").is_some());
+        assert!(!ui.input("command-query", Input::Activate));
+        assert!(ui.input("command-query", Input::Cancel));
+        assert_eq!(document(&ui), &dirty);
+    }
+    assert_eq!(store.0.lock().unwrap().boards.len(), 1);
+}

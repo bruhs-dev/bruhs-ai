@@ -19,6 +19,9 @@ mod code;
 #[path = "appkit/composer.rs"]
 mod composer;
 #[cfg(target_os = "macos")]
+#[path = "appkit/creation.rs"]
+mod creation;
+#[cfg(target_os = "macos")]
 #[path = "appkit/dock.rs"]
 mod dock;
 #[cfg(target_os = "macos")]
@@ -147,6 +150,9 @@ fn main() -> std::io::Result<()> {
                 )
             }
             Some("--fields") => return fields::run(args.next().expect("capture directory").into()),
+            Some("--creation") => {
+                return creation::run(args.next().expect("capture directory").into())
+            }
             Some("--dock") => return dock::run(args.next().map(Into::into)),
             Some("--task-scroll") => {
                 return task_scroll::run(args.next().expect("capture directory").into())
@@ -162,7 +168,7 @@ fn main() -> std::io::Result<()> {
             Some("--people-write") => return library::run(library::Probe::People),
             Some("--sharing") => return sharing::run(false),
             Some("--sharing-frontmost") => return sharing::run(true),
-            Some("--inbox") => return dock::inbox(),
+            Some("--inbox") => return dock::inbox(args.next().map(Into::into)),
             Some("--reader-choice") => return reader::choice::run(args.next().map(Into::into)),
             Some("--reader") => return reader::run(false, Scene::Standard),
             Some("--follow") => return reader::run(true, Scene::Standard),

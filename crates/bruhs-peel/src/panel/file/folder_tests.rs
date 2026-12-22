@@ -188,3 +188,42 @@ fn thread_details_editor_no_installed_apps_hides_both_actions() {
     assert!(ui.node("detail-open-editor").is_none());
     assert!(ui.node("detail-editor-picker").is_none());
 }
+
+#[test]
+fn apple_palette_open_project_in_editor_uses_worktree_and_rechecks_trust() {
+    for deny in [false, true] {
+        let host = Arc::new(Host::default());
+        let editors = Arc::new(Editors::default());
+        let mut app = app(&host, &editors);
+        app.threads
+            .get_mut(&app.current)
+            .unwrap()
+            .reply
+            .place_on(folder("worktree"), Some("feature".into()));
+        let mut ui = Session::new(app, 1280., 740.);
+        run(&mut ui, "folder-editors");
+        assert!(ui.input("draft", Input::Edit("keep 🍊".into())));
+        assert!(ui.shortcut(Shortcut::character('k', false, false), Some("draft")));
+        assert!(ui.input(
+            "command-query",
+            Input::Edit("Open project in editor".into())
+        ));
+        assert!(
+            ui.input("command-query", Input::Activate),
+            "missing project editor action"
+        );
+        assert_eq!(ui.take_focus(), Some("draft"));
+        host.deny_project.store(deny, Ordering::Relaxed);
+        run(&mut ui, "open-checkout");
+        assert_eq!(ui.model().threads[&ui.model().current].draft, "keep 🍊");
+        if deny {
+            assert!(editors.launches.lock().unwrap().is_empty());
+            assert!(ui.node("notice").unwrap().control.name().contains("Trust"));
+        } else {
+            assert_eq!(
+                *editors.launches.lock().unwrap(),
+                [(folder("worktree"), "cursor".into())]
+            );
+        }
+    }
+}

@@ -1,7 +1,7 @@
 use super::{History, Role, StoredMessage};
 use crate::{appearance, panel::Event, Action};
 use bruhs_ui::diff::{changed_file_count, changed_files, turn_label, ChangedFile, FILE_PREVIEW};
-use peel::{Rgb, TextAction, TextBuffer};
+use peel::{TextAction, TextBuffer};
 use std::{cell::OnceCell, rc::Rc, sync::Arc};
 
 pub(super) type Links = Rc<[TextAction<Action>]>;
@@ -205,7 +205,7 @@ impl Change {
             ..appearance::small_label()
         };
         let ink = |rgb| peel::TextStyle {
-            foreground: Some(Rgb::from_hex(rgb)),
+            foreground: Some(rgb),
             ..base
         };
         let primary = peel::TextStyle {
@@ -213,8 +213,11 @@ impl Change {
             ..base
         };
         let counts = |text: &mut TextBuffer, plus: usize, minus: usize| {
-            text.push_styled(&format!("  +{plus}"), ink(0x7fcc6e));
-            text.push_styled(&format!(" −{minus}"), ink(0xf8a09c));
+            text.push_styled(
+                &format!("  +{plus}"),
+                ink(appearance::fruit(0x7fcc6e, 0x245521)),
+            );
+            text.push_styled(&format!(" −{minus}"), ink(appearance::danger_text()));
         };
         text.push("\n\n");
         text.set_paragraph(Some(peel::Paragraph {
@@ -243,7 +246,11 @@ impl Change {
                 let at = text.snapshot().utf16_len();
                 text.push_styled(
                     if file.added { "  A  " } else { "  M  " },
-                    ink(if file.added { 0x5ab44a } else { 0xe9aa1e }),
+                    ink(if file.added {
+                        appearance::fruit(bruhs_ui::tokens::PANDAN_400_DARK, 0x286924)
+                    } else {
+                        appearance::fruit(bruhs_ui::tokens::DURIAN_400_DARK, 0x7f5707)
+                    }),
                 );
                 let path = file.path.replace(['\r', '\n'], " ");
                 let split = path.rfind('/').map_or(0, |i| i + 1);

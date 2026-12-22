@@ -44,5 +44,29 @@ impl Conversation {
     }
 }
 
+impl crate::Sidebar {
+    pub(crate) fn resume_command(&self) -> Option<String> {
+        let thread = &self.threads[&self.current];
+        let live = self.live.as_ref()?;
+        let route = live.conversations.get(&thread.key)?.route(&thread.model.id);
+        let session = route.session?;
+        let cwd = thread.project.map(|_| thread.reply.project_path());
+        if live.missing_project(thread)
+            || route.provider == AgentProvider::Acp
+            || session.trim().is_empty()
+            || session.starts_with('-')
+            || session.contains(char::is_control)
+            || cwd.is_some_and(|dir| dir.starts_with('-') || dir.contains(char::is_control))
+        {
+            return None;
+        }
+        Some(bruhs_models::logic::portable::resume_command(
+            route.provider,
+            &session,
+            cwd,
+        ))
+    }
+}
+
 #[cfg(test)]
 mod tests;

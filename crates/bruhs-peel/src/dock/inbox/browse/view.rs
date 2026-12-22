@@ -1,0 +1,359 @@
+use super::*;
+use bruhs_models::mail::{attachment_file_name, format_mail_addresses};
+use bruhs_ui::{calendar, clock_format};
+use peel::{document, input, TextBuffer};
+
+fn subject(value: &str) -> &str {
+    if value.trim().is_empty() {
+        "No subject"
+    } else {
+        value
+    }
+}
+
+fn timestamp(ms: i64) -> String {
+    calendar::wall_clock_from_instant(ms, calendar::local_offset_minutes_east).map_or_else(
+        || "Unknown date".into(),
+        |date| {
+            format!(
+                "{}  {}",
+                date.format("%b %-d, %Y"),
+                date.format(clock_format::pattern())
+            )
+        },
+    )
+}
+
+impl Browse {
+    pub(super) fn rebuild_accounts(&mut self) {
+        let mailboxes = &self.snapshot.as_ref().expect("loaded snapshot").mailboxes;
+        self.accounts = Rows::new((self.next_id..).zip(mailboxes).map(|(id, mailbox)| {
+            let label = if mailbox.account_label.is_empty() {
+                mailbox.provider.name()
+            } else {
+                &mailbox.account_label
+            };
+            Item::new(id, label).detail(format!(
+                "{} · {} threads",
+                mailbox.provider.name(),
+                mailbox.threads
+            ))
+        }))
+        .expect("unique saved accounts");
+        self.next_id += mailboxes.len() as u64;
+    }
+
+    pub(super) fn rebuild_rows(&mut self, page: &MailThreadsPage) {
+        self.rows = Rows::new((self.next_id..).zip(&page.rows).map(|(id, thread)| {
+            let card = &thread.card;
+            let sender = if card.unread {
+                format!("Unread · {}", card.sender)
+            } else {
+                card.sender.clone()
+            };
+            Item::new(id, sender)
+                .emphasized(card.unread)
+                .detail(subject(&card.subject))
+                .footer_lead(card.preview.as_str())
+                .footer(timestamp(card.message_at_ms), None)
+        }))
+        .expect("unique mail rows");
+        self.next_id += page.rows.len() as u64;
+    }
+
+    pub(super) fn show_message(&mut self) {
+        self.copied = None;
+        self.document = None;
+        let Some(thread) = &self.thread else { return };
+        let Some(message) = thread.conversation.messages.get(self.index) else {
+            return;
+        };
+        let mut text = TextBuffer::default();
+        text.push(&timestamp(message.sent_at_ms));
+        if let Some(detail) = thread
+            .connected_mail
+            .messages
+            .iter()
+            .find(|m| m.id == message.id)
+        {
+            let envelope = &detail.envelope;
+            for (field, values) in [
+                ("From", &envelope.from),
+                ("To", &envelope.to),
+                ("Cc", &envelope.cc),
+            ] {
+                if !values.is_empty() {
+                    text.push(&format!("\n{field}: {}", format_mail_addresses(values)));
+                }
+            }
+            for attachment in &detail.attachments {
+                text.push(&format!(
+                    "\nAttachment: {} ({} bytes)",
+                    attachment_file_name(&attachment.file_name),
+                    attachment.size_bytes
+                ));
+            }
+        }
+        text.push("\n\n");
+        text.push(&message.body);
+        self.document = Some(text.snapshot().start_at_top(true));
+    }
+
+    fn accounts(&self) -> View<Action> {
+        let Some(selected) = self.accounts.items().get(self.account) else {
+            return spacer();
+        };
+        list_box(
+            "mail-accounts",
+            "Saved mail accounts",
+            self.accounts.clone(),
+            |id| change(Change::Account(id)),
+        )
+        .initial_selection(selected.id)
+        .active_row(selected.id)
+    }
+
+    fn status(&self) -> Option<View<Action>> {
+        if let Some(error) = &self.error {
+            return Some(
+                row([
+                    message("mail-error", error),
+                    button("mail-retry", "Retry", change(Change::Retry))
+                        .width(72)
+                        .height(32),
+                ])
+                .center_items()
+                .height(76),
+            );
+        }
+        self.request.as_ref().map(|request| {
+            label(
+                "mail-loading",
+                match request {
+                    InboxRequest::Mailboxes => "Loading saved accounts…",
+                    InboxRequest::Thread { .. } => "Loading saved thread…",
+                    _ => "Loading saved email…",
+                },
+            )
+            .height(32)
+        })
+    }
+
+    fn reader(&self, narrow: bool) -> View<Action> {
+        let mut body = vec![row([
+            button(BACK, "Back to email", change(Change::Back)).width(120),
+            spacer(),
+        ])
+        .height(34)];
+        if let Some(status) = self.status() {
+            body.push(status);
+        } else if let Some(thread) = &self.thread {
+            body.push(heading("mail-subject", subject(&thread.conversation.subject)).height(36));
+            if let Some(text) = &self.document {
+                let count = thread.conversation.messages.len();
+                body.push(
+                    row([
+                        button(
+                            "mail-older",
+                            if narrow { "Older" } else { "Older message" },
+                            change(Change::Message(false)),
+                        )
+                        .enabled(self.index > 0),
+                        label(
+                            "mail-position",
+                            format!("Message {} of {count}", self.index + 1),
+                        )
+                        .width(124),
+                        button(
+                            "mail-newer",
+                            if narrow { "Newer" } else { "Newer message" },
+                            change(Change::Message(true)),
+                        )
+                        .enabled(self.index + 1 < count),
+                    ])
+                    .height(34)
+                    .center_items(),
+                );
+                body.push(document("mail-body", "Saved message", text.clone()));
+                body.push(
+                    row([
+                        button("mail-copy", "Copy message text", change(Change::Copy)).width(154),
+                        label(
+                            "mail-copy-result",
+                            match self.copied {
+                                Some(true) => "Copied",
+                                Some(false) => "Couldn’t copy",
+                                None => "Saved plain text",
+                            },
+                        ),
+                    ])
+                    .height(32)
+                    .center_items(),
+                );
+            } else {
+                body.push(label("mail-empty", "This thread has no saved messages."));
+            }
+        }
+        column(body).gap(8)
+    }
+
+    fn list(&self, narrow: bool) -> View<Action> {
+        let mut body = vec![];
+        if self.mailbox().is_some() {
+            body.push(
+                row([
+                    input(
+                        QUERY,
+                        "Search people, subjects, and messages…",
+                        &self.query,
+                        |q| change(Change::Query(q)),
+                    )
+                    .control_style(ControlStyle {
+                        accessibility_label: Some("Search email".into()),
+                        ..Default::default()
+                    })
+                    .on_submit(change(Change::Search)),
+                    button("mail-search", "Search", change(Change::Search)).width(72),
+                ])
+                .height(34),
+            );
+            let filters = [
+                "mail-inbox",
+                "mail-unread",
+                "mail-snoozed",
+                "mail-archived",
+                "mail-all",
+            ];
+            let theme = appearance::theme();
+            let tabs: Vec<_> = filters.into_iter().zip(InboxFilter::ALL).collect();
+            for group in tabs.chunks(if narrow { 3 } else { 5 }) {
+                body.push(
+                    row(group.iter().map(|&(key, filter)| {
+                        let active = self.filter == filter;
+                        button(key, filter.label(), change(Change::Filter(filter)))
+                            .focus_group("mail-filters")
+                            .control_style(ControlStyle {
+                                text: appearance::small_action(),
+                                fill: active.then_some(theme.selection),
+                                accessibility_label: active
+                                    .then(|| format!("{}, selected", filter.label())),
+                                ..appearance::outline(
+                                    &theme,
+                                    if active {
+                                        theme.selection
+                                    } else {
+                                        theme.surface
+                                    },
+                                )
+                            })
+                    }))
+                    .gap(4)
+                    .height(32),
+                );
+            }
+        }
+        if let Some(status) = self.status() {
+            body.push(status);
+        } else if let Some(page) = &self.page {
+            if page.rows.is_empty() {
+                body.push(message(
+                    "mail-empty",
+                    if self.applied.trim().is_empty() {
+                        self.filter.empty_message()
+                    } else {
+                        "No matching email. Try another search or choose All."
+                    },
+                ));
+            } else {
+                body.push(list_box(
+                    THREADS,
+                    "Saved conversations",
+                    self.rows.clone(),
+                    |id| change(Change::Open(id)),
+                ));
+                let end = Self::end(page);
+                let start = end.saturating_sub(page.rows.len() as u64).saturating_add(1);
+                body.push(
+                    row([
+                        button("mail-previous", "Previous", change(Change::Page(false)))
+                            .width(84)
+                            .enabled(self.turn_page(false).is_some()),
+                        label(
+                            "mail-count",
+                            format!("{start} to {end} of {}", page.total_matches),
+                        ),
+                        button("mail-next", "Next", change(Change::Page(true)))
+                            .width(64)
+                            .enabled(self.turn_page(true).is_some()),
+                    ])
+                    .height(34)
+                    .center_items(),
+                );
+            }
+        } else {
+            body.push(message("mail-empty", "No saved mail. Connect Gmail or Outlook in Accounts, then sync mail on the server."));
+        }
+        column(body).gap(8)
+    }
+}
+
+impl Inbox {
+    pub(crate) fn sidebar(&self) -> View<Action> {
+        column([
+            heading("mail-account-title", "Saved accounts").height(32),
+            self.browse.accounts(),
+        ])
+    }
+}
+
+impl Sidebar {
+    pub(crate) fn inbox_view(&self, compact: bool, bounds: Rect) -> View<Action> {
+        let browse = &self.dock.inbox.browse;
+        let sidebar = self.visible && !compact;
+        let width = bounds.width
+            - if sidebar {
+                f64::from(bruhs_ui::tokens::SIDEBAR_WIDTH)
+            } else {
+                0.
+            };
+        let narrow = width < 510.;
+        let settings = button("mail-settings", "Accounts", open("mail-settings")).width(96);
+        let refresh = button(REFRESH, "Refresh", change(Change::Refresh)).width(82);
+        let mut header = vec![self.dock_back(compact), heading("mail-title", "Inbox")];
+        let mut parts = Vec::new();
+        if narrow {
+            parts.push(row([settings, spacer(), refresh]).height(32));
+        } else {
+            header.extend([settings, refresh]);
+        }
+        header.push(button("mail-chat", "Chat", action(Event::Chat)).width(56));
+        parts.insert(
+            0,
+            row(header)
+                .height(if compact { 44 } else { 32 })
+                .center_items(),
+        );
+        if !sidebar && browse.mailbox().is_some() {
+            parts.push(
+                browse
+                    .accounts()
+                    .height(if browse.accounts.items().len() > 1 {
+                        92
+                    } else {
+                        48
+                    }),
+            );
+        }
+        parts.push(if browse.selected.is_some() {
+            browse.reader(narrow)
+        } else {
+            browse.list(narrow)
+        });
+        let pane = column(parts).gap(8).padding_xy(16, 6);
+        row(sidebar
+            .then(|| self.sidebar(false))
+            .into_iter()
+            .chain([pane]))
+        .gap(0)
+    }
+}

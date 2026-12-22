@@ -1,0 +1,94 @@
+use super::*;
+use bruhs_models::mail::{ConnectedMailThread, MailThreadsPage, MailboxesSnapshot};
+use std::{future::Future, pin::Pin};
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum InboxRequest {
+    Mailboxes,
+    Browse {
+        host: String,
+        mailbox: String,
+        query: String,
+        filter: bruhs_models::InboxFilter,
+        page: u64,
+    },
+    Thread {
+        host: String,
+        mailbox: String,
+        external: String,
+    },
+    List,
+    ListCalendars,
+    Mail {
+        provider: InboxProvider,
+        reconnect: Option<String>,
+        hint: Option<String>,
+    },
+    Calendar {
+        hint: Option<String>,
+    },
+    Pause {
+        account: String,
+        paused: bool,
+    },
+    Show {
+        id: String,
+        enabled: bool,
+    },
+    Sync,
+    SetMailboxAccess {
+        mailbox_id: String,
+        agent_id: String,
+        granted: bool,
+    },
+    Disconnect {
+        provider: InboxProvider,
+        mail: Option<String>,
+        calendar: Option<String>,
+    },
+}
+
+#[derive(Default)]
+pub struct InboxData {
+    pub mailboxes: Option<Arc<MailboxesSnapshot>>,
+    pub page: Option<Arc<MailThreadsPage>>,
+    pub thread: Option<Arc<ConnectedMailThread>>,
+    pub apps: Option<bruhs_models::apps::AppsListing>,
+    pub access_error: Option<String>,
+    pub mail: Option<Vec<ServiceConnection>>,
+    pub google: Option<(Vec<GoogleCalendarSyncState>, Vec<Calendar>)>,
+    pub disconnected: Option<String>,
+    pub error: Option<String>,
+}
+
+#[derive(Default)]
+pub struct CalendarUpdates {
+    pub events: Vec<CalendarSyncEvent>,
+    pub unreadable: bool,
+}
+
+type Response = Pin<Box<dyn Future<Output = InboxData>>>;
+type Batch = Pin<Box<dyn Future<Output = Option<CalendarUpdates>>>>;
+pub struct InboxService {
+    pub(super) send: Box<dyn Fn(InboxRequest) -> Response>,
+    pub(super) next: Option<Box<dyn Fn() -> Batch>>,
+}
+
+impl InboxService {
+    pub fn new<F: Future<Output = InboxData> + 'static>(
+        send: impl Fn(InboxRequest) -> F + 'static,
+    ) -> Self {
+        Self {
+            send: Box::new(move |request| Box::pin(send(request))),
+            next: None,
+        }
+    }
+
+    pub fn with_events<F: Future<Output = Option<CalendarUpdates>> + 'static>(
+        mut self,
+        next: impl Fn() -> F + 'static,
+    ) -> Self {
+        self.next = Some(Box::new(move || Box::pin(next())));
+        self
+    }
+}

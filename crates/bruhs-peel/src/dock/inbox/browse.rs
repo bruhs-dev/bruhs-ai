@@ -1,0 +1,354 @@
+use super::*;
+use bruhs_models::{
+    mail::{ConnectedMailThread, MailThreadsPage, MailboxSummary, MailboxesSnapshot},
+    InboxFilter, INBOX_PAGE_SIZE,
+};
+use peel::TextSnapshot;
+
+#[cfg(test)]
+mod tests;
+mod view;
+
+const READ: Key = "mail-read";
+const THREADS: Key = "mail-threads";
+const BACK: Key = "mail-back";
+const QUERY: Key = "mail-query";
+const REFRESH: Key = "mail-refresh";
+
+#[derive(Clone)]
+pub(crate) enum Change {
+    Refresh,
+    Account(u64),
+    Query(String),
+    Search,
+    Filter(InboxFilter),
+    Page(bool),
+    Open(u64),
+    Back,
+    Message(bool),
+    Copy,
+    Retry,
+    Loaded(Arc<InboxData>),
+}
+
+fn change(value: Change) -> Action {
+    edit(Edit::Browse(value))
+}
+
+struct ReaderPosition {
+    external: String,
+    message_id: String,
+}
+
+#[derive(Default)]
+pub(super) struct Browse {
+    snapshot: Option<Arc<MailboxesSnapshot>>,
+    accounts: Rows,
+    account: usize,
+    query: String,
+    applied: String,
+    filter: InboxFilter,
+    page: Option<Arc<MailThreadsPage>>,
+    rows: Rows,
+    next_id: u64,
+    selected: Option<u64>,
+    resume: Option<ReaderPosition>,
+    thread: Option<Arc<ConnectedMailThread>>,
+    index: usize,
+    document: Option<TextSnapshot>,
+    copied: Option<bool>,
+    request: Option<InboxRequest>,
+    error: Option<String>,
+}
+
+impl Browse {
+    fn mailbox(&self) -> Option<&MailboxSummary> {
+        self.snapshot.as_ref()?.mailboxes.get(self.account)
+    }
+
+    fn send(&mut self, service: &InboxService, request: InboxRequest, cx: &mut Context<Action>) {
+        self.error = None;
+        self.request = Some(request.clone());
+        let result = (service.send)(request);
+        cx.local(READ, async move {
+            change(Change::Loaded(Arc::new(result.await)))
+        });
+    }
+
+    fn clear_detail(&mut self) {
+        self.selected = None;
+        self.resume = None;
+        self.thread = None;
+        self.document = None;
+        self.copied = None;
+    }
+
+    fn load_page(&mut self, service: &InboxService, page: u64, cx: &mut Context<Action>) {
+        let (Some(snapshot), Some(account)) = (&self.snapshot, self.mailbox()) else {
+            return;
+        };
+        let request = InboxRequest::Browse {
+            host: snapshot.host_id.clone(),
+            mailbox: account.mailbox_id.clone(),
+            query: self.applied.clone(),
+            filter: self.filter,
+            page,
+        };
+        self.clear_detail();
+        self.page = None;
+        self.rows = Rows::default();
+        self.send(service, request, cx);
+    }
+
+    fn position(&self) -> Option<ReaderPosition> {
+        let thread = self.thread.as_ref()?;
+        Some(ReaderPosition {
+            external: thread.connected_mail.external_thread_id.clone(),
+            message_id: thread.conversation.messages.get(self.index)?.id.clone(),
+        })
+    }
+
+    fn open_thread(&mut self, index: usize, service: &InboxService, cx: &mut Context<Action>) {
+        let Some(page) = &self.page else { return };
+        self.selected = Some(self.rows.items()[index].id);
+        self.send(
+            service,
+            InboxRequest::Thread {
+                host: page.host_id.clone(),
+                mailbox: page.mailbox_id.clone(),
+                external: page.rows[index].external_id.clone(),
+            },
+            cx,
+        );
+    }
+
+    fn load_result(&mut self, service: &InboxService, data: &InboxData, cx: &mut Context<Action>) {
+        let Some(request) = self.request.take() else {
+            return;
+        };
+        if data.error.is_none() {
+            match &request {
+                InboxRequest::Mailboxes => {
+                    if let Some(snapshot) =
+                        data.mailboxes.as_ref().filter(|s| !s.host_id.is_empty())
+                    {
+                        let current = self
+                            .snapshot
+                            .as_ref()
+                            .filter(|s| s.host_id == snapshot.host_id)
+                            .and_then(|_| self.mailbox())
+                            .and_then(|old| {
+                                snapshot
+                                    .mailboxes
+                                    .iter()
+                                    .position(|m| m.mailbox_id == old.mailbox_id)
+                            });
+                        let page = current.and(self.page.as_ref()).map_or(0, |p| p.page);
+                        let resume = current.and_then(|_| self.position());
+                        if self
+                            .snapshot
+                            .as_ref()
+                            .is_some_and(|s| s.host_id != snapshot.host_id)
+                        {
+                            self.query.clear();
+                            self.applied.clear();
+                        }
+                        self.account = current.unwrap_or_default();
+                        self.snapshot = Some(snapshot.clone());
+                        self.rebuild_accounts();
+                        if !snapshot.mailboxes.is_empty() {
+                            self.load_page(service, page, cx);
+                            self.resume = resume;
+                        } else {
+                            self.clear_detail();
+                            self.page = None;
+                            self.rows = Rows::default();
+                        }
+                        return;
+                    }
+                }
+                InboxRequest::Browse { host, mailbox, .. } => {
+                    if let Some(page) = data.page.as_ref().filter(|p| {
+                        &p.host_id == host
+                            && &p.mailbox_id == mailbox
+                            && p.rows.len() <= INBOX_PAGE_SIZE
+                    }) {
+                        self.page = Some(page.clone());
+                        self.rebuild_rows(page);
+                        if let Some(index) = self.resume.as_ref().and_then(|position| {
+                            page.rows
+                                .iter()
+                                .position(|row| row.external_id == position.external)
+                        }) {
+                            self.open_thread(index, service, cx);
+                        } else {
+                            self.resume = None;
+                        }
+                        return;
+                    }
+                }
+                InboxRequest::Thread {
+                    mailbox, external, ..
+                } => {
+                    if let Some(thread) = data.thread.as_ref().filter(|t| {
+                        let meta = &t.connected_mail;
+                        &meta.mailbox_id == mailbox
+                            && &meta.external_thread_id == external
+                            && self.mailbox().is_some_and(|m| m.provider == meta.provider)
+                    }) {
+                        let messages = &thread.conversation.messages;
+                        self.index = self
+                            .resume
+                            .take()
+                            .and_then(|position| {
+                                messages.iter().position(|m| m.id == position.message_id)
+                            })
+                            .unwrap_or_else(|| messages.len().saturating_sub(1));
+                        self.thread = Some(thread.clone());
+                        self.show_message();
+                        return;
+                    }
+                }
+                _ => return,
+            }
+        }
+        self.error = Some(data.error.clone().unwrap_or_else(|| {
+            "Couldn’t verify this saved mail. Refresh the accounts and try again.".into()
+        }));
+        self.request = Some(request);
+    }
+
+    fn turn_page(&self, next: bool) -> Option<u64> {
+        let page = self.page.as_ref()?;
+        if next {
+            (Self::end(page) < page.total_matches).then(|| page.page.saturating_add(1))
+        } else {
+            page.page.checked_sub(1)
+        }
+    }
+
+    fn end(page: &MailThreadsPage) -> u64 {
+        page.page
+            .saturating_mul(INBOX_PAGE_SIZE as u64)
+            .saturating_add(page.rows.len() as u64)
+    }
+
+    fn update(&mut self, event: Change, service: &InboxService, cx: &mut Context<Action>) {
+        match event {
+            Change::Loaded(data) => self.load_result(service, &data, cx),
+            Change::Refresh => {
+                self.send(service, InboxRequest::Mailboxes, cx);
+                cx.focus(REFRESH);
+            }
+            Change::Retry if self.error.is_some() => {
+                if let Some(request) = self.request.take() {
+                    cx.focus(if self.selected.is_some() {
+                        BACK
+                    } else {
+                        REFRESH
+                    });
+                    self.send(service, request, cx);
+                }
+            }
+            Change::Back => {
+                if let Some(id) = self.selected {
+                    cx.cancel(READ);
+                    self.clear_detail();
+                    self.error = None;
+                    self.request = None;
+                    cx.focus(THREADS);
+                    cx.select(THREADS, id);
+                }
+            }
+            Change::Message(next) => {
+                let Some(thread) = &self.thread else { return };
+                self.index = if next {
+                    (self.index + 1).min(thread.conversation.messages.len().saturating_sub(1))
+                } else {
+                    self.index.saturating_sub(1)
+                };
+                self.show_message();
+            }
+            Change::Copy => {
+                if let Some(message) = self
+                    .thread
+                    .as_ref()
+                    .and_then(|t| t.conversation.messages.get(self.index))
+                {
+                    self.copied = Some(cx.copy_text(&message.body));
+                }
+            }
+            Change::Account(id) => {
+                if let Some(index) = self.accounts.position(id) {
+                    self.account = index;
+                    self.load_page(service, 0, cx);
+                    cx.focus(QUERY);
+                }
+            }
+            _ if self.selected.is_some() || self.mailbox().is_none() => {}
+            Change::Query(text) => self.query = text,
+            Change::Search | Change::Filter(_) => {
+                if let Change::Filter(filter) = event {
+                    self.filter = filter;
+                }
+                self.applied.clone_from(&self.query);
+                self.load_page(service, 0, cx);
+                cx.focus(QUERY);
+            }
+            Change::Page(next) => {
+                if let Some(page) = self.turn_page(next) {
+                    self.load_page(service, page, cx);
+                    cx.focus(QUERY);
+                }
+            }
+            Change::Open(id) => {
+                let Some(index) = self.rows.position(id) else {
+                    return;
+                };
+                self.open_thread(index, service, cx);
+                cx.focus(BACK);
+            }
+            Change::Retry => {}
+        }
+    }
+}
+
+impl Inbox {
+    pub(crate) fn cancel_reader(&self) -> Option<Action> {
+        self.browse.selected.map(|_| change(Change::Back))
+    }
+
+    pub(crate) fn available(&self) -> bool {
+        self.service.is_some()
+    }
+
+    pub(crate) fn leave(&mut self, cx: &mut Context<Action>) {
+        cx.cancel(READ);
+        self.browse = Browse {
+            next_id: self.browse.next_id,
+            ..Default::default()
+        };
+    }
+
+    pub(super) fn browse_event(&mut self, event: Change, cx: &mut Context<Action>) {
+        if let Some(service) = &self.service {
+            self.browse.update(event, service, cx);
+        }
+    }
+}
+
+impl Sidebar {
+    pub(crate) fn open_inbox(&mut self, cx: &mut Context<Action>) {
+        if !self.dock.inbox.available() {
+            return;
+        }
+        if self.panel.overlay {
+            self.close_panel(cx);
+        }
+        self.dock.agenda.drawer = false;
+        self.details = None;
+        self.compact_detail = true;
+        self.dock.page = Page::Inbox;
+        self.dock.inbox.browse_event(Change::Refresh, cx);
+    }
+}

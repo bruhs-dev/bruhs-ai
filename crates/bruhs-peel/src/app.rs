@@ -1,5 +1,7 @@
 use super::*;
 
+mod steps;
+
 impl App for Sidebar {
     type Action = Action;
     fn widget_message(&self, key: Key, id: u64, packet: String) -> Option<Action> {
@@ -79,6 +81,9 @@ impl App for Sidebar {
     fn cancel(&self, focus: Key) -> Option<Action> {
         if self.dock.open() {
             return None;
+        }
+        if self.dock.page == dock::Page::Inbox {
+            return self.dock.inbox.cancel_reader();
         }
         if self.dock.page.away() {
             return self.library_cancel();
@@ -231,6 +236,9 @@ impl App for Sidebar {
                 self.threads[&self.current].key,
                 shelf::Change::Settle,
             )),
+            "thread.copyLink" | "thread.copyResumeCommand" | "thread.copyMarkdown" => {
+                self.thread_copy_shortcut(command)
+            }
             "pull.copyLink" | "pull.copyNumber" if self.panel.available() => {
                 Some(Action::Panel(panel::Event::CopyPull {
                     link: command == "pull.copyLink",
@@ -387,6 +395,9 @@ impl App for Sidebar {
         }
         if self.dock.page == dock::Page::Life {
             return self.life_view(compact, bounds);
+        }
+        if self.dock.page == dock::Page::Inbox {
+            return self.inbox_view(compact, bounds);
         }
         if self.dock.page == dock::Page::Boards {
             return self.dock.boards.view(bounds);
@@ -797,64 +808,7 @@ impl App for Sidebar {
             }
         };
         let details = toggle(details, self.details.is_some());
-        let steps = [
-            if self.terminal.available() {
-                let button = button(
-                    "terminal-toggle",
-                    self.keybindings.hints.terminal.as_str(),
-                    Action::Terminal(terminal::Event::Toggle),
-                )
-                .width(if narrow { 82 } else { 150 })
-                .height(height)
-                .icon(appearance::icon(icons::PANEL_BOTTOM, "").bytes);
-                toggle(button, self.terminal.open)
-            } else {
-                button(
-                    "previous",
-                    if narrow {
-                        "Previous"
-                    } else {
-                        "Previous thread"
-                    },
-                    Action::Step(-1),
-                )
-                .enabled(can_step)
-                .width(if small {
-                    82
-                } else if narrow {
-                    88
-                } else {
-                    150
-                })
-                .height(height)
-                .icon(appearance::icon(icons::CHEVRON_LEFT, "").bytes)
-            },
-            if self.panel.available() {
-                let button = button(
-                    "panel-toggle",
-                    if narrow && !cfg!(target_os = "macos") {
-                        "Panel"
-                    } else {
-                        self.keybindings.hints.panel.as_str()
-                    },
-                    Action::Panel(panel::Event::Toggle(None)),
-                )
-                .width(if narrow { 60 } else { 120 })
-                .height(height)
-                .icon(appearance::icon(icons::PANEL_RIGHT, "").bytes);
-                toggle(button, self.panel.open)
-            } else {
-                button(
-                    "next",
-                    if narrow { "Next" } else { "Next thread" },
-                    Action::Step(1),
-                )
-                .enabled(can_step)
-                .width(if narrow { 60 } else { 120 })
-                .height(height)
-                .icon(appearance::icon(icons::CHEVRON_RIGHT, "").bytes)
-            },
-        ];
+        let steps = self.thread_steps(narrow, small, height, can_step, toggle);
         if icon_group {
             let [previous, next] = steps;
             controls.push(
@@ -937,6 +891,7 @@ impl App for Sidebar {
         let in_meetings = self.dock.page == dock::Page::Meetings;
         let in_library = self.dock.page.library();
         let in_boards = self.dock.page == dock::Page::Boards;
+        let in_inbox = self.dock.page == dock::Page::Inbox;
         let in_life = self.dock.page == dock::Page::Life;
         let check_branches = matches!(
             action,
@@ -970,6 +925,9 @@ impl App for Sidebar {
         self.reconcile_pictures(cx);
         if in_boards && self.dock.page != dock::Page::Boards {
             self.dock.boards.leave(cx);
+        }
+        if in_inbox && self.dock.page != dock::Page::Inbox {
+            self.dock.inbox.leave(cx);
         }
         if in_life && self.dock.page != dock::Page::Life {
             self.dock.life.leave(cx);

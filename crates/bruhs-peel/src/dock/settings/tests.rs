@@ -264,3 +264,31 @@ fn settings_dialog_matches_the_reference_breakpoints() {
         assert_eq!(ui.node("settings-search").is_some(), width >= 768.);
     }
 }
+
+#[test]
+fn connected_inbox_opens_account_settings_and_returns_to_the_draft() {
+    use crate::chat::{InboxData, InboxService};
+    let mut model = Sidebar::fixture();
+    model.dock.inbox.service = Some(InboxService::new(|_| async { InboxData::default() }));
+    let mut ui = Session::new(model, 1280., 800.);
+    assert!(ui.input("draft", Input::Edit("unsent".into())));
+    assert!(ui.input("apps", Input::Activate));
+    let peel::Control::List { rows, .. } = &ui.node("apps-list").unwrap().control else {
+        panic!("Expected the app picker")
+    };
+    let inbox = rows
+        .items()
+        .iter()
+        .find(|row| &*row.label == "Inbox")
+        .expect("Connected Inbox missing from Apps")
+        .id;
+    assert!(ui.input("apps-list", Input::Open(inbox)));
+    assert!(ui.input("mail-settings", Input::Activate));
+    ui.poll_local(|| {});
+    assert!(ui.node("inbox-google").is_some());
+    assert!(ui.input("settings-close", Input::Activate));
+    assert_eq!(ui.take_focus(), Some("mail-settings"));
+    assert!(ui.input("mail-chat", Input::Activate));
+    assert_eq!(ui.take_focus(), Some("draft"));
+    assert_eq!(ui.model().threads[&ui.model().current].draft, "unsent");
+}

@@ -1037,3 +1037,31 @@ fn phone_project_disclosures_toggle_once_and_search_opens_a_thread() {
         assert_eq!(ui.model().results.disclosure_at(0), Some(false));
     }
 }
+
+#[test]
+fn phone_project_search_navigates_from_the_first_thread_with_an_empty_query() {
+    let mut model = inbox(false, "");
+    model.threads[1].project = "other".into();
+    model.opened = None;
+    let mut ui = Session::new(model, 834., 1210.);
+    assert!(ui.input("filter", Input::Activate));
+    assert!(ui.input("projects", Input::Activate));
+    assert!(ui.input("search-inbox", Input::Activate));
+    let selected = |ui: &Session<Inbox>| ui.node("results").unwrap().selected;
+    assert_eq!(
+        selected(&ui),
+        Some(0),
+        "project search must start on a thread"
+    );
+    assert!(ui.input("search", Input::Down));
+    assert_eq!(selected(&ui), Some(1));
+    assert!(ui.input("search", Input::Up));
+    assert_eq!(selected(&ui), Some(0));
+    assert!(ui.input("search", Input::Activate));
+    assert_eq!(ui.model().opened, Some(0));
+    assert!(ui.take_announcements().is_empty());
+    assert!(ui.input("back", Input::Activate));
+    assert!(ui.input("search", Input::Cancel));
+    assert!(ui.node("search").is_none());
+    assert_eq!(ui.model().results.disclosure_at(0), Some(true));
+}

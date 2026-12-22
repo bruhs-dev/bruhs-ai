@@ -35,32 +35,44 @@ pub(super) fn check(root: &UIView) -> Option<&'static str> {
         press(root, "view-diff");
         return None;
     }
-    let mtm = MainThreadMarker::new().unwrap();
-    let totals = control(root, "diff-totals")?.downcast::<UILabel>().unwrap();
-    assert_eq!(totals.text().unwrap().to_string(), "On this page  +2  −1");
+    let mtm = MainThreadMarker::new().expect("UIKit thread");
+    let totals = control(root, "diff-totals")?
+        .downcast::<UILabel>()
+        .expect("diff totals label");
     assert_eq!(
-        totals.accessibilityLabel(mtm).unwrap().to_string(),
+        totals.text().expect("visible diff totals").to_string(),
+        "On this page  +2  −1"
+    );
+    assert_eq!(
+        totals
+            .accessibilityLabel(mtm)
+            .expect("spoken diff totals")
+            .to_string(),
         "On this page, 2 added, 1 removed"
     );
     assert!(totals.bounds().size.width >= totals.intrinsicContentSize().width);
     let copy = control(root, "copy-diff")
-        .unwrap()
+        .expect("copy diff control")
         .downcast::<UIButton>()
-        .unwrap();
+        .expect("copy diff button");
     assert_eq!(
-        copy.accessibilityLabel(mtm).unwrap().to_string(),
+        copy.accessibilityLabel(mtm)
+            .expect("copy diff label")
+            .to_string(),
         "Copy diff page"
     );
     assert!(copy.currentImage().is_some());
     assert!(copy.bounds().size.width >= 44. && copy.bounds().size.height >= 44.);
     assert_eq!(
-        &*root.hitTest_withEvent(copy.center(), None).unwrap(),
+        &*root
+            .hitTest_withEvent(copy.center(), None)
+            .expect("copy diff hit target"),
         copy.as_ref() as &UIView
     );
     let patch = control(root, "diff")
-        .unwrap()
+        .expect("diff control")
         .downcast::<UITextView>()
-        .unwrap();
+        .expect("diff text view");
     let body = patch.text().to_string();
     assert!(
         body.contains("trees.txt") && body.contains("+cherry") && !body.contains("On this page")

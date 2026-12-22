@@ -64,11 +64,15 @@ impl BoardSave for Store {
     }
 }
 
-pub(crate) fn fixture(root: &std::path::Path) -> std::io::Result<(Store, impl peel::App)> {
-    let store = Store {
+pub(crate) fn store(root: &std::path::Path) -> std::io::Result<Store> {
+    Ok(Store {
         project: root.canonicalize()?.to_string_lossy().into_owned(),
         saved: Arc::default(),
-    };
+    })
+}
+
+pub(crate) fn fixture(root: &std::path::Path) -> std::io::Result<(Store, impl peel::App)> {
+    let store = store(root)?;
     let files = FileStore::new(|_, _| unreachable!(), |_| false);
     let model = desktop_with_files(
         None,

@@ -21,9 +21,9 @@ pub(super) fn check_thread_sidebar(root: &UIView) {
     );
     let active = if std::env::args().any(|arg| arg == "--follow")
         && control(root, "history")
-            .unwrap()
+            .expect("loaded history")
             .downcast::<UITextView>()
-            .unwrap()
+            .expect("history text view")
             .text()
             .to_string()
             .ends_with("Queued on computer (2)")

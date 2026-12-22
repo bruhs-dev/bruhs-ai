@@ -184,7 +184,24 @@ impl Boards {
 }
 
 impl Sidebar {
+    pub(crate) fn new_board_project(&self) -> Option<&str> {
+        let boards = &self.dock.boards;
+        let thread = &self.threads[&self.current];
+        let project = thread.reply.project_path();
+        (boards.storage.is_some()
+            && !self.dock.open()
+            && !boards.busy
+            && boards.can_replace()
+            && thread.project.is_some()
+            && !project.trim().is_empty())
+        .then_some(project)
+    }
+
     pub(crate) fn open_boards(&mut self, cx: &mut Context<Action>) {
+        self.show_boards(false, cx);
+    }
+
+    pub(crate) fn show_boards(&mut self, create: bool, cx: &mut Context<Action>) {
         if self.dock.boards.storage.is_none() {
             return;
         }
@@ -217,7 +234,10 @@ impl Sidebar {
             boards.ids.clear();
             boards.fault = None;
         }
-        if boards.seat.is_none() {
+        if create {
+            cx.focus("board-chat");
+            boards.update(Command::New, cx);
+        } else if boards.seat.is_none() {
             boards.list(cx);
         } else {
             boards.focus(cx);

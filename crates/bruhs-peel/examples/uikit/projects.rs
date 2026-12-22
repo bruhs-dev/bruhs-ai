@@ -1,4 +1,6 @@
 use super::ios::{control, press};
+#[path = "keys.rs"]
+mod keys;
 use objc2::{rc::Retained, sel, MainThreadOnly};
 use objc2_foundation::{NSIndexPath, NSObjectProtocol, NSString};
 use objc2_ui_kit::*;
@@ -176,4 +178,5 @@ pub(super) fn check(root: &UIView) {
     );
     press(root, "back");
     press(root, "cancel-search");
+    keys::check(root);
 }

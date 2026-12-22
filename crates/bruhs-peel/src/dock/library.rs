@@ -74,11 +74,26 @@ impl Page {
 
 const READ: Key = "library-read";
 
+#[derive(Clone, Copy)]
+pub(crate) enum Creation {
+    Document,
+    WebClip,
+}
+
+impl Creation {
+    fn action(self) -> Action {
+        match self {
+            Self::Document => editor::new_note(),
+            Self::WebClip => editor::new_clip(),
+        }
+    }
+}
+
 #[derive(Default)]
 enum Status {
     #[default]
     Closed,
-    Reading,
+    Reading(Option<Creation>),
     Ready,
     Failed,
     SavedUnreadable,
@@ -109,7 +124,7 @@ impl Library {
         let Some(path) = self.source.clone() else {
             return;
         };
-        self.status = Status::Reading;
+        self.status = Status::Reading(None);
         cx.latest(READ, move || {
             edit(Edit::Loaded(load::read(&path, page).map(Arc::new)))
         });
@@ -154,11 +169,34 @@ impl Sidebar {
         }
         self.open_library(page, cx);
         let library = &mut self.dock.library;
-        if !matches!(library.status, Status::Reading) {
+        if !matches!(library.status, Status::Reading(_)) {
             library.fetch(page, cx);
         }
         library.linked = Some(id.to_owned());
         Ok(())
+    }
+
+    pub(crate) fn can_create_knowledge(&self) -> bool {
+        let library = &self.dock.library;
+        library.available()
+            && library.writable
+            && !self.dock.open()
+            && !(self.dock.page == Page::Knowledge
+                && matches!(library.status, Status::Failed | Status::SavedUnreadable))
+    }
+
+    pub(crate) fn create_knowledge(&mut self, creation: Creation, cx: &mut Context<Action>) {
+        if !self.can_create_knowledge() {
+            return;
+        }
+        self.open_library(Page::Knowledge, cx);
+        let library = &mut self.dock.library;
+        library.linked = None;
+        match &mut library.status {
+            Status::Reading(pending) => *pending = Some(creation),
+            Status::Ready => cx.emit(creation.action()),
+            _ => {}
+        }
     }
 
     pub(crate) fn open_library(&mut self, page: Page, cx: &mut Context<Action>) {
@@ -175,6 +213,8 @@ impl Sidebar {
             self.dock.library.leave(cx);
             self.dock.page = page;
             self.dock.library.fetch(page, cx);
+        } else if let Status::Reading(pending) = &mut self.dock.library.status {
+            *pending = None;
         }
         cx.focus("library-chat");
     }
@@ -200,7 +240,10 @@ impl Sidebar {
                 library.linked = None;
                 library.edit(cmd, cx)
             }
-            Edit::Loaded(result) if matches!(library.status, Status::Reading) => {
+            Edit::Loaded(result) => {
+                let Status::Reading(creation) = library.status else {
+                    return;
+                };
                 let Ok(data) = result else {
                     library.status = Status::Failed;
                     cx.focus("library-reload");
@@ -216,14 +259,19 @@ impl Sidebar {
                         return;
                     }
                 }
-                if let Some(id) = library.linked.take() {
+                if let Some(creation) = creation {
+                    if page == Page::Knowledge && self.menu.is_none() && self.can_create_knowledge()
+                    {
+                        cx.emit(creation.action());
+                    }
+                } else if let Some(id) = library.linked.take() {
                     if !library.reveal(page, &id, cx) {
                         library.linked = Some(id);
                         cx.focus("library-reload");
                     }
                 }
             }
-            Edit::Reload if !matches!(library.status, Status::Reading) => {
+            Edit::Reload if !matches!(library.status, Status::Reading(_)) => {
                 library.fetch(page, cx);
                 cx.focus("library-chat");
             }
@@ -270,7 +318,7 @@ impl Sidebar {
             self.dock_back(compact),
             heading("library-title", if people { "People" } else { "Knowledge" }),
             button("library-reload", "Refresh", edit(Edit::Reload))
-                .enabled(!matches!(library.status, Status::Reading))
+                .enabled(!matches!(library.status, Status::Reading(_)))
                 .width(72),
             button("library-chat", "Chat", action(Event::Chat)).width(48),
         ])
