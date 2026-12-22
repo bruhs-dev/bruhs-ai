@@ -183,13 +183,13 @@ pub(in crate::chat) fn open(
     let recovery = Recovery {
         root: path.display().to_string(),
         provider: bruhs_models::agent::AgentProvider::for_model(&initial_model),
-        disk: Arc::new(Mutex::new(Disk::Store(Writer {
+        disk: Arc::new(Mutex::new(Disk::Store(Box::new(Writer {
             path: path.to_owned(),
             phone: directory.join("desktop.connect"),
             written: 0,
             baseline: view::View::default(),
             _lease: lease,
-        }))),
+        })))),
         dirty: false,
         phase: Phase::Idle,
         generation: 0,
