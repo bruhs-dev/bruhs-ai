@@ -6,6 +6,8 @@ use bruhs_models::{
     logic::composer_text::{exceeds_message_limit, MESSAGE_LIMIT_HINT},
     reactive::LinkedThreadReply,
 };
+use bruhs_ui::input::SendShortcut;
+use peel::{Shortcut, ShortcutFocus, ShortcutKey, ShortcutPress};
 
 const FIELD: &str = "linked-reply";
 const SEND: &str = "linked-send";
@@ -113,7 +115,7 @@ impl Draft {
         ])
         .gap(10)
     }
-    pub(super) fn composer(&self) -> View<Action> {
+    pub(super) fn composer(&self, shortcut: SendShortcut) -> View<Action> {
         let mut controls = Vec::new();
         let hint = if self.sending() {
             Some("Sending reply…")
@@ -139,8 +141,12 @@ impl Draft {
         let id = self.id;
         let field = peel::editor(FIELD, "Reply to shared conversation", id, &self.text, |s| {
             change(Edit::Draft(s))
-        })
-        .on_submit(change(Edit::Send(id)));
+        });
+        let field = if shortcut.requires_modifier(&self.text) {
+            field.on_command(crate::chat::composer::plain_newline)
+        } else {
+            field.on_submit(change(Edit::Send(id)))
+        };
         let title = if self.retry().is_some() && !self.sending() {
             "Retry"
         } else if self.fresh {
@@ -282,3 +288,46 @@ impl Page {
 
 #[cfg(all(test, target_os = "macos"))]
 mod tests;
+
+impl Sidebar {
+    pub(crate) fn linked_send_shortcut(&self) -> SendShortcut {
+        self.live
+            .as_ref()
+            .filter(|_| cfg!(target_os = "macos"))
+            .map(|live| live.send_shortcut)
+            .unwrap_or_default()
+    }
+
+    pub(crate) fn linked_reply_press(
+        &self,
+        shortcut: Shortcut,
+        focus: Option<ShortcutFocus>,
+    ) -> Option<ShortcutPress<Action>> {
+        if !cfg!(target_os = "macos")
+            || focus?.key != FIELD
+            || shortcut.key != ShortcutKey::Enter
+            || !shortcut.primary
+            || shortcut.shift
+            || shortcut.alt
+        {
+            return None;
+        }
+        let page = if let Some(picker) = &self.picker {
+            picker.links.as_deref()?
+        } else {
+            self.linked_devices_page()?
+        };
+        page.project_target()?;
+        if page.pending.is_some()
+            || page.draft.reviewing()
+            || page.project_overlay().is_some()
+            || !page.draft.ready()
+        {
+            return None;
+        }
+        Some(ShortcutPress::Hold {
+            action: change(Edit::Send(page.draft.id)),
+            release: Box::new(|_| None),
+        })
+    }
+}

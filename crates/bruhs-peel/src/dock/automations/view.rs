@@ -468,7 +468,7 @@ impl Automations {
                     height,
                 },
                 body: linked
-                    .view()
+                    .view(Default::default())
                     .padding(16)
                     .background(appearance::theme().window)
                     .corner_radius(12),

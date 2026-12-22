@@ -233,7 +233,7 @@ impl Page {
     }
     pub(in crate::dock::settings) fn view(&self, sidebar: &Sidebar) -> View<Action> {
         if let Some(page) = &self.links {
-            return page.view();
+            return page.view(sidebar.linked_send_shortcut());
         }
         let writable = self.allowed(sidebar);
         if self.pending.is_some() {

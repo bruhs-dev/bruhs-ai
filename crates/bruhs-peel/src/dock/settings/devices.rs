@@ -607,6 +607,13 @@ impl Page {
 }
 
 impl Sidebar {
+    pub(crate) fn linked_devices_page(&self) -> Option<&links::Page> {
+        if !matches!(self.dock.overlay, Overlay::Settings(_)) {
+            return None;
+        }
+        self.dock.settings.devices.as_deref()?.links.as_deref()
+    }
+
     pub(crate) fn linked_devices_slot(&mut self) -> Option<&mut Option<Box<links::Page>>> {
         if !matches!(self.dock.overlay, Overlay::Settings(_)) {
             return None;

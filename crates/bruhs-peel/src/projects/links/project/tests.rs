@@ -396,3 +396,95 @@ fn linked_project_reader_retains_selection_across_refresh_and_completion() {
     assert_eq!(reopened.text(), updated.text());
     assert!(!reopened.same_document(&updated));
 }
+
+#[test]
+fn linked_project_modifier_mode_preserves_multiline_return_and_binds_primary_send() {
+    let host = Arc::new(Hosted::default());
+    host.allow.store(true, Relaxed);
+    host.receipts.store(true, Relaxed);
+    let mut model = crate::chat::build(
+        "Local".into(),
+        Some("/fixture".into()),
+        "synthetic".into(),
+        Box::new(|_| unreachable!()),
+    );
+    model.live.as_mut().unwrap().send_shortcut = bruhs_ui::input::SendShortcut::ModEnterMultiline;
+    model.dock.devices = Some(host.clone());
+    let mut ui = Session::new(model, 1250., 810.);
+    ui.take_requests();
+    ui.dispatch(Action::Projects);
+    press(&mut ui, "linked-projects");
+    threads(&mut ui);
+    open(&mut ui, 0);
+    finish(&mut ui);
+    let value = "One\nTwo";
+    assert!(ui.input(FIELD, Input::Edit(value.into())));
+    let caret = ui.editor_command(FIELD, 7..7, peel::edit::Command::Enter);
+    assert_eq!(
+        caret,
+        Some(8..8),
+        "Plain Return submitted an unfinished shared project reply"
+    );
+    let Control::Editor { value, .. } = &ui.node(FIELD).unwrap().control else {
+        panic!("linked reply")
+    };
+    assert_eq!(value, "One\nTwo\n");
+    assert!(ui
+        .take_requests()
+        .into_iter()
+        .all(|r| r.key() != Some("linked-reply-write")));
+    let shortcut = peel::Shortcut {
+        key: peel::ShortcutKey::Enter,
+        primary: true,
+        alt: false,
+        shift: false,
+    };
+    for key in [
+        peel::Shortcut {
+            shift: true,
+            ..shortcut
+        },
+        peel::Shortcut {
+            alt: true,
+            ..shortcut
+        },
+    ] {
+        assert!(!ui.shortcut(key, Some(FIELD)));
+    }
+    assert!(ui.shortcut(shortcut, Some(FIELD)));
+    run(&mut ui, "linked-reply-write");
+    let sent = host.sent.lock().unwrap();
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0].payload.message, "One\nTwo");
+    assert!(matches!(sent[0].thread, Thread::Project(_)));
+    drop(sent);
+}
+
+#[test]
+fn linked_project_primary_return_submits_only_the_focused_ready_reply() {
+    let (mut ui, host) = begin(true);
+    host.receipts.store(true, Relaxed);
+    open(&mut ui, 0);
+    finish(&mut ui);
+    let shortcut = peel::Shortcut {
+        key: peel::ShortcutKey::Enter,
+        primary: true,
+        alt: false,
+        shift: false,
+    };
+    assert!(ui.input(FIELD, Input::Edit("Check build".into())));
+    assert!(!ui.shortcut(shortcut, Some("linked-history")));
+    assert!(
+        ui.shortcut(shortcut, Some(FIELD)),
+        "Command Return never reached the linked project composer"
+    );
+    ui.shortcut(shortcut, Some(FIELD));
+    let mut writes = ui
+        .take_requests()
+        .into_iter()
+        .filter(|r| r.key() == Some("linked-reply-write"));
+    let write = writes.next().expect("linked write");
+    assert!(writes.next().is_none());
+    assert!(ui.complete(write.run().unwrap()));
+    assert_eq!(host.sent.lock().unwrap().len(), 1);
+}

@@ -278,8 +278,13 @@ impl Page {
     fn choosing_host(&self) -> bool {
         matches!(self.level, Level::Hosts) && self.sources.len() > 1
     }
-    pub(crate) fn view(&self) -> View<Action> {
+    pub(crate) fn view(&self, shortcut: bruhs_ui::input::SendShortcut) -> View<Action> {
         let host = &self.sources[self.source];
+        let shortcut = if self.project_target().is_some() {
+            shortcut
+        } else {
+            Default::default()
+        };
         let title = match self.level {
             Level::Hosts if self.scheduled => "Shared task conversations",
             Level::Hosts => "Linked projects",
@@ -377,7 +382,7 @@ impl Page {
                 controls.push(self.project_bar(target))
             }
             if self.draft.composing() {
-                controls.push(self.draft.composer())
+                controls.push(self.draft.composer(shortcut))
             }
         } else if matches!(self.level, Level::History) {
             controls.push(
@@ -388,7 +393,7 @@ impl Page {
                     })
                     .height(48),
             );
-            controls.push(self.draft.composer());
+            controls.push(self.draft.composer(shortcut));
         } else {
             let (name, tip) = match self.level {
                 Level::Hosts => (

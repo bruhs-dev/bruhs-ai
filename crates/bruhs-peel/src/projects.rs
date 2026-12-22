@@ -181,7 +181,7 @@ impl Sidebar {
             } else if let Some(options) = sources {
                 Self::project_sources(picker, options, height, desired)
             } else if let Some(page) = &picker.links {
-                page.view()
+                page.view(self.linked_send_shortcut())
             } else {
                 column([
                     row([

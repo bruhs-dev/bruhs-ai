@@ -623,6 +623,14 @@ fn advance(step: Step, directory: &Path) -> Option<Step> {
                 "Check the release candidate."
             );
             enter(window);
+            assert_eq!(
+                editor().string().to_string(),
+                "Check the release candidate.\n",
+                "Plain Return submitted an unfinished shared project reply"
+            );
+            capture(window, directory, "linked-newline");
+            replace(&editor(), "Check the release candidate.");
+            assert!(shortcut(window, "\r", 36, false));
             Some(Step::Started)
         }
         Step::Started => {
@@ -764,12 +772,16 @@ pub(super) fn run(directory: PathBuf) -> std::io::Result<()> {
     let project = root.path().join("Orchard");
     fs::create_dir(&project)?;
     fs::create_dir_all(&directory)?;
+    fs::write(
+        root.path().join("desktop.json"),
+        r#"{"threads":[],"send_shortcut":"mod-enter"}"#,
+    )?;
     let services = DesktopServices::from(FileStore::new(|_, _| unreachable!(), |_| false))
-        .with_desktop_workspace(root.path().join("desktop.json"))
+        .with_live_store(root.path().join("desktop.json"))
         .with_automations(super::automations::scheduled_host(project.canonicalize()?))
         .with_devices(Fake::default());
     let model = desktop_with_files(
-        None,
+        Some(root.path()),
         Some(&project),
         "codex/fixture".into(),
         |_| unreachable!(),

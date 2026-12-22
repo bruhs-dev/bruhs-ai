@@ -138,6 +138,9 @@ impl App for Sidebar {
         focus: Option<ShortcutFocus>,
         selection: &dyn Fn(Key) -> Option<std::ops::Range<usize>>,
     ) -> Option<ShortcutPress<Action>> {
+        if let Some(press) = self.linked_reply_press(shortcut, focus) {
+            return Some(press);
+        }
         if self.picker.is_some() {
             return (cfg!(not(target_os = "macos"))
                 && self.shortcut_command(shortcut, focus) == Some("command.palette"))
@@ -145,11 +148,8 @@ impl App for Sidebar {
         }
         if self.dock.open() {
             if self.dock.boards.editing() {
-                return self
-                    .dock
-                    .boards
-                    .shortcut(shortcut)
-                    .map(ShortcutPress::Action);
+                let action = self.dock.boards.shortcut(shortcut)?;
+                return Some(ShortcutPress::Action(action));
             }
             if self.dock.library.editing() {
                 return self
