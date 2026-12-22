@@ -26,6 +26,7 @@ use std::{
 
 const NAME: &str = "Morning orchard report";
 const PROMPT: &str = "Summarize yesterday’s harvest and flag any trees that need attention.";
+const REPLY: &str = "Which trees need attention first?";
 const DRAFT: &str = "Plan the spring harvest";
 
 #[derive(Clone)]
@@ -73,6 +74,18 @@ impl AutomationHost for Host {
         assert!(self.trusted(project));
         Ok(WriterCatalog::saved_model_metadata())
     }
+    fn scheduled_thread_runs(
+        &self,
+        agent: &str,
+        thread: &str,
+        before: Option<&str>,
+    ) -> Result<Vec<ReactiveRun>, String> {
+        assert!(before.is_none());
+        let saved = self.snapshot()?;
+        assert_eq!(agent, saved.agents[0].id);
+        assert_eq!(thread, "synthetic-thread");
+        Ok(saved.runs.into_iter().rev().collect())
+    }
     fn runs(&self, agent: &str) -> Result<Vec<ReactiveRun>, String> {
         let snapshot = self.snapshot()?;
         assert_eq!(agent, snapshot.agents[0].id);
@@ -102,6 +115,23 @@ impl AutomationHost for Host {
             saved.subscriptions.remove(0);
             return Ok(saved.clone());
         }
+        if let ReactiveCommand::ChatInTaskThread {
+            task_id,
+            thread_id,
+            message,
+        } = command
+        {
+            assert_eq!(saved.runs.len(), 1);
+            assert_eq!(saved.task_threads.get(&task_id), Some(&thread_id));
+            assert_eq!(message, REPLY);
+            let run=serde_json::from_value(serde_json::json!({
+                "id":"reply", "agent_id":saved.agents[0].id, "subscription_id":task_id,
+                "thread_id":thread_id, "owner_message":message, "prompt":message,
+                "trigger":{"type":"chat"}, "status":"queued", "created_at":1780315200001_i64,"updated_at":1780315200001_i64,"not_before":1780315200001_i64
+            })).expect("synthetic reply");
+            saved.runs.push(run);
+            return Ok(saved.clone());
+        }
         if let ReactiveCommand::RunScheduledTask { id, run_id } = command {
             assert!(saved.runs.is_empty());
             assert_eq!(id, saved.subscriptions[0].id);
@@ -109,9 +139,13 @@ impl AutomationHost for Host {
             let run = serde_json::from_value(serde_json::json!({
                 "id":run_id,"agent_id":saved.agents[0].id,"subscription_id":id,
                 "trigger":{"type":"manual_task"},"status":"queued","thread_id":"synthetic-thread",
-                "prompt":"private input","created_at":1780315200000_i64,"updated_at":1780315200000_i64,"not_before":1780315200000_i64
+                "prompt":PROMPT,"created_at":1780315200000_i64,"updated_at":1780315200000_i64,"not_before":1780315200000_i64
             }))
             .expect("manual run");
+            saved.task_threads.insert(
+                id,
+                bruhs_models::ids::ThreadId::try_from("synthetic-thread").expect("fixture thread"),
+            );
             saved.runs.push(run);
             return Ok(saved.clone());
         }
@@ -171,6 +205,9 @@ enum Step {
     History,
     Paused,
     Manual,
+    Thread,
+    Draft,
+    Sent,
     Reopened,
     Deleted,
 }
@@ -188,11 +225,15 @@ fn advance(step: Step, directory: &Path, host: &Host) -> Option<Step> {
         Step::Threads => "automation-threads",
         Step::Detail | Step::Running | Step::Paused | Step::Manual => "automation-toggle",
         Step::History => "automation-detail",
+        Step::Thread | Step::Draft | Step::Sent => "automation-message",
         Step::Reopened => "automation-list",
         Step::Deleted => "automation-empty",
     };
     if find_control(window, ready).is_none() || find_control(window, "automation-loading").is_some()
     {
+        return Some(step);
+    }
+    if find_control(window, "automation-thread-loading").is_some() {
         return Some(step);
     }
     let escape = || send_key(window, "\u{1b}", 53, Mod::empty());
@@ -546,6 +587,47 @@ fn advance(step: Step, directory: &Path, host: &Host) -> Option<Step> {
             let text = detail.string().to_string();
             assert!(text.contains("Queued") && !text.contains("private input"));
             capture(window, directory, "run-receipt");
+            press(window, "automation-open-thread");
+            Some(Step::Thread)
+        }
+        Step::Thread => {
+            let field = control(window, "automation-message")
+                .downcast::<NSTextView>()
+                .expect("composer");
+            assert!(window.firstResponder().as_deref() == Some(&*field));
+            replace(&field, REPLY);
+            capture(window, directory, "thread-draft");
+            escape();
+            let open = control(window, "automation-open-thread");
+            assert!(window.firstResponder().as_deref() == Some(&*open));
+            send_key(window, " ", 49, Mod::empty());
+            Some(Step::Draft)
+        }
+        Step::Draft => {
+            let field = control(window, "automation-message")
+                .downcast::<NSTextView>()
+                .expect("restored draft");
+            assert_eq!(field.string().to_string(), REPLY);
+            assert!(window.makeFirstResponder(Some(&field)));
+            enter(window);
+            Some(Step::Sent)
+        }
+        Step::Sent => {
+            if title("automation-thread-send") == "Sending…" {
+                return Some(step);
+            }
+            assert_eq!(host.snapshot().expect("sent reply").runs.len(), 2);
+            assert!(!enabled());
+            let transcript = control(window, "automation-messages")
+                .downcast::<NSTextView>()
+                .expect("conversation")
+                .string()
+                .to_string();
+            assert_eq!(transcript.matches(REPLY).count(), 1, "{transcript}");
+            assert!(transcript.contains(PROMPT));
+            assert!(!transcript.contains("private sibling result"));
+            capture(window, directory, "thread-reply");
+            press(window, "automation-thread-back");
             window.setContentSize(objc2_foundation::NSSize::new(1280., 820.));
             press(window, "automation-chat");
             assert_eq!(draft(window).string().to_string(), DRAFT);
@@ -585,7 +667,7 @@ fn advance(step: Step, directory: &Path, host: &Host) -> Option<Step> {
             let saved = host.snapshot().expect("synthetic store");
             assert!(saved.subscriptions.is_empty());
             assert_eq!(saved.agents.len(), 1);
-            assert_eq!(saved.runs.len(), 1);
+            assert_eq!(saved.runs.len(), 2);
             capture(window, directory, "delete-empty");
             window.setContentSize(objc2_foundation::NSSize::new(1280., 820.));
             press(window, "automation-chat");

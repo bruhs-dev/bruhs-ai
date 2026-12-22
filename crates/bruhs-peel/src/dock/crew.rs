@@ -15,7 +15,7 @@ mod computer;
 mod create;
 mod form;
 mod mentions;
-mod prose;
+pub(in crate::dock) mod prose;
 mod rail;
 mod record;
 mod replies;

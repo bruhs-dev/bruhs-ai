@@ -3,7 +3,7 @@ use bruhs_models::logic::rich_response::markdown_with_allowed_images;
 use bruhs_ui::text::document::parse_markdown;
 use peel::{Paragraph, TextDecoration};
 
-pub(super) fn owner(out: &mut TextBuffer, name: &str, text: &str) {
+pub(in crate::dock) fn owner(out: &mut TextBuffer, name: &str, text: &str) {
     let prose = appearance::transcript();
     if name != "You" {
         out.set_paragraph(Some(Paragraph {
@@ -23,7 +23,7 @@ pub(super) fn owner(out: &mut TextBuffer, name: &str, text: &str) {
     out.push("\n");
 }
 
-pub(super) fn answer(out: &mut TextBuffer, name: &str, text: &str, failed: bool) {
+pub(in crate::dock) fn answer(out: &mut TextBuffer, name: &str, text: &str, failed: bool) {
     let theme = appearance::theme();
     out.push_styled(name, theme.secondary);
     out.push("\n");

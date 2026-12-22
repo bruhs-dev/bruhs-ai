@@ -80,6 +80,15 @@ pub trait AutomationHost: Send + Sync {
         }
         self.runs(agent)
     }
+    /// Read one scheduled conversation, newest first, without mixing in the agent’s other threads.
+    fn scheduled_thread_runs(
+        &self,
+        _agent: &str,
+        _thread: &str,
+        _before: Option<&str>,
+    ) -> Result<Vec<ReactiveRun>, String> {
+        Err("Scheduled thread history is unavailable.".into())
+    }
     /// Read a room's messages newest first. The cursor names the last message shown.
     fn room_messages(
         &self,
@@ -537,7 +546,7 @@ fn check_access(
     check_execution(host, snapshot, task)
 }
 
-fn check_execution(
+pub(super) fn check_execution(
     host: &dyn AutomationHost,
     snapshot: &ReactiveSnapshot,
     task: &AutomationSetup,

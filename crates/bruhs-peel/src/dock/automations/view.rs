@@ -191,6 +191,8 @@ impl Sidebar {
                         edit(Edit::History),
                     ),
                 ];
+                controls.extend(page.open_thread_button());
+                let navigation = controls.len();
                 if let Some(task) = page.task().filter(|_| writable && !page.history) {
                     if task.source.kind.is_scheduled_task()
                         && !matches!(task.source.kind, SourceKind::Webhook)
@@ -210,7 +212,7 @@ impl Sidebar {
                     }
                 }
                 if compact && controls.len() > 4 {
-                    let actions = controls.split_off(2);
+                    let actions = controls.split_off(navigation);
                     children.push(row(controls).height(34).gap(6));
                     children.push(row(actions).height(34).gap(6));
                 } else {
@@ -438,6 +440,9 @@ impl Editor {
 
 impl Automations {
     pub(in crate::dock) fn dialog(&self, bounds: Rect) -> Option<Dialog<Action>> {
+        if let Some(dialog) = self.conversations.dialog(bounds) {
+            return Some(dialog);
+        }
         let form = self.editor.as_ref()?;
         if let Some(picker) = &form.thread_picker {
             return Some(picker.dialog(bounds, form.selected_thread().is_some()));

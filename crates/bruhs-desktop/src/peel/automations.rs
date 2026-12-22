@@ -173,6 +173,20 @@ impl AutomationHost for Host {
         self.run_page(agent, None)
     }
 
+    #[cfg(target_os = "macos")]
+    fn scheduled_thread_runs(
+        &self,
+        agent: &str,
+        thread: &str,
+        before: Option<&str>,
+    ) -> Result<Vec<ReactiveRun>, String> {
+        for id in [Some(agent), Some(thread), before].into_iter().flatten() {
+            bruhs_models::ids::validate_id(id).map_err(|_| "Invalid scheduled thread.")?;
+        }
+        self.0
+            .block_on(owner()?.agent_thread_runs(agent, before, Some(thread)))
+            .map_err(|_| "Couldn’t load this scheduled thread.".into())
+    }
     fn room_messages(
         &self,
         room: &str,
@@ -231,6 +245,7 @@ fn supported(command: &ReactiveCommand) -> bool {
     if matches!(
         command,
         ReactiveCommand::ResumeAll
+            | ReactiveCommand::ChatInTaskThread { .. }
             | ReactiveCommand::RunScheduledTask { .. }
             | ReactiveCommand::Apply {
                 change: bruhs_models::reactive::ReactiveChange::DeleteSubscription { .. }

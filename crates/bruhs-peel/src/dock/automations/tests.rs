@@ -19,6 +19,7 @@ struct Host {
     sent: AtomicUsize,
     manual: Mutex<Vec<String>>,
     lose_receipt: AtomicBool,
+    wrong_page: AtomicBool,
 }
 
 impl AutomationHost for Host {
@@ -57,6 +58,31 @@ impl AutomationHost for Host {
     fn trusted(&self, project: &str) -> bool {
         project == PROJECT && !self.untrusted.load(Ordering::SeqCst)
     }
+    fn scheduled_thread_runs(
+        &self,
+        agent: &str,
+        thread: &str,
+        before: Option<&str>,
+    ) -> Result<Vec<ReactiveRun>, String> {
+        let saved = self.snapshot.lock().unwrap();
+        assert_eq!(agent, saved.agents[0].id);
+        let mut rows: Vec<_> = saved
+            .runs
+            .iter()
+            .filter(|run| run.thread_id.as_str() == thread)
+            .cloned()
+            .collect();
+        if let Some(before) = before {
+            let position = rows.iter().position(|run| run.id == before).unwrap();
+            rows.drain(..=position);
+        }
+        rows.truncate(HISTORY_LIMIT);
+        if self.wrong_page.load(Ordering::SeqCst) {
+            drop(saved);
+            rows.extend(self.runs(agent)?);
+        }
+        Ok(rows)
+    }
     fn runs(&self, agent: &str) -> Result<Vec<ReactiveRun>, String> {
         let snapshot = self.snapshot.lock().unwrap();
         let id = &snapshot.subscriptions[0].id;
@@ -80,6 +106,22 @@ impl AutomationHost for Host {
         }
         let mut data = self.snapshot.lock().unwrap();
         match command {
+            ReactiveCommand::ChatInTaskThread {
+                task_id,
+                thread_id,
+                message,
+            } => {
+                assert_eq!(data.task_threads.get(&task_id), Some(&thread_id));
+                let run = serde_json::from_value(serde_json::json!({
+                    "id":"reply", "agent_id":data.agents[0].id, "subscription_id":task_id,
+                    "thread_id":thread_id, "owner_message":message, "prompt":message,
+                    "trigger":{"type":"chat"}, "status":"queued", "created_at":2000,"updated_at":2000,"not_before":2000
+                })).unwrap();
+                data.runs.push(run);
+                if self.lose_receipt.swap(false, Ordering::SeqCst) {
+                    return Err("Interrupted".into());
+                }
+            }
             ReactiveCommand::Apply {
                 change: ReactiveChange::DeleteSubscription { id },
             } => {
@@ -1355,3 +1397,36 @@ fn apple_schedule_actions_have_room_beside_the_sidebar_at_640_points() {
         ui.node("automation-run").unwrap().bounds.y
     );
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn apple_schedule_opens_the_saved_conversation_even_without_a_recent_run() {
+    let host = Arc::new(Host::default());
+    let mut saved = fixture();
+    saved.agents[0].enabled = true;
+    saved.sources[0].enabled = true;
+    saved.subscriptions[0].task_conversation = TaskConversation::Continue;
+    let id = saved.subscriptions[0].id.clone();
+    saved.task_threads.insert(
+        id,
+        bruhs_models::ids::ThreadId::try_from("never-run").unwrap(),
+    );
+    assert!(saved.runs.is_empty());
+    *host.snapshot.lock().unwrap() = saved;
+    let mut ui = open(&host);
+    press(&mut ui, LIST);
+    assert!(
+        ui.node("automation-open-thread").is_some(),
+        "The saved schedule has no Open thread action"
+    );
+    press(&mut ui, "automation-open-thread");
+    finish(&mut ui);
+    assert!(ui.node("automation-message").is_some());
+    assert!(!doc(&ui, "automation-messages").contains("private sibling"));
+    press(&mut ui, "automation-thread-back");
+    assert_eq!(ui.take_focus(), Some("automation-open-thread"));
+    assert_eq!(host.sent.load(Ordering::SeqCst), 0);
+}
+
+#[cfg(target_os = "macos")]
+mod linked;

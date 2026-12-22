@@ -10,6 +10,7 @@ pub use service::{ComputerFeed, FeedConnector, ScreenUpdate};
 use service::{Data, Intent};
 mod branches;
 mod checkout;
+mod conversation;
 mod destination;
 mod editor;
 use editor::{Editor, Field, Timing};
@@ -45,6 +46,7 @@ pub(crate) enum Edit {
     Toggle,
     Run,
     Delete,
+    Conversation(conversation::Change),
     Models(u64, Result<Arc<Vec<String>>, String>),
     Field(Field, String),
     Timing(Timing),
@@ -82,6 +84,7 @@ pub(crate) struct Automations {
     fetching: bool,
     error: Option<String>,
     editor: Option<Editor>,
+    conversations: conversation::Conversations,
     sequence: u64,
 }
 
@@ -96,7 +99,7 @@ impl Automations {
         })
     }
     pub(super) fn editing(&self) -> bool {
-        self.editor.is_some()
+        self.editor.is_some() || self.conversations.visible()
     }
     fn task(&self) -> Option<AutomationSetup> {
         let snapshot = self.data.remote.as_ref()?;
@@ -412,6 +415,15 @@ impl Sidebar {
             && self.dock.crew.routine_agent().is_some()
             && self.dock.crew.routine_agent() == self.dock.automations.routine.as_ref();
         if self.dock.page != Page::Automations && !routine {
+            return;
+        }
+        if let Edit::Conversation(change) = event {
+            if !routine {
+                self.scheduled_chat(change, cx);
+            }
+            return;
+        }
+        if self.dock.automations.conversations.visible() {
             return;
         }
         let writable =
