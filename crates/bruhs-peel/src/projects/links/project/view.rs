@@ -98,6 +98,14 @@ impl Page {
     }
 
     pub(in super::super) fn project_overlay(&self) -> Option<View<Action>> {
+        self.project_review(188, false)
+    }
+
+    pub(in super::super) fn project_review(
+        &self,
+        request_height: u16,
+        compact: bool,
+    ) -> Option<View<Action>> {
         let c = &self.controls;
         if c.busy() {
             let message = match c.pending.as_ref().map(|(_, p)| p) {
@@ -132,9 +140,18 @@ impl Page {
             .center_items(),
             label(
                 "linked-review-host",
-                format!("{} · {} · {}", host.title, host.address, t.checkout.path),
+                if compact {
+                    format!("{} · {}\n{}", host.title, host.address, t.checkout.path)
+                } else {
+                    format!("{} · {} · {}", host.title, host.address, t.checkout.path)
+                },
             )
-            .height(26),
+            .height(if compact { 40 } else { 26 })
+            .control_style(ControlStyle {
+                wrap_label: compact,
+                text: appearance::theme().secondary,
+                ..Default::default()
+            }),
         ];
         let confirm = |allow| event(Edit::Confirm(key, allow));
         match c.screen {
@@ -186,7 +203,7 @@ impl Page {
                         "Requested operation",
                         input.snapshot().start_at_top(true),
                     )
-                    .height(188),
+                    .height(request_height),
                 );
                 let mut actions = vec![
                     button("linked-approval-deny", "Deny", confirm(false)),

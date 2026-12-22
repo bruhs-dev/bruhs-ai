@@ -571,3 +571,78 @@ fn linked_project_sidebar_reviews_unsent_edits_before_changing_threads() {
     assert!(ui.dismiss_dialog());
     assert!(ui.node("linked-list").is_some());
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn linked_project_discard_retains_the_open_thread_and_blocks_underlying_commands() {
+    let (mut ui, host) = begin(true);
+    open(&mut ui, 0);
+    finish(&mut ui);
+    assert!(ui.input(FIELD, Input::Edit("Keep the draft".into())));
+    assert!(ui.dismiss_dialog());
+    assert!(
+        ui.node("linked-history").is_some(),
+        "Discarding a draft lost the project context"
+    );
+    assert_eq!(ui.take_focus(), Some("linked-keep"));
+    for (width, height) in [(1250., 810.), (395., 460.)] {
+        ui.resize(width, height);
+        let history = ui.node("linked-history").unwrap().bounds;
+        let keep = ui.node("linked-keep").unwrap().bounds;
+        assert!(history.height >= 90. && history.y + history.height <= keep.y);
+        assert!(keep.y + keep.height <= height && keep.height >= 30.);
+        assert!(ui.node(FIELD).is_none());
+        assert!(!ui.input("linked-refresh", Input::Activate));
+        assert!(ui.node("linked-workspace-threads").is_none());
+    }
+    assert!(ui.dismiss_dialog());
+    assert_eq!(ui.take_focus(), Some(FIELD));
+    let Control::Editor { value, .. } = &ui.node(FIELD).unwrap().control else {
+        panic!()
+    };
+    assert_eq!(value.as_str(), "Keep the draft");
+    assert!(host.sent.lock().unwrap().is_empty());
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn linked_project_approval_keeps_context_and_visible_decisions_at_small_sizes() {
+    let (mut ui, host) = begin(true);
+    host.running.store(true, Relaxed);
+    open(&mut ui, 0);
+    finish(&mut ui);
+    press(&mut ui, "linked-review");
+    assert!(
+        ui.node("linked-history").is_some(),
+        "Approval hid the shared project history"
+    );
+    assert_eq!(ui.take_focus(), Some("linked-review-cancel"));
+    for (width, height) in [(1250., 810.), (395., 460.), (768., 480.)] {
+        ui.resize(width, height);
+        let history = ui.node("linked-history").unwrap().bounds;
+        let request = ui.node("linked-review-input").unwrap().bounds;
+        if width < 600. {
+            assert!(ui.node("linked-review-host").unwrap().bounds.height >= 40.);
+        }
+        let deny = ui.node("linked-approval-deny").unwrap().bounds;
+        let allow = ui.node("linked-approval-allow").unwrap().bounds;
+        assert!(
+            history.height >= 42. && history.y + history.height <= request.y,
+            "{history:?} {request:?}"
+        );
+        assert!(
+            request.height >= 64. && request.y + request.height <= deny.y,
+            "{request:?} {deny:?}"
+        );
+        assert!(deny.x + deny.width <= allow.x && allow.x + allow.width <= width);
+        assert!(
+            allow.height >= 30. && allow.y + allow.height <= height,
+            "{allow:?}"
+        );
+        assert!(ui.node(FIELD).is_none());
+        assert!(!ui.input("linked-refresh", Input::Activate));
+    }
+    assert!(ui.dismiss_dialog());
+    assert!(ui.node("linked-review").is_some());
+    assert!(host.sent.lock().unwrap().is_empty());
+}

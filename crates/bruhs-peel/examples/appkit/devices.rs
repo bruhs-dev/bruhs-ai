@@ -350,6 +350,8 @@ enum Step {
     New,
     Models,
     Started,
+    CompactApproval,
+    RestoreApproval,
     Running,
     Stopped,
     Reopened,
@@ -385,6 +387,7 @@ fn advance(step: Step, directory: &Path) -> Option<Step> {
         | Step::Stopped => "linked-history",
         Step::Models => "linked-options",
         Step::Started => "linked-review",
+        Step::CompactApproval | Step::RestoreApproval => "linked-approval-allow",
         Step::Running => "linked-stop",
         Step::History | Step::Earlier | Step::Reconnected | Step::Sent | Step::Updated => {
             "linked-history"
@@ -656,7 +659,25 @@ fn advance(step: Step, directory: &Path) -> Option<Step> {
                 "Opening a shared project hid its latest message by {gap} points"
             );
             press(window, "linked-review");
+            assert!(find_control(window, "linked-history").is_some());
+            assert!(find_control(window, "settings-appearance").is_none());
             capture(window, directory, "linked-approval");
+            window.setContentSize(objc2_foundation::NSSize::new(395., 460.));
+            Some(Step::CompactApproval)
+        }
+        Step::CompactApproval => {
+            assert!(
+                control(window, "linked-approval-allow")
+                    .bounds()
+                    .size
+                    .height
+                    >= 28.
+            );
+            capture(window, directory, "linked-approval-compact");
+            window.setContentSize(objc2_foundation::NSSize::new(1280., 820.));
+            Some(Step::RestoreApproval)
+        }
+        Step::RestoreApproval => {
             esc();
             press(window, "linked-review");
             press(window, "linked-approval-deny");
@@ -681,6 +702,9 @@ fn advance(step: Step, directory: &Path) -> Option<Step> {
             Some(Step::Stopped)
         }
         Step::Stopped => {
+            if find_control(window, "linked-action-busy").is_some() {
+                return Some(step);
+            }
             assert!(find_control(window, "linked-stop").is_none());
             assert!(control(window, "linked-history")
                 .downcast::<NSTextView>()
@@ -751,6 +775,9 @@ fn advance(step: Step, directory: &Path) -> Option<Step> {
                 enter(window);
             };
             choose();
+            assert!(find_control(window, "linked-history").is_some());
+            assert!(find_control(window, "linked-workspace-threads").is_none());
+            assert!(find_control(window, "settings-appearance").is_none());
             capture(window, directory, "linked-switch-prompt");
             press(window, "linked-keep");
             assert_eq!(editor().string().to_string(), "Keep this draft");
