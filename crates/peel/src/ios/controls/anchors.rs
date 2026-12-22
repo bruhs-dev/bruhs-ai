@@ -54,6 +54,7 @@ impl Anchors {
             let mtm = view.mtm();
             for a in actions {
                 let button = UIButton::buttonWithType(UIButtonType::Custom, mtm);
+                super::transcript_button(&button);
                 button.setTag(isize::try_from(a.id()).expect("action ID fits NSInteger"));
                 let mut label = a.name.as_str();
                 if let Some(b) = &a.button {

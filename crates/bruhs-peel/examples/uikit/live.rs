@@ -230,6 +230,17 @@ pub(super) fn check(root: &UIView) -> Option<&'static str> {
     None
 }
 
+fn check_transcript_button(button: &UIView) {
+    let mtm = button.mtm();
+    assert!(button.isAccessibilityElement(mtm));
+    // SAFETY: UIKit's button trait lives for the process.
+    let role = unsafe { UIAccessibilityTraitButton };
+    assert_ne!(button.accessibilityTraits(mtm) & role, 0);
+    assert!(button
+        .accessibilityLabel(mtm)
+        .is_some_and(|name| name.length() > 0));
+}
+
 fn reply_action(history: &UITextView, expanded: bool) -> Retained<UIButton> {
     message_action(history, "Preview checks", expanded)
 }
@@ -247,7 +258,7 @@ fn message_action(history: &UITextView, name: &str, expanded: bool) -> Retained<
         .expect("reply action")
         .downcast::<UIButton>()
         .expect("button");
-    assert!(button.isAccessibilityElement(mtm));
+    check_transcript_button(&button);
     if button.respondsToSelector(sel!(accessibilityExpandedStatus)) {
         assert_eq!(
             button.accessibilityExpandedStatus(mtm),
@@ -392,6 +403,7 @@ impl Probe {
                 println!("PEEL_LIVE selected_y={line}");
                 assert!((line - 60.).abs() <= 2., "selected line moved to {line}");
                 assert!(!jump.isHidden());
+                check_transcript_button(&jump);
             } else {
                 assert!(
                     (y - bottom).abs() <= 2.,

@@ -19,6 +19,14 @@ mod field;
 mod jump;
 mod snippets;
 
+fn transcript_button(button: &UIButton) {
+    let mtm = button.mtm();
+    button.setIsAccessibilityElement(true, mtm);
+    // SAFETY: UIKit's button trait lives for the process.
+    let role = unsafe { UIAccessibilityTraitButton };
+    button.setAccessibilityTraits(button.accessibilityTraits(mtm) | role, mtm);
+}
+
 fn padding(
     v: &UITextView,
     style: Option<&crate::ControlStyle>,
@@ -609,6 +617,7 @@ impl Mounted {
         );
         let view = self.view();
         let resized = view.frame().size.width != bounds.size.width;
+        let size_changed = view.frame().size != bounds.size;
         let follow_resize = match (&self.widget, &node.control) {
             (Widget::Document(v, shown, _), Control::Document { text, style, .. })
                 if view.frame().size.height != bounds.size.height && !text.starts_at_top() =>
@@ -811,6 +820,7 @@ impl Mounted {
                     v.setBackgroundColor(Some(&color(t.surface)));
                     v.layer().setCornerRadius(0.);
                 }
+                super::editor::reveal_caret_after_resize(v, size_changed);
                 v.setClipsToBounds(true);
             }
             (Widget::List(v), Control::List { rows, active, .. }) => {

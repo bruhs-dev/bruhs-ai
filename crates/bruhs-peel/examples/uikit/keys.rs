@@ -190,6 +190,14 @@ fn expect_visible(list: &UITableView, expected: isize) {
     // SAFETY: UIKit owns the process-lifetime selected trait.
     let selected = unsafe { UIAccessibilityTraitSelected };
     assert_ne!(cell.accessibilityTraits(list.mtm()) & selected, 0);
+    assert_eq!(
+        list.visibleCells()
+            .iter()
+            .filter(|row| row.accessibilityTraits(list.mtm()) & selected != 0)
+            .count(),
+        1,
+        "only the current result should announce selection"
+    );
     println!(
         "RESULT_ACCESS selected=true name={}",
         *cell.accessibilityLabel(list.mtm()).expect("result name")

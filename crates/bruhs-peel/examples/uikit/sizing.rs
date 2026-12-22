@@ -438,6 +438,19 @@ pub(super) fn check(root: &UIView) -> Option<&'static str> {
         assert!(message.isFirstResponder());
         assert!(message.bounds().size.height >= 37.);
         assert!(message.bounds().size.width >= 120.);
+        let selection = message.selectedTextRange().expect("keyboard caret");
+        let caret = message.caretRectForPosition(&selection.end());
+        let offset = message.contentOffset().y;
+        let height = message.bounds().size.height;
+        let y = caret.origin.y - offset;
+        println!(
+            "PEEL_INLINE y={y} h={} editor_h={height} offset={offset}",
+            caret.size.height
+        );
+        assert!(
+            height >= caret.size.height && y >= -1. && y + caret.size.height <= height + 1.,
+            "The landscape composer clips the active draft line"
+        );
     }
     let keyboard = root.keyboardLayoutGuide().layoutFrame();
     if keyboard.size.height > 0. && keyboard.origin.y > 0. {

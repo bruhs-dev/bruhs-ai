@@ -91,7 +91,7 @@ pub(super) fn caption(history: &UITextView, key: &str) {
         font(&language),
         button.bounds().size.height
     );
-    assert!(button.isAccessibilityElement(history.mtm()));
+    check_transcript_button(&button);
     assert!(available >= 44. && button.bounds().size.height >= 44.);
     assert!(label.intrinsicContentSize().height <= button.bounds().size.height + 1.);
     assert!(language.frame().origin.x + language.bounds().size.width <= button.frame().origin.x);
