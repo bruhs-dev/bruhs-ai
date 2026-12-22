@@ -117,16 +117,22 @@ impl Area {
     }
 
     pub(super) fn reveal_if_focused(&self, control: &Mounted, moved: bool) -> bool {
-        if moved {
-            return matches!(control.widget, Widget::Button(_) | Widget::Field(..))
-                || super::editor::reveal_below(control.responder()) > 0;
+        if !moved {
+            let Some(visible) = self.before_resize else {
+                return false;
+            };
+            let frame = control.view().frame();
+            if frame.origin.y < visible.origin.y
+                || frame.origin.y + frame.size.height > visible.origin.y + visible.size.height
+            {
+                return false;
+            }
         }
-        matches!(control.widget, Widget::Field(..))
-            && self.before_resize.is_some_and(|visible| {
-                let field = control.view().frame();
-                field.origin.y >= visible.origin.y
-                    && field.origin.y + field.size.height <= visible.origin.y + visible.size.height
-            })
+        match control.widget {
+            Widget::Button(_) | Widget::Field(..) => true,
+            Widget::Editor(_) => super::editor::reveal_below(control.responder()) > 0,
+            _ => false,
+        }
     }
 
     pub(super) fn offset(&self) -> f64 {

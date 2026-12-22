@@ -494,7 +494,7 @@ impl Local {
                 .on_blur(command(Command::Blur(self.generation)))
                 .height(editor_height)
                 .control_style(ControlStyle {
-                    editor_reveal_below: if short { controls_height } else { 0 },
+                    editor_reveal_below: controls_height,
                     ..appearance::outline(&appearance::theme(), appearance::theme().surface)
                 }),
             );
