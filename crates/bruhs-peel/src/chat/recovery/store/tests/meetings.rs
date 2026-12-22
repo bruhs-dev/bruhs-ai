@@ -1095,3 +1095,179 @@ fn saved_note_detail_read_only_source_keeps_new_note_preview_local() {
     drop(ui);
     assert_eq!(read(&path), original);
 }
+
+#[test]
+fn saved_note_inline_editor_leaves_the_saved_copy_visible_and_selectable() {
+    let dir = bruhs_os::temp::tempdir().unwrap();
+    let path = fixture(dir.path());
+    setup_recordings(&path);
+    let mut data = read(&path);
+    data["meeting_notes"] = json!([
+        {"id":"other","title":"Plan","body":"Sibling","created_at":1,"updated_at":2},
+        {"id":"april","title":"Plan","body":"Six trees","created_at":3,"updated_at":4}
+    ]);
+    fs::write(&path, data.to_string()).unwrap();
+    let mut ui = saved_meetings(dir.path(), &path, true);
+    press(&mut ui, "meeting-summary-close");
+    press(&mut ui, "meeting-notes");
+    assert!(ui.input("agenda-list", Input::Down));
+    press(&mut ui, "agenda-list");
+    press(&mut ui, "note-edit");
+    assert!(
+        !ui.model().dock.open() && ui.node("note-content").is_some(),
+        "Editing a saved note still opened a modal sheet"
+    );
+    assert_eq!(ui.take_focus(), Some("agenda-title"));
+    ui.resize(1280., 980.);
+    let body = ui.node("agenda-body").unwrap().bounds;
+    assert_eq!(body.height, 220.);
+    assert!(ui.node("note-title").unwrap().bounds.y > body.y + body.height);
+    assert!(ui.input("agenda-body", Input::Edit("In progress".into())));
+    ui.resize(390., 480.);
+    assert!(ui.node("note-content").is_some());
+    assert_eq!(read(&path), data);
+    assert!(ui.input("agenda-body", Input::Cancel));
+    press(&mut ui, "note-discard");
+    assert!(ui.node("agenda-body").is_none());
+    assert_eq!(ui.take_focus(), Some("note-content"));
+}
+
+#[test]
+fn saved_note_inline_back_retains_edits_and_filing_only_for_the_original_note() {
+    let dir = bruhs_os::temp::tempdir().unwrap();
+    let path = fixture(dir.path());
+    setup_recordings(&path);
+    let mut data = read(&path);
+    data["meeting_notes"] = json!([
+        {"id":"other","title":"Plan","body":"Sibling","created_at":1,"updated_at":2},
+        {"id":"april","title":"Plan","body":"Six trees","created_at":3,"updated_at":4}
+    ]);
+    fs::write(&path, data.to_string()).unwrap();
+    let mut ui = saved_meetings(dir.path(), &path, true);
+    press(&mut ui, "meeting-summary-close");
+    press(&mut ui, "meeting-notes");
+    assert!(ui.input("agenda-list", Input::Down));
+    press(&mut ui, "agenda-list");
+    press(&mut ui, "note-edit");
+    assert!(ui.input("agenda-title", Input::Edit("Planting".into())));
+    assert!(ui.input("agenda-body", Input::Edit(" 🍊\n".into())));
+    assert!(ui.input("note-folders", Input::ToggleCheck));
+    assert!(
+        ui.input("note-back", Input::Activate) && ui.node("agenda-list").is_some(),
+        "Back could not retain the inline draft while returning to notes"
+    );
+    assert_eq!(ui.take_focus(), Some("agenda-list"));
+    assert!(ui.input("agenda-list", Input::Up));
+    press(&mut ui, "agenda-list");
+    assert!(ui.node("agenda-body").is_none());
+    assert!(ui.node("note-resume").is_some());
+    press(&mut ui, "note-back");
+    assert!(ui.input("agenda-list", Input::Down));
+    press(&mut ui, "agenda-list");
+    assert_eq!(ui.take_focus(), Some("agenda-title"));
+    assert!(
+        matches!(&ui.node("agenda-title").unwrap().control,Control::Field {value,..} if value=="Planting")
+    );
+    assert!(
+        matches!(&ui.node("agenda-body").unwrap().control,Control::Editor {value,..} if value==" 🍊\n")
+    );
+    let Control::List { rows, .. } = &ui.node("note-folders").unwrap().control else {
+        panic!()
+    };
+    assert_eq!(rows.items()[0].checked, Some(true));
+    assert_eq!(read(&path), data);
+    press(&mut ui, "agenda-save");
+    save(&mut ui);
+    let saved = read(&path);
+    assert_eq!(saved["meeting_notes"][0], data["meeting_notes"][0]);
+    assert_eq!(saved["meeting_notes"][1]["body"], " 🍊\n");
+    assert_eq!(saved["meeting_folders"][0]["items"][0]["id"], "april");
+}
+
+#[test]
+fn saved_note_inline_stale_save_does_not_submit_a_different_note() {
+    let dir = bruhs_os::temp::tempdir().unwrap();
+    let path = fixture(dir.path());
+    setup_recordings(&path);
+    let mut data = read(&path);
+    data["meeting_notes"] = json!([
+        {"id":"other","title":"Plan","body":"Sibling","created_at":1,"updated_at":2},
+        {"id":"april","title":"Plan","body":"Six trees","created_at":3,"updated_at":4}
+    ]);
+    fs::write(&path, data.to_string()).unwrap();
+    let mut ui = saved_meetings(dir.path(), &path, true);
+    press(&mut ui, "meeting-summary-close");
+    press(&mut ui, "meeting-notes");
+    assert!(ui.input("agenda-list", Input::Down));
+    press(&mut ui, "agenda-list");
+    press(&mut ui, "note-edit");
+    let Control::Button { action, .. } = &ui.node("agenda-save").unwrap().control else {
+        panic!()
+    };
+    let stale = action.clone();
+    press(&mut ui, "agenda-cancel");
+    press(&mut ui, "note-back");
+    assert!(ui.input("agenda-list", Input::Up));
+    press(&mut ui, "agenda-list");
+    press(&mut ui, "note-edit");
+    assert!(ui.input("agenda-body", Input::Edit("New edit".into())));
+    ui.dispatch(stale);
+    assert!(
+        ui.node("agenda-body").is_some(),
+        "A stale Save submitted the other note"
+    );
+    assert_eq!(read(&path), data);
+    press(&mut ui, "agenda-save");
+    save(&mut ui);
+    let saved = read(&path);
+    assert_eq!(saved["meeting_notes"][0]["body"], "New edit");
+    assert_eq!(saved["meeting_notes"][1], data["meeting_notes"][1]);
+}
+
+#[test]
+fn saved_note_inline_folder_creation_and_history_do_not_checkpoint_the_draft() {
+    let dir = bruhs_os::temp::tempdir().unwrap();
+    let path = fixture(dir.path());
+    setup_recordings(&path);
+    let mut data = read(&path);
+    data["meeting_notes"] = json!([
+        {"id":"other","title":"Plan","body":"Sibling","created_at":1,"updated_at":2},
+        {"id":"april","title":"Plan","body":"Six trees","created_at":3,"updated_at":4}
+    ]);
+    data["meeting_folders"] = json!([]);
+    fs::write(&path, data.to_string()).unwrap();
+    let mut ui = saved_meetings(dir.path(), &path, true);
+    press(&mut ui, "meeting-summary-close");
+    press(&mut ui, "meeting-notes");
+    assert!(ui.input("agenda-list", Input::Down));
+    press(&mut ui, "agenda-list");
+    press(&mut ui, "note-edit");
+    assert!(ui.input("agenda-body", Input::Edit("Unsent changes".into())));
+    press(&mut ui, "note-file");
+    assert!(ui.input("meeting-folder-name", Input::Edit("Garden".into())));
+    press(&mut ui, "meeting-folder-save");
+    save(&mut ui);
+    assert_eq!(ui.take_focus(), Some("note-file"));
+    let filed = read(&path);
+    assert_eq!(filed["meeting_notes"], data["meeting_notes"]);
+    assert_eq!(filed["meeting_folders"][0]["items"][0]["id"], "april");
+    press(&mut ui, "meeting-all");
+    step(&mut ui);
+    press(&mut ui, "meeting-notes");
+    assert!(ui.input("agenda-list", Input::Down));
+    press(&mut ui, "agenda-list");
+    assert!(
+        matches!(&ui.node("agenda-body").unwrap().control, Control::Editor {value,..} if value=="Unsent changes")
+    );
+    let Control::List { rows, .. } = &ui.node("note-folders").unwrap().control else {
+        panic!()
+    };
+    assert_eq!(rows.items()[0].checked, Some(true));
+    press(&mut ui, "agenda-delete");
+    press(&mut ui, "agenda-cancel");
+    assert_eq!(ui.take_focus(), Some("agenda-title"));
+    assert!(
+        matches!(&ui.node("agenda-body").unwrap().control, Control::Editor {value,..} if value=="Unsent changes")
+    );
+    assert_eq!(read(&path), filed);
+}

@@ -32,6 +32,9 @@ impl Agenda {
     }
 
     pub(in crate::dock::agenda) fn note_back(&self) -> Option<Action> {
+        if self.inline_note() {
+            return Some(action(Command::Close(self.editor_id)));
+        }
         self.link
             .detail
             .as_ref()
@@ -44,11 +47,17 @@ impl Agenda {
 
     pub(in crate::dock::agenda) fn dismiss_note_page(&mut self, cx: &mut Context<Action>) {
         if self.link.detail.is_some() {
-            self.link.clear(cx);
+            self.leave_note(cx);
         }
     }
 
+    pub(in crate::dock::agenda) fn leave_note(&mut self, cx: &mut Context<Action>) {
+        self.pause_inline();
+        self.link.clear(cx);
+    }
+
     pub(super) fn back_to_notes(&mut self, cx: &mut Context<Action>) {
+        self.pause_inline();
         let Some(detail) = self.link.detail.take() else {
             return;
         };
@@ -104,12 +113,17 @@ impl Sidebar {
             && self.workspace_copy.is_none()
         {
             a.editor_id += 1;
+            a.link.workspace = self.dock.library.source.clone();
             a.link.detail = Some(Detail::new(note));
             cx.focus(BODY);
         } else {
             a.begin(Form::Note(MeetingNoteDraft::edit(note)), cx);
         }
+        let resume = a.returning_to_draft(id) && a.viewing_note();
         self.inspect_note(cx);
+        if resume {
+            self.resume_note(cx);
+        }
     }
 
     pub(in crate::dock::agenda) fn saved_note_page(
@@ -143,6 +157,7 @@ impl Sidebar {
             82,
         ));
         toolbar.push(spacer());
+        let inline = a.inline_note();
         let mut content = Vec::new();
         if let Some(note) = note {
             let writable = self.local_writable();
@@ -157,7 +172,7 @@ impl Sidebar {
                     146,
                 ));
             }
-            if note.recording_id.is_some() {
+            if note.recording_id.is_some() && !inline {
                 toolbar.push(
                     item(
                         "note-recording",
@@ -183,6 +198,9 @@ impl Sidebar {
                     false,
                     74,
                 ));
+            }
+            if inline {
+                a.inline_editor(width, writable, &mut content);
             }
             content.push(
                 heading("note-title", &note.title)
@@ -223,7 +241,7 @@ impl Sidebar {
                 .center_items()
                 .height(22),
             );
-            if note.recording_id.is_some() && a.link.available.is_none() {
+            if !inline && note.recording_id.is_some() && a.link.available.is_none() {
                 let hint = if a.link.pending == Some(Purpose::Check) {
                     "Checking recording…"
                 } else {
@@ -240,16 +258,22 @@ impl Sidebar {
                 );
             }
             content.push(spacer().height(8));
-            content.push(
-                document(BODY, "Meeting note content", detail.body.clone()).control_style(
-                    ControlStyle {
-                        fill: Some(theme.window),
-                        text_padding: Some((0, 0)),
-                        text: theme.body,
-                        ..Default::default()
-                    },
-                ),
+            let body = document(BODY, "Meeting note content", detail.body.clone()).control_style(
+                ControlStyle {
+                    fill: Some(theme.window),
+                    text_padding: Some((0, 0)),
+                    text: theme.body,
+                    ..Default::default()
+                },
             );
+            content.push(if inline {
+                let lines = note.body.lines().take(14).fold(0u16, |n, line| {
+                    n.saturating_add(appearance::wrapped_lines(line, width.min(760.) - 32., 9.))
+                });
+                body.height(lines.clamp(5, 14) * 24)
+            } else {
+                body
+            });
         } else {
             content.push(label(
                 "note-unavailable",
@@ -271,6 +295,12 @@ impl Sidebar {
         let body = column(content)
             .padding_xy(16, if bounds.height < 480. { 16 } else { 30 })
             .gap(6);
+        let body = if inline {
+            body.scroll_y_fit("note-editor-scroll")
+                .scroll_label("Edit meeting note and review saved content")
+        } else {
+            body
+        };
         page.push(if width > 760. {
             row([spacer(), body.width(760), spacer()]).gap(0)
         } else {

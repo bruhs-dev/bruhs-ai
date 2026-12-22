@@ -247,7 +247,7 @@ pub struct ControlStyle {
     pub svg_spacing: u16,
     /// AppKit places this button's image above the title.
     pub svg_above_title: bool,
-    /// Use AppKit focus order for Tab and Shift-Tab in dialog inputs or page buttons.
+    /// Use AppKit focus order for Tab and Shift-Tab in dialog inputs, page editors and buttons.
     pub tab_moves_focus: bool,
     /// On AppKit, Return activates this focused page button without making it the window default.
     #[cfg(target_os = "macos")]

@@ -206,13 +206,13 @@ struct EventForm {
 impl Agenda {
     pub fn editing(&self) -> bool {
         self.grid_list.is_some()
-            || self.form.is_some()
+            || (self.form.is_some() && !self.inline_note())
             || self.drawer
             || self.folder_open()
             || self.meeting_modal()
     }
     pub(crate) fn leave_history(&mut self, cx: &mut Context<Action>) {
-        self.link.clear(cx);
+        self.leave_note(cx);
         self.history.clear(cx)
     }
     pub fn load_provider(&mut self, events: Vec<CalendarEvent>) {
@@ -520,11 +520,11 @@ impl Sidebar {
         if a.links.visiting() {
             return;
         }
+        a.dismiss_note_navigation(&cmd, cx);
         if a.form.is_some() {
             self.update_form(cmd, meetings, cx);
             return;
         }
-        a.dismiss_note_navigation(&cmd, cx);
         match cmd {
             Edit::Conflict(command) if !meetings && (a.drawer || !a.rail_hidden) => {
                 return self.resolve_invitation(command, cx)

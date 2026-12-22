@@ -3,6 +3,7 @@ use std::collections::HashMap;
 
 pub(super) struct Retained {
     workspace: PathBuf,
+    automatic: bool,
     draft: MeetingNoteDraft,
     folders: HashMap<String, bool>,
 }
@@ -23,15 +24,38 @@ impl Agenda {
         })
     }
 
-    pub(super) fn retain_note(&mut self, workspace: PathBuf, cx: &mut Context<Action>) {
+    pub(super) fn returning_to_draft(&self, id: &str) -> bool {
+        self.link
+            .retained
+            .as_ref()
+            .is_some_and(|kept| kept.automatic && kept.draft.id == id)
+    }
+
+    pub(super) fn pause_inline(&mut self) {
+        if !self.inline_note() {
+            return;
+        }
+        if let Some(workspace) = self.link.workspace.clone() {
+            self.remember(workspace, true);
+        }
+        self.form = None;
+        self.error = None;
+    }
+
+    fn remember(&mut self, workspace: PathBuf, automatic: bool) -> bool {
         let Some(Form::Note(note)) = &self.form else {
-            return;
+            return false;
         };
-        if self.link.detail.is_none() || self.link.retained.is_some() || note.expected.is_none() {
-            return;
+        if self.link.detail.is_none()
+            || self.link.retained.is_some()
+            || note.expected.is_none()
+            || (automatic && !self.link.dirty(note, self.filing_changed()))
+        {
+            return false;
         }
         self.link.retained = Some(Retained {
             workspace,
+            automatic,
             draft: note.clone(),
             folders: self
                 .meeting_folders
@@ -40,6 +64,13 @@ impl Agenda {
                 .filter_map(|(folder, row)| Some((folder.id.clone(), row.checked?)))
                 .collect(),
         });
+        true
+    }
+
+    pub(super) fn retain_note(&mut self, workspace: PathBuf, cx: &mut Context<Action>) {
+        if !self.remember(workspace, false) {
+            return;
+        }
         self.finish_editor(cx);
         cx.focus("note-resume");
         cx.announce("Draft kept until you close the app. Resume the note to save your changes.");

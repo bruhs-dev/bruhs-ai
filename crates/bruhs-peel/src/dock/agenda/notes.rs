@@ -1,5 +1,6 @@
 use super::*;
 mod detail;
+mod inline;
 mod retained;
 use bruhs_models::Meeting;
 use std::path::PathBuf;
@@ -19,6 +20,9 @@ enum Purpose {
 
 #[derive(Clone)]
 pub(crate) enum Command {
+    Save(u64),
+    Close(u64),
+    Delete(u64),
     Pause(u64),
     Resume(u64),
     Edit(u64, bool),
@@ -44,6 +48,7 @@ pub(super) fn new_action(row: u64) -> Action {
 #[derive(Default)]
 pub(super) struct State {
     retained: Option<retained::Retained>,
+    workspace: Option<PathBuf>,
     detail: Option<detail::Detail>,
     origin: Option<String>,
     pending: Option<Purpose>,
@@ -119,9 +124,15 @@ impl State {
         filing: bool,
         cx: &mut Context<Action>,
     ) -> bool {
-        let Form::Note(note) = form else {
-            return false;
-        };
+        if matches!(form, Form::Note(note) if self.dirty(note, filing)) {
+            self.discard = true;
+            cx.focus(KEEP);
+            return true;
+        }
+        false
+    }
+
+    fn dirty(&self, note: &MeetingNoteDraft, filing: bool) -> bool {
         let dirty = if let Some(original) = &note.expected {
             note.title != original.title
                 || note.body != original.body
@@ -129,13 +140,7 @@ impl State {
         } else {
             !note.title.is_empty() || !note.body.is_empty()
         };
-        let dirty = dirty
-            || filing && (self.editing() || self.detail.is_some() || note.recording_id.is_some());
-        if dirty {
-            self.discard = true;
-            cx.focus(KEEP);
-        }
-        dirty
+        dirty || filing && (self.editing() || self.detail.is_some() || note.recording_id.is_some())
     }
 
     pub(super) fn dialog(&self, bounds: Rect) -> Option<Dialog<Action>> {
@@ -269,7 +274,16 @@ impl Agenda {
     }
 
     pub(super) fn dismiss_note_navigation(&mut self, cmd: &Edit, cx: &mut Context<Action>) {
-        if matches!(cmd, Edit::Search(_) | Edit::Upcoming { .. } | Edit::New) {
+        if (self.form.is_none() || self.inline_note())
+            && matches!(
+                cmd,
+                Edit::Calendar
+                    | Edit::Meetings
+                    | Edit::Search(_)
+                    | Edit::Upcoming { .. }
+                    | Edit::New
+            )
+        {
             self.dismiss_note_page(cx);
         }
     }
@@ -291,6 +305,7 @@ impl Sidebar {
         let path = self.dock.library.source.clone();
         let a = &mut self.dock.agenda;
         let recording = a.note_recording().map(str::to_owned);
+        let inline = a.inline_note();
         let link = &mut a.link;
         match cmd {
             Command::Loaded(sequence, result) if sequence == link.sequence => {
@@ -347,7 +362,7 @@ impl Sidebar {
                 }
             }
             Command::Pause(sequence) if link.discard && sequence == link.sequence && writable => {
-                if let Some(path) = path {
+                if let Some(path) = link.workspace.clone() {
                     a.retain_note(path, cx);
                 }
             }
@@ -375,8 +390,28 @@ impl Sidebar {
                 || a.confirm
                 || (link.detail.is_some() && a.history.summary.is_some()) => {}
             Command::Resume(sequence) if sequence == link.sequence => self.resume_note(cx),
-            Command::Back(editor) if editor == a.editor_id && a.form.is_none() => {
+            Command::Back(editor) if editor == a.editor_id && (a.form.is_none() || inline) => {
                 a.back_to_notes(cx)
+            }
+            Command::Save(editor) | Command::Close(editor) | Command::Delete(editor)
+                if inline && editor == a.editor_id =>
+            {
+                let intent = match cmd {
+                    Command::Close(_) => Edit::Cancel,
+                    _ if !writable || path != link.workspace => return,
+                    Command::Save(_) => Edit::Save,
+                    _ => Edit::Delete,
+                };
+                self.update_form(intent, true, cx);
+            }
+            Command::Edit(editor, folders) if inline && writable && editor == a.editor_id => {
+                if !folders {
+                    cx.focus("agenda-title");
+                } else if a.meeting_folders.is_empty() {
+                    a.create_note_folder(cx);
+                } else {
+                    cx.focus("note-folders");
+                }
             }
             Command::Edit(editor, folders)
                 if writable && editor == a.editor_id && a.form.is_none() =>

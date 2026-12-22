@@ -37,8 +37,12 @@ impl<M: App> Host<M> {
         };
         let Some((_, control)) = self.mounted.iter().find(|(id, control)| {
             control.focused(first)
-                && matches!(&control.widget, Widget::Button(button) if button.isEnabled())
                 && self.tab_moves_focus(id)
+                && match &control.widget {
+                    Widget::Button(button) => button.isEnabled(),
+                    Widget::Editor(editor) => !NSTextInputClient::hasMarkedText(&*editor.view),
+                    _ => false,
+                }
         }) else {
             return false;
         };

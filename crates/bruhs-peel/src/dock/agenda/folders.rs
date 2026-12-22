@@ -125,8 +125,8 @@ impl Agenda {
         .expect("unique folder keys");
     }
 
-    pub(super) fn begin_filing(&mut self, draft: &MeetingNoteDraft) {
-        let item = MeetingFolderItem::Note(draft.id.clone());
+    pub(super) fn begin_filing(&mut self, id: String, new: bool) {
+        let item = MeetingFolderItem::Note(id);
         self.folders.filing = Rows::new(
             self.folders
                 .keys
@@ -137,8 +137,7 @@ impl Agenda {
                 .enumerate()
                 .map(|(i, (key, folder))| {
                     Item::new(key, folder.name.as_str()).checked(
-                        folder.contains(&item)
-                            || (draft.expected.is_none() && self.folders.selected == Some(i)),
+                        folder.contains(&item) || (new && self.folders.selected == Some(i)),
                     )
                 }),
         )
@@ -417,7 +416,9 @@ impl Sidebar {
     pub(super) fn edit_folder(&mut self, cmd: Command, cx: &mut Context<Action>) {
         let can_file = self.local_writable();
         let a = &mut self.dock.agenda;
-        if a.form.is_some() {
+        if a.form.is_some()
+            && (!a.inline_note() || matches!(cmd, Command::File(..) | Command::Toggle(_)))
+        {
             if matches!(a.form, Some(Form::Note(_))) && !a.confirm {
                 match cmd {
                     Command::File(id, desired) => a.file_note(id, Some(desired)),
@@ -473,6 +474,9 @@ impl Sidebar {
                             data.push(folder);
                             folders.prompt = None;
                             a.rebuild_folders();
+                            if let Some(Form::Note(draft)) = &a.form {
+                                a.begin_filing(draft.id.clone(), false);
+                            }
                             cx.focus("note-file");
                             self.schedule_checkpoint(cx, false);
                             return;

@@ -106,7 +106,7 @@ impl Agenda {
             "agenda-title"
         });
         if let Form::Note(draft) = &form {
-            self.begin_filing(draft);
+            self.begin_filing(draft.id.clone(), draft.expected.is_none());
         }
         self.form = Some(form);
     }

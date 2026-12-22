@@ -8,7 +8,9 @@ use super::{
 };
 use bruhs_peel::chat::{desktop_with_files, DesktopServices, FileStore};
 use dispatch2::{DispatchQueue, DispatchTime};
-use objc2_app_kit::{NSAccessibility, NSEventModifierFlags, NSTableView, NSTextField, NSTextView};
+use objc2_app_kit::{
+    NSAccessibility, NSEventModifierFlags, NSTableView, NSTextField, NSTextInputClient, NSTextView,
+};
 use std::{
     fs,
     path::PathBuf,
@@ -71,6 +73,9 @@ impl Scene {
             0 => {
                 let editor = draft(w);
                 assert!(w.makeFirstResponder(Some(&editor)));
+                send_key(w, "\t", 48, NSEventModifierFlags::empty());
+                assert!(w.firstResponder().as_deref() == Some(&*editor));
+                assert!(editor.string().to_string().contains('\t'));
                 replace(&editor, "Keep this draft");
                 assert!(shortcut(w, "f", 3, true));
                 local_inbox::type_field(w, "search-query", "trellis");
@@ -211,13 +216,88 @@ impl Scene {
                 send_key(w, " ", 49, NSEventModifierFlags::empty());
             }
             17 => {
-                snap("edit");
-                local_inbox::type_field(w, "agenda-title", "");
-                let field = control(w, "agenda-body")
+                let title = control(w, "agenda-title")
+                    .downcast::<NSTextField>()
+                    .expect("inline title");
+                assert!(title.currentEditor().is_some());
+                let saved = control(w, "note-content")
                     .downcast::<NSTextView>()
-                    .expect("edit note body");
-                assert!(w.makeFirstResponder(Some(&field)));
-                replace(&field, "Wednesday planting list 🍊");
+                    .expect("saved note below the editor");
+                let body = control(w, "agenda-body")
+                    .downcast::<NSTextView>()
+                    .expect("inline note body");
+                assert_eq!(
+                    NSAccessibility::accessibilityLabel(&*body)
+                        .expect("draft label")
+                        .to_string(),
+                    "Notes"
+                );
+                assert_eq!(
+                    NSAccessibility::accessibilityLabel(&*saved)
+                        .expect("saved label")
+                        .to_string(),
+                    "Meeting note content"
+                );
+                assert_eq!(body.string(), saved.string());
+                assert!(saved.visibleRect().size.height > 65.);
+                snap("edit");
+                type_field(w, "agenda-title", "Title", "Wednesday draft");
+                send_key(w, "\t", 48, NSEventModifierFlags::empty());
+                assert!(w.firstResponder().as_deref() == Some(&*body));
+                // SAFETY: Replace the first ASCII character in the focused AppKit fixture.
+                unsafe {
+                    body.setMarkedText_selectedRange_replacementRange(
+                        &objc2_foundation::NSString::from_str("水"),
+                        objc2_foundation::NSRange::new(1, 0),
+                        objc2_foundation::NSRange::new(0, 1),
+                    );
+                }
+                assert!(NSTextInputClient::hasMarkedText(&*body));
+                send_key(w, "\t", 48, NSEventModifierFlags::empty());
+                assert!(
+                    w.firstResponder().as_deref() == Some(&*body),
+                    "Intercepted Tab during composition"
+                );
+                NSTextInputClient::unmarkText(&*body);
+                replace(&body, "Wednesday planting list 🍊");
+                assert!(saved.string().to_string().contains("Jules"));
+                w.setContentSize(objc2_foundation::NSSize::new(390., 480.));
+                send_key(w, "\t", 48, NSEventModifierFlags::empty());
+                let save = control(w, "agenda-save");
+                assert!(w.firstResponder().as_deref() == Some(&*save));
+                assert!(save.visibleRect().size.height >= 31.);
+                assert_eq!(body.string().to_string(), "Wednesday planting list 🍊");
+                snap("compact-edit");
+                send_key(w, "\t", 48, NSEventModifierFlags::Shift);
+                assert!(w.firstResponder().as_deref() == Some(&*body));
+                send_key(w, "\t", 48, NSEventModifierFlags::Shift);
+                assert!(title.currentEditor().is_some());
+                let back = control(w, "note-back");
+                assert!(w.makeFirstResponder(Some(&back)));
+                send_key(w, " ", 49, NSEventModifierFlags::empty());
+                let list = control(w, "agenda-list")
+                    .downcast::<NSTableView>()
+                    .expect("note list retained");
+                assert_eq!(list.selectedRow(), 2);
+                assert!(w.firstResponder().as_deref() == Some(&*list));
+                assert!(all()[2]["body"]
+                    .as_str()
+                    .expect("original")
+                    .contains("Jules"));
+                enter(w);
+                w.setContentSize(objc2_foundation::NSSize::new(1280., 820.));
+                let title = control(w, "agenda-title")
+                    .downcast::<NSTextField>()
+                    .expect("resumed title");
+                assert!(title.currentEditor().is_some());
+                assert_eq!(title.stringValue().to_string(), "Wednesday draft");
+                let resumed = control(w, "agenda-body")
+                    .downcast::<NSTextView>()
+                    .expect("resumed edit");
+                assert_eq!(resumed.string().to_string(), "Wednesday planting list 🍊");
+                snap("resumed");
+                println!("AppKit inline note keyboard, accessibility, compact save visibility, Back and unsaved draft restoration passed");
+                type_field(w, "agenda-title", "Title", "");
                 press(w, "agenda-save");
                 control(w, "agenda-error");
                 snap("invalid");

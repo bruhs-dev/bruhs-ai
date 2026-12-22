@@ -49,6 +49,9 @@ impl Agenda {
                 dismiss: close,
             });
         }
+        if self.inline_note() {
+            return None;
+        }
         let form = self.form.as_ref()?;
         if let Form::Event(f) = form {
             if !self.confirm {
