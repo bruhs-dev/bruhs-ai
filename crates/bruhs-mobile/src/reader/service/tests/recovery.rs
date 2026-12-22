@@ -661,6 +661,7 @@ fn reader_directory_reconnect_clears_access_on_revocation_replacement_or_lost_sc
             count + usize::from(case != "replaced")
         );
         assert!(state.posted.is_empty());
+        drop(state);
     }
 }
 
@@ -759,6 +760,7 @@ async fn reader_cannot_submit_a_draft_to_a_different_paired_device() {
     let state = fake.0.lock().unwrap();
     assert_eq!(state.requests, ["/api/mobile/session"]);
     assert!(state.posted.is_empty());
+    drop(state);
 }
 
 #[test]
@@ -1004,4 +1006,162 @@ fn reader_rechecks_an_offline_read_only_conversation_once_on_foreground() {
     assert!(ui.node("error").is_some());
     assert!(ui.take_requests().is_empty());
     assert!(fake.0.lock().unwrap().posted.is_empty());
+}
+
+#[test]
+fn first_prompt_preserves_another_edit_during_reservation() {
+    use super::super::command_tests::Memory;
+    use bruhs_peel::companion::{commands::Outcome, pages::Drafts, paired::Event, Action};
+    fn reserve() -> (Fake, Vault<Memory>, Session<Paired>) {
+        let fake = Fake::default();
+        {
+            let mut state = fake.0.lock().unwrap();
+            state.diff = true;
+            state.commands = Some(vec![]);
+        }
+        let memory = Memory::default();
+        let host = test_host();
+        let mut vault = Vault::new(memory.clone(), false);
+        vault.save_host(&host).unwrap();
+        let requests = fake.clone();
+        let mut source = catalog(
+            HostClient::new(host.clone(), fake.clone(), false).unwrap(),
+            BTreeSet::new(),
+            |_| Ok(()),
+            None::<fn() -> Vault<Memory>>,
+        )
+        .unwrap()
+        .with_commands(Arc::new(move |action| {
+            let opening = matches!(action, MobileAction::OpenLinkedDraft { .. });
+            requests
+                .0
+                .lock()
+                .unwrap()
+                .commands
+                .as_mut()
+                .unwrap()
+                .push(action);
+            Ok(if opening {
+                Outcome::Opened(Uuid::from_u128(8))
+            } else {
+                Outcome::Accepted
+            })
+        }));
+        let direct = memory.clone();
+        source.set_preferences(
+            None,
+            Arc::new(|_| Ok(())),
+            None,
+            |_| Ok(()),
+            Drafts {
+                values: Default::default(),
+                save: Arc::new(move |thread, text| {
+                    let mut vault = Vault::new(direct.clone(), false);
+                    let mut values = vault.drafts(&test_host()).unwrap();
+                    values.insert(thread.into(), text.into());
+                    vault.save_drafts(&test_host(), &values).map_err(classify)
+                }),
+            },
+        );
+        source.set_link_writer(Arc::new(move |thread, expected, text| {
+            save_link(
+                &mut Vault::new(memory.clone(), false),
+                &test_host(),
+                thread,
+                expected,
+                text,
+            )
+        }));
+        let mut ui = Session::new(Paired::new(|| panic!("no vault")), 390., 844.);
+        ui.dispatch(Action::Connection(Event::Connected(Arc::new(source))));
+        assert!(ui.input("new-thread", Input::Activate));
+        finish(&mut ui);
+        assert!(ui.input("draft", Input::Edit("Keep the café".into())));
+        assert!(ui.input("create-send", Input::Activate));
+        finish(&mut ui);
+        (fake, vault, ui)
+    }
+    let (fake, mut vault, mut ui) = reserve();
+    let host = test_host();
+    vault
+        .save_drafts(&host, &[("created".into(), "Newer 🍊".into())].into())
+        .unwrap();
+    finish(&mut ui);
+    finish(&mut ui);
+    assert_eq!(
+        vault.drafts(&host).unwrap()["created"],
+        "Newer 🍊",
+        "reservation overwrote a newer saved draft"
+    );
+    finish(&mut ui);
+    assert!(ui.take_requests().is_empty());
+    assert_eq!(vault.drafts(&host).unwrap()["created"], "Newer 🍊");
+    assert_eq!(fake.0.lock().unwrap().commands.as_ref().unwrap().len(), 1);
+    assert!(ui.node("message").is_none());
+    assert!(ui
+        .node("progress")
+        .unwrap()
+        .control
+        .name()
+        .contains("draft"));
+    assert!(ui.input("close-progress", Input::Activate));
+    assert!(
+        matches!(&ui.node("draft").unwrap().control, Control::Editor {value,..} if value == "Keep the café")
+    );
+
+    let (fake, mut vault, mut ui) = reserve();
+    finish(&mut ui);
+    finish(&mut ui);
+    vault.remove_host(host.id).unwrap();
+    finish(&mut ui);
+    assert!(ui.node("error").is_some());
+    assert!(ui.take_requests().is_empty());
+    assert_eq!(fake.0.lock().unwrap().commands.as_ref().unwrap().len(), 1);
+
+    for case in ["inactive", "resumed", "revoked"] {
+        let (fake, vault, mut ui) = reserve();
+        finish(&mut ui);
+        finish(&mut ui);
+        assert!(ui.node("close-progress").is_none());
+        assert!(ui.node("message").is_none());
+        let mut saves = ui.take_requests();
+        assert_eq!(saves.len(), 1);
+        let saved = saves.pop().unwrap().run().unwrap();
+        ui.set_active(false);
+        if case == "inactive" {
+            assert!(ui.complete(saved));
+            assert!(ui.take_requests().is_empty());
+            ui.set_active(true);
+            finish_session_check(&mut ui, &fake);
+        } else {
+            fake.0.lock().unwrap().revoked = case == "revoked";
+            ui.set_active(true);
+            finish_session_check(&mut ui, &fake);
+            assert!(ui.take_requests().is_empty());
+            let _ = ui.complete(saved);
+        }
+        if case == "revoked" {
+            assert!(ui.node("error").is_some());
+            assert!(ui.node("message").is_none());
+        } else {
+            finish(&mut ui);
+            finish(&mut ui);
+            assert!(
+                matches!(&ui.node("message").unwrap().control,Control::Editor{value,..} if value=="Keep the café")
+            );
+            assert!(ui.node("draft-mode").is_some());
+        }
+        assert_eq!(vault.drafts(&host).unwrap()["created"], "Keep the café");
+        assert_eq!(fake.0.lock().unwrap().commands.as_ref().unwrap().len(), 1);
+        assert!(ui.take_requests().is_empty());
+    }
+    let (fake, _, mut ui) = reserve();
+    for _ in 0..5 {
+        finish(&mut ui);
+    }
+    assert!(ui.take_requests().is_empty());
+    assert!(matches!(
+        fake.0.lock().unwrap().commands.as_deref(),
+        Some([MobileAction::OpenLinkedDraft{..}, MobileAction::Prompt{thread_id,text}]) if thread_id=="created" && text=="Keep the café"
+    ));
 }

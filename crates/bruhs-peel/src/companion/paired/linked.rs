@@ -495,7 +495,7 @@ impl Paired {
                 }
                 let thread = page.thread.id.clone();
                 let expected = review.expected.clone();
-                if let Some(write) = self.save_link.clone() {
+                if let Some(write) = inbox.save_link.clone() {
                     if !cx.submit("linked-save", move || {
                         let saved = write(&thread, &expected, &text).map(|()| (page, text));
                         action(Link::Saved(key, saved))

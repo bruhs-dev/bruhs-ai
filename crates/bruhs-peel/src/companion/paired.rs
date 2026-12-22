@@ -276,7 +276,6 @@ pub struct Paired {
     recover_saved: bool,
     link: Option<Box<linked::Review>>,
     link_error: Option<bruhs_models::logic::app_link::PromptLinkError>,
-    save_link: Option<SaveLink>,
     relay: Option<relay::Read>,
     foreground: bool,
     list: Arc<dyn Fn() -> Result<Vec<Computer>, Failure> + Send + Sync>,
@@ -345,7 +344,6 @@ impl Paired {
             recover_saved: cfg!(target_os = "ios"),
             link: None,
             link_error: None,
-            save_link: None,
             screen: Screen::Start,
             relay: None,
             present: None,
@@ -428,7 +426,6 @@ impl Paired {
 
     fn reset(&mut self, cx: &mut Context<Action>) {
         self.clear_link(cx);
-        self.save_link = None;
         cx.cancel("outbox");
         if let Screen::Open(inbox) = &mut self.screen {
             inbox.cancel_terminal(cx);
@@ -795,7 +792,7 @@ impl App for Paired {
                     inbox.pages.origin = origin;
                     inbox.pages.connection = connection;
                     inbox.outbox = outbox;
-                    self.save_link = save_link;
+                    inbox.save_link = save_link;
                     self.attach_link(&inbox);
                     inbox.foreground = self.foreground && self.link.is_none();
                     if let Some(queue) = &mut inbox.outbox {
