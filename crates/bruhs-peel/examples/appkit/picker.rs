@@ -193,6 +193,34 @@ fn numbered(step: usize, directory: PathBuf) {
     assert_eq!(models.selectedRow(), 2);
     save_window(&window, &directory.join("picker-command-5.png"));
     println!("AppKit Command–3 chose Medium and Command–5 selected Composer 2");
+    window.setContentSize(objc2_foundation::NSSize::new(1080., 770.));
+    after(0, move |step| resized(step, directory));
+}
+
+fn resized(step: usize, directory: PathBuf) {
+    if step < 12 {
+        return after(step, move |step| resized(step, directory));
+    }
+    let window = test_window();
+    let query = control(&window, "model-query");
+    let frame = query.convertRect_toView(query.bounds(), None);
+    let shell = window.contentView().expect("window content");
+    let title = shell.bounds().size.height - frame.origin.y - frame.size.height;
+    assert!(title >= 48., "Search behind the window controls");
+    save_window(&window, &directory.join("picker-resized.png"));
+    press(&window, "close-model");
+    after(0, move |step| dismissed(step, directory));
+}
+
+fn dismissed(step: usize, directory: PathBuf) {
+    if step < 8 {
+        return after(step, move |step| dismissed(step, directory));
+    }
+    let window = test_window();
+    let draft = super::mac::draft(&window);
+    assert!(window.firstResponder().as_deref() == Some(&*draft));
+    save_window(&window, &directory.join("picker-dismissed.png"));
+    println!("AppKit picker resized above the composer and returned focus to the draft");
     std::process::exit(0);
 }
 

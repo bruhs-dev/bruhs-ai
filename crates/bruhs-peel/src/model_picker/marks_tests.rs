@@ -402,3 +402,45 @@ fn wide_inline_efforts_keep_the_compact_model_template() {
     assert!(row.node("model-effort-menu").is_none());
     assert_eq!(row.node("model-shortcut").unwrap().control.name(), "⌘2");
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn mac_model_picker_tracks_the_composer_button_across_resize() {
+    let (mut ui, _dir) = window();
+    assert!(ui.dismiss_dialog());
+    let sizes = [(1280., 740.), (1500., 950.), (960., 780.)];
+    let anchors = sizes.map(|(width, height)| {
+        ui.resize(width, height);
+        ui.node("model").unwrap().bounds
+    });
+    ui.resize(sizes[0].0, sizes[0].1);
+    assert!(ui.input("model", Input::Activate));
+    loop {
+        let pending = ui.take_requests();
+        if pending.is_empty() {
+            break;
+        }
+        for request in pending {
+            if let Some(done) = request.run() {
+                ui.complete(done);
+            }
+        }
+    }
+    for ((width, height), anchor) in sizes.into_iter().zip(anchors) {
+        ui.resize(width, height);
+        let dialog = ui.dialog_bounds().unwrap();
+        assert!(
+            (dialog.x + dialog.width - anchor.x - anchor.width).abs() < 1.,
+            "Model picker should end at the model button, got {dialog:?} over {anchor:?}"
+        );
+        assert!(dialog.y >= 48. && dialog.y + dialog.height <= anchor.y - 8.);
+        assert!(ui.node("model-query").unwrap().bounds.height >= 28.);
+    }
+    ui.resize(340., 470.);
+    let dialog = ui.dialog_bounds().unwrap();
+    assert!(dialog.x >= 0. && dialog.x + dialog.width <= 340.);
+    assert!(dialog.y >= 0. && dialog.y + dialog.height <= 470.);
+    assert!(ui.node("models").unwrap().bounds.height >= 34.);
+    assert!(ui.input("close-model", Input::Activate));
+    assert_eq!(ui.take_focus(), Some("draft"));
+}

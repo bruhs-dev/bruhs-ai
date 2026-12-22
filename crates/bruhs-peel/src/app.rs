@@ -297,11 +297,12 @@ impl App for Sidebar {
 
     fn dialog_anchor(&mut self) -> Option<peel::ButtonBinding> {
         if self.dock.page != dock::Page::Calendar {
-            return None;
+            return self.models.opener();
         }
         self.dock.agenda.card_anchor()
     }
     fn reanchor_dialog(&mut self, opener: Option<(Key, Rect)>) {
+        self.models.reanchor(opener);
         self.dock.agenda.reanchor_card(opener);
     }
 
@@ -310,10 +311,8 @@ impl App for Sidebar {
     }
 
     fn dialog_row(&self) -> Option<(Key, u64)> {
-        if self.dock.open() {
-            return None;
-        }
-        self.snooze.anchored_row().map(|id| ("threads", id))
+        let id = self.snooze.anchored_row()?;
+        (!self.dock.open()).then_some(("threads", id))
     }
 
     fn dialog_backdrop(&self) -> Option<(peel::Rgb, u8)> {
@@ -321,6 +320,7 @@ impl App for Sidebar {
         if self.dock.apps()
             || self.languages.is_open()
             || self.hero_picker_open()
+            || (cfg!(target_os = "macos") && self.models.is_open())
             || self.dock.agenda.drawer
             || self.dock.agenda.event_card_open()
             || self.dock.board.calendar_open()

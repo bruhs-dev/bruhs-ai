@@ -133,6 +133,7 @@ pub(super) struct Models {
     pub load: Option<Load>,
     pub runtimes: Option<runtime::Host>,
     accents: marks::Accents,
+    opener: peel::ButtonBinding,
     picker: Option<Picker>,
 }
 
@@ -191,6 +192,7 @@ enum Entry {
 
 #[derive(Default)]
 struct Picker {
+    anchor: Option<Rect>,
     query: String,
     catalog: Option<Arc<WriterCatalog>>,
     error: Option<String>,
@@ -568,6 +570,7 @@ impl Sidebar {
             }
             cx.cancel(LIST);
             let mut picker = Picker {
+                anchor: cx.button_anchor().filter(|_| cfg!(target_os = "macos")),
                 options_first,
                 opening: thread.model.id.clone(),
                 ..Picker::default()
