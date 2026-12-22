@@ -79,7 +79,7 @@ impl Inbox {
             Change::Show | Change::Message(_) | Change::Preview(_) | Change::Reload
         ) {
             self.stop_media(cx);
-            cx.cancel("follow");
+            self.stop_follow(cx);
             cx.cancel("history");
             self.reading = false;
             self.commands.cancel_loading(cx);

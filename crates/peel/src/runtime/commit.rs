@@ -179,6 +179,17 @@ impl<M: App> Session<M> {
             }
         }
         std::mem::swap(&mut self.nodes, &mut next);
+        if !self.context.focus_candidates.is_empty() {
+            self.context.focus = std::mem::take(&mut self.context.focus_candidates)
+                .into_iter()
+                .find(|key| {
+                    self.node(key).is_some_and(|node| {
+                        node.control.is_enabled()
+                            && node.bounds.width > 0.
+                            && node.bounds.height > 0.
+                    })
+                });
+        }
         if self.dialog.is_some()
             && self
                 .context

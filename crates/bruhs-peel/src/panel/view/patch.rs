@@ -36,6 +36,7 @@ impl Panel {
         self.blue_orange = enabled("blue_orange");
         self.hide_whitespace = enabled("hide_whitespace");
         self.collapsed = enabled("collapsed");
+        self.split = cfg!(target_os = "macos") && enabled("split");
     }
 
     pub(in crate::panel) fn diff_colors(&self) -> Colors {

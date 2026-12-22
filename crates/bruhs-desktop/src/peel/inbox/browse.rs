@@ -1,5 +1,9 @@
 use super::{super::server_client::ServerError, InboxData, InboxRequest, ServerClient};
-use bruhs_models::mail::MailBrowseQuery;
+use bruhs_core::mail::device::{DeviceDraftScope, MailDeviceStore};
+use bruhs_models::{
+    connections::ServiceProvider,
+    mail::{GmailSyncRequest, MailBrowseQuery},
+};
 use std::sync::Arc;
 
 #[cfg(test)]
@@ -26,17 +30,71 @@ fn message(error: ServerError) -> &'static str {
     }
 }
 
-pub(super) async fn read(server: Option<&ServerClient>, request: InboxRequest) -> InboxData {
+pub(super) async fn execute(server: Option<&ServerClient>, request: InboxRequest) -> InboxData {
     let mut data = InboxData::default();
     let Some(client) = server else {
         data.error = Some(OFFLINE.into());
         return data;
     };
     let result = match request {
-        InboxRequest::Mailboxes => client
-            .mailboxes()
+        InboxRequest::Mailboxes => match client.mailboxes().await {
+            Ok(snapshot) => {
+                data.mailboxes = Some(Arc::new(snapshot));
+                let (connections, schedules) =
+                    tokio::join!(client.connections(), client.sync_schedule());
+                data.mail = connections.ok();
+                data.schedules = schedules.unwrap_or_default();
+                Ok(())
+            }
+            Err(error) => Err(error),
+        },
+        InboxRequest::ResolveMail { provider, mailbox } => {
+            if let Some(id) = mailbox {
+                client
+                    .mail_connection(provider, Some(&id))
+                    .await
+                    .map(|row| data.mail = Some(vec![row]))
+            } else {
+                client
+                    .connections()
+                    .await
+                    .map(|rows| data.mail = Some(rows))
+            }
+        }
+        InboxRequest::SyncSaved {
+            host,
+            provider,
+            connection,
+            mailbox,
+            restart,
+        } => {
+            let request = GmailSyncRequest {
+                host_id: host,
+                connection_id: connection,
+                mailbox_id: mailbox,
+                restart,
+            };
+            client
+                .sync_mail(provider, &request)
+                .await
+                .map(|page| data.synced = Some(page))
+        }
+        InboxRequest::SetAutomatic {
+            host,
+            provider,
+            mailbox,
+            automatic,
+        } => automatic_check(client, &host, provider, &mailbox, automatic)
             .await
-            .map(|s| data.mailboxes = Some(Arc::new(s))),
+            .map(|saved| data.schedules = vec![saved]),
+        InboxRequest::RemoveSaved { host, mailbox } => {
+            #[cfg(not(test))]
+            let path = crate::paths::desktop_state_file()
+                .and_then(|p| Some(p.parent()?.join("mail-device/drafts.sqlite3")));
+            #[cfg(test)]
+            let path = None;
+            return remove(client, host, mailbox, path).await;
+        }
         InboxRequest::Browse {
             host,
             mailbox,
@@ -64,8 +122,58 @@ pub(super) async fn read(server: Option<&ServerClient>, request: InboxRequest) -
             .mail_thread(&host, &mailbox, &external)
             .await
             .map(|t| data.thread = Some(Arc::new(t))),
-        _ => Err(ServerError::Invalid("Expected a saved mail read")),
+        _ => Err(ServerError::Invalid("Expected a saved mail request")),
     };
     data.error = result.err().map(|error| message(error).into());
+    data
+}
+
+async fn automatic_check(
+    client: &ServerClient,
+    host: &str,
+    provider: ServiceProvider,
+    mailbox: &str,
+    enabled: bool,
+) -> Result<bruhs_models::mail::MailSyncSchedule, ServerError> {
+    let snapshot = client.mailboxes().await?;
+    if snapshot.host_id != host
+        || !snapshot
+            .mailboxes
+            .iter()
+            .any(|m| m.mailbox_id == mailbox && m.provider == provider)
+    {
+        return Err(ServerError::Invalid("Mailbox changed"));
+    }
+    client.set_sync_schedule(mailbox, enabled).await
+}
+
+async fn remove(
+    client: &ServerClient,
+    host: String,
+    mailbox: String,
+    path: Option<std::path::PathBuf>,
+) -> InboxData {
+    let mut data = InboxData::default();
+    match client.delete_mailbox(&host, &mailbox).await {
+        Ok(()) => {
+            data.removed = true;
+            if let Some(path) = path {
+                let scope = DeviceDraftScope {
+                    origin: client.mail_compose_origin().into(),
+                    host_id: host,
+                    mailbox_id: mailbox,
+                };
+                let cleanup =
+                    async { MailDeviceStore::open(path).await?.delete_scope(scope).await };
+                if cleanup.await.is_err() {
+                    data.error = Some("Saved mail was removed, but the drafts on this computer could not be removed.".into());
+                }
+            }
+        }
+        Err(ServerError::Status { code, .. }) if code.as_u16() == 409 => {
+            data.error = Some("Check the selected server, disconnect this account and finish any pending send before removing saved mail.".into());
+        }
+        Err(error) => data.error = Some(message(error).into()),
+    }
     data
 }

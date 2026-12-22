@@ -1,6 +1,7 @@
 //! The window owns the tabs. Hiding the drawer keeps the shells alive.
 //! Closing a tab cancels its wakeup and drops the shell, even during startup.
-use super::{appearance, icons, Action, Sidebar};
+use super::{appearance, dock, icons, Action, Sidebar};
+mod page;
 use bruhs_models::{
     mobile::{MobileConsole, TerminalInput, RESPONSE_BYTES},
     Uuid,
@@ -224,6 +225,7 @@ impl Drawer {
         &mut self,
         event: Event,
         location: impl FnOnce() -> Location,
+        standalone: bool,
         cx: &mut Context<Action>,
     ) {
         if !self.available() {
@@ -278,7 +280,7 @@ impl Drawer {
                 return;
             }
             Event::Input(_) | Event::Scroll(_) => {
-                if self.open {
+                if self.open || standalone {
                     if let Some(tab) = self
                         .tabs
                         .get_mut(self.active)
@@ -308,7 +310,9 @@ impl Drawer {
                 self.remove_tab(index, cx);
             }
         }
-        self.open = true;
+        if !standalone {
+            self.open = true;
+        }
         cx.focus(if self.tabs.is_empty() {
             "terminal-new"
         } else {
@@ -333,6 +337,10 @@ impl Drawer {
     }
 
     pub fn prepare(&mut self, bounds: Rect, width: f64, side: bool) -> bool {
+        self.fit(bounds, width, side, self.open)
+    }
+
+    fn fit(&mut self, bounds: Rect, width: f64, side: bool, visible: bool) -> bool {
         self.side = side;
         use bruhs_models::num::ToIntSaturating;
         let cols = ((width - 48.) / 7.2)
@@ -341,7 +349,7 @@ impl Drawer {
             .to_u16_saturating();
         let rows = ((self.height(bounds) - 54) / 17).max(1);
         self.grid = (cols, rows);
-        if !self.open {
+        if !visible {
             return false;
         }
         let Some(tab) = self.tabs.get_mut(self.active) else {
@@ -356,9 +364,10 @@ impl Drawer {
     }
 
     pub fn panel(&self, bounds: Rect, width: f64) -> Option<View<Action>> {
-        if !self.open {
-            return None;
-        }
+        self.open.then(|| self.body(bounds, width, false))
+    }
+
+    fn body(&self, bounds: Rect, width: f64, standalone: bool) -> View<Action> {
         let theme = appearance::theme();
         let action = Action::Terminal;
         let mut header = Vec::new();
@@ -465,27 +474,33 @@ impl Drawer {
                 .height(24)
                 .icon(appearance::icon(icons::PLUS, "").bytes),
         );
-        header.push(
-            button("terminal-hide", "Hide terminal", action(Event::Hide))
-                .width(54)
-                .height(24)
-                .icon(appearance::icon(icons::CHEVRON_DOWN, "").bytes),
-        );
-        Some(
-            column([
-                spacer().height(1).background(theme.surface),
-                row(header).padding(4).gap(4).center_items().height(32),
-                column(contents).gap(0),
-            ])
-            .gap(0)
-            .height(self.height(bounds))
-            .background(theme.window),
-        )
+        if !standalone {
+            header.push(
+                button("terminal-hide", "Hide terminal", action(Event::Hide))
+                    .width(54)
+                    .height(24)
+                    .icon(appearance::icon(icons::CHEVRON_DOWN, "").bytes),
+            );
+        }
+        column([
+            spacer().height(1).background(theme.surface),
+            row(header).padding(4).gap(4).center_items().height(32),
+            column(contents).gap(0),
+        ])
+        .gap(0)
+        .height(self.height(bounds))
+        .background(theme.window)
     }
 }
 
 impl Sidebar {
     pub(super) fn terminal_event(&mut self, event: Event, cx: &mut Context<Action>) {
+        let standalone = self.dock.page == dock::Page::Terminal;
+        let event = match event {
+            Event::Toggle if standalone => Event::Show,
+            Event::Hide if standalone => return,
+            event => event,
+        };
         if self.panel.side_terminal() && matches!(event, Event::Toggle | Event::Hide) {
             self.close_panel(cx);
             self.prepare_panel(self.panel.bounds);
@@ -518,7 +533,7 @@ impl Sidebar {
                 })
                 .unwrap_or_default()
         };
-        self.terminal.event(event, location, cx);
+        self.terminal.event(event, location, standalone, cx);
         self.phone_terminal_changed();
     }
 }

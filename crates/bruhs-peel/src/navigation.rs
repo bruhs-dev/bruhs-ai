@@ -6,6 +6,8 @@ use bruhs_models::logic::palette::{self, PaletteActionId as Command, PALETTE_ACT
 use bruhs_models::workspace_bridge::LowercaseQuery;
 use peel::{button, column, input, label, list_box, row, Context, Dialog, Item, Key, Rect, Rows};
 
+mod focus;
+pub(crate) use focus::AreaFocus;
 mod results;
 mod servers;
 mod share;
@@ -25,10 +27,12 @@ pub(super) enum Event {
     Query(String),
     Pick(u64, bool),
     Copy(u64, Command),
+    Focus(Option<Key>, bool),
     Close,
     ServerBack,
     Scanned(Vec<(u16, Item)>),
     Browser(u64, bool),
+    BugReport(u64, bool),
 }
 
 #[derive(Clone, Copy)]
@@ -51,6 +55,7 @@ pub(super) struct Menu {
     servers: Option<Box<servers::Picker>>,
     board_project: Option<String>,
     share: share::Targets,
+    terminal_context: (Workspace, u64, Option<usize>),
 }
 
 impl Menu {
@@ -192,6 +197,11 @@ impl Sidebar {
         self.menu.as_ref().map(|menu| menu.dialog(bounds))
     }
 
+    fn terminal_context(&self) -> (Workspace, u64, Option<usize>) {
+        let thread = &self.threads[&self.current];
+        (self.dock.page, thread.key, thread.project)
+    }
+
     fn menu_for(&self, page: Page, restore: Key, query: String) -> Menu {
         let mut rows = Vec::new();
         let mut targets = Vec::new();
@@ -219,12 +229,15 @@ impl Sidebar {
                     | Command::NavMeetings
                     | Command::NewMeetingNote
                     | Command::Settings
+                    | Command::FocusNextArea
+                    | Command::FocusPreviousArea
                     | Command::NavUsage
                     | Command::ToggleSidebar
                     | Command::NewThread => true,
                     Command::NavKnowledge | Command::NavPeople | Command::NavLife => {
                         self.dock.library.available()
                     }
+                    Command::ReportBug => self.dock.about.is_some(),
                     Command::NavInbox => self.dock.inbox.available(),
                     Command::NewDocument | Command::NewWebClip => self.can_create_knowledge(),
                     Command::NewWhiteboard => {
@@ -233,6 +246,10 @@ impl Sidebar {
                     }
                     Command::NavWhiteboards => self.dock.boards.storage.is_some(),
                     Command::LocalServers => self.panel.available(),
+                    Command::NavTerminal | Command::NewTerminal => self.terminal.available(),
+                    Command::ToggleTerminal if self.dock.page == Workspace::Terminal => {
+                        self.terminal.available()
+                    }
                     _ if self.dock.page.away() => false,
                     Command::CopyThreadLink
                     | Command::CopyThreadMarkdown
@@ -241,8 +258,9 @@ impl Sidebar {
                     | Command::CopyPromptLinkWithContext
                     | Command::CopyPullLink
                     | Command::CopyPullNumber
+                    | Command::OpenSystemTerminal
                     | Command::OpenInEditor => share.include(self, action.action),
-                    Command::ToggleTerminal | Command::NewTerminal => self.terminal.available(),
+                    Command::ToggleTerminal => self.terminal.available(),
                     Command::TogglePanel
                     | Command::ToggleFiles
                     | Command::ToggleDiff
@@ -357,6 +375,7 @@ impl Sidebar {
             servers: None,
             board_project,
             share,
+            terminal_context: self.terminal_context(),
         }
     }
 
@@ -401,6 +420,16 @@ impl Sidebar {
                 }
             }
             Event::Browser(key, ok) => self.browser_result(key, ok, cx),
+            Event::BugReport(owner, ok) => {
+                if !ok {
+                    let error = "Could not open the bug report in your browser.";
+                    if !self.dock.page.away() && owner == self.threads[&self.current].key {
+                        self.chat_feedback(error, cx);
+                    } else {
+                        cx.announce(error);
+                    }
+                }
+            }
             Event::Close => {
                 if let Some(menu) = self.menu.take() {
                     cx.cancel(servers::SCAN);
@@ -418,6 +447,7 @@ impl Sidebar {
                     }
                 }
             }
+            Event::Focus(key, backwards) => self.step_focus(key, backwards, cx),
             Event::Copy(owner, command) => {
                 if !self.dock.page.away() && self.threads[&self.current].key == owner {
                     self.copy_thread(command, cx);
@@ -488,6 +518,7 @@ impl Sidebar {
                         | Command::CopyPromptLinkWithContext
                         | Command::CopyPullLink
                         | Command::CopyPullNumber
+                        | Command::OpenSystemTerminal
                         | Command::OpenInEditor),
                     ) => menu.share.run(self, command, menu.restore, cx),
                     Target::Command(Command::PinThread) => {
@@ -521,8 +552,19 @@ impl Sidebar {
                         };
                         cx.emit(Action::Panel(Event::Toggle(tool)));
                     }
+                    Target::Command(
+                        Command::ToggleTerminal | Command::NavTerminal | Command::NewTerminal,
+                    ) if menu.terminal_context != self.terminal_context()
+                        || !self.terminal.available() =>
+                    {
+                        cx.focus(menu.restore);
+                    }
                     Target::Command(Command::ToggleTerminal) => {
                         cx.emit(Action::Terminal(super::terminal::Event::Toggle))
+                    }
+                    Target::Command(Command::NavTerminal) => self.open_terminal_page(false, cx),
+                    Target::Command(Command::NewTerminal) if self.dock.page.away() => {
+                        self.open_terminal_page(true, cx)
                     }
                     Target::Command(Command::NewTerminal) => {
                         cx.emit(Action::Terminal(super::terminal::Event::New))
@@ -533,6 +575,28 @@ impl Sidebar {
                     }
                     Target::Command(Command::StashPrompt) => {
                         cx.emit(Action::Prompt(prompts::Command::Stash))
+                    }
+                    Target::Command(Command::FocusNextArea) => {
+                        self.step_focus(Some(menu.restore), false, cx)
+                    }
+                    Target::Command(Command::FocusPreviousArea) => {
+                        self.step_focus(Some(menu.restore), true, cx)
+                    }
+                    Target::Command(Command::ReportBug) => {
+                        cx.focus(menu.restore);
+                        if let Some(about) = &self.dock.about {
+                            let url = bruhs_models::logic::app_link::bug_report_url(
+                                about.version,
+                                std::env::consts::OS,
+                            );
+                            let open = about.open.clone();
+                            let owner = self.threads[&self.current].key;
+                            if !cx.submit("report-bug", move || {
+                                Action::Navigate(Event::BugReport(owner, open(&url)))
+                            }) {
+                                cx.announce("Already opening the bug report.");
+                            }
+                        }
                     }
                     Target::Command(Command::NavInbox) => self.open_inbox(cx),
                     Target::Command(Command::NewDocument) => {

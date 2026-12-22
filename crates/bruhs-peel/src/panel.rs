@@ -119,6 +119,14 @@ pub trait Backend: Send + Sync + 'static {
     fn open_folder(&self, _root: &str, _id: &str) -> Result<&'static str, String> {
         Err("Opening a folder is unavailable.".into())
     }
+    /// Whether this host can open the platform's terminal application.
+    fn supports_system_terminal(&self) -> bool {
+        false
+    }
+    /// Open a verified checkout directory, or the user's home for a projectless thread.
+    fn open_system_terminal(&self, _root: Option<&str>) -> Result<(), String> {
+        Err("System Terminal is unavailable.".into())
+    }
     fn open_editor(
         &self,
         _root: &str,
@@ -232,6 +240,7 @@ pub(super) struct Panel {
     pub(super) collapsed: bool,
     hide_whitespace: bool,
     blue_orange: bool,
+    split: bool,
     unwrapped: bool,
     busy: bool,
     error: Option<String>,
@@ -517,6 +526,7 @@ fn patch_code(
     gaps: &[usize],
     headers: Vec<review::Header>,
     colors: view::patch::Colors,
+    pairs: &[usize],
 ) -> (TextSnapshot, review::FileLinks) {
     use peel::Rgb;
     let mut buffer = TextBuffer::default();
@@ -598,7 +608,7 @@ fn patch_code(
     }
     let mut doc = buffer.snapshot().start_at_top(true);
     if columns.iter().any(|pair| *pair != [None, None]) {
-        doc = doc.with_line_dividers(muted, columns, gaps);
+        doc = doc.with_paired_lines(muted, columns, gaps, pairs);
     }
     (doc, actions.into())
 }
@@ -734,6 +744,7 @@ impl Sidebar {
             return self.read_project_file(request, service, cx);
         }
         let path = p.checkout.clone();
+        let split = p.split;
         cx.latest(READ, move || {
             let result = service.read(&path, request);
             if let Ok(Page::Diff {
@@ -742,8 +753,8 @@ impl Sidebar {
                 truncated,
             }) = result
             {
-                Action::Panel(Event::Patch(Arc::new(review::Patch::working(
-                    &path, body, files, truncated,
+                Action::Panel(Event::Patch(Arc::new(review::Patch::working_layout(
+                    &path, body, files, truncated, split,
                 ))))
             } else {
                 Action::Panel(Event::Loaded(Arc::new(result)))

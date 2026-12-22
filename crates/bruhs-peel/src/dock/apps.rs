@@ -1,31 +1,25 @@
 use super::*;
 use bruhs_models::num::ToFloatLossy;
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Destination {
-    Page(Page),
-    Terminal,
-}
-
 fn destinations(
     terminal: bool,
     library: bool,
     boards: bool,
     inbox: bool,
-) -> impl Iterator<Item = (u64, &'static str, Destination)> {
+) -> impl Iterator<Item = (u64, &'static str, Page)> {
     [
-        (0, "Chat", Destination::Page(Page::Chat)),
-        (1, "Tasks", Destination::Page(Page::Tasks)),
-        (2, "Agenda", Destination::Page(Page::Calendar)),
-        (3, "Meetings", Destination::Page(Page::Meetings)),
+        (0, "Chat", Page::Chat),
+        (1, "Tasks", Page::Tasks),
+        (2, "Agenda", Page::Calendar),
+        (3, "Meetings", Page::Meetings),
     ]
     .into_iter()
-    .chain(inbox.then_some((9, "Inbox", Destination::Page(Page::Inbox))))
-    .chain(boards.then_some((8, "Whiteboard", Destination::Page(Page::Boards))))
-    .chain(library.then_some((7, "Life", Destination::Page(Page::Life))))
-    .chain(library.then_some((5, "Knowledge", Destination::Page(Page::Knowledge))))
-    .chain(library.then_some((6, "People", Destination::Page(Page::People))))
-    .chain(terminal.then_some((4, "Terminal", Destination::Terminal)))
+    .chain(inbox.then_some((9, "Inbox", Page::Inbox)))
+    .chain(boards.then_some((8, "Whiteboard", Page::Boards)))
+    .chain(library.then_some((7, "Life", Page::Life)))
+    .chain(library.then_some((5, "Knowledge", Page::Knowledge)))
+    .chain(library.then_some((6, "People", Page::People)))
+    .chain(terminal.then_some((4, "Terminal", Page::Terminal)))
 }
 
 impl Sidebar {
@@ -39,7 +33,7 @@ impl Sidebar {
             self.dock.boards.storage.is_some(),
             self.dock.inbox.available(),
         )
-        .find(|(_, _, target)| *target == Destination::Page(self.dock.page))
+        .find(|(_, _, target)| *target == self.dock.page)
         .expect("current workspace page")
         .0;
         let rows = Rows::new(
@@ -122,24 +116,19 @@ impl Sidebar {
         };
         self.dock.overlay = Overlay::Closed;
         match destination {
-            Destination::Page(page @ (Page::Knowledge | Page::People)) => {
-                self.open_library(page, cx)
-            }
-            Destination::Page(Page::Boards) => self.open_boards(cx),
-            Destination::Page(Page::Inbox) => self.open_inbox(cx),
-            Destination::Page(Page::Life) => self.open_life(cx),
-            Destination::Page(Page::Tasks) => self.show_tasks(cx),
-            Destination::Page(Page::Calendar) => self.show_agenda(false, false, cx),
-            Destination::Page(Page::Meetings) => self.show_agenda(true, false, cx),
-            Destination::Page(Page::Chat) | Destination::Terminal => {
-                let terminal = destination == Destination::Terminal;
-                if self.panel.overlay && !(terminal && self.panel.side_terminal()) {
+            page @ (Page::Knowledge | Page::People) => self.open_library(page, cx),
+            Page::Boards => self.open_boards(cx),
+            Page::Inbox => self.open_inbox(cx),
+            Page::Life => self.open_life(cx),
+            Page::Tasks => self.show_tasks(cx),
+            Page::Calendar => self.show_agenda(false, false, cx),
+            Page::Meetings => self.show_agenda(true, false, cx),
+            Page::Terminal => self.open_terminal_page(false, cx),
+            Page::Chat => {
+                if self.panel.overlay {
                     self.close_panel(cx);
                 }
                 cx.emit(action(Event::Chat));
-                if terminal {
-                    cx.emit(Action::Terminal(crate::terminal::Event::Show));
-                }
             }
         }
     }
@@ -310,7 +299,7 @@ mod tests {
         assert!(ui.dialog_bounds().is_none());
         ui.resize(1280., 720.);
         assert!(ui.input("apps", Input::Activate));
-        assert!(ui.input("apps-list", Input::Up));
+        assert_eq!(ui.node("apps-list").unwrap().selected, Some(4));
         assert!(ui.input("apps-list", Input::Activate));
         assert_eq!(ui.take_focus(), Some("terminal"));
         assert!(ui.node("terminal").is_some());

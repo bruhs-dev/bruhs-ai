@@ -35,7 +35,13 @@ pub(crate) enum Command {
     Open(u64, Origin),
     Select(u64),
     Cancel,
-    Finished(u64, Result<&'static str, String>),
+    Finished(u64, Destination, Result<&'static str, String>),
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum Destination {
+    Editor(Editor),
+    SystemTerminal,
 }
 
 fn action(command: Command) -> Action {
@@ -191,6 +197,41 @@ impl Sidebar {
         }
     }
 
+    pub(crate) fn system_terminal_generation(&self) -> Option<u64> {
+        let p = &self.panel;
+        let thread = &self.threads[&self.current];
+        if !p.service.as_ref()?.supports_system_terminal()
+            || p.folder.pending.is_some()
+            || p.folder.requested.is_some()
+            || p.folder.picker.is_some()
+            || self
+                .live
+                .as_ref()
+                .is_some_and(|live| live.missing_project(thread))
+        {
+            return None;
+        }
+        if thread.project.is_some() {
+            self.trust.host.as_ref()?;
+            self.file_checkout().ok()?;
+        } else {
+            let path = thread.reply.project_path();
+            if !path.is_empty() && self.live.as_ref()?.general_home.as_deref() != Some(path) {
+                return None;
+            }
+        }
+        Some(p.folder.generation)
+    }
+
+    pub(crate) fn open_system_terminal(&mut self, restore: Key, cx: &mut Context<Action>) {
+        self.launch_folder(
+            Origin::Shortcut(restore),
+            Destination::SystemTerminal,
+            false,
+            cx,
+        );
+    }
+
     pub(crate) fn folder_editor_generation(&self) -> Option<u64> {
         let p = &self.panel;
         let folder = &p.folder;
@@ -285,7 +326,7 @@ impl Sidebar {
         }
         if source != Origin::Menu {
             if let Some(target) = self.panel.folder_target(source) {
-                return self.launch_folder(source, target, false, cx);
+                return self.launch_folder(source, Destination::Editor(target), false, cx);
             }
         }
         let p = &mut self.panel;
@@ -344,14 +385,14 @@ impl Sidebar {
                 };
                 let source = picker.source;
                 p.folder.picker = None;
-                self.launch_folder(source, target, true, cx);
+                self.launch_folder(source, Destination::Editor(target), true, cx);
             }
             Command::Cancel => {
                 if let Some(picker) = p.folder.picker.take() {
                     cx.focus(picker.source.focus());
                 }
             }
-            Command::Finished(serial, result) => {
+            Command::Finished(serial, destination, result) => {
                 if p.folder
                     .pending
                     .as_ref()
@@ -362,7 +403,10 @@ impl Sidebar {
                 p.folder.pending = None;
                 let notice = match result {
                     Ok(name) => format!("Opened in {name}"),
-                    Err(error) => format!("Open in editor failed: {error}"),
+                    Err(error) => match destination {
+                        Destination::Editor(_) => format!("Open in editor failed: {error}"),
+                        Destination::SystemTerminal => format!("Could not open Terminal: {error}"),
+                    },
                 };
                 self.chat_feedback(&notice, cx);
             }
@@ -373,14 +417,19 @@ impl Sidebar {
     fn launch_folder(
         &mut self,
         source: Origin,
-        editor: Editor,
+        destination: Destination,
         remember: bool,
         cx: &mut Context<Action>,
     ) {
         let Some(service) = self.panel.service.clone() else {
             return;
         };
-        let checkout = self.file_checkout();
+        let checkout = match destination {
+            Destination::SystemTerminal if self.threads[&self.current].project.is_none() => {
+                Ok(None)
+            }
+            _ => self.file_checkout().map(Some),
+        };
         let owner = Arc::new(());
         let pending = Arc::downgrade(&owner);
         let p = &mut self.panel;
@@ -394,16 +443,26 @@ impl Sidebar {
                         .ok_or("The checkout is no longer selected.")
                 };
                 selected()?;
-                let root = checkout.trusted_root()?;
+                let root = checkout
+                    .as_ref()
+                    .map(super::file::Checkout::trusted_root)
+                    .transpose()?;
                 selected()?;
-                service.open_folder(root, editor.id)
+                match destination {
+                    Destination::Editor(editor) => {
+                        service.open_folder(root.ok_or("No project to open")?, editor.id)
+                    }
+                    Destination::SystemTerminal => {
+                        service.open_system_terminal(root).map(|()| "Terminal")
+                    }
+                }
             });
-            action(Command::Finished(serial, result))
+            action(Command::Finished(serial, destination, result))
         }) {
             return self.chat_feedback("An editor is already opening.", cx);
         }
         p.folder.pending = Some((serial, owner));
-        if remember {
+        if let (true, Destination::Editor(editor)) = (remember, destination) {
             p.folder_opener = Some(editor.id.into());
             p.editor_id = Some(editor.id.into());
             self.schedule_checkpoint(cx, false);

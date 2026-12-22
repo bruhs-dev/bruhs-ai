@@ -429,6 +429,8 @@ pub struct TextSnapshot {
 /// lines, such as section headings. Wrapped continuations have no entry.
 #[derive(Debug, PartialEq, Eq)]
 pub struct NumberedLine {
+    /// Cell position in a paired row, zero for left and one for right.
+    pub side: Option<usize>,
     pub utf16: usize,
     pub columns: [Option<usize>; 2],
 }
@@ -453,11 +455,26 @@ impl TextSnapshot {
     /// Like with_line_numbers, with selected unnumbered lines centered
     /// between sections. Dividers must be in ascending document order.
     pub fn with_line_dividers(
-        mut self,
+        self,
         style: TextStyle,
         columns: &[[Option<usize>; 2]],
         dividers: &[usize],
     ) -> Self {
+        self.with_paired_lines(style, columns, dividers, &[])
+    }
+
+    /// Place consecutive lines side by side on AppKit. Each index names
+    /// the first cell of a non-overlapping pair, in reading order.
+    pub fn with_paired_lines(
+        mut self,
+        style: TextStyle,
+        columns: &[[Option<usize>; 2]],
+        dividers: &[usize],
+        pairs: &[usize],
+    ) -> Self {
+        assert!(pairs.windows(2).all(|w| w[1].saturating_sub(w[0]) >= 2));
+        assert!(pairs.iter().all(|&i| i < columns.len().saturating_sub(1)));
+        let mut sides = pairs.iter().flat_map(|&i| [(i, 0), (i + 1, 1)]).peekable();
         assert!(dividers.windows(2).all(|w| w[0] < w[1]));
         assert!(dividers.iter().all(|&i| columns[i] == [None, None]));
         let mut start = 0;
@@ -468,7 +485,11 @@ impl TextSnapshot {
             for number in pair.into_iter().flatten() {
                 digits = digits.max(number.checked_ilog10().unwrap_or(0) + 1);
             }
+            let side = sides
+                .next_if(|&(i, _)| i == lines.len())
+                .map(|(_, side)| side);
             lines.push(NumberedLine {
+                side,
                 utf16: start,
                 columns: pair,
             });

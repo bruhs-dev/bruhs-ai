@@ -425,3 +425,68 @@ fn held_shortcut_tracks_physical_release_without_swallowing_ordinary_repeats() {
     assert!(ui.release_shortcut(ShortcutRelease::Alt));
     assert_eq!(ui.model().0, [1, 3, 2, 1, 2, 1, 2]);
 }
+
+#[test]
+fn function_keys_reach_the_model_from_an_editor_without_forwarding_typed_characters() {
+    struct AppKeys;
+    impl App for AppKeys {
+        type Action = ();
+        fn view(&self) -> View<()> {
+            input("search", "Search", "", |_| ())
+        }
+        fn shortcut(&self, key: Shortcut, focus: Option<Key>) -> Option<()> {
+            assert_eq!(focus, Some("search"));
+            assert!(matches!(key.key, ShortcutKey::Function(6)));
+            Some(())
+        }
+        fn update(&mut self, (): (), _: &mut Context<()>) {}
+    }
+    let mut ui = Session::new(AppKeys, 320., 160.);
+    let mut key = Shortcut {
+        primary: false,
+        shift: false,
+        alt: false,
+        key: ShortcutKey::Function(6),
+    };
+    assert!(
+        ui.shortcut(key, Some("search")),
+        "F6 never reached the model"
+    );
+    key.shift = true;
+    assert!(ui.shortcut(key, Some("search")));
+    key.key = ShortcutKey::Character('a');
+    assert!(!ui.shortcut(key, Some("search")));
+    key.alt = true;
+    assert!(!ui.shortcut(key, Some("search")));
+}
+
+#[test]
+fn focus_candidates_resolve_after_layout_and_yield_to_explicit_focus() {
+    struct Targets(bool);
+    impl App for Targets {
+        type Action = bool;
+        fn view(&self) -> View<bool> {
+            let mut controls = vec![
+                button("start", "Start", false),
+                button("disabled", "Unavailable", false).enabled(false),
+                button("hidden", "Hidden", false).height(0),
+            ];
+            if self.0 {
+                controls.push(button("new", "New", true));
+            }
+            column(controls)
+        }
+        fn update(&mut self, explicit: bool, cx: &mut Context<bool>) {
+            self.0 = true;
+            cx.focus_first_available(vec!["gone", "disabled", "hidden", "new", "start"]);
+            if explicit {
+                cx.focus("start");
+            }
+        }
+    }
+    let mut ui = Session::new(Targets(false), 300., 200.);
+    assert!(ui.input("start", Input::Activate));
+    assert_eq!(ui.take_focus(), Some("new"));
+    assert!(ui.input("new", Input::Activate));
+    assert_eq!(ui.take_focus(), Some("start"));
+}

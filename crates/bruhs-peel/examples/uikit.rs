@@ -11,8 +11,9 @@ fn main() {
 #[cfg(target_os = "ios")]
 fn main() -> std::io::Result<()> {
     std::thread::spawn(|| {
-        for _ in 0..60 {
-            std::thread::sleep(std::time::Duration::from_millis(250));
+        let interval = if live::enabled() { 5 } else { 250 };
+        for _ in 0..15_000 / interval {
+            std::thread::sleep(std::time::Duration::from_millis(interval));
             dispatch2::DispatchQueue::main().exec_async(|| {
                 match std::panic::catch_unwind(ios::check) {
                     Ok(Some(layout)) => {
@@ -61,6 +62,9 @@ fn main() -> std::io::Result<()> {
         use bruhs_peel::companion::paired::{Catalog, Computer, Failure, Paired};
         let app = Paired::new(|| {
             Ok(vec![Computer::new("Test laptop".into(), || {
+                if live::enabled() {
+                    return Ok(live::catalog());
+                }
                 let reads = std::sync::atomic::AtomicUsize::new(0);
                 let follow = std::env::args().any(|arg| arg == "--follow");
                 let fail_once = std::sync::atomic::AtomicBool::new(follow);
@@ -130,6 +134,10 @@ fn main() -> std::io::Result<()> {
         peel::run("Peel checks", 390, 844, bruhs_peel::sidebar())
     }
 }
+
+#[cfg(target_os = "ios")]
+#[path = "uikit/live.rs"]
+mod live;
 
 #[cfg(target_os = "ios")]
 #[path = "uikit/diff.rs"]
@@ -267,6 +275,14 @@ mod ios {
         Some("checks")
     }
 
+    pub(super) fn select_first(table: &UITableView) {
+        let path = NSIndexPath::indexPathForRow_inSection(0, 0);
+        table
+            .delegate()
+            .expect("delegate")
+            .tableView_didSelectRowAtIndexPath(table, &path);
+    }
+
     fn check_directory(root: &UIView) {
         let list = |key| {
             control(root, key)
@@ -310,13 +326,7 @@ mod ios {
         search.sendActionsForControlEvents(UIControlEvents::EditingChanged);
         let results = list("results");
         assert_eq!(results.numberOfRowsInSection(0), 1);
-        results
-            .delegate()
-            .expect("table delegate")
-            .tableView_didSelectRowAtIndexPath(
-                &results,
-                &NSIndexPath::indexPathForRow_inSection(0, 0),
-            );
+        select_first(&results);
         let state = control(root, "status")
             .expect("status")
             .downcast::<UILabel>()
@@ -514,6 +524,38 @@ mod ios {
         history.layoutIfNeeded();
     }
 
+    pub(super) fn selected(history: &UITextView) -> NSRange {
+        let selected = history.selectedTextRange().expect("selection");
+        let location = history
+            .offsetFromPosition_toPosition(&history.beginningOfDocument(), &selected.start());
+        let len = history.offsetFromPosition_toPosition(&selected.start(), &selected.end());
+        NSRange::new(
+            usize::try_from(location).expect("nonnegative position"),
+            usize::try_from(len).expect("nonnegative length"),
+        )
+    }
+
+    pub(super) fn select_range(history: &UITextView, range: NSRange) {
+        let at = history
+            .positionFromPosition_offset(
+                &history.beginningOfDocument(),
+                isize::try_from(range.location).expect("selection fits UITextInput"),
+            )
+            .expect("selection start");
+        let bottom = history.contentSize().height - history.bounds().size.height;
+        let mut offset = history.contentOffset();
+        offset.y = history.caretRectForPosition(&at).origin.y - 60.;
+        assert!(offset.y > 0. && offset.y < bottom);
+        let end = history
+            .positionFromPosition_offset(&at, isize::try_from(range.length).expect("short emoji"))
+            .expect("selection end");
+        let selection = history
+            .textRangeFromPosition_toPosition(&at, &end)
+            .expect("selectable emoji");
+        history.setSelectedTextRange(Some(&selection));
+        history.setContentOffset(offset);
+    }
+
     fn check_history(root: &UIView) -> bool {
         thread_local! {
             static READING: std::cell::Cell<Option<(NSRange, f64)>> = const { std::cell::Cell::new(None) };
@@ -614,18 +656,6 @@ mod ios {
             }
             assert_eq!(text.matches("Earlier question").count(), 120);
             assert!(history.contentSize().height > history.bounds().size.height);
-            let selected = || {
-                let selected = history.selectedTextRange().expect("selection");
-                let location = history.offsetFromPosition_toPosition(
-                    &history.beginningOfDocument(),
-                    &selected.start(),
-                );
-                let len = history.offsetFromPosition_toPosition(&selected.start(), &selected.end());
-                NSRange::new(
-                    usize::try_from(location).expect("nonnegative position"),
-                    usize::try_from(len).expect("nonnegative length"),
-                )
-            };
             if std::env::args().any(|arg| arg == "--follow") {
                 if !REFRESHED.get() {
                     assert!(history.contentOffset().y < 1.);
@@ -666,7 +696,7 @@ mod ios {
                     return false;
                 }
                 assert!(text.contains("Finished 🍊"));
-                assert_eq!(selected(), range, "completion lost the selection");
+                assert_eq!(selected(&history), range, "completion lost the selection");
                 assert_eq!(history.text().substringWithRange(range).to_string(), "👩🏽‍💻");
                 assert!(
                     (history.contentOffset().y - offset).abs() <= 2.,
@@ -686,27 +716,8 @@ mod ios {
                     text[..start].encode_utf16().count(),
                     emoji.encode_utf16().count(),
                 );
-                let at = history
-                    .positionFromPosition_offset(
-                        &history.beginningOfDocument(),
-                        isize::try_from(range.location).expect("selection fits UITextInput"),
-                    )
-                    .expect("selection start");
-                let mut offset = history.contentOffset();
-                offset.y = history.caretRectForPosition(&at).origin.y - 60.;
-                assert!(offset.y > 0. && offset.y < bottom);
-                let end = history
-                    .positionFromPosition_offset(
-                        &at,
-                        isize::try_from(range.length).expect("short emoji"),
-                    )
-                    .expect("selection end");
-                let selection = history
-                    .textRangeFromPosition_toPosition(&at, &end)
-                    .expect("selectable emoji");
-                history.setSelectedTextRange(Some(&selection));
-                history.setContentOffset(offset);
-                assert_eq!(selected(), range);
+                select_range(&history, range);
+                assert_eq!(selected(&history), range);
                 READING.set(Some((range, history.contentOffset().y)));
             }
         }
@@ -835,14 +846,11 @@ mod ios {
             let hosts = hosts.downcast::<UITableView>().expect("computer table");
             assert_eq!(hosts.numberOfRowsInSection(0), 1);
             assert!(hosts.bounds().size.height > 0.);
-            hosts
-                .delegate()
-                .expect("delegate")
-                .tableView_didSelectRowAtIndexPath(
-                    &hosts,
-                    &NSIndexPath::indexPathForRow_inSection(0, 0),
-                );
+            select_first(&hosts);
             return None;
+        }
+        if super::live::enabled() {
+            return super::live::check(&root);
         }
         if control(&root, "directory").is_some() {
             check_directory(&root);

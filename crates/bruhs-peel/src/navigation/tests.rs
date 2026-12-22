@@ -901,3 +901,206 @@ fn apple_palette_copy_rejects_changed_thread_and_changed_repository() {
     assert!(ui.input("command-results", Input::Open(row)));
     assert_eq!(ui.take_focus(), Some("draft"));
 }
+
+#[test]
+fn apple_palette_workspace_focus_cycles_from_the_previous_control_and_skips_hidden_areas() {
+    let mut ui = workspace();
+    let choose = |ui: &mut Session<Sidebar>, from, query: &str| {
+        assert!(ui.shortcut(primary(), Some(from)));
+        assert!(ui.input("command-query", Input::Edit(query.into())));
+        assert!(
+            ui.input("command-query", Input::Activate),
+            "missing palette action {query}"
+        );
+    };
+    assert!(ui.input("draft", Input::Edit("keep 🍊".into())));
+    choose(&mut ui, "draft", "Focus next workspace area");
+    assert_eq!(ui.take_focus(), Some("filter"));
+    choose(&mut ui, "filter", "Focus previous workspace area");
+    assert_eq!(ui.take_focus(), Some("draft"));
+    choose(&mut ui, "draft", "Toggle sidebar");
+    assert!(ui.node("filter").is_none());
+    choose(&mut ui, "draft", "Focus next workspace area");
+    assert_eq!(ui.take_focus(), Some("toggle"));
+    assert_eq!(ui.model().threads["general"].draft, "keep 🍊");
+}
+
+#[test]
+fn apple_workspace_focus_shortcut_restores_last_area_controls_and_respects_dialogs() {
+    use peel::ShortcutKey;
+    let mut ui = workspace();
+    let f6 = |shift| Shortcut {
+        key: ShortcutKey::Function(6),
+        primary: false,
+        shift,
+        alt: false,
+    };
+    assert!(
+        ui.shortcut(f6(false), Some("threads")),
+        "F6 skipped workspace focus"
+    );
+    assert_eq!(ui.take_focus(), Some("toggle"));
+    assert!(ui.shortcut(f6(true), Some("toggle")));
+    assert_eq!(ui.take_focus(), Some("threads"));
+    assert!(ui.shortcut(primary(), Some("threads")));
+    assert!(!ui.shortcut(f6(false), Some("command-query")));
+    assert!(ui.input("command-query", Input::Cancel));
+    assert_eq!(ui.take_focus(), Some("threads"));
+    assert!(ui.shortcut(Shortcut::character(',', false, false), Some("draft")));
+    assert!(ui.shortcut(f6(false), Some("settings-search")));
+    assert_eq!(ui.take_focus(), Some("settings-close"));
+    assert!(ui.shortcut(f6(true), Some("settings-close")));
+    assert_eq!(ui.take_focus(), Some("settings-search"));
+}
+
+#[test]
+fn apple_palette_report_bug_only_opens_a_release_metadata_link_on_activation() {
+    use std::sync::{Arc, Mutex};
+    let raw = br#"{"threads":[{"id":"a","title":"Private","project_name":"","messages":[]}]}"#;
+    let mut app = snapshot::decode(raw, EpochMs::now()).unwrap();
+    let opened = Arc::new(Mutex::new(Vec::new()));
+    let sink = opened.clone();
+    app.dock.about = Some(crate::dock::settings::About {
+        version: "0.1.fixture",
+        load: || unreachable!(),
+        open: Arc::new(move |url| {
+            sink.lock().unwrap().push(url.to_owned());
+            false
+        }),
+    });
+    let mut ui = Session::new(app, 1280., 740.);
+    assert!(ui.input("draft", Input::Edit("private draft".into())));
+    for event in [Input::Cancel, Input::Activate] {
+        assert!(ui.shortcut(primary(), Some("draft")));
+        assert!(ui.input("command-query", Input::Edit("Report a bug".into())));
+        assert!(
+            ui.input("command-query", event),
+            "missing report bug action"
+        );
+        assert_eq!(ui.take_focus(), Some("draft"));
+        assert!(opened.lock().unwrap().is_empty());
+    }
+    let job = ui
+        .take_requests()
+        .into_iter()
+        .find(|j| j.key() == Some("report-bug"))
+        .expect("report action");
+    assert!(ui.complete(job.run().unwrap()));
+    assert_eq!(
+        *opened.lock().unwrap(),
+        [bruhs_models::logic::app_link::bug_report_url(
+            "0.1.fixture",
+            std::env::consts::OS
+        )]
+    );
+    assert!(ui
+        .take_announcements()
+        .iter()
+        .any(|text| text.contains("browser")));
+    assert_eq!(ui.model().threads["a"].draft, "private draft");
+}
+
+#[test]
+fn apple_workspace_focus_visits_the_transcript_and_follows_saved_keybindings() {
+    use bruhs_models::logic::keybindings::{default_keybindings, Keybinding};
+    let raw = br#"{"threads":[{"id":"a","title":"One","project_name":"","messages":[
+        {"role":"assistant","content":"The reply"}
+    ]}]}"#;
+    let mut app = snapshot::decode(raw, EpochMs::now()).unwrap();
+    let mut rules = default_keybindings();
+    rules.retain(|rule| rule.command != "workspace.focusNext");
+    rules.push(Keybinding {
+        key: "mod+alt+u".into(),
+        command: "workspace.focusNext".into(),
+        when: None,
+    });
+    app.keybindings = crate::dock::keyboard::Shortcuts::new(rules);
+    let mut ui = Session::new(app, 1280., 740.);
+    let next = Shortcut::character('u', false, true);
+    assert!(ui.shortcut(next, Some("filter")));
+    assert_eq!(ui.take_focus(), Some("reply"));
+    assert!(ui.shortcut(next, Some("reply")));
+    assert_eq!(ui.take_focus(), Some("draft"));
+    let bare = Shortcut {
+        key: peel::ShortcutKey::Function(6),
+        primary: false,
+        shift: false,
+        alt: false,
+    };
+    assert!(!ui.shortcut(bare, Some("draft")));
+    assert!(ui.shortcut(primary(), Some("draft")));
+    assert!(ui.input("command-query", Input::Edit("Report a bug".into())));
+    assert!(ui.node("command-empty").is_some());
+}
+
+#[test]
+fn apple_palette_terminal_page_reuses_shells_without_exposing_the_chat_drawer() {
+    use crate::terminal::{Shell, Status};
+    use std::{cell::RefCell, rc::Rc, task::Poll};
+    struct FakeShell(Rc<RefCell<Vec<peel::DocumentKey>>>);
+    impl Shell for FakeShell {
+        fn poll(&mut self, _: &mut std::task::Context<'_>) -> Poll<Result<Status, String>> {
+            Poll::Pending
+        }
+        fn input(&mut self, key: peel::DocumentKey) -> Result<(), String> {
+            self.0.borrow_mut().push(key);
+            Ok(())
+        }
+        fn resize(&mut self, _: u16, _: u16) -> Result<(), String> {
+            Ok(())
+        }
+        fn screen(&self) -> peel::TextSnapshot {
+            peel::TextBuffer::default().snapshot()
+        }
+        fn title(&self) -> String {
+            "Synthetic shell".into()
+        }
+    }
+    let mut app = Sidebar::fixture();
+    let starts = Rc::new(RefCell::new(Vec::new()));
+    let sessions = starts.clone();
+    app.terminal.launch = Some(Box::new(move |location| {
+        assert!(location.prefill.is_none() && location.script.is_none());
+        let keys = Rc::new(RefCell::new(Vec::new()));
+        sessions.borrow_mut().push(keys.clone());
+        Box::new(FakeShell(keys))
+    }));
+    let mut ui = Session::new(app, 1280., 780.);
+    let choose = |ui: &mut Session<Sidebar>, from, query: &str| {
+        assert!(ui.shortcut(primary(), Some(from)));
+        assert!(ui.input("command-query", Input::Edit(query.into())));
+        assert!(
+            ui.input("command-query", Input::Activate),
+            "missing terminal destination {query}"
+        );
+    };
+    assert!(ui.input("draft", Input::Edit("keep 🍊".into())));
+    choose(&mut ui, "draft", "Tasks");
+    choose(&mut ui, "task-new", "shells, no thread needed");
+    assert_eq!(ui.take_focus(), Some("terminal"));
+    assert!(ui.node("draft").is_none());
+    assert!(ui.node("terminal").unwrap().bounds.height > 500.);
+    assert!(ui.model().binding_context(None, false).terminal_open);
+    assert!(ui.node("task-all").is_none());
+    assert!(ui.node("filter").is_some());
+    assert!(ui.shortcut(Shortcut::character('j', false, false), Some("filter")));
+    assert_eq!(ui.take_focus(), Some("terminal"));
+    assert!(ui.input(
+        "terminal",
+        Input::DocumentKey(peel::DocumentKey::Text("local".into()))
+    ));
+    assert_eq!(starts.borrow()[0].borrow().len(), 1);
+    choose(&mut ui, "terminal", "shells, no thread needed");
+    assert_eq!(starts.borrow().len(), 1);
+    choose(&mut ui, "terminal", "New terminal");
+    assert_eq!(starts.borrow().len(), 2);
+    assert!(ui.input("apps", Input::Activate));
+    assert_eq!(ui.node("apps-list").unwrap().selected, Some(4));
+    assert!(ui.input("apps-list", Input::Open(0)));
+    assert!(ui.node("terminal").is_none());
+    assert_eq!(ui.model().threads[&ui.model().current].draft, "keep 🍊");
+    assert!(ui.input("terminal-toggle", Input::Activate));
+    assert_eq!(starts.borrow().len(), 2);
+    assert!(ui.node("terminal").unwrap().bounds.height < 320.);
+    assert!(ui.node("draft").is_some());
+}

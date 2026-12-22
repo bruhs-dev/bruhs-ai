@@ -118,9 +118,15 @@ async fn execute(
 ) -> InboxData {
     if matches!(
         request,
-        InboxRequest::Mailboxes | InboxRequest::Browse { .. } | InboxRequest::Thread { .. }
+        InboxRequest::Mailboxes
+            | InboxRequest::Browse { .. }
+            | InboxRequest::Thread { .. }
+            | InboxRequest::ResolveMail { .. }
+            | InboxRequest::SyncSaved { .. }
+            | InboxRequest::SetAutomatic { .. }
+            | InboxRequest::RemoveSaved { .. }
     ) {
-        return browse::read(server, request).await;
+        return browse::execute(server, request).await;
     }
     let mut data = InboxData::default();
     let grant = matches!(request, InboxRequest::SetMailboxAccess { .. });
@@ -191,9 +197,13 @@ async fn mutate(
     data: &mut InboxData,
 ) -> Result<(), Failure> {
     match request {
-        InboxRequest::Mailboxes | InboxRequest::Browse { .. } | InboxRequest::Thread { .. } => {
-            return Err("Expected an account operation.")
-        }
+        InboxRequest::Mailboxes
+        | InboxRequest::Browse { .. }
+        | InboxRequest::Thread { .. }
+        | InboxRequest::ResolveMail { .. }
+        | InboxRequest::SyncSaved { .. }
+        | InboxRequest::SetAutomatic { .. }
+        | InboxRequest::RemoveSaved { .. } => return Err("Expected an account operation."),
         InboxRequest::List | InboxRequest::ListCalendars => {}
         InboxRequest::SetMailboxAccess {
             mailbox_id,

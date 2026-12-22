@@ -88,8 +88,16 @@ impl Changes {
             });
             let mut offset = 0;
             let content = self.content(id, file);
-            for (line, columns) in content.body.split_inclusive('\n').zip(&content.columns) {
-                if *columns != [None, None] {
+            let mut right = content.pairs.iter().map(|i| i + 1).peekable();
+            for (i, (line, columns)) in content
+                .body
+                .split_inclusive('\n')
+                .zip(&content.columns)
+                .enumerate()
+            {
+                let repeated =
+                    right.next_if_eq(&i).is_some() && columns.iter().all(Option::is_some);
+                if !repeated && *columns != [None, None] {
                     if let Some(source) = line
                         .trim_end_matches(['\r', '\n'])
                         .strip_prefix(['+', '-', ' '])

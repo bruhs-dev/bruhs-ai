@@ -136,6 +136,7 @@ impl Sidebar {
             project_marks: Default::default(),
             picker: None,
             menu: None,
+            area_focus: Default::default(),
             details: None,
             layout: Default::default(),
             task_linked: Default::default(),
@@ -636,7 +637,7 @@ impl Sidebar {
             (row([brand, spacer(), palette]), search.height(height))
         };
         let header = header.center_items().height(28);
-        if !compact && self.dock.page.away() {
+        if !compact && !matches!(self.dock.page, dock::Page::Chat | dock::Page::Terminal) {
             let controls = if self.dock.page == dock::Page::Life {
                 self.dock.life.sidebar()
             } else if self.dock.page == dock::Page::Inbox {

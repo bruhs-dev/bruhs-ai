@@ -14,6 +14,7 @@ pub(super) struct Targets {
     repository: Option<(PromptRepository, String)>,
     resume: Option<String>,
     editor_generation: Option<u64>,
+    terminal_generation: Option<u64>,
 }
 
 impl Targets {
@@ -35,6 +36,10 @@ impl Targets {
             Command::CopyPullLink | Command::CopyPullNumber => {
                 self.pull = app.visible_pull_target().cloned();
                 self.pull.is_some()
+            }
+            Command::OpenSystemTerminal => {
+                self.terminal_generation = app.system_terminal_generation();
+                self.terminal_generation.is_some()
             }
             Command::OpenInEditor => {
                 self.editor_generation = app.folder_editor_generation();
@@ -65,6 +70,14 @@ impl Targets {
                     cx.emit(Action::Panel(panel::Event::CopyPull {
                         link: command == Command::CopyPullLink,
                     }));
+                }
+            }
+            Command::OpenSystemTerminal => {
+                if self
+                    .terminal_generation
+                    .is_some_and(|id| Some(id) == app.system_terminal_generation())
+                {
+                    app.open_system_terminal(restore, cx);
                 }
             }
             Command::OpenInEditor => {

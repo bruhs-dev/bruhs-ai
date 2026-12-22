@@ -321,7 +321,7 @@ impl Inbox {
                     return;
                 };
                 self.prompts = Default::default();
-                cx.cancel("follow");
+                self.stop_follow(cx);
                 self.stop_media(cx);
                 let viewer = Viewer {
                     owner: Arc::new(()),

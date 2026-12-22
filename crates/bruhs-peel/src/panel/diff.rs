@@ -50,6 +50,7 @@ impl Panel {
         let source = history.change_source(turn.message);
         let root = root.map(str::to_owned);
         let hide = self.hide_whitespace;
+        let split = self.split;
         self.busy = true;
         cx.latest(READ, move || {
             Action::Panel(Event::Patch(Arc::new(Patch::turn(
@@ -57,6 +58,7 @@ impl Panel {
                 &source,
                 root.as_deref(),
                 hide,
+                split,
             ))))
         });
         true
