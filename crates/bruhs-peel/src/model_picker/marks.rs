@@ -26,6 +26,7 @@ pub(super) struct Look {
     pub(super) effort: Option<&'static str>,
     pub(super) current: bool,
     pub(super) favorite: bool,
+    pub(super) number: usize,
 }
 
 pub(super) fn acp_instance(id: &str) -> Option<&str> {
@@ -352,6 +353,19 @@ fn model_cell(look: Option<&Look>, item: &Item, theme: Theme, inline: bool) -> V
                 },
                 14,
             ));
+        }
+        if cfg!(target_os = "macos") && look.number <= 9 && (inline || item.commands.is_none()) {
+            parts.push(
+                chip(
+                    "model-shortcut",
+                    &format!("⌘{}", look.number),
+                    Rgb::from_hex(appearance::prose().palette.surface[2]),
+                    ink(2),
+                    theme,
+                )
+                .width(38)
+                .no_shrink(),
+            );
         }
         if !inline && item.commands.is_some() {
             let text = match look.effort {

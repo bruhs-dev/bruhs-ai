@@ -481,3 +481,39 @@ fn cursor_effort_variants_share_one_row_and_choose_their_effort_beside_it() {
     );
     assert_eq!(rows(&ui)[1].1, "GPT-5.5");
 }
+
+#[test]
+fn numbered_shortcuts_count_cursor_efforts_before_the_next_model() {
+    let models = [
+        ("gpt-5.5-low", "GPT-5.5 Low"),
+        ("gpt-5.5-medium", "GPT-5.5 Medium"),
+        ("gpt-5.5-high", "GPT-5.5 High"),
+        ("composer-2", "Composer 2"),
+    ]
+    .map(|(id, name)| choice(&format!("cursor/{id}"), name, AgentProvider::Cursor));
+    let (mut ui, _dir) = listed_window(Fake {
+        cursor: Some(models.to_vec()),
+        ..Fake::default()
+    });
+    open_tab(&mut ui, "Cursor");
+    let shortcut = |key| peel::Shortcut {
+        primary: true,
+        key: peel::ShortcutKey::Character(key),
+        shift: false,
+        alt: false,
+    };
+    let current = ui.model().current.clone();
+    for (digit, index) in [('3', 1), ('4', 2), ('2', 0), ('5', 3)] {
+        assert!(ui.shortcut(shortcut(digit), Some("model-query")));
+        assert_eq!(
+            ui.model().threads[&current].model.id,
+            models[index].id,
+            "Command numbers must count each grouped effort"
+        );
+    }
+    assert!(ui.input("model-query", Input::Edit("cursor gpt-5.5".into())));
+    assert!(ui.shortcut(shortcut('2'), Some("model-query")));
+    assert_eq!(ui.model().threads[&current].model.id, models[1].id);
+    assert!(!ui.shortcut(shortcut('4'), Some("model-query")));
+    assert_eq!(ui.model().threads[&current].model.id, models[1].id);
+}

@@ -400,4 +400,5 @@ fn wide_inline_efforts_keep_the_compact_model_template() {
     assert_eq!(row.node("model-name").unwrap().control.name(), "GPT-5.5");
     assert!(row.node("model-mark").is_some());
     assert!(row.node("model-effort-menu").is_none());
+    assert_eq!(row.node("model-shortcut").unwrap().control.name(), "⌘2");
 }
