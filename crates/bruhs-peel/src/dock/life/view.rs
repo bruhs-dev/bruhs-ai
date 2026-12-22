@@ -2,6 +2,7 @@ use super::*;
 use peel::{document, editor, input};
 
 mod cards;
+mod dashboard;
 mod header;
 mod overview;
 
@@ -108,7 +109,7 @@ impl Life {
                 let submit = if i + 1 < form.fields.len() {
                     Command::Focus(INPUTS[i + 1])
                 } else {
-                    Command::Save(self.binding.clone(), Change::Add)
+                    Command::Save(self.binding.clone(), Change::Add(self.kind))
                 };
                 input(INPUTS[i], field.placeholder, value, handlers[i])
                     .control_style(ControlStyle {
@@ -144,7 +145,7 @@ impl Life {
             }
         }
         let submit = self
-            .save_button("life-save", form.submit, Change::Add)
+            .save_button("life-save", form.submit, Change::Add(self.kind))
             .height(34);
         if self.kind == Kind::Csv {
             parts.push(submit);
@@ -385,10 +386,13 @@ impl Sidebar {
                 parts.push(label("life-read-only", "Saved workspace (read only)").height(22));
             }
             let overview = mac && width >= 740. && bounds.height >= 740. && life.metrics.is_some();
-            if overview {
+            let dashboard = overview && width >= 860. && life.peer_kind().is_some() && writable;
+            if overview && !dashboard {
                 parts.push(life.overview(data, writable));
             }
-            if life.panel == Panel::Privacy {
+            if dashboard {
+                parts.push(life.dashboard(data));
+            } else if life.panel == Panel::Privacy {
                 let privacy = life.privacy(data, writable && !overview);
                 parts.push(if overview {
                     privacy.height(108)

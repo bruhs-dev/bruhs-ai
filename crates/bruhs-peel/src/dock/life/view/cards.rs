@@ -78,7 +78,7 @@ impl Life {
             ]
         };
         let save = if primary {
-            Command::Save(self.binding.clone(), Change::Add)
+            Command::Save(self.binding.clone(), Change::Add(kind))
         } else {
             Command::PeerSave(self.binding.clone())
         };
@@ -91,7 +91,7 @@ impl Life {
                 save.clone()
             };
             column([
-                label(captions[i], words.label)
+                label(captions[i], words.caption.unwrap_or(words.label))
                     .height(18)
                     .control_style(ControlStyle {
                         text: appearance::small_action(),

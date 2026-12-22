@@ -1,0 +1,191 @@
+use super::*;
+
+const CSV: Key = "life-import-rows";
+const BUDGET: Key = "life-budget-category";
+const INCOME: Key = "life-income-name";
+const SYMBOL: Key = "life-holding-symbol";
+
+fn title(key: Key, text: &'static str) -> View<Action> {
+    label(key, text).height(18).control_style(ControlStyle {
+        text: appearance::small_action(),
+        ..Default::default()
+    })
+}
+
+fn note(key: Key, text: &str) -> View<Action> {
+    label(key, text).height(18).control_style(ControlStyle {
+        text: appearance::small_label(),
+        truncate_tail: true,
+        ..Default::default()
+    })
+}
+
+impl Life {
+    pub(in crate::dock::life) fn accepts_entry(&self, kind: Kind) -> bool {
+        self.panel == Panel::Entries
+            && (kind == self.kind
+                || self.peer_kind().is_some()
+                    && matches!(
+                        kind,
+                        Kind::Budget | Kind::Income | Kind::Holding | Kind::Csv
+                    ))
+    }
+
+    pub(in crate::dock::life) fn entry_focus(&self, kind: Kind) -> Key {
+        if kind == self.kind {
+            return FIRST;
+        }
+        match kind {
+            Kind::Budget => BUDGET,
+            Kind::Income => INCOME,
+            Kind::Holding => SYMBOL,
+            Kind::Csv => CSV,
+            _ => FIRST,
+        }
+    }
+
+    fn finance_row(&self, kind: Kind) -> View<Action> {
+        type OnEdit = fn(String) -> Action;
+        let (second, add, name_change, amount_change): (Key, Key, OnEdit, OnEdit) = match kind {
+            Kind::Budget => (
+                "life-budget-limit",
+                "life-add-budget",
+                |s| edit(Command::CardField(Kind::Budget, 0, s)),
+                |s| edit(Command::CardField(Kind::Budget, 1, s)),
+            ),
+            Kind::Income => (
+                "life-income-amount",
+                "life-add-income",
+                |s| edit(Command::CardField(Kind::Income, 0, s)),
+                |s| edit(Command::CardField(Kind::Income, 1, s)),
+            ),
+            Kind::Holding => (
+                "life-holding-value",
+                "life-add-holding",
+                |s| edit(Command::CardField(Kind::Holding, 0, s)),
+                |s| edit(Command::CardField(Kind::Holding, 1, s)),
+            ),
+            _ => unreachable!("single-row finance form"),
+        };
+        let form = kind.form();
+        let draft = self.drafts.get(&kind);
+        let field = |key, i: usize, change, submit| {
+            let words = &form.fields[i];
+            let value = draft.and_then(|d| d.get(i)).map_or("", String::as_str);
+            input(key, words.placeholder, value, change)
+                .control_style(ControlStyle {
+                    accessibility_label: Some(words.label.into()),
+                    ..Default::default()
+                })
+                .on_submit(edit(submit))
+        };
+        let save = Change::Add(kind);
+        row([
+            field(
+                self.entry_focus(kind),
+                0,
+                name_change,
+                Command::Focus(second),
+            ),
+            field(
+                second,
+                1,
+                amount_change,
+                Command::Save(self.binding.clone(), save),
+            ),
+            self.save_button(add, form.submit, save)
+                .width(if kind == Kind::Holding { 56 } else { 76 }),
+        ])
+        .gap(8)
+        .height(36)
+    }
+
+    fn supplements(&self, data: &LifeContext) -> View<Action> {
+        let budgets = column([
+            title("life-budget-title", "Budgets & income"),
+            self.finance_row(Kind::Budget),
+            self.finance_row(Kind::Income),
+            note(
+                "life-budget-count",
+                &data.finance.budgets_and_income_summary(),
+            ),
+        ])
+        .gap(10)
+        .padding(12);
+        let mut holdings = vec![
+            title("life-holding-title", "Holdings"),
+            self.finance_row(Kind::Holding),
+        ];
+        if let Some(text) = &self.holdings {
+            holdings.push(document(
+                "life-holding-values",
+                "Current holdings",
+                text.clone(),
+            ));
+        }
+        row([
+            overview::card(budgets),
+            overview::card(column(holdings).gap(10).padding(12)),
+        ])
+        .gap(12)
+        .height(164)
+    }
+
+    fn import_card(&self) -> View<Action> {
+        let form = Kind::Csv.form();
+        let field = &form.fields[0];
+        let draft = self
+            .drafts
+            .get(&Kind::Csv)
+            .and_then(|d| d.first())
+            .map_or("", String::as_str);
+        let rows = editor(CSV, field.placeholder, self.first, draft, |s| {
+            edit(Command::CardField(Kind::Csv, 0, s))
+        })
+        .control_style(ControlStyle {
+            accessibility_label: Some(field.label.into()),
+            ..appearance::field_style(true, None)
+        })
+        .height(96);
+        let submit = self
+            .save_button("life-import-save", form.submit, Change::Add(Kind::Csv))
+            .width(116);
+        overview::card(
+            column([
+                title("life-import-title", form.title),
+                note("life-import-note", CSV_HELP),
+                rows,
+                row([submit, spacer()]).height(32),
+            ])
+            .gap(8)
+            .padding(12),
+        )
+        .height(214)
+    }
+
+    pub(super) fn dashboard(&self, data: &LifeContext) -> View<Action> {
+        let (purchases, accounts) = if self.kind == Kind::Spend {
+            (self.records.len(), self.peer.records.len())
+        } else {
+            (self.peer.records.len(), self.records.len())
+        };
+        let rows = |count: usize| {
+            u16::try_from(count.min(8))
+                .expect("bounded ledger rows")
+                .max(1)
+                * 52
+        };
+        let extra = if self.detail.is_some() { 128 } else { 0 };
+        let spend = 228 + rows(purchases) + if self.kind == Kind::Spend { extra } else { 0 };
+        let accounts = 118 + rows(accounts) + if self.kind == Kind::Account { extra } else { 0 };
+        column([
+            self.overview(data, true),
+            self.finance_cards(true).height(spend.max(accounts)),
+            self.supplements(data),
+            self.import_card(),
+        ])
+        .gap(12)
+        .scroll_y_fit("life-dashboard")
+        .scroll_label("Finance")
+    }
+}

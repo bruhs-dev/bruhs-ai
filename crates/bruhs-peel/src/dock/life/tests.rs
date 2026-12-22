@@ -6,7 +6,11 @@ fn open(path: &Path, writable: bool) -> Session<Sidebar> {
     let mut model = Sidebar::fixture();
     model.dock.library.source = Some(path.to_owned());
     model.dock.library.writable = writable;
-    let mut ui = Session::new(model, 1280., 820.);
+    let mut ui = if cfg!(target_os = "macos") {
+        Session::with_scroll_areas(model, 1280., 820.)
+    } else {
+        Session::new(model, 1280., 820.)
+    };
     assert!(ui.input("draft", Input::Edit("Keep this draft".into())));
     launch(&mut ui);
     finish(&mut ui);
@@ -240,7 +244,15 @@ fn short_desktop_keeps_life_records_and_actions_reachable_during_resize() {
             FIRST,
             "life-third",
         ] {
-            let rect = ui.node(key).unwrap().bounds;
+            let node = ui.node(key).unwrap();
+            let rect = node.bounds;
+            if let Some(area) = node.scroll {
+                let scroll = ui.scroll_areas().iter().find(|s| s.key == area).unwrap();
+                assert_eq!(area, "life-dashboard");
+                assert!(scroll.viewport.y + scroll.viewport.height <= height + 0.1);
+                assert!(rect.height <= scroll.viewport.height);
+                assert!(rect.y >= 0. && rect.y + rect.height <= scroll.content_height + 0.1);
+            }
             assert!(
                 rect.height >= 24. && rect.y + rect.height <= height + 0.1,
                 "{width}x{height} {key} {rect:?}"
@@ -655,4 +667,85 @@ fn life_finance_cards_keep_both_drafts_and_target_the_right_ledger() {
     assert!(data.finance.transactions.is_empty());
     assert!(ui.node("life-detail").is_some());
     assert!(open(&path, false).node(peer).is_none());
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn finance_dashboard_saves_independent_forms_and_keeps_the_transaction_draft() {
+    let root = bruhs_os::temp::tempdir().unwrap();
+    let path = root.path().join("workspace.json");
+    let mut model = Sidebar::fixture();
+    model.dock.library.source = Some(path.clone());
+    model.dock.library.writable = true;
+    let mut ui = Session::with_scroll_areas(model, 1280., 820.);
+    launch(&mut ui);
+    finish(&mut ui);
+    assert!(
+        ui.node("life-budget-category").is_some(),
+        "Budget entry missing from the transaction dashboard"
+    );
+    let area = ui
+        .scroll_areas()
+        .iter()
+        .find(|area| area.key == "life-dashboard")
+        .expect("scrollable Finance overview");
+    assert!(area.content_height > area.viewport.height);
+    assert!(ui.input(FIRST, Input::Edit("Grocer".into())));
+    assert!(ui.input("life-import-rows", Input::Edit("Coffee,Food,-5.25".into())));
+    let stale = action_of(&ui, "life-import-save");
+    for (name, amount, title, value) in [
+        ("life-budget-category", "life-budget-limit", "Food", "400"),
+        (
+            "life-income-name",
+            "life-income-amount",
+            "Salary",
+            "2500.50",
+        ),
+        ("life-holding-symbol", "life-holding-value", "ABC", "200.01"),
+    ] {
+        assert!(ui.input(name, Input::Edit(title.into())));
+        press(&mut ui, name);
+        assert_eq!(ui.take_focus(), Some(amount));
+        assert!(ui.input(amount, Input::Edit("invalid".into())));
+        press(&mut ui, amount);
+        finish(&mut ui);
+        assert!(ui.node("life-notice").is_some());
+        assert_eq!(field(&ui, name), title);
+        assert_eq!(field(&ui, amount), "invalid");
+        assert!(ui.input(amount, Input::Edit(value.into())));
+        press(&mut ui, amount);
+        finish(&mut ui);
+        assert_eq!(ui.take_focus(), Some(name));
+        assert_eq!(field(&ui, name), "");
+        assert_eq!(field(&ui, FIRST), "Grocer");
+        assert_eq!(field(&ui, "life-import-rows"), "Coffee,Food,-5.25");
+    }
+    ui.dispatch(stale);
+    assert!(ui.take_requests().is_empty());
+    ui.resize(520., 540.);
+    assert!(ui.node("life-import-rows").is_none());
+    press(&mut ui, "life-csv");
+    assert_eq!(field(&ui, FIRST), "Coffee,Food,-5.25");
+    press(&mut ui, "life-spend");
+    ui.resize(1280., 820.);
+    press(&mut ui, "life-import-save");
+    finish(&mut ui);
+    assert_eq!(ui.take_focus(), Some("life-import-rows"));
+    assert_eq!(field(&ui, "life-import-rows"), "");
+    assert_eq!(field(&ui, FIRST), "Grocer");
+    let data = storage::read(&path).unwrap().finance;
+    assert_eq!(data.budgets[0].monthly_limit_minor, 40000);
+    assert_eq!(data.income_streams[0].expected_monthly_minor, 250050);
+    assert_eq!(data.holdings[0].current_value_minor, 20001);
+    assert_eq!(data.transactions.len(), 1);
+    assert_eq!(data.transactions[0].amount_minor, -525);
+    let saved = open(&path, false);
+    for key in [
+        "life-budget-category",
+        "life-income-name",
+        "life-holding-symbol",
+        "life-import-save",
+    ] {
+        assert!(saved.node(key).is_none());
+    }
 }

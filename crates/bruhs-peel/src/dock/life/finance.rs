@@ -12,6 +12,7 @@ const TRANSACTION_ROWS: usize = 8;
 
 const fn field(words: FinanceField) -> Field {
     Field {
+        caption: words.caption,
         label: words.label,
         placeholder: words.placeholder,
     }
@@ -55,6 +56,7 @@ pub(super) fn form(kind: Kind) -> Form {
             submit: "Import rows",
             fields: const {
                 &[Field {
+                    caption: None,
                     label: "Finance CSV rows",
                     placeholder: "Coffee, Food, -5.25, client meeting",
                 }]

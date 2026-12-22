@@ -29,6 +29,7 @@ struct Summary {
 }
 
 struct Field {
+    caption: Option<&'static str>,
     label: &'static str,
     placeholder: &'static str,
 }
@@ -61,6 +62,8 @@ mod update;
 mod view;
 
 const READ: Key = "life-read";
+const CSV_HELP: &str =
+    "Paste local rows as merchant, category, signed amount, optional note. Nothing is uploaded.";
 const FIRST: Key = "life-first";
 const INPUTS: [Key; 3] = [FIRST, "life-second", "life-third"];
 const LIST: Key = "life-records";
@@ -150,6 +153,7 @@ enum Command {
     Panel(Panel),
     Field(usize, String),
     PeerField(usize, String),
+    CardField(Kind, usize, String),
     PeerSave(ButtonBinding),
     PeerSelect(u64),
     Focus(Key),
@@ -162,7 +166,7 @@ enum Command {
 
 #[derive(Clone, Copy)]
 enum Change {
-    Add,
+    Add(Kind),
     Selected,
     Delete(u64),
     Access,
@@ -194,6 +198,7 @@ pub(crate) struct Life {
     records: Vec<Record>,
     rows: Rows,
     peer: ledger::Peer,
+    holdings: Option<TextSnapshot>,
     first: u64,
     selected: Option<usize>,
     summary: Option<TextSnapshot>,
@@ -226,6 +231,7 @@ impl Life {
         self.records = Vec::new();
         self.rows = Rows::default();
         self.peer = ledger::Peer::default();
+        self.holdings = None;
         self.summary = None;
         self.metrics = None;
         self.detail = None;
@@ -249,10 +255,9 @@ impl Life {
             return;
         };
         let mutation = match (change, self.panel) {
-            (Change::Add, Panel::Entries) => Mutation::Add(
-                self.kind,
-                self.drafts.get(&self.kind).cloned().unwrap_or_default(),
-            ),
+            (Change::Add(kind), Panel::Entries) if self.accepts_entry(kind) => {
+                Mutation::Add(kind, self.drafts.get(&kind).cloned().unwrap_or_default())
+            }
             (Change::Delete(id), Panel::Entries) if self.ledger() => {
                 let Some(op) = self.deletion(id) else { return };
                 Mutation::Apply(op)
@@ -420,6 +425,19 @@ impl Sidebar {
         life.detail = None;
         life.records = records;
         life.peer = life.peer_ledger(&data, now, writable);
+        life.holdings = (writable
+            && life.peer_kind().is_some()
+            && !data.finance.holdings.is_empty())
+        .then(|| {
+            let mut labels = TextBuffer::default();
+            for (index, holding) in data.finance.holdings.iter().enumerate() {
+                if index != 0 {
+                    labels.push("   ");
+                }
+                labels.push(&holding.label());
+            }
+            labels.snapshot().start_at_top(true)
+        });
         life.metrics = None;
         if !cfg!(target_os = "macos") && !matches!(life.panel, Panel::Entries | Panel::Privacy) {
             life.summary = None;
@@ -437,7 +455,7 @@ impl Sidebar {
         }
         let mut summary = TextBuffer::default();
         if life.kind == Kind::Csv {
-            summary.push("Paste local rows as merchant, category, signed amount, optional note. Nothing is uploaded.");
+            summary.push(CSV_HELP);
             life.summary = Some(summary.snapshot().start_at_top(true));
             return;
         }

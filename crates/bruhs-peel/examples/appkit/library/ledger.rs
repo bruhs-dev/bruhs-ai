@@ -4,7 +4,7 @@ use objc2_foundation::NSSize;
 const CSV: &str = "Coffee, Food, -5.25, client meeting\nRent, Home, -1200";
 
 pub(super) fn run(done: impl FnOnce() + Send + 'static) {
-    const STEPS: [Step; 8] = [
+    const STEPS: [Step; 10] = [
         ("life-first", invalid),
         ("life-notice", import),
         ("life-notice", review),
@@ -13,6 +13,8 @@ pub(super) fn run(done: impl FnOnce() + Send + 'static) {
         ("draft", check_prompt),
         ("life-privacy-text", restored),
         ("life-records", deleted),
+        ("life-budget-count", saved_budget),
+        ("life-notice", imported_card),
     ];
     advance(&STEPS, done);
 }
@@ -308,4 +310,90 @@ fn deleted() {
         .expect("remaining transaction");
     assert!(detail.string().to_string().contains("Coffee"));
     capture("deleted");
+    press(&window, "life-spend");
+    budget();
+}
+
+fn dashboard_capture(name: &str) {
+    let dir = std::path::PathBuf::from(std::env::args_os().nth(2).expect("capture directory"));
+    super::super::mac::save_view(
+        &test_window().contentView().expect("content"),
+        &dir.join(format!("{name}.png")),
+    );
+}
+
+fn budget() {
+    use super::super::local_inbox::type_field;
+    use objc2_app_kit::{NSAccessibility, NSScrollView};
+    let window = test_window();
+    let scroll = control(&window, "life-dashboard")
+        .downcast::<NSScrollView>()
+        .expect("Finance dashboard");
+    assert_eq!(
+        NSAccessibility::accessibilityLabel(&*scroll)
+            .expect("scroll label")
+            .to_string(),
+        "Finance"
+    );
+    let page = scroll.documentView().expect("finance cards");
+    assert!(page.bounds().size.height > page.visibleRect().size.height);
+    type_field(&window, "life-first", "Keep this draft");
+    type_field(&window, "life-budget-category", "Greens");
+    enter(&window);
+    let amount = control(&window, "life-budget-limit")
+        .downcast::<NSTextField>()
+        .expect("limit");
+    assert!(amount.currentEditor().is_some());
+    assert!(amount.visibleRect().size.height >= 34.);
+    assert_eq!(
+        amount
+            .accessibilityLabel()
+            .expect("field label")
+            .to_string(),
+        "Monthly budget limit"
+    );
+    type_field(&window, "life-budget-limit", "12.34");
+    dashboard_capture("new-budget");
+    enter(&window);
+}
+
+fn saved_budget() {
+    let window = test_window();
+    let count = control(&window, "life-budget-count")
+        .downcast::<NSTextField>()
+        .expect("budget summary");
+    assert!(count.stringValue().to_string().starts_with("1 budget,"));
+    let name = control(&window, "life-budget-category")
+        .downcast::<NSTextField>()
+        .expect("budget category");
+    assert!(name.currentEditor().is_some() && name.stringValue().length() == 0);
+    let rows = control(&window, "life-import-rows")
+        .downcast::<NSTextView>()
+        .expect("CSV");
+    assert!(window.makeFirstResponder(Some(&rows)));
+    super::super::local_inbox::write(&rows, "Tea, Food, -4.75");
+    let save = control(&window, "life-import-save");
+    assert!(window.makeFirstResponder(Some(&save)));
+    assert!(save.visibleRect().size.height >= 31.);
+    dashboard_capture("import-from-dashboard");
+    send_key(&window, " ", 49, Mod::empty());
+}
+
+fn imported_card() {
+    let window = test_window();
+    let editor = control(&window, "life-import-rows")
+        .downcast::<NSTextView>()
+        .expect("CSV");
+    assert_eq!(editor.string().length(), 0);
+    assert!(window.firstResponder().as_deref() == Some(&*editor));
+    assert!(editor.visibleRect().size.height >= 70.);
+    let rows = control(&window, "life-records")
+        .downcast::<NSTableView>()
+        .expect("transactions");
+    assert_eq!(rows.numberOfRows(), 2);
+    let retained = control(&window, "life-first")
+        .downcast::<NSTextField>()
+        .expect("transaction");
+    assert_eq!(retained.stringValue().to_string(), "Keep this draft");
+    dashboard_capture("saved-import");
 }

@@ -14,7 +14,7 @@ impl Sidebar {
                 return;
             }
             life.pending = Pending::Idle;
-            if foreground && life.kind == Kind::Csv && matches!(change, Change::Add) {
+            if foreground && matches!(change, Change::Add(Kind::Csv)) {
                 let message = match &result {
                     Ok((_, message)) | Err(message) => message,
                 };
@@ -22,8 +22,8 @@ impl Sidebar {
             }
             match result {
                 Ok((data, message)) => {
-                    if matches!(change, Change::Add) {
-                        life.drafts.remove(&life.kind);
+                    if let Change::Add(kind) = change {
+                        life.drafts.remove(&kind);
                     }
                     let deleted = match change {
                         Change::Delete(id) => life.deletion(id),
@@ -47,7 +47,7 @@ impl Sidebar {
                         life.restore_record(op);
                     }
                     let target = match change {
-                        Change::Add => FIRST,
+                        Change::Add(kind) => life.entry_focus(kind),
                         Change::Access => "life-access",
                         Change::Amounts => "life-amounts",
                         Change::Delete(_) if !life.records.is_empty() => LIST,
@@ -62,7 +62,7 @@ impl Sidebar {
                                 "Transaction deleted."
                             });
                         }
-                        cx.focus(target);
+                        cx.focus_first_available(vec![target, FIRST, "life-refresh"]);
                     }
                 }
                 Err(message) => {
@@ -73,8 +73,14 @@ impl Sidebar {
                     life.notice = message;
                     if !visible {
                         life.discard_view();
-                    } else if matches!(change, Change::Add) && !self.dock.open() {
-                        cx.focus(FIRST);
+                    } else if let Change::Add(kind) = change {
+                        if foreground {
+                            cx.focus_first_available(vec![
+                                life.entry_focus(kind),
+                                FIRST,
+                                "life-refresh",
+                            ]);
+                        }
                     }
                 }
             }
@@ -152,19 +158,24 @@ impl Sidebar {
                 let path = path.to_owned();
                 life.kind = kind;
                 self.show_life_records();
-                self.dock.life.write(&path, Change::Add, cx);
+                self.dock.life.write(&path, Change::Add(kind), cx);
             }
             Command::PeerField(index, value) if writable && foreground => {
                 if let Some(kind) = life.peer_kind() {
                     life.set_field(kind, index, value);
                 }
             }
+            Command::CardField(kind, index, value)
+                if writable && foreground && life.accepts_entry(kind) =>
+            {
+                life.set_field(kind, index, value);
+            }
             Command::Field(index, value) if writable && life.panel == Panel::Entries => {
                 life.set_field(life.kind, index, value);
             }
             Command::Focus(key) if writable && life.panel == Panel::Entries => cx.focus(key),
             Command::Select(id) => life.select(id),
-            Command::Save(binding, change) if writable && binding == life.binding => {
+            Command::Save(binding, change) if writable && foreground && binding == life.binding => {
                 life.write(path, change, cx)
             }
             Command::Ask => {

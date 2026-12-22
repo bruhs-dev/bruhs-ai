@@ -7,6 +7,7 @@ mod tests;
 pub(super) fn form(kind: Kind) -> Form {
     const fn field(words: HealthField) -> Field {
         Field {
+            caption: None,
             label: words.label,
             placeholder: words.placeholder,
         }
