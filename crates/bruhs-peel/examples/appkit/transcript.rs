@@ -280,6 +280,17 @@ impl Driver {
                         < text.find("I found").expect("answer")
                 );
                 view.setSelectedRange(NSRange::new(0, 0));
+                let title = control(w, "title")
+                    .downcast::<objc2_app_kit::NSTextField>()
+                    .expect("chat title");
+                assert_eq!(
+                    title.lineBreakMode(),
+                    objc2_app_kit::NSLineBreakMode::ByTruncatingTail
+                );
+                assert_eq!(title.stringValue().to_string(), "Review the fruit counter.");
+                let hint = "Review the fruit counter.\nDouble click to rename";
+                assert_eq!(label("title"), hint);
+                assert_eq!(title.toolTip().expect("title tooltip").to_string(), hint);
                 save("done");
                 return None;
             }
