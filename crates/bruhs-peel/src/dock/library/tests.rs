@@ -1342,3 +1342,155 @@ fn knowledge_results_counts_cover_all_pages_and_reject_old_page_actions() {
     assert!(rows.items()[0].display_text(", ").contains("Documents, 26"));
     assert!(rows.items()[2].display_text(", ").contains("Sources, 1"));
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn people_directory_enter_saves_one_pending_contact_and_resets_the_filter() {
+    let dir = bruhs_os::temp::tempdir().unwrap();
+    let path = dir.path().join("workspace.json");
+    std::fs::write(
+        &path,
+        r#"{"private":42,"people_cache":{"records":[],"future":17}}"#,
+    )
+    .unwrap();
+    let mut ui = editable(&path);
+    launch(&mut ui, 6);
+    finish(&mut ui);
+    assert!(ui.input("people-search", Input::Edit("other".into())));
+    assert!(
+        ui.input("people-create-name", Input::Edit("  Ren García  ".into())),
+        "People has no inline contact name input"
+    );
+    assert!(ui.input("people-create-name", Input::Activate));
+    assert!(!ui.input("people-create", Input::Activate));
+    finish(&mut ui);
+    assert_eq!(value(&ui, "people-create-name"), "");
+    assert_eq!(value(&ui, "people-search"), "");
+    let data: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    let cache = &data["people_cache"];
+    assert_eq!(data["private"], 42);
+    assert_eq!(cache["future"], 17);
+    assert_eq!(cache["records"].as_array().unwrap().len(), 1);
+    assert_eq!(cache["records"][0]["display_name"], "Ren García");
+    assert_eq!(
+        cache["pending_creates"],
+        serde_json::json!([cache["records"][0]["id"]])
+    );
+    assert!(ui.input("people-list", Input::Activate));
+    let people = &ui.model().dock.library.people;
+    assert_eq!(people.selected_person().unwrap().display_name, "Ren García");
+    assert!(ui.node("people-retry").is_none());
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn people_directory_blank_name_and_short_window_keep_drafts_and_reject_read_only_writes() {
+    let dir = bruhs_os::temp::tempdir().unwrap();
+    let path = dir.path().join("workspace.json");
+    std::fs::write(&path, "{}").unwrap();
+    let mut ui = editable(&path);
+    launch(&mut ui, 6);
+    finish(&mut ui);
+    ui.resize(356., 388.);
+    assert!(
+        ui.input("people-create", Input::Activate),
+        "Compact People has no Add person action"
+    );
+    assert_eq!(ui.take_focus(), Some("people-create-name"));
+    assert_eq!(
+        ui.node("people-create-status").unwrap().control.name(),
+        bruhs_models::people_copy::CREATE_BLANK
+    );
+    assert!(ui.take_requests().is_empty());
+    assert!(ui.input("people-create-name", Input::Edit("In progress".into())));
+    ui.resize(1240., 780.);
+    launch(&mut ui, 5);
+    finish(&mut ui);
+    launch(&mut ui, 6);
+    finish(&mut ui);
+    assert_eq!(value(&ui, "people-create-name"), "In progress");
+    let mut viewer = open(&path, 1280.);
+    launch(&mut viewer, 6);
+    finish(&mut viewer);
+    assert!(viewer.node("people-create-name").is_none());
+    assert!(!viewer.input("people-create", Input::Activate));
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "{}");
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn people_directory_pending_retry_rechecks_the_reviewed_identity_before_sync() {
+    struct Offline;
+    impl PeopleHost for Offline {
+        fn change(
+            &self,
+            _: &PersonProfile,
+            _: &PersonChange,
+        ) -> Result<PersonProfile, &'static str> {
+            panic!("Retry must not edit a person")
+        }
+    }
+    let dir = bruhs_os::temp::tempdir().unwrap();
+    let path = dir.path().join("workspace.json");
+    let person = PersonProfile::new("Pending");
+    let mut data =
+        serde_json::json!({"people_cache":{"records":[person],"pending_creates":[person.id]}});
+    std::fs::write(&path, data.to_string()).unwrap();
+    let mut model = Sidebar::fixture();
+    model.dock.library.source = Some(path.clone());
+    model.dock.library.writable = true;
+    model.dock.library.people_host = Some(Arc::new(Offline));
+    let mut ui = Session::new(model, 1280., 720.);
+    ui.take_requests();
+    launch(&mut ui, 6);
+    finish(&mut ui);
+    assert!(ui.input("people-list", Input::Activate));
+    assert!(ui.take_requests().is_empty());
+    assert!(
+        ui.input("people-retry", Input::Activate),
+        "Pending People contact has no explicit retry"
+    );
+    data["people_cache"]["records"][0]["display_name"] = "Changed".into();
+    std::fs::write(&path, data.to_string()).unwrap();
+    finish(&mut ui);
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), data.to_string());
+    assert!(ui
+        .node("people-create-status")
+        .unwrap()
+        .control
+        .name()
+        .contains("Refresh"));
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn people_directory_short_mac_title_fits_with_the_window_buttons_and_paging() {
+    let dir = bruhs_os::temp::tempdir().unwrap();
+    let path = dir.path().join("workspace.json");
+    let people: Vec<_> = (0..26).map(|_| PersonProfile::new("Example")).collect();
+    std::fs::write(
+        &path,
+        serde_json::json!({"people_cache":{"records":people}}).to_string(),
+    )
+    .unwrap();
+    let mut model = Sidebar::fixture();
+    model.title_inset = 88;
+    model.dock.library.source = Some(path);
+    model.dock.library.writable = true;
+    let mut ui = Session::new(model, 1280., 720.);
+    ui.take_requests();
+    launch(&mut ui, 6);
+    finish(&mut ui);
+    ui.resize(354., 390.);
+    assert!(
+        ui.node("library-title").unwrap().bounds.width >= 68.,
+        "Compact People title clips beside the window buttons"
+    );
+    for key in ["library-reload", "library-chat"] {
+        assert!(ui.node(key).unwrap().bounds.width >= 28.);
+    }
+    assert!(ui.input("people-create", Input::Activate));
+    assert!(ui.node("people-list").unwrap().bounds.height >= 52.);
+    assert!(ui.input("people-next", Input::Activate));
+    assert!(ui.input("people-previous", Input::Activate));
+}

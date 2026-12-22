@@ -7,6 +7,7 @@ use std::{
 };
 
 mod store;
+pub(super) use store::contact;
 mod view;
 
 const TEXT: Key = "capture-text";

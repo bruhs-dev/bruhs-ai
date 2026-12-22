@@ -39,7 +39,10 @@ fn insert<T: Serialize + DeserializeOwned>(
     encode(&rows)
 }
 
-fn contact(fields: &Fields<'_>, person: &PersonProfile) -> Result<Box<RawValue>, SaveError> {
+pub(in crate::dock) fn contact(
+    fields: &Fields<'_>,
+    person: &PersonProfile,
+) -> Result<Box<RawValue>, SaveError> {
     let mut cache = fields
         .get("people_cache")
         .map(|raw| object(raw.get()))

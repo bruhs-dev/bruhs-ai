@@ -8,6 +8,11 @@ const CHANGED: &str = "Contact changed. Reload People and review both profiles."
 const FAILED: &str = "Could not verify the change. Check your owner connection and retry.";
 
 impl PeopleHost for Host {
+    fn create(&self, person: &PersonProfile) -> Result<PersonProfile, &'static str> {
+        let client = super::automations::owner().map_err(|_| FAILED)?;
+        self.0.block_on(create(&client, person))
+    }
+
     fn change(
         &self,
         before: &PersonProfile,
@@ -17,6 +22,29 @@ impl PeopleHost for Host {
             .map_err(|_| "Connect to the local owner service to edit contacts.")?;
         self.0.block_on(apply(&client, before, change))
     }
+}
+
+async fn create(
+    client: &ServerClient,
+    person: &PersonProfile,
+) -> Result<PersonProfile, &'static str> {
+    let name = person.display_name.trim();
+    if name.is_empty()
+        || name != person.display_name
+        || person.id.trim() != person.id
+        || bruhs_models::ids::validate_id(&person.id).is_err()
+        || !person.tracked
+        || !person.aliases.is_empty()
+        || !person.observations.is_empty()
+        || person.voice_embedding.is_some()
+    {
+        return Err(CHANGED);
+    }
+    let saved = client.create_person(person).await.map_err(|_| FAILED)?;
+    if saved != *person {
+        return Err(CHANGED);
+    }
+    Ok(saved)
 }
 
 async fn apply(

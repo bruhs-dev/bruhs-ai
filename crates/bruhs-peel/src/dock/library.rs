@@ -52,6 +52,7 @@ pub(crate) enum Edit {
     VisitOriginal(Arc<str>),
     OriginalOpened(Arc<str>, bool),
     People(people::Edit),
+    Create(people::create::Command),
     Related(related::Command),
     ReturnInbox(Arc<inbox::local::Origin>),
     Reload,
@@ -151,6 +152,7 @@ impl Library {
         cx.cancel(editor::TARGETS);
         cx.cancel(related::READ);
         let next_key = self.people.next_key;
+        let draft = std::mem::take(&mut self.people.draft);
         self.project.clear();
         #[cfg(target_os = "macos")]
         let last_knowledge = if self.knowledge.content().is_some() {
@@ -173,6 +175,7 @@ impl Library {
             ..Self::default()
         };
         self.people.next_key = next_key;
+        self.people.draft = draft;
     }
 
     fn reveal(&mut self, page: Page, kind: Kind, id: &str, cx: &mut Context<Action>) -> bool {
@@ -338,6 +341,10 @@ impl Sidebar {
     }
 
     pub(super) fn library_event(&mut self, event: Edit, cx: &mut Context<Action>) {
+        if let Edit::Create(command) = event {
+            self.create_contact(command, cx);
+            return;
+        }
         let page = self.dock.page;
         if !page.library() {
             return;
@@ -535,21 +542,58 @@ impl Sidebar {
         {
             return self.knowledge_home(compact, with_sidebar, width, bounds.height);
         }
-        let bar = row([
-            self.dock_back(compact),
-            heading("library-title", if people { "People" } else { "Knowledge" }),
-            button("library-reload", "Refresh", edit(Edit::Reload))
-                .enabled(!matches!(library.status, Status::Reading(_)))
-                .width(72),
-            button("library-chat", "Chat", action(Event::Chat)).width(48),
-        ])
-        .height(if compact { 44 } else { 32 })
-        .center_items();
+        let native_people = people
+            && cfg!(target_os = "macos")
+            && self.local_writable()
+            && matches!(library.status, Status::Ready);
+        let return_in_bar = native_people && width >= 720.;
+        let mut back_to_conversation = self.profile_origin().map(|origin| {
+            button(
+                "people-return-inbox",
+                "Return to conversation",
+                edit(Edit::ReturnInbox(origin.clone())),
+            )
+            .accessibility("Return to conversation in Inbox")
+        });
+        let mut title = heading("library-title", if people { "People" } else { "Knowledge" });
+        let mut refresh = button("library-reload", "Refresh", edit(Edit::Reload))
+            .enabled(!matches!(library.status, Status::Reading(_)));
+        let mut chat = button("library-chat", "Chat", action(Event::Chat));
+        let native_title = people && cfg!(target_os = "macos");
+        if native_title {
+            title = title.control_style(ControlStyle {
+                text: peel::TextStyle {
+                    size: 16,
+                    ..appearance::theme().heading
+                },
+                ..Default::default()
+            });
+            refresh = refresh
+                .icon(appearance::icon(icons::REFRESH, "").bytes)
+                .width(30);
+            chat = chat
+                .icon(appearance::icon(icons::MESSAGE_SQUARE, "").bytes)
+                .width(30);
+        } else {
+            refresh = refresh.width(72);
+            chat = chat.width(48);
+        }
+        let mut controls = vec![self.dock_back(compact), title];
+        if return_in_bar {
+            controls.extend(back_to_conversation.take().map(|back| back.width(216)));
+        }
+        controls.extend([refresh, chat]);
+        let mut bar = row(controls)
+            .height(if compact { 44 } else { 32 })
+            .center_items();
+        if native_title {
+            bar = bar.gap(4);
+        }
         let body = match library.status {
             Status::Ready if people => library.people.view(
                 width,
                 with_sidebar,
-                library.writable,
+                self.local_writable(),
                 library.people_host.is_some() && self.local_writable(),
             ),
             Status::Ready
@@ -589,28 +633,25 @@ impl Sidebar {
                 "Saved workspace"
             },
         );
-        let strip = if let Some(origin) = self.profile_origin() {
-            let back = button(
-                "people-return-inbox",
-                "Return to conversation",
-                edit(Edit::ReturnInbox(origin.clone())),
-            )
-            .accessibility("Return to conversation in Inbox");
-            if width >= 500. {
+        let mut parts = vec![bar];
+        if !people && !with_sidebar {
+            parts.extend(self.compact_knowledge_navigation());
+        }
+        if return_in_bar {
+            parts.push(spacer().height(8));
+        } else if let Some(back) = back_to_conversation {
+            parts.push(if native_people {
+                back.height(32)
+            } else if width >= 500. {
                 row([source, back.width(216)]).height(32).center_items()
             } else {
                 column([source.height(22), back.height(32)])
                     .gap(2)
                     .height(56)
-            }
-        } else {
-            source.height(24)
-        };
-        let mut parts = vec![bar];
-        if !people && !with_sidebar {
-            parts.extend(self.compact_knowledge_navigation());
+            });
+        } else if !native_people {
+            parts.push(source.height(24));
         }
-        parts.push(strip);
         if matches!(library.status, Status::Ready) && library.linked.is_some() {
             let message = if people {
                 "Linked person unavailable. Refresh to retry."

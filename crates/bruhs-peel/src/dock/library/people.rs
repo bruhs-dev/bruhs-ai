@@ -6,6 +6,7 @@ use bruhs_models::{
 use peel::{document, input, TextBuffer, TextSnapshot};
 use std::cmp::Reverse;
 
+pub(super) mod create;
 mod service;
 pub use service::{PeopleHost, PersonChange};
 
@@ -194,8 +195,9 @@ fn profile_text(
 pub(super) struct State {
     pub(super) people: Vec<Arc<PersonProfile>>,
     pub(super) metadata: Arc<Metadata>,
+    pub(super) draft: create::Draft,
     filter: usize,
-    labels: [String; 4],
+    counts: [usize; 4],
     query: String,
     matches: Vec<usize>,
     page: usize,
@@ -209,6 +211,12 @@ pub(super) struct State {
 
 impl State {
     pub(super) fn load(&mut self, content: Arc<Content>, cx: &mut Context<Action>) {
+        self.dismiss_receipt();
+        self.replace_directory(content, cx);
+        cx.focus(if self.profile.is_some() { BACK } else { SEARCH });
+    }
+
+    fn replace_directory(&mut self, content: Arc<Content>, cx: &mut Context<Action>) {
         let Content::People(people, profiles, metadata) = content.as_ref() else {
             return;
         };
@@ -224,14 +232,8 @@ impl State {
                 .cmp(&a.updated_at)
                 .then_with(|| a.id.cmp(&b.id))
         });
-        self.labels = std::array::from_fn(|filter| {
-            let count = self.people.iter().filter(|p| includes(filter, p)).count();
-            let name = FILTERS[filter].1;
-            if count == 0 {
-                name.to_owned()
-            } else {
-                format!("{name}  {count}")
-            }
+        self.counts = std::array::from_fn(|filter| {
+            self.people.iter().filter(|p| includes(filter, p)).count()
         });
         self.filter_people();
         self.selected_row = previous.and_then(|id| {
@@ -252,7 +254,6 @@ impl State {
             });
         }
         self.refresh_rows(cx);
-        cx.focus(if self.profile.is_some() { BACK } else { SEARCH });
     }
 
     pub(super) fn open_person(&mut self, id: &str, cx: &mut Context<Action>) -> bool {
@@ -333,6 +334,9 @@ impl State {
             if person.voice_embedding.is_some() {
                 detail.push_str(", voice enrolled");
             }
+            if cfg!(target_os = "macos") && self.metadata.pending.contains(&person.id) {
+                detail.insert_str(0, "Sync pending · ");
+            }
             let count = person.observations.len();
             if count == 1 {
                 detail.push_str(", 1 observation");
@@ -374,6 +378,7 @@ impl State {
 
     pub(super) fn update(&mut self, edit: Edit, cx: &mut Context<Action>) {
         self.related = None;
+        self.dismiss_receipt();
         match edit {
             Edit::Open(key) => {
                 let Some(position) = self.rows.position(key) else {
@@ -427,12 +432,56 @@ impl State {
         self.refresh_rows(cx);
     }
 
-    fn filters(&self) -> [View<Action>; 4] {
+    fn filters(&self, sidebar: bool) -> [View<Action>; 4] {
         let theme = appearance::theme();
         std::array::from_fn(|i| {
             let selected = i == self.filter;
-            let name = self.labels[i].as_str();
-            button(FILTERS[i].0, name, change(Edit::Filter(i)))
+            let count = (self.counts[i] > 0).then_some(self.counts[i]);
+            let title = FILTERS[i].1;
+            if sidebar && cfg!(target_os = "macos") {
+                let icon = [
+                    icons::USERS,
+                    icons::EYE,
+                    icons::IconName::EyeOff.path(),
+                    icons::MIC,
+                ][i];
+
+                let accessible = format!(
+                    "{}{}{}",
+                    FILTERS[i].1,
+                    count.map_or(String::new(), |n| format!(", {n}")),
+                    if selected { ", selected" } else { "" }
+                );
+                return button(FILTERS[i].0, FILTERS[i].1, change(Edit::Filter(i)))
+                    .focus_group("people-filters")
+                    .control_style(ControlStyle {
+                        text: theme.body,
+                        leading: true,
+                        accessibility_label: Some(accessible),
+                        trailing_caption: count.map(|n| {
+                            (
+                                n.to_string(),
+                                peel::TextStyle {
+                                    size: 12,
+                                    ..theme.secondary
+                                },
+                            )
+                        }),
+                        svg: Some(appearance::icon(icon, "").bytes),
+                        svg_spacing: 8,
+                        text_padding: Some((8, 0)),
+                        ..Default::default()
+                    })
+                    .background(if selected {
+                        theme.selection
+                    } else {
+                        theme.surface
+                    })
+                    .corner_radius(7)
+                    .height(36);
+            }
+            let name = count.map_or_else(|| title.to_owned(), |n| format!("{title}  {n}"));
+            button(FILTERS[i].0, &name, change(Edit::Filter(i)))
                 .focus_group("people-filters")
                 .control_style(ControlStyle {
                     text: theme.body,
@@ -452,8 +501,11 @@ impl State {
     }
 
     pub(super) fn sidebar(&self) -> View<Action> {
-        let mut parts = vec![heading("people-sidebar-title", "People").height(34)];
-        parts.extend(self.filters());
+        let mut parts = Vec::new();
+        if !cfg!(target_os = "macos") {
+            parts.push(heading("people-sidebar-title", "People").height(34));
+        }
+        parts.extend(self.filters(true));
         parts.push(spacer());
         column(parts)
             .gap(4)
@@ -461,18 +513,14 @@ impl State {
             .background(appearance::theme().surface)
     }
 
-    fn directory(&self, width: f64, with_sidebar: bool) -> View<Action> {
-        let mut parts = Vec::new();
-        if !with_sidebar {
-            let [all, tracked, not_tracked, voice] = self.filters();
-            parts.push(row([all, tracked]).height(34));
-            parts.push(row([not_tracked, voice]).height(34));
-        }
-        parts.push(label("people-search-label", copy::SEARCH_LABEL).height(22));
+    fn search(&self, native: bool) -> View<Action> {
         let mut search = input(SEARCH, copy::SEARCH_PLACEHOLDER, &self.query, |s| {
             change(Edit::Search(s))
         })
         .height(34);
+        if native {
+            search = search.control_style(appearance::field_style(false, None));
+        }
         if !self.rows.items().is_empty() {
             search = search.navigates(LIST);
         }
@@ -480,15 +528,27 @@ impl State {
             search = search.on_cancel(cancel);
         }
         if self.query.is_empty() {
-            parts.push(search);
+            search
         } else {
-            parts.push(
-                row([
-                    search,
-                    button("people-clear", "Clear", change(Edit::Clear)).width(64),
-                ])
-                .height(34),
-            );
+            row([
+                search,
+                button("people-clear", "Clear", change(Edit::Clear)).width(64),
+            ])
+            .height(34)
+        }
+    }
+
+    fn directory(&self, width: f64, with_sidebar: bool, native: bool) -> View<Action> {
+        let mut parts = Vec::new();
+        if !with_sidebar {
+            let [all, tracked, not_tracked, voice] = self.filters(false);
+            let h = if native && width < 420. { 28 } else { 34 };
+            parts.push(row([all, tracked]).height(h));
+            parts.push(row([not_tracked, voice]).height(h));
+        }
+        if !native {
+            parts.push(label("people-search-label", copy::SEARCH_LABEL).height(22));
+            parts.push(self.search(false));
         }
         if self.rows.items().is_empty() {
             let empty = if self.people.is_empty() {
@@ -518,7 +578,22 @@ impl State {
             let status = label("people-page", copy::page_status(self.page, pages));
             let next = button("people-next", copy::NEXT_PAGE, change(Edit::Next(true)))
                 .enabled(self.page + 1 < pages);
-            if width < 420. {
+            if native && width < 420. {
+                parts.push(
+                    row([
+                        button("people-previous", "Previous", change(Edit::Next(false)))
+                            .accessibility(copy::PREVIOUS_PAGE)
+                            .enabled(self.page > 0),
+                        status.width(100),
+                        button("people-next", "Next", change(Edit::Next(true)))
+                            .accessibility(copy::NEXT_PAGE)
+                            .enabled(self.page + 1 < pages),
+                    ])
+                    .height(30)
+                    .gap(4)
+                    .center_items(),
+                );
+            } else if width < 420. {
                 parts.push(status.height(22));
                 parts.push(row([previous, next]).height(34));
             } else {
@@ -529,7 +604,7 @@ impl State {
                 );
             }
         }
-        column(parts).gap(8)
+        column(parts).gap(if native && width < 420. { 4 } else { 8 })
     }
 
     pub(super) fn view(
@@ -539,8 +614,30 @@ impl State {
         writable: bool,
         host: bool,
     ) -> View<Action> {
+        let native = cfg!(target_os = "macos") && writable && self.related.is_none();
+        let body = self.body(width, with_sidebar, writable, host, native);
+        if !native {
+            return body;
+        }
+        let mut parts = Vec::new();
+        if width >= 720. || self.profile.is_none() {
+            parts.push(self.controls(width));
+        }
+        parts.extend(self.status(width));
+        parts.push(body);
+        column(parts).gap(8)
+    }
+
+    fn body(
+        &self,
+        width: f64,
+        with_sidebar: bool,
+        writable: bool,
+        host: bool,
+        native: bool,
+    ) -> View<Action> {
         let Some(profile) = &self.profile else {
-            return self.directory(width, with_sidebar);
+            return self.directory(width, with_sidebar, native);
         };
         if let (Some(related), Some(person)) = (&self.related, self.selected_person()) {
             return related.view(&person.display_name);
@@ -599,13 +696,18 @@ impl State {
             )
             .chain(tools)
             .chain(identity)
+            .chain(if native { self.retry(host) } else { None })
             .chain([document(PROFILE, "Person profile", profile.clone())]),
         )
         .gap(8);
         if width < 720. {
             details
         } else {
-            row([self.directory(364., with_sidebar).width(364), details]).gap(16)
+            row([
+                self.directory(364., with_sidebar, native).width(364),
+                details,
+            ])
+            .gap(16)
         }
     }
 }
