@@ -1,5 +1,7 @@
 use super::*;
 
+static PINS: AtomicUsize = AtomicUsize::new(0);
+
 const QUESTION: &str = "Outline?";
 const AGE: &str = "1w ago, message options";
 const LONG: &str = "1234w ago, message options";
@@ -8,6 +10,7 @@ const COPIED: &str = "Copied, message options";
 
 thread_local! {
     static STEP: Cell<u8> = const {Cell::new(0)};
+    static TIGHT: Cell<bool> = const {Cell::new(false)};
     static TOO_SMALL: Cell<bool> = const {Cell::new(false)};
 }
 
@@ -31,12 +34,18 @@ pub(super) fn catalog() -> Catalog {
         message.duration_ms = None;
         message.at_ms = Some(now - days * 86_400_000);
     }
-    Catalog::new(vec![thread], Default::default(), move |id, before| {
+    let mut catalog = Catalog::new(vec![thread], Default::default(), move |id, before| {
         assert_eq!(id, "phone-0");
         assert_eq!(before, None);
         Ok(page.clone())
     })
-    .with_connection(read_only())
+    .with_connection(read_only());
+    catalog.set_pin_writer(Arc::new(|id, value| {
+        assert_eq!(id, "phone-0");
+        assert_eq!(PINS.fetch_add(1, Ordering::SeqCst), usize::from(!value));
+        Ok(())
+    }));
+    catalog
 }
 
 fn locate(history: &UITextView, name: &str) -> Option<Retained<UIButton>> {
@@ -101,6 +110,59 @@ fn checked(history: &UITextView, name: &str) -> Retained<UIButton> {
     button
 }
 
+fn bubbles(history: &UITextView) {
+    history.layoutIfNeeded();
+    let mut fills = history.subviews().to_vec();
+    fills.retain(|v| {
+        !v.isUserInteractionEnabled()
+            && !v.isHidden()
+            && v.frame().size.width >= 44.
+            && v.layer().cornerRadius() >= 10.
+            && v.backgroundColor().is_some()
+    });
+    fills.sort_by(|a, b| a.frame().origin.y.total_cmp(&b.frame().origin.y));
+    assert_eq!(fills.len(), 2, "one background per user message");
+    let scale = peel::ios_text_scale().clamp(1., 2.2);
+    let text = history.text().to_string();
+    for (fill, word) in fills.iter().zip([QUESTION, "OK."]) {
+        let frame = fill.frame();
+        let (w, h) = (frame.size.width, frame.size.height);
+        let radius = fill.layer().cornerRadius();
+        let at = text.find(word).expect("user message");
+        let start = isize::try_from(text[..at].encode_utf16().count()).expect("short message");
+        let pos = history
+            .positionFromPosition_offset(&history.beginningOfDocument(), start)
+            .expect("text origin");
+        let caret = history.caretRectForPosition(&pos);
+        let x = caret.origin.x - frame.origin.x;
+        let y = caret.origin.y - frame.origin.y;
+        let right = frame.origin.x + w;
+        assert!(frame.origin.x >= 0. && right <= history.bounds().size.width);
+        assert!(frame.origin.y >= -1. && frame.origin.y + h <= history.contentSize().height + 1.);
+        println!("BUBBLE word={word} scale={scale} left={x} top={y} width={w} height={h} radius={radius}");
+        if (x - 12. * scale).abs() > 1.
+            || (y - 8. * scale).abs() > 1.
+            || (radius - 14. * scale).abs() > 1.
+            || (h - 40. * scale).abs() > 4.
+        {
+            TIGHT.set(true);
+        }
+    }
+}
+
+fn pin(root: &UIView, expected: &str) {
+    let button = control(root, "pin").expect("local pin button");
+    check_transcript_button(&button);
+    assert_eq!(
+        button
+            .accessibilityLabel(root.mtm())
+            .expect("pin name")
+            .to_string(),
+        expected
+    );
+    assert!(button.bounds().size.width >= 44. && button.bounds().size.height >= 44.);
+}
+
 pub(super) fn check(root: &UIView) -> Option<&'static str> {
     let stage = STEP.get();
     if stage == 0 {
@@ -115,7 +177,9 @@ pub(super) fn check(root: &UIView) -> Option<&'static str> {
     assert!(locate(&history, "Quote message").is_none());
     match stage {
         1 => {
+            pin(root, "Pin");
             history.setContentOffset(Default::default());
+            bubbles(&history);
             checked(&history, LONG);
             checked(&history, AGE);
         }
@@ -176,15 +240,22 @@ pub(super) fn check(root: &UIView) -> Option<&'static str> {
             if review::hold_at(if larger { "larger" } else { "smaller" }) {
                 return None;
             }
+            bubbles(&history);
             checked(&history, LONG);
             checked(&history, AGE);
         }
         _ => {
-            println!("OPTIONS_RESULT hit=true read_only=true");
+            press(root, "pin");
+            pin(root, "Unpin");
+            press(root, "pin");
+            pin(root, "Pin");
+            assert_eq!(PINS.load(Ordering::SeqCst), 2);
+            println!("OPTIONS_RESULT hit=true read_only=true local_pin=true");
             assert!(
                 !TOO_SMALL.get(),
                 "message options text did not track Dynamic Type"
             );
+            assert!(!TIGHT.get(), "message bubble spacing ignored Dynamic Type");
             return Some("message-options");
         }
     }

@@ -260,7 +260,7 @@ impl Anchors {
                                 CGSize::new((width - x - 5.).max(0.), 1.),
                             ),
                             color,
-                            0,
+                            0.,
                             None,
                         )
                     }
@@ -271,23 +271,26 @@ impl Anchors {
                         padding_y,
                         border,
                     } => {
-                        let start = 5. + crate::text::least_inset(width - 10., p);
+                        let scale = super::super::style::bubble_scale(p, width - 10.);
+                        let start =
+                            5. + crate::text::least_inset(width - 10., p) - f64::from(padding_x);
                         let x = if p.right_aligned {
-                            first.origin.x.max(start)
+                            (first.origin.x - f64::from(padding_x) * scale).max(start)
                         } else {
                             start
-                        } - f64::from(padding_x);
+                        };
                         let right =
                             (width - 5. - f64::from(p.end_inset) + f64::from(padding_x)).min(width);
-                        let y = first.origin.y - f64::from(padding_y) - f64::from(p.header_height);
-                        let h = last.origin.y + last.size.height + f64::from(padding_y) - y;
+                        let padding = f64::from(padding_y) * scale;
+                        let y = first.origin.y - padding - f64::from(p.header_height);
+                        let h = last.origin.y + last.size.height + padding - y;
                         (
                             CGRect::new(
                                 CGPoint::new(x.max(0.), y),
                                 CGSize::new((right - x.max(0.)).max(0.), h),
                             ),
                             color,
-                            radius,
+                            f64::from(radius) * scale,
                             border,
                         )
                     }
@@ -305,7 +308,7 @@ impl Anchors {
                 let fill = &fills[used];
                 fill.setFrame(frame);
                 fill.setBackgroundColor(Some(&super::color(color)));
-                fill.layer().setCornerRadius(radius.into());
+                fill.layer().setCornerRadius(radius);
                 fill.layer()
                     .setBorderWidth(if border.is_some() { 1. } else { 0. });
                 if let Some(ink) = border {
