@@ -362,7 +362,6 @@ impl State {
         cx.focus(DETAIL);
     }
 
-    // Each selection owns its link, even when two clips have the same URL.
     fn current_link(&mut self, url: &Arc<str>) -> Option<&mut Detail> {
         if self.related.is_some() {
             return None;

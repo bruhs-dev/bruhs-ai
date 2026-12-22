@@ -200,7 +200,6 @@ impl Automations {
     }
     fn form_event(&mut self, event: Edit, cx: &mut Context<Action>) {
         let Some(form) = &mut self.editor else { return };
-        // Model lookup belongs to the editor even while a nested picker owns input.
         if !matches!(event, Edit::Models(..)) {
             if form.thread_picker.is_some() || matches!(event, Edit::Thread(_)) {
                 return self.thread_event(event, cx);
@@ -536,7 +535,6 @@ impl Sidebar {
                     form.plan = Some(Intent::Delete);
                     cx.focus("automation-cancel");
                 } else if matches!(event, Edit::Run) {
-                    // Each review keeps its request ID across retries after a lost response.
                     form.plan = Some(Intent::Run(bruhs_models::Uuid::new_v4().to_string()));
                     cx.focus("automation-cancel");
                 } else if matches!(event, Edit::Toggle) {
