@@ -121,6 +121,8 @@ impl Prompts {
 
 impl Sidebar {
     const FOOTER_GAP: u16 = 4;
+    pub(crate) const MODEL_AND_EFFORT: u16 = 104;
+    pub(crate) const FOOTER_INSETS: u16 = 2 * (12 + 12);
 
     fn prompt_control_height(compact: bool) -> u16 {
         if compact {
@@ -293,39 +295,6 @@ impl Sidebar {
         } else {
             None
         };
-        let mut stop = None;
-        let submit = match &self.live {
-            Some(live) => Some(
-                self.mention_button(height)
-                    .or_else(|| self.local_button(height))
-                    .unwrap_or_else(|| {
-                        let thread = &self.threads[&self.current];
-                        stop = live.stop_button(thread, height).filter(|_| !compact);
-                        live.button(thread, height, tight)
-                    }),
-            ),
-            None if chip => Some((crate::chat::disabled_send_button(height), height)),
-            None => None,
-        };
-        let gap = if cfg!(target_os = "macos") { 8 } else { 0 };
-        let left = if split { 0 } else { left + file_width };
-        let trailing = u16::from(native_files);
-        let offline = self.live.is_none() && submit.is_some();
-        let lead = if offline {
-            9 + height + 6
-        } else if native_files {
-            6
-        } else {
-            gap
-        };
-        let stop_gap = crate::chat::STOP_GAP;
-        let stop_width = stop.as_ref().map_or(0, |_| {
-            if cfg!(target_os = "macos") {
-                height
-            } else {
-                72
-            }
-        });
         let access = self
             .live
             .as_ref()
@@ -335,12 +304,56 @@ impl Sidebar {
             .reply
             .latest_context_reading()
             .map(crate::chat::context_meter::ring);
-        let reserved = left
+        let fixed = if split { 0 } else { left + file_width }
             + access.as_ref().map_or(0, |(_, width)| width + access_gap)
             + context
                 .as_ref()
                 .map_or(0, |_| crate::chat::context_meter::BOX + access_gap)
-            + mic_width
+            + mic_width;
+        let action_gap = if native_files {
+            6
+        } else if mac {
+            8
+        } else {
+            0
+        };
+        let mut stop = None;
+        let submit = match &self.live {
+            Some(live) => Some(
+                self.mention_button(height)
+                    .or_else(|| self.local_button(height))
+                    .unwrap_or_else(|| {
+                        let thread = &self.threads[&self.current];
+                        stop = live.stop_button(thread, height).filter(|_| !compact);
+                        let icon_only = if chip && native_files {
+                            let required = fixed
+                                + u16::from(native_files)
+                                + Self::FOOTER_INSETS
+                                + action_gap
+                                + crate::chat::Live::INTERRUPT_WIDTH
+                                + Self::MODEL_AND_EFFORT;
+                            pane_width < f64::from(required)
+                        } else {
+                            tight
+                        };
+                        live.button(thread, height, icon_only)
+                    }),
+            ),
+            None if chip => Some((crate::chat::disabled_send_button(height), height)),
+            None => None,
+        };
+        let trailing = u16::from(native_files);
+        let offline = self.live.is_none() && submit.is_some();
+        let lead = if offline { 9 + height + 6 } else { action_gap };
+        let stop_gap = crate::chat::STOP_GAP;
+        let stop_width = stop.as_ref().map_or(0, |_| {
+            if cfg!(target_os = "macos") {
+                height
+            } else {
+                72
+            }
+        });
+        let reserved = fixed
             + trailing
             + stop_width
             + if stop.is_some() { stop_gap } else { 0 }

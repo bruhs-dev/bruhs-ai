@@ -179,9 +179,21 @@ pub fn activity() {
     );
     assert_eq!(text.selectedRange(), selection);
     assert_eq!(transcript(), original);
-    press_text(&window, "reply", " activity");
-    assert!(transcript().contains("Ran ls\n$ ls\n\nCargo.toml"));
-    press_text(&window, "reply", " activity");
+    press_text(&window, "reply", "Worked for 1.5s, expand activity");
+    let summary = transcript();
+    assert!(
+        summary.contains("Ran ls") && !summary.contains("Cargo.toml"),
+        "{summary:?}"
+    );
+    press_text(&window, "reply", "Ran ls, expand activity");
+    let expanded = transcript();
+    assert!(
+        expanded.contains("Ran ls\n$ ls\n\nCargo.toml"),
+        "{expanded:?}"
+    );
+    press_text(&window, "reply", "Ran ls, collapse activity");
+    assert_eq!(transcript(), summary);
+    press_text(&window, "reply", "Worked for 1.5s, collapse activity");
     assert_eq!(transcript(), original);
     assert!(window.makeFirstResponder(Some(&draft(&window))));
     // SAFETY: The new conversation's mounted editor is empty.

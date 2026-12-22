@@ -15,17 +15,16 @@ pub(crate) fn stop_control(
     let width = if icon_only {
         height
     } else {
-        bruhs_ui::tokens::CONTROL_HEIGHT + STOP_GAP + ACTION_WIDTH
+        Live::INTERRUPT_WIDTH
     };
-    let surface = appearance::composer().fill;
-    let tint = appearance::danger_menu();
-    let ink = appearance::danger_text();
+    let ink = Rgb::from_hex(0xfef2f2);
+    let fill = appearance::fruit(0xbf2a23, 0xa92e37);
     let radius = height / 2;
     let control = control
         .width(width)
         .height(height)
-        .background(appearance::overlay(surface, tint, 12))
-        .hover_background(appearance::overlay(surface, tint, 22))
+        .background(fill)
+        .hover_background(appearance::overlay(fill, appearance::danger_menu(), 20))
         .corner_radius(radius)
         .control_style(ControlStyle {
             text: TextStyle {
@@ -33,7 +32,6 @@ pub(crate) fn stop_control(
                 ..appearance::small_action()
             },
             radius,
-            border: Some(appearance::overlay(surface, tint, 30)),
             svg: Some(STOP_GLYPH),
             svg_size: Some(12),
             icon_only,
@@ -130,6 +128,9 @@ pub(super) fn text_button(
 }
 
 impl Live {
+    pub(crate) const INTERRUPT_WIDTH: u16 =
+        bruhs_ui::tokens::CONTROL_HEIGHT + STOP_GAP + ACTION_WIDTH;
+
     pub(crate) fn stop_button(&self, thread: &Thread, height: u16) -> Option<View<Action>> {
         let state = self.conversations.get(&thread.key)?;
         if state.running.is_none() || thread.draft.trim().is_empty() {

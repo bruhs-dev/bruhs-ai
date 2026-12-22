@@ -451,3 +451,32 @@ fn workspace_narrow_footer_fits_the_selected_model_and_effort() {
     assert!(model.bounds.x + model.bounds.width <= effort.bounds.x);
     assert!(effort.bounds.x + effort.bounds.width <= ui.node("dictate").unwrap().bounds.x);
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn narrow_running_chat_keeps_interrupt_and_effort_beside_the_microphone() {
+    let (mut model, _log) = test_model(None);
+    model.threads.get_mut(&model.current).unwrap().model =
+        crate::model_picker::Selection::new("claude-sonnet-4-6".into());
+    install(&mut model, vec![]);
+    let mut ui = Session::new(model, 680., 720.);
+    send(&mut ui, "Question");
+    let action = ui.node("send").unwrap();
+    assert_eq!(action.control.name(), "Interrupt");
+    assert!(
+        matches!(&action.control, Control::Button { style: Some(s), .. } if !s.icon_only),
+        "Interrupt collapsed despite room for its label"
+    );
+    let mut edge = 0.;
+    for key in [
+        "attach", "capture", "stash", "model", "effort", "dictate", "send",
+    ] {
+        let bounds = ui
+            .node(key)
+            .unwrap_or_else(|| panic!("missing {key}"))
+            .bounds;
+        assert!(bounds.x >= edge && bounds.width >= 30., "{key} {bounds:?}");
+        edge = bounds.x + bounds.width;
+    }
+    assert!(edge <= 668.);
+}
