@@ -27,10 +27,10 @@ impl App for Sidebar {
     }
 
     fn suspended_editor(&self) -> Option<(Key, u64)> {
-        self.dock
-            .page
-            .away()
-            .then(|| ("draft", self.threads[&self.current].key))
+        self.dock.page.away().then(|| {
+            let draft = ("draft", self.threads[&self.current].key);
+            self.dock.library.preview_body().unwrap_or(draft)
+        })
     }
     fn start(&mut self, cx: &mut Context<Action>) {
         let _appearance = self.appearance.enter();

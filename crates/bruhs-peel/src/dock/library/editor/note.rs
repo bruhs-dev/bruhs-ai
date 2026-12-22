@@ -3,6 +3,9 @@ use bruhs_models::{logic::rich_response::markdown_without_raw_html, normalize_ta
 use bruhs_ui::{text::document::parse_markdown, tokens::APP_INPUT_TEXT_SIZE};
 use peel::{document, editor, input, TextSnapshot, TextStyle};
 
+mod page;
+pub(crate) use page::Tool;
+
 #[cfg(test)]
 mod tests;
 
@@ -29,7 +32,7 @@ fn field(value: Field) -> Action {
 pub(super) struct Form {
     original: Option<Arc<KnowledgeDocument>>,
     editor_id: u64,
-    record_id: String,
+    pub(super) record_id: String,
     project: Option<Arc<bruhs_models::KnowledgeLink>>,
     title: String,
     body: String,
@@ -149,29 +152,32 @@ impl Form {
         })
     }
 
-    pub(super) fn view(&self, width: f64, height: f64) -> View<Action> {
-        let compact = width < 360. || height < 260.;
-        let theme = appearance::theme();
+    fn title(&self) -> View<Action> {
         let title = input(FIRST, "Document title", &self.title, |text| {
             field(Field::Title(text))
         })
         .on_submit(field(Field::FocusBody))
         .height(34);
-        let title = if self.original.is_none() {
+        if self.original.is_none() {
             title.select_on_focus()
         } else {
             title
-        };
-        let toggle = button(
+        }
+    }
+    fn toggle(&self) -> View<Action> {
+        let theme = appearance::theme();
+        button(
             TOGGLE,
             if self.previewing { "Edit" } else { "Preview" },
             field(Field::Preview(!self.previewing)),
         )
         .width(84)
         .height(34)
-        .control_style(appearance::outline(&theme, theme.surface));
-        let title = row([title, toggle]).gap(8).height(34);
-        let body = if let Some(text) = self.rendered.as_ref().filter(|_| self.previewing) {
+        .control_style(appearance::outline(&theme, theme.surface))
+    }
+    fn body(&self, compact: bool, inline: bool) -> View<Action> {
+        let theme = appearance::theme();
+        if let Some(text) = self.rendered.as_ref().filter(|_| self.previewing) {
             document(PREVIEW, "Document preview", text.clone())
         } else {
             editor(BODY, "Document body", self.editor_id, &self.body, |text| {
@@ -179,6 +185,7 @@ impl Form {
             })
         }
         .control_style(ControlStyle {
+            tab_moves_focus: inline,
             text: TextStyle {
                 size: APP_INPUT_TEXT_SIZE,
                 ..theme.body
@@ -186,8 +193,10 @@ impl Form {
             text_padding: Some(if compact { (8, 6) } else { (12, 10) }),
             fill: Some(theme.surface),
             ..appearance::outline(&theme, theme.surface)
-        });
-        let tags = column([
+        })
+    }
+    fn tags(&self) -> View<Action> {
+        column([
             label("knowledge-tags-label", "Tags, comma separated")
                 .height(18)
                 .control_style(ControlStyle {
@@ -200,7 +209,11 @@ impl Form {
             .height(32),
         ])
         .gap(4)
-        .height(54);
-        column([title, body, tags]).gap(if compact { 6 } else { 12 })
+        .height(54)
+    }
+    pub(super) fn view(&self, width: f64, height: f64) -> View<Action> {
+        let compact = width < 360. || height < 260.;
+        let title = row([self.title(), self.toggle()]).gap(8).height(34);
+        column([title, self.body(compact, false), self.tags()]).gap(if compact { 6 } else { 12 })
     }
 }

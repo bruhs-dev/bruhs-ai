@@ -31,6 +31,7 @@ pub(crate) enum Command {
     File(files::Event),
     Delete,
     DeleteSource(u64),
+    DocumentTool(u64, note::Tool),
     ConfirmDelete(u64),
     ShowCitations,
     ShowLinks,
@@ -188,7 +189,9 @@ fn save_message(error: SaveError) -> &'static str {
 
 impl Editor {
     fn inline(&self) -> bool {
-        cfg!(target_os = "macos") && !self.creating && matches!(self.form, Form::Clip(_))
+        cfg!(target_os = "macos")
+            && !self.creating
+            && matches!(self.form, Form::Clip(_) | Form::Note(_))
     }
 
     fn open(cmd: Command, library: &mut Library, cx: &mut Context<Action>) -> Option<Self> {
@@ -533,6 +536,56 @@ impl Editor {
 }
 
 impl Library {
+    pub(super) fn sync_inline(&mut self, cx: &mut Context<Action>) {
+        if !cfg!(target_os = "macos") || !self.writable || self.editing() {
+            return;
+        }
+        let Some((kind, id)) = self
+            .knowledge
+            .inline_target()
+            .filter(|_| matches!(self.status, Status::Ready))
+        else {
+            self.editor = None;
+            return;
+        };
+        if self
+            .editor
+            .as_ref()
+            .is_some_and(|editor| match &editor.form {
+                Form::Clip(form) => kind == Kind::Sources && form.record_id == id,
+                Form::Note(form) => kind == Kind::Documents && form.record_id == id,
+                _ => false,
+            })
+        {
+            return;
+        }
+        self.editor = Editor::open(Command::Edit, self, cx);
+    }
+
+    pub(super) fn focus_inline(&self, cx: &mut Context<Action>) {
+        if let Some(editor) = self.editor.as_ref().filter(|editor| editor.inline()) {
+            cx.focus(editor.form.first());
+        }
+    }
+
+    pub(crate) fn inline_locked(&self) -> bool {
+        self.editor.as_ref().is_some_and(Editor::inline) && self.editing()
+    }
+
+    pub(in crate::dock) fn inline_escape(&self) -> Option<Action> {
+        let editor = self
+            .editor
+            .as_ref()
+            .filter(|editor| editor.inline() && matches!(editor.stage, Stage::Editing))?;
+        Some(command(
+            if matches!(&editor.form,Form::Note(note) if note.previewing()) {
+                Command::ReturnToEdit
+            } else {
+                Command::Cancel(self.editor_id)
+            },
+        ))
+    }
+
     pub(crate) fn editing(&self) -> bool {
         self.editor.as_ref().is_some_and(|editor| {
             !editor.inline() || !matches!(editor.stage, Stage::Editing) || editor.form.dirty()
@@ -597,8 +650,20 @@ impl Library {
             {
                 return
             }
+            Command::DocumentTool(id, tool) => {
+                if id == self.editor_id
+                    && !self.editing()
+                    && matches!(self.editor.as_ref().map(|e| &e.form), Some(Form::Note(_)))
+                {
+                    if let Some(panel) = Editor::open(tool.command(), self, cx) {
+                        self.editor = Some(panel);
+                    }
+                }
+                return;
+            }
             Command::DeleteSource(id)
-                if id != self.editor_id || !self.editor.as_ref().is_some_and(Editor::inline) =>
+                if id != self.editor_id
+                    || !matches!(self.editor.as_ref().map(|e| &e.form), Some(Form::Clip(_))) =>
             {
                 return
             }

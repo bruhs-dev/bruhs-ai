@@ -200,9 +200,17 @@ impl State {
         })
     }
 
-    pub(super) fn source_id(&self) -> Option<&str> {
+    pub(super) fn contains_row(&self, id: u64) -> bool {
+        self.rows
+            .as_ref()
+            .is_some_and(|rows| rows.position(id).is_some())
+    }
+
+    pub(super) fn inline_target(&self) -> Option<(Kind, &str)> {
         let target = &self.detail.as_ref()?.target;
-        (self.related.is_none() && target.kind == Kind::Sources).then_some(target.id.as_str())
+        self.related
+            .is_none()
+            .then_some((target.kind, target.id.as_str()))
     }
 
     pub(super) fn original(&self) -> Option<Arc<str>> {
@@ -213,8 +221,8 @@ impl State {
         self.detail.as_ref()?.link_error
     }
 
-    pub(super) fn cited_by(&self) -> View<Action> {
-        related::button_for(Kind::Sources)
+    pub(super) fn backlinks(&self, kind: Kind) -> View<Action> {
+        related::button_for(kind)
     }
 
     pub(super) fn agent_prompt(&self) -> Option<String> {

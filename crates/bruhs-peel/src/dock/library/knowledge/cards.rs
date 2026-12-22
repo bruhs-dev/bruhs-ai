@@ -282,7 +282,7 @@ fn empty(kind: Kind, narrow: bool) -> View<Action> {
 }
 
 impl State {
-    pub(in crate::dock::library) fn source_browser(
+    pub(in crate::dock::library) fn detail_browser(
         &self,
         wide: bool,
         with_sidebar: bool,

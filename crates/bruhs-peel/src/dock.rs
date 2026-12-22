@@ -184,7 +184,8 @@ impl Dock {
 
     #[cfg(target_os = "macos")]
     pub(crate) fn inline_escape(&self) -> Option<Action> {
-        self.profile_escape().or_else(|| self.library.clip_escape())
+        self.profile_escape()
+            .or_else(|| self.library.inline_escape())
     }
     pub fn open(&self) -> bool {
         self.overlay != Overlay::Closed
@@ -450,7 +451,7 @@ impl Sidebar {
         }
     }
     pub(super) fn workspace_action(&mut self, event: Event, cx: &mut Context<Action>) {
-        if self.dock.library.clip_locked()
+        if self.dock.library.inline_locked()
             && matches!(
                 event,
                 Event::Apps
@@ -463,7 +464,7 @@ impl Sidebar {
                     | Event::Inbox(inbox::Edit::Open(_))
             )
         {
-            cx.announce("Save or discard your source changes first.");
+            cx.announce("Save or discard your changes first.");
             return;
         }
         #[cfg(target_os = "macos")]

@@ -205,7 +205,7 @@ fn library_save_conflict_keeps_both_edits_visible_to_their_owners() {
     assert!(ui.input("knowledge-body", Input::Edit("First".into())));
     assert!(ui.input("knowledge-save", Input::Activate));
     finish(&mut ui);
-    assert!(ui.input("knowledge-edit", Input::Activate));
+    linked::edit_document(&mut ui);
     assert!(!ui.input("knowledge-save", Input::Activate));
     assert!(ui.input("knowledge-body", Input::Edit("My changes".into())));
     let lock = bruhs_os::state_file::acquire_lock(&path).unwrap();
@@ -234,9 +234,9 @@ fn library_save_conflict_keeps_both_edits_visible_to_their_owners() {
         .contains("Changed"));
     assert_eq!(value(&ui, "knowledge-body"), "My changes");
     assert_eq!(std::fs::read(&path).unwrap(), changed);
-    assert!(ui.input("knowledge-cancel", Input::Activate));
+    assert!(ui.input(linked::CLOSE, Input::Activate));
     assert!(ui.input("knowledge-discard", Input::Activate));
-    assert_eq!(ui.take_focus(), Some("knowledge-detail"));
+    assert_eq!(ui.take_focus(), Some(linked::DISCARDED));
 }
 
 #[test]
@@ -256,7 +256,8 @@ fn knowledge_links_cancel_obsolete_reads_and_keep_a_failed_load_read_only() {
     assert!(!ui.input("knowledge-save", Input::Activate));
     let old = ui.take_requests().pop().unwrap().run().unwrap();
     assert!(ui.input("knowledge-cancel", Input::Activate));
-    assert_eq!(ui.take_focus(), Some("knowledge-detail"));
+    assert_eq!(ui.take_focus(), Some(linked::DOCUMENT));
+
     std::fs::write(&path, b"{").unwrap();
     assert!(ui.input("knowledge-links", Input::Activate));
     assert!(!ui.complete(old));
@@ -417,11 +418,12 @@ fn apple_palette_create_document_and_web_clip_use_the_workspace_editor() {
         Some("knowledge-body")
     ));
     finish(&mut ui);
-    assert_eq!(ui.take_focus(), Some("knowledge-detail"));
+    assert_eq!(ui.take_focus(), Some(linked::DOCUMENT));
 
     ui.resize(560., 720.);
     for cancel in [true, false] {
-        assert!(ui.shortcut(palette, Some("knowledge-detail")));
+        assert!(ui.shortcut(palette, Some(linked::DOCUMENT)));
+
         assert!(ui.input("command-query", Input::Edit("Save web clip".into())));
         assert!(
             ui.input("command-query", Input::Activate),
@@ -430,7 +432,7 @@ fn apple_palette_create_document_and_web_clip_use_the_workspace_editor() {
         assert_eq!(ui.take_focus(), Some("clip-title"));
         if cancel {
             assert!(ui.dismiss_dialog());
-            assert_eq!(ui.take_focus(), Some("knowledge-detail"));
+            assert_eq!(ui.take_focus(), Some(linked::DOCUMENT));
         }
     }
     assert!(ui.input("clip-title", Input::Edit("Forecast".into())));
@@ -614,7 +616,7 @@ fn knowledge_document_status_and_linked_revision_survive_a_busy_retry() {
     let mut ui = editable(&path);
     assert!(ui.input("knowledge-search", Input::Edit("#spring".into())));
     assert!(ui.input("knowledge-search", Input::Activate));
-    assert!(ui.input("knowledge-edit", Input::Activate));
+    linked::edit_document(&mut ui);
     assert!(
         ui.node("knowledge-save-line").is_some(),
         "The Knowledge editor does not distinguish saved and unsaved changes"
@@ -627,10 +629,11 @@ fn knowledge_document_status_and_linked_revision_survive_a_busy_retry() {
             .to_owned()
     };
     assert_eq!(status(&ui), "Saved locally");
+    #[cfg(not(target_os = "macos"))]
     assert!(ui.input("knowledge-cancel", Input::Activate));
     assert!(ui.input("knowledge-backlinks", Input::Activate));
     assert!(ui.input("knowledge-related-search", Input::Activate));
-    assert!(ui.input("knowledge-edit", Input::Activate));
+    linked::edit_document(&mut ui);
     assert_eq!(value(&ui, "knowledge-body"), "Grafting");
     assert!(ui.input("knowledge-body", Input::Edit("Cuttings 🍊".into())));
     assert_eq!(status(&ui), "Unsaved changes");
@@ -661,9 +664,11 @@ fn knowledge_document_status_and_linked_revision_survive_a_busy_retry() {
         "Cuttings 🍊"
     );
     assert!(ui.input("knowledge-back", Input::Activate));
-    assert_eq!(ui.take_focus(), Some("knowledge-detail"));
+    assert_eq!(ui.take_focus(), Some(linked::DOCUMENT));
+
+    ui.resize(1280., 820.);
     assert_eq!(value(&ui, "knowledge-search"), "#spring");
-    assert!(ui.input("knowledge-edit", Input::Activate));
+    linked::edit_document(&mut ui);
     assert_eq!(value(&ui, "knowledge-title"), "Orchard");
 }
 
@@ -1122,10 +1127,7 @@ fn knowledge_nav_project_picker_links_documents_without_retargeting_chat() {
     assert_eq!(rows.items().len(), 1);
     assert!(ui.input("knowledge-search", Input::Edit("Unrelated".into())));
     assert!(ui.input("knowledge-project-docs", Input::Activate));
-    let peel::Control::Document { text, .. } = &ui.node("knowledge-detail").unwrap().control else {
-        panic!("linked doc")
-    };
-    assert!(text.text().contains("Citrus"));
+    assert_eq!(value(&ui, "knowledge-body"), "Citrus");
     ui.resize(540., 640.);
     assert!(ui.input("knowledge-project-menu", Input::Activate));
     assert_eq!(ui.take_focus(), Some("knowledge-project-back"));

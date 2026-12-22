@@ -100,13 +100,13 @@ impl Scene {
         let ready = [
             "draft",
             "knowledge-search",
-            "knowledge-detail",
+            "knowledge-title",
             "knowledge-related-search",
-            "knowledge-detail",
+            "knowledge-title",
             "knowledge-save-line",
             "knowledge-edit-error",
-            "knowledge-detail",
-            "knowledge-detail",
+            "knowledge-title",
+            "knowledge-title",
             "knowledge-related-search",
             "clip-title",
             "draft",
@@ -123,22 +123,35 @@ impl Scene {
             "clip-title",
             "draft",
         ];
-        if find_control(w, ready[step]).is_none() {
+        if find_control(w, ready[step]).is_none() || find_control(w, "knowledge-saving").is_some() {
             return Some(step);
         }
         let check_detail = |expected: &str| {
-            let view = control(w, "knowledge-detail")
+            let title = control(w, "knowledge-title")
+                .downcast::<NSTextField>()
+                .expect("document title");
+            assert!(
+                title.currentEditor().is_some(),
+                "Document title did not receive keyboard focus"
+            );
+            let body = control(w, "knowledge-body")
                 .downcast::<NSTextView>()
-                .expect("reader");
-            assert!(
-                w.firstResponder().as_deref() == Some(&*view),
-                "Reader did not have keyboard focus"
+                .expect("document body");
+            assert_eq!(
+                NSAccessibility::accessibilityLabel(&*body)
+                    .expect("document label")
+                    .to_string(),
+                "Document body"
             );
             assert!(
-                view.string().to_string().contains(expected),
-                "Wrong detail: {}",
-                view.string()
+                title.stringValue().to_string() == expected
+                    || body.string().to_string() == expected,
+                "Wrong document: {} / {}",
+                title.stringValue(),
+                body.string()
             );
+            assert!(find_control(w, "knowledge-edit").is_none());
+            assert!(find_control(w, "knowledge-cancel").is_none());
         };
         let field = |key: &str| {
             control(w, key)
@@ -326,7 +339,7 @@ impl Scene {
             }
             4 => {
                 check_detail(ORIGINAL);
-                press(w, "knowledge-edit");
+                capture("inline-open");
             }
             5 => {
                 assert_eq!(field("knowledge-save-line"), "Saved locally");
@@ -336,6 +349,17 @@ impl Scene {
                     .expect("editor");
                 assert!(w.firstResponder().as_deref() == Some(&*body));
                 replace(&body, REVISED);
+                assert_eq!(field("knowledge-save-line"), "Unsaved changes");
+                press(w, "knowledge-preview-toggle");
+                let preview = control(w, "knowledge-document-preview")
+                    .downcast::<NSTextView>()
+                    .expect("inline Markdown preview");
+                assert!(preview.string().to_string().contains(REVISED));
+                capture("inline-preview");
+                send_key(w, "\u{1b}", 53, Mod::empty());
+                assert!(w.firstResponder().as_deref() == Some(&*control(w, "knowledge-body")));
+                send_key(w, "\u{1b}", 53, Mod::empty());
+                press(w, "knowledge-resume");
                 assert_eq!(field("knowledge-save-line"), "Unsaved changes");
                 self.lock = Some(acquire_lock(&path).expect("lock synthetic workspace"));
                 assert!(shortcut(w, "s", 1, false));
@@ -356,6 +380,8 @@ impl Scene {
             }
             7 => {
                 check_detail(REVISED);
+                assert_eq!(field("knowledge-save-line"), "Saved locally");
+                capture("inline-saved");
                 let saved: serde_json::Value =
                     serde_json::from_slice(&fs::read(&path).expect("saved workspace"))
                         .expect("saved JSON");
@@ -366,6 +392,7 @@ impl Scene {
                 send_key(w, "\u{1b}", 53, Mod::empty());
             }
             8 => {
+                w.setContentSize(NSSize::new(1280., 820.));
                 check_detail("Orchard plan");
                 assert_eq!(field("knowledge-search"), "#Spring");
                 capture("returned");
@@ -404,12 +431,17 @@ impl Scene {
                 press(w, "library-chat");
             }
             11 => {
-                assert_eq!(draft(w).string().to_string(), DRAFT);
+                let chat = draft(w);
+                assert_eq!(chat.string().to_string(), DRAFT);
+                assert!(
+                    chat.undoManager().expect("draft undo manager").canUndo(),
+                    "Inline preview lost the original draft history"
+                );
                 w.setContentSize(NSSize::new(1140., 730.));
                 super::library::navigate(w, "Knowledge");
             }
             12 => {
-                assert!(find_control(w, "knowledge-detail").is_none());
+                assert!(find_control(w, "knowledge-title").is_none());
                 assert_eq!(field("knowledge-search"), "#Spring");
                 capture("document-filter");
                 press(w, "knowledge-sources");
@@ -435,7 +467,7 @@ impl Scene {
                 super::library::navigate(w, "Knowledge");
             }
             15 => {
-                assert!(find_control(w, "knowledge-detail").is_none());
+                assert!(find_control(w, "knowledge-title").is_none());
                 assert_eq!(field("knowledge-search"), "forecast.invalid");
                 check_weather(0);
                 capture("source-returned");
@@ -481,10 +513,33 @@ impl Scene {
                 check_create();
                 assert_eq!(results().selectedRow(), 0);
                 capture("document-detail");
+                w.setContentSize(NSSize::new(1140., 730.));
+                capture("document-detail-narrow");
+                w.setContentSize(NSSize::new(354., 390.));
+                for key in [
+                    "knowledge-links",
+                    "knowledge-citations",
+                    "knowledge-backlinks",
+                    "knowledge-history",
+                ] {
+                    let tool = control(w, key)
+                        .downcast::<objc2_app_kit::NSButton>()
+                        .expect("document tool");
+                    let needed = tool.cell().expect("button cell").cellSize().width;
+                    let actual = tool.visibleRect().size.width;
+                    assert!(
+                        actual >= needed,
+                        "{key} needs {needed} points, got {actual}"
+                    );
+                }
+                capture("inline-short");
+                w.setContentSize(NSSize::new(1280., 820.));
+                check_detail(REVISED);
+                println!("AppKit Knowledge inline passed");
                 press(w, "knowledge-sources");
                 search("forecast.invalid");
                 check_weather(0);
-                assert!(find_control(w, "knowledge-detail").is_some());
+                assert!(find_control(w, "knowledge-title").is_some());
                 capture("document-sources");
                 enter(w);
                 check_source();

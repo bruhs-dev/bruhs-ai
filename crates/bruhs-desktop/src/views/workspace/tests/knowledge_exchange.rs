@@ -14,6 +14,19 @@ fn finish(ui: &mut Session<impl peel::App>) {
     assert!(ui.complete(result));
 }
 
+const SAVED_DOCUMENT: &str = if cfg!(target_os = "macos") {
+    "knowledge-title"
+} else {
+    "knowledge-detail"
+};
+fn edit_document(ui: &mut Session<impl peel::App>) {
+    if cfg!(target_os = "macos") {
+        assert_eq!(ui.take_focus(), Some(SAVED_DOCUMENT));
+        assert!(ui.dialog_bounds().is_none());
+    } else {
+        assert!(ui.input("knowledge-edit", Input::Activate));
+    }
+}
 fn open(path: &Path) -> Session<impl peel::App> {
     open_record(path, 5, "knowledge-list")
 }
@@ -67,7 +80,7 @@ async fn knowledge_peel_and_gpui_exchange_revisions_and_source_metadata(
     write_desktop_state_atomically(&path, &state).unwrap();
 
     let mut ui = open(&path);
-    assert!(ui.input("knowledge-edit", Input::Activate));
+    edit_document(&mut ui);
     assert!(ui.input(
         "knowledge-body",
         Input::Edit("Second revision 🍊\n\n**ripe**".into())
@@ -141,7 +154,7 @@ async fn knowledge_peel_and_gpui_exchange_revisions_and_source_metadata(
     quit(&workspace, cx);
 
     let mut ui = open(&path);
-    assert!(ui.input("knowledge-edit", Input::Activate));
+    edit_document(&mut ui);
     let Control::Editor { value, .. } = &ui.node("knowledge-body").unwrap().control else {
         panic!("missing document editor")
     };
@@ -211,7 +224,7 @@ async fn knowledge_peel_and_gpui_exchange_citations_and_restore(cx: &mut gpui::T
     ));
     assert!(ui.input("knowledge-save", Input::Activate));
     finish(&mut ui);
-    assert_eq!(ui.take_focus(), Some("knowledge-detail"));
+    assert_eq!(ui.take_focus(), Some(SAVED_DOCUMENT));
     drop(ui);
 
     let (workspace, cx) = launch(&mut restart, &path);
@@ -259,7 +272,7 @@ async fn knowledge_peel_and_gpui_exchange_links(cx: &mut gpui::TestAppContext) {
         Some("citation-search")
     ));
     finish(&mut ui);
-    assert_eq!(ui.take_focus(), Some("knowledge-detail"));
+    assert_eq!(ui.take_focus(), Some(SAVED_DOCUMENT));
     drop(ui);
 
     init(cx);
@@ -331,7 +344,7 @@ async fn knowledge_peel_and_gpui_exchange_files_and_deletion(cx: &mut gpui::Test
     let prompt = ui.take_file_prompt().unwrap();
     assert!(ui.complete(prompt.finish(Ok(vec![file.clone()])).unwrap()));
     finish(&mut ui);
-    assert_eq!(ui.take_focus(), Some("knowledge-detail"));
+    assert_eq!(ui.take_focus(), Some(SAVED_DOCUMENT));
     std::fs::write(&file, b"local changes").unwrap();
     drop(ui);
 

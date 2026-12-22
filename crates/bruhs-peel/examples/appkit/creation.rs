@@ -105,14 +105,13 @@ fn advance(step: Step, directory: &Path, workspace: &Path) -> Option<Step> {
     let window = &*window;
     let ready = match step {
         Step::Chat => "draft",
-        Step::Document => "knowledge-title",
-        Step::SavedDocument | Step::SearchDocument => "knowledge-detail",
+        Step::Document | Step::SavedDocument | Step::SearchDocument => "knowledge-title",
         Step::Board => "board-surface",
         Step::Search => "search-results",
         Step::SavedClip | Step::CommandClip => "clip-title",
         Step::CommandRecords | Step::ReopenCommands => "command-results",
     };
-    if find_control(window, ready).is_none() {
+    if find_control(window, ready).is_none() || find_control(window, "knowledge-saving").is_some() {
         return Some(step);
     }
     match step {

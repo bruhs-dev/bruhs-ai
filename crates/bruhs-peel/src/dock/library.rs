@@ -240,7 +240,11 @@ impl Sidebar {
             Page::Knowledge if self.dock.library.project.expanded => {
                 Some(edit(Edit::ToggleProject))
             }
-            Page::Knowledge => self.dock.library.knowledge.cancel(),
+            Page::Knowledge => self
+                .dock
+                .library
+                .inline_escape()
+                .or_else(|| self.dock.library.knowledge.cancel()),
             _ => None,
         }
     }
@@ -277,7 +281,8 @@ impl Sidebar {
             }
             library.linked = None;
             library.project.expanded = false;
-            library.sync_clip(cx);
+            library.sync_inline(cx);
+            library.focus_inline(cx);
             self.compact_detail = true;
             return Ok(());
         }
@@ -362,7 +367,7 @@ impl Sidebar {
         let library = &mut self.dock.library;
         if library.editing()
             && !matches!(event, Edit::Editor(_))
-            && !(library.clip_locked()
+            && !(library.inline_locked()
                 && matches!(event, Edit::OriginalOpened(..) | Edit::VisitOriginal(_)))
         {
             return;
@@ -493,12 +498,17 @@ impl Sidebar {
                 if page == Page::Knowledge && matches!(library.status, Status::Ready) =>
             {
                 library.linked = None;
-                library.knowledge.update(event, cx)
+                let refocus =
+                    matches!(event,knowledge::Edit::Open(id) if library.knowledge.contains_row(id));
+                library.knowledge.update(event, cx);
+                if refocus {
+                    library.focus_inline(cx);
+                }
             }
             _ => {}
         }
         if self.dock.page == Page::Knowledge {
-            self.dock.library.sync_clip(cx);
+            self.dock.library.sync_inline(cx);
             self.refresh_knowledge_project();
         }
     }
@@ -532,8 +542,11 @@ impl Sidebar {
                 return project;
             }
         }
-        if let Some(source) = self.clip_page(bounds, with_sidebar, compact) {
-            return source;
+        if let Some(detail) = self
+            .clip_page(bounds, with_sidebar, compact)
+            .or_else(|| self.note_page(bounds, with_sidebar, compact))
+        {
+            return detail;
         }
         if !people
             && cfg!(target_os = "macos")

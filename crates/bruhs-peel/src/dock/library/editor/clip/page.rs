@@ -2,40 +2,6 @@ use super::super::Form as EditorForm;
 use super::*;
 use peel::{Rgb, TextStyle};
 
-impl Library {
-    pub(in crate::dock::library) fn sync_clip(&mut self, cx: &mut Context<Action>) {
-        if !cfg!(target_os = "macos") || !self.writable || self.editing() {
-            return;
-        }
-        if !matches!(self.status, Status::Ready) {
-            self.editor = None;
-            return;
-        }
-        let Some(id) = self.knowledge.source_id() else {
-            self.editor = None;
-            return;
-        };
-        if self.editor.as_ref().is_some_and(
-            |editor| matches!(&editor.form, EditorForm::Clip(form) if form.record_id == id),
-        ) {
-            return;
-        }
-        self.editor = Editor::open(Command::Edit, self, cx);
-    }
-
-    pub(crate) fn clip_locked(&self) -> bool {
-        self.editor.as_ref().is_some_and(Editor::inline) && self.editing()
-    }
-
-    #[cfg(target_os = "macos")]
-    pub(in crate::dock) fn clip_escape(&self) -> Option<Action> {
-        self.editor
-            .as_ref()
-            .filter(|editor| editor.inline() && matches!(editor.stage, Stage::Editing))
-            .map(|_| command(Command::Cancel(self.editor_id)))
-    }
-}
-
 impl Sidebar {
     pub(in crate::dock::library) fn clip_page(
         &self,
@@ -48,11 +14,11 @@ impl Sidebar {
         let EditorForm::Clip(form) = &editor.form else {
             return None;
         };
-        let locked = library.clip_locked();
+        let locked = library.inline_locked();
         let wide = bounds.width >= 1280.;
         let browser = library
             .knowledge
-            .source_browser(wide && !locked, with_sidebar);
+            .detail_browser(wide && !locked, with_sidebar);
         let width = bounds.width
             - if wide { 320. } else { 0. }
             - if with_sidebar {
@@ -112,7 +78,7 @@ impl Sidebar {
         .corner_radius(7)
         .enabled(form.dirty())
         .width(116);
-        let cited = library.knowledge.cited_by().enabled(!locked);
+        let cited = library.knowledge.backlinks(Kind::Sources).enabled(!locked);
         let title = row([
             if locked {
                 spacer().width(32)

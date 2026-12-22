@@ -950,12 +950,8 @@ fn apple_whiteboards_library_restores_each_saved_kind_and_protects_unsaved_edito
     for (name, key) in [("Citrus", "knowledge-title"), ("Weather", "clip-title")] {
         assert!(ui.input("knowledge-search", Input::Edit(name.into())));
         press(&mut ui, "knowledge-list");
-        let inline = cfg!(target_os = "macos") && key == "clip-title";
-        let focus = if inline {
-            "clip-title"
-        } else {
-            "knowledge-detail"
-        };
+        let inline = cfg!(target_os = "macos");
+        let focus = if inline { key } else { "knowledge-detail" };
         assert_eq!(ui.take_focus(), Some(focus));
         assert!(
             ui.input("board-index", Input::Activate),

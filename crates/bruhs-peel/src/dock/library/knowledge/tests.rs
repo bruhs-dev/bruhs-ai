@@ -478,7 +478,7 @@ fn knowledge_reopen_source_keeps_a_live_results_column_and_protects_unsaved_edit
     assert!(ui.input(SEARCH, Input::Edit("Details 2".into())));
     assert!(ui.node("clip-title").is_some());
     assert!(ui.input(SEARCH, Input::Activate));
-    assert!(ui.node(DETAIL).is_some());
+    assert!(ui.node("knowledge-body").is_some());
     assert!(ui.node("clip-title").is_none());
     assert!(ui.input("knowledge-sources", Input::Activate));
     assert!(ui.input(SEARCH, Input::Edit("Source 1".into())));
@@ -503,19 +503,26 @@ fn knowledge_reopen_search_keeps_the_selected_document_outside_the_current_filte
     let path = root.path().join("workspace.json");
     let mut ui = reopen_fixture(&path);
     assert!(ui.input(SEARCH, Input::Activate));
-    let Control::Document { text, .. } = &ui.node(DETAIL).unwrap().control else {
+    let Control::Editor {
+        document_id, value, ..
+    } = &ui.node("knowledge-body").unwrap().control
+    else {
         panic!()
     };
-    let opened = text.clone();
-    assert!(opened.text().contains("Note 2"));
+    let opened = *document_id;
+    assert!(value.contains("Details 2"));
     assert!(ui.input(SEARCH, Input::Edit("invisible keyword".into())));
     let selected = ui
-        .node(DETAIL)
+        .node("knowledge-body")
         .expect("Filtering the wide library dismissed the open document");
-    let Control::Document { text, .. } = &selected.control else {
+    let Control::Editor {
+        document_id, value, ..
+    } = &selected.control
+    else {
         panic!()
     };
-    assert!(text.same_document(&opened));
+    assert_eq!(opened, *document_id);
+    assert!(value.contains("Details 2"));
     assert!(ui.node(LIST).is_none());
     assert!(ui.input("knowledge-back", Input::Activate));
     assert_eq!(ui.take_focus(), Some(SEARCH));
@@ -523,7 +530,7 @@ fn knowledge_reopen_search_keeps_the_selected_document_outside_the_current_filte
     assert!(ui.input(SEARCH, Input::Activate));
     assert!(ui.input("knowledge-sources", Input::Activate));
     assert!(ui.input(SEARCH, Input::Edit(String::new())));
-    assert!(ui.node(DETAIL).is_some());
+    assert!(ui.node("knowledge-body").is_some());
     assert!(ui.input("knowledge-all", Input::Activate));
     ui.resize(390., 570.);
     assert!(ui.node(LIST).is_none());
@@ -556,14 +563,14 @@ fn knowledge_reopen_ignores_a_delayed_row_from_the_previous_workspace_read() {
     assert!(ui.complete(jobs.pop().unwrap().run().unwrap()));
     ui.dispatch(change(Edit::Open(old)));
     assert!(
-        ui.node(DETAIL).is_none(),
+        ui.node("knowledge-body").is_none(),
         "A previous Knowledge row opened a different document after reopening"
     );
     assert!(ui.input(SEARCH, Input::Activate));
-    let Control::Document { text, .. } = &ui.node(DETAIL).unwrap().control else {
+    let Control::Editor { value, .. } = &ui.node("knowledge-body").unwrap().control else {
         panic!()
     };
-    assert!(text.text().contains("Note 7"));
+    assert!(value.contains("Details 7"));
 }
 
 #[cfg(target_os = "macos")]

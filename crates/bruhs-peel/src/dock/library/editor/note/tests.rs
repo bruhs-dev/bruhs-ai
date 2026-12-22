@@ -244,3 +244,163 @@ fn knowledge_preview_only_reparses_body_edits_and_escape_returns_focus() {
     assert_eq!(next.body_markdown, changed);
     assert!(ui.take_requests().is_empty());
 }
+
+#[cfg(target_os = "macos")]
+fn open_document(path: &std::path::Path) -> Session<Sidebar> {
+    let doc = KnowledgeDocument::new("Citrus trees", "Graft branches", 1);
+    std::fs::write(
+        path,
+        serde_json::to_vec(&serde_json::json!({"threads":[],"knowledge_documents":[doc]})).unwrap(),
+    )
+    .unwrap();
+    let mut ui = crate::dock::library::tests::editable(path);
+    ui.resize(1280., 820.);
+    assert!(ui.input("knowledge-list", Input::Activate));
+    ui
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn knowledge_inline_opens_the_selected_saved_document_ready_to_edit() {
+    let dir = bruhs_os::temp::tempdir().unwrap();
+    let mut ui = open_document(&dir.path().join("workspace.json"));
+    let title = ui
+        .node(FIRST)
+        .expect("Saved Knowledge document requires a second Edit action");
+    assert!(matches!(&title.control,Control::Field{value,..} if value=="Citrus trees"));
+    assert_eq!(ui.take_focus(), Some(FIRST));
+    assert!(ui.dialog_bounds().is_none());
+    assert!(ui.input(FIRST, Input::Activate));
+    assert_eq!(ui.take_focus(), Some(BODY));
+    assert!(ui.node("knowledge-search").is_some());
+    assert!(!ui.input("knowledge-save", Input::Activate));
+    assert!(ui.take_requests().is_empty());
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn knowledge_inline_preview_retains_unsaved_text_until_explicit_discard() {
+    let dir = bruhs_os::temp::tempdir().unwrap();
+    let path = dir.path().join("workspace.json");
+    let mut ui = open_document(&path);
+    let before = std::fs::read(&path).unwrap();
+    if ui.node(BODY).is_none() {
+        assert!(ui.input("knowledge-edit", Input::Activate));
+    }
+    let unsaved = "### New 🍊";
+    assert!(ui.input(BODY, Input::Edit(unsaved.into())));
+    assert!(ui.input(TOGGLE, Input::Activate));
+    assert!(
+        ui.dialog_bounds().is_none(),
+        "Preview puts the unsaved document in a modal editor"
+    );
+    assert!(ui.node(PREVIEW).is_some());
+    assert!(ui.input(PREVIEW, Input::Cancel));
+    assert_eq!(ui.take_focus(), Some(BODY));
+    assert!(ui.input("knowledge-back", Input::Activate));
+    assert!(ui.input("knowledge-resume", Input::Activate));
+    ui.resize(390., 560.);
+    assert!(matches!(&ui.node(BODY).unwrap().control,Control::Editor{value,..} if value==unsaved));
+    assert!(ui.input(BODY, Input::Cancel));
+    assert!(ui.input("knowledge-discard", Input::Activate));
+    assert!(ui.node(BODY).is_none());
+    assert!(ui.node("knowledge-list").is_some());
+    assert_eq!(std::fs::read(path).unwrap(), before);
+    assert!(ui.take_requests().is_empty());
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn knowledge_inline_saves_twice_then_reopens_the_filtered_document() {
+    let dir = bruhs_os::temp::tempdir().unwrap();
+    let path = dir.path().join("workspace.json");
+    let mut ui = open_document(&path);
+    if ui.node(BODY).is_none() {
+        assert!(ui.input("knowledge-edit", Input::Activate));
+    }
+    let read = || {
+        serde_json::from_slice::<serde_json::Value>(&std::fs::read(&path).unwrap()).unwrap()
+            ["knowledge_documents"][0]
+            .clone()
+    };
+    let original = read();
+    for (index, body) in ["Spring", "Summer"].into_iter().enumerate() {
+        assert!(ui.input(BODY, Input::Edit(body.into())));
+        assert!(ui.shortcut(peel::Shortcut::character('s', false, false), Some(BODY)));
+        let mut jobs = ui.take_requests();
+        assert_eq!(jobs.len(), 1);
+        assert!(ui.complete(jobs.pop().unwrap().run().unwrap()));
+        let editor = ui
+            .node(BODY)
+            .expect("Saving a revision closed the document editor");
+        assert!(matches!(&editor.control,Control::Editor{value,..} if value==body));
+        assert!(ui.dialog_bounds().is_none());
+        assert!(!ui.input("knowledge-save", Input::Activate));
+        let doc = read();
+        assert_eq!(doc["id"], original["id"]);
+        assert_eq!(doc["versions"].as_array().unwrap().len(), index + 1);
+        assert_eq!(doc["body_markdown"], body);
+    }
+    assert!(ui.input("knowledge-back", Input::Activate));
+    assert!(ui.input("knowledge-search", Input::Edit("Summer".into())));
+    assert!(ui.input("knowledge-search", Input::Activate));
+    assert!(matches!(&ui.node(BODY).unwrap().control,Control::Editor{value,..} if value=="Summer"));
+    assert_eq!(ui.take_focus(), Some(FIRST));
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn saved_document_actions_do_not_retarget_on_filter_or_navigation() {
+    let dir = bruhs_os::temp::tempdir().unwrap();
+    let path = dir.path().join("workspace.json");
+    let docs = ["Citrus", "Orchard"].map(|title| KnowledgeDocument::new(title, "Body", 1));
+    let data = serde_json::json!({"knowledge_documents":docs});
+    std::fs::write(&path, serde_json::to_vec(&data).unwrap()).unwrap();
+    let mut ui = crate::dock::library::tests::editable(&path);
+    ui.resize(1280., 820.);
+    let search = |ui: &mut Session<Sidebar>, phrase: &str| {
+        assert!(ui.input("knowledge-search", Input::Edit(phrase.into())))
+    };
+    search(&mut ui, "Citrus");
+    assert!(ui.input("knowledge-search", Input::Activate));
+    let [links, delete, back] =
+        ["knowledge-links", "knowledge-delete", "knowledge-back"].map(|key| {
+            let Control::Button { action, .. } = &ui.node(key).unwrap().control else {
+                panic!()
+            };
+            action.clone()
+        });
+    search(&mut ui, "Orchard");
+    assert!(ui.input("knowledge-search", Input::Activate));
+    assert_eq!(ui.take_focus(), Some(FIRST));
+    ui.dispatch(delete);
+    ui.dispatch(links);
+    assert!(ui.dialog_bounds().is_none());
+    assert!(ui.take_requests().is_empty());
+    search(&mut ui, "Citrus");
+    assert!(ui.input(BODY, Input::Edit("Changed while hidden".into())));
+    ui.dispatch(back);
+    assert!(ui.dialog_bounds().is_none());
+    assert!(ui.node("knowledge-search").is_none());
+    assert!(ui.input("knowledge-save", Input::Activate));
+    let mut jobs = ui.take_requests();
+    assert_eq!(jobs.len(), 1);
+    assert!(ui.complete(jobs.pop().unwrap().run().unwrap()));
+    let saved: serde_json::Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+    assert_eq!(
+        saved["knowledge_documents"][0],
+        data["knowledge_documents"][0]
+    );
+    assert_eq!(
+        saved["knowledge_documents"][1]["body_markdown"],
+        "Changed while hidden"
+    );
+    assert!(
+        matches!(&ui.node("knowledge-search").unwrap().control,Control::Field{value,..} if value=="Citrus")
+    );
+    assert!(
+        matches!(&ui.node(FIRST).unwrap().control,Control::Field{value,..} if value=="Orchard")
+    );
+    assert!(ui.input("knowledge-back", Input::Activate));
+    assert_eq!(ui.take_focus(), Some("knowledge-search"));
+}

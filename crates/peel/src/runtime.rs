@@ -132,9 +132,9 @@ pub trait App: 'static {
     /// Reserve this much space at the leading edge of the first row.
     /// The host releases the space while the window is in full screen.
     fn set_title_bar_inset(&mut self, _leading: u16) {}
-    /// Keep one desktop editor alive while navigating to another page.
-    /// Return its key and document ID only while absent. The editor retains
-    /// selection and undo history, but receives no input on the other page.
+    /// Preserve selection and undo by returning the editor key and document ID
+    /// only while hidden. A second key can suspend a nested editor while the
+    /// first remains covered. Neither editor receives input while hidden.
     fn suspended_editor(&self) -> Option<(Key, u64)> {
         None
     }
@@ -629,76 +629,14 @@ pub struct Session<M: App> {
     feature = "native",
     any(target_os = "macos", target_os = "linux", target_os = "windows")
 ))]
-pub(crate) struct SuspendedEditors<T> {
-    page: Option<(Key, u64, T)>,
-    dialog: Option<(Key, u64, T)>,
-}
-
+mod suspended;
 #[cfg(all(
     feature = "native",
     any(target_os = "macos", target_os = "linux", target_os = "windows")
 ))]
-impl<T> Default for SuspendedEditors<T> {
-    fn default() -> Self {
-        Self {
-            page: None,
-            dialog: None,
-        }
-    }
-}
+pub(crate) use suspended::SuspendedEditors;
 
 impl<M: App> Session<M> {
-    #[cfg(all(
-        feature = "native",
-        any(target_os = "macos", target_os = "linux", target_os = "windows")
-    ))]
-    pub(crate) fn sync_suspended_editor<T>(
-        &self,
-        editors: &mut SuspendedEditors<T>,
-        mounted: &mut HashMap<Key, T>,
-        editor_id: impl Fn(&T) -> Option<u64>,
-        detach: impl Fn(&T),
-        attach: impl Fn(&mut T),
-    ) {
-        let (slot, requested) = if self.dialog_bounds().is_some() {
-            let mut hidden = mounted.iter().filter_map(|(&key, control)| {
-                let id = editor_id(control)?;
-                self.node(key).is_none().then_some((key, id))
-            });
-            let requested = match (hidden.next(), hidden.next()) {
-                (Some(only), None) => Some(only),
-                _ => editors.dialog.as_ref().map(|(key, id, _)| (*key, *id)),
-            };
-            (&mut editors.dialog, requested)
-        } else {
-            editors.dialog = None;
-            (&mut editors.page, self.model().suspended_editor())
-        };
-        if let Some((key, id, mut control)) = slot.take() {
-            if requested == Some((key, id)) && self.node(key).is_none() {
-                *slot = Some((key, id, control));
-                return;
-            }
-            let returning = matches!(
-                self.node(key).map(|n| &n.control),
-                Some(Control::Editor { document_id, .. }) if *document_id == id
-            );
-            if returning {
-                mounted.entry(key).or_insert_with(|| {
-                    attach(&mut control);
-                    control
-                });
-            }
-        }
-        if let Some((key, id)) = requested {
-            if self.node(key).is_none() && mounted.get(key).and_then(editor_id) == Some(id) {
-                let editor = mounted.remove(key).expect("matched editor");
-                detach(&editor);
-                *slot = Some((key, id, editor));
-            }
-        }
-    }
-
     pub fn new(model: M, width: f64, height: f64) -> Self {
         let title_bar = if cfg!(target_os = "macos") {
             model.title_bar()
