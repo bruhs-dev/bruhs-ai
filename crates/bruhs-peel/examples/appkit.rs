@@ -8,6 +8,9 @@ mod appearance;
 #[path = "appkit/automations.rs"]
 mod automations;
 #[cfg(target_os = "macos")]
+#[path = "appkit/background_tasks.rs"]
+mod background_tasks;
+#[cfg(target_os = "macos")]
 #[path = "appkit/backup.rs"]
 mod backup;
 #[cfg(target_os = "macos")]
@@ -505,6 +508,9 @@ fn main() -> std::io::Result<()> {
         }
         if option == "--rename" {
             return rename::run(args.next().expect("capture directory").into());
+        }
+        if option == "--background-tasks" {
+            return background_tasks::run(args.next().expect("capture directory").into());
         }
         if option == "--picker" {
             return picker::run(args.next().expect("capture directory").into());

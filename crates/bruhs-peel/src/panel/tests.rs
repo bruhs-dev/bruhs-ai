@@ -272,3 +272,81 @@ fn terminal_minimum_side_panel_keeps_every_action_and_tab_visible() {
     ui.resize(1280., 740.);
     assert_eq!(ui.node("terminal").unwrap().bounds.height, height + 32.);
 }
+
+#[test]
+fn panel_task_commands_require_the_expanded_job_and_its_current_state() {
+    #[derive(Default)]
+    struct Commands(std::sync::Mutex<Vec<String>>);
+    impl Backend for Commands {
+        fn read(&self, _: &str, _: Read) -> Result<Page, String> {
+            panic!("unexpected file read")
+        }
+        fn tasks(&self, _: Option<u64>) -> Pin<Box<dyn Future<Output = Snapshot>>> {
+            Box::pin(std::future::pending())
+        }
+        fn stop(&self, id: &str) -> Result<(), String> {
+            self.0.lock().unwrap().push(format!("stop {id}"));
+            Ok(())
+        }
+        fn dismiss(&self, id: &str) -> Result<(), String> {
+            self.0.lock().unwrap().push(format!("dismiss {id}"));
+            Ok(())
+        }
+    }
+    let mut app = Sidebar::fixture();
+    let commands = Arc::new(Commands::default());
+    app.panel.service = Some(commands.clone());
+    let mut ui = Session::new(app, 1280., 740.);
+    ui.dispatch(Action::Panel(Event::Open(Tool::Tasks)));
+    let update = |version, jobs: &[(&str, bool)]| {
+        Action::Panel(Event::Changed(Arc::new(Snapshot {
+            version,
+            tasks: jobs
+                .iter()
+                .map(|&(id, running)| Task {
+                    id: id.into(),
+                    label: "Preview".into(),
+                    status: if running { "Running" } else { "Stopped" }.into(),
+                    running,
+                    log: format!("{id} output 🍊"),
+                })
+                .collect(),
+        })))
+    };
+    ui.dispatch(update(1, &[("a", true), ("b", true)]));
+    let row = ui.model().panel.rows.items()[1].id;
+    assert!(ui.input("panel-task-list", Input::Open(row)));
+    assert!(ui.node("panel-stop").is_some());
+    ui.dispatch(Action::Panel(Event::Stop("a".into())));
+    ui.dispatch(Action::Panel(Event::Dismiss("b".into())));
+    assert!(
+        commands.0.lock().unwrap().is_empty(),
+        "Inactive task controls reached the background registry"
+    );
+    assert!(ui.input("panel-stop", Input::Activate));
+    ui.dispatch(update(2, &[("b", false), ("a", true)]));
+    assert!(ui.node("panel-stop").is_none());
+    ui.dispatch(Action::Panel(Event::Stop("b".into())));
+    assert!(ui.input("panel-dismiss", Input::Activate));
+    ui.dispatch(update(3, &[("a", true)]));
+    ui.dispatch(Action::Panel(Event::Dismiss("b".into())));
+    assert!(ui.node("panel-log").is_none());
+    assert!(!ui.input("panel-task-list", Input::Open(row)));
+    assert_eq!(*commands.0.lock().unwrap(), ["stop b", "dismiss b"]);
+    #[cfg(target_os = "macos")]
+    {
+        let current = ui.model().panel.rows.items()[0].id;
+        let stop = |key| Input::ContextMenu(key, "stop-background-task");
+        let dismiss = |key| Input::ContextMenu(key, "dismiss-background-task");
+        assert!(!ui.input("panel-task-list", dismiss(row)));
+        assert!(!ui.input("panel-task-list", dismiss(current)));
+        assert!(ui.input("panel-task-list", stop(current)));
+        ui.dispatch(update(4, &[("a", false), ("other", true)]));
+        assert!(!ui.input("panel-task-list", stop(current)));
+        assert!(ui.input("panel-task-list", dismiss(current)));
+        assert_eq!(
+            *commands.0.lock().unwrap(),
+            ["stop b", "dismiss b", "stop a", "dismiss a"]
+        );
+    }
+}

@@ -22,6 +22,7 @@ pub use pull::PullTarget;
 mod repositories;
 pub use repositories::Repository;
 mod review;
+mod tasks;
 mod view;
 use super::{appearance, terminal, Action, Sidebar};
 pub(crate) use file::Attachment;
@@ -219,6 +220,7 @@ pub(super) enum Event {
     Loaded(Arc<Result<Page, String>>),
     Changed(Arc<Snapshot>),
     Expand(u64),
+    TaskCommand(u64, peel::Key),
     Stop(String),
     Dismiss(String),
     StartChat,
@@ -458,25 +460,7 @@ impl Panel {
     }
 
     fn changed(&mut self, snapshot: Arc<Snapshot>, cx: &mut Context<Action>) {
-        let ids: std::collections::HashMap<_, _> = self
-            .entries
-            .iter()
-            .map(|(id, name, _)| (name.as_str(), *id))
-            .collect();
-        let mut rows = Vec::with_capacity(snapshot.tasks.len());
-        let mut entries = Vec::with_capacity(snapshot.tasks.len());
-        for running in [true, false] {
-            for t in snapshot.tasks.iter().filter(|t| t.running == running) {
-                let id = ids.get(t.id.as_str()).copied().unwrap_or_else(|| {
-                    self.serial += 1;
-                    self.serial
-                });
-                rows.push(Item::new(id, t.label.as_str()).detail(t.status.as_str()));
-                entries.push((id, t.id.clone(), false));
-            }
-        }
-        self.entries = entries;
-        self.rows = Rows::new(rows).expect("unique registry ids");
+        self.task_rows_changed(&snapshot);
         self.listen(Some(snapshot.version), cx);
         let previous = self.tasks.replace(snapshot);
         self.show_log(previous.as_deref());
@@ -968,9 +952,23 @@ impl Sidebar {
                 self.panel.expanded =
                     (self.panel.expanded.as_ref() != Some(task)).then(|| task.clone());
                 self.panel.show_log(None);
+                if let Some(snapshot) = self
+                    .panel
+                    .tasks
+                    .clone()
+                    .filter(|_| cfg!(target_os = "macos"))
+                {
+                    self.panel.task_rows_changed(&snapshot);
+                }
             }
-            Event::Stop(id) => self.panel.error = service.stop(&id).err(),
-            Event::Dismiss(id) => self.panel.error = service.dismiss(&id).err(),
+            Event::TaskCommand(row, key) => self.panel.task_command(row, key, service.as_ref()),
+            Event::Stop(id) => self
+                .panel
+                .expanded_command(&id, tasks::STOP, service.as_ref()),
+            Event::Dismiss(id) => {
+                self.panel
+                    .expanded_command(&id, tasks::DISMISS, service.as_ref())
+            }
             Event::StartChat => {
                 self.close_panel(cx);
                 cx.emit(Action::NewThread {

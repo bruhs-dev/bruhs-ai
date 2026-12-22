@@ -374,7 +374,8 @@ impl Panel {
             "Background tasks",
             self.rows.clone(),
             |id| Action::Panel(Event::Expand(id)),
-        )];
+        )
+        .on_context_menu(|row, key| Action::Panel(Event::TaskCommand(row, key)))];
         if let Some(error) = &self.error {
             body.push(label("panel-error", error).height(36));
         }
@@ -388,8 +389,10 @@ impl Panel {
             );
             body.push(if task.running {
                 panel_button("panel-stop", "Stop", Event::Stop(task.id.clone()))
+                    .accessibility(format!("Stop {}", task.label))
             } else {
                 panel_button("panel-dismiss", "Dismiss", Event::Dismiss(task.id.clone()))
+                    .accessibility(format!("Dismiss {}", task.label))
             });
         }
         column(body).gap(4).padding(8)
