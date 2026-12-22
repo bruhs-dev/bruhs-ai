@@ -845,121 +845,76 @@ fn task_recurrence_narrow_dated_cards_make_room_for_the_wrapped_title() {
 }
 
 #[cfg(target_os = "macos")]
-fn dated_task(mode: TaskViewMode, due: &str, app: &mut Sidebar, cx: &mut Context<Action>) {
-    use bruhs_ui::calendar as cal;
-    let day = cal::Date::parse("2026-12-21", "%Y-%m-%d").unwrap();
-    let noon = cal::instant_from_wall_clock(cal::at_hour(day, 12), cal::local_offset_minutes_east);
-    app.dock.agenda.test_now = Some(EpochMs::new(noon).unwrap());
-    let item = Arc::make_mut(&mut Arc::make_mut(&mut app.dock.board.items)[0]);
-    item.status = Status::Todo.as_str().into();
-    item.due_date = Some(due.into());
-    app.dock.board.set_mode(mode);
-    app.open_task_record("one", cx).unwrap();
-}
-
-#[cfg(target_os = "macos")]
-fn check_date_cell(ui: &Session<Visit>, key: Key, date: &str, expected: &str, color: u32) {
-    struct Cell(Rows);
-    impl App for Cell {
-        type Action = ();
-        fn view(&self) -> View<()> {
-            self.0.cell(0, appearance::theme()).unwrap()
-        }
-        fn update(&mut self, (): (), _: &mut Context<()>) {}
-    }
-    let node = ui.node(key).expect("tasks");
-    let Control::List { rows, .. } = &node.control else {
-        panic!("task rows")
-    };
-    assert_eq!(rows.items()[0].detail.as_deref(), Some(date));
-    let cell = Session::new(
-        Cell(rows.clone()),
-        node.bounds.width,
-        f64::from(rows.cell_height_at(0).unwrap()),
-    );
-    let due = &cell.node("due").expect("visible date").control;
-    assert_eq!(
-        due.name(),
-        expected,
-        "Render relative task dates using the local day"
-    );
-    let Control::Label {
-        style: Some(style), ..
-    } = due
-    else {
-        panic!("styled date")
-    };
-    assert_eq!(style.text.foreground, Some(peel::Rgb::from_hex(color)));
-}
+mod date_tests;
 
 #[cfg(target_os = "macos")]
 #[test]
-fn task_dates_board_shows_today_and_keeps_the_original_due_value() {
-    let mut ui = visit(|app, cx| dated_task(TaskViewMode::Board, "2026-12-21", app, cx));
-    let color = appearance::prose().palette.accent[3];
-    check_date_cell(&ui, "board-todo", "2026-12-21", "today", color);
-    assert_eq!(text(&ui, "task-detail-due"), "2026-12-21");
-    ui.resize(420., 800.);
-    check_date_cell(&ui, "board-todo", "2026-12-21", "today", color);
-}
-
-#[cfg(target_os = "macos")]
-#[test]
-fn task_dates_list_shows_tomorrow_and_keeps_the_original_due_value() {
-    let mut ui = visit(|app, cx| dated_task(TaskViewMode::List, "2026-12-22", app, cx));
-    let color = appearance::prose().palette.text[4];
-    check_date_cell(&ui, "task-list", "2026-12-22", "tomorrow", color);
-    assert_eq!(text(&ui, "task-detail-due"), "2026-12-22");
-    assert!(ui.input("task-detail-close", Input::Activate));
-    ui.resize(420., 800.);
-    check_date_cell(&ui, "task-list", "2026-12-22", "tomorrow", color);
-}
-
-#[cfg(target_os = "macos")]
-#[test]
-fn task_dates_schedule_the_next_local_midnight() {
-    let mut ui = visit(|app, cx| dated_task(TaskViewMode::Board, "2026-12-22", app, cx));
-    assert!(
-        ui.take_requests()
-            .iter()
-            .any(|r| r.key() == Some("task-midnight")),
-        "Update idle task dates at the next local midnight"
-    );
-}
-
-#[cfg(target_os = "macos")]
-#[test]
-fn task_dates_arm_on_first_due_edit_and_cancel_when_cleared() {
-    let mut ui = visit(|app, cx| app.open_task_record("one", cx).unwrap());
-    assert!(ui
-        .take_requests()
-        .iter()
-        .all(|r| r.key() != Some("task-midnight")));
-    assert!(ui.input("task-detail-due", Input::Edit("2026-12-31".into())));
-    let pending = ui
-        .take_requests()
-        .into_iter()
-        .find(|r| r.key() == Some("task-midnight"))
-        .expect("First dated task should schedule a midnight refresh");
-    assert!(ui.input("task-detail-due", Input::Edit(String::new())));
-    assert!(pending.run().is_none());
-}
-
-#[cfg(target_os = "macos")]
-#[test]
-fn task_dates_deferred_cells_keep_the_window_palette() {
+fn selected_task_drag_moves_keyboard_focus_to_the_matching_destination_row() {
+    use peel::RowPointer;
     let mut ui = visit(|app, cx| {
-        app.appearance = appearance::Desktop::from_saved(
-            &serde_json::json!({"scheme":"light","light_theme":"ocean"}),
-        );
-        dated_task(TaskViewMode::Board, "2026-12-21", app, cx);
+        let task = Arc::make_mut(&mut Arc::make_mut(&mut app.dock.board.items)[1]);
+        task.status = Status::Todo.as_str().into();
+        task.planning.recurrence = Some(bruhs_models::RecurrenceRule::Weekdays);
+        task.due_date = Some("2026-12-18".into());
+        app.open_task_record("two", cx).unwrap();
     });
-    let light = bruhs_ui::tokens::ThemeFamily::Ocean.palette(bruhs_ui::tokens::ThemeMode::Light);
-    check_date_cell(&ui, "board-todo", "2026-12-21", "today", light.accent[3]);
-    ui.resize(420., 800.);
-    check_date_cell(&ui, "board-todo", "2026-12-21", "today", light.accent[3]);
-    ui.resize(1280., 900.);
-    assert!(ui.input("task-mode-list", Input::Activate));
-    assert!(ui.input("task-search", Input::Edit("Task one".into())));
-    check_date_cell(&ui, "task-list", "2026-12-21", "today", light.accent[3]);
+    ui.resize(1600., 950.);
+    ui.take_focus();
+    let from = ui.node("board-todo").unwrap().bounds;
+    let to = ui.node("board-done-title").unwrap().bounds;
+    for cancel in [true, false] {
+        assert!(ui.row_pointer(RowPointer::Press(
+            "board-todo",
+            1,
+            from.x + 10.,
+            from.y + 10.
+        )));
+        assert!(ui.row_pointer(RowPointer::Move(to.x + 10., to.y + 10.)));
+        if cancel {
+            assert!(ui.row_pointer(RowPointer::Cancel));
+        }
+        assert!(ui.row_pointer(RowPointer::Release(to.x + 10., to.y + 10.)));
+        assert_eq!(text(&ui, "task-body"), "Task two");
+        assert_eq!(ui.model().0.dock.board.items.len(), 2);
+        if cancel {
+            assert_eq!(ui.node("board-todo").unwrap().selected, Some(1));
+            assert_eq!(ui.take_focus(), None);
+        }
+    }
+    assert_eq!(ui.node("board-todo").unwrap().selected, None);
+    assert_eq!(ui.node("board-done").unwrap().selected, Some(1));
+    assert_eq!(
+        ui.take_focus(),
+        Some("board-done"),
+        "Selected task drag left keyboard focus in the old column"
+    );
+    assert!(ui.input("board-done", Input::Activate));
+    assert!(ui.node("task-body").is_none());
+    assert!(ui.input("board-done", Input::Activate));
+    assert_eq!(text(&ui, "task-body"), "Task two");
+    ui.dispatch(edit(Edit::Drop(0, Status::Todo)));
+    assert_eq!(ui.take_focus(), None);
+    assert_eq!(text(&ui, "task-body"), "Task two");
+    assert_eq!(ui.node("board-done").unwrap().selected, Some(1));
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn returning_to_the_task_board_restores_the_open_card_for_the_keyboard() {
+    let mut ui = visit(|app, cx| app.open_task_record("two", cx).unwrap());
+    ui.resize(1600., 950.);
+    assert!(ui.input("task-body", Input::Edit("Edited second".into())));
+    assert!(ui.input("task-search", Input::Edit("Review".into())));
+    for page in [0, 1] {
+        assert!(ui.input("apps", Input::Activate));
+        assert!(ui.input("apps-list", Input::Open(page)));
+    }
+    assert_eq!(text(&ui, "task-body"), "Edited second");
+    assert_eq!(text(&ui, "task-search"), "Review");
+    assert_eq!(ui.node("board-done").unwrap().selected, Some(1));
+    assert_eq!(
+        ui.take_focus(),
+        Some("board-done"),
+        "Returning to Tasks bypassed the open card"
+    );
 }

@@ -893,6 +893,17 @@ pub(super) fn drag_card(
     cancel: bool,
     expected: &str,
 ) {
+    move_card(window, from, heading, cancel, expected);
+    assert!(find_control(window, "task-body").is_none());
+}
+
+pub(super) fn move_card(
+    window: &objc2_app_kit::NSWindow,
+    from: &str,
+    heading: &str,
+    cancel: bool,
+    expected: &str,
+) {
     use objc2_app_kit::{NSEvent, NSEventType, NSTableView};
     use objc2_foundation::NSPoint;
     let table = control(window, from)
@@ -922,5 +933,4 @@ pub(super) fn drag_card(
     }
     table.mouseUp(&mouse(NSEventType::LeftMouseUp, end));
     assert!(find_control(window, "peel-row-preview").is_none());
-    assert!(find_control(window, "task-body").is_none());
 }

@@ -407,6 +407,7 @@ fn main() -> std::io::Result<()> {
             Some("--task-details") => {
                 return task_details::run(args.next().expect("capture directory").into())
             }
+            Some("--task-return") => return task_planning::returning::run(args),
             Some("--task-planning") => {
                 return task_planning::run(args.next().expect("capture directory").into())
             }

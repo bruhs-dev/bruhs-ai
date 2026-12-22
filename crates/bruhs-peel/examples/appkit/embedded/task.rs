@@ -378,7 +378,20 @@ impl Fixture {
                         "Focus after returning to the saved task"
                     );
                     capture(w, dir, "task-run");
-                    w.setContentSize(NSSize::new(610., 570.));
+                    for width in [320., 354., 390., 420., 479., 480., 600., 610.] {
+                        w.setContentSize(NSSize::new(width, 570.));
+                        let title = control(w, "tasks-heading")
+                            .downcast::<NSTextField>()
+                            .expect("task heading");
+                        let available = title.visibleRect().size.width;
+                        let needed = title.intrinsicContentSize().width;
+                        println!("Tasks heading at {width}: {needed} in {available}");
+                        assert_eq!(title.stringValue().to_string(), "All tasks");
+                        assert!(needed > 0. && available >= needed - 1.);
+                        if width == 320. || width == 420. {
+                            capture(w, dir, &format!("task-run-{width}"));
+                        }
+                    }
                     assert!(w.makeFirstResponder(Some(&control(w, "task-agent-result"))));
                     assert!(key("task-agent-result"));
                     let list = control(w, "task-list")

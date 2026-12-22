@@ -70,6 +70,12 @@ impl Board {
 impl Sidebar {
     pub(crate) fn show_tasks(&mut self, cx: &mut Context<Action>) {
         self.enter_tasks(cx);
+        let board = &self.dock.board;
+        if cfg!(target_os = "macos") && board.columns.is_some() {
+            if let Some(target) = board.selected.and_then(|key| board.visible_in(key)) {
+                cx.focus_first_available(vec![target, "task-detail-title", "task-new"]);
+            }
+        }
         self.read_task_source(cx);
     }
     pub(in crate::dock) fn show_task_by_index(&mut self, index: u64, cx: &mut Context<Action>) {

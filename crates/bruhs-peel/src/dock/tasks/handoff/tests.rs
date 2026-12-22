@@ -699,3 +699,32 @@ fn returning_from_a_task_run_restores_the_owner_page_revision_and_route() {
     assert!(host.opened.lock().unwrap().is_empty());
     assert!(host.prepared.lock().unwrap().is_empty());
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn compact_task_filters_leave_room_for_the_full_heading_beside_window_buttons() {
+    let mut model = Sidebar::fixture();
+    model.title_inset = 88;
+    model.dock.board.handoff.host = Some(Arc::new(Fake::default()));
+    let mut ui = Session::with_scroll_areas(model, 1280., 900.);
+    open_task(&mut ui);
+    for width in [
+        610., 420., 320., 354., 390., 479., 480., 520., 599., 600., 639.,
+    ] {
+        ui.resize(width, 570.);
+        let heading = ui.node("tasks-heading").unwrap();
+        assert_eq!(heading.control.name(), "All tasks");
+        assert!(
+            heading.bounds.width >= 90.,
+            "The compact Tasks heading clips beside window controls at {width}: {:?}",
+            heading.bounds
+        );
+        for key in ["task-search", "task-project-menu", "task-hide", "task-new"] {
+            let r = ui.node(key).unwrap().bounds;
+            assert!(
+                r.x >= 0. && r.width >= 28. && r.x + r.width <= width,
+                "{width}: {key} {r:?}"
+            );
+        }
+    }
+}
