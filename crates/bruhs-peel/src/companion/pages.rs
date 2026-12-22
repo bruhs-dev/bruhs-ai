@@ -156,6 +156,7 @@ pub enum Event {
 pub(super) struct Pages {
     pub tab: Tab,
     pub connection: Option<Connection>,
+    pub(super) computer_selector: ButtonBinding,
     pub origin: Option<String>,
     pub appearance: Option<bool>,
     pub(super) sharing: bool,

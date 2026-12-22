@@ -137,6 +137,59 @@ fn complete_read(ui: &mut Session<Paired>) {
     assert!(ui.complete(result));
 }
 
+#[test]
+fn computer_selector_is_bound_to_the_open_catalog() {
+    let app = Paired::new(|| {
+        Ok(["Studio", "Office"]
+            .map(|name| {
+                Computer::new(name.into(), || {
+                    Ok(Catalog::new(
+                        vec![],
+                        Default::default(),
+                        |_, _| unreachable!(),
+                    ))
+                })
+            })
+            .into())
+    });
+    let mut ui = Session::with_scroll_areas(app, 390., 844.);
+    let mut previous = None;
+    for index in 0..2 {
+        assert!(ui.input("computers", Input::Activate));
+        complete_read(&mut ui);
+        let back = ui
+            .node("disconnect")
+            .unwrap()
+            .control
+            .button_binding()
+            .cloned();
+        let Control::List { rows, .. } = &ui.node("hosts").unwrap().control else {
+            panic!("expected a saved computer list")
+        };
+        let id = rows.items()[index].id;
+        assert!(ui.input("hosts", Input::Open(id)));
+        complete_read(&mut ui);
+        let selector = ui
+            .node("disconnect")
+            .unwrap()
+            .control
+            .button_binding()
+            .cloned();
+        assert!(
+            selector != back,
+            "the computer selector reused the chooser Back button"
+        );
+        assert!(
+            selector != previous,
+            "the selector kept the previous catalog"
+        );
+        ui.resize(430., 900.);
+        assert!(ui.node("disconnect").unwrap().control.button_binding() == selector.as_ref());
+        previous = selector;
+        assert!(ui.input("disconnect", Input::Activate));
+    }
+}
+
 fn resumed(host: Computer) -> Session<Paired> {
     let mut ui = Session::with_scroll_areas(
         Paired::new(|| panic!("unexpected list")).with_restore(move || Ok(Launch::Resume(host))),
