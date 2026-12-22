@@ -115,6 +115,19 @@ impl chat::GitHost for Host {
 }
 
 impl Backend for Host {
+    fn supports_databases(&self) -> bool {
+        true
+    }
+    fn database(
+        &self,
+        project: &str,
+        request: crate::panel::database::Command,
+    ) -> Result<crate::panel::database::Reply, String> {
+        assert_eq!(project, folder("project"));
+        assert!(matches!(request, crate::panel::database::Command::List));
+        Ok(crate::panel::database::Reply::Connections(Vec::new()))
+    }
+
     fn project_icon(&self, root: &str) -> Option<Vec<u8>> {
         assert_eq!(root, folder("project"));
         self.icon_reads.fetch_add(1, Ordering::Relaxed);
@@ -884,4 +897,32 @@ fn panel_turn_diff_respects_saved_word_wrap_and_keeps_independent_defaults() {
             snippets
         );
     }
+}
+
+#[test]
+fn apple_database_project_mode_switches_without_losing_folder_or_chat_draft() {
+    let host = Arc::new(Host::default());
+    let mut ui = Session::new(model(&host), 1280., 740.);
+    run(&mut ui, "worktree-repo-defaults");
+    assert!(ui.input("draft", Input::Edit("Orchard report".into())));
+    ui.dispatch(Action::Panel(Event::Open(Tool::Files)));
+    run(&mut ui, READ);
+    let src = row(&ui, "panel-files-list");
+    assert!(ui.input("panel-files-list", Input::Open(src)));
+    run(&mut ui, READ);
+    assert!(
+        ui.input("databases-mode", Input::Activate),
+        "missing Databases project mode"
+    );
+    run(&mut ui, "database-read");
+    assert!(ui.node("database-empty").is_some());
+    assert!(ui.node("panel-files-list").is_none());
+    assert!(ui.input("files-mode", Input::Activate));
+    run(&mut ui, READ);
+    assert_eq!(ui.model().panel.directory, "src");
+    assert_eq!(
+        ui.model().threads[&ui.model().current].draft,
+        "Orchard report"
+    );
+    assert!(ui.node("panel-files-list").is_some());
 }

@@ -16,7 +16,12 @@ use objc2_ui_kit::*;
 use std::{any::Any, cell::RefCell, collections::HashMap, io, rc::Rc};
 
 thread_local! {
+    static KEYBOARD_VISIBLE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     static TEXT_SCALE: std::cell::Cell<f64> = const { std::cell::Cell::new(1.) };
+}
+
+pub(super) fn keyboard_visible() -> bool {
+    KEYBOARD_VISIBLE.get()
 }
 
 pub(super) fn text_scale() -> f64 {
@@ -201,6 +206,7 @@ impl<M: App> Host<M> {
                 self.mounted.clear();
                 self.fills.clear();
                 self.scrolls.clear();
+                KEYBOARD_VISIBLE.set(false);
                 self.bounds = None;
                 return true;
             }
@@ -211,10 +217,11 @@ impl<M: App> Host<M> {
                     old_limit.map_or(inset.bottom, |limit| inset.bottom.min(f64::from(limit)));
                 let mut bottom = area.size.height - safe;
                 let keyboard = root.keyboardLayoutGuide().layoutFrame();
-                if keyboard.size.height > 0.
+                let visible = keyboard.size.height > 0.
                     && keyboard.origin.y > 0.
-                    && keyboard.origin.y < area.size.height - inset.bottom - 0.5
-                {
+                    && keyboard.origin.y < area.size.height - inset.bottom - 0.5;
+                let keyboard_changed = KEYBOARD_VISIBLE.replace(visible) != visible;
+                if visible {
                     bottom = bottom.min(keyboard.origin.y);
                 }
                 let bounds = CGRect::new(
@@ -233,10 +240,10 @@ impl<M: App> Host<M> {
                 let style = unsafe { traits.userInterfaceStyle() };
                 let changed = style != UIUserInterfaceStyle::Unspecified
                     && self.ui.set_system_dark(style == UIUserInterfaceStyle::Dark);
-                if !changed && !rescale && self.bounds == Some(bounds) {
+                if !changed && !rescale && !keyboard_changed && self.bounds == Some(bounds) {
                     return true;
                 }
-                if rescale && self.bounds == Some(bounds) {
+                if (rescale || keyboard_changed) && self.bounds == Some(bounds) {
                     self.ui.redraw();
                 }
                 self.bounds = Some(bounds);
@@ -441,8 +448,21 @@ pub(super) fn run<M: App>(_: &str, width: u16, height: u16, model: M) -> io::Res
         scrolls: HashMap::new(),
         bounds: None,
     });
+    let pending_layout = std::cell::Cell::new(false);
     HANDLER.replace(Some(Rc::new(move |event| {
-        host.try_borrow_mut().is_ok_and(|mut h| h.handle(event))
+        let Ok(mut host) = host.try_borrow_mut() else {
+            if matches!(event, Event::Layout) {
+                pending_layout.set(true);
+            }
+            return false;
+        };
+        let handled = host.handle(event);
+        if pending_layout.take() {
+            dispatch2::DispatchQueue::main().exec_async(|| {
+                send(Event::Layout);
+            });
+        }
+        handled
     })));
     crate::apple_alert::listen(|target| {
         send(Event::Alert(target));

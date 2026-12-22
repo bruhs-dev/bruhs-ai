@@ -31,6 +31,9 @@ mod creation;
 #[path = "appkit/crew.rs"]
 mod crew;
 #[cfg(target_os = "macos")]
+#[path = "appkit/database.rs"]
+mod database;
+#[cfg(target_os = "macos")]
 #[path = "appkit/dock.rs"]
 mod dock;
 #[cfg(target_os = "macos")]
@@ -51,6 +54,9 @@ mod local_inbox;
 #[cfg(target_os = "macos")]
 #[path = "appkit/media.rs"]
 mod media;
+#[cfg(target_os = "macos")]
+#[path = "appkit/meetings.rs"]
+mod meetings;
 #[cfg(target_os = "macos")]
 #[path = "appkit/mentions.rs"]
 mod mentions;
@@ -171,6 +177,9 @@ fn main() -> std::io::Result<()> {
                 )
             }
             Some("--fields") => return fields::run(args.next().expect("capture directory").into()),
+            Some("--meetings") => {
+                return meetings::run(args.next().expect("capture directory").into())
+            }
             Some("--move-in") => {
                 return move_in::run(args.next().expect("capture directory").into())
             }
@@ -185,6 +194,9 @@ fn main() -> std::io::Result<()> {
             }
             Some("--workbench") => {
                 return embedded::run(args.next().expect("capture directory").into())
+            }
+            Some("--database") => {
+                return database::run(args.next().expect("capture directory").into())
             }
             Some("--crew") => return crew::run(args.next().expect("capture directory").into()),
             Some("--automations") => {

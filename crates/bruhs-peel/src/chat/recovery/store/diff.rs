@@ -242,6 +242,18 @@ fn merge(
             }
             (Value::Array(items), Some(current)) if opens(current, '[') => {
                 let old = old.and_then(Value::as_array);
+                if name == "suppressed_events" {
+                    let removed: HashSet<_> = old
+                        .into_iter()
+                        .flatten()
+                        .filter(|entry| !items.contains(entry))
+                        .filter_map(Value::as_str)
+                        .collect();
+                    let mut exclusions: Vec<String> = serde_json::from_str(current.get())?;
+                    exclusions.retain(|event| !removed.contains(event.as_str()));
+                    edit.set_value(name, &exclusions)?;
+                    continue;
+                }
                 match records(old, items, current)? {
                     Some(merged) => edit.set(name, RawValue::from_string(merged)?),
                     None => edit.set(name, store::raw(value)?),

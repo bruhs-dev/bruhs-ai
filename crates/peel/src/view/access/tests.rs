@@ -214,3 +214,47 @@ fn disabled_fields_ignore_input_and_can_be_reenabled_in_place() {
     assert!(form.input("token", Input::Secret(SecretText::from("accepted"))));
     assert!(!form.input("name", Input::Activate));
 }
+
+#[test]
+fn arrow_actions_nudge_only_enabled_fields_that_opt_in() {
+    use crate::{input, list_box, Input, Item, Rows};
+
+    struct Form(Vec<i32>);
+    impl App for Form {
+        type Action = i32;
+        fn view(&self) -> crate::View<i32> {
+            column([
+                input("count", "Attendees", "2", |_| 0)
+                    .on_arrows(1, -1)
+                    .on_submit(2)
+                    .on_blur(3),
+                input("delay", "Delay", "60", |_| 0)
+                    .on_arrows(5, -5)
+                    .enabled(false),
+                input("title", "Title", "", |_| 0),
+                input("find", "Find", "", |_| 0)
+                    .on_arrows(9, -9)
+                    .navigates("choices"),
+                list_box(
+                    "choices",
+                    "Choices",
+                    Rows::new([Item::new(1, "A"), Item::new(2, "B")]).unwrap(),
+                    |_| 4,
+                ),
+            ])
+        }
+        fn update(&mut self, action: i32, _: &mut Context<i32>) {
+            self.0.push(action);
+        }
+    }
+    let mut ui = Session::new(Form(Vec::new()), 320., 360.);
+    assert!(!ui.input("title", Input::Up));
+    assert!(!ui.input("delay", Input::Down));
+    assert!(ui.input("count", Input::Up));
+    assert!(ui.input("count", Input::Down));
+    assert!(ui.input("count", Input::Activate));
+    assert!(ui.input("count", Input::Blur));
+    assert!(ui.input("find", Input::Down));
+    assert!(ui.input("find", Input::Activate));
+    assert_eq!(ui.model().0, [1, -1, 2, 3, 4]);
+}

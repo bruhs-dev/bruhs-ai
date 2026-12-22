@@ -136,7 +136,6 @@ struct Changes {
     scheduling: Option<Arc<bruhs_models::SchedulingPreferences>>,
     day_plan: Option<Option<Arc<super::dock::DayPlanReceipt>>>,
     width: Option<super::details::ChatWidth>,
-    wrap: Option<Option<bool>>,
     preferences: std::collections::BTreeMap<&'static str, serde_json::Value>,
     alerts: Option<crate::alerts::Preferences>,
     code: Option<crate::chat::CodePreferences>,
@@ -469,12 +468,6 @@ fn patch(bytes: &[u8], changes: &Changes, written: u64) -> serde_json::Result<Ve
     for (&section, edits) in &changes.preferences {
         let value = sidebar::preference_bytes(fields.get(section).copied(), edits)?;
         add(section, value);
-    }
-    if let Some(wrap) = changes.wrap {
-        add(
-            "fonts",
-            sidebar::wrap_bytes(fields.get("fonts").copied(), wrap)?,
-        );
     }
     if let Some(width) = changes.width {
         add("chat_width", serde_json::to_vec(&width)?);

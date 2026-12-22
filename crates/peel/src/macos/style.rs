@@ -41,6 +41,9 @@ pub fn select_with(view: &objc2_app_kit::NSTextView, fill: Rgb, ink: &NSColor) {
 pub fn font(style: TextStyle) -> Retained<NSFont> {
     let size = f64::from(style.size.max(1));
     match style.font {
+        Font::Installed(family, bold, italic) => {
+            super::typefaces::font(family, bold, italic, style.size.max(1))
+        }
         Font::System => NSFont::systemFontOfSize(size),
         Font::Bold => NSFont::boldSystemFontOfSize(size),
         Font::Monospace => NSFont::monospacedSystemFontOfSize_weight(size, 0.),

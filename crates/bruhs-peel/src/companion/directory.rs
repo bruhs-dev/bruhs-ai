@@ -164,6 +164,11 @@ impl Inbox {
                 views.push(inset(self.thread_list(bounds)));
             }
         }
+        self.with_navigation(views)
+    }
+
+    pub(super) fn with_navigation(&self, mut views: Vec<View<Action>>) -> View<Action> {
+        let p = crate::appearance::prose_for(self.mode);
         let mut tabs = vec![];
         for (key, title, icon, tab) in [
             ("threads", "Threads", asset!("message-square"), Tab::Threads),
@@ -173,14 +178,21 @@ impl Inbox {
             let active =
                 self.pages.tab == tab || (tab == Tab::Threads && self.pages.tab == Tab::Create);
             tabs.push(
-                button(key, title, Action::Page(Event::Switch(tab))).control_style(ControlStyle {
-                    text: text(if active { 0 } else { 3 }),
-                    image: Some(icon),
-                    icon_only: true,
-                    radius: 22,
-                    fill: active.then(|| Rgb::from_hex(p.palette.surface[2])),
-                    ..Default::default()
-                }),
+                button(key, title, Action::Page(Event::Switch(tab)))
+                    .toggled(active)
+                    .control_style(ControlStyle {
+                        text: TextStyle {
+                            foreground: Some(Rgb::from_hex(
+                                p.palette.text[if active { 0 } else { 3 }],
+                            )),
+                            ..p.body
+                        },
+                        image: Some(icon),
+                        icon_only: true,
+                        radius: 22,
+                        fill: active.then(|| Rgb::from_hex(p.palette.surface[2])),
+                        ..Default::default()
+                    }),
             );
         }
         views.push(spacer().height(10));

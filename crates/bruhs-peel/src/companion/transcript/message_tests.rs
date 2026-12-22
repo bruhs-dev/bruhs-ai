@@ -1231,3 +1231,99 @@ fn phone_default_model_button_fits_its_mark_and_label() {
     );
     assert!(model.bounds.x + model.bounds.width <= ui.node("thread-options").unwrap().bounds.x);
 }
+
+fn streaming_reply(ui: &mut Session<Inbox>) -> MobileThreadSnapshot {
+    let Some(History::Ready(page)) = &ui.model().history else {
+        panic!("loaded thread")
+    };
+    let mut next = page.source().clone();
+    let reply = &mut next.messages[1];
+    reply.streaming = true;
+    reply.text = "Route\n\n```rust\nlet city = \"京都\";".into();
+    reply.full_bytes = reply.text.len();
+    ui.dispatch(Action::Read(0, None, Some(Arc::new(next.clone()))));
+    press(ui, "Bruhs, streaming,");
+    assert!(ui.node("copy-message").is_some());
+    next
+}
+
+#[test]
+fn streaming_actions_follow_an_appended_reply_across_reference_changes() {
+    let mut ui = phone(true, "");
+    let mut next = streaming_reply(&mut ui);
+    let Some(History::Ready(page)) = &ui.model().history else {
+        panic!("loaded thread")
+    };
+    let old = page.snapshot();
+    let Control::Button { action, .. } = &ui.node("quote-message").unwrap().control else {
+        panic!("quote")
+    };
+    let stale = action.clone();
+    let reply = &mut next.messages[1];
+    reply.reference = "second".into();
+    reply.text.push_str("\n```");
+    reply.full_bytes = reply.text.len();
+    ui.dispatch(Action::Read(0, None, Some(Arc::new(next.clone()))));
+    assert!(
+        ui.node("copy-message").is_some(),
+        "streaming update dismissed the message actions"
+    );
+    let Some(History::Ready(page)) = &ui.model().history else {
+        panic!("loaded thread")
+    };
+    assert_eq!(page.snapshot().appended_since(&old), Some(old.byte_len()));
+    ui.dispatch(stale);
+    assert!(ui.node("quote-message").is_some());
+    assert!(ui.input("quote-message", Input::Activate));
+    let Control::Editor { value, .. } = &ui.node("message").unwrap().control else {
+        panic!("composer")
+    };
+    assert_eq!(
+        value,
+        "> Route\n> \n> ```rust\n> let city = \"京都\";\n> ```\n\n"
+    );
+    press(&mut ui, "Bruhs, streaming,");
+    let reply = &mut next.messages[1];
+    reply.reference = "final".into();
+    reply.streaming = false;
+    ui.dispatch(Action::Read(0, None, Some(Arc::new(next))));
+    assert!(ui.node("copy-message").is_none());
+    assert!(target(&ui, "Quote message").is_some());
+}
+
+#[test]
+fn streaming_copy_feedback_does_not_claim_a_completed_reply() {
+    let mut ui = phone(false, "");
+    let mut next = streaming_reply(&mut ui);
+    assert!(ui.input("copy-message", Input::Activate));
+    let reply = &mut next.messages[1];
+    reply.text.push_str("\n```");
+    reply.full_bytes = reply.text.len();
+    reply.streaming = false;
+    ui.dispatch(Action::Read(0, None, Some(Arc::new(next))));
+    assert!(
+        target(&ui, "Copied").is_none(),
+        "completed reply claimed an earlier partial copy"
+    );
+}
+
+#[test]
+fn streaming_actions_never_follow_replaced_messages() {
+    for change in 0..5 {
+        let mut ui = phone(true, "");
+        let mut next = streaming_reply(&mut ui);
+        let reply = &mut next.messages[1];
+        reply.text.push_str(" more");
+        reply.full_bytes = reply.text.len();
+        reply.reference = "next".into();
+        match change {
+            0 => reply.text.replace_range(..5, "Guide"),
+            1 => reply.at_ms = Some(2),
+            2 => reply.byte_offset = 1,
+            3 => reply.index += 1,
+            _ => next.messages[0].reference = "replacement".into(),
+        }
+        ui.dispatch(Action::Read(0, None, Some(Arc::new(next))));
+        assert!(ui.node("copy-message").is_none());
+    }
+}

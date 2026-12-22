@@ -421,10 +421,9 @@ pub fn desktop_with_files(
     {
         sidebar.alerts.prefs = prefs;
     }
-    sidebar
-        .dock
-        .voice
-        .attach(services.voice, services.voice_devices);
+    let dock = &mut sidebar.dock;
+    dock.voice.attach(services.voice, services.voice_devices);
+    dock.meetings.audio = services.meeting_audio;
     if let Some(rules) = services
         .shortcuts
         .filter(|_| sidebar.keybindings.saved().is_none())

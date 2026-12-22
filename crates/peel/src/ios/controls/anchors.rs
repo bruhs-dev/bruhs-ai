@@ -61,6 +61,11 @@ impl Anchors {
                     label = b.style.accessibility_label.as_deref().unwrap_or(label);
                 }
                 button.setAccessibilityLabel(Some(&NSString::from_str(label)), mtm);
+                if let Some(open) = a.expanded {
+                    super::super::cells::set_expansion(&button, Some(open));
+                    let value = NSString::from_str(if open { "Expanded" } else { "Collapsed" });
+                    button.setAccessibilityValue(Some(&value), mtm);
+                }
                 // SAFETY: Mounted retains this delegate, which implements
                 // peelTextPress: for UIButton senders, while the view is live.
                 unsafe {

@@ -99,6 +99,7 @@ pub(super) struct Dock {
     settings: settings::Settings,
     keyboard: Option<keyboard::Keyboard>,
     pub(crate) voice: settings::voice::Voice,
+    pub(crate) meetings: settings::meetings::Capture,
     pub(crate) code: settings::code::Code,
     pub(crate) trusted: settings::trusted::Folders,
     pub(crate) roles: settings::roles::Editor,

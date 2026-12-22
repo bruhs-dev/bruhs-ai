@@ -44,7 +44,7 @@ impl Editor {
 
 impl Panel {
     pub(crate) fn choosing_editor(&self) -> bool {
-        self.editor.files || self.editor.picker.is_some()
+        self.editor.files || self.editor.picker.is_some() || self.database.editing()
     }
 
     pub(super) fn editor_dialog(&self, bounds: Rect) -> Option<Dialog<Action>> {

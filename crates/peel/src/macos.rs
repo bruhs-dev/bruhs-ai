@@ -25,6 +25,8 @@ mod reveal_field;
 mod rows;
 mod scrollbar;
 mod style;
+mod typefaces;
+pub(crate) use typefaces::font_names;
 mod transfer;
 #[cfg(feature = "webview")]
 pub(super) mod web;

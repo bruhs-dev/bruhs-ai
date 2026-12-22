@@ -455,6 +455,11 @@ impl<M: App> Session<M> {
                 Control::Editor {
                     arrows: Some(actions),
                     ..
+                }
+                | Control::Field {
+                    target: None,
+                    arrows: Some(actions),
+                    ..
                 },
                 key @ (Input::Up | Input::Down),
             ) => actions[usize::from(matches!(key, Input::Down))].clone(),

@@ -228,6 +228,7 @@ pub mod keys {
         "calendar_events",
         "google_events",
         "meeting_notes",
+        "meeting_prefs",
         "meeting_folders",
         "knowledge_documents",
         "source_clips",

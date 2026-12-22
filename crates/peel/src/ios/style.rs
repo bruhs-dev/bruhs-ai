@@ -130,6 +130,11 @@ impl Reading {
     }
 }
 
+fn follows_end(view: &UITextView) -> bool {
+    view.contentOffset().y + view.bounds().size.height >= view.contentSize().height - 1.
+        && view.selectedTextRange().is_none_or(|s| s.isEmpty())
+}
+
 pub(super) fn fit_buttons<A>(
     view: &UITextView,
     text: &TextSnapshot,
@@ -168,7 +173,8 @@ pub(super) fn fit_buttons<A>(
     if active == *previous && (!layout_changed || active.is_empty()) {
         return false;
     }
-    let reading = Reading::capture(view, text, text);
+    let follow = layout_changed && !text.starts_at_top() && follows_end(view);
+    let reading = (!follow).then(|| Reading::capture(view, text, text));
     let storage = view.textStorage();
     for &start in previous.union(&active) {
         let Some((run, mut p)) = compact(start) else {
@@ -187,7 +193,13 @@ pub(super) fn fit_buttons<A>(
         );
     }
     *previous = active;
-    reading.restore(view);
+    if let Some(reading) = reading {
+        reading.restore(view);
+    } else {
+        view.layoutIfNeeded();
+        let bottom = (view.contentSize().height - view.bounds().size.height).max(0.);
+        view.setContentOffset(CGPoint::new(0., bottom));
+    }
     true
 }
 
@@ -240,9 +252,7 @@ pub fn document(
     }
     let selection = view.selectedTextRange();
     let storage = view.textStorage();
-    let visible = view.contentOffset().y + view.bounds().size.height;
-    let at_bottom = visible >= view.contentSize().height - 1.;
-    let follow = at_bottom && selection.as_ref().is_none_or(|s| s.isEmpty());
+    let follow = follows_end(view);
     let reveal_start = next.starts_at_top()
         && previous.is_some_and(|old| next.utf16_len() > old.utf16_len())
         && selection.as_ref().is_none_or(|s| s.isEmpty());

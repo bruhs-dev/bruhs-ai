@@ -127,6 +127,7 @@ pub struct DesktopServices {
     pub(super) thread_notifications: Option<crate::alerts::Preferences>,
     pub(super) voice: Option<VoiceSettings>,
     pub(super) voice_devices: Option<Arc<dyn VoiceDevices>>,
+    pub(crate) meeting_audio: Option<crate::dock::settings::meetings::Audio>,
     pub(crate) runtimes: Option<std::sync::Arc<dyn super::RuntimeHost>>,
     pub(crate) runtime_models: Option<std::sync::Arc<dyn super::RuntimeModelHost>>,
     pub(crate) workbench: Option<std::sync::Arc<dyn super::WorkbenchHost>>,
@@ -173,6 +174,7 @@ impl DesktopServices {
     /// Choose initial line wrapping for reply snippets and review diffs.
     #[must_use]
     pub fn with_saved_fonts(mut self, saved: Option<&serde_json::Value>) -> Self {
+        self.themes.fonts = saved.cloned();
         self.appearance = self.appearance.with_fonts(saved);
         self
     }
@@ -225,6 +227,7 @@ impl DesktopServices {
             panel: None,
             voice: None,
             voice_devices: None,
+            meeting_audio: None,
             runtimes: None,
             runtime_models: None,
             workbench: None,
@@ -422,6 +425,7 @@ impl From<FileStore> for DesktopServices {
             panel: None,
             voice: None,
             voice_devices: None,
+            meeting_audio: None,
             runtimes: None,
             runtime_models: None,
             workbench: None,

@@ -92,8 +92,17 @@ fn root(state: &Workspace) -> serde_json::Result<Map<String, Value>> {
     if let Some(prefs) = &state.browser_preferences {
         put("browser_preferences", prefs.clone());
     }
+    let mut fonts = state
+        .theme_edits
+        .get("fonts")
+        .and_then(Value::as_object)
+        .cloned()
+        .unwrap_or_default();
     if let Some(wrapping) = state.fonts {
-        put("fonts", to(&wrapping)?);
+        fonts.insert("wrap".into(), to(&wrapping.wrap)?);
+    }
+    if !fonts.is_empty() {
+        put("fonts", Value::Object(fonts));
     }
     if let Some(prefs) = &state.thread_notifications {
         put("thread_notifications", to(prefs)?);
@@ -148,6 +157,9 @@ fn root(state: &Workspace) -> serde_json::Result<Map<String, Value>> {
         extras.placement.write_root(&mut root);
         if let Some(collapsed) = &extras.collapsed {
             root.insert("labs_sidebar".into(), json!({"collapsed":collapsed}));
+        }
+        if let Some(prefs) = &extras.meetings {
+            root.insert("meeting_prefs".to_owned(), to(prefs)?);
         }
         if let Some(roles) = &extras.roles {
             root.insert("roles".to_owned(), roles.clone());

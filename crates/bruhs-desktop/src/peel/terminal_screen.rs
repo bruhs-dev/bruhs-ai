@@ -45,7 +45,10 @@ fn color(color: Color, colors: &Colors, bold: bool) -> Rgb {
         _ => Rgb::from_hex(DEFAULT_FOREGROUND),
     }
 }
-fn font(flags: Flags) -> Font {
+fn font(flags: Flags, family: Option<peel::FontFamily>) -> Font {
+    if let Some(family) = family {
+        return family.face(flags.contains(Flags::BOLD), flags.contains(Flags::ITALIC));
+    }
     Font::Embedded(if flags.contains(Flags::BOLD) {
         include_bytes!("../../assets/fonts/MonaspaceNeon-Bold.otf")
     } else if flags.contains(Flags::ITALIC) {
@@ -55,12 +58,16 @@ fn font(flags: Flags) -> Font {
     })
 }
 
-pub(super) fn render<T: EventListener>(term: &Term<T>, id: &DocumentId) -> TextSnapshot {
+pub(super) fn render<T: EventListener>(
+    term: &Term<T>,
+    id: &DocumentId,
+    family: Option<peel::FontFamily>,
+) -> TextSnapshot {
     let mut out = TextBuffer::for_document(id);
     let grid = term.renderable_content();
     let mut run = String::new();
     let mut style = TextStyle {
-        font: font(Flags::empty()),
+        font: font(Flags::empty(), family),
         size: 12,
         ..Default::default()
     };
@@ -91,7 +98,7 @@ pub(super) fn render<T: EventListener>(term: &Term<T>, id: &DocumentId) -> TextS
             bg = color(Color::Named(NamedColor::Cursor), grid.colors, false);
         }
         let next = TextStyle {
-            font: font(flags),
+            font: font(flags, family),
             size: 12,
             foreground: Some(fg),
             background: (bg != BG).then_some(bg),
@@ -119,7 +126,7 @@ pub(super) fn render<T: EventListener>(term: &Term<T>, id: &DocumentId) -> TextS
                 out.push_styled(&run, style);
                 run.clear();
                 style = TextStyle {
-                    font: font(Flags::empty()),
+                    font: font(Flags::empty(), family),
                     size: 12,
                     ..Default::default()
                 };

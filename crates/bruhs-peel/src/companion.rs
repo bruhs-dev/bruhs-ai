@@ -417,6 +417,10 @@ impl App for Inbox {
             return opening.view();
         }
         if let Some(view) = self.pages.creation_picker() {
+            #[cfg(target_os = "ios")]
+            if self.phone_layout() {
+                return self.with_navigation(vec![view]);
+            }
             return view;
         }
         if let Some(view) = self.prompts_view() {

@@ -8,17 +8,60 @@ pub enum Font {
     Monospace,
     /// A single OpenType or TrueType face owned by the application.
     Embedded(&'static [u8]),
+    #[cfg(all(target_os = "macos", feature = "native"))]
+    Installed(FontFamily, bool, bool),
 }
 
 impl PartialEq for Font {
     fn eq(&self, other: &Self) -> bool {
         match (self, other) {
+            #[cfg(all(target_os = "macos", feature = "native"))]
+            (Self::Installed(a, b, i), Self::Installed(x, y, z)) => (a, b, i) == (x, y, z),
             (Self::Embedded(a), Self::Embedded(b)) => std::ptr::eq(*a, *b),
             _ => std::mem::discriminant(self) == std::mem::discriminant(other),
         }
     }
 }
 impl Eq for Font {}
+
+/// A family in the native font catalog. Resolve saved names before using them.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct FontFamily(&'static str);
+
+impl FontFamily {
+    /// Installed families available at first use. An empty list keeps bundled faces.
+    pub fn available() -> &'static [Self] {
+        #[cfg(all(target_os = "macos", feature = "native"))]
+        {
+            static FAMILIES: std::sync::OnceLock<Vec<FontFamily>> = std::sync::OnceLock::new();
+            FAMILIES.get_or_init(|| crate::macos::font_names().iter().map(|s| Self(s)).collect())
+        }
+        #[cfg(not(all(target_os = "macos", feature = "native")))]
+        {
+            &[]
+        }
+    }
+
+    pub fn name(self) -> &'static str {
+        self.0
+    }
+
+    pub fn face(self, bold: bool, italic: bool) -> Font {
+        #[cfg(all(target_os = "macos", feature = "native"))]
+        {
+            Font::Installed(self, bold, italic)
+        }
+        #[cfg(not(all(target_os = "macos", feature = "native")))]
+        {
+            let _ = italic;
+            if bold {
+                Font::Bold
+            } else {
+                Font::System
+            }
+        }
+    }
+}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub struct TextStyle {

@@ -164,6 +164,12 @@ pub(super) fn restore(
         sidebar.panel.preferred_width = Some(width);
     }
     sidebar.panel.folder_opener = field(&root, "thread_folder_opener");
+    sidebar.dock.meetings.loaded = true;
+    sidebar.dock.meetings.prefs = if present(root.get("meeting_prefs")).is_some() {
+        field(&root, "meeting_prefs")
+    } else {
+        Some(Arc::default())
+    };
     #[derive(serde::Deserialize)]
     struct Browser {
         auto_show_floating_preview: Option<bool>,

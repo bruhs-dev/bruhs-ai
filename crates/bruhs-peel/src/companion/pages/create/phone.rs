@@ -12,12 +12,22 @@ use bruhs_models::num::ToIntSaturating;
 impl Inbox {
     pub(in crate::companion) fn new_thread(&self, bounds: Rect) -> View<Action> {
         let draft = &self.pages.draft;
-        let content = if self.pages.models.is_some() || draft.choosing {
+        let picking = self.pages.models.is_some() || draft.choosing;
+        let tab_bar = picking || !peel::ios_keyboard_visible();
+        let content = if picking {
             self.pages.view(false, self.capture.active()).padding(16)
         } else {
-            self.creation_form(bounds)
+            let mut form = bounds;
+            if tab_bar {
+                form.height = (form.height - 66.).max(0.);
+            }
+            self.creation_form(form)
         };
-        row([spacer(), content.width(760), spacer()]).gap(0)
+        if tab_bar {
+            self.with_navigation(vec![content])
+        } else {
+            row([spacer(), content.width(760), spacer()]).gap(0)
+        }
     }
 
     fn creation_form(&self, bounds: Rect) -> View<Action> {
@@ -31,7 +41,7 @@ impl Inbox {
             .map_or("Computer", |c| c.host.as_str());
         let ink = Rgb::from_hex(p.palette.text[2]);
         let small = TextStyle {
-            size: scaled(14).min(18),
+            size: scaled(14).min(if inline_composer(bounds) { 18 } else { 25 }),
             foreground: Some(ink),
             ..p.body
         };
@@ -57,37 +67,52 @@ impl Inbox {
                 || project.to_owned(),
                 |branch| format!("{project} · {branch}"),
             );
+        let navigation = |icon| ControlStyle {
+            image: Some(icon),
+            icon_only: true,
+            text: small,
+            fill: Some(theme.surface),
+            radius: 22,
+            border: Some(Rgb::from_hex(p.palette.surface[2])),
+            ..Default::default()
+        };
+        let max_width = (bounds.width * 0.58).to_u16_saturating();
+        let host_width = small_action_width(host, small.size)
+            .saturating_add(58)
+            .clamp(44, max_width.max(44));
         let mut views = vec![
             spacer().height(4),
             row([
                 spacer().width(12),
-                self.icon_action(
-                    "back",
-                    "Back",
-                    asset!("chevron-left"),
-                    Action::Page(Event::Switch(Tab::Threads)),
-                ),
+                button("back", "Back", Action::Page(Event::Switch(Tab::Threads)))
+                    .width(44)
+                    .height(44)
+                    .control_style(navigation(asset!("chevron-left"))),
+                spacer(),
                 button(
                     "creation-host",
                     host,
                     Action::Page(Event::Picker(Some(Picker::Computer))),
                 )
                 .enabled(idle)
+                .width(host_width)
+                .height(44)
                 .control_style(ControlStyle {
                     image: Some(asset!("chevron-down")),
+                    fill: Some(theme.surface),
+                    border: Some(Rgb::from_hex(p.palette.surface[2])),
+                    radius: 22,
                     trailing: true,
                     text: small,
                     centered: true,
                     accessibility_label: Some(format!("Choose computer, {host}")),
                     ..Default::default()
                 }),
-                self.icon_action(
-                    "choose-project",
-                    "Choose a project",
-                    asset!("folder"),
-                    choose.clone(),
-                )
-                .enabled(draft.ready && idle),
+                button("choose-project", "Choose a project", choose.clone())
+                    .width(44)
+                    .height(44)
+                    .control_style(navigation(asset!("folder")))
+                    .enabled(draft.ready && idle),
                 spacer().width(12),
             ])
             .height(44)
@@ -163,10 +188,21 @@ impl Inbox {
                     .height(36),
             );
         }
-        let editor = editor("draft", "Ask anything", 1, &draft.text, |text| {
-            Action::Page(Event::Create(Edit::Text(text)))
-        })
-        .control_style(self.composer_style(bounds));
+        let compact = writable
+            && draft.pull.is_none()
+            && draft.text.is_empty()
+            && !peel::ios_keyboard_visible()
+            && bounds.width / peel::ios_text_scale() >= 330.;
+        let field = || {
+            let mut style = self.composer_style(bounds);
+            if compact {
+                style.text_padding = Some((6, 10));
+            }
+            editor("draft", "Ask anything", 1, &draft.text, |text| {
+                Action::Page(Event::Create(Edit::Text(text)))
+            })
+            .control_style(style)
+        };
         let mut actions = Vec::new();
         let mut width = 0;
         let device = writable
@@ -177,14 +213,29 @@ impl Inbox {
                 .is_some_and(|c| c.device_inputs.is_some());
         if writable && draft.pull.is_none() {
             actions.push(
-                self.icon_action(
+                button(
                     "creation-tools",
-                    "Add to thread",
-                    asset!("paperclip"),
+                    "+",
                     Action::Page(Event::Picker(Some(Picker::Tools))),
                 )
-                .enabled(idle),
+                .width(44)
+                .height(44)
+                .enabled(idle)
+                .control_style(ControlStyle {
+                    text: TextStyle { size: 24, ..small },
+                    accessibility_label: Some("Add to thread".to_owned()),
+                    radius: 22,
+                    fill: Some(overlay(
+                        theme.surface,
+                        Rgb::from_hex(p.palette.text[0]),
+                        if theme.dark { 5 } else { 4 },
+                    )),
+                    ..Default::default()
+                }),
             );
+            if compact {
+                actions.push(field().height(44));
+            }
             width += 48;
         }
         if draft.pull.is_none() {
@@ -201,26 +252,31 @@ impl Inbox {
                 button("model", name, Action::Page(Event::LoadModels))
                     .enabled(draft.destination_ready() && idle)
                     .height(44)
-                    .width(item_width)
+                    .width(if compact { 44 } else { item_width })
                     .control_style(ControlStyle {
                         text: small,
-                        icon_only: item_width < 90,
-                        image: model
-                            .and_then(|m| rows::logo(m.provider))
-                            .or(Some(asset!("bot"))),
+                        icon_only: compact || item_width < 90,
+                        image: model.and_then(|m| rows::logo(m.provider)).or(Some(Raster {
+                            scale: std::num::NonZeroU8::new(5).expect("20 point model icon"),
+                            ..asset!("bot")
+                        })),
                         accessibility_label: Some(format!("Choose model, {label}")),
                         radius: 22,
-                        fill: Some(overlay(
-                            theme.surface,
-                            Rgb::from_hex(p.palette.text[0]),
-                            if theme.dark { 5 } else { 4 },
-                        )),
+                        fill: (!compact).then(|| {
+                            overlay(
+                                theme.surface,
+                                Rgb::from_hex(p.palette.text[0]),
+                                if theme.dark { 5 } else { 4 },
+                            )
+                        }),
                         ..Default::default()
                     }),
             );
             width += item_width;
         }
-        actions.push(spacer());
+        if !compact {
+            actions.push(spacer());
+        }
         if device && draft.pull.is_none() {
             let (title, icon) = self.capture.control();
             actions.push(
@@ -240,6 +296,28 @@ impl Inbox {
             );
             width += 48;
         }
+        if compact {
+            let ring = if theme.dark {
+                Rgb(255, 255, 255)
+            } else {
+                Rgb(0, 0, 0)
+            };
+            let content = row(actions)
+                .gap(0)
+                .padding(5)
+                .background(theme.surface)
+                .corner_radius(27);
+            let capsule = column([content])
+                .padding(1)
+                .background(overlay(theme.surface, ring, 15))
+                .corner_radius(28);
+            views.push(
+                row([spacer().width(16), capsule, spacer().width(16)])
+                    .gap(0)
+                    .height(56),
+            );
+            return column(views).gap(0);
+        }
         if writable {
             let active = idle
                 && !self.pages.failed
@@ -252,7 +330,7 @@ impl Inbox {
                 ("create-send", "Send")
             };
             let button_width = if pull {
-                small_action_width(title, small.size) + 24
+                small_action_width(title, small.size).saturating_add(24)
             } else {
                 44
             };
@@ -280,8 +358,10 @@ impl Inbox {
             );
             width += button_width + 8;
         }
-        views.push(self.composer_surface(bounds, editor, actions, width));
-        views.push(spacer().height(8));
+        views.push(self.composer_surface(bounds, field(), actions, width));
+        if peel::ios_keyboard_visible() {
+            views.push(spacer().height(8));
+        }
         column(views).gap(0)
     }
 }

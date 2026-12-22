@@ -38,6 +38,15 @@ fn event(id: &Identity, kind: Kind) -> Action {
     })
 }
 
+fn action_icon(text: TextStyle, image: Raster) -> ControlStyle {
+    ControlStyle {
+        text,
+        image: Some(image),
+        icon_only: true,
+        ..Default::default()
+    }
+}
+
 pub(super) struct Anchor {
     pub ordinal: usize,
     pub author: &'static str,
@@ -65,6 +74,31 @@ impl Menu {
         }
     }
 
+    pub fn reconcile(
+        &mut self,
+        previous: &MobileThreadSnapshot,
+        next: &MobileThreadSnapshot,
+        continued: bool,
+    ) {
+        let retain = |id: Identity, follow: bool| {
+            if previous.thread.id != next.thread.id {
+                return None;
+            }
+            let old = previous.messages.iter().find(|m| id.matches(m))?;
+            if follow && continued && previous.messages.last().is_some_and(|m| id.matches(m)) {
+                return next.messages.last().map(Identity::from);
+            }
+            let new = next.messages.iter().find(|m| id.matches(m))?;
+            (old.text == new.text
+                && old.role == new.role
+                && old.byte_offset == new.byte_offset
+                && old.at_ms == new.at_ms)
+                .then_some(id)
+        };
+        self.expanded = self.expanded.take().and_then(|id| retain(id, true));
+        self.copied = self.copied.take().and_then(|id| retain(id, false));
+    }
+
     pub fn append(&mut self, page: &MobileThreadSnapshot, end: usize, mode: ThemeMode) {
         if let Some(last) = self.anchors.last_mut() {
             last.body.end = end;
@@ -85,11 +119,10 @@ impl Menu {
             let id = Identity::from(m);
             let status = if m.streaming { ", streaming" } else { "" };
             let label = format!("{}{status}, {}. Message actions", anchor.author, m.text);
-            targets.push(TextAction::new(
-                anchor.body.clone(),
-                label,
-                event(&id, Kind::Toggle),
-            ));
+            let expanded = self.expanded.as_ref() == Some(&id);
+            let mut body = TextAction::new(anchor.body.clone(), label, event(&id, Kind::Toggle));
+            body.expanded = Some(expanded);
+            targets.push(body);
             let Some(line) = &anchor.meta else { continue };
             let trailing = m.role == "user";
             if let Some(full) = &anchor.full_line {
@@ -107,7 +140,7 @@ impl Menu {
                     }),
                 );
             }
-            if self.expanded.as_ref() == Some(&id) {
+            if expanded {
                 let mut icon = |name: &str, kind, image, offset| {
                     targets.push(
                         TextAction::new(line.clone(), name, event(&id, kind)).button(
@@ -115,12 +148,7 @@ impl Menu {
                                 width: Some(44),
                                 offset,
                                 trailing,
-                                style: ControlStyle {
-                                    text: theme.secondary,
-                                    image: Some(image),
-                                    icon_only: true,
-                                    ..Default::default()
-                                },
+                                style: action_icon(theme.secondary, image),
                             },
                         ),
                     );
@@ -254,13 +282,27 @@ impl Transcript {
             .messages
             .iter()
             .find(|m| m.streaming && id.matches(m))?;
-        let mut buttons =
-            vec![button("copy-message", "Copy message", event(id, Kind::Copy)).height(44)];
+        let text = appearance::theme_for(self.mode).secondary;
+        let action = |key, name: &str, kind, image| {
+            button(key, name, event(id, kind))
+                .width(44)
+                .height(44)
+                .control_style(action_icon(text, image))
+        };
+        let mut buttons = vec![
+            spacer().width(16),
+            action("copy-message", "Copy message", Kind::Copy, asset!("copy")),
+        ];
         if self.menu.quote {
-            buttons
-                .push(button("quote-message", "Quote message", event(id, Kind::Quote)).height(44));
+            buttons.push(action(
+                "quote-message",
+                "Quote message",
+                Kind::Quote,
+                asset!("message-square"),
+            ));
         }
-        Some(row(buttons).height(44))
+        buttons.push(spacer());
+        Some(row(buttons).gap(0).height(44))
     }
 }
 

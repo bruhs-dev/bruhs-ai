@@ -1,6 +1,7 @@
 //! The right panel belongs to the window. Project reads are scoped to the
 //! active root, while the task registry and terminal tabs span projects.
 mod branch;
+pub mod database;
 mod diff;
 mod editor;
 mod file;
@@ -78,6 +79,18 @@ pub struct Server {
 
 /// Reads run on a worker. The registry future waits for a change without a timer.
 pub trait Backend: Send + Sync + 'static {
+    /// Offer project-scoped database browsing through the local owner service.
+    fn supports_databases(&self) -> bool {
+        false
+    }
+    /// Execute a database request for an already verified project on a worker.
+    fn database(
+        &self,
+        _project: &str,
+        _request: database::Command,
+    ) -> Result<database::Reply, String> {
+        Err("Databases are unavailable.".into())
+    }
     /// Return a small PNG from a trusted local checkout without contacting a remote.
     fn project_icon(&self, _root: &str) -> Option<Vec<u8>> {
         None
@@ -159,6 +172,7 @@ pub(super) enum Tool {
 pub(super) enum Event {
     Resize(peel::DividerEvent),
     Toggle(Option<Tool>),
+    Database(database::Edit),
     Preview(preview::Change),
     Link(links::Change),
     Pull(pull::Change),
@@ -215,6 +229,7 @@ pub(super) struct Panel {
     pub open: bool,
     pub(super) adding: bool,
     active: Tool,
+    database: Box<database::Browser>,
     preview: preview::State,
     #[cfg(target_os = "macos")]
     pub(crate) removing_profile: Option<(bruhs_models::Uuid, Option<u64>)>,
@@ -377,6 +392,7 @@ impl Panel {
         if !self.preview_open() {
             self.preview.deactivate(cx);
         }
+        self.database.reset(self.service.as_ref(), cx);
         self.editor.clear(cx);
         self.changes.clear(self.open && self.active == Tool::Diff);
         self.review.menu = None;
@@ -679,7 +695,7 @@ impl Sidebar {
             p.review = diff::Review::for_thread(thread.key);
         }
         if !changed {
-            if switched && p.open && p.active == Tool::Diff {
+            if switched && p.open && (p.active == Tool::Diff || p.database.active) {
                 self.read_panel(cx);
             }
             return;
@@ -862,6 +878,7 @@ impl Sidebar {
             Event::PullsChecked(results) => self.pulls_checked(&results, cx),
             Event::Pull(change) => self.pull_changed(change, service, cx),
             Event::Link(change) => self.follow_link(change, service, cx),
+            Event::Database(event) => self.database_event(event, service, cx),
             Event::Preview(event) => {
                 if self.panel.open && self.panel.active == Tool::Preview {
                     self.panel.preview.update(event, service, cx);

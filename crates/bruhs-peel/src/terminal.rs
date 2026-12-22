@@ -55,6 +55,7 @@ pub trait Shell {
     fn phone_input(&mut self, _session: Uuid, _input: &TerminalInput) -> Result<(), String> {
         Err(UNAVAILABLE.into())
     }
+    fn set_font_family(&mut self, _family: Option<peel::FontFamily>) {}
     fn screen(&self) -> TextSnapshot;
     fn title(&self) -> String;
 }
@@ -357,7 +358,9 @@ impl Drawer {
         };
         let changed = (tab.location.cols, tab.location.rows) != self.grid;
         (tab.location.cols, tab.location.rows) = self.grid;
-        if let Err(error) = tab.shell.borrow_mut().resize(cols, rows) {
+        let mut shell = tab.shell.borrow_mut();
+        shell.set_font_family(appearance::terminal_font());
+        if let Err(error) = shell.resize(cols, rows) {
             tab.error = Some(error);
         }
         changed && tab.status == Status::Live
