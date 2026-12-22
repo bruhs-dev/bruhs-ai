@@ -23,16 +23,22 @@ pub(super) fn enabled() -> bool {
     std::env::args().any(|arg| arg == "--offline-resume")
 }
 
+fn read_only_resume() -> bool {
+    std::env::args().any(|arg| arg == "--read-only-resume")
+}
+
 pub(super) fn catalog() -> Catalog {
     let mut thread = crate::catalog::threads().remove(0);
     thread.last_turn = None;
     let mut connection = read_only();
-    connection.device.scopes.insert(MobileScope::Prompt);
-    connection.submit = Some(Arc::new(|_| panic!("unexpected submission")));
-    connection.drafts = Some(Drafts {
-        values: [(thread.id.clone(), DRAFT.into())].into(),
-        save: Arc::new(|_, _| panic!("unexpected draft write")),
-    });
+    if !read_only_resume() {
+        connection.device.scopes.insert(MobileScope::Prompt);
+        connection.submit = Some(Arc::new(|_| panic!("unexpected submission")));
+        connection.drafts = Some(Drafts {
+            values: [(thread.id.clone(), DRAFT.into())].into(),
+            save: Arc::new(|_, _| panic!("unexpected draft write")),
+        });
+    }
     let mut catalog = Catalog::new(
         vec![thread.clone()],
         Default::default(),
@@ -65,17 +71,19 @@ pub(super) fn catalog() -> Catalog {
         },
     )
     .with_connection(connection);
-    catalog.set_outbox(
-        Outbox::new(
-            Arc::new(|edit| {
-                assert!(matches!(edit, Edit::Read));
-                Ok(State::default())
-            }),
-            Arc::new(|| panic!("unexpected outbox probe")),
-            Arc::new(|_, _| panic!("unexpected outbox delivery")),
-        )
-        .expect("empty outbox"),
-    );
+    if !read_only_resume() {
+        catalog.set_outbox(
+            Outbox::new(
+                Arc::new(|edit| {
+                    assert!(matches!(edit, Edit::Read));
+                    Ok(State::default())
+                }),
+                Arc::new(|| panic!("unexpected outbox probe")),
+                Arc::new(|_, _| panic!("unexpected outbox delivery")),
+            )
+            .expect("empty outbox"),
+        );
+    }
     catalog.set_thread_watch(Arc::new(|initial| {
         STARTED.set(STARTED.get() + 1);
         CLOSED.set(false);
@@ -124,18 +132,13 @@ pub(super) fn check(root: &UIView) -> Option<&'static str> {
             assert!(CLOSED.get());
             assert_eq!(STARTED.get(), 2);
             println!("PEEL_RESUME reads=3 subscriptions=2 closed=true");
-            return Some("paired-offline-resume");
+            return Some(if read_only_resume() {
+                "paired-read-only-resume"
+            } else {
+                "paired-offline-resume"
+            });
         }
-        let table = control(root, "working")
-            .or_else(|| control(root, "results"))?
-            .downcast::<UITableView>()
-            .expect("working threads");
-        let count = table.numberOfRowsInSection(0);
-        assert!((1..=2).contains(&count));
-        let row = objc2_foundation::NSIndexPath::indexPathForRow_inSection(count - 1, 0);
-        table
-            .delegate()?
-            .tableView_didSelectRowAtIndexPath(&table, &row);
+        select_running(root)?;
         return None;
     }
     let opened = OPENED.get()?;
@@ -143,13 +146,32 @@ pub(super) fn check(root: &UIView) -> Option<&'static str> {
         .downcast::<UITextView>()
         .expect("thread");
     let text = history.text().to_string();
-    let editor = control(root, "message")?
-        .downcast::<UITextView>()
-        .expect("composer");
-    assert_eq!(editor.text().to_string(), DRAFT);
-    let send = control(root, "send")?
-        .accessibilityLabel(root.mtm())?
-        .to_string();
+    let access = read_only_resume();
+    let state = if access {
+        assert!(control(root, "message").is_none());
+        assert!(control(root, "send").is_none());
+        control(root, "reply-access")?
+            .accessibilityLabel(root.mtm())?
+            .to_string()
+    } else {
+        let editor = control(root, "message")?
+            .downcast::<UITextView>()
+            .expect("composer");
+        assert_eq!(editor.text().to_string(), DRAFT);
+        control(root, "send")?
+            .accessibilityLabel(root.mtm())?
+            .to_string()
+    };
+    let ready = if access {
+        "Read only. View connection details"
+    } else {
+        "Send"
+    };
+    let offline = if access {
+        "Reply unavailable. View connection details"
+    } else {
+        "Queue reply"
+    };
     let Some(anchor) = ANCHOR.get() else {
         let index = text.find(SELECTION)?;
         let range = NSRange::new(
@@ -185,15 +207,16 @@ pub(super) fn check(root: &UIView) -> Option<&'static str> {
         }
         assert_eq!(reads, 3);
         assert!(!CLOSED.get());
-        assert_eq!(send, "Send");
+        assert_eq!(state, ready);
         assert!(control(root, "draft-mode").is_none());
         assert_eq!(text.matches(SNAPSHOT).count(), 1);
         assert_eq!(text.matches(DELTA).count(), 1);
         let y = verify_anchor(&history, anchor);
         if !DELIVERED.replace(true) {
             println!(
-                "PEEL_RESUME updated_ms={} selected_y={y} draft=true",
-                active.elapsed().as_millis()
+                "PEEL_RESUME updated_ms={} selected_y={y} draft={}",
+                active.elapsed().as_millis(),
+                !access
             );
         }
         if !review::hold_at("updated") {
@@ -202,7 +225,8 @@ pub(super) fn check(root: &UIView) -> Option<&'static str> {
         return None;
     }
     assert_eq!(STARTED.get(), 1);
-    if send != "Queue reply" {
+    if state != offline {
+        assert_eq!(state, ready);
         if opened.elapsed() >= Duration::from_millis(500) && !START_MEASURED.replace(true) {
             let y = verify_anchor(&history, anchor);
             println!("PEEL_RESUME initial_y={y}");
@@ -235,15 +259,41 @@ pub(super) fn check(root: &UIView) -> Option<&'static str> {
         }
     } else {
         println!(
-            "PEEL_RESUME fallback_ms={} selected_y={y} draft=true",
-            FALLBACK_TIME.get().expect("observed fallback").as_millis()
+            "PEEL_RESUME fallback_ms={} selected_y={y} draft={}",
+            FALLBACK_TIME.get().expect("observed fallback").as_millis(),
+            !access
         );
-        let font = review::verify_notice(
-            root,
-            "draft-mode",
-            "Computer offline. You can queue a reply.",
-        );
-        println!("PEEL_NOTICE font={font}");
+        if access {
+            let footer = control(root, "reply-access")?
+                .downcast::<UIButton>()
+                .expect("reply access");
+            assert!(footer.isEnabled() && footer.bounds().size.height >= 44.);
+            let details = footer
+                .viewWithTag(103)?
+                .downcast::<UILabel>()
+                .expect("connection details");
+            let mut limit = details.bounds().size;
+            limit.height = f64::MAX;
+            let needed = details.sizeThatFits(limit);
+            assert!(needed.height <= details.bounds().size.height + 1.);
+            let text = details.text().expect("caption").to_string();
+            if peel::ios_text_scale() >= 2. && footer.bounds().size.width < 420. {
+                assert!(text.contains("Reply unavailable"));
+            }
+            assert!(text.ends_with("Details"));
+            println!(
+                "PEEL_READ_ONLY access={state} height={} required={}",
+                footer.bounds().size.height,
+                needed.height
+            );
+        } else {
+            let font = review::verify_notice(
+                root,
+                "draft-mode",
+                "Computer offline. You can queue a reply.",
+            );
+            println!("PEEL_NOTICE font={font}");
+        }
         delegate.sceneWillResignActive(&scene);
         INACTIVE.set(Some(Instant::now()));
     }

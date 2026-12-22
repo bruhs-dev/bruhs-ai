@@ -255,10 +255,21 @@ fn check_cached(root: &UIView, mode: &'static str) -> Option<&'static str> {
         }
         1 => {
             control(root, "history")?;
+            if std::env::args().any(|arg| arg == "--capture-thread") && hold_at("thread-online") {
+                return None;
+            }
             activate(root, "refresh");
         }
         2 => {
-            control(root, "unavailable")?;
+            control(root, "history")?;
+            if spoken(root, "reply-access") != "Reply unavailable. View connection details" {
+                return None;
+            }
+            assert!(control(root, "unavailable").is_none());
+            assert!(control(root, "message").is_none());
+            if std::env::args().any(|arg| arg == "--capture-thread") && hold_at("thread-offline") {
+                return None;
+            }
             activate(root, "back");
         }
         3 => {

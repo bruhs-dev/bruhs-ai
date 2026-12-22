@@ -901,3 +901,107 @@ fn reader_host_switches_discard_the_previous_access_mode() {
         assert!(ui.take_requests().is_empty());
     }
 }
+
+#[test]
+fn reader_keeps_the_open_read_only_conversation_on_network_loss_until_access_ends() {
+    let fake = Fake::default();
+    let mut ui = connect(&fake);
+    assert!(ui.input("results", Input::Open(1)));
+    finish(&mut ui);
+    let history = |ui: &Session<Paired>| match &ui.node("history")?.control {
+        Control::Document { text, .. } => Some(text.text()),
+        _ => None,
+    };
+    let original = history(&ui).expect("loaded transcript");
+    assert!(original.contains("café 👩🏽‍💻"));
+    fake.0.lock().unwrap().offline = true;
+    assert!(ui.input("refresh", Input::Activate));
+    finish_session_check(&mut ui, &fake);
+    assert_eq!(
+        history(&ui).as_deref(),
+        Some(original.as_str()),
+        "a transient read failure discarded the loaded conversation"
+    );
+    assert!(ui.node("message").is_none());
+    assert!(ui.node("send").is_none());
+    assert_eq!(
+        ui.node("reply-access")
+            .unwrap()
+            .control
+            .accessibility_label(),
+        Some("Reply unavailable. View connection details")
+    );
+    assert!(ui.take_requests().is_empty());
+    fake.0.lock().unwrap().offline = false;
+    assert!(ui.input("refresh", Input::Activate));
+    finish(&mut ui);
+    assert_eq!(history(&ui).as_deref(), Some(original.as_str()));
+    assert_eq!(
+        ui.node("reply-access")
+            .unwrap()
+            .control
+            .accessibility_label(),
+        Some("Read only. View connection details")
+    );
+    fake.0.lock().unwrap().revoked = true;
+    assert!(ui.input("refresh", Input::Activate));
+    finish_session_check(&mut ui, &fake);
+    assert!(ui.node("error").is_some());
+    assert!(ui.node("history").is_none());
+    assert!(ui.node("results").is_none());
+    assert!(ui.take_requests().is_empty());
+    assert!(fake.0.lock().unwrap().posted.is_empty());
+}
+
+#[test]
+fn reader_never_reuses_the_previous_conversation_for_a_failed_initial_read() {
+    let fake = Fake::default();
+    let mut ui = connect(&fake);
+    assert!(ui.input("results", Input::Open(1)));
+    finish(&mut ui);
+    assert!(ui.node("history").is_some());
+    assert!(ui.input("back", Input::Activate));
+    fake.0.lock().unwrap().offline = true;
+    assert!(ui.input("results", Input::Open(1)));
+    finish_session_check(&mut ui, &fake);
+    assert!(ui.node("history").is_none());
+    assert!(ui.node("unavailable").is_some());
+    assert!(ui.take_requests().is_empty());
+    assert!(fake.0.lock().unwrap().posted.is_empty());
+}
+
+#[test]
+fn reader_rechecks_an_offline_read_only_conversation_once_on_foreground() {
+    let fake = Fake::default();
+    let mut ui = connect(&fake);
+    assert!(ui.input("results", Input::Open(1)));
+    finish(&mut ui);
+    fake.0.lock().unwrap().offline = true;
+    ui.dispatch(bruhs_peel::companion::Action::Follow);
+    finish_session_check(&mut ui, &fake);
+    assert!(ui.node("history").is_some());
+    ui.set_active(false);
+    assert!(ui.take_requests().is_empty());
+    fake.0.lock().unwrap().offline = false;
+    ui.set_active(true);
+    ui.set_active(true);
+    let mut work = ui.take_requests();
+    assert_eq!(
+        work.len(),
+        1,
+        "a read-only thread resumed without a fresh foreground snapshot"
+    );
+    let read = work.pop().unwrap();
+    assert!(read.delay().is_none());
+    let late = read.run().unwrap();
+    ui.set_active(false);
+    assert!(!ui.complete(late));
+    assert!(ui.take_requests().is_empty());
+    ui.set_active(true);
+    fake.0.lock().unwrap().no_read = true;
+    finish_session_check(&mut ui, &fake);
+    assert!(ui.node("history").is_none());
+    assert!(ui.node("error").is_some());
+    assert!(ui.take_requests().is_empty());
+    assert!(fake.0.lock().unwrap().posted.is_empty());
+}

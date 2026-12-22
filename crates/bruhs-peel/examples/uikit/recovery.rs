@@ -80,6 +80,20 @@ impl Drop for Connection {
     }
 }
 
+fn select_running(root: &UIView) -> Option<()> {
+    let table = control(root, "working")
+        .or_else(|| control(root, "results"))?
+        .downcast::<UITableView>()
+        .expect("working threads");
+    let count = table.numberOfRowsInSection(0);
+    assert!((1..=2).contains(&count));
+    let row = objc2_foundation::NSIndexPath::indexPathForRow_inSection(count - 1, 0);
+    table
+        .delegate()?
+        .tableView_didSelectRowAtIndexPath(&table, &row);
+    Some(())
+}
+
 pub(super) fn check(root: &UIView) -> Option<&'static str> {
     if resume::enabled() {
         return resume::check(root);
@@ -94,11 +108,7 @@ pub(super) fn check(root: &UIView) -> Option<&'static str> {
             println!("PEEL_RECOVERY reads={reads} subscriptions=2 closed=true");
             return Some("paired-recovery");
         }
-        select_first(
-            &control(root, "working")?
-                .downcast::<UITableView>()
-                .expect("running table"),
-        );
+        select_running(root)?;
         return None;
     }
     let history = control(root, "history")?

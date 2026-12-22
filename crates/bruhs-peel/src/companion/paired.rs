@@ -306,10 +306,11 @@ impl Inbox {
             } else if self.reading {
                 self.load(self.pending_page, cx);
             } else if matches!(self.history, Some(super::History::Ready(_)))
-                && self
-                    .outbox
-                    .as_ref()
-                    .is_some_and(|queue| queue.needs_foreground_read())
+                && (self.read_offline
+                    || self
+                        .outbox
+                        .as_ref()
+                        .is_some_and(|queue| queue.needs_foreground_read()))
             {
                 cx.emit(Action::Follow);
             } else {

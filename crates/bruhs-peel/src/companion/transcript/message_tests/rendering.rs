@@ -195,3 +195,23 @@ fn failed_pin_is_announced_without_changing_the_saved_thread() {
     ui.dispatch(Action::Back);
     assert!(ui.node("pin-error").is_none());
 }
+
+#[test]
+fn offline_read_only_history_requires_a_current_grant() {
+    use crate::companion::paired::Paired;
+    for case in ["expired", "revoked", "missing"] {
+        let mut model = inbox(false, "");
+        model.read_only = true;
+        let device = &mut model.pages.connection.as_mut().unwrap().device;
+        match case {
+            "expired" => device.expires_at_ms = 0,
+            "revoked" => device.revoked = true,
+            _ => device.scopes.clear(),
+        }
+        let mut ui = Session::new(Paired::with_test_inbox(model), 390., 844.);
+        ui.dispatch(Action::Read(0, None, None));
+        assert!(ui.node("history").is_none(), "{case}");
+        assert!(ui.node("error").is_some(), "{case}");
+        assert!(ui.take_requests().is_empty());
+    }
+}

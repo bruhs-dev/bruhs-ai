@@ -823,7 +823,19 @@ impl App for Inbox {
                     if unavailable {
                         if let Some(queue) = &mut self.outbox {
                             queue.set_offline(true);
-                        } else if self.read_only && self.pages.connection.is_some() {
+                        } else if let Some(c) =
+                            self.pages.connection.as_ref().filter(|_| self.read_only)
+                        {
+                            if c.device.revoked
+                                || c.device.expires_at_ms
+                                    <= bruhs_models::EpochMs::now().as_millis()
+                                || !self.pages.allowed(bruhs_models::mobile::MobileScope::Read)
+                            {
+                                cx.emit(Action::Connection(paired::Event::Failed(
+                                    paired::Failure::Access,
+                                )));
+                                return;
+                            }
                             self.read_offline = true;
                         }
                     }
@@ -835,10 +847,13 @@ impl App for Inbox {
                             self.commands
                                 .notice
                                 .get_or_insert("Computer offline. You can queue a reply.");
+                        } else {
+                            page.read_failed = true;
+                        }
+                        if self.outbox.is_some() || self.read_offline {
                             self.retry_follow(cx);
                             return;
                         }
-                        page.read_failed = true;
                     }
                     if background {
                         if unavailable {

@@ -542,24 +542,51 @@ impl Inbox {
         self.pages.connection.is_some() && !self.pages.allowed(MobileScope::Prompt)
     }
 
-    pub(super) fn access_footer(&self, key: u64) -> View<Action> {
+    pub(super) fn access_footer(&self, key: u64, bounds: Rect) -> View<Action> {
         let p = crate::appearance::prose_for(self.mode);
-        let details = button("reply-access", "Read only", Action::ThreadAccess(key))
-            .height(44)
+        let unavailable = "Reply unavailable";
+        let title = if self.offline() {
+            unavailable
+        } else {
+            "Read only"
+        };
+        let size = display(14).min(26);
+        let caption = display(13).min(24);
+        let width = (bounds.width.min(760.) - 96.).max(1.);
+        let stacked = self.phone_layout()
+            && f64::from(
+                crate::appearance::small_action_width(unavailable, size)
+                    + crate::appearance::small_action_width("Details", caption)
+                    + 8,
+            ) > width;
+        let text = TextStyle { size, ..p.body };
+        let height = if stacked {
+            let lines = text
+                .wrapped_lines(unavailable, width, 3)
+                .and_then(|n| u16::try_from(n).ok())
+                .unwrap_or(2);
+            lines * (size + 6) + caption + size / 2 + 14
+        } else {
+            (size + 12).max(44)
+        };
+        let details = button("reply-access", title, Action::ThreadAccess(key))
+            .height(height)
             .control_style(ControlStyle {
-                text: TextStyle { size: 14, ..p.body },
+                text,
+                wrap_label: stacked,
+                svg_spacing: 8,
                 image: Some(asset!("lock-keyhole")),
                 leading: true,
                 trailing_caption: Some((
                     "Details".into(),
                     TextStyle {
-                        size: 13,
+                        size: caption,
                         foreground: Some(Rgb::from_hex(p.palette.text[3])),
                         ..p.body
                     },
                 )),
                 accessory: cfg!(target_os = "ios").then_some((asset!("chevron-right").png, 16)),
-                accessibility_label: Some("Read only. View connection details".into()),
+                accessibility_label: Some(format!("{title}. View connection details")),
                 ..Default::default()
             });
         column([
@@ -569,10 +596,10 @@ impl Inbox {
             spacer().height(8),
             row([spacer().width(24), details, spacer().width(24)])
                 .gap(0)
-                .height(44),
+                .height(height),
         ])
         .gap(0)
-        .height(53)
+        .height(height + 9)
     }
 
     pub(super) fn thread_access_view(&self) -> View<Action> {

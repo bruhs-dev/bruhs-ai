@@ -371,7 +371,7 @@ impl Inbox {
                 ));
             }
             if let Some(key) = self.opened.filter(|_| self.has_read_only_footer()) {
-                detail.push(self.access_footer(key));
+                detail.push(self.access_footer(key, bounds));
             }
             return;
         }
