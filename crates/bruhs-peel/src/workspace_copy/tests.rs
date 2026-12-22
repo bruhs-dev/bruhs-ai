@@ -821,7 +821,13 @@ fn agenda_copy_keeps_links_precise_raw_values_and_read_only_invitations() {
     assert!(ui.input("agenda-list", Input::Activate));
     assert!(ui.input("agenda-body", Input::Edit("two 🍊".into())));
     assert!(ui.input("agenda-save", Input::Activate));
-    finish(&mut ui);
+    let (timers, mut writes): (Vec<_>, Vec<_>) = ui
+        .take_requests()
+        .into_iter()
+        .partition(|r| r.key() == Some("task-midnight") && r.delay().is_some());
+    assert_eq!(timers.len(), usize::from(cfg!(target_os = "macos")));
+    assert_eq!(writes.len(), 1);
+    assert!(ui.complete(writes.pop().unwrap().run().unwrap()));
     finish(&mut ui);
     drop(ui);
     let raw = fs::read_to_string(copy).unwrap();

@@ -785,6 +785,13 @@ fn project_reassignment_retains_the_original_task_and_reopens_both_occurrences()
         assert!(ui.input("apps-list", Input::Open(1)));
     };
     tasks(&mut ui);
+    #[cfg(target_os = "macos")]
+    {
+        let timers = ui.take_requests();
+        assert_eq!(timers.len(), 1);
+        assert_eq!(timers[0].key(), Some("task-midnight"));
+        assert!(timers[0].delay().is_some());
+    }
     assert!(ui.input("task-projects", Input::Open(0)));
     assert!(ui.input("task-list", Input::Open(0)));
     assert!(ui.input("task-change-project", Input::Activate));
