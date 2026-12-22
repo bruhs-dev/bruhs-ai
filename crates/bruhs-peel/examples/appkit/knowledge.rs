@@ -10,11 +10,13 @@ use bruhs_models::{
 };
 use bruhs_os::state_file::{acquire_lock, StateLock};
 use bruhs_peel::chat::{desktop_with_files, DesktopServices, FileStore};
+use bruhs_peel::panel::{Backend, Page, Read, Snapshot};
 use dispatch2::{DispatchQueue, DispatchTime};
 use objc2_app_kit::{
     NSAccessibility, NSEventModifierFlags as Mod, NSTableView, NSTextField, NSTextView,
 };
 use objc2_foundation::NSSize;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::{
     fs,
     path::PathBuf,
@@ -40,6 +42,31 @@ fn row_name(table: &NSTableView, row: isize) -> String {
         .find(|field| field.isAccessibilityElement() && !field.isHidden())
         .expect("visible accessible title");
     title.stringValue().to_string()
+}
+
+static VISITS: AtomicUsize = AtomicUsize::new(0);
+struct Preview;
+impl Backend for Preview {
+    fn read(&self, _: &str, _: Read) -> Result<Page, String> {
+        unreachable!()
+    }
+    fn tasks(
+        &self,
+        _: Option<u64>,
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Snapshot>>> {
+        Box::pin(std::future::pending())
+    }
+    fn stop(&self, _: &str) -> Result<(), String> {
+        unreachable!()
+    }
+    fn dismiss(&self, _: &str) -> Result<(), String> {
+        unreachable!()
+    }
+    fn open_preview(&self, url: &str) -> Result<(), String> {
+        assert_eq!(url, "https://forecast.invalid");
+        VISITS.fetch_add(1, Ordering::SeqCst);
+        Err("private service error".into())
+    }
 }
 
 struct Scene {
@@ -70,6 +97,9 @@ impl Scene {
             "knowledge-detail",
             "draft",
             "knowledge-search",
+            "knowledge-open-error",
+            "clip-author",
+            "knowledge-detail",
             "draft",
         ];
         if find_control(w, ready[step]).is_none() {
@@ -227,9 +257,60 @@ impl Scene {
                 enter(w);
                 check_detail("Mild overnight");
                 capture("source-reopened");
-                press(w, "library-chat");
+                assert_eq!(VISITS.load(Ordering::SeqCst), 0);
+                press(w, "knowledge-original");
             }
             16 => {
+                assert_eq!(VISITS.load(Ordering::SeqCst), 1);
+                assert_eq!(
+                    field("knowledge-open-error"),
+                    "Couldn’t open the original link."
+                );
+                check_detail("Mild overnight");
+                capture("source-open-failure");
+                press(w, "knowledge-edit");
+            }
+            17 => {
+                assert_eq!(field("clip-title"), "Weather");
+                assert_eq!(field("clip-url"), "https://forecast.invalid");
+                for key in ["clip-title", "clip-url", "clip-source-name"] {
+                    assert!(
+                        control(w, key)
+                            .downcast::<NSTextField>()
+                            .expect("clip field")
+                            .currentEditor()
+                            .is_some(),
+                        "expected focus on {key}"
+                    );
+                    send_key(w, "\t", 48, Mod::empty());
+                }
+                type_field(w, "clip-author", "Author", "Mina López");
+                assert_eq!(field("clip-author"), "Mina López");
+                let save = control(w, "knowledge-save")
+                    .downcast::<objc2_app_kit::NSButton>()
+                    .expect("source save");
+                assert!(save.isEnabled());
+                assert_eq!(save.title().to_string(), "Save source");
+                capture("source-metadata");
+                assert!(shortcut(w, "s", 1, false));
+            }
+            18 => {
+                check_detail("Mild overnight");
+                assert!(find_control(w, "knowledge-open-error").is_none());
+                assert!(find_control(w, "knowledge-original").is_some());
+                let saved: serde_json::Value =
+                    serde_json::from_slice(&fs::read(&path).expect("saved workspace"))
+                        .expect("saved JSON");
+                let clip = &saved["source_clips"][0];
+                assert_eq!(clip["author"], "Mina López");
+                assert_eq!(clip["captured_at_ms"], 4);
+                assert_eq!(clip["id"], saved["knowledge_documents"][1]["id"]);
+                assert_eq!(saved["knowledge_documents"][1]["body_markdown"], REVISED);
+                assert_eq!(VISITS.load(Ordering::SeqCst), 1);
+                capture("source-saved");
+                press(w, "library-chat");
+            }
+            19 => {
                 assert_eq!(draft(w).string().to_string(), DRAFT);
                 return None;
             }
@@ -293,6 +374,7 @@ pub(super) fn run(directory: PathBuf) -> std::io::Result<()> {
         )?,
     )?;
     let services = DesktopServices::from(FileStore::new(|_, _| unreachable!(), |_| false))
+        .with_panel(Preview)
         .with_desktop_workspace(path);
     let model = desktop_with_files(
         Some(root.path()),

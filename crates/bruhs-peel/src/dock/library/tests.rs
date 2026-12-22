@@ -152,6 +152,10 @@ fn library_write_is_single_flight_and_reopens_new_record_past_stale_filters() {
     let mut ui = editable(&path);
     assert!(ui.input("knowledge-search", Input::Edit("no matches".into())));
     assert!(ui.input("knowledge-new-source", Input::Activate));
+    assert_eq!(
+        ui.node("knowledge-save").unwrap().control.name(),
+        "Save clip"
+    );
     assert!(ui.input("knowledge-save", Input::Activate));
     assert_eq!(ui.take_focus(), Some("clip-title"));
     assert!(ui.node("knowledge-edit-error").is_some());
@@ -172,6 +176,11 @@ fn library_write_is_single_flight_and_reopens_new_record_past_stale_filters() {
     assert_eq!(ui.take_focus(), Some("knowledge-detail"));
     assert!(ui.input("knowledge-edit", Input::Activate));
     assert_eq!(value(&ui, "clip-title"), "Orchard");
+    assert_eq!(
+        ui.node("knowledge-save").unwrap().control.name(),
+        "Save source"
+    );
+    assert!(!ui.input("knowledge-save", Input::Activate));
     assert_eq!(value(&ui, "clip-excerpt"), "Round trip 🍊");
     assert!(ui.input("clip-author", Input::Edit("Orion".into())));
     assert!(ui.input("knowledge-save", Input::Activate));
@@ -697,4 +706,90 @@ fn apple_knowledge_reopens_the_typed_selection_using_current_workspace_data() {
         ui.node("knowledge-match-count").unwrap().control.name(),
         "0 sources"
     );
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn apple_knowledge_opens_only_an_explicit_current_web_source() {
+    use crate::panel::{Backend, Page as PanelPage, Read, Snapshot};
+    use std::{future::Future, pin::Pin, sync::Mutex};
+    #[derive(Default)]
+    struct Links(Mutex<Vec<String>>);
+    impl Backend for Links {
+        fn read(&self, _: &str, _: Read) -> Result<PanelPage, String> {
+            unreachable!()
+        }
+        fn tasks(&self, _: Option<u64>) -> Pin<Box<dyn Future<Output = Snapshot>>> {
+            Box::pin(std::future::pending())
+        }
+        fn stop(&self, _: &str) -> Result<(), String> {
+            unreachable!()
+        }
+        fn dismiss(&self, _: &str) -> Result<(), String> {
+            unreachable!()
+        }
+        fn open_preview(&self, url: &str) -> Result<(), String> {
+            let mut opened = self.0.lock().unwrap();
+            opened.push(url.into());
+            if opened.len() != 2 {
+                Err("private service error".into())
+            } else {
+                Ok(())
+            }
+        }
+    }
+    let dir = bruhs_os::temp::tempdir().unwrap();
+    let path = dir.path().join("desktop.json");
+    let url = "https://forecast.invalid/spring?q=orchard#details";
+    let clips = [
+        ("Forecast", url),
+        ("Invalid", "file:///etc/hosts"),
+        ("Credentials", "https://name:pass@forecast.invalid/"),
+    ]
+    .map(|(title, link)| bruhs_models::SourceClip::new(title, link, "Local report", 3));
+    let data = serde_json::to_vec(&serde_json::json!({"threads":[],"source_clips":clips})).unwrap();
+    std::fs::write(&path, &data).unwrap();
+    let service = Arc::new(Links::default());
+    let mut model = Sidebar::fixture();
+    model.dock.library.source = Some(path.clone());
+    model.panel.service = Some(service.clone());
+    let mut ui = Session::new(model, 1140., 730.);
+    ui.take_requests();
+    launch(&mut ui, 5);
+    finish(&mut ui);
+    let show = |ui: &mut Session<Sidebar>, query: &str| {
+        assert!(ui.input("knowledge-search", Input::Edit(query.into())));
+        assert!(ui.input("knowledge-search", Input::Activate));
+        assert!(ui.node("knowledge-detail").is_some());
+    };
+    show(&mut ui, "orchard");
+    assert!(service.0.lock().unwrap().is_empty());
+    assert!(
+        ui.input("knowledge-original", Input::Activate),
+        "A saved web clip needs Open original"
+    );
+    finish(&mut ui);
+    assert_eq!(
+        ui.node("knowledge-open-error").unwrap().control.name(),
+        "Couldn’t open the original link."
+    );
+    assert!(ui.input("knowledge-original", Input::Activate));
+    finish(&mut ui);
+    assert!(ui.node("knowledge-open-error").is_none());
+    assert!(ui.input("knowledge-original", Input::Activate));
+    let pending = ui.take_requests().pop().unwrap();
+    assert!(ui.input("knowledge-back", Input::Activate));
+    assert_eq!(value(&ui, "knowledge-search"), "orchard");
+    assert!(ui.input("knowledge-search", Input::Activate));
+    assert!(ui.node("knowledge-detail").is_some());
+    assert!(ui.complete(pending.run().unwrap()));
+    assert!(ui.node("knowledge-open-error").is_none());
+    assert_eq!(*service.0.lock().unwrap(), [url, url, url]);
+    for query in ["etc/hosts", "Credentials"] {
+        assert!(ui.input("knowledge-back", Input::Activate));
+        show(&mut ui, query);
+        assert!(ui.node("knowledge-original").is_none());
+    }
+    assert!(ui.take_requests().is_empty());
+    assert_eq!(std::fs::read(path).unwrap(), data);
 }

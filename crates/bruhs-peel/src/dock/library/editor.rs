@@ -484,10 +484,11 @@ impl Editor {
             _ => Some(
                 button(
                     "knowledge-save",
-                    if matches!(self.form, Form::History(_)) {
-                        "Restore version"
-                    } else {
-                        "Save"
+                    match &self.form {
+                        Form::History(_) => "Restore version",
+                        Form::Clip(_) if self.creating => "Save clip",
+                        Form::Clip(_) => "Save source",
+                        _ => "Save",
                     },
                     command(Command::Save),
                 )

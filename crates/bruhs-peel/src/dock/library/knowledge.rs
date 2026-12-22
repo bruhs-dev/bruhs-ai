@@ -89,6 +89,8 @@ struct Detail {
     text: TextSnapshot,
     has_history: bool,
     has_files: bool,
+    original: Option<Arc<str>>,
+    link_error: Option<&'static str>,
 }
 
 #[derive(Default)]
@@ -96,6 +98,7 @@ pub(super) struct Access {
     pub(super) writable: bool,
     pub(super) files: bool,
     pub(super) ask: bool,
+    pub(super) links: bool,
 }
 
 #[derive(Default)]
@@ -335,7 +338,19 @@ impl State {
             let Some((text, has_history, has_files)) = snapshot(data, target) else {
                 return;
             };
+            let original = if cfg!(target_os = "macos") && target.kind == Kind::Sources {
+                data.sources
+                    .iter()
+                    .find(|s| s.id == target.id)
+                    .map(|s| s.source_url.trim())
+                    .filter(|url| crate::panel::valid_preview_url(url))
+                    .map(Arc::from)
+            } else {
+                None
+            };
             self.detail = Some(Detail {
+                original,
+                link_error: None,
                 target: target.clone(),
                 row: item.id,
                 text,
@@ -345,6 +360,48 @@ impl State {
         }
         cx.select(LIST, item.id);
         cx.focus(DETAIL);
+    }
+
+    // Each selection owns its link, even when two clips have the same URL.
+    fn current_link(&mut self, url: &Arc<str>) -> Option<&mut Detail> {
+        if self.related.is_some() {
+            return None;
+        }
+        self.detail.as_mut().filter(|detail| {
+            detail
+                .original
+                .as_ref()
+                .is_some_and(|current| Arc::ptr_eq(current, url))
+        })
+    }
+
+    pub(super) fn visit(
+        &mut self,
+        url: Arc<str>,
+        host: &Arc<dyn crate::panel::Backend>,
+        cx: &mut Context<Action>,
+    ) {
+        let Some(detail) = self.current_link(&url) else {
+            return;
+        };
+        let host = host.clone();
+        if cx.submit("knowledge-open", move || {
+            let ok = host.open_preview(&url).is_ok();
+            edit(super::Edit::OriginalOpened(url, ok))
+        }) {
+            detail.link_error = None;
+        } else {
+            cx.announce("A link is already opening.");
+        }
+    }
+
+    pub(super) fn opened(&mut self, url: &Arc<str>, ok: bool, cx: &mut Context<Action>) {
+        if let Some(detail) = self.current_link(url) {
+            detail.link_error = (!ok).then_some("Couldn’t open the original link.");
+            if let Some(message) = detail.link_error {
+                cx.announce(message);
+            }
+        }
     }
 
     pub(super) fn cancel(&self) -> Option<Action> {
@@ -611,6 +668,19 @@ impl State {
         let commands = row(std::iter::once(
             button("knowledge-ask", "Ask agent", edit(super::Edit::Ask)).enabled(access.ask),
         )
+        .chain(
+            selected
+                .original
+                .as_ref()
+                .filter(|_| access.links)
+                .map(|url| {
+                    button(
+                        "knowledge-original",
+                        "Open original",
+                        edit(super::Edit::VisitOriginal(url.clone())),
+                    )
+                }),
+        )
         .chain((tools && access.files).then(|| {
             button(
                 "knowledge-files",
@@ -628,10 +698,16 @@ impl State {
         })))
         .height(32)
         .gap(6);
-        let reader = column(std::iter::once(header).chain(actions).chain([
-            commands,
-            document(DETAIL, "Knowledge details", selected.text.clone()),
-        ]))
+        let error = selected
+            .link_error
+            .map(|message| label("knowledge-open-error", message).height(24));
+        let reader = column(
+            std::iter::once(header)
+                .chain(actions)
+                .chain([commands])
+                .chain(error)
+                .chain([document(DETAIL, "Knowledge details", selected.text.clone())]),
+        )
         .gap(6);
         self.split(width, with_sidebar, writable, reader)
     }

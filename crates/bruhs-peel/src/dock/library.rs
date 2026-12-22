@@ -45,6 +45,8 @@ pub(crate) enum Edit {
     Ask,
     Editor(editor::Command),
     Knowledge(knowledge::Edit),
+    VisitOriginal(Arc<str>),
+    OriginalOpened(Arc<str>, bool),
     People(people::Edit),
     Related(related::Command),
     ReturnInbox(Arc<inbox::local::Origin>),
@@ -417,6 +419,18 @@ impl Sidebar {
                 library.linked = None;
                 library.people.update(event, cx)
             }
+            Edit::VisitOriginal(url)
+                if page == Page::Knowledge && matches!(library.status, Status::Ready) =>
+            {
+                if let Some(service) = self.panel.service.as_ref() {
+                    library.knowledge.visit(url, service, cx);
+                }
+            }
+            Edit::OriginalOpened(url, ok)
+                if page == Page::Knowledge && matches!(library.status, Status::Ready) =>
+            {
+                library.knowledge.opened(&url, ok, cx);
+            }
             Edit::Knowledge(event)
                 if page == Page::Knowledge && matches!(library.status, Status::Ready) =>
             {
@@ -477,6 +491,7 @@ impl Sidebar {
                     writable: library.writable,
                     files: library.storage.is_some(),
                     ask: self.can_append_workspace_prompt(),
+                    links: self.panel.service.is_some(),
                 },
             ),
             Status::SavedUnreadable => label(
