@@ -615,6 +615,11 @@ fn message(
     thread_id: Option<String>,
     wait: bool,
 ) -> Replies {
+    assert_eq!(
+        caller.borrow().request.thread_access,
+        bruhs_models::thread_link::ThreadAccess::Message,
+        "the sender must launch with messaging enabled"
+    );
     let replies = Replies::default();
     let sink = replies.clone();
     let operation = bruhs_models::thread_link::ThreadOperation::Message {
@@ -635,10 +640,10 @@ fn message(
 
 fn placed_sender(ui: &mut Session<Sidebar>) -> u64 {
     run(ui, "worktree-repo-defaults");
-    send(ui, "fix the login");
-    run(ui, "worktree-place");
     let key = ui.model().threads[&ui.model().current].key;
     ui.dispatch(Action::Messaging(key));
+    send(ui, "fix the login");
+    run(ui, "worktree-place");
     assert_eq!(
         ui.model().threads[&ui.model().current].access,
         bruhs_models::thread_link::ThreadAccess::Message
@@ -748,10 +753,10 @@ fn waiting_for_placement(create: Result<(), String>) -> (Session<Sidebar>, Log, 
         inherit_project: true,
     });
     choose(&mut ui, WorkspaceChoice::Checkout);
-    send(&mut ui, "Review the changes");
     ui.dispatch(Action::Messaging(
         ui.model().threads[&ui.model().current].key,
     ));
+    send(&mut ui, "Review the changes");
     let caller = log.borrow()[0].clone();
     let replies = message(&mut ui, &caller, Some(recipient), true);
     assert!(replies.lock().unwrap().is_empty());
