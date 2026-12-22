@@ -21,11 +21,11 @@ fn shortcut(field: &UITextField, input: &NSString) -> Option<Retained<UIKeyComma
         })
 }
 
-fn command(field: &UITextField, input: &NSString) -> Retained<UIKeyCommand> {
+pub(super) fn command(field: &UITextField, input: &NSString) -> Retained<UIKeyCommand> {
     shortcut(field, input).expect("missing unmodified search key command")
 }
 
-fn route(field: &UITextField, command: &UIKeyCommand, marked: bool) {
+pub(super) fn route(field: &UITextField, command: &UIKeyCommand, marked: bool) {
     let app = UIApplication::sharedApplication(field.mtm());
     // SAFETY: The text field supplied this command and its one-argument action.
     unsafe {

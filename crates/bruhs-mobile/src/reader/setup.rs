@@ -4,7 +4,7 @@ use bruhs_mobile_client::{
     host::{parse_pairing, Host, Pairing},
     transport::Transport,
     vault::{SecretStore, Vault},
-    Delivery,
+    Delivery, FailureKind,
 };
 use bruhs_models::mobile::MobileScope;
 use bruhs_peel::companion::paired::{Computer, Issue, Offer, Route};
@@ -70,6 +70,9 @@ async fn save(
     let result = pair_desktop(transport, &pairing, "Bruhs mobile", DEVELOPMENT)
         .await
         .map_err(|failure| match failure.delivery {
+            Some(Delivery::Rejected) if failure.kind == FailureKind::Unauthorized => {
+                Issue::LinkUnavailable
+            }
             Some(Delivery::Rejected) => Issue::Rejected,
             _ => Issue::Uncertain,
         })?;

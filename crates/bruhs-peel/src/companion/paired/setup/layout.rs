@@ -17,14 +17,22 @@ fn centered(view: View<Action>) -> View<Action> {
     row([spacer(), view, spacer()]).gap(0)
 }
 
-struct Style {
+pub(in crate::companion::paired) struct Style {
     prose: Prose,
     scale: f64,
     width: f64,
 }
 
 impl Style {
-    fn scaled(&self, size: u16) -> u16 {
+    pub(in crate::companion::paired) fn new(mode: ThemeMode, bounds: Rect, scale: f64) -> Self {
+        Self {
+            prose: appearance::prose_for(mode),
+            scale: scale.clamp(1., 3.5),
+            width: (bounds.width.min(488.) - 32.).max(1.),
+        }
+    }
+
+    pub(in crate::companion::paired) fn scaled(&self, size: u16) -> u16 {
         (f64::from(size) * self.scale.min(2.2))
             .round()
             .to_u16_saturating()
@@ -54,7 +62,7 @@ impl Style {
             .to_u16_saturating()
     }
 
-    fn text(&self, index: usize, size: u16) -> TextStyle {
+    pub(in crate::companion::paired) fn text(&self, index: usize, size: u16) -> TextStyle {
         TextStyle {
             size,
             foreground: Some(Rgb::from_hex(self.prose.palette.text[index])),
@@ -62,22 +70,80 @@ impl Style {
         }
     }
 
-    fn title(&self, title: &'static str) -> View<Action> {
+    pub(in crate::companion::paired) fn title(
+        &self,
+        key: Key,
+        title: &'static str,
+        centered: bool,
+    ) -> View<Action> {
+        let cap = if centered { 53 } else { 36 };
         let text = TextStyle {
             font: self.prose.heading,
-            ..self.text(0, self.scaled(24))
+            ..self.text(0, self.scaled(24).min(cap))
         };
-        let height = if self.scale > 1. {
-            self.lines(text, title, self.width) * (text.size * 5 / 4 + 1)
-        } else {
+        let height = if centered && self.scale <= 1. {
             30
+        } else {
+            self.lines(text, title, self.width) * (text.size * 5 / 4 + 1)
         };
-        heading("setup-title", title)
+        heading(key, title)
             .height(height)
+            .control_style(ControlStyle {
+                text,
+                centered,
+                wrap_label: true,
+                ..Default::default()
+            })
+    }
+
+    pub(in crate::companion::paired) fn note(&self, key: Key, title: &'static str) -> View<Action> {
+        let text = self.text(2, self.scaled(15));
+        label(key, title)
+            .height(self.lines(text, title, self.width) * (text.size + 9))
+            .control_style(ControlStyle {
+                text,
+                wrap_label: true,
+                ..Default::default()
+            })
+    }
+
+    pub(in crate::companion::paired) fn back(&self, key: Key, event: Action) -> View<Action> {
+        let size = self.scaled(14);
+        button(key, "Back", event)
+            .height((size * 2).max(44))
+            .control_style(ControlStyle {
+                text: self.text(2, size),
+                leading: true,
+                image: Some(asset!("chevron-left")),
+                svg_size: Some(size),
+                ..Default::default()
+            })
+    }
+
+    fn option(&self, key: Key, title: &'static str, event: Action) -> View<Action> {
+        self.choice(key, title, event, false)
+    }
+
+    pub(in crate::companion::paired) fn choice(
+        &self,
+        key: Key,
+        title: &'static str,
+        event: Action,
+        primary: bool,
+    ) -> View<Action> {
+        let mut text = self.text(2, self.scaled(13));
+        if primary {
+            text.foreground = Some(Rgb::from_hex(self.prose.palette.surface[0]));
+        }
+        let lines = self.lines(text, title, self.width - 26.);
+        button(key, title, event)
+            .height((lines * (text.size + 8) + 16).max(44))
             .control_style(ControlStyle {
                 text,
                 centered: true,
                 wrap_label: true,
+                fill: primary.then(|| Rgb::from_hex(self.prose.palette.accent[4])),
+                radius: if primary { 8 } else { 0 },
                 ..Default::default()
             })
     }
@@ -216,7 +282,7 @@ impl Style {
                 views.push(centered(art).height(height));
                 views.push(spacer().height(if compact { 12 } else { 24 }));
             }
-            views.push(self.title("Connect to Bruhs"));
+            views.push(self.title("setup-title", "Connect to Bruhs", true));
             {
                 let mut caption = TextBuffer::default();
                 caption.push_styled(
@@ -331,16 +397,8 @@ pub(super) fn screen(
     review: Option<&Review>,
     scale: f64,
 ) -> View<Action> {
-    let style = Style {
-        prose: appearance::prose_for(mode),
-        scale: if matches!(page, Page::Intro | Page::Review(_) | Page::Incoming(_)) {
-            scale.clamp(1., 3.5)
-        } else {
-            1.
-        },
-        width: (bounds.width.min(488.) - 32.).max(1.),
-    };
-    let back = || button("back", "Back", action(Setup::Back)).height(44);
+    let style = Style::new(mode, bounds, scale);
+    let back = || style.back("back", action(Setup::Back));
     let pane = match page {
         Page::Intro => {
             if let Some(back) = review.and_then(Review::back) {
@@ -351,15 +409,7 @@ pub(super) fn screen(
                     ..bounds
                 };
                 column([
-                    button("choose-another", "Back", back)
-                        .height(height)
-                        .control_style(ControlStyle {
-                            text: style.text(2, size),
-                            leading: true,
-                            image: Some(asset!("chevron-left")),
-                            svg_size: Some(size),
-                            ..Default::default()
-                        }),
+                    style.back("choose-another", back),
                     style.intro(area, review),
                 ])
                 .gap(0)
@@ -367,27 +417,50 @@ pub(super) fn screen(
                 column([style.intro(bounds, review)]).gap(0)
             }
         }
-        Page::Reading => column([back(), heading("reading", "Reading pairing link…")]),
-        Page::TaskAddress(address) => column([
-            back(),
-            style.title("Connect to tasks"),
-            label("task-address-label", "Host address"),
-            input("task-address", "https://", address, |s| {
+        Page::Reading | Page::TaskToken(_) => {
+            let title = if matches!(page, Page::Reading) {
+                "Reading pairing link…"
+            } else {
+                "Waiting for access token…"
+            };
+            column([back(), style.title("reading", title, false)])
+        }
+        Page::TaskAddress(address) => {
+            let ready = !address.trim().is_empty();
+            let size = style.scaled(16).min(27);
+            let mut field = input("task-address", "https://", address, |s| {
                 action(Setup::Address(s))
             })
-            .height(44),
-            button(
-                "task-enter-token",
-                "Enter access token",
-                action(Setup::EnterToken),
-            )
-            .height(44)
-            .enabled(!address.trim().is_empty()),
-        ]),
+            .height((size * 2 + 8).max(44))
+            .control_style(ControlStyle {
+                text: style.text(0, size),
+                accessibility_label: Some("Task host address".into()),
+                ..Default::default()
+            })
+            .on_cancel(action(Setup::Back));
+            if ready {
+                field = field.on_submit(action(Setup::EnterToken));
+            }
+            column([
+                back(),
+                style.title("setup-title", "Add task host", false),
+                style.note("task-address-label", "Server address"),
+                field,
+                style
+                    .control(
+                        "task-enter-token",
+                        "Enter access token",
+                        Setup::EnterToken,
+                        asset!("shield-check"),
+                        true,
+                    )
+                    .enabled(ready),
+            ])
+        }
         Page::Advanced => {
             let mut options = vec![
                 back(),
-                style.title("Advanced"),
+                style.title("setup-title", "Advanced", false),
                 style.control(
                     "manual",
                     "Enter pairing link",
@@ -395,26 +468,21 @@ pub(super) fn screen(
                     asset!("copy"),
                     false,
                 ),
-                button(
+                style.option(
                     "computers",
                     "Show saved computers",
                     Action::Connection(Event::List),
-                )
-                .height(44),
+                ),
             ];
             if tasks {
-                options
-                    .push(button("task-host", "Add task host", action(Setup::TaskHost)).height(44));
+                options.push(style.option("task-host", "Add task host", action(Setup::TaskHost)));
             }
             if relay {
-                options.push(
-                    button(
-                        "private-relay",
-                        "Private relay",
-                        Action::Connection(Event::OpenRelay),
-                    )
-                    .height(44),
-                );
+                options.push(style.option(
+                    "private-relay",
+                    "Private relay",
+                    Action::Connection(Event::OpenRelay),
+                ));
             }
             column(options)
         }
@@ -449,19 +517,21 @@ pub(super) fn screen(
             }
             column([
                 back(),
-                heading(
+                style.title(
                     "setup-title",
                     if task_host {
                         "Connect to this task host?"
                     } else {
                         "Pair with this computer?"
                     },
+                    false,
                 ),
                 document(
                     "pair-origin",
                     "Pairing details",
                     content.snapshot().start_at_top(true),
-                ),
+                )
+                .flex_basis(164),
                 style
                     .control(
                         "pair",
@@ -477,29 +547,37 @@ pub(super) fn screen(
                     .button_binding(&offer.key),
             ])
         }
-        Page::Pairing => column([heading("pairing", "Pairing…")]),
+        Page::Pairing => column([style.title("pairing", "Pairing…", false)]),
         Page::Saved => column([
             back(),
-            heading("pair-saved", "Computer paired"),
-            label(
+            style.title("pair-saved", "Computer paired", false),
+            style.note(
                 "pair-next",
                 "Choose this computer from your saved computers when you want to connect.",
-            )
-            .height(76),
+            ),
         ]),
         Page::Error(issue) => {
             let mut content = TextBuffer::default();
             content.push_styled(issue.message(), style.text(2, 15));
             column([
                 back(),
-                heading("problem", "Couldn’t pair"),
+                style.title("problem", "Couldn’t pair", false),
                 document(
                     "reason",
                     "Pairing issue",
                     content.snapshot().start_at_top(true),
-                ),
+                )
+                .flex_basis(164),
             ])
         }
+    };
+    let pane = if matches!(page, Page::Intro) {
+        pane
+    } else {
+        column([pane
+            .gap(16)
+            .scroll_y_fit("pairing-page")
+            .scroll_label("Connection setup")])
     };
     centered(pane.width(488).padding(16))
 }

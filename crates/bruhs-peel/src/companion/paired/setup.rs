@@ -23,6 +23,7 @@ pub enum Issue {
     Invalid,
     Unavailable,
     Rejected,
+    LinkUnavailable,
     Uncertain,
     Storage,
     TaskAddress,
@@ -40,6 +41,7 @@ impl Issue {
             Self::Camera => "Check camera access in Settings or paste a pairing link.",
             Self::Invalid => "Use the complete one-use pairing link shown on your computer.",
             Self::Unavailable => "Couldn’t load device trust settings. Unlock your device and try again.",
+            Self::LinkUnavailable => "The link may have expired or already been used. Check that phone access is on, then get a new link from your computer.",
             Self::Rejected => "The computer rejected the link. Request a new one.",
             Self::Uncertain => "Pairing was interrupted. Check paired devices on the computer before trying again.",
             Self::Storage => "Couldn’t save the pairing. Remove this device on the computer before pairing again.",
@@ -107,6 +109,7 @@ pub enum Setup {
 pub(super) enum Page {
     Intro,
     Reading,
+    TaskToken(String),
     Advanced,
     TaskAddress(String),
     Review(Arc<Offer>),
@@ -148,7 +151,9 @@ impl Paired {
         self.incoming.is_none()
             && self.review_link.is_some()
             && match &self.screen {
-                Screen::Setup(Page::Reading | Page::Review(_) | Page::Pairing) => false,
+                Screen::Setup(
+                    Page::Reading | Page::TaskToken(_) | Page::Review(_) | Page::Pairing,
+                ) => false,
                 Screen::Tasks(board) => !board.busy(),
                 Screen::Management(_) | Screen::Relay(_) => false,
                 Screen::Open(inbox) => {
@@ -222,30 +227,40 @@ impl Paired {
                 if self.foreground
                     && self.link.as_ref().is_some_and(|review| review.key() == key) =>
             {
-                Self::read_input(present(source), cx)
+                Self::read_input(present(source), Page::Reading, cx)
             }
-            (Page::Intro | Page::Advanced, Setup::Read(source)) if self.link.is_none() => {
-                Self::read_input(present(source), cx)
+            (Page::Intro | Page::Advanced, Setup::Read(source))
+                if self.foreground && self.link.is_none() =>
+            {
+                Self::read_input(present(source), Page::Reading, cx)
             }
             (Page::Advanced, Setup::TaskHost) if self.task_input.is_some() => {
                 Page::TaskAddress(String::new())
             }
             (Page::TaskAddress(_), Setup::Back) => Page::Advanced,
             (Page::TaskAddress(_), Setup::Address(address)) => Page::TaskAddress(address),
-            (Page::TaskAddress(address), Setup::EnterToken) if self.foreground => {
+            (Page::TaskAddress(address), Setup::EnterToken)
+                if self.foreground && !address.trim().is_empty() =>
+            {
                 let Some(input) = &self.task_input else {
                     return;
                 };
-                Self::read_input(input(address), cx)
+                Self::read_input(input(address), Page::TaskToken(address.clone()), cx)
             }
             (Page::Reading, Setup::Reviewed(Ok(Some(offer))))
                 if self.link.is_some() && matches!(offer.route, Route::Tasks) =>
             {
                 Page::Error(Issue::Invalid)
             }
-            (Page::Reading, Setup::Reviewed(Ok(Some(offer)))) => Page::Review(offer),
+            (Page::TaskToken(address), Setup::Reviewed(Ok(None)) | Setup::Back) => {
+                cx.cancel("pairing-input");
+                Page::TaskAddress(address.clone())
+            }
+            (Page::Reading | Page::TaskToken(_), Setup::Reviewed(Ok(Some(offer)))) => {
+                Page::Review(offer)
+            }
             (Page::Reading, Setup::Reviewed(Ok(None))) => Page::Intro,
-            (Page::Reading, Setup::Reviewed(Err(issue)))
+            (Page::Reading | Page::TaskToken(_), Setup::Reviewed(Err(issue)))
             | (Page::Pairing, Setup::Finished(Err(issue))) => Page::Error(issue),
             (Page::Review(offer), Setup::ConfirmLink(key))
                 if self.foreground && offer.key == key =>
@@ -277,7 +292,7 @@ impl Paired {
         self.screen = Screen::Setup(next);
     }
 
-    fn read_input(result: Result<Pending, Issue>, cx: &mut Context<Action>) -> Page {
+    fn read_input(result: Result<Pending, Issue>, waiting: Page, cx: &mut Context<Action>) -> Page {
         match result {
             Ok(wait) => {
                 cx.latest("pairing-input", move || {
@@ -285,7 +300,7 @@ impl Paired {
                         wait().map(|p| p.map(Arc::new)),
                     )))
                 });
-                Page::Reading
+                waiting
             }
             Err(issue) => Page::Error(issue),
         }
@@ -313,4 +328,4 @@ impl Paired {
     }
 }
 
-mod layout;
+pub(super) mod layout;
