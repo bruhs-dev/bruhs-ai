@@ -29,6 +29,14 @@ impl Page {
     }
 
     pub(in super::super) fn project_bar(&self, t: &LinkedThreadSummary) -> View<Action> {
+        self.project_toolbar(t, false).0
+    }
+
+    pub(in super::super) fn project_toolbar(
+        &self,
+        t: &LinkedThreadSummary,
+        compact: bool,
+    ) -> (View<Action>, u16) {
         let c = &self.controls;
         let can_change = !self.draft.sending() && !self.draft.locked();
         let show = |screen| event(Edit::Show(c.generation, screen));
@@ -55,6 +63,7 @@ impl Page {
                 .width(110)
                 .enabled(can_change),
         );
+        let split = buttons.len();
         if !c.approvals.is_empty() {
             buttons.push(
                 button(
@@ -73,7 +82,19 @@ impl Page {
                     .enabled(can_change),
             )
         }
-        row(buttons).height(32).gap(8)
+        if compact && buttons.len() > split {
+            let actions = buttons.split_off(split);
+            return (
+                column([
+                    row(buttons).height(32).gap(4),
+                    row(actions).height(32).gap(4),
+                ])
+                .height(68)
+                .gap(4),
+                68,
+            );
+        }
+        (row(buttons).height(32).gap(if compact { 4 } else { 8 }), 32)
     }
 
     pub(in super::super) fn project_overlay(&self) -> Option<View<Action>> {

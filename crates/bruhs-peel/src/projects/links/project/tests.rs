@@ -488,3 +488,86 @@ fn linked_project_primary_return_submits_only_the_focused_ready_reply() {
     assert!(ui.complete(write.run().unwrap()));
     assert_eq!(host.sent.lock().unwrap().len(), 1);
 }
+
+#[test]
+fn linked_project_conversation_uses_the_workspace_and_reflows_the_composer() {
+    let (mut ui, _) = begin(true);
+    open(&mut ui, 0);
+    finish(&mut ui);
+    let history = ui.node("linked-history").unwrap().bounds;
+    assert!(
+        (history.width - f64::from(crate::tokens::TRANSCRIPT_MAX_WIDTH)).abs() < 1.
+            && history.height > 560.,
+        "Shared project history is still confined to the folder picker {history:?}"
+    );
+    assert!(ui.input(FIELD, Input::Edit("Keep this draft".into())));
+    for (width, height) in [(395., 460.), (660., 480.), (1250., 810.)] {
+        ui.resize(width, height);
+        let history = ui.node("linked-history").unwrap().bounds;
+        assert!(
+            history.height > 100.
+                && history.width
+                    >= (width * 0.7_f64).min(f64::from(crate::tokens::TRANSCRIPT_MAX_WIDTH)),
+            "{history:?}"
+        );
+        for key in [
+            FIELD,
+            "linked-send",
+            "linked-model-picker",
+            "linked-files",
+            "linked-back",
+            "linked-refresh",
+        ] {
+            let node = ui.node(key).unwrap_or_else(|| panic!("{key}")).bounds;
+            assert!(
+                node.x >= 0.
+                    && node.width >= 44.
+                    && node.x + node.width <= width + 0.5
+                    && node.y + node.height <= height + 0.5,
+                "{key} {node:?}"
+            );
+        }
+        let Control::Editor { value, .. } = &ui.node(FIELD).unwrap().control else {
+            panic!()
+        };
+        assert_eq!(value.as_str(), "Keep this draft");
+        assert_eq!(ui.node("linked-workspace-threads").is_some(), width >= 768.);
+        if width < 768. {
+            let address = ui.node("linked-address").unwrap();
+            assert!(
+                address.bounds.height >= 40.,
+                "Keep host access legible in compact widths"
+            );
+        }
+    }
+    assert!(ui.dismiss_dialog());
+    press(&mut ui, "linked-keep");
+    assert_eq!(ui.take_focus(), Some(FIELD));
+}
+
+#[test]
+fn linked_project_sidebar_reviews_unsent_edits_before_changing_threads() {
+    let (mut ui, host) = begin(true);
+    open(&mut ui, 0);
+    finish(&mut ui);
+    let key = "linked-workspace-threads";
+    let Some(Control::List { rows, .. }) = ui.node(key).map(|node| &node.control) else {
+        panic!("The open project has no shared thread sidebar")
+    };
+    let first = rows.items()[0].id;
+    let second = rows.items()[1].id;
+    assert!(ui.input(FIELD, Input::Edit("Do not send".into())));
+    assert!(ui.input(key, Input::Open(first)));
+    assert!(ui.node("linked-discard").is_none());
+    assert!(ui.input(key, Input::Open(second)));
+    press(&mut ui, "linked-keep");
+    assert_eq!(ui.take_focus(), Some(FIELD));
+    assert!(ui.input(key, Input::Open(second)));
+    press(&mut ui, "linked-discard");
+    finish(&mut ui);
+    assert!(ui.node("linked-earlier").is_some());
+    assert!(ui.node("linked-model-picker").is_none());
+    assert!(host.sent.lock().unwrap().is_empty());
+    assert!(ui.dismiss_dialog());
+    assert!(ui.node("linked-list").is_some());
+}

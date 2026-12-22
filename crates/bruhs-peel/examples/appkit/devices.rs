@@ -353,6 +353,9 @@ enum Step {
     Running,
     Stopped,
     Reopened,
+    ProjectCompact,
+    ProjectWide,
+    Switched,
     Scheduled,
     SharedTasks,
     SharedReply,
@@ -376,6 +379,9 @@ fn advance(step: Step, directory: &Path) -> Option<Step> {
         | Step::Prepended
         | Step::New
         | Step::Reopened
+        | Step::ProjectCompact
+        | Step::ProjectWide
+        | Step::Switched
         | Step::Stopped => "linked-history",
         Step::Models => "linked-options",
         Step::Started => "linked-review",
@@ -710,6 +716,58 @@ fn advance(step: Step, directory: &Path) -> Option<Step> {
                 gap.abs() < 2.,
                 "Reopening a shared project hid its latest message by {gap} points"
             );
+            assert!(
+                visible.size.width >= 700. && visible.size.height >= 550.,
+                "{visible:?}"
+            );
+            replace(&editor(), "Keep this draft");
+            window.setContentSize(objc2_foundation::NSSize::new(395., 460.));
+            Some(Step::ProjectCompact)
+        }
+        Step::ProjectCompact => {
+            assert!(find_control(window, "linked-workspace-threads").is_none());
+            assert_eq!(editor().string().to_string(), "Keep this draft");
+            let access = control(window, "linked-address");
+            assert!(
+                access.bounds().size.height >= 38.,
+                "Shared host access was clipped"
+            );
+            capture(window, directory, "linked-project-compact");
+            window.setContentSize(objc2_foundation::NSSize::new(1280., 820.));
+            Some(Step::ProjectWide)
+        }
+        Step::ProjectWide => {
+            let choose = || {
+                let list = control(window, "linked-workspace-threads")
+                    .downcast::<NSTableView>()
+                    .expect("shared thread sidebar");
+                assert_eq!(list.numberOfRows(), 2);
+                assert!(row_name(&list, 0).contains("Nightly build"));
+                assert!(window.makeFirstResponder(Some(&list)));
+                list.selectRowIndexes_byExtendingSelection(
+                    &objc2_foundation::NSIndexSet::indexSetWithIndex(0),
+                    false,
+                );
+                enter(window);
+            };
+            choose();
+            capture(window, directory, "linked-switch-prompt");
+            press(window, "linked-keep");
+            assert_eq!(editor().string().to_string(), "Keep this draft");
+            choose();
+            press(window, "linked-discard");
+            Some(Step::Switched)
+        }
+        Step::Switched => {
+            assert!(find_control(window, "linked-workspace-threads").is_none());
+            assert!(editor().string().is_empty());
+            assert!(control(window, "linked-history")
+                .downcast::<NSTextView>()
+                .expect("shared scheduled conversation")
+                .string()
+                .to_string()
+                .contains("Build passed on Orchard iPhone."));
+            capture(window, directory, "linked-switch-done");
             for _ in 0..4 {
                 esc();
             }

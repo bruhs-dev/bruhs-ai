@@ -98,6 +98,12 @@ impl Sidebar {
 
     pub(in crate::dock) fn settings_dialog(&self, bounds: Rect) -> Dialog<Action> {
         let theme = appearance::theme();
+        if let Some(dialog) = self
+            .linked_devices_page()
+            .and_then(|page| page.workspace(bounds, self))
+        {
+            return dialog;
+        }
         let compact = bounds.width < 768.;
         let inset: f64 = if compact { 24. } else { 40. };
         let vertical = if cfg!(target_os = "macos") {

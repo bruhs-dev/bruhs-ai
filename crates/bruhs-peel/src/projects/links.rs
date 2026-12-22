@@ -16,6 +16,7 @@ use std::{
 
 mod project;
 mod transcript;
+mod workspace;
 pub use project::{Decision, Operation, Target, Update};
 mod reply;
 pub use reply::Reply;
@@ -104,6 +105,7 @@ pub(crate) enum Change {
     Project(project::Edit),
     Link(transcript::Link),
     Choose(u64),
+    Switch(u64),
     Earlier,
     Loaded(Weak<()>, Result<Arc<Content>, String>),
 }
@@ -228,7 +230,14 @@ impl Page {
         })
     }
     fn rebuild(&mut self, cx: &mut Context<Action>) {
-        self.first += self.rows.items().len() as u64 + 1;
+        if self.project_open() {
+            use std::sync::atomic::{AtomicU64, Ordering};
+            static NEXT: AtomicU64 = AtomicU64::new(1);
+            let count = self.projects[self.project].threads.len() as u64;
+            self.first = NEXT.fetch_add(count + 1, Ordering::Relaxed);
+        } else {
+            self.first += self.rows.items().len() as u64 + 1;
+        }
         let mut rows = Vec::new();
         match self.level {
             Level::Hosts => {
@@ -251,7 +260,9 @@ impl Page {
                     rows.push(item(self.first + rows.len() as u64, &p.title, &p.path));
                 }
             }
-            Level::Threads => {
+            Level::Threads | Level::History
+                if matches!(self.level, Level::Threads) || self.project_open() =>
+            {
                 for thread in &self.projects[self.project].threads {
                     let detail = match thread {
                         Thread::Project(summary) => {
@@ -268,7 +279,7 @@ impl Page {
                     ));
                 }
             }
-            Level::History | Level::Confirm => {}
+            Level::Threads | Level::History | Level::Confirm => {}
         }
         self.rows = shared_rows(rows);
         cx.focus_first_available(vec![
@@ -377,17 +388,7 @@ impl Page {
                     .enabled(!self.draft.sending()),
                 );
             }
-            controls.push(
-                document("linked-history", "Shared conversation", history.clone())
-                    .text_actions(
-                        self.transcript
-                            .as_ref()
-                            .map(|t| t.actions.clone())
-                            .unwrap_or_default(),
-                    )
-                    .fill_height()
-                    .flex_basis(120),
-            );
+            controls.push(self.project_document(history.clone()));
             if let Some(target) = self.project_target() {
                 controls.push(self.project_bar(target))
             }
@@ -733,6 +734,25 @@ impl Page {
                 return false;
             }
             _ if self.pending.is_some() => return false,
+            Change::Switch(id) if self.project_open() => {
+                let Some(index) = id
+                    .checked_sub(self.first)
+                    .and_then(|i| usize::try_from(i).ok())
+                    .filter(|i| *i < self.rows.items().len() && *i != self.thread)
+                else {
+                    return false;
+                };
+                if self.draft.dirty() {
+                    self.draft.confirm(cx);
+                    self.draft.switch = Some(id);
+                    return false;
+                }
+                self.leave_project();
+                self.leave_history();
+                self.thread = index;
+                self.draft.bind();
+                self.request(None)
+            }
             Change::Choose(key) => {
                 let Some(index) = key
                     .checked_sub(self.first)
