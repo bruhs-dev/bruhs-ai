@@ -261,6 +261,24 @@ pub(super) fn follows_end(view: &UITextView, style: Option<&ControlStyle>) -> bo
         && view.selectedTextRange().is_none_or(|s| s.isEmpty())
 }
 
+fn layout_snippets(view: &UITextView, text: &TextSnapshot) {
+    use objc2::{msg_send, runtime::AnyObject, sel};
+    use objc2_foundation::NSObjectProtocol;
+    if !text.has_snippets() || !view.respondsToSelector(sel!(textLayoutManager)) {
+        return;
+    }
+    // SAFETY: UITextView provides the optional TextKit 2 manager on iOS 16+.
+    // The range belongs to this manager's content and is used on the main thread.
+    unsafe {
+        let manager: Option<Retained<AnyObject>> = msg_send![view, textLayoutManager];
+        let Some(manager) = manager else { return };
+        let content: Option<Retained<AnyObject>> = msg_send![&manager, textContentManager];
+        let Some(content) = content else { return };
+        let range: Retained<AnyObject> = msg_send![&content, documentRange];
+        let _: () = msg_send![&manager,ensureLayoutForRange:&*range];
+    }
+}
+
 pub(super) fn fit_buttons<A>(
     view: &UITextView,
     text: &TextSnapshot,
@@ -319,6 +337,7 @@ pub(super) fn fit_buttons<A>(
         );
     }
     *previous = active;
+    layout_snippets(view, text);
     if let Some(reading) = reading {
         reading.restore(view);
     } else {
@@ -405,6 +424,9 @@ pub fn document(
     let spans = crate::text::decorated_spans(&next.suffix_runs(start));
     for (range, p) in spans.into_iter().filter(|(_, p)| p.right_aligned) {
         hug(&storage, NSRange::new(range.start, range.len()), width, p);
+    }
+    if delta.is_none() {
+        layout_snippets(view, next);
     }
     if preserve || delta.is_some() {
         view.setSelectedTextRange(selection.as_deref());

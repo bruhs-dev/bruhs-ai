@@ -151,6 +151,8 @@ impl Inbox {
                 },
                 image: Some(icon),
                 icon_only: true,
+                svg_size: (text_scale() > 1. && matches!(id, "back" | "refresh"))
+                    .then(|| display(16)),
                 ..Default::default()
             })
     }

@@ -282,14 +282,24 @@ mod ios {
                 .downcast::<UITableView>()
                 .expect("table")
         };
-        assert_eq!(list("working").numberOfRowsInSection(0), 2);
-        assert_eq!(list("results").numberOfRowsInSection(0), 3);
         let threads = list("results");
+        let combined = peel::ios_text_scale() >= 1.5;
+        if combined {
+            assert!(control(root, "working").is_none());
+            assert_eq!(threads.numberOfRowsInSection(0), 6);
+        } else {
+            assert_eq!(list("working").numberOfRowsInSection(0), 2);
+            assert_eq!(threads.numberOfRowsInSection(0), 3);
+        }
         threads.layoutIfNeeded();
         let first = threads
             .cellForRowAtIndexPath(&NSIndexPath::indexPathForRow_inSection(0, 0))
             .expect("visible thread");
-        assert_eq!(threads.rowHeight(), 73.);
+        if combined {
+            assert!(first.bounds().size.height > 100.);
+        } else {
+            assert_eq!(threads.rowHeight(), 73.);
+        }
         assert!(threads.indexPathForSelectedRow().is_none());
         let children = first.contentView().subviews().to_vec();
         assert!(children
@@ -384,9 +394,11 @@ mod ios {
         };
         let first = caret("let fruit");
         let second = caret("let n = 42");
+        let scale = peel::ios_text_scale();
+        let first_end = caret("🍊';");
         assert!((frame.origin.y + frame.size.height - first.origin.y).abs() < 1.);
         assert!(
-            (second.origin.y - first.origin.y - 21.).abs() < 1.,
+            (second.origin.y - first_end.origin.y - 21. * scale).abs() < 1.,
             "extra space inside code block"
         );
         let original = history.contentOffset();
@@ -396,6 +408,10 @@ mod ios {
             (history.contentSize().height - history.bounds().size.height).max(0.),
         );
         history.setContentOffset(offset);
+        history.layoutIfNeeded();
+        if scale > 1.5 && super::live::review::hold_at("code") {
+            return false;
+        }
         if std::env::args().any(|arg| arg == "--capture-code") {
             thread_local! { static FRAMES: std::cell::Cell<u8> = const { std::cell::Cell::new(0) }; }
             let frame = FRAMES.get();
@@ -407,6 +423,7 @@ mod ios {
                 return false;
             }
         }
+        super::live::arrivals::code_line(history, &copy, text);
         let hit = history
             .hitTest_withEvent(copy.center(), None)
             .expect("copy hit");
@@ -425,6 +442,7 @@ mod ios {
             })
         };
         let before = selection();
+        let offset = history.contentOffset();
         let board = UIPasteboard::pasteboardWithUniqueName();
         // SAFETY: The synthetic control accepts a private pasteboard. Only this test accesses it.
         unsafe {
@@ -442,7 +460,9 @@ mod ios {
         assert_eq!(history.text().to_string(), text);
         let following = || caret("See [details]").origin.y;
         let closed = following();
-        let distance = closed - first.origin.y;
+        let first_end = caret("🍊';");
+        let distance = closed - first_end.origin.y - 79. * (scale - 1.);
+        println!("AX_CODE gap={distance}");
         assert!(
             (80.0..=98.0).contains(&distance),
             "blank action row after code: {distance}"
@@ -467,7 +487,7 @@ mod ios {
         let button = action("Copy message").expect("message menu");
         let rect = button.frame();
         assert!(rect.size.height >= 44. && rect.size.width >= 44.);
-        assert!(rect.origin.y >= first.origin.y + 3. * 21.);
+        assert!(rect.origin.y >= first_end.origin.y + 3. * 21. * scale - 1.);
         assert!(rect.origin.y + rect.size.height <= following() + 1.);
         assert!(following() - closed >= 27.);
         toggle();
@@ -477,43 +497,6 @@ mod ios {
         assert_eq!(selection(), before);
         history.setContentOffset(original);
         true
-    }
-
-    fn check_list(history: &UITextView, text: &str) {
-        let frame = history.frame();
-        let mut phone = frame;
-        phone.size.width = 380.;
-        history.setFrame(phone);
-        history.layoutIfNeeded();
-        let point = |start: usize| {
-            let units = isize::try_from(text[..start].encode_utf16().count()).expect("offset");
-            let pos = history
-                .positionFromPosition_offset(&history.beginningOfDocument(), units)
-                .expect("word position");
-            history.caretRectForPosition(&pos).origin
-        };
-        let caret = |word: &str| point(text.find(word).expect("word in list"));
-        let first = caret("Open Settings");
-        let second = caret("Select Sharing");
-        let pair = caret("pair again");
-        let again = caret("again.");
-        let start = text.find("Keep both").expect("bullet");
-        let bullet = point(start);
-        let rest = text[start..]
-            .match_indices(' ')
-            .map(|(offset, _)| point(start + offset + 1))
-            .find(|p| p.y > bullet.y + 1.)
-            .expect("wrapped bullet");
-        assert!(
-            (pair.y - second.y).abs() < 1.,
-            "GPUI fits pair on the first line"
-        );
-        assert!((again.y - second.y - 24.).abs() < 1.);
-        assert!((again.x - second.x).abs() < 1., "numbered continuation");
-        assert!((second.y - first.y - 28.).abs() < 1., "four point list gap");
-        assert!((rest.x - bullet.x).abs() < 1., "bullet continuation");
-        history.setFrame(frame);
-        history.layoutIfNeeded();
     }
 
     pub(super) fn selected(history: &UITextView) -> NSRange {
@@ -624,15 +607,22 @@ mod ios {
                     );
                     if follow && !retry {
                         assert!(history.contentOffset().y > earlier.frame().origin.y + 44.);
+                        if super::live::review::hold_at("reading") {
+                            return false;
+                        }
                     }
                     if !retry {
                         if !check_snippet(&history, &text) {
                             return false;
                         }
-                        check_list(&history, &text);
+                        super::live::arrivals::check_list(&history, &text);
                     }
                     if retry {
                         assert!(follow && history.contentOffset().y.abs() <= 1.);
+                        if super::live::review::hold_at("retry") {
+                            return false;
+                        }
+                        super::live::arrivals::retry(&earlier);
                     }
                     history.setContentOffset(Default::default());
                     let hit = history
@@ -651,6 +641,9 @@ mod ios {
             if std::env::args().any(|arg| arg == "--follow") {
                 if !REFRESHED.get() {
                     assert!(history.contentOffset().y < 1.);
+                    if super::live::review::hold_at("earlier") {
+                        return false;
+                    }
                     let jump = control(&history, "scroll-to-end")
                         .expect("Jump to latest after loading earlier messages")
                         .downcast::<UIButton>()
@@ -663,6 +656,11 @@ mod ios {
                         "Jump to latest"
                     );
                     assert_eq!(jump.bounds().size.height, 44.);
+                    if peel::ios_text_scale() > 1.5 {
+                        jump.sendActionsForControlEvents(UIControlEvents::TouchUpInside);
+                        history.layoutIfNeeded();
+                    }
+                    let bottom = history.contentSize().height - history.bounds().size.height;
                     let mut offset = history.contentOffset();
                     offset.y = bottom - 59.;
                     history.setContentOffset(offset);

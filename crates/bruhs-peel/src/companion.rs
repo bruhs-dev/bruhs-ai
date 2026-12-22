@@ -492,9 +492,20 @@ impl App for Inbox {
                             "Earlier messages"
                         };
                         let theme = crate::appearance::theme_for(self.mode);
+                        let mut style = crate::appearance::outline(&theme, theme.window);
+                        if phone::text_scale() > 1. {
+                            let room = bounds.width - 60.;
+                            style.text.size = (style.text.size..=phone::scaled(style.text.size))
+                                .rev()
+                                .find(|&size| {
+                                    TextStyle { size, ..style.text }.wrapped_lines(name, room, 2)
+                                        == Some(1)
+                                })
+                                .unwrap_or(style.text.size);
+                        }
                         button("earlier", name, Action::Earlier)
                             .height(44)
-                            .control_style(crate::appearance::outline(&theme, theme.window))
+                            .control_style(style)
                             .enabled(!self.reading && !self.commands.busy())
                     });
                 detail.push(match history {

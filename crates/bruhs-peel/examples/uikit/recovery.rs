@@ -80,7 +80,7 @@ impl Drop for Connection {
     }
 }
 
-fn select_running(root: &UIView) -> Option<()> {
+pub(super) fn select_running(root: &UIView) -> Option<()> {
     let table = control(root, "working")
         .or_else(|| control(root, "results"))?
         .downcast::<UITableView>()

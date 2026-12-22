@@ -137,25 +137,33 @@ impl Header {
             ..block.style
         };
         let ink = style.foreground.map_or_else(UIColor::labelColor, color);
-        let face = font(style);
+        let pad = view.textContainer().lineFragmentPadding();
+        let x = pad + f64::from(block.inset);
+        let end = view.bounds().size.width - pad - f64::from(block.end_inset);
+        let width = (end - x).max(0.);
+        let base = if block.partial { 128. } else { 72. };
+        let mut scale = super::super::text_scale().clamp(1., 2.);
+        let mut face = font(style);
         self.language
             .setText(Some(&NSString::from_str(block.label)));
         // SAFETY: Both labels retain their font and color. All three are UIKit objects on this thread.
         unsafe {
             self.language.setTextColor(Some(&ink));
             self.language.setFont(Some(&face));
+            if scale > 1. {
+                let needed = self.language.intrinsicContentSize().width + base;
+                scale = scale.min(((width - 7.) / needed).max(1.));
+                face = face.fontWithSize(f64::from(style.size) * scale);
+                self.language.setFont(Some(&face));
+            }
             if let Some(title) = self.copy.titleLabel() {
                 title.setFont(Some(&face));
             }
         }
         self.copy
             .setTitleColor_forState(Some(&ink), UIControlState::Normal);
-        let pad = view.textContainer().lineFragmentPadding();
-        let x = pad + f64::from(block.inset);
-        let end = view.bounds().size.width - pad - f64::from(block.end_inset);
         let height = f64::from(Snippet::HEADER_HEIGHT);
-        let width = (end - x).max(0.);
-        let button = width.min(if block.partial { 128. } else { 72. });
+        let button = width.min((base * scale).ceil());
         let y = top - height;
         self.language.setFrame(CGRect::new(
             CGPoint::new(x, y),
