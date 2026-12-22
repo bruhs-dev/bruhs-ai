@@ -16,6 +16,31 @@ use std::{
     time::{Duration, Instant},
 };
 
+fn click_disclosure(window: &objc2_app_kit::NSWindow, button: &NSButton) {
+    use objc2_app_kit::{NSEvent, NSEventModifierFlags, NSEventType};
+    let frame = button.bounds();
+    let point = button.convertPoint_toView(
+        NSPoint::new(frame.size.width - 6., frame.size.height / 2.),
+        None,
+    );
+    let hit = window
+        .contentView()
+        .expect("content")
+        .hitTest(point)
+        .expect("activity hit");
+    assert!(
+        hit.isDescendantOf(button),
+        "the chevron at {point:?} must hit the disclosure"
+    );
+    let mouse = |kind| {
+        NSEvent::mouseEventWithType_location_modifierFlags_timestamp_windowNumber_context_eventNumber_clickCount_pressure(
+            kind, point, NSEventModifierFlags::empty(), 0., window.windowNumber(), None, 1, 1, 1.,
+        ).expect("disclosure click")
+    };
+    window.postEvent_atStart(&mouse(NSEventType::LeftMouseUp), true);
+    window.sendEvent(&mouse(NSEventType::LeftMouseDown));
+}
+
 #[derive(Default)]
 struct Stream {
     events: VecDeque<Event>,
@@ -230,13 +255,16 @@ impl Driver {
                 assert!(text.contains(title));
                 let result = action("Used Tool result (failed), expand activity");
                 assert!(!result.isAccessibilityExpanded());
-                let right = result.frame().origin.x + result.frame().size.width;
+                let frame = result.frame();
+                let right = frame.origin.x + frame.size.width;
+                let inset = view.textContainerInset().width;
+                let edge = view.bounds().size.width - inset;
+                println!("Activity target {frame:?}, reading edge {edge}, inset {inset}");
                 assert!(
-                    (view.bounds().size.width - right).abs() < 56.,
-                    "narrow disclosure target {:?} in {:?}",
-                    result.frame(),
-                    view.bounds()
+                    (edge - right).abs() < 16.,
+                    "disclosure does not reach the reading edge"
                 );
+                assert!(frame.size.width > (edge - inset) * 0.7);
                 assert!(view
                     .accessibilityChildren()
                     .is_some_and(|children| children.iter().any(|child| child
@@ -251,6 +279,18 @@ impl Driver {
                     .contains("A follow-up check failed."));
                 save("expanded");
                 assert!(expanded.accessibilityPerformPress());
+                assert!(!view
+                    .string()
+                    .to_string()
+                    .contains("A follow-up check failed."));
+                let closed = action("Used Tool result (failed), expand activity");
+                click_disclosure(w, &closed);
+                assert!(view
+                    .string()
+                    .to_string()
+                    .contains("A follow-up check failed."));
+                let opened = action("Used Tool result (failed), collapse activity");
+                assert!(opened.isAccessibilityExpanded() && opened.accessibilityPerformPress());
                 assert!(!view
                     .string()
                     .to_string()
