@@ -610,7 +610,18 @@ define_class!(
         #[unsafe(method(peelCheck:))]
         fn check(&self, button: &NSButton) {
             let id = u64::from_ne_bytes(button.tag().to_ne_bytes());
-            send(Event::Input(self.ivars().key, Input::Check(id, button.state() == NSControlStateValueOn)));
+            let requested = button.state() == NSControlStateValueOn;
+            let saved = {
+                let rows = self.ivars().rows.borrow();
+                rows.position(id).and_then(|i| {
+                    let item = &rows.items()[i];
+                    item.checked.filter(|_| item.switch)
+                })
+            };
+            if let Some(on) = saved {
+                button.setState(if on { NSControlStateValueOn } else { NSControlStateValueOff });
+            }
+            send(Event::Input(self.ivars().key, Input::Check(id, requested)));
         }
 
         #[unsafe(method(peelRowAction:))]

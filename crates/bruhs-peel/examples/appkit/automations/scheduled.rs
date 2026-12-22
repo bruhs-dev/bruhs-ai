@@ -1,0 +1,116 @@
+use super::*;
+use objc2_app_kit::{NSControlStateValueOff, NSControlStateValueOn, NSWindow};
+
+pub(super) fn check_list(
+    window: &NSWindow,
+    enabled: bool,
+    last: Option<&str>,
+) -> objc2::rc::Retained<NSButton> {
+    let list = control(window, "automation-list")
+        .downcast::<NSTableView>()
+        .expect("scheduled list");
+    assert_eq!(list.selectedRow(), 0);
+    let row = row_name(&list, 0);
+    let state = if enabled { "Enabled" } else { "Paused" };
+    assert!(
+        row.starts_with(NAME) && row.contains(PROMPT) && row.contains(state),
+        "{row}"
+    );
+    assert_eq!(row.matches(NAME).count(), 1);
+    if let Some(status) = last {
+        assert!(row.contains(&format!("Last run · {status}")), "{row}");
+    } else {
+        assert!(!row.contains("Last run"), "{row}");
+    }
+    assert!(!row.contains("private") && !row.contains(REPLY) && !row.contains("Enable Morning"));
+    let cell = list
+        .viewAtColumn_row_makeIfNecessary(0, 0, true)
+        .expect("task row");
+    let switch = cell
+        .subviews()
+        .iter()
+        .find_map(|v| v.downcast::<NSButton>().ok())
+        .expect("enable switch");
+    assert_eq!(
+        NSAccessibility::accessibilityLabel(&*switch)
+            .expect("switch name")
+            .to_string(),
+        format!("Enable {NAME}")
+    );
+    let target = switch.cell().expect("switch cell");
+    assert!(switch.isEnabled() && target.isAccessibilityElement());
+    assert!(target.isAccessibilityEnabled());
+    assert_eq!(
+        target
+            .accessibilityLabel()
+            .expect("spoken switch name")
+            .to_string(),
+        format!("Enable {NAME}")
+    );
+    let checked = target
+        .accessibilityValue()
+        .expect("spoken switch state")
+        .downcast::<objc2_foundation::NSNumber>()
+        .expect("numeric switch state")
+        .boolValue();
+    assert_eq!(checked, enabled);
+    assert_eq!(
+        switch.state(),
+        if enabled {
+            NSControlStateValueOn
+        } else {
+            NSControlStateValueOff
+        }
+    );
+    super::super::creation::assert_visible(&switch, "task switch");
+    assert!(switch.frame().origin.x > cell.bounds().size.width / 2.);
+    println!(
+        "Scheduled list switch checked {state}, last run {last:?}, width {}",
+        cell.bounds().size.width
+    );
+    switch
+}
+
+pub(super) fn pause_from_menu(window: &NSWindow) {
+    let list = control(window, "automation-list")
+        .downcast::<NSTableView>()
+        .expect("scheduled list");
+    let menu = list
+        .menuForEvent(&super::super::mac::secondary_click(window, &list, 0))
+        .expect("scheduled row menu");
+    let option =
+        |label: &str| menu.indexOfItemWithTitle(&objc2_foundation::NSString::from_str(label));
+    for item in ["History", "Edit", "Run now", "Pause", "Delete"] {
+        assert!(option(item) >= 0, "missing scheduled menu action {item}");
+    }
+    assert_eq!(option("Resume"), -1);
+    menu.performActionForItemAtIndex(option("Pause"));
+}
+
+pub(super) fn click(window: &NSWindow, switch: &NSButton) {
+    use objc2_app_kit::{NSEvent, NSEventMask, NSEventType};
+    let rect = switch.convertRect_toView(switch.bounds(), None);
+    let point = objc2_foundation::NSPoint::new(
+        rect.origin.x + rect.size.width / 2.,
+        rect.origin.y + rect.size.height / 2.,
+    );
+    let mouse = |kind| {
+        NSEvent::mouseEventWithType_location_modifierFlags_timestamp_windowNumber_context_eventNumber_clickCount_pressure(
+            kind, point, Mod::empty(), 0., window.windowNumber(), None, 1, 1, 1.,
+        ).expect("switch click")
+    };
+    window.postEvent_atStart(&mouse(NSEventType::LeftMouseUp), true);
+    window.sendEvent(&mouse(NSEventType::LeftMouseDown));
+    // SAFETY: Foundation exports an immutable default run loop mode.
+    let mode = unsafe { objc2_foundation::NSDefaultRunLoopMode };
+    if let Some(release) = window.nextEventMatchingMask_untilDate_inMode_dequeue(
+        NSEventMask::LeftMouseUp,
+        Some(&objc2_foundation::NSDate::distantPast()),
+        mode,
+        true,
+    ) {
+        assert_eq!(release.windowNumber(), window.windowNumber());
+        assert_eq!(release.locationInWindow(), point);
+        window.sendEvent(&release);
+    }
+}

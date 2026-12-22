@@ -1430,3 +1430,62 @@ fn apple_schedule_opens_the_saved_conversation_even_without_a_recent_run() {
 
 #[cfg(target_os = "macos")]
 mod linked;
+
+#[cfg(target_os = "macos")]
+#[test]
+fn scheduled_list_switch_reviews_before_changing_and_returns_to_the_same_task() {
+    let host = Arc::new(Host::default());
+    *host.snapshot.lock().unwrap() = fixture();
+    let mut ui = open(&host);
+    let row = ui.node(LIST).unwrap().selected.unwrap();
+    assert!(
+        ui.input(LIST, Input::ToggleCheck),
+        "Space should review resuming the selected scheduled task"
+    );
+    assert_eq!(
+        ui.node("automation-confirm").unwrap().control.name(),
+        "Resume"
+    );
+    assert_eq!(ui.take_focus(), Some("automation-cancel"));
+    assert!(ui.dismiss_dialog());
+    assert_eq!(ui.take_focus(), Some(LIST));
+    assert_eq!(ui.node(LIST).unwrap().selected, Some(row));
+    assert_eq!(host.sent.load(Ordering::SeqCst), 0);
+    assert!(ui.input(LIST, Input::Check(row, true)));
+    press(&mut ui, "automation-confirm");
+    finish(&mut ui);
+    assert_eq!(ui.take_focus(), Some(LIST));
+    assert!(host.snapshot().unwrap().subscriptions[0].enabled);
+    assert!(!ui.input(LIST, Input::Check(row, true)));
+    assert!(ui.input(LIST, Input::ToggleCheck));
+    assert_eq!(
+        ui.node("automation-confirm").unwrap().control.name(),
+        "Pause"
+    );
+    press(&mut ui, "automation-confirm");
+    finish(&mut ui);
+    assert!(!host.snapshot().unwrap().subscriptions[0].enabled);
+    assert_eq!(host.sent.load(Ordering::SeqCst), 2);
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn scheduled_list_history_opens_in_one_step_and_returns_to_the_list() {
+    let host = Arc::new(Host::default());
+    *host.snapshot.lock().unwrap() = fixture();
+    let mut ui = open(&host);
+    assert!(
+        ui.input(LIST, Input::Extend) && ui.node("automation-loading").is_some(),
+        "Shift Return should load the selected schedule’s run history"
+    );
+    finish(&mut ui);
+    let history = doc(&ui, "automation-detail");
+    assert!(history.contains("The orchard is ready.") && !history.contains("private"));
+    press(&mut ui, "automation-back");
+    assert_eq!(ui.take_focus(), Some(LIST));
+    assert!(ui.node(LIST).is_some());
+    assert_eq!(host.sent.load(Ordering::SeqCst), 0);
+}
+
+#[cfg(target_os = "macos")]
+mod scheduled;

@@ -24,6 +24,9 @@ use std::{
     time::{Duration, Instant},
 };
 
+#[path = "automations/scheduled.rs"]
+mod scheduled;
+
 const NAME: &str = "Morning orchard report";
 const PROMPT: &str = "Summarize yesterday’s harvest and flag any trees that need attention.";
 const REPLY: &str = "Which trees need attention first?";
@@ -210,6 +213,10 @@ enum Step {
     Branches,
     Threads,
     Detail,
+    QuickReview,
+    QuickResume,
+    QuickPause,
+    QuickHistory,
     Running,
     History,
     Paused,
@@ -234,9 +241,10 @@ fn advance(step: Step, directory: &Path, host: &Host) -> Option<Step> {
         Step::Branches => "automation-branches",
         Step::Threads => "automation-threads",
         Step::Detail | Step::Running | Step::Paused | Step::Manual => "automation-toggle",
-        Step::History => "automation-detail",
+        Step::QuickReview => "automation-confirm",
+        Step::History | Step::QuickHistory => "automation-detail",
         Step::Thread | Step::Draft | Step::Sent | Step::Replied => "automation-message",
-        Step::Reopened => "automation-list",
+        Step::Reopened | Step::QuickResume | Step::QuickPause => "automation-list",
         Step::Deleted => "automation-empty",
     };
     if find_control(window, ready).is_none() || find_control(window, "automation-loading").is_some()
@@ -521,6 +529,69 @@ fn advance(step: Step, directory: &Path, host: &Host) -> Option<Step> {
             assert!(row.contains(NAME) && row.contains("Paused"), "{row}");
             assert_eq!(list.selectedRow(), 0);
             capture(window, directory, "list");
+            assert!(window.makeFirstResponder(Some(&list)));
+            let switch = scheduled::check_list(window, false, None);
+            let target = switch.cell().expect("exposed switch cell");
+            let _ = target.accessibilityPerformPress();
+            Some(Step::QuickReview)
+        }
+        Step::QuickReview => {
+            assert_eq!(title("automation-confirm"), "Resume");
+            assert!(!enabled());
+            let cancel = control(window, "automation-cancel");
+            assert!(window.firstResponder().as_deref() == Some(&*cancel));
+            capture(window, directory, "list-resume-review");
+            escape();
+            assert!(!enabled());
+            assert!(
+                window.firstResponder().as_deref() == Some(&*control(window, "automation-list"))
+            );
+            scheduled::check_list(window, false, None);
+            send_key(window, " ", 49, Mod::empty());
+            assert_eq!(title("automation-confirm"), "Resume");
+            assert!(!enabled());
+            press(window, "automation-confirm");
+            Some(Step::QuickResume)
+        }
+        Step::QuickResume => {
+            assert!(enabled());
+            assert!(
+                window.firstResponder().as_deref() == Some(&*control(window, "automation-list"))
+            );
+            let switch = scheduled::check_list(window, true, None);
+            capture(window, directory, "active-list");
+            scheduled::click(window, &switch);
+            assert_eq!(title("automation-confirm"), "Pause");
+            assert!(enabled());
+            escape();
+            assert!(enabled());
+            scheduled::check_list(window, true, None);
+            scheduled::pause_from_menu(window);
+            assert_eq!(title("automation-confirm"), "Pause");
+            assert!(enabled());
+            press(window, "automation-confirm");
+            Some(Step::QuickPause)
+        }
+        Step::QuickPause => {
+            assert!(!enabled());
+            assert!(
+                window.firstResponder().as_deref() == Some(&*control(window, "automation-list"))
+            );
+            scheduled::check_list(window, false, None);
+            send_key(window, "\r", 36, Mod::Shift);
+            Some(Step::QuickHistory)
+        }
+        Step::QuickHistory => {
+            let history = control(window, "automation-detail")
+                .downcast::<NSTextView>()
+                .expect("direct history");
+            let text = history.string().to_string();
+            assert!(text.contains("The orchard is ready.") && !text.contains("private"));
+            capture(window, directory, "list-history");
+            escape();
+            assert!(
+                window.firstResponder().as_deref() == Some(&*control(window, "automation-list"))
+            );
             enter(window);
             assert_eq!(title("automation-toggle"), "Resume");
             press(window, "automation-toggle");
@@ -597,6 +668,14 @@ fn advance(step: Step, directory: &Path, host: &Host) -> Option<Step> {
             let text = detail.string().to_string();
             assert!(text.contains("Queued") && !text.contains("private input"));
             capture(window, directory, "run-receipt");
+            escape();
+            scheduled::check_list(window, false, Some("Queued"));
+            capture(window, directory, "compact-queued");
+            window.setContentSize(objc2_foundation::NSSize::new(1280., 820.));
+            scheduled::check_list(window, false, Some("Queued"));
+            capture(window, directory, "queued");
+            window.setContentSize(objc2_foundation::NSSize::new(640., 480.));
+            enter(window);
             press(window, "automation-open-thread");
             Some(Step::Thread)
         }
@@ -683,8 +762,11 @@ fn advance(step: Step, directory: &Path, host: &Host) -> Option<Step> {
             assert_eq!(rows.numberOfRows(), 1);
             let row = row_name(&rows, 0);
             assert!(row.contains(NAME) && row.contains("Paused"), "{row}");
+            scheduled::check_list(window, false, Some("Draft ready"));
             capture(window, directory, "settings-reopened");
             window.setContentSize(objc2_foundation::NSSize::new(640., 480.));
+            scheduled::check_list(window, false, Some("Draft ready"));
+            capture(window, directory, "compact-reopened");
             assert!(window.makeFirstResponder(Some(&rows)));
             enter(window);
             press(window, "automation-delete");

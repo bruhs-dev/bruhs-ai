@@ -7,7 +7,7 @@ use bruhs_models::{
 use bruhs_ui::calendar::{local_offset_minutes_east, wall_clock_from_instant};
 use peel::{TextBuffer, TextSnapshot};
 
-fn time(ms: i64) -> String {
+pub(super) fn time(ms: i64) -> String {
     wall_clock_from_instant(ms, local_offset_minutes_east).map_or_else(
         || "Unknown time".into(),
         |t| t.format("%b %-d, %Y · %H:%M").to_string(),

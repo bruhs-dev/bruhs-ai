@@ -54,7 +54,7 @@ pub(super) fn note(key: Key, value: impl Into<String>) -> View<Action> {
 }
 
 impl Tab {
-    fn info(self) -> (Key, &'static str, &'static str) {
+    pub(super) fn info(self) -> (Key, &'static str, &'static str) {
         match self {
             Self::Local => ("automation-tab-local", "Workflows", icons::LIST_CHECKS),
             Self::Scheduled => ("automation-tab-scheduled", "Scheduled tasks", icons::CLOCK),
@@ -289,13 +289,17 @@ impl Sidebar {
                 }
                 children.push(spacer());
             } else {
-                children.push(
-                    list_box(LIST, page.tab.info().1, page.rows.clone(), |key| {
-                        edit(Edit::Open(key))
-                    })
-                    .initial_selection(page.first)
-                    .wrap_navigation(),
-                );
+                children.push(page.list(writable));
+                if page.switches.is_some() {
+                    let help = match (writable, compact) {
+                        (true, false) => {
+                            "Return for details   ·   ⇧ Return for history   ·   Space to pause or resume"
+                        }
+                        (true, true) => "⇧ Return for history · Space to toggle",
+                        _ => "Return for details   ·   ⇧ Return for history",
+                    };
+                    children.push(note("automation-list-help", help).height(20));
+                }
             }
         }
     }

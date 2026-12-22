@@ -15,6 +15,7 @@ mod destination;
 mod editor;
 use editor::{Editor, Field, Timing};
 mod record;
+mod scheduled;
 mod view;
 
 pub(super) const READ: Key = "automation-read";
@@ -38,6 +39,7 @@ pub(crate) enum Edit {
     Loaded(Arc<Data>),
     Tab(Tab),
     Open(u64),
+    Row(u64, Key),
     Back,
     History,
     Runs(String, Result<Arc<[ReactiveRun]>, String>),
@@ -76,6 +78,8 @@ pub(crate) struct Automations {
     loading: bool,
     tab: Tab,
     rows: Rows,
+    switches: Option<Box<Rows>>,
+    from_list: bool,
     targets: Vec<usize>,
     first: u64,
     active: Option<usize>,
@@ -95,7 +99,7 @@ impl Automations {
             return Some(back);
         }
         self.active.map(|_| {
-            edit(if self.history {
+            edit(if self.history && !self.from_list {
                 Edit::History
             } else {
                 Edit::Back
@@ -125,12 +129,15 @@ impl Automations {
         self.tab = tab;
         self.active = None;
         self.history = false;
+        self.from_list = false;
         self.fetching = false;
         self.error = None;
         self.detail = (tab == Tab::Grants && self.data.local_loaded)
             .then(|| record::grants(&self.data.local));
         self.first += self.targets.len() as u64 + 1;
         self.targets.clear();
+        let scheduled =
+            cfg!(target_os = "macos") && tab == Tab::Scheduled && self.routine.is_none();
         let mut rows = Vec::new();
         if tab == Tab::Local {
             for (i, w) in self.data.local.workflows.iter().enumerate() {
@@ -155,16 +162,26 @@ impl Automations {
                     {
                         continue;
                     }
-                    rows.push(
-                        Item::new(self.first + rows.len() as u64, task.title())
+                    let key = self.first + rows.len() as u64;
+                    rows.push(if scheduled {
+                        scheduled::item(key, &task, snapshot)
+                    } else {
+                        Item::new(key, task.title())
                             .detail(record::schedule(&task.source.kind))
-                            .trailing(if task.enabled() { "Active" } else { "Paused" }),
-                    );
+                            .trailing(if task.enabled() { "Active" } else { "Paused" })
+                    });
                     self.targets.push(i);
                 }
             }
         }
-        self.rows = view::rows(rows);
+        self.switches = None;
+        if scheduled {
+            let switches = Rows::new(rows).expect("unique scheduled task rows");
+            self.rows = scheduled::read_only(&switches);
+            self.switches = Some(Box::new(switches));
+        } else {
+            self.rows = view::rows(rows);
+        }
         if !self.targets.is_empty() {
             cx.select(LIST, self.first);
         }
@@ -203,6 +220,12 @@ impl Automations {
         let Some(form) = self.editor.take() else {
             return;
         };
+        if std::mem::take(&mut self.from_list) {
+            if let Some(index) = self.active.take() {
+                self.focus_task(index, cx);
+                return;
+            }
+        }
         cx.focus(if form.new {
             "automation-new"
         } else if matches!(form.plan, Some(Intent::Toggle(_))) {
@@ -257,9 +280,14 @@ impl Automations {
                         remote: Some(Arc::unwrap_or_clone(snapshot)),
                         error: self.data.error.clone(),
                     });
+                    let from_list = self.from_list;
                     self.browse(self.tab, cx);
                     if let Some(index) = index {
-                        self.open(index, false, cx);
+                        if from_list {
+                            self.focus_task(index, cx);
+                        } else {
+                            self.open(index, false, cx);
+                        }
                     } else {
                         cx.announce("Scheduled task deleted.");
                         cx.focus(if self.targets.is_empty() {
@@ -470,6 +498,14 @@ impl Sidebar {
             }
             return;
         }
+        let event = if let Edit::Row(key, command) = event {
+            let Some(change) = page.scheduled_action(key, command, writable, cx) else {
+                return;
+            };
+            change
+        } else {
+            event
+        };
         match event {
             Edit::Loaded(data) if page.loading => {
                 page.loading = false;
@@ -496,19 +532,15 @@ impl Sidebar {
                     page.open(index, false, cx);
                 }
             }
-            Edit::Back if page.active.is_some() => {
-                let index = page.active.take();
-                let row = page
-                    .targets
-                    .iter()
-                    .position(|i| Some(*i) == index)
-                    .unwrap_or_default();
-                page.browse(page.tab, cx);
-                cx.select(LIST, page.first + row as u64);
-                cx.focus(LIST);
+            Edit::Back => {
+                if let Some(index) = page.active {
+                    page.browse(page.tab, cx);
+                    page.focus_task(index, cx);
+                }
             }
             Edit::History => {
                 if let Some(index) = page.active {
+                    page.from_list = false;
                     page.open(index, !page.history, cx);
                 }
             }
