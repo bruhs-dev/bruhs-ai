@@ -359,3 +359,51 @@ fn reply_snippet_distinguishes_a_partial_copy_from_the_same_finished_code() {
     assert!(blocks(history.snapshot(None)) == after);
     assert!(blocks(&partial) == before);
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn completed_turn_separates_thinking_work_and_answer_without_extra_copy_text() {
+    let bytes = serde_json::to_vec(
+        &json!({"threads":[{"id":"a","title":"One","project_name":"","messages":[
+            {"role":"user","content":"Check"},
+            {"role":"assistant","content":"Checked","thinking":"Think first.","tool_calls":[
+                {"tool":"Bash","id":"ls","input":{"command":"ls"},"output":"Cargo.toml"},
+                {"tool":"Read","id":"file","input":{"file_path":"/a"},"output":"OK"}
+            ]}
+        ]}]}),
+    )
+    .unwrap();
+    let ui = Session::new(decode(&bytes, EpochMs::now()).unwrap(), 680., 720.);
+    let Control::Document { text, .. } = &ui.node("reply").unwrap().control else {
+        panic!("expected transcript")
+    };
+    let value = text.text();
+    let summary = value
+        .lines()
+        .skip_while(|line| *line != "Thought process")
+        .nth(1)
+        .expect("work summary");
+    assert!(
+        summary.contains("1 file") && summary.contains("1 command"),
+        "{value}"
+    );
+    assert!(
+        value.contains(&format!("Thought process\n{summary}\nChecked")),
+        "{value}"
+    );
+    let layout = |label: &str| {
+        let offset = value.find(label).unwrap();
+        text.runs()
+            .iter()
+            .find(|r| r.bytes.contains(&offset))
+            .and_then(|r| r.paragraph)
+            .expect("row layout")
+    };
+    let thinking = layout("Thought process");
+    let work = layout(summary);
+    assert!(
+        thinking.line_height + thinking.after + work.before >= 32,
+        "Activity headings run together"
+    );
+    assert!(work.after >= 8, "The answer touches the work disclosure");
+}

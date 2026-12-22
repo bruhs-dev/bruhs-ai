@@ -369,6 +369,18 @@ impl Driver {
                     "Read 1 file, ran 1 command and used 1 tool, collapse activity"
                 };
                 assert_eq!(action(summary).isAccessibilityExpanded(), !automatic);
+                let thought = action("Thought process, expand activity").frame();
+                let work = action(summary).frame();
+                let separation = work.origin.y - thought.origin.y;
+                println!("Completed heading separation {separation} pt");
+                assert!(
+                    (32. ..=36.).contains(&separation),
+                    "activity row spacing {separation}"
+                );
+                let threads = control(w, "threads")
+                    .downcast::<objc2_app_kit::NSTableView>()
+                    .expect("threads");
+                assert_eq!(threads.selectedRow(), 0, "the latest turn must be first");
                 assert_eq!(text.contains("Used Tool result (failed)"), !automatic);
                 super::turns::hover_reply(w, "The total is seven");
                 for name in ["Copy response", "Export reply", "Fork from this response"] {
@@ -452,6 +464,9 @@ pub(super) fn run(output: PathBuf, scene: String) -> std::io::Result<()> {
     let root = bruhs_os::temp::tempdir()?;
     let path = root.path().join("desktop-state.json");
     let mut threads = vec![];
+    let updated = bruhs_models::EpochMs::now()
+        .as_millis()
+        .saturating_sub(1_000);
     for (i, name) in ["", "Orchard", "Harbor"].into_iter().enumerate() {
         let folder = root
             .path()
@@ -460,7 +475,7 @@ pub(super) fn run(output: PathBuf, scene: String) -> std::io::Result<()> {
         threads.push(serde_json::json!({"id":format!("native-thread-{i:06}"),
             "title":(["New thread","Review release","Check logs"][i]),
             "project_name":name,"project_path":folder.canonicalize()?,"model_id":DEFAULT_AGENT_MODEL,
-            "permission_mode":"default","updated_at_ms":4_102_444_800_000_i64,"pinned":false,"messages":[]}));
+            "permission_mode":"default","updated_at_ms":updated,"pinned":false,"messages":[]}));
     }
     fs::write(&path,serde_json::json!({"threads":threads,"permission_mode":"default","current_model":DEFAULT_AGENT_MODEL}).to_string())?;
     let files = FileStore::new(|_, _| unreachable!(), |_| false)
