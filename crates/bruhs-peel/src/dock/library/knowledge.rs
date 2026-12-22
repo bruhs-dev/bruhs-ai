@@ -195,6 +195,23 @@ impl State {
         })
     }
 
+    pub(super) fn source_id(&self) -> Option<&str> {
+        let target = &self.detail.as_ref()?.target;
+        (self.related.is_none() && target.kind == Kind::Sources).then_some(target.id.as_str())
+    }
+
+    pub(super) fn original(&self) -> Option<Arc<str>> {
+        self.detail.as_ref()?.original.clone()
+    }
+
+    pub(super) fn link_error(&self) -> Option<&'static str> {
+        self.detail.as_ref()?.link_error
+    }
+
+    pub(super) fn cited_by(&self) -> View<Action> {
+        related::button_for(Kind::Sources)
+    }
+
     pub(super) fn agent_prompt(&self) -> Option<String> {
         Some(match self.selected()? {
             Record::Document(doc, sources) => bruhs_models::document_agent_prompt(doc, sources),

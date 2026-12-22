@@ -30,7 +30,8 @@ pub(crate) enum Command {
     ShowFiles,
     File(files::Event),
     Delete,
-    ConfirmDelete,
+    DeleteSource(u64),
+    ConfirmDelete(u64),
     ShowCitations,
     ShowLinks,
     Targets(Result<Vec<bruhs_models::KnowledgeLink>, ()>),
@@ -40,10 +41,10 @@ pub(crate) enum Command {
     Edit,
     Note(note::Field),
     Clip(clip::Field),
-    Save,
-    Cancel,
-    Discard,
-    Resume,
+    Save(u64),
+    Cancel(u64),
+    Discard(u64),
+    Resume(u64),
     Saved(Result<Option<Arc<Content>>, &'static str>),
 }
 
@@ -185,6 +186,10 @@ fn save_message(error: SaveError) -> &'static str {
 }
 
 impl Editor {
+    fn inline(&self) -> bool {
+        cfg!(target_os = "macos") && !self.creating && matches!(self.form, Form::Clip(_))
+    }
+
     fn open(cmd: Command, library: &mut Library, cx: &mut Context<Action>) -> Option<Self> {
         let id = library.editor_id.wrapping_add(1);
         let creating = matches!(cmd, Command::NewNote | Command::NewClip);
@@ -205,7 +210,7 @@ impl Editor {
                     )))
                 }
             }
-            Command::Delete => {
+            Command::Delete | Command::DeleteSource(_) => {
                 let original = library.knowledge.current()?;
                 if matches!(&original, Original::Document(doc) if !doc.attachments.is_empty() && library.storage.is_none())
                 {
@@ -353,17 +358,21 @@ impl Editor {
         }
     }
 
-    fn contents(&self, width: f64, height: f64) -> (View<Action>, Action) {
-        let cancel = command(Command::Cancel);
+    fn contents(&self, width: f64, height: f64, id: u64) -> (View<Action>, Action) {
+        let cancel = command(Command::Cancel(id));
         match self.stage {
             Stage::Confirm => {
-                let resume = command(Command::Resume);
+                let resume = command(Command::Resume(id));
                 return (
                     column([
                         heading("knowledge-discard-title", "Discard unsaved changes?"),
                         row([
                             button("knowledge-resume", "Keep editing", resume.clone()),
-                            button("knowledge-discard", "Discard", command(Command::Discard)),
+                            button(
+                                "knowledge-discard",
+                                "Discard",
+                                command(Command::Discard(id)),
+                            ),
                         ])
                         .gap(8)
                         .height(34),
@@ -477,7 +486,7 @@ impl Editor {
             Form::Delete(_) => Some(appearance::destructive(
                 "knowledge-confirm-delete",
                 "Delete",
-                command(Command::ConfirmDelete),
+                command(Command::ConfirmDelete(id)),
             )),
             Form::Identity(ref panel) => panel.confirm(),
             Form::Files(_) => None,
@@ -490,7 +499,7 @@ impl Editor {
                         Form::Clip(_) => "Save source",
                         _ => "Save",
                     },
-                    command(Command::Save),
+                    command(Command::Save(id)),
                 )
                 .enabled(self.creating || self.form.ready())
                 .background(theme.selection)
@@ -518,7 +527,9 @@ impl Editor {
 
 impl Library {
     pub(crate) fn editing(&self) -> bool {
-        self.editor.is_some()
+        self.editor.as_ref().is_some_and(|editor| {
+            !editor.inline() || !matches!(editor.stage, Stage::Editing) || editor.form.dirty()
+        })
     }
 
     pub(crate) fn shortcut(&self, key: Shortcut) -> Option<Action> {
@@ -535,11 +546,14 @@ impl Library {
                     ..
                 }
             ))
-        .then(|| command(Command::Save))
+        .then(|| command(Command::Save(self.editor_id)))
     }
 
     pub(in crate::dock) fn dialog(&self, bounds: Rect) -> Option<Dialog<Action>> {
         let editor = self.editor.as_ref()?;
+        if editor.inline() && matches!(editor.stage, Stage::Editing) {
+            return None;
+        }
         let (w, h) = match editor.stage {
             Stage::Confirm => (380., 116.),
             Stage::Saving(..) => (240., 72.),
@@ -549,7 +563,7 @@ impl Library {
         let width = (bounds.width - 20.).clamp(0., w);
         let height = (bounds.height - 20.).clamp(0., h);
         let space = height - 108. - if editor.error.is_some() { 40. } else { 0. };
-        let (body, dismiss) = editor.contents((width - 32.).max(0.), space.max(0.));
+        let (body, dismiss) = editor.contents((width - 32.).max(0.), space.max(0.), self.editor_id);
         Some(Dialog {
             bounds: Rect {
                 x: (bounds.width - width) / 2.,
@@ -566,6 +580,27 @@ impl Library {
     }
 
     pub(super) fn edit(&mut self, cmd: Command, cx: &mut Context<Action>) {
+        match cmd {
+            Command::Save(id)
+            | Command::Discard(id)
+            | Command::Cancel(id)
+            | Command::ConfirmDelete(id)
+            | Command::Resume(id)
+                if id != self.editor_id =>
+            {
+                return
+            }
+            Command::DeleteSource(id)
+                if id != self.editor_id || !self.editor.as_ref().is_some_and(Editor::inline) =>
+            {
+                return
+            }
+            Command::NewNote | Command::NewClip | Command::DeleteSource(_) if !self.editing() => {
+                self.editor = Editor::open(cmd, self, cx);
+                return;
+            }
+            _ => {}
+        }
         let Some(editor) = &mut self.editor else {
             self.editor = Editor::open(cmd, self, cx);
             return;
@@ -601,7 +636,7 @@ impl Library {
                     panel.update(field, cx);
                 }
             }
-            (Stage::Editing, Command::ConfirmDelete) => {
+            (Stage::Editing, Command::ConfirmDelete(_)) => {
                 if let (Form::Delete(original), Some(path)) = (&editor.form, self.source.as_deref())
                 {
                     let change = Change::Delete {
@@ -659,16 +694,21 @@ impl Library {
                     form.update(field, cx);
                 }
             }
-            (Stage::Editing, Command::Save) => {
+            (Stage::Editing, Command::Save(_)) => {
                 if let Some(path) = self.source.as_deref() {
                     editor.save(path, cx);
                 }
             }
-            (Stage::Editing, Command::Cancel) if editor.form.dirty() => {
+            (Stage::Editing, Command::Cancel(_)) if editor.form.dirty() => {
                 editor.stage = Stage::Confirm;
                 cx.focus("knowledge-resume");
             }
-            (Stage::Editing, Command::Cancel) | (Stage::Confirm, Command::Discard) => {
+            (Stage::Editing, Command::Cancel(_)) | (Stage::Confirm, Command::Discard(_)) => {
+                if editor.inline() {
+                    self.editor = None;
+                    self.knowledge.update(knowledge::Edit::Back, cx);
+                    return;
+                }
                 if matches!(editor.form, Form::LoadingLinks(_)) {
                     cx.cancel(TARGETS);
                 }
@@ -684,7 +724,7 @@ impl Library {
                 );
                 self.editor = None;
             }
-            (Stage::Confirm, Command::Resume) => {
+            (Stage::Confirm, Command::Resume(_)) => {
                 editor.stage = Stage::Editing;
                 cx.focus(editor.form.first());
             }

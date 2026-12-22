@@ -182,6 +182,10 @@ impl Dock {
         matches!(self.overlay, Overlay::Archived(_))
     }
 
+    #[cfg(target_os = "macos")]
+    pub(crate) fn inline_escape(&self) -> Option<Action> {
+        self.profile_escape().or_else(|| self.library.clip_escape())
+    }
     pub fn open(&self) -> bool {
         self.overlay != Overlay::Closed
             || self.capture.is_some()
@@ -446,6 +450,22 @@ impl Sidebar {
         }
     }
     pub(super) fn workspace_action(&mut self, event: Event, cx: &mut Context<Action>) {
+        if self.dock.library.clip_locked()
+            && matches!(
+                event,
+                Event::Apps
+                    | Event::Chat
+                    | Event::Pick(_)
+                    | Event::OpenCrew
+                    | Event::OpenSearch
+                    | Event::Settings(_)
+                    | Event::Usage(_)
+                    | Event::Inbox(inbox::Edit::Open(_))
+            )
+        {
+            cx.announce("Save or discard your source changes first.");
+            return;
+        }
         #[cfg(target_os = "macos")]
         if self.dock.page == Page::Crew
             && matches!(

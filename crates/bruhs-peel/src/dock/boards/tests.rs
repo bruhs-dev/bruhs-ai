@@ -945,7 +945,13 @@ fn apple_whiteboards_library_restores_each_saved_kind_and_protects_unsaved_edito
     for (name, key) in [("Citrus", "knowledge-title"), ("Weather", "clip-title")] {
         assert!(ui.input("knowledge-search", Input::Edit(name.into())));
         press(&mut ui, "knowledge-list");
-        assert_eq!(ui.take_focus(), Some("knowledge-detail"));
+        let inline = cfg!(target_os = "macos") && key == "clip-title";
+        let focus = if inline {
+            "clip-title"
+        } else {
+            "knowledge-detail"
+        };
+        assert_eq!(ui.take_focus(), Some(focus));
         assert!(
             ui.input("board-index", Input::Activate),
             "Knowledge must link to Whiteboards"
@@ -953,8 +959,10 @@ fn apple_whiteboards_library_restores_each_saved_kind_and_protects_unsaved_edito
         finish(&mut ui);
         press(&mut ui, "board-library");
         finish(&mut ui);
-        assert_eq!(ui.take_focus(), Some("knowledge-detail"));
-        press(&mut ui, "knowledge-edit");
+        assert_eq!(ui.take_focus(), Some(focus));
+        if !inline {
+            press(&mut ui, "knowledge-edit");
+        }
         let read = |ui: &Session<Sidebar>| match &ui.node(key).unwrap().control {
             peel::Control::Field { value, .. } => value.to_string(),
             _ => panic!("missing title"),
@@ -963,9 +971,19 @@ fn apple_whiteboards_library_restores_each_saved_kind_and_protects_unsaved_edito
         assert!(ui.input(key, Input::Edit("Unsaved title".into())));
         assert!(!ui.input("board-index", Input::Activate));
         assert_eq!(read(&ui), "Unsaved title");
-        press(&mut ui, "knowledge-cancel");
+        press(
+            &mut ui,
+            if inline {
+                "knowledge-back"
+            } else {
+                "knowledge-cancel"
+            },
+        );
         press(&mut ui, "knowledge-discard");
-        press(&mut ui, "knowledge-back");
+        if !inline {
+            press(&mut ui, "knowledge-back");
+        }
+        assert!(ui.node("knowledge-search").is_some());
     }
     assert_eq!(std::fs::read(path).unwrap(), bytes);
 }

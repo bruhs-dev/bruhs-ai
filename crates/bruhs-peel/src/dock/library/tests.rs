@@ -173,8 +173,13 @@ fn library_write_is_single_flight_and_reopens_new_record_past_stale_filters() {
     assert!(ui.node("knowledge-saving").is_some());
     assert!(!path.exists());
     finish(&mut ui);
-    assert_eq!(ui.take_focus(), Some("knowledge-detail"));
-    assert!(ui.input("knowledge-edit", Input::Activate));
+    if cfg!(target_os = "macos") {
+        assert_eq!(ui.take_focus(), Some("clip-title"));
+        assert!(ui.dialog_bounds().is_none());
+    } else {
+        assert_eq!(ui.take_focus(), Some("knowledge-detail"));
+        assert!(ui.input("knowledge-edit", Input::Activate));
+    }
     assert_eq!(value(&ui, "clip-title"), "Orchard");
     assert_eq!(
         ui.node("knowledge-save").unwrap().control.name(),
@@ -431,7 +436,14 @@ fn apple_palette_create_document_and_web_clip_use_the_workspace_editor() {
     assert!(ui.input("clip-url", Input::Edit("https://forecast.invalid".into())));
     assert!(ui.input("knowledge-save", Input::Activate));
     finish(&mut ui);
-    assert_eq!(ui.take_focus(), Some("knowledge-detail"));
+    assert_eq!(
+        ui.take_focus(),
+        Some(if cfg!(target_os = "macos") {
+            "clip-title"
+        } else {
+            "knowledge-detail"
+        })
+    );
     let saved: serde_json::Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
     assert_eq!(
         saved["knowledge_documents"][0]["body_markdown"],
@@ -673,7 +685,7 @@ fn apple_knowledge_reopens_the_typed_selection_using_current_workspace_data() {
     assert!(ui.input("knowledge-sources", Input::Activate));
     assert!(ui.input("knowledge-search", Input::Edit("forecast".into())));
     assert!(ui.input("knowledge-search", Input::Activate));
-    assert_eq!(ui.take_focus(), Some("knowledge-detail"));
+    assert_eq!(ui.take_focus(), Some("clip-title"));
     assert!(ui.input("library-chat", Input::Activate));
     let old = clip.id.clone();
     clip =
@@ -692,10 +704,7 @@ fn apple_knowledge_reopens_the_typed_selection_using_current_workspace_data() {
     assert_eq!(ui.take_focus(), Some("knowledge-search"));
     assert!(ui.node("knowledge-detail").is_none());
     assert!(ui.input("knowledge-search", Input::Activate));
-    let peel::Control::Document { text, .. } = &ui.node("knowledge-detail").unwrap().control else {
-        panic!("missing source")
-    };
-    assert!(text.text().contains("Snow overnight"));
+    assert_eq!(value(&ui, "clip-excerpt"), "Snow overnight");
     assert!(ui.input("library-chat", Input::Activate));
     save(&[]);
     launch(&mut ui, 5);
@@ -792,4 +801,197 @@ fn apple_knowledge_opens_only_an_explicit_current_web_source() {
     }
     assert!(ui.take_requests().is_empty());
     assert_eq!(std::fs::read(path).unwrap(), data);
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn saved_clip_page_edits_the_typed_record_inline_and_can_save_again() {
+    let dir = bruhs_os::temp::tempdir().unwrap();
+    let path = dir.path().join("desktop.json");
+    let clip =
+        bruhs_models::SourceClip::new("Weather", "https://forecast.invalid", "Mild overnight", 4);
+    let other = bruhs_models::SourceClip::new("Weather", "https://second.invalid", "Different", 6);
+    let mut doc = bruhs_models::KnowledgeDocument::new("Weather", "Different document", 1);
+    doc.id.clone_from(&clip.id);
+    let mut data =
+        serde_json::json!({"threads":[],"source_clips":[other,clip],"knowledge_documents":[doc]});
+    data["source_clips"][1]["extension"] = serde_json::json!({"retain": true});
+    std::fs::write(&path, serde_json::to_vec(&data).unwrap()).unwrap();
+    let mut ui = editable(&path);
+    assert!(ui.input("knowledge-search", Input::Edit("forecast.invalid".into())));
+    assert!(ui.input("knowledge-search", Input::Activate));
+    assert!(
+        ui.node("clip-title").is_some() && !ui.model().dock.open(),
+        "Opening a saved source still required a separate Edit dialog"
+    );
+    assert_eq!(ui.take_focus(), Some("clip-title"));
+    assert_eq!(value(&ui, "clip-excerpt"), "Mild overnight");
+    assert!(!ui.input("knowledge-save", Input::Activate));
+    for (key, text) in [
+        ("clip-source-name", "Journal"),
+        ("clip-author", "Farmer"),
+        ("clip-published", "Today"),
+        ("clip-tags", "sky, soil"),
+        ("clip-excerpt", "Sunny"),
+    ] {
+        assert!(ui.input(key, Input::Edit(text.into())));
+    }
+    assert!(ui.dialog_bounds().is_none());
+    let peel::Control::Button { action, .. } = &ui.node("knowledge-save").unwrap().control else {
+        panic!("missing source save")
+    };
+    let stale = action.clone();
+    assert!(ui.shortcut(
+        peel::Shortcut::character('s', false, false),
+        Some("clip-excerpt")
+    ));
+    finish(&mut ui);
+    assert_eq!(value(&ui, "clip-author"), "Farmer");
+    assert_eq!(value(&ui, "clip-excerpt"), "Sunny");
+    assert!(ui.input("clip-title", Input::Edit("Forecast".into())));
+    ui.dispatch(stale);
+    assert!(ui.take_requests().is_empty());
+    assert!(ui.input("knowledge-save", Input::Activate));
+    finish(&mut ui);
+    assert!(ui.input("knowledge-back", Input::Activate));
+    assert_eq!(value(&ui, "knowledge-search"), "forecast.invalid");
+    let saved: serde_json::Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+    assert_eq!(saved["knowledge_documents"], data["knowledge_documents"]);
+    assert_eq!(saved["source_clips"][0], data["source_clips"][0]);
+    let result = &saved["source_clips"][1];
+    assert_eq!(result["extension"], data["source_clips"][1]["extension"]);
+    assert_eq!(result["id"], clip.id);
+    assert_eq!(result["title"], "Forecast");
+    assert_eq!(result["source_name"], "Journal");
+    assert_eq!(result["published_on"], "Today");
+    assert_eq!(result["author"], "Farmer");
+    assert_eq!(result["tags"], serde_json::json!(["sky", "soil"]));
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn saved_clip_page_ignores_a_previous_source_delete_confirmation() {
+    let dir = bruhs_os::temp::tempdir().unwrap();
+    let path = dir.path().join("desktop.json");
+    let clips = ["One", "Two"]
+        .map(|name| bruhs_models::SourceClip::new(name, "https://example.invalid", "Excerpt", 1));
+    let data = serde_json::to_vec(&serde_json::json!({"threads":[],"source_clips":clips})).unwrap();
+    std::fs::write(&path, &data).unwrap();
+    let mut ui = editable(&path);
+    let remove = |ui: &mut Session<Sidebar>, title: &str| {
+        assert!(ui.input("knowledge-search", Input::Edit(title.into())));
+        assert!(ui.input("knowledge-search", Input::Activate));
+        assert!(ui.input("knowledge-delete", Input::Activate));
+    };
+    remove(&mut ui, "One");
+    let peel::Control::Button { action, .. } =
+        &ui.node("knowledge-confirm-delete").unwrap().control
+    else {
+        panic!("missing confirmation")
+    };
+    let stale = action.clone();
+    assert!(ui.dismiss_dialog());
+    assert!(ui.input("knowledge-back", Input::Activate));
+    remove(&mut ui, "Two");
+    ui.dispatch(stale);
+    assert!(
+        ui.take_requests().is_empty(),
+        "A stale delete confirmation targeted a different saved source"
+    );
+    assert_eq!(std::fs::read(&path).unwrap(), data);
+    assert!(ui.input("knowledge-confirm-delete", Input::Activate));
+    finish(&mut ui);
+    let saved: serde_json::Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+    assert_eq!(saved["source_clips"], serde_json::json!([clips[0]]));
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn saved_clip_page_guards_dirty_navigation_and_preserves_conflicting_changes() {
+    let dir = bruhs_os::temp::tempdir().unwrap();
+    let path = dir.path().join("desktop.json");
+    let clip = bruhs_models::SourceClip::new("Weather", "https://forecast.invalid", "Mild", 4);
+    let mut data = serde_json::json!({"threads":[],"source_clips":[clip]});
+    std::fs::write(&path, serde_json::to_vec(&data).unwrap()).unwrap();
+    let mut ui = editable(&path);
+    assert!(ui.input("knowledge-search", Input::Activate));
+    ui.resize(350., 380.);
+    assert!(
+        ui.input("clip-excerpt", Input::Edit("Draft".into())),
+        "A saved excerpt was not editable directly"
+    );
+    assert!(!ui.input("library-chat", Input::Activate));
+    assert!(!ui.input("knowledge-delete", Input::Activate));
+    assert!(ui.input("knowledge-back", Input::Activate));
+    assert!(ui.input("knowledge-resume", Input::Activate));
+    assert_eq!(value(&ui, "clip-excerpt"), "Draft");
+    data["source_clips"][0]["title"] = serde_json::json!("External change");
+    let external = serde_json::to_vec(&data).unwrap();
+    std::fs::write(&path, &external).unwrap();
+    assert!(ui.input("knowledge-save", Input::Activate));
+    finish(&mut ui);
+    assert!(ui.node("knowledge-edit-error").is_some());
+    assert_eq!(value(&ui, "clip-excerpt"), "Draft");
+    assert_eq!(std::fs::read(&path).unwrap(), external);
+    assert!(ui.input("knowledge-back", Input::Activate));
+    assert!(ui.input("knowledge-discard", Input::Activate));
+    assert!(ui.node("knowledge-search").is_some());
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn saved_clip_page_receives_calendar_updates_without_allowing_stale_navigation() {
+    let dir = bruhs_os::temp::tempdir().unwrap();
+    let path = dir.path().join("desktop.json");
+    let clip = bruhs_models::SourceClip::new("Forecast", "https://forecast.invalid", "Mild", 1);
+    let bytes =
+        serde_json::to_vec(&serde_json::json!({"threads":[],"source_clips":[clip]})).unwrap();
+    std::fs::write(&path, &bytes).unwrap();
+    let mut ui = editable(&path);
+    assert!(ui.input("knowledge-search", Input::Activate));
+    if ui.node("clip-excerpt").is_none() {
+        assert!(ui.input("knowledge-edit", Input::Activate));
+    }
+    assert!(ui.input("clip-excerpt", Input::Edit("New forecast".into())));
+    let event = serde_json::from_value(serde_json::json!({
+        "id":"appointment","title":"Visit","calendar_id":"primary:a","source":"google",
+        "google_event_id":"visit","start_at_ms":100000,"end_at_ms":200000,
+        "all_day":false,"created_at":0,"updated_at":110
+    }))
+    .unwrap();
+    let update = inbox::CalendarUpdates {
+        events: vec![bruhs_models::CalendarSyncEvent::EventUpserted {
+            event: Box::new(event),
+        }],
+        unreadable: false,
+    };
+    ui.dispatch(action(Event::Inbox(inbox::Edit::Events(Some(Arc::new(
+        update,
+    ))))));
+    assert_eq!(
+        ui.model().dock.agenda.google_events.len(),
+        1,
+        "Editing a saved source dropped a calendar subscription update"
+    );
+    assert_eq!(ui.model().dock.agenda.google_events[0].id, "appointment");
+    for navigation in [
+        Action::Back,
+        Action::Open(ui.model().threads[&ui.model().current].key),
+        Action::Alert(crate::alerts::Event::Banner(ui.model().current.clone())),
+        action(Event::OpenSearch),
+        action(Event::Chat),
+        action(Event::Apps),
+        action(Event::Pick(6)),
+        Action::NewThread {
+            inherit_project: false,
+        },
+    ] {
+        ui.dispatch(navigation);
+        assert!(
+            ui.node("clip-excerpt").is_some(),
+            "Stale navigation abandoned unsaved source changes"
+        );
+        assert_eq!(value(&ui, "clip-excerpt"), "New forecast");
+    }
+    assert_eq!(std::fs::read(&path).unwrap(), bytes);
 }

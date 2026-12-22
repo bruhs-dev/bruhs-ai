@@ -106,10 +106,10 @@ fn advance(step: Step, directory: &Path, workspace: &Path) -> Option<Step> {
     let ready = match step {
         Step::Chat => "draft",
         Step::Document => "knowledge-title",
-        Step::SavedDocument | Step::SavedClip => "knowledge-detail",
+        Step::SavedDocument | Step::SearchDocument => "knowledge-detail",
         Step::Board => "board-surface",
         Step::Search => "search-results",
-        Step::SearchDocument | Step::CommandClip => "knowledge-detail",
+        Step::SavedClip | Step::CommandClip => "clip-title",
         Step::CommandRecords | Step::ReopenCommands => "command-results",
     };
     if find_control(window, ready).is_none() {
@@ -383,10 +383,12 @@ fn advance(step: Step, directory: &Path, workspace: &Path) -> Option<Step> {
             Some(Step::CommandClip)
         }
         Step::CommandClip => {
-            let detail = control(window, "knowledge-detail")
-                .downcast::<NSTextView>()
+            let detail = control(window, "clip-title")
+                .downcast::<NSTextField>()
                 .expect("opened source");
-            assert!(detail.string().to_string().contains(CLIP));
+            assert!(detail.currentEditor().is_some());
+            assert_eq!(detail.stringValue().to_string(), CLIP);
+            capture(window, directory, "command-clip-detail");
             press(window, "library-chat");
             assert_eq!(draft(window).string().to_string(), DRAFT);
             None

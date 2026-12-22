@@ -261,6 +261,7 @@ impl Sidebar {
                 return Err("The linked record is unavailable.".into());
             }
             library.linked = None;
+            library.sync_clip(cx);
             self.compact_detail = true;
             return Ok(());
         }
@@ -339,7 +340,11 @@ impl Sidebar {
             return;
         }
         let library = &mut self.dock.library;
-        if library.editing() && !matches!(event, Edit::Editor(_)) {
+        if library.editing()
+            && !matches!(event, Edit::Editor(_))
+            && !(library.clip_locked()
+                && matches!(event, Edit::OriginalOpened(..) | Edit::VisitOriginal(_)))
+        {
             return;
         }
         match event {
@@ -439,6 +444,9 @@ impl Sidebar {
             }
             _ => {}
         }
+        if self.dock.page == Page::Knowledge {
+            self.dock.library.sync_clip(cx);
+        }
     }
 
     pub(crate) fn library_sidebar(&self) -> View<Action> {
@@ -467,6 +475,9 @@ impl Sidebar {
             } else {
                 0.
             };
+        if let Some(source) = self.clip_page(bounds, with_sidebar, compact) {
+            return source;
+        }
         let bar = row([
             self.dock_back(compact),
             heading("library-title", if people { "People" } else { "Knowledge" }),

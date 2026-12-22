@@ -390,6 +390,20 @@ fn notice_card(
 
 impl Sidebar {
     fn apply_action(&mut self, action: Action, cx: &mut Context<Action>) {
+        if self.dock.library.clip_locked()
+            && matches!(
+                action,
+                Action::Back
+                    | Action::Open(_)
+                    | Action::Step(_)
+                    | Action::NewThread { .. }
+                    | Action::Alert(alerts::Event::Banner(_) | alerts::Event::Open(_))
+                    | Action::Navigate(navigation::Event::Open(..) | navigation::Event::Pick(..))
+            )
+        {
+            cx.announce("Save or discard your source changes first.");
+            return;
+        }
         if self.rename.is_some()
             && matches!(
                 action,

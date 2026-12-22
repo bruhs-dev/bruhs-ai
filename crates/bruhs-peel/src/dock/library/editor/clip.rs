@@ -1,6 +1,8 @@
 use super::*;
 use peel::input;
 
+mod page;
+
 #[cfg(test)]
 mod tests;
 

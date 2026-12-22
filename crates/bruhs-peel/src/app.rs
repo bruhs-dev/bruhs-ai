@@ -95,7 +95,7 @@ impl App for Sidebar {
         }
         if self.dock.open() {
             #[cfg(target_os = "macos")]
-            if let Some(back) = self.dock.profile_escape() {
+            if let Some(back) = self.dock.inline_escape() {
                 return Some(back);
             }
             return self.dock.theme_css_escape(focus);

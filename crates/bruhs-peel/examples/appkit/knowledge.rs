@@ -91,15 +91,15 @@ impl Scene {
             "knowledge-detail",
             "knowledge-detail",
             "knowledge-related-search",
-            "knowledge-detail",
+            "clip-title",
             "draft",
             "knowledge-search",
-            "knowledge-detail",
+            "clip-title",
             "draft",
             "knowledge-search",
             "knowledge-open-error",
             "clip-author",
-            "knowledge-detail",
+            "clip-title",
             "draft",
         ];
         if find_control(w, ready[step]).is_none() {
@@ -125,6 +125,41 @@ impl Scene {
                 .expect("field")
                 .stringValue()
                 .to_string()
+        };
+        let check_source = || {
+            let title = control(w, "clip-title")
+                .downcast::<NSTextField>()
+                .expect("source title");
+            assert!(
+                title.currentEditor().is_some(),
+                "Source title did not receive keyboard focus"
+            );
+            assert_eq!(field("clip-title"), "Weather");
+            let excerpt = control(w, "clip-excerpt")
+                .downcast::<NSTextView>()
+                .expect("source excerpt");
+            assert_eq!(excerpt.string().to_string(), "Mild overnight");
+            assert_eq!(
+                NSAccessibility::accessibilityLabel(&*excerpt)
+                    .expect("excerpt label")
+                    .to_string(),
+                "Source excerpt"
+            );
+            for (key, label) in [
+                ("clip-published", "Publication date"),
+                ("clip-tags", "Source tags, comma separated"),
+            ] {
+                let field = control(w, key)
+                    .downcast::<NSTextField>()
+                    .expect("source metadata");
+                assert_eq!(
+                    NSAccessibility::accessibilityLabel(&*field)
+                        .expect("metadata label")
+                        .to_string(),
+                    label
+                );
+            }
+            assert!(find_control(w, "knowledge-edit").is_none());
         };
         let capture = |name| capture(w, &self.directory, name);
         let path = self.root.path().join("desktop.json");
@@ -215,9 +250,22 @@ impl Scene {
                 enter(w);
             }
             10 => {
-                check_detail("Mild overnight");
+                check_source();
                 capture("source");
+                w.setContentSize(NSSize::new(354., 390.));
+                capture("source-short");
+                type_field(
+                    w,
+                    "clip-title",
+                    "Source title, required",
+                    "Temporary change",
+                );
+                send_key(w, "\u{1b}", 53, Mod::empty());
+                capture("source-discard");
+                press(w, "knowledge-resume");
+                assert_eq!(field("clip-title"), "Temporary change");
                 press(w, "knowledge-back");
+                press(w, "knowledge-discard");
                 check_detail("Orchard plan");
                 press(w, "library-chat");
             }
@@ -242,7 +290,7 @@ impl Scene {
                 enter(w);
             }
             13 => {
-                check_detail("Mild overnight");
+                check_source();
                 press(w, "library-chat");
             }
             14 => {
@@ -254,8 +302,9 @@ impl Scene {
                 assert_eq!(field("knowledge-search"), "forecast.invalid");
                 assert_eq!(field("knowledge-match-count"), "1 source");
                 capture("source-returned");
+                w.setContentSize(NSSize::new(1280., 820.));
                 enter(w);
-                check_detail("Mild overnight");
+                check_source();
                 capture("source-reopened");
                 assert_eq!(VISITS.load(Ordering::SeqCst), 0);
                 press(w, "knowledge-original");
@@ -266,9 +315,8 @@ impl Scene {
                     field("knowledge-open-error"),
                     "Couldn’t open the original link."
                 );
-                check_detail("Mild overnight");
+                check_source();
                 capture("source-open-failure");
-                press(w, "knowledge-edit");
             }
             17 => {
                 assert_eq!(field("clip-title"), "Weather");
@@ -295,7 +343,7 @@ impl Scene {
                 assert!(shortcut(w, "s", 1, false));
             }
             18 => {
-                check_detail("Mild overnight");
+                check_source();
                 assert!(find_control(w, "knowledge-open-error").is_none());
                 assert!(find_control(w, "knowledge-original").is_some());
                 let saved: serde_json::Value =
@@ -307,7 +355,9 @@ impl Scene {
                 assert_eq!(clip["id"], saved["knowledge_documents"][1]["id"]);
                 assert_eq!(saved["knowledge_documents"][1]["body_markdown"], REVISED);
                 assert_eq!(VISITS.load(Ordering::SeqCst), 1);
+                assert_eq!(field("clip-author"), "Mina López");
                 capture("source-saved");
+                println!("AppKit saved source page passed");
                 press(w, "library-chat");
             }
             19 => {
