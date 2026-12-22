@@ -409,7 +409,8 @@ impl Scene {
             press(w, "meeting-recording-collapse");
             return Some(step + 1);
         }
-        let dock = dock_window().expect("floating meeting dock");
+        let dock = dock_window()
+            .unwrap_or_else(|| panic!("floating meeting dock disappeared at step {step}"));
         assert_eq!(dock.frame().size, objc2_foundation::NSSize::new(280., 52.));
         let stop = control(&dock, "meeting-recording-stop");
         let expand = control(&dock, "meeting-recording-expand");
@@ -462,6 +463,13 @@ impl Scene {
             }
             21 => press(&dock, "meeting-recording-expand"),
             23 => {
+                if !w.isMiniaturized() {
+                    return Some(step);
+                }
+                save_view(
+                    &dock.contentView().expect("reopened panel"),
+                    &self.dir.join("compact-reopened.png"),
+                );
                 press(&dock, "meeting-recording-stop");
                 return Some(17);
             }
