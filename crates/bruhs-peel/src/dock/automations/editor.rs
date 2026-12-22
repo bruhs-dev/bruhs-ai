@@ -26,6 +26,10 @@ pub(super) struct Editor {
     pub locked: bool,
     pub title: String,
     pub prompt: String,
+    pub destination: TaskConversation,
+    pub choosing_destination: bool,
+    pub can_change_destination: bool,
+    pub delete_with_thread: bool,
     pub branches: Option<branches::Picker>,
     pub workspace: Option<checkout::Workspace>,
     pub timing: Timing,
@@ -149,6 +153,13 @@ impl Editor {
             new,
             locked,
             branches: None,
+            destination: original.subscription.task_conversation,
+            choosing_destination: false,
+            can_change_destination: service::destination(snapshot, &original).is_none()
+                && !snapshot
+                    .task_threads
+                    .contains_key(&original.subscription.id),
+            delete_with_thread: snapshot.can_delete_task_threads,
             workspace: (!original.subscription.task_conversation.is_agent()
                 && service::destination(snapshot, &original).is_none())
             .then(|| checkout::Workspace::new(&original.subscription.task_checkout)),
@@ -292,7 +303,10 @@ impl Editor {
             task.agent.instructions.clone_from(&self.prompt);
         }
         task.source.kind = self.kind()?;
-        if let Some(workspace) = &self.workspace {
+        task.subscription.task_conversation = self.destination;
+        if self.destination.is_agent() && self.can_change_destination {
+            task.subscription.task_checkout = TaskCheckout::Project;
+        } else if let Some(workspace) = &self.workspace {
             task.subscription.task_checkout = workspace.build()?;
         }
         task.subscription.task_title = Some(title);

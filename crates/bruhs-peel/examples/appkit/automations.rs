@@ -7,7 +7,7 @@ use super::{
 };
 use bruhs_models::{
     delivery::writer_catalog::WriterCatalog,
-    reactive::{ReactiveCommand, ReactiveRun, ReactiveSnapshot, TaskCheckout},
+    reactive::{ReactiveCommand, ReactiveRun, ReactiveSnapshot, TaskCheckout, TaskConversation},
 };
 use bruhs_peel::{
     chat::{desktop_with_files, DesktopServices, FileStore},
@@ -91,6 +91,10 @@ impl AutomationHost for Host {
         };
         assert!(!automation.enabled() && !automation.subscription.auto_run);
         assert_eq!(automation.title(), NAME);
+        assert_eq!(
+            automation.subscription.task_conversation,
+            TaskConversation::Continue
+        );
         assert_eq!(
             automation.subscription.task_checkout,
             TaskCheckout::Worktree {
@@ -266,6 +270,19 @@ fn advance(step: Step, directory: &Path, host: &Host) -> Option<Step> {
             window.setContentSize(objc2_foundation::NSSize::new(1280., 820.));
             enter(window);
             assert!(find_control(window, "automation-branches").is_none());
+            let destination = control(window, "automation-destination");
+            assert!(window.makeFirstResponder(Some(&destination)));
+            send_key(window, " ", 49, Mod::empty());
+            let modes = control(window, "automation-destinations")
+                .downcast::<NSTableView>()
+                .expect("destination list");
+            assert_eq!(modes.numberOfRows(), 4);
+            assert_eq!(modes.selectedRow(), 0);
+            send_key(window, "\u{f701}", 125, Mod::empty());
+            assert_eq!(modes.selectedRow(), 1);
+            capture(window, directory, "destinations");
+            enter(window);
+            assert!(title("automation-destination").contains(TaskConversation::Continue.label()));
             let remote = control(window, "automation-prefer-remote");
             assert_eq!(title("automation-prefer-remote"), "✓ Prefer remote");
             assert!(window.makeFirstResponder(Some(&remote)));
@@ -301,6 +318,10 @@ fn advance(step: Step, directory: &Path, host: &Host) -> Option<Step> {
                 .string()
                 .to_string()
                 .contains("release/winter (use local)"));
+            assert!(detail
+                .string()
+                .to_string()
+                .contains(TaskConversation::Continue.label()));
             capture(window, directory, "review");
             escape();
             let field = control(window, "automation-prompt")

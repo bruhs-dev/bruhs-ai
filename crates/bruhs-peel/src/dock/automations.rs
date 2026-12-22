@@ -9,6 +9,7 @@ pub use service::{ComputerFeed, FeedConnector, ScreenUpdate};
 use service::{Data, Intent};
 mod branches;
 mod checkout;
+mod destination;
 mod editor;
 use editor::{Editor, Field, Timing};
 mod record;
@@ -47,6 +48,8 @@ pub(crate) enum Edit {
     Day(u8),
     Branch(branches::Change),
     Workspace(checkout::Change),
+    ChooseDestination,
+    SetDestination(u64),
     NextModel,
     Review,
     Confirm,
@@ -189,8 +192,15 @@ impl Automations {
     }
     fn form_event(&mut self, event: Edit, cx: &mut Context<Action>) {
         let Some(form) = &mut self.editor else { return };
-        if form.branches.is_some() || matches!(event, Edit::Branch(_)) {
-            return self.branch_event(event, cx);
+        // Model lookup belongs to the editor even while a nested picker owns input.
+        if !matches!(event, Edit::Models(..)) {
+            if form.choosing_destination {
+                form.destination_event(event, cx);
+                return;
+            }
+            if form.branches.is_some() || matches!(event, Edit::Branch(_)) {
+                return self.branch_event(event, cx);
+            }
         }
         if let Edit::Saved(id, result) = event {
             if form.id != id || !form.saving {
@@ -287,6 +297,10 @@ impl Automations {
                 }
             }
             Edit::Workspace(action) => form.change_workspace(action),
+            Edit::ChooseDestination if form.can_change_destination => {
+                form.choosing_destination = true;
+                cx.focus(destination::LIST);
+            }
             Edit::NextModel => form.next_model(),
             Edit::Review => match form.build() {
                 Ok(plan) => {

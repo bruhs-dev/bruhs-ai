@@ -412,7 +412,10 @@ impl Editor {
             )
             .height(32),
         );
-        self.workspace_fields(&mut children);
+        self.destination_fields(&mut children);
+        if !self.destination.is_agent() || !self.can_change_destination {
+            self.workspace_fields(&mut children);
+        }
         children
     }
 }
@@ -420,6 +423,9 @@ impl Editor {
 impl Automations {
     pub(in crate::dock) fn dialog(&self, bounds: Rect) -> Option<Dialog<Action>> {
         let form = self.editor.as_ref()?;
+        if form.choosing_destination {
+            return Some(form.destination_dialog(bounds));
+        }
         if let Some(picker) = &form.branches {
             return Some(picker.dialog(bounds));
         }

@@ -69,6 +69,9 @@ impl Workspace {
 
 impl Editor {
     pub(super) fn change_workspace(&mut self, action: Change) {
+        if self.destination.is_agent() {
+            return;
+        }
         let Some(workspace) = &mut self.workspace else {
             return;
         };

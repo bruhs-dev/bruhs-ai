@@ -102,7 +102,8 @@ impl Picker {
 impl Automations {
     pub(super) fn branch_event(&mut self, event: Edit, cx: &mut Context<Action>) {
         let Some(form) = &mut self.editor else { return };
-        if form.saving
+        if form.destination.is_agent()
+            || form.saving
             || form.discard
             || form.plan.is_some()
             || !form

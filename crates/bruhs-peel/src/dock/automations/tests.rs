@@ -366,6 +366,8 @@ fn linked_task_review_uses_the_destination_model_and_keeps_the_agent_unchanged()
     assert!(!ui.input("automation-model", Input::Activate));
     assert!(ui.node("automation-checkout-worktree").is_none());
     assert!(ui.node("automation-workspace-fixed").is_some());
+    assert!(ui.node("automation-destination").is_none());
+    assert!(ui.node("automation-destination-fixed").is_some());
     change(
         &mut ui,
         "automation-prompt",
@@ -818,5 +820,84 @@ fn apple_scheduled_task_base_branch_picker_matches_keys_and_rechecks_project_acc
         .name()
         .contains("trusted project"));
     assert!(ui.node("automation-branches").is_none());
+    assert_eq!(host.sent.load(Ordering::SeqCst), 0);
+}
+
+#[test]
+fn apple_scheduled_task_conversations_review_the_selected_mode_and_keep_workspace_edits() {
+    for (index, mode) in TaskConversation::ALL.into_iter().enumerate() {
+        let host = Arc::new(Host::default());
+        let mut ui = open(&host);
+        start(&mut ui);
+        assert!(ui.dismiss_dialog());
+        change(&mut ui, "automation-base", "feature/🍎");
+        assert!(
+            ui.input("automation-destination", Input::Activate),
+            "Missing scheduled task conversation destination"
+        );
+        assert_eq!(ui.take_focus(), Some("automation-destinations"));
+        assert!(ui.dismiss_dialog());
+        assert_eq!(ui.take_focus(), Some("automation-destination"));
+        press(&mut ui, "automation-destination");
+        assert!(ui.input("automation-destinations", Input::Open(3)));
+        assert!(ui.node("automation-base").is_none());
+        assert!(ui.node("automation-choose-base").is_none());
+        press(&mut ui, "automation-destination");
+        assert!(ui.input("automation-destinations", Input::Open(index as u64)));
+        assert_eq!(ui.node("automation-base").is_some(), !mode.is_agent());
+        press(&mut ui, "automation-review");
+        let text = doc(&ui, "automation-review-detail");
+        assert!(text.contains(mode.label()), "{text}");
+        assert_eq!(text.contains("feature/🍎"), !mode.is_agent());
+        assert_eq!(host.sent.load(Ordering::SeqCst), 0);
+        press(&mut ui, "automation-confirm");
+        finish(&mut ui);
+        let task = host.snapshot().unwrap().subscriptions.remove(0);
+        assert_eq!(task.task_conversation, mode);
+        assert_eq!(task.task_checkout == TaskCheckout::Project, mode.is_agent());
+        assert!(!task.enabled && !task.auto_run);
+        assert_eq!(host.sent.load(Ordering::SeqCst), 1);
+    }
+}
+
+#[test]
+fn apple_scheduled_task_branch_modal_retains_the_model_result() {
+    let host = Arc::new(Host::default());
+    let mut ui = open(&host);
+    press(&mut ui, "automation-new");
+    let models = ui.take_requests().pop().unwrap().run().unwrap();
+    press(&mut ui, "automation-choose-base");
+    assert!(ui.node("automation-search-base").is_some());
+    ui.complete(models);
+    assert!(ui.dismiss_dialog());
+    change(&mut ui, "automation-title", "Orchard report");
+    change(&mut ui, "automation-prompt", "Review the harvest.");
+    assert!(
+        ui.input("automation-review", Input::Activate),
+        "Opening the branch picker discarded the pending model result"
+    );
+    assert!(ui.node("automation-review-detail").is_some());
+    assert_eq!(host.sent.load(Ordering::SeqCst), 0);
+}
+
+#[test]
+fn apple_destination_dialog_receives_pending_model_and_keeps_the_deletion_warning() {
+    let host = Arc::new(Host::default());
+    host.snapshot.lock().unwrap().can_delete_task_threads = true;
+    let mut ui = open(&host);
+    press(&mut ui, "automation-new");
+    let models = ui.take_requests().pop().unwrap().run().unwrap();
+    press(&mut ui, "automation-destination");
+    assert!(ui.complete(models));
+    assert!(ui.input("automation-destinations", Input::Open(2)));
+    assert!(ui.node("automation-destination-delete").is_some());
+    change(&mut ui, "automation-title", "Morning report");
+    change(&mut ui, "automation-prompt", "Check the harvest.");
+    press(&mut ui, "automation-review");
+    assert!(doc(&ui, "automation-review-detail").contains(TaskConversation::FreshSession.label()));
+    assert!(ui.dismiss_dialog());
+    press(&mut ui, "automation-destination");
+    assert!(ui.input("automation-destinations", Input::Open(0)));
+    assert!(ui.node("automation-destination-delete").is_none());
     assert_eq!(host.sent.load(Ordering::SeqCst), 0);
 }
