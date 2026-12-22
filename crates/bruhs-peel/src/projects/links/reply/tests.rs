@@ -361,3 +361,38 @@ fn linked_schedule_reconnect_and_dismissal_invalidate_in_flight_history() {
     assert!(ui.take_requests().is_empty());
     assert_eq!(host.reconnects.load(Relaxed), 1);
 }
+
+#[test]
+fn linked_task_reader_uses_available_height_and_keeps_the_reply_visible_when_resized() {
+    let (mut ui, _host) = fixture();
+    assert!(ui.shortcut(peel::Shortcut::character(',', false, false), Some("draft")));
+    assert!(ui.input("settings-devices", Input::Activate));
+    let job = ui
+        .take_requests()
+        .into_iter()
+        .find(|r| r.key() == Some("settings-device-read"))
+        .unwrap();
+    assert!(ui.complete(job.run().unwrap()));
+    assert!(ui.input("linked-projects", Input::Activate));
+    read(&mut ui, 1);
+    assert!(ui.input(FIELD, Input::Edit("Which build number?".into())));
+    let tall = ui.node("linked-history").unwrap().bounds.height;
+    assert!(
+        tall >= 420.,
+        "Shared task messages must fill the available Settings height, got {tall}"
+    );
+    ui.resize(660., 480.);
+    let compact = ui.node("linked-history").unwrap().bounds;
+    let reply = ui.node(FIELD).unwrap().bounds;
+    assert!(compact.height >= 120. && compact.height < tall);
+    assert!(compact.y + compact.height <= reply.y);
+    assert!(
+        reply.height >= 58. && reply.y + reply.height <= 480.,
+        "{reply:?}"
+    );
+    assert_eq!(value(&ui), "Which build number?");
+    ui.resize(1250., 810.);
+    assert!(ui.input("linked-earlier", Input::Activate));
+    finish(&mut ui);
+    assert!(ui.node("linked-history").unwrap().bounds.height >= tall + 40.);
+}

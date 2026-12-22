@@ -250,7 +250,7 @@ impl Host for Fake {
                         messages.push(LinkedThreadMessage {
                             key: "5".into(),
                             assistant: true,
-                            text: "Verification passed on the simulator.\n".repeat(60)
+                            text: "Verification passed on the simulator.\n".repeat(90)
                                 + "Last build verified.",
                         });
                     }
@@ -340,6 +340,8 @@ enum Step {
     Reconnected,
     Sent,
     Updated,
+    Compact,
+    Restored,
     Latest,
     Prepended,
     New,
@@ -358,7 +360,12 @@ fn advance(step: Step, directory: &Path) -> Option<Step> {
         Step::Granted => "device-status",
         Step::Inventory => "device-list",
         Step::Projects => "linked-list",
-        Step::Latest | Step::Prepended | Step::New | Step::Stopped => "linked-history",
+        Step::Compact
+        | Step::Restored
+        | Step::Latest
+        | Step::Prepended
+        | Step::New
+        | Step::Stopped => "linked-history",
         Step::Models => "linked-options",
         Step::Started => "linked-review",
         Step::Running => "linked-stop",
@@ -503,7 +510,50 @@ fn advance(step: Step, directory: &Path) -> Option<Step> {
             assert_eq!(history.matches(message).count(), 1);
             assert!(history.contains("Check the simulator build."));
             assert_eq!(editor().string().to_string(), "Which build number?");
+            let view = control(window, "linked-history")
+                .downcast::<NSTextView>()
+                .expect("shared messages");
+            assert!(
+                view.enclosingScrollView()
+                    .expect("transcript viewport")
+                    .contentSize()
+                    .height
+                    >= 420.
+            );
             capture(window, directory, "linked-updated");
+            window.setContentSize(objc2_foundation::NSSize::new(660., 480.));
+            Some(Step::Compact)
+        }
+        Step::Compact => {
+            let view = control(window, "linked-history")
+                .downcast::<NSTextView>()
+                .expect("shared messages");
+            let height = view
+                .enclosingScrollView()
+                .expect("transcript viewport")
+                .contentSize()
+                .height;
+            assert!(
+                (120. ..420.).contains(&height),
+                "compact transcript height {height}"
+            );
+            let field = editor();
+            assert_eq!(field.string().to_string(), "Which build number?");
+            assert!(
+                field
+                    .enclosingScrollView()
+                    .expect("editor viewport")
+                    .visibleRect()
+                    .size
+                    .height
+                    >= 38.
+            );
+            capture(window, directory, "linked-compact");
+            window.setContentSize(objc2_foundation::NSSize::new(1280., 820.));
+            Some(Step::Restored)
+        }
+        Step::Restored => {
+            assert_eq!(editor().string().to_string(), "Which build number?");
             replace(&editor(), "");
             esc();
             open("linked-list", "Nightly build");

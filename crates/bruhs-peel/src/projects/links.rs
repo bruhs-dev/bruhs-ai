@@ -310,7 +310,7 @@ impl Page {
                     } else {
                         "Read only"
                     };
-                    format!("{} · {access}", host.address)
+                    format!("{} · {} · {access}", host.title, host.address)
                 } else {
                     host.address.clone()
                 },
@@ -344,15 +344,9 @@ impl Page {
                 );
             }
             controls.push(
-                document("linked-history", "Shared conversation", history.clone()).height(
-                    if self.project_target().is_some() {
-                        182
-                    } else if self.draft.composing() && self.before.is_some() {
-                        196
-                    } else {
-                        246
-                    },
-                ),
+                document("linked-history", "Shared conversation", history.clone())
+                    .fill_height()
+                    .flex_basis(120),
             );
             if let Some(target) = self.project_target() {
                 controls.push(self.project_bar(target))
