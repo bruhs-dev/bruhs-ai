@@ -463,9 +463,6 @@ impl Inbox {
                 item = item.detail(count(
                     counts.get(name.as_str()).copied().unwrap_or_default(),
                 ));
-                if Some(id) == selected {
-                    item = item.trailing("Selected");
-                }
             }
             item
         }))
@@ -516,6 +513,10 @@ impl Inbox {
             row(content).gap(8).center_items().padding_xy(8, 0)
         });
         let projects = list_box("project-list", "Projects", rows, Action::Project);
+        let projects = match selected {
+            Some(id) => projects.active_row(id),
+            None => projects.without_default_selection(),
+        };
         if !mobile {
             choices.push(projects);
             return column(choices).gap(0);

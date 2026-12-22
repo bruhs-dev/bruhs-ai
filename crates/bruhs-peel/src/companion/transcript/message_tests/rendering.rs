@@ -306,3 +306,47 @@ fn phone_reservation_error_wraps_before_the_back_button() {
     assert!(ui.node("progress").is_none());
     assert!(ui.take_requests().is_empty());
 }
+
+#[test]
+fn phone_project_picker_selects_only_the_current_filter() {
+    for (width, height) in [(390., 844.), (834., 1210.)] {
+        let mut model = inbox(false, "");
+        model.opened = None;
+        model.threads[1].project = "other".into();
+        let mut ui = Session::new(model, width, height);
+        let active = |ui: &Session<Inbox>| {
+            let Control::List { active, .. } = &ui.node("project-list").unwrap().control else {
+                panic!("project choices");
+            };
+            *active
+        };
+        let selected = |ui: &Session<Inbox>| ui.node("project-list").unwrap().selected;
+        assert!(ui.input("filter", Input::Activate));
+        assert_eq!(active(&ui), None);
+        assert_eq!(
+            selected(&ui),
+            None,
+            "all projects incorrectly preselected a named project"
+        );
+        assert!(ui.input("project-list", Input::Open(1)));
+        assert_eq!(ui.model().project.as_deref(), Some("other"));
+        assert_eq!(ui.model().results.items().len(), 1);
+        assert!(ui.input("filter", Input::Activate));
+        assert_eq!(active(&ui), Some(1));
+        assert_eq!(selected(&ui), Some(1));
+        assert!(ui.input("project-list", Input::Up));
+        assert_eq!(selected(&ui), Some(0));
+        assert_eq!(active(&ui), Some(1));
+        assert!(ui.input("filter", Input::Activate));
+        assert!(ui.node("project-list").is_none());
+        assert_eq!(ui.model().project.as_deref(), Some("other"));
+        assert!(ui.input("filter", Input::Activate));
+        assert_eq!(selected(&ui), Some(1));
+        assert!(ui.input("all", Input::Activate));
+        assert_eq!(ui.model().project, None);
+        assert_eq!(ui.model().results.items().len(), 2);
+        assert!(ui.input("filter", Input::Activate));
+        assert_eq!(active(&ui), None);
+        assert_eq!(selected(&ui), None);
+    }
+}

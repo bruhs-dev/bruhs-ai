@@ -144,6 +144,9 @@ pub(super) fn catalog() -> Catalog {
         }
     }
     let mut second = first.clone();
+    if std::env::args().any(|arg| arg == "--short-project") {
+        second.project = "Trail".into();
+    }
     second.id = "next".into();
     second.title = "Check the map".into();
     second.updated_at_ms = first.updated_at_ms.saturating_sub(60_000);
