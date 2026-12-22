@@ -42,22 +42,24 @@ impl Driver {
                 press(window, "send");
             }
             1 => {
-                let threads = control(window, "threads")
-                    .downcast::<NSTableView>()
-                    .expect("project threads");
-                let menu = (0..threads.numberOfRows()).find_map(|i| {
-                    let menu = threads.menuForEvent(&secondary_click(window, &threads, i))?;
-                    let row = (0..menu.numberOfItems()).find(|&idx| {
-                        menu.itemAtIndex(idx).is_some_and(|item| {
-                            item.title().to_string() == "Enable thread messaging"
-                        })
-                    })?;
-                    Some((menu, row))
-                });
-                let Some((menu, row)) = menu else {
-                    return Some(step);
-                };
-                menu.performActionForItemAtIndex(row);
+                if !self.reject {
+                    let threads = control(window, "threads")
+                        .downcast::<NSTableView>()
+                        .expect("project threads");
+                    let menu = (0..threads.numberOfRows()).find_map(|i| {
+                        let menu = threads.menuForEvent(&secondary_click(window, &threads, i))?;
+                        let row = (0..menu.numberOfItems()).find(|&idx| {
+                            menu.itemAtIndex(idx).is_some_and(|item| {
+                                item.title().to_string() == "Enable thread messaging"
+                            })
+                        })?;
+                        Some((menu, row))
+                    });
+                    let Some((menu, row)) = menu else {
+                        return Some(step);
+                    };
+                    menu.performActionForItemAtIndex(row);
+                }
                 replace(&draft(window), "Propose the orchard label edit");
                 press(window, "send");
             }
@@ -252,7 +254,14 @@ pub(crate) fn run(output: PathBuf, reject: bool) -> io::Result<()> {
                     Event::Done,
                 ])));
             }
-            assert_eq!(request.thread_access, ThreadAccess::Message);
+            if reject {
+                assert_eq!(request.thread_access, ThreadAccess::Off);
+                assert!(request.shared_boards_only());
+                println!("Shared boards only, thread messaging off");
+            } else {
+                assert_eq!(request.thread_access, ThreadAccess::Message);
+                assert!(!request.shared_boards_only());
+            }
             assert!(request.prompt.contains("Propose the orchard label edit"));
             let result = save.clone();
             let call = ThreadCall::new(

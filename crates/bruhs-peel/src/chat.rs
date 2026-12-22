@@ -60,6 +60,8 @@ mod routing;
 mod secret;
 pub(crate) use secret::Command as SecretCommand;
 pub use secret::{Outcome as SecretOutcome, Secret};
+#[cfg(target_os = "macos")]
+mod board_tools;
 mod send_button;
 mod setup;
 mod steer;
@@ -194,6 +196,8 @@ type Launch = Box<dyn FnMut(Request) -> Box<dyn Turn>>;
 
 #[derive(Default)]
 struct Conversation {
+    #[cfg(target_os = "macos")]
+    board_turn: Option<board_tools::BoardTurn>,
     running: Option<Running>,
     reviews: std::collections::VecDeque<permission::Review>,
     generation: u64,
@@ -768,6 +772,10 @@ impl Live {
         thread.shelf.sent_turn(thread.key, cx);
         thread.begin_turn(visible, files, cx);
         thread.reply.answering_with(&thread.model.id);
+        #[cfg(target_os = "macos")]
+        {
+            conversation.board_turn = board_tools::BoardTurn::new(&request, thread);
+        }
         conversation.generation += 1;
         conversation.running = Some(Rc::new(RefCell::new((self.launch)(request))));
         listen(thread.key, conversation, cx);

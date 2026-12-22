@@ -189,7 +189,7 @@ fn prepare(
 }
 
 impl Sidebar {
-    fn board_scope(&self, key: u64, call: &ThreadCall) -> Result<Scope, String> {
+    fn board_scope(&mut self, key: u64, call: &ThreadCall) -> Result<Scope, String> {
         let ThreadOperation::Whiteboard { turn_id, request } = &call.operation else {
             return Err("Invalid board request.".into());
         };
@@ -200,22 +200,11 @@ impl Sidebar {
             .get(usize::try_from(key).map_err(|_| WRONG_TURN)?)
             .ok_or(WRONG_TURN)?;
         let thread = self.threads.get(thread_id).ok_or(WRONG_TURN)?;
-        let live = self.live.as_ref().ok_or(WRONG_TURN)?;
-        if thread.key != key || !live.working(key) || thread.access == ThreadAccess::Off {
-            return Err("The calling thread is no longer available.".into());
+        let live = self.live.as_mut().ok_or(WRONG_TURN)?;
+        if thread.key != key {
+            return Err(WRONG_TURN.into());
         }
-        use bruhs_models::agent::{AgentProvider, PermissionMode};
-        let writable = match live.turn_access(thread) {
-            PermissionMode::Plan => false,
-            PermissionMode::Default => matches!(
-                AgentProvider::for_model(&thread.model.id),
-                AgentProvider::Claude | AgentProvider::Acp
-            ),
-            PermissionMode::AcceptEdits | PermissionMode::BypassPermissions => true,
-        };
-        if request.writes() && (thread.access != ThreadAccess::Message || !writable) {
-            return Err("The calling turn is read-only.".into());
-        }
+        live.check_board_turn(thread, turn_id, request.writes())?;
         let path = thread.reply.project_path();
         if thread.project.is_none()
             || live.missing_project(thread)
@@ -309,6 +298,14 @@ impl Sidebar {
                 else {
                     return;
                 };
+                if self
+                    .live
+                    .as_ref()
+                    .is_none_or(|live| live.generation(active.key) != active.scope.generation)
+                {
+                    (active.call.answer)(ThreadReply::refused(WRONG_TURN));
+                    return;
+                }
                 let result = self
                     .board_scope(active.key, &active.call)
                     .and_then(|scope| {

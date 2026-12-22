@@ -453,3 +453,165 @@ fn board_agent_proposal_arriving_mid_drag_keeps_the_canvas_under_the_pointer() {
     );
     assert!(profile.writes.lock().unwrap().is_empty());
 }
+
+#[test]
+fn board_only_access_reads_shared_project_boards_without_enabling_thread_messaging() {
+    let profile = Profile::new(false, false);
+    let mut ui = session(&profile, ThreadAccess::Off);
+    let board = ask(&mut ui, "turn", read());
+    assert!(
+        board.ok,
+        "Shared project boards must be readable with thread messaging off"
+    );
+    assert!(board.text.contains("Orchard sequence"));
+    let thread = &ui.model().threads[&ui.model().current];
+    assert_eq!(thread.access, ThreadAccess::Off);
+    let key = thread.key;
+    let generation = ui.model().live.as_ref().unwrap().generation(key);
+    for operation in [
+        ThreadOperation::List,
+        ThreadOperation::Read {
+            thread_id: "other".into(),
+            limit: None,
+        },
+        ThreadOperation::Message {
+            thread_id: None,
+            title: None,
+            message: "hello".into(),
+            wait: false,
+            role: None,
+        },
+        ThreadOperation::MessageBruh {
+            name_or_id: "other".into(),
+            message: "hello".into(),
+            wait: false,
+            caller_full_access: true,
+        },
+    ] {
+        let replies = Sink::default();
+        let sink = replies.clone();
+        ui.dispatch(Action::Received {
+            key,
+            generation,
+            event: Box::new(chat::Event::Threads(ThreadCall::new(
+                operation,
+                move |reply| sink.lock().unwrap().push(reply),
+            ))),
+        });
+        let data = replies.lock().unwrap();
+        assert_eq!(data.len(), 1);
+        assert!(!data[0].ok && data[0].text.starts_with("Thread messaging is off"));
+        drop(data);
+    }
+    assert!(ui.input("threads", Input::ContextMenu(key, "messaging-on")));
+    assert!(!ask(&mut ui, "turn", read()).ok);
+    let replies = Sink::default();
+    let sink = replies.clone();
+    ui.dispatch(Action::Received {
+        key,
+        generation,
+        event: Box::new(chat::Event::Threads(ThreadCall::new(
+            ThreadOperation::List,
+            move |reply| sink.lock().unwrap().push(reply),
+        ))),
+    });
+    assert!(!replies.lock().unwrap()[0].ok);
+    assert_eq!(ui.model().threads.len(), 1);
+    assert!(profile.writes.lock().unwrap().is_empty());
+}
+
+#[test]
+fn board_only_proposals_require_owner_approval_and_the_original_turn() {
+    let profile = Profile::new(false, false);
+    let mut ui = session(&profile, ThreadAccess::Off);
+    let id = stage(&mut ui);
+    assert!(profile.writes.lock().unwrap().is_empty());
+    assert!(!ask(&mut ui, "other-turn", read()).ok);
+    assert!(!ask(&mut ui, "other-turn", status(&id)).ok);
+    assert!(ask(&mut ui, "turn", status(&id)).text.contains("pending"));
+    open(&mut ui);
+    assert!(ui.input("board-review", Input::Activate));
+    assert!(ui.dismiss_dialog());
+    assert!(profile.writes.lock().unwrap().is_empty());
+    assert!(ui.input("board-review", Input::Activate));
+    assert!(ui.input("board-proposal-accept", Input::Activate));
+    complete(&mut ui, "board-agent-save");
+    assert_eq!(profile.saved().title, "Shipping plan");
+    assert_eq!(profile.writes.lock().unwrap().len(), 1);
+    assert!(ask(&mut ui, "turn", status(&id)).text.contains("accepted"));
+}
+
+#[test]
+fn board_only_project_scope_respects_private_boards_other_projects_and_plan() {
+    let profile = Profile::new(false, false);
+    let mut ui = session_mode(
+        &profile,
+        ThreadAccess::Off,
+        bruhs_models::agent::PermissionMode::Plan,
+    );
+    assert!(ask(&mut ui, "turn", read()).ok);
+    assert!(!ask(&mut ui, "turn", propose()).ok);
+    let mut ui = session(&profile, ThreadAccess::Off);
+    for (shared, project) in [(false, ROOT), (true, "/fixture/other")] {
+        {
+            let mut doc = profile.doc.lock().unwrap();
+            doc.agent_read = shared;
+            doc.project_path = project.into();
+            drop(doc);
+        }
+        let list = ask(&mut ui, "turn", BoardRequest::List);
+        assert!(list.ok && !list.text.contains("Orchard sequence"));
+        for request in [read(), propose()] {
+            let reply = ask(&mut ui, "turn", request);
+            assert!(!reply.ok && !reply.text.contains("Orchard sequence"));
+        }
+    }
+    assert!(ui.model().dock.boards.agent.records.is_empty());
+    assert!(profile.writes.lock().unwrap().is_empty());
+}
+
+#[test]
+fn board_only_revocation_rejects_answers_prepared_before_the_owner_stopped_sharing() {
+    for request in [read(), propose(), BoardRequest::List] {
+        let profile = Profile::new(false, false);
+        let mut ui = session(&profile, ThreadAccess::Off);
+        open(&mut ui);
+        let list = request == BoardRequest::List;
+        let replies = begin(&mut ui, "turn", request);
+        let late = ui
+            .take_requests()
+            .into_iter()
+            .find(|r| r.key() == Some(REQUEST))
+            .unwrap()
+            .run()
+            .unwrap();
+        assert!(ui.input("board-share", Input::Activate));
+        assert!(ui.complete(late));
+        complete(&mut ui, "board-save");
+        let reply = replies.lock().unwrap()[0].clone();
+        assert_eq!(reply.ok, list);
+        assert!(!reply.text.contains("Orchard sequence"));
+        assert!(ui.model().dock.boards.agent.records.is_empty());
+        assert!(!profile.saved().agent_read);
+        assert_eq!(profile.writes.lock().unwrap().len(), 1);
+    }
+}
+
+#[test]
+fn board_only_interrupted_project_turn_cannot_deliver_to_its_replacement() {
+    for request in [read(), propose()] {
+        let profile = Profile::new(false, false);
+        let mut ui = session(&profile, ThreadAccess::Off);
+        let replies = begin(&mut ui, "old", request);
+        assert!(ui.input("send", Input::Activate));
+        assert!(ui.input("draft", Input::Edit("New turn".into())));
+        assert!(ui.input("send", Input::Activate));
+        ui.poll_local(|| {});
+        complete(&mut ui, REQUEST);
+        let reply = replies.lock().unwrap()[0].clone();
+        assert!(!reply.ok && !reply.text.contains("Orchard sequence"));
+        assert!(ui.model().dock.boards.agent.records.is_empty());
+        assert!(ask(&mut ui, "new", read()).ok);
+        assert!(profile.writes.lock().unwrap().is_empty());
+    }
+}

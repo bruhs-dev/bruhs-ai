@@ -80,6 +80,13 @@ impl Sidebar {
             .threads
             .get(self.id(key))
             .is_none_or(|thread| thread.access == ThreadAccess::Off);
+        #[cfg(target_os = "macos")]
+        let off = (off
+            || self
+                .live
+                .as_ref()
+                .is_some_and(|live| live.board_only_turn(key)))
+            && !matches!(&call.operation, ThreadOperation::Whiteboard { .. });
         if off {
             (call.answer)(ThreadReply::refused(
                 "Thread messaging is off. Enable it in the thread menu before sending a turn.",

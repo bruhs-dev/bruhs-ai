@@ -420,9 +420,11 @@ fn desktop_with_preferences(
     if let Some(voice) = voice {
         services = services.with_voice(voice);
     }
-    if let Some(profile) =
-        paths::desktop_state_file().and_then(|path| path.parent().map(Path::to_path_buf))
-    {
+    let board_profile =
+        paths::desktop_state_file().and_then(|path| path.parent().map(Path::to_path_buf));
+    #[cfg(target_os = "macos")]
+    let has_boards = board_profile.is_some();
+    if let Some(profile) = board_profile {
         services = services.with_boards(boards::Storage(profile.join("whiteboards")));
     }
     if let Some(file) = keymap {
@@ -560,7 +562,15 @@ fn desktop_with_preferences(
             let id = request.thread_id.clone();
             let previous = tasks.remove(&id);
             let retry_prompt = request.retry_prompt.take();
+            #[cfg(target_os = "macos")]
+            let board_only = has_boards && request.shared_boards_only();
             let turn = agent_turn(request);
+            #[cfg(target_os = "macos")]
+            let turn = if board_only {
+                turn.map(AgentTurn::whiteboards_without_threads)
+            } else {
+                turn
+            };
             let (tx, rx) = mpsc::unbounded_channel();
             let run = restart::Run::new(0);
             let thread = turn.as_ref().ok().map(|turn| turn.thread_id.clone());
