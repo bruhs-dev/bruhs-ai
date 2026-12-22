@@ -14,7 +14,20 @@ impl Panel {
         let mut rows = Vec::with_capacity(snapshot.tasks.len());
         let mut entries = Vec::with_capacity(snapshot.tasks.len());
         for running in [true, false] {
-            for t in snapshot.tasks.iter().filter(|t| t.running == running) {
+            let mut group = snapshot
+                .tasks
+                .iter()
+                .filter(|t| t.running == running)
+                .peekable();
+            if cfg!(target_os = "macos") && group.peek().is_some() {
+                let (id, label) = if running {
+                    (u64::MAX, "Running")
+                } else {
+                    (u64::MAX - 1, "Recent")
+                };
+                rows.push(Item::new(id, label).heading());
+            }
+            for t in group {
                 let id = ids.get(t.id.as_str()).copied().unwrap_or_else(|| {
                     self.serial += 1;
                     self.serial
@@ -70,7 +83,7 @@ impl Panel {
         {
             return;
         }
-        let Some((_, id, _)) = self.entries.get(index) else {
+        let Some((_, id, _)) = self.entries.iter().find(|entry| entry.0 == row) else {
             return;
         };
         self.apply_task_command(&id.clone(), key, service);

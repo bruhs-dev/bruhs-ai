@@ -59,7 +59,7 @@ impl Backend for Jobs {
             let mut tasks = vec![Task {
                 id: "index".into(),
                 label: "Index the project".into(),
-                status: "Running".into(),
+                status: "Shell · Running".into(),
                 running: true,
                 log: "Indexing files".into(),
             }];
@@ -69,7 +69,12 @@ impl Backend for Jobs {
                     Task {
                         id: "check".into(),
                         label: "Verify the build".into(),
-                        status: if version == 0 { "Running" } else { "Stopped" }.into(),
+                        status: if version == 0 {
+                            "Shell · Running"
+                        } else {
+                            "Shell · Stopped"
+                        }
+                        .into(),
                         running: version == 0,
                         log: "Checking orchard 🍊\nResolving dependencies".into(),
                     },
@@ -106,10 +111,14 @@ fn drive(step: usize, start: Instant, dir: PathBuf, jobs: Jobs) {
         }
         1 if find_control(w, "panel-task-list").is_some() => {
             let table = list();
-            assert_eq!(table.numberOfRows(), 2);
+            assert_eq!(table.numberOfRows(), 3);
             assert!(w.makeFirstResponder(Some(&table)));
             send_key(w, "\u{f729}", 115, Mod::Function);
-            assert_eq!(table.selectedRow(), 0);
+            assert_eq!(table.selectedRow(), 1);
+            send_key(w, "\u{f701}", 125, Mod::Function);
+            assert_eq!(table.selectedRow(), 2);
+            send_key(w, "\u{f700}", 126, Mod::Function);
+            assert_eq!(table.selectedRow(), 1);
             snap("running.png");
             enter(w);
             2
@@ -129,13 +138,13 @@ fn drive(step: usize, start: Instant, dir: PathBuf, jobs: Jobs) {
             let table = list();
             assert!(w.makeFirstResponder(Some(&table)));
             send_key(w, "\u{f72b}", 119, Mod::Function);
-            assert_eq!(table.selectedRow(), 1);
+            assert_eq!(table.selectedRow(), 3);
             enter(w);
             4
         }
         4 if find_control(w, "panel-log").is_none() => {
             let row = list()
-                .viewAtColumn_row_makeIfNecessary(0, 1, true)
+                .viewAtColumn_row_makeIfNecessary(0, 3, true)
                 .expect("stopped row");
             let button = row
                 .subviews()
@@ -155,7 +164,7 @@ fn drive(step: usize, start: Instant, dir: PathBuf, jobs: Jobs) {
             let _ = cell.accessibilityPerformPress();
             5
         }
-        5 if version == 2 && list().numberOfRows() == 1 => {
+        5 if version == 2 && list().numberOfRows() == 2 => {
             assert!(find_control(w, "panel-log").is_none());
             snap("dismissed.png");
             println!("AppKit background task controls passed");
@@ -176,9 +185,11 @@ fn drive(step: usize, start: Instant, dir: PathBuf, jobs: Jobs) {
 pub(super) fn run(directory: PathBuf) -> std::io::Result<()> {
     let root = bruhs_os::temp::tempdir()?;
     let jobs = Jobs::default();
+    let orchard = root.path().join("Orchard");
+    std::fs::create_dir(&orchard)?;
     let model = desktop_with_files(
         None,
-        Some(root.path()),
+        Some(&orchard),
         "codex/fixture".into(),
         |_| unreachable!(),
         None,
