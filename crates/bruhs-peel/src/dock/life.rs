@@ -4,6 +4,7 @@ use bruhs_models::LifeContext;
 mod finance;
 mod health;
 mod inspected;
+mod ledger;
 mod storage;
 pub(super) use storage::validate as validate_records;
 
@@ -20,6 +21,11 @@ enum Kind {
     Sleep,
     Recovery,
     Habit,
+}
+
+struct Summary {
+    line: String,
+    values: [String; 3],
 }
 
 struct Field {
@@ -139,8 +145,13 @@ enum Command {
     Refresh,
     Loaded(Option<Arc<LifeContext>>),
     Section(Kind),
+    Primary(ButtonBinding),
+    Row(ButtonBinding, u64, Key),
     Panel(Panel),
     Field(usize, String),
+    PeerField(usize, String),
+    PeerSave(ButtonBinding),
+    PeerSelect(u64),
     Focus(Key),
     Select(u64),
     Save(ButtonBinding, Change),
@@ -153,6 +164,7 @@ enum Command {
 enum Change {
     Add,
     Selected,
+    Delete(u64),
     Access,
     Amounts,
 }
@@ -181,9 +193,11 @@ pub(crate) struct Life {
     binding: ButtonBinding,
     records: Vec<Record>,
     rows: Rows,
+    peer: ledger::Peer,
     first: u64,
     selected: Option<usize>,
     summary: Option<TextSnapshot>,
+    metrics: Option<[String; 3]>,
     detail: Option<TextSnapshot>,
 }
 
@@ -201,7 +215,9 @@ impl Life {
     }
 
     fn advance_rows(&mut self) {
-        self.first += u64::try_from(self.records.len()).expect("Life record count") + 1;
+        self.first += u64::try_from(self.records.len() + self.peer.records.len())
+            .expect("Life record count")
+            + 1;
     }
 
     fn discard_view(&mut self) {
@@ -209,7 +225,9 @@ impl Life {
         self.data = None;
         self.records = Vec::new();
         self.rows = Rows::default();
+        self.peer = ledger::Peer::default();
         self.summary = None;
+        self.metrics = None;
         self.detail = None;
         self.selected = None;
         self.binding = ButtonBinding::default();
@@ -235,6 +253,10 @@ impl Life {
                 self.kind,
                 self.drafts.get(&self.kind).cloned().unwrap_or_default(),
             ),
+            (Change::Delete(id), Panel::Entries) if self.ledger() => {
+                let Some(op) = self.deletion(id) else { return };
+                Mutation::Apply(op)
+            }
             (Change::Selected, _) => {
                 let Some(op) = self
                     .selected
@@ -244,10 +266,17 @@ impl Life {
                 };
                 Mutation::Apply(op)
             }
-            (Change::Access, Panel::Privacy) => Mutation::Access {
-                finance: self.kind.finance(),
-            },
-            (Change::Amounts, Panel::Privacy) if self.kind.finance() => Mutation::Amounts,
+            (Change::Access, panel) if panel == Panel::Privacy || cfg!(target_os = "macos") => {
+                Mutation::Access {
+                    finance: self.kind.finance(),
+                }
+            }
+            (Change::Amounts, panel)
+                if self.kind.finance()
+                    && (panel == Panel::Privacy || cfg!(target_os = "macos")) =>
+            {
+                Mutation::Amounts
+            }
             _ => return,
         };
         let path = path.to_owned();
@@ -368,19 +397,40 @@ impl Sidebar {
         };
         let life = &mut self.dock.life;
         life.advance_rows();
-        life.rows = Rows::new((life.first..).zip(&records).map(|(id, item)| {
+        let ledger = life.ledger();
+        let writable = self.dock.library.writable;
+        let rows = Rows::new((life.first..).zip(&records).map(|(id, item)| {
             let row = Item::new(id, item.title.as_str());
-            if item.detail.is_empty() {
+            if ledger {
+                ledger::item(row, item, writable)
+            } else if item.detail.is_empty() {
                 row
             } else {
                 row.detail(item.detail.lines().next().unwrap_or_default())
             }
         }))
         .expect("unique Life rows");
+        life.rows = if ledger {
+            rows.with_cells(52, ledger::cell)
+        } else {
+            rows
+        };
         life.selected = None;
         life.binding = ButtonBinding::default();
         life.detail = None;
         life.records = records;
+        life.peer = life.peer_ledger(&data, now, writable);
+        life.metrics = None;
+        if !cfg!(target_os = "macos") && !matches!(life.panel, Panel::Entries | Panel::Privacy) {
+            life.summary = None;
+            return;
+        }
+        let totals = if finance {
+            finance::summary_at(&data, now)
+        } else {
+            health::summary(&data)
+        };
+        life.metrics = Some(totals.values);
         if life.panel != Panel::Entries {
             life.summary = None;
             return;
@@ -391,12 +441,7 @@ impl Sidebar {
             life.summary = Some(summary.snapshot().start_at_top(true));
             return;
         }
-        let totals = if finance {
-            finance::summary(&data)
-        } else {
-            health::summary(&data)
-        };
-        summary.push(&totals);
+        summary.push(&totals.line);
         if finance {
             summary.push("\n");
             summary.push(bruhs_models::finance_copy::USD_NOTE);

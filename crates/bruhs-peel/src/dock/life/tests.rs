@@ -334,3 +334,325 @@ fn life_csv_review_announces_invalid_rows_and_result_once_without_draft_contents
         assert!(ui.take_announcements().is_empty());
     }
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn life_primary_entry_follows_the_domain_and_preserves_unsubmitted_forms() {
+    let root = bruhs_os::temp::tempdir().unwrap();
+    let path = root.path().join("workspace.json");
+    let mut ui = open(&path, true);
+    assert!(
+        ui.node("life-primary-entry").is_some(),
+        "Life lacks its primary entry action"
+    );
+    assert!(ui.input(FIRST, Input::Edit("Market".into())));
+    press(&mut ui, "life-csv");
+    assert!(ui.input(FIRST, Input::Edit("Coffee, Food, -5.25".into())));
+    press(&mut ui, "life-privacy");
+    let stale = action_of(&ui, "life-primary-entry");
+    press(&mut ui, "life-primary-entry");
+    assert_eq!(ui.take_focus(), Some(FIRST));
+    assert_eq!(field(&ui, FIRST), "Market");
+    press(&mut ui, "life-csv");
+    assert_eq!(field(&ui, FIRST), "Coffee, Food, -5.25");
+    press(&mut ui, "life-health");
+    press(&mut ui, "life-sleep");
+    assert!(ui.input(FIRST, Input::Edit("7".into())));
+    ui.dispatch(stale);
+    assert_eq!(field(&ui, FIRST), "7");
+    assert_eq!(ui.node("life-title").unwrap().control.name(), "Health");
+    assert_eq!(
+        ui.node("life-primary-entry").unwrap().control.name(),
+        "Log workout"
+    );
+    press(&mut ui, "life-providers");
+    press(&mut ui, "life-primary-entry");
+    assert_eq!(ui.model().dock.life.kind, Kind::Workout);
+    assert_eq!(ui.take_focus(), Some(FIRST));
+    assert!(ui.take_requests().is_empty());
+    assert!(open(&path, false).node("life-primary-entry").is_none());
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn life_header_keeps_domain_switches_and_actions_reachable_beside_window_buttons() {
+    let root = bruhs_os::temp::tempdir().unwrap();
+    let mut model = Sidebar::fixture();
+    model.title_inset = 88;
+    model.dock.library.source = Some(root.path().join("workspace.json"));
+    model.dock.library.writable = true;
+    let mut ui = Session::with_scroll_areas(model, 1280., 820.);
+    launch(&mut ui);
+    finish(&mut ui);
+    for width in [320., 390., 478., 480., 540., 640., 760., 992., 1280.] {
+        ui.resize(width, 640.);
+        for key in [
+            "life-title",
+            "life-finance",
+            "life-health",
+            "life-primary-entry",
+            "life-ask",
+            "life-refresh",
+            "life-chat",
+        ] {
+            let bounds = ui
+                .node(key)
+                .expect("missing Life navigation control")
+                .bounds;
+            assert!(
+                bounds.x >= 0.
+                    && bounds.x + bounds.width <= width + 0.1
+                    && bounds.width >= 28.
+                    && bounds.height >= 24.,
+                "Life navigation {key} inaccessible at {width}: {bounds:?}"
+            );
+        }
+        let title = ui.node("life-title").unwrap();
+        let minimum = if title.control.name() == "Life" {
+            55.
+        } else {
+            90.
+        };
+        assert!(
+            title.bounds.width >= minimum,
+            "Life heading clipped at {width}: {:?}",
+            title.bounds
+        );
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn life_transaction_row_actions_follow_the_target_and_reject_replaced_rows() {
+    let root = bruhs_os::temp::tempdir().unwrap();
+    let path = root.path().join("workspace.json");
+    let mut ui = open(&path, true);
+    press(&mut ui, "life-csv");
+    let csv = "Coffee, Food, -5.25\nCoffee, Travel, -12";
+    assert!(ui.input(FIRST, Input::Edit(csv.into())));
+    press(&mut ui, "life-save");
+    finish(&mut ui);
+    let ids = |ui: &Session<Sidebar>| {
+        let Control::List { rows, .. } = &ui.node(LIST).unwrap().control else {
+            panic!("expected imported transactions")
+        };
+        assert!(
+            rows.items()[1].cell_commands.is_some(),
+            "No accessible delete action on the transaction row"
+        );
+        assert!(rows.items()[1]
+            .trailing
+            .as_deref()
+            .unwrap()
+            .contains("12.00"));
+        [rows.items()[0].id, rows.items()[1].id]
+    };
+    let old = ids(&ui);
+    press(&mut ui, "life-refresh");
+    finish(&mut ui);
+    assert!(!ui.input(LIST, Input::ContextMenu(old[1], "life-delete-record")));
+    assert!(ui.take_requests().is_empty());
+    let current = ids(&ui);
+    assert!(ui.input(LIST, Input::Open(current[0])));
+    assert!(ui.input(LIST, Input::ContextMenu(current[1], "life-delete-record")));
+    assert!(!ui.input(LIST, Input::ContextMenu(current[1], "life-delete-record")));
+    finish(&mut ui);
+    assert_eq!(ui.take_focus(), Some(LIST));
+    assert_eq!(ui.model().dock.life.selected, Some(0));
+    assert!(ui.node("life-detail").is_some());
+    let data = storage::read(&path).unwrap();
+    assert_eq!(data.finance.transactions.len(), 1);
+    assert_eq!(data.finance.transactions[0].category, "Food");
+    assert_eq!(data.finance.transactions[0].amount_minor, -525);
+    let mut reader = open(&path, false);
+    let Control::List { rows, .. } = &reader.node(LIST).unwrap().control else {
+        panic!("saved transactions")
+    };
+    let item = &rows.items()[0];
+    assert!(item.cell_commands.is_none());
+    assert!(!reader.input(LIST, Input::ContextMenu(item.id, "life-delete-record")));
+    assert!(reader.take_requests().is_empty());
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn life_overview_keeps_domain_totals_and_privacy_state_beside_the_form() {
+    let root = bruhs_os::temp::tempdir().unwrap();
+    let path = root.path().join("workspace.json");
+    let mut ui = open(&path, true);
+    assert!(
+        ui.node("life-access").is_some(),
+        "No visible privacy state beside the ledger"
+    );
+    press(&mut ui, "life-account");
+    enter(&mut ui, &["Checking", "70.45"]);
+    assert!(ui
+        .node("life-value-1")
+        .unwrap()
+        .control
+        .name()
+        .contains("70.45"));
+    let access = |ui: &Session<Sidebar>| ui.node("life-access").unwrap().control.toggled();
+    assert_eq!(access(&ui), Some(false));
+    assert!(!ui.input("life-amounts", Input::Activate));
+    assert!(ui.input(FIRST, Input::Edit("Unsent".into())));
+    press(&mut ui, "life-access");
+    finish(&mut ui);
+    assert_eq!(access(&ui), Some(true));
+    assert_eq!(
+        ui.node("life-amounts").unwrap().control.toggled(),
+        Some(false)
+    );
+    assert_eq!(field(&ui, FIRST), "Unsent");
+    let stale = action_of(&ui, "life-amounts");
+    press(&mut ui, "life-health");
+    ui.dispatch(stale);
+    assert!(ui.take_requests().is_empty());
+    assert_eq!(access(&ui), Some(false));
+    assert!(ui.node("life-amounts").is_none());
+    enter(&mut ui, &["Walk", "30"]);
+    assert_eq!(ui.node("life-value-1").unwrap().control.name(), "1");
+    press(&mut ui, "life-finance");
+    assert_eq!(access(&ui), Some(true));
+    ui.resize(390., 520.);
+    press(&mut ui, "life-privacy");
+    assert_eq!(access(&ui), Some(true));
+    press(&mut ui, "life-amounts");
+    finish(&mut ui);
+    assert_eq!(
+        ui.node("life-amounts").unwrap().control.toggled(),
+        Some(true)
+    );
+    press(&mut ui, "life-access");
+    finish(&mut ui);
+    ui.resize(1280., 820.);
+    assert_eq!(access(&ui), Some(false));
+    assert_eq!(
+        ui.node("life-amounts").unwrap().control.toggled(),
+        Some(false)
+    );
+    let data = storage::read(&path).unwrap();
+    assert!(!data.finance.privacy.reveal_exact_amounts_to_agent);
+    assert!(!data.health.privacy.allow_agent_context);
+    assert!(open(&path, false).node("life-access").is_none());
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn life_visible_privacy_toggles_save_from_insights_and_providers() {
+    let root = bruhs_os::temp::tempdir().unwrap();
+    let path = root.path().join("workspace.json");
+    let mut ui = open(&path, true);
+    press(&mut ui, "life-insights");
+    assert!(
+        ui.node("life-access").is_some(),
+        "No privacy switch alongside Life observations"
+    );
+    press(&mut ui, "life-access");
+    assert!(
+        ui.node("life-status").is_some(),
+        "Visible privacy switch failed to start a save"
+    );
+    finish(&mut ui);
+    assert!(
+        storage::read(&path)
+            .unwrap()
+            .finance
+            .privacy
+            .allow_agent_context
+    );
+    assert_eq!(ui.take_focus(), Some("life-access"));
+    let stale = action_of(&ui, "life-amounts");
+    press(&mut ui, "life-providers");
+    ui.dispatch(stale);
+    assert!(ui.take_requests().is_empty());
+    press(&mut ui, "life-amounts");
+    finish(&mut ui);
+    assert!(
+        storage::read(&path)
+            .unwrap()
+            .finance
+            .privacy
+            .reveal_exact_amounts_to_agent
+    );
+    assert_eq!(ui.take_focus(), Some("life-amounts"));
+    press(&mut ui, "life-health");
+    press(&mut ui, "life-insights");
+    press(&mut ui, "life-access");
+    finish(&mut ui);
+    let data = storage::read(&path).unwrap();
+    assert!(data.health.privacy.allow_agent_context);
+    assert!(data.finance.privacy.reveal_exact_amounts_to_agent);
+    press(&mut ui, "life-providers");
+    press(&mut ui, "life-access");
+    finish(&mut ui);
+    assert!(
+        !storage::read(&path)
+            .unwrap()
+            .health
+            .privacy
+            .allow_agent_context
+    );
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn life_finance_cards_keep_both_drafts_and_target_the_right_ledger() {
+    let root = bruhs_os::temp::tempdir().unwrap();
+    let path = root.path().join("workspace.json");
+    let mut ui = open(&path, true);
+    let peer = "life-peer-first";
+    assert!(
+        ui.node(peer).is_some(),
+        "Accounts are missing beside Transactions"
+    );
+    let left = ui.node(FIRST).unwrap().bounds;
+    let right = ui.node(peer).unwrap().bounds;
+    assert!(left.x + left.width < right.x && (left.y - right.y).abs() < 2.);
+    assert!(ui.input(FIRST, Input::Edit("Grocer".into())));
+    assert!(ui.input(peer, Input::Edit("Checking".into())));
+    press(&mut ui, peer);
+    assert_eq!(ui.take_focus(), Some("life-peer-second"));
+    assert!(ui.input("life-peer-second", Input::Edit("125.45".into())));
+    let stale = action_of(&ui, "life-peer-save");
+    ui.resize(540., 580.);
+    assert!(ui.node(peer).is_none());
+    assert_eq!(field(&ui, FIRST), "Grocer");
+    ui.resize(1280., 820.);
+    assert_eq!(field(&ui, peer), "Checking");
+    press(&mut ui, "life-peer-second");
+    finish(&mut ui);
+    assert_eq!(ui.take_focus(), Some(FIRST));
+    assert_eq!(field(&ui, FIRST), "");
+    assert_eq!(field(&ui, peer), "Grocer");
+    ui.dispatch(stale);
+    assert!(ui.take_requests().is_empty());
+    assert!(ui.input("life-peer-second", Input::Edit("4.25".into())));
+    assert!(ui.input("life-peer-third", Input::Edit("Food".into())));
+    press(&mut ui, "life-peer-save");
+    finish(&mut ui);
+    let data = storage::read(&path).unwrap();
+    assert_eq!(data.finance.accounts[0].balance_minor, 12545);
+    assert_eq!(data.finance.transactions[0].merchant, "Grocer");
+    let other = "life-peer-records";
+    let id = |ui: &Session<Sidebar>, key| {
+        let Control::List { rows, .. } = &ui.node(key).unwrap().control else {
+            panic!("expected ledger rows")
+        };
+        rows.items()[0].id
+    };
+    let account = id(&ui, other);
+    assert_ne!(account, id(&ui, LIST));
+    assert!(ui.input(other, Input::Open(account)));
+    assert!(ui.node("life-detail").is_some());
+    assert_eq!(id(&ui, LIST), ui.model().dock.life.first);
+    let txn = id(&ui, other);
+    assert!(!ui.input(other, Input::ContextMenu(account, "life-delete-record")));
+    assert!(ui.input(other, Input::ContextMenu(txn, "life-delete-record")));
+    finish(&mut ui);
+    let data = storage::read(&path).unwrap();
+    assert_eq!(data.finance.accounts[0].name, "Checking");
+    assert!(data.finance.transactions.is_empty());
+    assert!(ui.node("life-detail").is_some());
+    assert!(open(&path, false).node(peer).is_none());
+}

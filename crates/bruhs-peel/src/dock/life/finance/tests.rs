@@ -197,7 +197,7 @@ fn finance_summary_respects_currency_boundaries_time_window_and_linked_holdings(
     ledger
         .income_streams
         .extend([inactive, IncomeStream::monthly("New", 700)]);
-    assert_eq!(summary_at(&data,now), "Manual net worth JPY 123 minor units, $0.25 USD; spend, trailing 30 days $0.05 USD; expected monthly income $7.00 USD; 0 budgets, 2 income streams");
+    assert_eq!(summary_at(&data,now).line, "Manual net worth JPY 123 minor units, $0.25 USD; spend, trailing 30 days $0.05 USD; expected monthly income $7.00 USD; 0 budgets, 2 income streams");
 }
 
 #[test]

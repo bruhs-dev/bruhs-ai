@@ -90,17 +90,20 @@ pub(super) fn records(data: &LifeContext, kind: Kind, now: i64) -> Vec<Record> {
     }
 }
 
-pub(super) fn summary(data: &LifeContext) -> String {
+pub(super) fn summary(data: &LifeContext) -> super::Summary {
     let health = &data.health;
     let recovery = health.recovery.first().map_or_else(
         || "Not logged".to_owned(),
         |log| format!("{}%", log.score_percent),
     );
     let active = health.habits.iter().filter(|habit| !habit.archived).count();
-    format!(
-        "Workouts logged {}; latest recovery {recovery}; active habits {active}",
-        health.workouts.len()
-    )
+    let workouts = health.workouts.len();
+    super::Summary {
+        line: format!(
+            "Workouts logged {workouts}; latest recovery {recovery}; active habits {active}"
+        ),
+        values: [workouts.to_string(), recovery, active.to_string()],
+    }
 }
 
 pub(super) fn add(

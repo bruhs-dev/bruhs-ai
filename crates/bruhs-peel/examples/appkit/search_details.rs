@@ -17,7 +17,7 @@ use std::{
 
 fn accessible_text(root: &objc2_app_kit::NSView) -> String {
     use objc2::{rc::Retained, runtime::AnyObject};
-    use objc2_app_kit::{NSAccessibilityElement, NSView};
+    use objc2_app_kit::{NSAccessibilityElement, NSCell, NSView};
     use objc2_foundation::NSString;
     use std::collections::HashSet;
     fn visit(
@@ -44,6 +44,8 @@ fn accessible_text(root: &objc2_app_kit::NSView) -> String {
                 }
                 if let Some(view) = child.downcast_ref::<NSView>() {
                     visit(view, seen, text);
+                } else if let Some(cell) = child.downcast_ref::<NSCell>() {
+                    visit(cell, seen, text);
                 } else if let Some(group) = child.downcast_ref::<NSAccessibilityElement>() {
                     visit(group, seen, text);
                 }
@@ -144,6 +146,16 @@ fn advance(dir: &Path, step: u8) -> Option<u8> {
                 enter(w);
                 assert!(focused("life-refresh"));
                 w.setContentSize(NSSize::new(1280., 810.));
+                capture(w, dir, "finance");
+                let rows = control(w, "life-records")
+                    .downcast::<objc2_app_kit::NSTableView>()
+                    .expect("accounts");
+                assert_eq!(rows.numberOfRows(), 1);
+                let account = super::creation::row_name(&rows, 0);
+                assert!(
+                    account.contains("Harvest fund") && account.contains("90.01"),
+                    "{account}"
+                );
                 let tree = accessible_text(&w.contentView().expect("account content"));
                 assert!(
                     tree.contains("90.01"),

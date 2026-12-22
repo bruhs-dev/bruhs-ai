@@ -1,6 +1,10 @@
 use super::*;
 use peel::{document, editor, input};
 
+mod cards;
+mod header;
+mod overview;
+
 const FINANCE: [(Key, Kind); 6] = [
     ("life-spend", Kind::Spend),
     ("life-account", Kind::Account),
@@ -53,6 +57,9 @@ impl Life {
         .height(34)
     }
     pub(crate) fn sidebar(&self) -> View<Action> {
+        if cfg!(target_os = "macos") {
+            return self.domain_sidebar();
+        }
         let mut parts = vec![heading(
             "life-side-title",
             if self.kind.finance() {
@@ -199,6 +206,7 @@ impl Life {
                     },
                     Change::Access,
                 )
+                .toggled(enabled)
                 .height(36),
             );
             if finance {
@@ -212,6 +220,7 @@ impl Life {
                         },
                         Change::Amounts,
                     )
+                    .toggled(enabled && data.finance.privacy.reveal_exact_amounts_to_agent)
                     .enabled(enabled)
                     .height(36),
                 );
@@ -235,6 +244,11 @@ impl Life {
             edit(Command::Select(id))
         })
         .without_default_selection();
+        if writable && self.ledger() {
+            let binding = self.binding.clone();
+            list =
+                list.on_context_menu(move |id, key| edit(Command::Row(binding.clone(), id, key)));
+        }
         if let Some(selected) = self.selected {
             list =
                 list.initial_selection(self.first + u64::try_from(selected).expect("record index"));
@@ -279,34 +293,22 @@ impl Sidebar {
             };
         let narrow = width < 520.;
         let short = bounds.height < if narrow { 740. } else { 520. };
-        let mut parts = vec![row([
-            self.dock_back(compact),
-            heading("life-title", "Life"),
-            button("life-refresh", "Refresh", edit(Command::Refresh))
-                .enabled(life.pending == Pending::Idle)
-                .width(76),
-            button("life-chat", "Chat", action(Event::Chat)).width(52),
-        ])
-        .height(if compact { 44 } else { 32 })
-        .center_items()];
+        let mac = cfg!(target_os = "macos");
+        let mut parts = if mac {
+            self.life_header(compact, width)
+        } else {
+            vec![row([
+                self.dock_back(compact),
+                heading("life-title", "Life"),
+                button("life-refresh", "Refresh", edit(Command::Refresh))
+                    .enabled(life.pending == Pending::Idle)
+                    .width(76),
+                button("life-chat", "Chat", action(Event::Chat)).width(52),
+            ])
+            .height(if compact { 44 } else { 32 })
+            .center_items()]
+        };
         if let Some(data) = life.data.as_ref().filter(|_| life.ready()) {
-            let finance = life.kind.finance();
-            let tabs = [
-                tab(
-                    "life-finance",
-                    "Finance",
-                    finance,
-                    Command::Section(Kind::Spend),
-                ),
-                tab(
-                    "life-health",
-                    "Health",
-                    !finance,
-                    Command::Section(Kind::Workout),
-                ),
-                button("life-ask", "Ask agent", edit(Command::Ask))
-                    .enabled(self.can_append_workspace_prompt()),
-            ];
             let pages = [
                 tab(
                     "life-entries",
@@ -333,13 +335,36 @@ impl Sidebar {
                     Command::Panel(Panel::Providers),
                 ),
             ];
-            if width < 740. {
-                parts.push(row(tabs).height(34));
-                parts.push(row(pages).height(34));
+            if mac {
+                parts.push(self.life_sections(pages, width, sidebar));
             } else {
-                parts.push(row([row(tabs).width(300), spacer(), row(pages).width(406)]).height(34));
+                let finance = life.kind.finance();
+                let tabs = [
+                    tab(
+                        "life-finance",
+                        "Finance",
+                        finance,
+                        Command::Section(Kind::Spend),
+                    ),
+                    tab(
+                        "life-health",
+                        "Health",
+                        !finance,
+                        Command::Section(Kind::Workout),
+                    ),
+                    button("life-ask", "Ask agent", edit(Command::Ask))
+                        .enabled(self.can_append_workspace_prompt()),
+                ];
+                if width < 740. {
+                    parts.push(row(tabs).height(34));
+                    parts.push(row(pages).height(34));
+                } else {
+                    parts.push(
+                        row([row(tabs).width(300), spacer(), row(pages).width(406)]).height(34),
+                    );
+                }
             }
-            if !sidebar && life.panel == Panel::Entries {
+            if (!sidebar || mac) && life.panel == Panel::Entries {
                 for group in life.sections().chunks(if narrow { 3 } else { 6 }) {
                     parts.push(row(group.iter().map(|entry| life.section(entry))).height(34));
                 }
@@ -359,11 +384,29 @@ impl Sidebar {
             if !writable {
                 parts.push(label("life-read-only", "Saved workspace (read only)").height(22));
             }
+            let overview = mac && width >= 740. && bounds.height >= 740. && life.metrics.is_some();
+            if overview {
+                parts.push(life.overview(data, writable));
+            }
             if life.panel == Panel::Privacy {
-                parts.push(life.privacy(data, writable));
+                let privacy = life.privacy(data, writable && !overview);
+                parts.push(if overview {
+                    privacy.height(108)
+                } else {
+                    privacy
+                });
+                if overview {
+                    parts.push(spacer());
+                }
+            } else if overview && width >= 860. && life.peer_kind().is_some() {
+                parts.push(life.finance_cards(writable));
             } else {
                 if life.panel == Panel::Entries {
-                    if let Some(summary) = &life.summary {
+                    if let Some(summary) = life
+                        .summary
+                        .as_ref()
+                        .filter(|_| !overview || life.kind == Kind::Csv)
+                    {
                         parts.push(document("life-summary", "Summary", summary.clone()).height(
                             if short && life.kind == Kind::Csv {
                                 58

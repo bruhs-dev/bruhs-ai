@@ -82,7 +82,7 @@ fn invalid_fields_preserve_prior_data_and_use_shared_error_order() {
 fn health_projects_latest_six_workouts_counts_and_recovery_in_entry_order() {
     let mut data = LifeContext::default();
     assert_eq!(
-        summary(&data),
+        summary(&data).line,
         "Workouts logged 0; latest recovery Not logged; active habits 0"
     );
     for day in 1..=7 {
@@ -114,7 +114,7 @@ fn health_projects_latest_six_workouts_counts_and_recovery_in_entry_order() {
     assert_eq!(data.health.recovery[0].recorded_at_ms, 11);
     assert_eq!(data.health.updated_at_ms, 11);
     assert_eq!(
-        summary(&data),
+        summary(&data).line,
         "Workouts logged 7; latest recovery 100%; active habits 0"
     );
     for kind in [Kind::Sleep, Kind::Recovery] {
@@ -150,7 +150,7 @@ fn habit_actions_use_record_identity_and_only_change_the_requested_day() {
     assert_eq!(data.health.updated_at_ms, 86_400_001);
     data.health.habits[1].archived = true;
     assert_eq!(records(&data, Kind::Habit, 0).len(), 1);
-    assert!(summary(&data).ends_with("active habits 1"));
+    assert!(summary(&data).line.ends_with("active habits 1"));
     let before = data.clone();
     assert!(apply(&mut data, &toggle, 0).is_err());
     assert_eq!(data, before);

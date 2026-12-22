@@ -1,7 +1,7 @@
 use super::{Field, Form, Kind, LifeContext, Operation, Record};
 use bruhs_models::{
     csv_import_notice, csv_transactions, finance_copy as copy, finance_entry, format_money,
-    format_money_totals, EpochMs, FinanceField,
+    format_money_totals, FinanceField,
 };
 use std::sync::Arc;
 
@@ -64,19 +64,18 @@ pub(super) fn form(kind: Kind) -> Form {
     }
 }
 
-pub(super) fn summary(data: &LifeContext) -> String {
-    summary_at(data, EpochMs::now().as_millis())
-}
-
-fn summary_at(data: &LifeContext, now: i64) -> String {
+pub(super) fn summary_at(data: &LifeContext, now: i64) -> super::Summary {
     let ledger = &data.finance;
-    format!(
-        "Manual net worth {}; spend, trailing 30 days {}; expected monthly income {}; {}",
-        format_money_totals(ledger.net_worth_totals()),
-        format_money_totals(ledger.trailing_spend_totals(now, 30)),
-        format_money_totals(ledger.monthly_income_totals()),
-        ledger.budgets_and_income_summary()
-    )
+    let net = format_money_totals(ledger.net_worth_totals());
+    let spend = format_money_totals(ledger.trailing_spend_totals(now, 30));
+    let income = format_money_totals(ledger.monthly_income_totals());
+    super::Summary {
+        line: format!(
+            "Manual net worth {net}; spend, trailing 30 days {spend}; expected monthly income {income}; {}",
+            ledger.budgets_and_income_summary()
+        ),
+        values: [net, spend, income],
+    }
 }
 
 pub(super) fn records(data: &LifeContext, kind: Kind, _now: i64) -> Vec<Record> {

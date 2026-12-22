@@ -526,6 +526,7 @@ impl<M: App> Host<M> {
                     .covered_background
                     .set(self.theme.map(|t| t.window));
                 area::clear_covered_fills(&self.content, &self.content.ivars().fills);
+                self.content.ivars().modal.replace(Some(layer.clone()));
                 self.content.addSubview(&layer);
                 self.covered = Some(Covered {
                     content: std::mem::replace(&mut self.content, layer),
@@ -575,6 +576,7 @@ impl<M: App> Host<M> {
                 }
             }
             self.content.removeFromSuperview();
+            previous.content.ivars().modal.take();
             self.content = previous.content;
             self.mounted = previous.controls;
             self.areas = previous.areas;
