@@ -37,6 +37,14 @@ impl AutomationHost for Host {
     fn trusted(&self, project: &str) -> bool {
         self.root == Path::new(project)
     }
+    fn base_branches(&self, project: &str) -> Result<Vec<String>, String> {
+        assert!(self.trusted(project));
+        Ok(vec![
+            "main".into(),
+            "release/🍎".into(),
+            "release/winter".into(),
+        ])
+    }
     fn models(&self, project: &str) -> Result<WriterCatalog, String> {
         assert!(self.trusted(project));
         Ok(WriterCatalog::saved_model_metadata())
@@ -86,7 +94,7 @@ impl AutomationHost for Host {
         assert_eq!(
             automation.subscription.task_checkout,
             TaskCheckout::Worktree {
-                base_branch: "release".into(),
+                base_branch: "release/winter".into(),
                 start_from_remote: false
             }
         );
@@ -106,6 +114,8 @@ enum Step {
     Workflows,
     List,
     Editor,
+    Small,
+    Branches,
     Detail,
     Running,
     History,
@@ -121,6 +131,8 @@ fn advance(step: Step, directory: &Path, host: &Host) -> Option<Step> {
         Step::Workflows => "automation-empty",
         Step::List => "automation-new",
         Step::Editor => "automation-model",
+        Step::Small => "automation-choose-base",
+        Step::Branches => "automation-branches",
         Step::Detail | Step::Running | Step::Paused => "automation-toggle",
         Step::History => "automation-detail",
         Step::Reopened => "automation-list",
@@ -213,9 +225,53 @@ fn advance(step: Step, directory: &Path, host: &Host) -> Option<Step> {
             control(window, "automation-form-error");
             assert!(window.makeFirstResponder(Some(&base)));
             type_field(window, "automation-base", "Base branch", "release");
+            window.setContentSize(objc2_foundation::NSSize::new(640., 480.));
+            Some(Step::Small)
+        }
+        Step::Small => {
+            let base = control(window, "automation-base");
+            assert!(window.makeFirstResponder(Some(&base)));
+            send_key(window, "\t", 48, Mod::Shift);
+            let chooser = control(window, "automation-choose-base")
+                .downcast::<NSButton>()
+                .expect("branch picker button");
+            assert!(window.firstResponder().as_deref() == Some(&*chooser));
+            super::creation::assert_visible(&chooser, "base branch button");
+            super::creation::assert_visible(&control(window, "automation-review"), "review");
+            assert_eq!(title("automation-choose-base"), "Choose base branch");
+            let required = chooser.cell().expect("branch button cell").cellSize().width;
+            assert!(
+                chooser.bounds().size.width >= required,
+                "Choose base branch needs {required} points"
+            );
+            capture(window, directory, "short");
+            send_key(window, " ", 49, Mod::empty());
+            type_field(
+                window,
+                "automation-search-base",
+                "Search base branches",
+                "RELEASE/",
+            );
+            Some(Step::Branches)
+        }
+        Step::Branches => {
+            let list = control(window, "automation-branches")
+                .downcast::<NSTableView>()
+                .expect("branch list");
+            assert_eq!(list.numberOfRows(), 2);
+            assert_eq!(list.selectedRow(), 0);
+            send_key(window, "\u{f701}", 125, Mod::empty());
+            assert_eq!(list.selectedRow(), 1);
+            capture(window, directory, "branches");
+            window.setContentSize(objc2_foundation::NSSize::new(1280., 820.));
+            enter(window);
+            assert!(find_control(window, "automation-branches").is_none());
             let remote = control(window, "automation-prefer-remote");
+            assert_eq!(title("automation-prefer-remote"), "✓ Prefer remote");
             assert!(window.makeFirstResponder(Some(&remote)));
             send_key(window, " ", 49, Mod::empty());
+            assert_eq!(title("automation-prefer-remote"), "Prefer remote");
+            capture(window, directory, "local");
             press(window, "automation-checkout-existing");
             let path = control(window, "automation-path");
             assert!(window.makeFirstResponder(Some(&path)));
@@ -241,7 +297,10 @@ fn advance(step: Step, directory: &Path, host: &Host) -> Option<Step> {
                 .string()
                 .to_string()
                 .contains("Mon, Tue, Wed, Thu, Fri, Sat at 08:15, 16:45"));
-            assert!(detail.string().to_string().contains("release (use local)"));
+            assert!(detail
+                .string()
+                .to_string()
+                .contains("release/winter (use local)"));
             capture(window, directory, "review");
             escape();
             let field = control(window, "automation-prompt")

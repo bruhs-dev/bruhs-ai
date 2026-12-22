@@ -1,8 +1,22 @@
 use super::*;
 
 impl<M: App> Host<M> {
-    pub(super) fn tab_leaves_editor(&self, id: Key) -> bool {
-        matches!(self.ui.node(id).map(|n|&n.control),Some(Control::Editor{style:Some(style),..}) if style.tab_moves_focus)
+    pub(super) fn tab_moves_focus(&self, id: Key) -> bool {
+        let Some(node) = self.ui.node(id) else {
+            return false;
+        };
+        match &node.control {
+            Control::Editor { style, .. } | Control::Field { style, .. } => {
+                style.as_ref().is_some_and(|style| style.tab_moves_focus)
+            }
+            _ => false,
+        }
+    }
+
+    pub(super) fn composing(first: Option<&NSResponder>) -> bool {
+        first
+            .and_then(|v| v.downcast_ref::<NSTextView>())
+            .is_some_and(NSTextInputClient::hasMarkedText)
     }
 
     pub(super) fn tab_from(&self, control: &Mounted, reverse: bool) -> bool {
@@ -33,11 +47,7 @@ impl<M: App> Host<M> {
     }
 
     pub(super) fn tab_dismisses_dialog(&self, shift: bool, first: Option<&NSResponder>) -> bool {
-        if self.covered.is_none()
-            || first
-                .and_then(|v| v.downcast_ref::<NSTextView>())
-                .is_some_and(NSTextInputClient::hasMarkedText)
-        {
+        if self.covered.is_none() || Self::composing(first) {
             return false;
         }
         let focus = self

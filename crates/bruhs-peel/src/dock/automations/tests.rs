@@ -29,6 +29,15 @@ impl AutomationHost for Host {
             WriterCatalog::saved_model_metadata()
         })
     }
+    fn base_branches(&self, project: &str) -> Result<Vec<String>, String> {
+        assert_eq!(project, PROJECT);
+        assert!(self.trusted(project));
+        Ok(vec![
+            "main".into(),
+            "release/🍎".into(),
+            "release/winter".into(),
+        ])
+    }
     fn trusted(&self, project: &str) -> bool {
         project == PROJECT && !self.untrusted.load(Ordering::SeqCst)
     }
@@ -751,4 +760,63 @@ fn apple_scheduled_task_reviews_and_restores_the_chosen_workspace() {
     press(&mut ui, "automation-review");
     assert!(doc(&ui, "automation-review-detail").contains("release (use local)"));
     assert_eq!(host.sent.load(Ordering::SeqCst), 1);
+}
+
+#[test]
+fn apple_scheduled_task_base_branch_picker_preserves_the_draft_when_cancelled() {
+    let host = Arc::new(Host::default());
+    let mut ui = open(&host);
+    start(&mut ui);
+    assert!(ui.dismiss_dialog());
+    change(&mut ui, "automation-base", "orchard");
+    assert!(
+        ui.input("automation-choose-base", Input::Activate),
+        "Scheduled task needs a searchable base branch picker"
+    );
+    assert_eq!(ui.take_focus(), Some("automation-search-base"));
+    change(&mut ui, "automation-search-base", "release");
+    let late = ui.take_requests().pop().unwrap().run().unwrap();
+    assert!(ui.dismiss_dialog());
+    assert_eq!(ui.take_focus(), Some("automation-choose-base"));
+    ui.complete(late);
+    assert!(ui.node("automation-search-base").is_none());
+    press(&mut ui, "automation-review");
+    assert!(doc(&ui, "automation-review-detail").contains("orchard (prefer remote)"));
+    assert_eq!(host.sent.load(Ordering::SeqCst), 0);
+}
+
+#[test]
+fn apple_scheduled_task_base_branch_picker_matches_keys_and_rechecks_project_access() {
+    let host = Arc::new(Host::default());
+    let mut ui = open(&host);
+    start(&mut ui);
+    assert!(ui.dismiss_dialog());
+    press(&mut ui, "automation-choose-base");
+    change(&mut ui, "automation-search-base", "no-such-branch");
+    finish(&mut ui);
+    assert!(ui.node("automation-branches").is_none());
+    assert!(ui
+        .node("automation-branch-status")
+        .unwrap()
+        .control
+        .name()
+        .contains("No branch matches"));
+    change(&mut ui, "automation-search-base", "RELEASE/");
+    assert!(ui.input("automation-search-base", Input::Down));
+    press(&mut ui, "automation-search-base");
+    assert_eq!(ui.take_focus(), Some("automation-base"));
+    press(&mut ui, "automation-review");
+    assert!(doc(&ui, "automation-review-detail").contains("release/winter (prefer remote)"));
+    assert!(ui.dismiss_dialog());
+    host.untrusted.store(true, Ordering::SeqCst);
+    press(&mut ui, "automation-choose-base");
+    finish(&mut ui);
+    assert!(ui
+        .node("automation-branch-status")
+        .unwrap()
+        .control
+        .name()
+        .contains("trusted project"));
+    assert!(ui.node("automation-branches").is_none());
+    assert_eq!(host.sent.load(Ordering::SeqCst), 0);
 }

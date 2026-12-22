@@ -420,6 +420,9 @@ impl Editor {
 impl Automations {
     pub(in crate::dock) fn dialog(&self, bounds: Rect) -> Option<Dialog<Action>> {
         let form = self.editor.as_ref()?;
+        if let Some(picker) = &form.branches {
+            return Some(picker.dialog(bounds));
+        }
         let snapshot = self.data.remote.as_ref()?;
         let theme = appearance::theme();
         let width = (bounds.width - 24.).clamp(0., if form.discard { 560. } else { 680. });

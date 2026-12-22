@@ -26,6 +26,7 @@ pub(super) struct Editor {
     pub locked: bool,
     pub title: String,
     pub prompt: String,
+    pub branches: Option<branches::Picker>,
     pub workspace: Option<checkout::Workspace>,
     pub timing: Timing,
     pub interval: String,
@@ -147,6 +148,7 @@ impl Editor {
             id,
             new,
             locked,
+            branches: None,
             workspace: (!original.subscription.task_conversation.is_agent()
                 && service::destination(snapshot, &original).is_none())
             .then(|| checkout::Workspace::new(&original.subscription.task_checkout)),

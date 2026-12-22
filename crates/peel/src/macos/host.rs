@@ -81,7 +81,12 @@ impl<M: App> Host<M> {
         let Some((&id, control)) = self.mounted.iter().find(|(id, control)| {
             let enabled = match &control.widget {
                 Widget::Editor(editor) if matches!(key, DialogKey::Tab { .. }) => {
-                    !NSTextInputClient::hasMarkedText(&*editor.view) && self.tab_leaves_editor(id)
+                    !NSTextInputClient::hasMarkedText(&*editor.view) && self.tab_moves_focus(id)
+                }
+                Widget::Field(field, _, _) if matches!(key, DialogKey::Tab { .. }) => {
+                    field.isEnabled()
+                        && self.tab_moves_focus(id)
+                        && !Self::composing(first.as_deref())
                 }
                 Widget::Button(button) => button.isEnabled(),
                 #[cfg(feature = "reference-appkit")]

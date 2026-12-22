@@ -25,6 +25,10 @@ pub(super) struct Workspace {
 }
 
 impl Workspace {
+    pub(super) fn dedicated(&self) -> bool {
+        self.selected == Location::Dedicated
+    }
+
     pub(super) fn new(saved: &TaskCheckout) -> Self {
         let (selected, base, path, remote) = match saved {
             TaskCheckout::Project => (Location::Shared, "main", "", true),
@@ -130,17 +134,34 @@ impl Editor {
         );
         let details = match workspace.selected {
             Location::Dedicated => row([
-                view::note("automation-base-label", "Base branch").width(106),
+                button(
+                    branches::OPEN,
+                    "Choose base branch",
+                    edit(Edit::Branch(branches::Change::Open)),
+                )
+                .width(198),
                 input("automation-base", "Base branch", &workspace.base, |text| {
                     edit(Edit::Workspace(Change::Base(text)))
+                })
+                .control_style(ControlStyle {
+                    tab_moves_focus: true,
+                    ..Default::default()
                 }),
                 button(
                     "automation-prefer-remote",
-                    "Prefer remote for new branches",
+                    if workspace.remote {
+                        "✓ Prefer remote"
+                    } else {
+                        "Prefer remote"
+                    },
                     edit(Edit::Workspace(Change::Remote)),
                 )
+                .control_style(ControlStyle {
+                    accessibility_label: Some("Prefer remote for new branches".into()),
+                    ..Default::default()
+                })
                 .checked(workspace.remote)
-                .width(258),
+                .width(160),
             ])
             .gap(6)
             .center_items(),
@@ -154,7 +175,11 @@ impl Editor {
                     "Checkout path",
                     &workspace.path,
                     |text| edit(Edit::Workspace(Change::Path(text))),
-                ),
+                )
+                .control_style(ControlStyle {
+                    tab_moves_focus: true,
+                    ..Default::default()
+                }),
             ])
             .gap(6)
             .center_items(),

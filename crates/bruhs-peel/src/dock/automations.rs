@@ -7,6 +7,7 @@ pub use service::AutomationHost;
 #[cfg(target_os = "macos")]
 pub use service::{ComputerFeed, FeedConnector, ScreenUpdate};
 use service::{Data, Intent};
+mod branches;
 mod checkout;
 mod editor;
 use editor::{Editor, Field, Timing};
@@ -44,6 +45,7 @@ pub(crate) enum Edit {
     Field(Field, String),
     Timing(Timing),
     Day(u8),
+    Branch(branches::Change),
     Workspace(checkout::Change),
     NextModel,
     Review,
@@ -187,6 +189,9 @@ impl Automations {
     }
     fn form_event(&mut self, event: Edit, cx: &mut Context<Action>) {
         let Some(form) = &mut self.editor else { return };
+        if form.branches.is_some() || matches!(event, Edit::Branch(_)) {
+            return self.branch_event(event, cx);
+        }
         if let Edit::Saved(id, result) = event {
             if form.id != id || !form.saving {
                 return;

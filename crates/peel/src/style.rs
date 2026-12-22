@@ -247,7 +247,7 @@ pub struct ControlStyle {
     pub svg_spacing: u16,
     /// AppKit places this button's image above the title.
     pub svg_above_title: bool,
-    /// In an AppKit dialog, Tab and Shift-Tab leave this editor instead of inserting text.
+    /// Use the AppKit dialog’s focus order for Tab and Shift-Tab in this field or editor.
     pub tab_moves_focus: bool,
     /// A decorative trailing template, in points. AppKit uses horizontal
     /// text padding on both sides of a leading image and trailing accessory.
