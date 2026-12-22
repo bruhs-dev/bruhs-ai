@@ -1,5 +1,5 @@
 use super::*;
-use objc2_app_kit::{NSButton, NSControlStateValueOn, NSWindow};
+use objc2_app_kit::{NSButton, NSControlStateValueOn, NSImageView, NSView, NSWindow};
 use objc2_foundation::NSSize;
 
 fn check_layout(window: &NSWindow) {
@@ -69,14 +69,26 @@ fn review_name(window: &NSWindow, directory: &Path) {
     );
 }
 
-pub(super) fn review(window: &NSWindow, directory: &Path) {
+fn check_members(window: &NSWindow) {
     let members = control(window, "crew-members")
         .downcast::<NSTableView>()
         .expect("member checklist");
+    let stride = members.rectOfRow(1).origin.y - members.rectOfRow(0).origin.y;
+    assert_eq!(stride, 34.);
+    let viewport = members
+        .enclosingScrollView()
+        .expect("member viewport")
+        .documentVisibleRect();
+    assert!(
+        viewport.size.height >= 2. * stride,
+        "Two room members should fit without scrolling"
+    );
+
     for (index, name) in [(0, "Ada"), (1, "Sol")] {
-        let checkbox = members
+        let cell = members
             .viewAtColumn_row_makeIfNecessary(0, index, true)
-            .expect("member")
+            .expect("member");
+        let checkbox = cell
             .subviews()
             .iter()
             .find_map(|view| view.downcast::<NSButton>().ok())
@@ -88,8 +100,112 @@ pub(super) fn review(window: &NSWindow, directory: &Path) {
                 .to_string(),
             name
         );
+        let picture = artwork(&cell, 20.).expect("member portrait");
+        let text = visible_name(&cell, name);
+        assert!(checkbox.frame().origin.x + checkbox.frame().size.width <= picture.origin.x);
+        assert!(picture.origin.x + picture.size.width <= text.origin.x);
+        println!(
+            "Room member {name}, portrait {}pt, stride {stride}pt, text {}pt",
+            picture.size.width, text.size.width
+        );
     }
+}
+
+fn visible_name(cell: &NSView, name: &str) -> objc2_foundation::NSRect {
+    let displayed = cell
+        .subviews()
+        .iter()
+        .find_map(|view| view.downcast::<NSTextField>().ok())
+        .expect("visible name");
+    assert!(!displayed.isHidden() && !displayed.isAccessibilityElement());
+    assert_eq!(displayed.stringValue().to_string(), name);
+    assert!(displayed.frame().size.width >= displayed.intrinsicContentSize().width);
+    assert!(displayed.visibleRect().size.width >= displayed.intrinsicContentSize().width);
+    displayed.frame()
+}
+
+fn artwork(cell: &NSView, size: f64) -> Option<objc2_foundation::NSRect> {
+    let mut result = None;
+    for icon in cell
+        .subviews()
+        .iter()
+        .filter_map(|view| view.downcast::<NSImageView>().ok())
+    {
+        assert!(!icon.isHidden() && !icon.isAccessibilityElement());
+        assert!(icon.image().is_some());
+        println!(
+            "Artwork frame {:?} exposed {:?} in {:?}",
+            icon.frame(),
+            icon.visibleRect(),
+            cell.frame()
+        );
+        assert_eq!(icon.frame().size, NSSize::new(size, size));
+        assert!(icon.visibleRect().size.width >= size && icon.visibleRect().size.height >= size);
+        assert!(result.replace(icon.frame()).is_none());
+    }
+    result
+}
+
+fn check_choices(leads: &NSTableView, selected: isize) {
+    let stride = leads.rectOfRow(1).origin.y - leads.rectOfRow(0).origin.y;
+    assert_eq!(stride, 32.);
+    for (index, name) in [(0, "No lead"), (1, "Ada"), (2, "Sol")] {
+        let cell = leads
+            .viewAtColumn_row_makeIfNecessary(0, index, true)
+            .expect("lead option");
+        let text = visible_name(&cell, name);
+        assert!(cell.isAccessibilityElement() && !cell.isAccessibilityHidden());
+        let expected = if index == selected {
+            format!("{name}, Selected")
+        } else {
+            name.to_string()
+        };
+        assert_eq!(row_name(leads, index), expected);
+        let check = artwork(&cell, 12.);
+        assert_eq!(check.is_some(), index == selected);
+        if let Some(frame) = check {
+            assert!(text.origin.x + text.size.width <= frame.origin.x);
+            println!(
+                "Lead check {expected}, cursor {}, stride {stride}pt, text {}pt",
+                leads.selectedRow(),
+                text.size.width
+            );
+        }
+    }
+}
+
+fn short_picker(window: &NSWindow, directory: &Path) {
+    let size = window.contentView().expect("window content").frame().size;
+    window.setContentSize(NSSize::new(380., 350.));
+    press(window, "crew-lead");
+    let list = || {
+        control(window, "crew-leads")
+            .downcast::<NSTableView>()
+            .expect("lead choices")
+    };
+    capture(window, directory, "room-leads-fallback");
+    check_choices(&list(), 1);
+    send_key(window, "\u{f701}", 125, Mod::empty());
+    enter(window);
+    assert!(window.firstResponder().as_deref() == Some(&*control(window, "crew-lead")));
+    press(window, "crew-lead");
+    let leads = list();
+    assert!(find_control(window, "crew-name").is_none());
+    assert_eq!(leads.selectedRow(), 2);
+    capture(window, directory, "room-leads-short");
+    check_choices(&leads, 2);
+    send_key(window, "\u{1b}", 53, Mod::empty());
+    assert!(window.firstResponder().as_deref() == Some(&*control(window, "crew-lead")));
+    send_key(window, "\u{1b}", 53, Mod::empty());
+    window.setContentSize(size);
+    press(window, "crew-discard");
+    press(window, "crew-edit");
+    check_layout(window);
+}
+
+pub(super) fn review(window: &NSWindow, directory: &Path) {
     capture(window, directory, "room-settings");
+    check_members(window);
     check_layout(window);
     press(window, "crew-lead");
     let leads = control(window, "crew-leads")
@@ -99,32 +215,7 @@ pub(super) fn review(window: &NSWindow, directory: &Path) {
     assert_eq!(leads.selectedRow(), 1);
     check_layout(window);
     capture(window, directory, "room-leads");
-    for (index, name) in [(0, "No lead"), (1, "Ada"), (2, "Sol")] {
-        let cell = leads
-            .viewAtColumn_row_makeIfNecessary(0, index, true)
-            .expect("lead option");
-        let announced = cell
-            .subviews()
-            .iter()
-            .filter_map(|view| view.downcast::<NSTextField>().ok())
-            .filter(|field| {
-                !field.isHidden()
-                    && field.isAccessibilityElement()
-                    && !field.isAccessibilityHidden()
-            })
-            .filter_map(|field| field.accessibilityValue())
-            .filter_map(|value| value.downcast::<objc2_foundation::NSString>().ok())
-            .map(|value| value.to_string())
-            .collect::<Vec<_>>();
-        assert!(
-            announced.iter().any(|label| label == name),
-            "{name} missing from {announced:?}"
-        );
-        assert_eq!(
-            announced.iter().any(|label| label == "Selected"),
-            index == 1
-        );
-    }
+    check_choices(&leads, 1);
     assert!(window.firstResponder().as_deref() == Some(&*leads));
     send_key(window, "\u{f701}", 125, Mod::empty());
     assert_eq!(leads.selectedRow(), 2);
@@ -132,6 +223,8 @@ pub(super) fn review(window: &NSWindow, directory: &Path) {
     let size = window.contentView().expect("window content").frame().size;
     window.setContentSize(NSSize::new(390., 480.));
     capture(window, directory, "room-leads-compact");
+    check_members(window);
+    check_choices(&leads, 1);
     check_layout(window);
     assert!(window.firstResponder().as_deref() == Some(&*leads));
     assert_eq!(leads.selectedRow(), 2);
@@ -144,8 +237,8 @@ pub(super) fn review(window: &NSWindow, directory: &Path) {
     enter(window);
     assert!(window.firstResponder().as_deref() == Some(&*control(window, "crew-lead")));
     review_name(window, directory);
+    short_picker(window, directory);
 }
-
 pub(super) fn try_save(window: &NSWindow, directory: &Path) {
     let esc = || send_key(window, "\u{1b}", 53, Mod::empty());
     press(window, "crew-delete-room");

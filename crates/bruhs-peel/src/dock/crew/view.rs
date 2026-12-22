@@ -548,12 +548,14 @@ impl Crew {
             let selected = f.fields.members.contains(&b.agent_id);
             let member = Item::new(i as u64, b.name.as_str());
             if cfg!(target_os = "macos") {
-                member.checked(selected)
+                member.checked(selected).indent(4)
             } else {
                 member.trailing(if selected { "Included" } else { "Add" })
             }
         }))
         .expect("distinct Crew members");
+        #[cfg(target_os = "macos")]
+        let members = room::members(members, self.snapshot.clone());
         let list = list_box("crew-members", "Room members", members, |i| {
             edit(Edit::Member(i, None))
         });

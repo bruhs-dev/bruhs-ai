@@ -388,3 +388,107 @@ fn room_submit_closes_unchanged_settings_without_a_request() {
     assert!(ui.take_requests().is_empty());
     assert!(host.writes.lock().unwrap().is_empty());
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn room_member_portraits_follow_the_bruh_without_replacing_checkboxes() {
+    struct Member(Rows, usize);
+    impl peel::App for Member {
+        type Action = ();
+        fn view(&self) -> View<()> {
+            self.0
+                .cell(self.1, appearance::theme())
+                .expect("Room checklist has no member portrait cell")
+        }
+        fn update(&mut self, (): (), _: &mut Context<()>) {}
+    }
+    let mut snapshot = data();
+    snapshot.bruhs[1].status = BruhStatus::Paused;
+    let (mut ui, host) = open(snapshot, false);
+    select(&mut ui, 2);
+    press(&mut ui, "crew-edit");
+    ui.resize(320., 400.);
+    assert!(ui.input("crew-members", Input::Check(1, false)));
+    let Control::List { rows, .. } = &ui.node("crew-members").unwrap().control else {
+        panic!("Expected room checklist")
+    };
+    for (index, member) in ui.model().dock.crew.snapshot.bruhs.iter().enumerate() {
+        let entry = &rows.items()[index];
+        assert_eq!(entry.checked, Some(index == 0));
+        let cell = Session::new(Member(rows.clone(), index), 202., 32.);
+        let icon = cell.node("crew-room-mark").unwrap();
+        let name = cell.node("crew-room-member").unwrap();
+        assert_eq!(name.control.name(), member.name);
+        assert!(name.bounds.width >= 160. && name.bounds.x >= icon.bounds.x + icon.bounds.width);
+        let face = rail::portrait(
+            face_view(&member.look, member.status, 0, true),
+            RAIL_FACE_PX,
+        );
+        assert!(
+            matches!(&icon.control,Control::Label {style: Some(style),..} if style.row_mark.as_ref()==Some(&face))
+        );
+    }
+    let step = rows.cell_height().unwrap() + 2;
+    assert!(
+        ui.node("crew-members").unwrap().bounds.height >= f64::from(2 * step),
+        "Two room members should fit without scrolling"
+    );
+    assert!(host.writes.lock().unwrap().is_empty());
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn room_lead_check_tracks_the_value_instead_of_the_keyboard_cursor() {
+    struct Choice(Rows, usize);
+    impl peel::App for Choice {
+        type Action = ();
+        fn view(&self) -> View<()> {
+            self.0
+                .cell(self.1, appearance::theme())
+                .expect("Room lead choice has no checked indicator cell")
+        }
+        fn update(&mut self, (): (), _: &mut Context<()>) {}
+    }
+    let (mut ui, host) = open(data(), false);
+    select(&mut ui, 2);
+    press(&mut ui, "crew-edit");
+    write(&mut ui, "crew-name", "Keep my edits");
+    for (width, height, selected) in [(1280., 820., 1), (390., 480., 2), (380., 350., 0)] {
+        ui.resize(width, height);
+        press(&mut ui, "crew-lead");
+        assert_eq!(ui.take_focus(), Some("crew-leads"));
+        if selected == 2 {
+            assert!(ui.input("crew-leads", Input::Up));
+            assert!(ui.input("crew-leads", Input::Up));
+        } else {
+            assert!(ui.input("crew-leads", Input::Down));
+        }
+        let Control::List { rows, .. } = &ui.node("crew-leads").unwrap().control else {
+            panic!("Expected lead choices")
+        };
+        for (index, item) in rows.items().iter().enumerate() {
+            let cell = Session::new(Choice(rows.clone(), index), 216., 32.);
+            let label = cell.node("crew-room-option").unwrap();
+            assert_eq!(label.control.name(), item.label.as_ref());
+            assert!(label.bounds.width >= 160.);
+            assert_eq!(
+                item.trailing.as_deref(),
+                (index == selected).then_some("Selected")
+            );
+            let check = cell.node("crew-room-check");
+            assert_eq!(check.is_some(), index == selected);
+            if let Some(check) = check {
+                assert!(label.bounds.x + label.bounds.width <= check.bounds.x);
+                assert!(
+                    matches!(&check.control,Control::Label{style:Some(style),..} if style.svg == Some(appearance::icon(icons::CHECK,"").bytes))
+                );
+            }
+        }
+        assert!(ui.input("crew-leads", Input::Activate));
+        assert_eq!(ui.take_focus(), Some("crew-lead"));
+        assert!(
+            matches!(&ui.node("crew-name").unwrap().control,Control::Field{value,..} if value=="Keep my edits")
+        );
+    }
+    assert!(host.writes.lock().unwrap().is_empty());
+}

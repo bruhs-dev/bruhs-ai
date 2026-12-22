@@ -1,7 +1,69 @@
 use super::*;
 use bruhs_models::num::ToIntSaturating;
 use bruhs_ui::controls::ButtonStyle;
-use peel::TextStyle;
+use peel::{Rgb, TextStyle};
+
+pub(super) fn members(rows: Rows, snapshot: Arc<ReactiveSnapshot>) -> Rows {
+    rows.with_cells(32, move |item, theme| {
+        let member = &snapshot.bruhs[usize::try_from(item.id).expect("room member index")];
+        let face = face_view(&member.look, member.status, 0, true);
+        row([
+            label("crew-room-mark", "")
+                .width(20)
+                .height(20)
+                .control_style(ControlStyle {
+                    row_mark: Some(rail::portrait(face, RAIL_FACE_PX)),
+                    svg_size: Some(20),
+                    ..Default::default()
+                }),
+            label("crew-room-member", item.label.as_ref())
+                .height(18)
+                .control_style(ControlStyle {
+                    text: TextStyle {
+                        size: 13,
+                        ..theme.body
+                    },
+                    ..Default::default()
+                }),
+        ])
+        .gap(6)
+        .padding_xy(4, 0)
+        .center_items()
+    })
+    .with_plain_checks()
+    .with_tooltips()
+}
+
+fn option(item: &Item, theme: peel::Theme) -> View<()> {
+    let chosen = item.trailing.is_some();
+    let text = TextStyle {
+        size: 13,
+        foreground: Some(Rgb::from_hex(
+            appearance::prose().palette.text[if chosen { 0 } else { 2 }],
+        )),
+        ..theme.body
+    };
+    let mut parts = vec![label("crew-room-option", item.label.as_ref())
+        .height(18)
+        .control_style(ControlStyle {
+            text,
+            ..Default::default()
+        })];
+    if chosen {
+        parts.push(
+            label("crew-room-check", "")
+                .width(12)
+                .height(12)
+                .control_style(ControlStyle {
+                    text,
+                    svg: Some(appearance::icon(icons::CHECK, "").bytes),
+                    svg_size: Some(12),
+                    ..Default::default()
+                }),
+        );
+    }
+    row(parts).padding_xy(8, 0).gap(8).center_items()
+}
 
 fn lead_list(form: &Form, first: u64, choices: &[(String, String)]) -> View<Action> {
     let active = form.fields.lead.as_deref().unwrap_or_default();
@@ -12,7 +74,18 @@ fn lead_list(form: &Form, first: u64, choices: &[(String, String)]) -> View<Acti
         }
         Item::new(id, name.as_str()).trailing(if agent == active { "Selected" } else { "" })
     }))
-    .expect("distinct lead choices");
+    .expect("distinct lead choices")
+    .with_cells(30, option)
+    .with_full_width_cells()
+    .with_selection(peel::SelectionStyle {
+        fill: bruhs_ui::controls::overlay(
+            appearance::controls().modal_surface(),
+            Rgb::from_hex(appearance::prose().palette.accent[4]),
+            if appearance::theme().dark { 24 } else { 18 },
+        ),
+        radius: 8,
+    })
+    .with_tooltips();
     list_box("crew-leads", ROOM_LEAD, rows, |id| {
         edit(Edit::ChooseLead(id))
     })
@@ -135,11 +208,14 @@ fn lead_field(form: &Form, name: &str, saving: bool) -> View<Action> {
     let list_height = rows * 32 + 10;
     let list = lead_list(form, leads.first, &leads.choices);
     let surface = appearance::controls().modal_surface();
-    let frame = column([list.background(surface).corner_radius(10)])
-        .padding(1)
-        .background(appearance::card_ring(surface))
-        .corner_radius(11)
-        .height(list_height);
+    let frame = column([column([list])
+        .padding(4)
+        .background(surface)
+        .corner_radius(10)])
+    .padding(1)
+    .background(appearance::card_ring(surface))
+    .corner_radius(11)
+    .height(list_height);
     column([field, frame]).gap(4).height(64 + list_height)
 }
 
@@ -215,9 +291,9 @@ impl Crew {
                 caption("crew-members-label", ROOM_MEMBERS),
                 self.room_members(form)
                     .on_submit(edit(Edit::SubmitRoom(self.rev)))
-                    .flex_basis(32),
+                    .flex_basis(34),
             ])
-            .gap(2),
+            .gap(0),
             lead_field(form, &lead, self.saving),
         ];
         if let Some(error) = &self.dialog_error {
@@ -238,9 +314,8 @@ impl Crew {
         let count = u16::try_from(self.snapshot.bruhs.len()).unwrap_or(u16::MAX);
         let members = count
             .saturating_mul(34)
-            .saturating_sub(2)
             .min((bounds.height * 0.30).to_u16_saturating());
-        let height = (minimum + f64::from(members.saturating_sub(32))).min(available);
+        let height = (minimum + f64::from(members.saturating_sub(34))).min(available);
         Dialog {
             bounds: Rect {
                 x: (bounds.width - width) * 0.5,
