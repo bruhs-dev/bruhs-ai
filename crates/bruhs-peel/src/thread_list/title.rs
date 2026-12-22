@@ -17,6 +17,23 @@ const PEN_ICON: u16 = 16;
 const FIELD_HEIGHT: u16 = 24;
 
 impl Sidebar {
+    pub(crate) fn header_crumbs(&self, current: &Thread, pane_width: f64) -> [View<Action>; 3] {
+        [
+            self.project_crumb(current, pane_width),
+            label("crumb-slash", "/")
+                .width(8)
+                .height(16)
+                .control_style(ControlStyle {
+                    text: TextStyle {
+                        foreground: Some(Rgb::from_hex(appearance::prose().palette.text[5])),
+                        ..appearance::theme().body
+                    },
+                    ..ControlStyle::default()
+                }),
+            self.header_title(current),
+        ]
+    }
+
     pub(crate) fn header_title(&self, current: &Thread) -> View<Action> {
         if let Some((_, value)) = self.rename.as_ref().filter(|_| self.rename_in_header) {
             return title_field(value);

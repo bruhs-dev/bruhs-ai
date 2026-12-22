@@ -742,20 +742,7 @@ impl App for Sidebar {
             .width(122)
             .icon(appearance::icon(icons::PANEL_LEFT, "").bytes)
         }];
-        let crumbs = [
-            self.project_crumb(current, pane_width),
-            label("crumb-slash", "/")
-                .width(8)
-                .height(16)
-                .control_style(ControlStyle {
-                    text: TextStyle {
-                        foreground: Some(Rgb::from_hex(appearance::prose().palette.text[5])),
-                        ..appearance::theme().body
-                    },
-                    ..ControlStyle::default()
-                }),
-            self.header_title(current),
-        ];
+        let crumbs = self.header_crumbs(current, pane_width);
         let stacked = if cfg!(target_os = "macos") {
             leading > 0 && pane_width < 280.
         } else {
@@ -864,6 +851,13 @@ impl App for Sidebar {
             controls.push(details);
             controls.extend(steps);
         }
+        let gap = if !compact && Self::project_icon_only(pane_width) {
+            2
+        } else if small {
+            3
+        } else {
+            8
+        };
         let header = row([
             spacer().width(if leading > 0 {
                 leading.saturating_sub(if compact { 6 } else { 8 })
@@ -872,7 +866,7 @@ impl App for Sidebar {
             } else {
                 4
             }),
-            row(controls).gap(if small { 3 } else { 8 }).center_items(),
+            row(controls).gap(gap).center_items(),
         ])
         .gap(0);
         let header = if compact {

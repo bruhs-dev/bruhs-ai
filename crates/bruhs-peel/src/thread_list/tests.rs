@@ -276,3 +276,31 @@ fn narrow_thread_title_retains_its_full_name_and_rename_hint() {
         assert_eq!(ui.node("title").unwrap().control.name(), name);
     }
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn icon_only_project_picker_gives_the_title_space_without_shrinking_the_buttons() {
+    let mut ui = sidebar(false);
+    let name = "Review the fruit counter.";
+    assert!(ui.input("rename-title", peel::Input::Activate));
+    assert!(ui.input("title-rename", peel::Input::Edit(name.into())));
+    assert!(ui.input("title-rename", peel::Input::Activate));
+    for width in [680., 710., 720.] {
+        ui.resize(width, 720.);
+        let toggle = ui.node("toggle").unwrap().bounds;
+        let folder = ui.node("project-crumb").unwrap().bounds;
+        let title = ui.node("title").unwrap();
+        assert!(toggle.width >= 32. && folder.width >= 32.);
+        assert!(toggle.x + toggle.width <= folder.x);
+        assert!(folder.x + folder.width <= title.bounds.x);
+        assert!(
+            title.bounds.x - toggle.x <= 82.,
+            "Folder and slash crowd the title at {width}: {:?}",
+            title.bounds
+        );
+        assert_eq!(title.control.name(), name);
+        let pen = ui.node("rename-title").unwrap().bounds;
+        assert!(title.bounds.x + title.bounds.width <= pen.x);
+        assert!(pen.x + pen.width <= ui.node("details-toggle").unwrap().bounds.x);
+    }
+}
