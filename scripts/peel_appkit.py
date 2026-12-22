@@ -216,6 +216,8 @@ def main():
                 renderer.extend(["-g", "--env", "PEEL_CAPTURE_BACKGROUND=1"])
             subprocess.run(["open", "-nW", *renderer, "--stdout", stdout, "--stderr", stderr,
                             app, "--args", action, *args], check=True, timeout=60 if options.dock or options.scene == "dock" else 30)
+            if options.scene == "task-details" and "Could not save chat before closing:" in stderr.read_text():
+                raise RuntimeError(f"Task details failed to save on close. {stderr.read_text()}")
             if marker not in stdout.read_text():
                 raise RuntimeError(f"{option} or key window check failed. {stderr.read_text()}")
             if options.hybrid and "Metal board attached" not in stdout.read_text():
