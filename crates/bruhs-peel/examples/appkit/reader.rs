@@ -1,3 +1,5 @@
+#[path = "reader_choice.rs"]
+pub(super) mod choice;
 use super::mac::{control, test_window};
 use bruhs_models::logic::transcript::ToolCall;
 use bruhs_peel::chat::{desktop, Event, Turn};

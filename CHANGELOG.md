@@ -9,6 +9,10 @@ and [bruhs.ai/changelog](https://bruhs.ai/changelog) shows the same entries.
 
 ## [Unreleased]
 
+### Added
+
+- On Mac, agents can put a short comparison in a reply, such as a draft's original and revised wording. Choose a view to switch between them, even while the agent is still writing. Copying or exporting the reply keeps every view.
+
 ### Changed
 
 - Pull request review guides now walk through the change in sections, one per intent, list the files each section covers and flag calls that are yours to make on security, privacy, compatibility, behavior, accessibility, performance, the approach, or what to check before merging. Guides you already wrote still open.

@@ -671,6 +671,7 @@ define_class!(
 
         #[unsafe(method(peelTextPress:))]
         fn text_press(&self, button: &NSButton) {
+            document::focus_choice(button);
             let id = u64::from_ne_bytes(button.tag().to_ne_bytes());
             send(Event::Input(self.ivars().key, Input::Open(id)));
         }

@@ -1,3 +1,4 @@
+mod choice;
 mod export;
 mod find;
 mod fork;
@@ -176,6 +177,7 @@ struct SavedThread {
 struct Message {
     rendered: OnceCell<bruhs_ui::text::MarkdownStream>,
     card: changes::Card,
+    choices: std::cell::RefCell<Vec<choice::Panel>>,
     streaming: bool,
     data: Arc<StoredMessage>,
 }

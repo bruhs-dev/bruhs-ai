@@ -616,6 +616,36 @@ threads closes the attachment and discards a pending preview. The Files
 panel and editor launcher use the selected thread’s checkout. Opening a
 worktree file rechecks trust and the worktree’s registration in Git.
 
+### Switch views in a streaming reply
+
+In Peel desktop chat, choose a view as soon as the agent closes a
+`bruhs-choice` fence. The first view starts selected. For example, an
+agent can show a draft comparison before it finishes explaining the edits.
+
+~~~~markdown
+```bruhs-choice
+Launch announcement
+## Diff
+− Launch Tuesday.
++ Launch Thursday.
+## Original
+Launch Tuesday.
+## Revised
+Launch Thursday.
+```
+~~~~
+
+Use a top-level fence, a title of up to 80 characters and two to four
+distinct `## ` labels of up to 18 characters each. Each view needs literal
+text. The desktop shows controls for up to eight blocks per reply, each
+up to 32 KiB. Incomplete or unsupported blocks stay readable as code.
+Switching views is local. It never sends a message, executes scripts or
+loads resources. The selection lasts while the conversation is in memory.
+The phone companion, copied reply and export retain all views as text.
+Reopening saved history selects the first view again.
+
+### Media and HTML widgets
+
 After a reply finishes, standalone images appear in the transcript.
 On Mac, **Zoom** enlarges an image in place. Pan or pinch to inspect it,
 then choose **Fit** to return to the whole picture. Both views use the
@@ -1165,6 +1195,7 @@ Run these commands from the repository root.
 | `python3 scripts/peel_appkit.py` | Launches a temporary signed Mac app, checks the key window, opens and cancels a synthetic QR, stops hosting and checks draft focus |
 | `python3 scripts/peel_appkit.py --reader` | Checks selection, reading position, focus, the working indicator, tool activity and final Markdown. Repeats while following the end. |
 | `python3 scripts/peel_appkit.py --credentials` | Checks secure entry, reveal, disabled controls during submission, Tab order, accessibility grouping and scrolling to the end of long reviews in a 760 × 560 window. Uses a synthetic credential and command. |
+| `cargo run -p bruhs-peel --example appkit -- --reader-choice` | Switches views with a click and Space, then checks the selection, accessibility, focus and reading position through new text, activity and completion. |
 | `cargo run -p bruhs-peel --example appkit -- --widgets-fullscreen target/peel-widget` | Checks that a Mac widget survives moving in and out of fullscreen, including opening in an already-fullscreen window. |
 | `python3 scripts/peel_appkit.py --media` | Checks consent, image zoom, pan and fit, Source and Preview, Find, WAV and MP4 metadata, player resizing, PDF pixels, widget isolation, saved values, source toggling, expanded view, accessibility labels, the sent file viewer, compact question controls and draft focus. All files are synthetic. |
 | `python3 scripts/peel_appkit.py --branch` | Checks the branch switcher’s expanded state, paste routing and pull request suggestions in a synthetic checkout. |

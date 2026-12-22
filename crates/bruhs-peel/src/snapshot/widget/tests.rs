@@ -332,3 +332,71 @@ fn accepting_an_expanded_proposal_closes_the_dialog_and_focuses_the_composer() {
     assert_eq!(ui.take_focus(), Some("draft"));
     assert_eq!(ui.model().threads["one"].draft, "Text");
 }
+
+#[test]
+fn choice_and_widget_availability_during_the_same_stream() {
+    use crate::chat::Event;
+    use std::time::Instant;
+    for (format, body, streaming, finished) in [
+        (
+            "Markdown",
+            "**Before** 2 failed\n\n**After** All passed",
+            None,
+            None,
+        ),
+        (
+            "Choice",
+            "```bruhs-choice\nTests\n## Before\n2 failed\n## After\nAll passed\n```",
+            Some("Tests, After"),
+            Some("Tests, After"),
+        ),
+        (
+            "HTML",
+            "```bruhs-html Tests\n<details><summary>2 failed</summary>All passed</details>\n```",
+            None,
+            Some("Open widget · Tests"),
+        ),
+    ] {
+        let mut timings = Vec::new();
+        for _ in 0..21 {
+            let mut history = History::default();
+            history.widget.enabled = true;
+            history.begin("Compare".into(), vec![]);
+            let start = Instant::now();
+            history.apply(Event::Text("The tests improved.".into()));
+            assert!(history
+                .snapshot(None)
+                .text()
+                .contains("The tests improved."));
+            let first = start.elapsed();
+            history.apply(Event::Text(format!("\n\n{body}\n")));
+            history.snapshot(None);
+            let block = start.elapsed();
+            let available = |history: &History| {
+                history
+                    .actions()
+                    .iter()
+                    .find(|a| {
+                        matches!(
+                            a.action,
+                            Action::Widget(_)
+                                | Action::Meta(crate::snapshot::MetaEvent::Choice(_, _, 1))
+                        )
+                    })
+                    .map(|a| a.name.clone())
+            };
+            assert_eq!(available(&history).as_deref(), streaming);
+            history.apply(Event::Text("\nAll checks passed.".into()));
+            history.snapshot(None);
+            history.finish(false, None);
+            history.snapshot(None);
+            timings.push([first, block, start.elapsed()]);
+            assert_eq!(available(&history).as_deref(), finished);
+        }
+        let medians = [0, 1, 2].map(|i| {
+            timings.sort_unstable_by_key(|t| t[i]);
+            timings[10][i]
+        });
+        eprintln!("{format} median to first text, closed block and finish {medians:?}");
+    }
+}

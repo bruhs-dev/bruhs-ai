@@ -2,7 +2,7 @@ use super::{History, Sidebar};
 use bruhs_models::logic::rich_response::{
     media_is_remote, response_blocks, ArtifactBlock, MediaBlock, MediaKind, ResponseBlock,
 };
-use bruhs_ui::text::{document::parse_markdown, Prose};
+use bruhs_ui::text::Prose;
 use peel::{Context, DocumentImage, Paragraph, Rgb, TextBuffer, TextDecoration, TextStyle};
 use std::{
     collections::BTreeMap,
@@ -220,6 +220,7 @@ impl History {
         note: TextStyle,
     ) {
         let answer = self.messages[index].answer(self.visibility);
+        let mut choices = self.messages[index].choices(index);
         let blocks = if worth_parsing(answer) {
             response_blocks(answer, false)
         } else {
@@ -229,7 +230,7 @@ impl History {
             .iter()
             .all(|b| matches!(b, ResponseBlock::Markdown(_)))
         {
-            prose.append(buffer, &parse_markdown(answer));
+            choices.append(buffer, actions, prose, column, answer);
             return;
         }
         let mut cards = self.pictures.borrow_mut();
@@ -245,7 +246,9 @@ impl History {
             }
             buffer.set_paragraph(Some(column));
             match block {
-                ResponseBlock::Markdown(text) => prose.append(buffer, &parse_markdown(&text)),
+                ResponseBlock::Markdown(text) => {
+                    choices.append(buffer, actions, prose, column, &text)
+                }
                 ResponseBlock::Media(media) => {
                     let at = (index, i);
                     if cards.get(&at).is_some_and(|card| {

@@ -1,3 +1,4 @@
+mod choice;
 use super::*;
 use peel::TextDecoration;
 

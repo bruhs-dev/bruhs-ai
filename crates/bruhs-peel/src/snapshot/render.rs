@@ -7,7 +7,7 @@ impl History {
         actions: &mut Vec<peel::TextAction<crate::Action>>,
         index: usize,
         latest: bool,
-        live_answer: Option<TextSnapshot>,
+        live_answer: Option<Paragraph>,
     ) -> Option<std::ops::Range<usize>> {
         let message = &self.messages[index];
         let prose = appearance::transcript();
@@ -38,11 +38,12 @@ impl History {
             )
         };
         let start = buffer.snapshot().utf16_len();
-        let mut line = |buffer: &mut TextBuffer,
-                        text: &str,
-                        style,
-                        layout,
-                        toggle: Option<(String, RowKey)>| {
+        let line = |buffer: &mut TextBuffer,
+                    actions: &mut Vec<peel::TextAction<crate::Action>>,
+                    text: &str,
+                    style,
+                    layout,
+                    toggle: Option<(String, RowKey)>| {
             if buffer.snapshot().utf16_len() > start {
                 buffer.push_styled("\n", style);
             }
@@ -116,6 +117,7 @@ impl History {
             };
             line(
                 buffer,
+                actions,
                 &shown,
                 row,
                 Paragraph {
@@ -145,6 +147,7 @@ impl History {
             let open = self.row_open(RowKey::Thinking(index), false);
             line(
                 buffer,
+                actions,
                 title,
                 row,
                 iconic(rows(ROW_HEIGHT), icons::BRAIN, muted),
@@ -153,6 +156,7 @@ impl History {
             if open {
                 line(
                     buffer,
+                    actions,
                     &message.thinking,
                     row,
                     body(rows(20), THINKING_BODY),
@@ -160,12 +164,12 @@ impl History {
                 );
             }
         }
-        let answer_range = live_answer.map(|answer| {
+        let answer_range = live_answer.map(|column| {
             if buffer.snapshot().utf16_len() > start {
                 buffer.push_styled("\n", prose.body);
             }
             let from = buffer.snapshot().utf16_len();
-            buffer.push_snapshot(&answer);
+            self.append_live(buffer, actions, index, &prose, column);
             from..buffer.snapshot().utf16_len()
         });
         let grouped = calls.len() > 1;
@@ -187,6 +191,7 @@ impl History {
             );
             line(
                 buffer,
+                actions,
                 &summary,
                 row,
                 iconic(rows(ROW_HEIGHT), icon, muted),
@@ -225,6 +230,7 @@ impl History {
             let open = expandable && self.row_open(key, false);
             line(
                 buffer,
+                actions,
                 &title,
                 tone,
                 iconic(member(ROW_HEIGHT), kind_icon(kind), ink),
@@ -235,6 +241,7 @@ impl History {
                 if !output.is_empty() {
                     line(
                         buffer,
+                        actions,
                         &output,
                         TextStyle {
                             font: prose.code,
@@ -317,12 +324,7 @@ impl History {
                         if started {
                             buffer.push_styled("\n", prose.body);
                         }
-                        let live_answer = (message.streaming && has_text).then(|| {
-                            message
-                                .rendered
-                                .get_or_init(|| prose.stream(answer))
-                                .snapshot()
-                        });
+                        let live_answer = (message.streaming && has_text).then_some(column);
                         if let Some(range) = self.append_activity(
                             &mut buffer,
                             &mut actions,
@@ -341,8 +343,7 @@ impl History {
                         buffer.set_paragraph(Some(column));
                         let before = buffer.snapshot().utf16_len();
                         if message.streaming || message.rendered.get().is_some() {
-                            let rendered = message.rendered.get_or_init(|| prose.stream(answer));
-                            buffer.push_snapshot(&rendered.snapshot());
+                            self.append_live(&mut buffer, &mut actions, index, &prose, column);
                         } else {
                             self.append_answer(
                                 &mut buffer,

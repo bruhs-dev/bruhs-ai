@@ -5,7 +5,7 @@ use bruhs_models::logic::attachments::UploadedFile;
 use bruhs_models::logic::portable::{
     thread_context, with_import_context, PortableMessage, PortablePart, PortableToolCall,
 };
-use bruhs_models::logic::rich_response::rewrite_response_media;
+use bruhs_models::logic::rich_response::{rewrite_response_media, CHOICE_FENCE};
 use std::{collections::BTreeMap, sync::Arc};
 
 impl History {
@@ -187,7 +187,7 @@ impl History {
                 }
                 message.content.push_str(&text);
                 if let Some(answer) = current.rendered.get_mut() {
-                    if answer.try_append(&text) {
+                    if !text.contains(CHOICE_FENCE) && answer.try_append(&text) {
                         if let Some(buffer) = self.stream.get_mut() {
                             if buffer.extend_snapshot(&answer.snapshot()) {
                                 let next = buffer.snapshot();
@@ -290,7 +290,7 @@ impl History {
             .zip(message.duration_ms)
             .map(|(start, ms)| start.saturating_add(i64::try_from(ms).unwrap_or(i64::MAX)))
             .or_else(|| Some(EpochMs::now().as_millis()));
-        if super::media::worth_parsing(&message.content) {
+        if super::media::worth_parsing(&message.content) || message.content.contains(CHOICE_FENCE) {
             current.rendered.take();
         }
         if !stopped
