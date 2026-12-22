@@ -1,5 +1,6 @@
 //! The right panel belongs to the window. Project reads are scoped to the
 //! active root, while the task registry and terminal tabs span projects.
+pub mod api;
 mod branch;
 pub mod database;
 mod diff;
@@ -79,6 +80,14 @@ pub struct Server {
 
 /// Reads run on a worker. The registry future waits for a change without a timer.
 pub trait Backend: Send + Sync + 'static {
+    /// Offer project HTTP collections through the local owner service.
+    fn supports_api(&self) -> bool {
+        false
+    }
+    /// Dispatch a reviewed HTTP action or read project-scoped state on a worker.
+    fn api(&self, _project: &str, _request: api::Command) -> Result<api::Reply, String> {
+        Err("The API client is unavailable.".into())
+    }
     /// Offer project-scoped database browsing through the local owner service.
     fn supports_databases(&self) -> bool {
         false
@@ -172,6 +181,7 @@ pub(super) enum Tool {
 pub(super) enum Event {
     Resize(peel::DividerEvent),
     Toggle(Option<Tool>),
+    Api(api::Edit),
     Database(database::Edit),
     Preview(preview::Change),
     Link(links::Change),
@@ -229,6 +239,7 @@ pub(super) struct Panel {
     pub open: bool,
     pub(super) adding: bool,
     active: Tool,
+    api: Box<api::Client>,
     database: Box<database::Browser>,
     preview: preview::State,
     #[cfg(target_os = "macos")]
@@ -328,46 +339,6 @@ impl Panel {
             self.width
         }
     }
-    fn resize(&mut self, event: peel::DividerEvent) -> bool {
-        use peel::DividerEvent::*;
-        if self.docked() == 0 {
-            return false;
-        }
-        match event {
-            Hover(inside) => self.hovered = inside,
-            Press(x) => {
-                self.drag = Some(Drag {
-                    origin: x,
-                    width: self.width,
-                    proposed: None,
-                })
-            }
-            Move(x) => {
-                if let Some(drag) = &mut self.drag {
-                    let delta = f64::from(x) - f64::from(drag.origin);
-                    if delta != 0. || drag.proposed.is_some() {
-                        drag.proposed = Some(f64::from(drag.width) - delta);
-                    }
-                }
-            }
-            Release => {
-                if self.drag.take().is_some_and(|drag| drag.proposed.is_some()) {
-                    let width = f64::from(self.width)
-                        .max(bruhs_models::logic::layout::RIGHT_PANEL_MIN_WIDTH);
-                    if self.preferred_width != Some(width) {
-                        self.preferred_width = Some(width);
-                        return true;
-                    }
-                }
-            }
-            Cancel => {
-                self.drag = None;
-                self.hovered = false;
-            }
-        }
-        false
-    }
-
     fn can_find(&self, key: peel::Key) -> bool {
         self.open
             && self.active == Tool::Diff
@@ -392,6 +363,7 @@ impl Panel {
         if !self.preview_open() {
             self.preview.deactivate(cx);
         }
+        self.api.hide(self.service.as_ref(), cx);
         self.database.reset(self.service.as_ref(), cx);
         self.editor.clear(cx);
         self.changes.clear(self.open && self.active == Tool::Diff);
@@ -695,7 +667,7 @@ impl Sidebar {
             p.review = diff::Review::for_thread(thread.key);
         }
         if !changed {
-            if switched && p.open && (p.active == Tool::Diff || p.database.active) {
+            if switched && p.open && (p.active == Tool::Diff || p.database.active || p.api.active) {
                 self.read_panel(cx);
             }
             return;
@@ -878,6 +850,7 @@ impl Sidebar {
             Event::PullsChecked(results) => self.pulls_checked(&results, cx),
             Event::Pull(change) => self.pull_changed(change, service, cx),
             Event::Link(change) => self.follow_link(change, service, cx),
+            Event::Api(event) => self.api_event(event, service, cx),
             Event::Database(event) => self.database_event(event, service, cx),
             Event::Preview(event) => {
                 if self.panel.open && self.panel.active == Tool::Preview {

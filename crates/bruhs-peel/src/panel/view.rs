@@ -76,6 +76,46 @@ fn panel_button(key: &'static str, text: &str, event: Event) -> View<Action> {
     button(key, text, Action::Panel(event)).height(28)
 }
 impl Panel {
+    pub(super) fn resize(&mut self, event: peel::DividerEvent) -> bool {
+        use peel::DividerEvent::*;
+        if self.docked() == 0 {
+            return false;
+        }
+        match event {
+            Hover(inside) => self.hovered = inside,
+            Press(x) => {
+                self.drag = Some(super::Drag {
+                    origin: x,
+                    width: self.width,
+                    proposed: None,
+                })
+            }
+            Move(x) => {
+                if let Some(drag) = &mut self.drag {
+                    let delta = f64::from(x) - f64::from(drag.origin);
+                    if delta != 0. || drag.proposed.is_some() {
+                        drag.proposed = Some(f64::from(drag.width) - delta);
+                    }
+                }
+            }
+            Release => {
+                if self.drag.take().is_some_and(|drag| drag.proposed.is_some()) {
+                    let width = f64::from(self.width)
+                        .max(bruhs_models::logic::layout::RIGHT_PANEL_MIN_WIDTH);
+                    if self.preferred_width != Some(width) {
+                        self.preferred_width = Some(width);
+                        return true;
+                    }
+                }
+            }
+            Cancel => {
+                self.drag = None;
+                self.hovered = false;
+            }
+        }
+        false
+    }
+
     pub fn prepare(&mut self, bounds: Rect, sidebar: f64) {
         self.bounds = bounds;
         self.overlay = self.open && bounds.width < layout::MD_BREAKPOINT;
@@ -804,6 +844,9 @@ impl Sidebar {
     }
 
     pub(crate) fn panel_overlay(&self, bounds: Rect) -> Option<Dialog<Action>> {
+        if let Some(dialog) = self.panel.api.dialog(bounds, self.project_data_writable()) {
+            return Some(dialog);
+        }
         if let Some(dialog) = self.panel.database.dialog(bounds) {
             return Some(dialog);
         }

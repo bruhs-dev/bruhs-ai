@@ -220,6 +220,13 @@ pub struct RunningCapture {
     pub system_audio_capturing: bool,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CaptureSession {
+    pub meeting_id: String,
+    pub generation: crate::Uuid,
+}
+
 /// The meeting the daemon is recording.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ActiveRecording {

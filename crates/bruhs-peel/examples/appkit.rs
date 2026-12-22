@@ -1,4 +1,7 @@
 #[cfg(target_os = "macos")]
+#[path = "appkit/api.rs"]
+mod api;
+#[cfg(target_os = "macos")]
 #[path = "appkit/automations.rs"]
 mod automations;
 #[cfg(target_os = "macos")]
@@ -51,6 +54,9 @@ mod library;
 #[cfg(target_os = "macos")]
 #[path = "appkit/local_inbox.rs"]
 mod local_inbox;
+#[cfg(target_os = "macos")]
+#[path = "appkit/maintenance.rs"]
+mod maintenance;
 #[cfg(target_os = "macos")]
 #[path = "appkit/media.rs"]
 mod media;
@@ -177,6 +183,9 @@ fn main() -> std::io::Result<()> {
                 )
             }
             Some("--fields") => return fields::run(args.next().expect("capture directory").into()),
+            Some("--maintenance") => {
+                return maintenance::run(args.next().expect("capture directory").into())
+            }
             Some("--meetings") => {
                 return meetings::run(args.next().expect("capture directory").into())
             }
@@ -195,6 +204,7 @@ fn main() -> std::io::Result<()> {
             Some("--workbench") => {
                 return embedded::run(args.next().expect("capture directory").into())
             }
+            Some("--api") => return api::run(args.next().expect("capture directory").into()),
             Some("--database") => {
                 return database::run(args.next().expect("capture directory").into())
             }

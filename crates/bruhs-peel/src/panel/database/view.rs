@@ -73,37 +73,8 @@ impl Browser {
             }
             _ => {}
         }
-        self.rows = Rows::new(rows)
-            .expect("unique database row ids")
-            .with_tooltips()
-            .with_cells(60, |i, t| {
-                let text = |key, s: &str, style| {
-                    label(key, s).control_style(ControlStyle {
-                        text: style,
-                        ..Default::default()
-                    })
-                };
-                column([
-                    row([
-                        text("database-row-name", &i.label, t.body),
-                        text(
-                            "database-row-state",
-                            i.trailing.as_deref().unwrap_or_default(),
-                            t.secondary,
-                        )
-                        .width(74),
-                    ])
-                    .height(20),
-                    text(
-                        "database-row-detail",
-                        i.detail.as_deref().unwrap_or_default(),
-                        t.secondary,
-                    )
-                    .height(20),
-                ])
-                .gap(4)
-                .padding_xy(10, 8)
-            });
+        self.rows =
+            crate::panel::file::data_rows(Rows::new(rows).expect("unique database row ids"));
     }
     fn list(&self, empty: &'static str) -> View<Action> {
         if self.rows.items().is_empty() {
@@ -191,7 +162,7 @@ impl Browser {
             .height(34),
         );
     }
-    fn browser(&self, writable: bool) -> View<Action> {
+    pub(in crate::panel) fn browser(&self, writable: bool) -> View<Action> {
         let mut parts = Vec::new();
         let mut header = Vec::new();
         if self.screen != Screen::Connections {
@@ -368,31 +339,5 @@ impl Browser {
             }
         }
         column(parts).gap(8).padding(10)
-    }
-}
-
-impl Sidebar {
-    pub(in crate::panel) fn files_and_data(&self) -> View<Action> {
-        let p = &self.panel;
-        if p.root.is_none() || !p.service.as_ref().is_some_and(|s| s.supports_databases()) {
-            return p.project();
-        }
-        let db = &p.database;
-        let files = button("files-mode", "Files", edit(Edit::Files));
-        let databases = button("databases-mode", "Databases", edit(Edit::Open));
-        let modes = if db.active {
-            [files, primary(databases)]
-        } else {
-            [primary(files), databases]
-        };
-        column([
-            row(modes).gap(6).padding_xy(10, 6).height(44),
-            if db.active {
-                db.browser(self.database_write())
-            } else {
-                p.project()
-            },
-        ])
-        .gap(0)
     }
 }

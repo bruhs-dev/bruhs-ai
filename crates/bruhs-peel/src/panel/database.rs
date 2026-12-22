@@ -75,7 +75,7 @@ pub(crate) enum Edit {
     Confirm,
 }
 
-fn edit(e: Edit) -> Action {
+pub(super) fn edit(e: Edit) -> Action {
     Action::Panel(Event::Database(e))
 }
 
@@ -430,7 +430,7 @@ impl Browser {
 }
 
 impl Sidebar {
-    fn database_write(&self) -> bool {
+    pub(super) fn project_data_writable(&self) -> bool {
         self.live.as_ref().is_some_and(|l| !l.read_only_store())
             && (!self.dock.library.available() || self.dock.library.writable)
     }
@@ -447,11 +447,12 @@ impl Sidebar {
         {
             return;
         }
-        let writable = self.database_write();
+        let writable = self.project_data_writable();
         let project = self.panel.checkout.clone();
         let db = &mut self.panel.database;
         if matches!(event, Edit::Open) && !db.active {
             cx.cancel(super::READ);
+            self.panel.api.hide(Some(&service), cx);
             db.active = true;
             db.project.clone_from(&project);
         } else if !db.active || db.project != project || matches!(event, Edit::Open) {
@@ -505,6 +506,7 @@ impl Sidebar {
                     }
                 }
             }
+            Edit::Loaded(..) | Edit::Cancelled => None,
             Edit::Cancel if db.request.is_some() => {
                 db.cancel(&service, cx);
                 db.notice = Some("Query cancelled.".into());

@@ -22,6 +22,9 @@ pub(super) struct Extras {
     pulls: crate::panel::lifecycle::Observations,
     collapsed: Option<Arc<std::collections::BTreeSet<String>>>,
     roles: Option<serde_json::Value>,
+    labs: Option<crate::dock::settings::labs::Flags>,
+    suggestions: Option<bool>,
+    maintenance: Option<crate::dock::settings::maintenance::Preferences>,
     meetings: Option<Arc<bruhs_models::MeetingPrefs>>,
 }
 
@@ -48,6 +51,12 @@ impl Extras {
                 .unwrap_or_default(),
             placement: crate::chat::placement::Saved::capture(sidebar),
             roles: sidebar.live.as_ref().map(|live| live.roles.saved()),
+            labs: sidebar.dock.labs.flags.map(|mut p| {
+                p.simlock_hosts = sidebar.dock.simlock_hosts;
+                p
+            }),
+            suggestions: sidebar.dock.labs.suggestions,
+            maintenance: sidebar.dock.maintenance.prefs,
             meetings: sidebar.dock.meetings.prefs.clone(),
         }
     }

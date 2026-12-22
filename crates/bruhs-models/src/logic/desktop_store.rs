@@ -53,10 +53,11 @@
 //!   [`crate::api::UsageInfo`].
 //! - Archived records (`archived_threads[]`): `thread`, `archived_at`,
 //!   `draft`, written by [`archive_thread`].
-//! - `fonts` merges only `wrap` and preserves the other type settings.
-//! - `maintenance` is only merged (its `auto_pull` key), never set whole: GPUI
-//!   keeps other maintenance settings there. `project_defaults` is only
-//!   merged too: Peel sets a project's `placement` and leaves its other
+//! - Font and maintenance edits merge individual choices, including wrapping,
+//!   typefaces, automatic pulls, sleep prevention and log retention.
+//! - Labs merges `guest_links` and `simlock_hosts` in `labs_flags` and
+//!   `prompt_suggestions` in `task_models`, preserving unrecognized fields.
+//! - A project edit merges its `placement` into `project_defaults` and preserves other
 //!   keys. A shortcut edit writes `keybindings` and `keybinding_schema`
 //!   together and retires the legacy `peel.shortcuts` override. Other saves
 //!   leave these fields alone. `project_start_folder` mirrors changes to
@@ -238,6 +239,8 @@ pub mod keys {
         "keybindings",
         "keybinding_schema",
         "project_start_folder",
+        "labs_flags",
+        "task_models",
         "maintenance",
         "sidebar_project_filter",
         "sidebar_settled_open",

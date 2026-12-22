@@ -1,0 +1,277 @@
+use super::*;
+impl Settings {
+    pub(super) fn navigation(&self, compact: bool, dock: &Dock, height: f64) -> View<Action> {
+        let inbox = matches!(dock.overlay, Overlay::Inbox(_));
+        let archived = dock.archived();
+        let keyboard = dock.keyboard.is_some();
+        let phone = dock.phone.available;
+        let theme = appearance::theme();
+        let rail = compact && !self.expanded;
+        let header = if rail {
+            column([button(SHOW, "Search", edit(Edit::Find))
+                .height(30)
+                .width(72)
+                .icon(appearance::icon(icons::SEARCH, "").bytes)])
+            .center_items()
+        } else {
+            let mut field = input(SEARCH, "Search", &self.query, |s| edit(Edit::Query(s)))
+                .select_on_focus()
+                .height(SEARCH_HEIGHT - 2);
+            if !self.query.is_empty() {
+                field = field.on_cancel(edit(Edit::Clear));
+            } else if compact {
+                field = field.on_cancel(edit(Edit::Collapse));
+            }
+            if !self.results.items().is_empty() {
+                field = field.navigates(RESULTS);
+            }
+            let mut parts = vec![search_box(field, self.query.is_empty())];
+            if !self.query.is_empty() || compact {
+                let (name, change) = if self.query.is_empty() {
+                    ("Back", Edit::Collapse)
+                } else {
+                    ("Clear search", Edit::Clear)
+                };
+                parts.push(
+                    button("settings-clear-search", name, edit(change))
+                        .height(28)
+                        .width(108)
+                        .icon(appearance::icon(icons::CLOSE, "").bytes),
+                );
+            }
+            row(parts).center_items().gap(4)
+        };
+        let mut content = Vec::new();
+        if !self.query.trim().is_empty() {
+            if self.results.items().is_empty() {
+                content.push(label("settings-empty", "No settings found").height(32));
+            } else {
+                content.push(
+                    list_box(
+                        RESULTS,
+                        "Settings search results",
+                        self.results.clone(),
+                        |id| edit(Edit::Section(id)),
+                    )
+                    .wrap_navigation(),
+                );
+            }
+        } else {
+            let palette = appearance::prose().palette;
+            let link = |key, name, path, id, active| {
+                let item = button(key, name, edit(Edit::Section(id)))
+                    .height(36)
+                    .focus_group("settings-sections");
+                let mut style = ControlStyle {
+                    text: peel::TextStyle {
+                        foreground: Some(peel::Rgb::from_hex(
+                            palette.text[if active { 0 } else { 3 }],
+                        )),
+                        ..theme.body
+                    },
+                    ..Default::default()
+                };
+                let icon = appearance::icon(path, "").bytes;
+                let item = if rail {
+                    item.width(112).icon(icon)
+                } else {
+                    style.leading = true;
+                    style.svg = Some(icon);
+                    style.svg_size = Some(16);
+                    style.svg_spacing = LINK_ICON_GAP;
+                    style.text_padding = Some((LINK_INSET, 0));
+                    item
+                }
+                .control_style(style);
+                if active {
+                    item.background(appearance::sidebar_selection())
+                        .corner_radius(8)
+                } else {
+                    item
+                }
+            };
+            content.push(link(
+                notifications::LINK,
+                notifications::TITLE,
+                icons::BELL,
+                NOTIFICATIONS,
+                self.notifications.is_some() && !inbox,
+            ));
+            content.push(link(
+                "settings-appearance",
+                "Appearance",
+                icons::PALETTE,
+                APPEARANCE,
+                !inbox
+                    && !archived
+                    && !keyboard
+                    && !self.voice
+                    && !self.diagnostics
+                    && self.sharing.is_none()
+                    && self.about.is_none()
+                    && self.notifications.is_none()
+                    && self.labs.is_none()
+                    && self.maintenance.is_none()
+                    && self.meetings.is_none()
+                    && self.browser.is_none()
+                    && !self.providers
+                    && self.code.is_none(),
+            ));
+            content.push(link(
+                keyboard::LINK,
+                keyboard::TITLE,
+                icons::KEYBOARD,
+                KEYBOARD,
+                keyboard,
+            ));
+            if dock.voice.available() {
+                content.push(link(
+                    voice::LINK,
+                    voice::TITLE,
+                    icons::MIC,
+                    VOICE,
+                    self.voice,
+                ));
+            }
+            if cfg!(target_os = "macos") {
+                content.push(link(
+                    browser::LINK,
+                    "Browser",
+                    icons::GLOBE,
+                    BROWSER,
+                    self.browser.is_some(),
+                ));
+            }
+            if Offered::of(dock).has(MEETINGS) {
+                content.push(link(
+                    "settings-meetings",
+                    "Meetings",
+                    icons::CALENDAR,
+                    MEETINGS,
+                    self.meetings.is_some(),
+                ));
+            }
+            if dock.automations.host.is_some() {
+                content.push(link(
+                    "settings-scheduled",
+                    "Scheduled tasks",
+                    icons::CLOCK,
+                    SCHEDULED,
+                    false,
+                ));
+            }
+            let group = |key, title: &'static str| {
+                column([
+                    spacer().height(GROUP_LABEL_TOP),
+                    label(key, title)
+                        .height(GROUP_LABEL_LINE)
+                        .control_style(ControlStyle {
+                            text: appearance::sidebar_label(),
+                            ..Default::default()
+                        }),
+                ])
+                .gap(0)
+                .padding_xy(GROUP_LABEL_INSET, 0)
+                .height(GROUP_LABEL_TOP + GROUP_LABEL_LINE)
+            };
+            if dock.runtimes.available() {
+                if !rail && height >= 410. {
+                    content.push(group("settings-agents", "Agents"));
+                }
+                content.push(link(
+                    providers::LINK,
+                    providers::TITLE,
+                    icons::BOT,
+                    PROVIDERS,
+                    self.providers,
+                ));
+            }
+            if !rail && height >= 410. {
+                content.push(group("settings-code", "Code"));
+            }
+            for page in [
+                code::Page::Projects,
+                code::Page::SourceControl,
+                code::Page::Worktrees,
+            ] {
+                if Offered::of(dock).has(page.id()) {
+                    content.push(link(
+                        page.link(),
+                        page.title(),
+                        page.icon(),
+                        page.id(),
+                        self.code == Some(page) && !inbox,
+                    ));
+                }
+            }
+            if !rail && height >= 410. {
+                content.push(group("settings-connections", "Connections"));
+            }
+            content.push(link("settings-inbox", "Inbox", icons::INBOX, INBOX, inbox));
+            if phone || dock.trusted.available() {
+                content.push(link(
+                    sharing::LINK,
+                    sharing::TITLE,
+                    icons::SMARTPHONE,
+                    SHARING,
+                    self.sharing.is_some(),
+                ));
+            }
+            if !rail && height >= 410. {
+                content.push(group("settings-application", "Application"));
+            }
+            if Offered::of(dock).has(MAINTENANCE) {
+                content.push(link(
+                    "settings-maintenance",
+                    "Maintenance",
+                    icons::WRENCH,
+                    MAINTENANCE,
+                    self.maintenance.is_some(),
+                ));
+            }
+            content.push(link(
+                "settings-diagnostics",
+                "Diagnostics",
+                icons::ACTIVITY,
+                DIAGNOSTICS,
+                self.diagnostics,
+            ));
+            content.push(link(
+                archive::LINK,
+                "Archive",
+                icons::ARCHIVE,
+                ARCHIVED,
+                archived,
+            ));
+            if Offered::of(dock).has(LABS) {
+                content.push(link(
+                    "settings-labs",
+                    "Labs",
+                    icons::FLASK_CONICAL,
+                    LABS,
+                    self.labs.is_some(),
+                ));
+            }
+            if dock.about.is_some() {
+                content.push(link(
+                    "settings-about",
+                    "About",
+                    icons::INFO,
+                    ABOUT,
+                    self.about.is_some(),
+                ));
+            }
+        }
+        let header = header.height(HEADER_HEIGHT).padding_xy(8, 6);
+        let rule = spacer()
+            .height(1)
+            .background(appearance::pane_border(appearance::sidebar()));
+        column([
+            header,
+            rule,
+            column(content).padding(8).center_items().gap(2),
+        ])
+        .gap(0)
+        .background(appearance::sidebar())
+    }
+}

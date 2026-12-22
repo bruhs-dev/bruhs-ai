@@ -405,10 +405,10 @@ impl App for Sidebar {
         let _appearance = self.appearance.enter();
         let compact = bounds.width < bruhs_models::logic::layout::SM_BREAKPOINT;
         if compact && !self.compact_detail {
-            return self.sidebar(true).padding(12);
+            return self.recording_wrap(self.sidebar(true).padding(12));
         }
         if let Some(view) = self.workspace_view(compact, bounds) {
-            return view;
+            return self.recording_wrap(view);
         }
         let current = &self.threads[&self.current];
         let found = self.thread_found();
@@ -845,6 +845,7 @@ impl App for Sidebar {
         let pane = column(
             std::iter::once(header)
                 .chain(second_row)
+                .chain(self.recording_bar())
                 .chain([spacer().height(1).background(rule), self.conversation(body)])
                 .chain(if self.panel.side_terminal() {
                     None
@@ -906,6 +907,7 @@ impl App for Sidebar {
         );
         let drafted = self.drafted();
         self.apply_action(action, cx);
+        self.update_sleep_prevention();
         if let (Some(before), Some(after)) = (drafted, self.drafted()) {
             if before.0 == after.0 && before.1 != after.1 {
                 self.refresh();

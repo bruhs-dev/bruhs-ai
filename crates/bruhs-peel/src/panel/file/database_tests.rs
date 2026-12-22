@@ -295,6 +295,7 @@ fn cancel_pending_sql_delivers_the_matching_id_and_discards_late_rows() {
     let late = job(&mut ui, DB).run().unwrap();
     press(&mut ui, "database-cancel");
     run(&mut ui, "database-cancel");
+    assert!(ui.node("database-notice").is_some());
     assert!(!ui.complete(late));
     assert_eq!(
         service.queried.lock().unwrap()[0].request_id,

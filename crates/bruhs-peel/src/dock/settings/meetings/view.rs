@@ -138,7 +138,7 @@ fn choose(menu: Menu, title: Key, value: &str, editable: bool, narrow: bool) -> 
         Menu::Provider => "meetings-provider-label",
         Menu::Live => "meetings-live-label",
         Menu::Final => "meetings-final-label",
-        Menu::Audio => unreachable!(),
+        Menu::Audio | Menu::Manual => unreachable!(),
     };
     let select = button(menu.focus(), format!("{value}  ▾"), act(Change::Menu(menu)))
         .enabled(editable)
@@ -263,6 +263,19 @@ impl Page {
             editable && (a.enabled || access),
             Change::Auto,
         )];
+        if access {
+            let mode = match p.audio_mode {
+                None => "Set up meeting audio",
+                Some(Mode::MicrophoneOnly) => "Meeting audio · Microphone only",
+                Some(Mode::MicrophoneAndSystem) => "Meeting audio · Microphone and system",
+            };
+            rows.insert(
+                0,
+                button(Menu::Manual.focus(), mode, act(Change::Menu(Menu::Manual)))
+                    .height(36)
+                    .enabled(editable),
+            );
+        }
         rows.push(note("meetings-recorder-hint", "This window saves recording preferences. Automatic recording requires an active meeting recorder."));
         if a.enabled {
             if !a.prompt_before_starting {
@@ -339,7 +352,7 @@ impl Page {
             );
         };
         if let Some(menu) = self.menu {
-            return if menu == Menu::Audio {
+            return if matches!(menu, Menu::Audio | Menu::Manual) {
                 self.audio()
             } else {
                 options(menu, p)

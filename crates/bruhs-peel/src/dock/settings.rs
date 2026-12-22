@@ -3,8 +3,11 @@ mod browser;
 pub(crate) mod code;
 pub(crate) mod diagnostics;
 mod dialog;
+pub(crate) mod labs;
 mod licenses;
+pub(crate) mod maintenance;
 pub(crate) mod meetings;
+mod navigation;
 mod notifications;
 pub(crate) mod providers;
 mod restore;
@@ -65,7 +68,9 @@ const WORD_WRAP: u64 = 17;
 const BROWSER: u64 = 18;
 const SCHEDULED: u64 = 19;
 const THEME: u64 = 20;
-const MEETINGS: u64 = 21;
+const LABS: u64 = 23;
+const MAINTENANCE: u64 = 22;
+pub(super) const MEETINGS: u64 = 21;
 const TYPEFACES: u64 = 28;
 const NOTICES: Key = "settings-notices";
 const SITE: Key = "settings-site";
@@ -105,6 +110,8 @@ pub(crate) enum Edit {
     Query(String),
     Wrap(Option<bool>),
     Browser(browser::Change),
+    Labs(labs::Change),
+    Maintenance(maintenance::Change),
     Meetings(meetings::Change),
     Theme(themes::Change),
     Clear,
@@ -136,6 +143,7 @@ fn edit(change: Edit) -> Action {
 #[derive(Clone, Copy)]
 struct Offered {
     scheduled: bool,
+    maintenance: bool,
     meetings: bool,
     about: bool,
     phone: bool,
@@ -150,6 +158,7 @@ impl Offered {
     fn of(dock: &super::Dock) -> Self {
         Self {
             scheduled: dock.automations.host.is_some(),
+            maintenance: cfg!(target_os = "macos") && dock.maintenance.loaded,
             meetings: cfg!(target_os = "macos") && dock.meetings.loaded,
             about: dock.about.is_some(),
             phone: dock.phone.available,
@@ -167,6 +176,7 @@ impl Offered {
             id if reveal::is_row(id) => self.has(reveal::page_of(id)),
             ABOUT | LICENSES => self.about,
             SCHEDULED => self.scheduled,
+            LABS | MAINTENANCE => self.maintenance,
             MEETINGS => self.meetings,
             BROWSER | THEME | TYPEFACES => cfg!(target_os = "macos"),
             SHARING => self.phone || self.trusted,
@@ -190,6 +200,8 @@ pub(super) struct Settings {
     sharing: Option<sharing::Page>,
     providers: bool,
     browser: Option<browser::Page>,
+    labs: Option<labs::Page>,
+    maintenance: Option<maintenance::Page>,
     meetings: Option<meetings::Page>,
     restoring: bool,
     notifications: Option<notifications::Page>,
@@ -266,6 +278,8 @@ impl Settings {
             notifications::search_entry(),
             (SCHEDULED,"Scheduled tasks","Agent workflows","automations schedule recurring jobs prompt"),
             (BROWSER, "Browser", "Browser", "preview links search engine default profile page zoom appearance viewport recording frame rate fps key presses mouse clicks holds"),
+            (LABS,"Labs","Labs","experimental guest links suggest next prompt suggestions simlock device hosts reuse worktree files checkout cache"),
+            (MAINTENANCE,"Maintenance","Maintenance","agent work prevent sleep while threads run keep awake cleanup rotated log retention browser capture retention delete expired logs"),
             (MEETINGS,"Meetings","Meetings","recording transcription speakers people whisper diarize transcription provider final transcript live preview server model auto record calendar meetings minimum attendees stop after the event ends ask before recording detect audio activity excluded from auto recording separate remote max speakers read participant names from video link voices across meetings linking threshold save notes by speaker"),
             trusted::search_entry(),
             (
@@ -344,261 +358,6 @@ impl Settings {
         if let Some(hit) = self.results.items().first() {
             cx.select(RESULTS, hit.id);
         }
-    }
-
-    fn navigation(&self, compact: bool, dock: &Dock, height: f64) -> View<Action> {
-        let inbox = matches!(dock.overlay, Overlay::Inbox(_));
-        let archived = dock.archived();
-        let keyboard = dock.keyboard.is_some();
-        let phone = dock.phone.available;
-        let theme = appearance::theme();
-        let rail = compact && !self.expanded;
-        let header = if rail {
-            column([button(SHOW, "Search", edit(Edit::Find))
-                .height(30)
-                .width(72)
-                .icon(appearance::icon(icons::SEARCH, "").bytes)])
-            .center_items()
-        } else {
-            let mut field = input(SEARCH, "Search", &self.query, |s| edit(Edit::Query(s)))
-                .select_on_focus()
-                .height(SEARCH_HEIGHT - 2);
-            if !self.query.is_empty() {
-                field = field.on_cancel(edit(Edit::Clear));
-            } else if compact {
-                field = field.on_cancel(edit(Edit::Collapse));
-            }
-            if !self.results.items().is_empty() {
-                field = field.navigates(RESULTS);
-            }
-            let mut parts = vec![search_box(field, self.query.is_empty())];
-            if !self.query.is_empty() || compact {
-                let (name, change) = if self.query.is_empty() {
-                    ("Back", Edit::Collapse)
-                } else {
-                    ("Clear search", Edit::Clear)
-                };
-                parts.push(
-                    button("settings-clear-search", name, edit(change))
-                        .height(28)
-                        .width(108)
-                        .icon(appearance::icon(icons::CLOSE, "").bytes),
-                );
-            }
-            row(parts).center_items().gap(4)
-        };
-        let mut content = Vec::new();
-        if !self.query.trim().is_empty() {
-            if self.results.items().is_empty() {
-                content.push(label("settings-empty", "No settings found").height(32));
-            } else {
-                content.push(
-                    list_box(
-                        RESULTS,
-                        "Settings search results",
-                        self.results.clone(),
-                        |id| edit(Edit::Section(id)),
-                    )
-                    .wrap_navigation(),
-                );
-            }
-        } else {
-            let palette = appearance::prose().palette;
-            let link = |key, name, path, id, active| {
-                let item = button(key, name, edit(Edit::Section(id)))
-                    .height(36)
-                    .focus_group("settings-sections");
-                let mut style = ControlStyle {
-                    text: peel::TextStyle {
-                        foreground: Some(peel::Rgb::from_hex(
-                            palette.text[if active { 0 } else { 3 }],
-                        )),
-                        ..theme.body
-                    },
-                    ..Default::default()
-                };
-                let icon = appearance::icon(path, "").bytes;
-                let item = if rail {
-                    item.width(112).icon(icon)
-                } else {
-                    style.leading = true;
-                    style.svg = Some(icon);
-                    style.svg_size = Some(16);
-                    style.svg_spacing = LINK_ICON_GAP;
-                    style.text_padding = Some((LINK_INSET, 0));
-                    item
-                }
-                .control_style(style);
-                if active {
-                    item.background(appearance::sidebar_selection())
-                        .corner_radius(8)
-                } else {
-                    item
-                }
-            };
-            content.push(link(
-                notifications::LINK,
-                notifications::TITLE,
-                icons::BELL,
-                NOTIFICATIONS,
-                self.notifications.is_some() && !inbox,
-            ));
-            content.push(link(
-                "settings-appearance",
-                "Appearance",
-                icons::PALETTE,
-                APPEARANCE,
-                !inbox
-                    && !archived
-                    && !keyboard
-                    && !self.voice
-                    && !self.diagnostics
-                    && self.sharing.is_none()
-                    && self.about.is_none()
-                    && self.notifications.is_none()
-                    && self.meetings.is_none()
-                    && self.browser.is_none()
-                    && !self.providers
-                    && self.code.is_none(),
-            ));
-            content.push(link(
-                keyboard::LINK,
-                keyboard::TITLE,
-                icons::KEYBOARD,
-                KEYBOARD,
-                keyboard,
-            ));
-            if dock.voice.available() {
-                content.push(link(
-                    voice::LINK,
-                    voice::TITLE,
-                    icons::MIC,
-                    VOICE,
-                    self.voice,
-                ));
-            }
-            if cfg!(target_os = "macos") {
-                content.push(link(
-                    browser::LINK,
-                    "Browser",
-                    icons::GLOBE,
-                    BROWSER,
-                    self.browser.is_some(),
-                ));
-            }
-            if Offered::of(dock).has(MEETINGS) {
-                content.push(link(
-                    "settings-meetings",
-                    "Meetings",
-                    icons::CALENDAR,
-                    MEETINGS,
-                    self.meetings.is_some(),
-                ));
-            }
-            if dock.automations.host.is_some() {
-                content.push(link(
-                    "settings-scheduled",
-                    "Scheduled tasks",
-                    icons::CLOCK,
-                    SCHEDULED,
-                    false,
-                ));
-            }
-            let group = |key, title: &'static str| {
-                column([
-                    spacer().height(GROUP_LABEL_TOP),
-                    label(key, title)
-                        .height(GROUP_LABEL_LINE)
-                        .control_style(ControlStyle {
-                            text: appearance::sidebar_label(),
-                            ..Default::default()
-                        }),
-                ])
-                .gap(0)
-                .padding_xy(GROUP_LABEL_INSET, 0)
-                .height(GROUP_LABEL_TOP + GROUP_LABEL_LINE)
-            };
-            if dock.runtimes.available() {
-                if !rail && height >= 410. {
-                    content.push(group("settings-agents", "Agents"));
-                }
-                content.push(link(
-                    providers::LINK,
-                    providers::TITLE,
-                    icons::BOT,
-                    PROVIDERS,
-                    self.providers,
-                ));
-            }
-            if !rail && height >= 410. {
-                content.push(group("settings-code", "Code"));
-            }
-            for page in [
-                code::Page::Projects,
-                code::Page::SourceControl,
-                code::Page::Worktrees,
-            ] {
-                if Offered::of(dock).has(page.id()) {
-                    content.push(link(
-                        page.link(),
-                        page.title(),
-                        page.icon(),
-                        page.id(),
-                        self.code == Some(page) && !inbox,
-                    ));
-                }
-            }
-            if !rail && height >= 410. {
-                content.push(group("settings-connections", "Connections"));
-            }
-            content.push(link("settings-inbox", "Inbox", icons::INBOX, INBOX, inbox));
-            if phone || dock.trusted.available() {
-                content.push(link(
-                    sharing::LINK,
-                    sharing::TITLE,
-                    icons::SMARTPHONE,
-                    SHARING,
-                    self.sharing.is_some(),
-                ));
-            }
-            if !rail && height >= 410. {
-                content.push(group("settings-application", "Application"));
-            }
-            content.push(link(
-                "settings-diagnostics",
-                "Diagnostics",
-                icons::ACTIVITY,
-                DIAGNOSTICS,
-                self.diagnostics,
-            ));
-            content.push(link(
-                archive::LINK,
-                "Archive",
-                icons::ARCHIVE,
-                ARCHIVED,
-                archived,
-            ));
-            if dock.about.is_some() {
-                content.push(link(
-                    "settings-about",
-                    "About",
-                    icons::INFO,
-                    ABOUT,
-                    self.about.is_some(),
-                ));
-            }
-        }
-        let header = header.height(HEADER_HEIGHT).padding_xy(8, 6);
-        let rule = spacer()
-            .height(1)
-            .background(appearance::pane_border(appearance::sidebar()));
-        column([
-            header,
-            rule,
-            column(content).padding(8).center_items().gap(2),
-        ])
-        .gap(0)
-        .background(appearance::sidebar())
     }
 }
 
@@ -685,6 +444,12 @@ impl Sidebar {
         if let Edit::Browser(browser::Change::Removed(id, result)) = change {
             return self.browser_removed(id, result, cx);
         }
+        if let Edit::Labs(event) = change {
+            return self.edit_labs(event, cx);
+        }
+        if let Edit::Maintenance(event) = change {
+            return self.edit_maintenance(event, cx);
+        }
         if let Edit::Code(event) = change {
             return self.code_edit(*event, cx);
         }
@@ -748,6 +513,7 @@ impl Sidebar {
             Edit::Wrap(wrap) => self.set_word_wrap(wrap, cx),
             Edit::Browser(event) => self.edit_browser(event, cx),
             Edit::Theme(event) => self.theme_event(event, cx),
+            Edit::Labs(_) | Edit::Maintenance(_) => unreachable!(),
             Edit::Meetings(event) => self.edit_meetings(event, cx),
             Edit::Restore => {
                 if self
@@ -815,6 +581,18 @@ impl Sidebar {
                         }
                         self.dock.overlay = Overlay::Closed;
                         self.open_automations(true, cx);
+                    }
+                    LABS => {
+                        if inbox {
+                            self.dock.inbox.back(cx);
+                        }
+                        self.open_labs(origin, cx);
+                    }
+                    MAINTENANCE => {
+                        if inbox {
+                            self.dock.inbox.back(cx);
+                        }
+                        self.open_maintenance(origin, cx);
                     }
                     MEETINGS => {
                         if inbox {

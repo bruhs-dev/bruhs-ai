@@ -25,7 +25,7 @@ use tokio::runtime::Runtime;
 use tokio::sync::mpsc::{unbounded_channel, UnboundedSender};
 
 use crate::server_client::{
-    CaptureStartBody, CaptureStatus, CreateMeetingBody, ServerClient, ServerError, SseMessage,
+    CaptureStatus, CreateMeetingBody, ServerClient, ServerError, SseMessage,
 };
 mod people_cache;
 pub use people_cache::{PeopleMergeArchive, PeopleSnapshot};
@@ -2314,34 +2314,7 @@ fn stopped_locally(mut meeting: Meeting, now_ms: f64) -> Meeting {
     meeting
 }
 
-/// The daemon request recording `meeting_id` with the user's settings.
-///
-/// # Errors
-///
-/// [`ServerError::Invalid`] when the server's meeting has an id or start
-/// time the daemon would refuse.
-pub fn capture_start_body(
-    prefs: &MeetingPrefs,
-    meeting_id: &str,
-    started_at_ms: f64,
-) -> Result<CaptureStartBody, ServerError> {
-    let d = prefs.diarize;
-    Ok(CaptureStartBody {
-        audio_mode: prefs.audio_mode.filter(|_| cfg!(target_os = "macos")),
-        transcription: Some(prefs.transcription.clone()),
-        meeting_id: MeetingId::try_from(meeting_id)
-            .map_err(|_| ServerError::Invalid("The meeting has an invalid id."))?,
-        started_at_ms: EpochMs::from_f64_floor(started_at_ms)
-            .map_err(|_| ServerError::Invalid("The meeting has an invalid start time."))?,
-        model: Some(prefs.whisper_model),
-        live_model: Some(prefs.live_whisper_model),
-        subspeaker_enabled: Some(d.subspeaker_enabled),
-        cross_meeting_linking_auto: Some(d.cross_meeting_linking_auto),
-        cross_meeting_linking_threshold: Some(d.cross_meeting_linking_threshold),
-        max_speakers: Some(d.max_speakers),
-        video_ocr_enabled: Some(d.video_ocr_enabled),
-    })
-}
+pub use crate::server_client::capture_start_body;
 
 pub use bruhs_ui::calendar::local_offset_minutes_east;
 

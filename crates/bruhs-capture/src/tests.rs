@@ -20,6 +20,9 @@ async fn routes_require_the_launch_token() {
         #[cfg(target_os = "macos")]
         ("POST", "/capture/audio-access"),
         ("GET", "/activity-monitor"),
+        ("GET", "/capture/session"),
+        ("POST", "/capture/session"),
+        ("POST", "/capture/session/stop"),
         ("POST", "/capture/start"),
         ("POST", "/capture/stop"),
         ("GET", "/events"),

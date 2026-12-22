@@ -115,6 +115,24 @@ impl chat::GitHost for Host {
 }
 
 impl Backend for Host {
+    fn supports_api(&self) -> bool {
+        true
+    }
+    fn api(
+        &self,
+        project: &str,
+        request: crate::panel::api::Command,
+    ) -> Result<crate::panel::api::Reply, String> {
+        assert_eq!(project, folder("project"));
+        assert!(matches!(request, crate::panel::api::Command::Load));
+        Ok(crate::panel::api::Reply::Loaded(
+            bruhs_models::api_client::ApiCollectionSnapshot {
+                collection: Default::default(),
+                revision: None,
+            },
+            Vec::new(),
+        ))
+    }
     fn supports_databases(&self) -> bool {
         true
     }

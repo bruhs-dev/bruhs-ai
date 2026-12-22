@@ -30,6 +30,7 @@ mod details;
 mod dock;
 pub use dock::automations::AutomationHost;
 pub use dock::move_in::MoveInHost;
+pub use dock::recording::{MeetingRecorder, RecordingError};
 mod folds;
 mod messaging;
 mod model_picker;

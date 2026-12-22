@@ -1,4 +1,6 @@
 #[cfg(test)]
+mod api_tests;
+#[cfg(test)]
 mod database_tests;
 #[cfg(test)]
 mod folder_tests;
@@ -109,6 +111,67 @@ impl Checkout {
 }
 
 impl Sidebar {
+    pub(super) fn files_and_data(&self) -> peel::View<Action> {
+        use super::{api, database};
+        use peel::{button, column, row};
+        let p = &self.panel;
+        let Some(service) = p
+            .service
+            .as_ref()
+            .filter(|s| p.root.is_some() && (s.supports_api() || s.supports_databases()))
+        else {
+            return p.project();
+        };
+        let mode = |key, title, action, on| {
+            let control = button(key, title, action);
+            if on {
+                control
+                    .background(crate::appearance::theme().selection)
+                    .corner_radius(7)
+            } else {
+                control
+            }
+        };
+        let back = if p.api.active {
+            api::edit(api::Edit::Files)
+        } else {
+            database::edit(database::Edit::Files)
+        };
+        let mut modes = vec![mode(
+            "files-mode",
+            "Files",
+            back,
+            !p.database.active && !p.api.active,
+        )];
+        if service.supports_databases() {
+            modes.push(mode(
+                "databases-mode",
+                "Databases",
+                database::edit(database::Edit::Open),
+                p.database.active,
+            ));
+        }
+        if service.supports_api() {
+            modes.push(mode(
+                "api-mode",
+                "API",
+                api::edit(api::Edit::Open),
+                p.api.active,
+            ));
+        }
+        column([
+            row(modes).gap(6).padding_xy(10, 6).height(44),
+            if p.api.active {
+                p.api.view(self.project_data_writable())
+            } else if p.database.active {
+                p.database.browser(self.project_data_writable())
+            } else {
+                p.project()
+            },
+        ])
+        .gap(0)
+    }
+
     pub(super) fn open_attachment(&mut self, link: Arc<Attachment>, cx: &mut Context<Action>) {
         if self.live.is_none()
             || self.dock.page != crate::dock::Page::Chat
@@ -303,4 +366,36 @@ impl Image {
         )
         .height(height.ceil().to_u16_saturating())
     }
+}
+
+pub(super) fn data_rows(rows: peel::Rows) -> peel::Rows {
+    use peel::{column, label, row, ControlStyle};
+    rows.with_tooltips().with_cells(60, |i, t| {
+        let text = |key, s: &str, style| {
+            label(key, s).control_style(ControlStyle {
+                text: style,
+                ..Default::default()
+            })
+        };
+        column([
+            row([
+                text("project-data-row-name", &i.label, t.body),
+                text(
+                    "project-data-row-state",
+                    i.trailing.as_deref().unwrap_or_default(),
+                    t.secondary,
+                )
+                .width(74),
+            ])
+            .height(20),
+            text(
+                "project-data-row-detail",
+                i.detail.as_deref().unwrap_or_default(),
+                t.secondary,
+            )
+            .height(20),
+        ])
+        .gap(4)
+        .padding_xy(10, 8)
+    })
 }
