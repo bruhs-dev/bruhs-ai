@@ -134,11 +134,12 @@ impl Sidebar {
     pub(crate) fn local_button(&self, height: u16) -> Option<(View<Action>, u16)> {
         let thread = &self.threads[&self.current];
         let command = self.selected_command()?;
-        Some((
-            button("send", "Run", Action::Submit)
-                .enabled(self.live.as_ref()?.command_block(thread, command).is_none())
-                .height(height)
-                .width(56),
+        let enabled = self.live.as_ref()?.command_block(thread, command).is_none();
+        Some(super::send_button::text_button(
+            "Run",
+            "Run command",
+            height,
+            enabled,
             56,
         ))
     }

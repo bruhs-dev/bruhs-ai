@@ -90,6 +90,7 @@ def run(args, folder, summary):
                RUSTFLAGS="-C instrument-coverage", CARGO_PROFILE_TEST_DEBUG="0",
                LLVM_PROFILE_FILE=os.devnull, CARGO_NET_OFFLINE="true",
                BRUHS_SERVER_URL="http://127.0.0.1:0", BRUHS_CAPTURE_URL="http://127.0.0.1:0")
+    env.setdefault("CARGO_INCREMENTAL", "0")
     env.pop("CARGO_ENCODED_RUSTFLAGS", None)
     # The crash fixtures deliberately SIGKILL children before normal profile flush.
     # Darwin continuous mode maps counters to disk and requires page-aligned sections.

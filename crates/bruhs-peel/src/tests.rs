@@ -652,3 +652,52 @@ fn desktop_session_keeps_room_for_nested_phone_requests_on_the_default_stack() {
         "desktop session exceeds the stack budget at {bytes} bytes"
     );
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn transcript_scrolls_at_the_pane_edge_with_centered_reading_width() {
+    for preset in [
+        details::ChatWidth::Comfortable,
+        details::ChatWidth::Wide,
+        details::ChatWidth::Full,
+    ] {
+        let mut model = Sidebar::fixture();
+        model.layout.width = preset;
+        model.panel.service = Some(std::sync::Arc::new(crate::panel::tests::TestPanel));
+        let mut ui = Session::new(model, 1280., 740.);
+        let check = |ui: &Session<Sidebar>, edge: f64| {
+            let reply = ui.node("reply").unwrap();
+            let composer = ui
+                .backgrounds()
+                .iter()
+                .find(|b| b.radius == tokens::CHAT_COMPOSER_RADIUS)
+                .unwrap()
+                .bounds;
+            let Control::Document {
+                style: Some(style), ..
+            } = &reply.control
+            else {
+                panic!("expected styled conversation");
+            };
+            assert_eq!(
+                reply.bounds.x + reply.bounds.width,
+                edge,
+                "transcript scrollbar ends inside the reading column"
+            );
+            let inset = f64::from(style.text_padding.unwrap().0);
+            let margin = inset - f64::from(TRANSCRIPT_SIDE_PADDING);
+            assert!((reply.bounds.x + margin - composer.x).abs() <= 0.5);
+            assert!((edge - margin - (composer.x + composer.width)).abs() <= 0.5);
+        };
+        check(&ui, 1280.);
+        ui.resize(945., 740.);
+        check(&ui, 945.);
+        ui.resize(1280., 740.);
+        assert!(ui.input("toggle", Input::Activate));
+        check(&ui, 1280.);
+        assert!(ui.input("toggle", Input::Activate));
+        ui.dispatch(Action::Panel(panel::Event::Open(panel::Tool::Tasks)));
+        assert!(ui.node("panel-resize").is_some());
+        check(&ui, 1280. - f64::from(ui.model().panel.docked()));
+    }
+}

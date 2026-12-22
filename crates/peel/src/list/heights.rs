@@ -10,7 +10,7 @@ impl super::Rows {
         self
     }
 
-    #[cfg(any(test, target_os = "ios"))]
+    #[cfg(any(test, all(target_os = "ios", feature = "native")))]
     pub(crate) fn scaled_cell_height(&self, points: u16, scale: f64) -> f64 {
         let limit = f64::from(self.dynamic_type_limit.unwrap_or(180)) / 100.;
         (f64::from(points) * scale.clamp(1., limit)).ceil()

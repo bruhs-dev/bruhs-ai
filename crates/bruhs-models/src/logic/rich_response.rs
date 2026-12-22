@@ -7,6 +7,8 @@ use serde::{Deserialize, Serialize};
 
 use super::attachments::{kind_for_name, FileKind};
 
+mod choice;
+pub use choice::{choice_blocks, ChoiceBlock, CHOICE_FENCE};
 mod protocol;
 pub use protocol::*;
 
@@ -644,7 +646,15 @@ pub const INTERACTIVE_HOST: &str = concat!(
 );
 
 /// Kept short because this is appended to every provider's developer context.
-pub const RESPONSE_INSTRUCTIONS: &str = r#"Rich replies: embed images with ![description](path-or-https-url). Embed video, audio, or PDF with a bruhs-media fenced JSON block: {"kind":"video|audio|pdf|image","src":"project-relative-or-absolute-file-path-or-https-url","title":"description"}. Local media must be inside the current project/worktree or Bruhs attachments. For interactive charts, forms, simulations, or widgets, use a bruhs-html fenced block (optional title after the language) containing self-contained HTML, CSS, and inline JavaScript. Always close the fence. It runs in a sandbox: no parent/app access, fetches, external resources, popups, or server submissions; bundle data and code inline. External media is shown after the user clicks Load. Ordinary html code fences remain source code. These are display features, not image/video generation tools; never claim to have generated media without creating it."#;
+pub const RESPONSE_INSTRUCTIONS: &str = r#"Rich replies: embed images with ![description](path-or-https-url). Embed video, audio, or PDF with a bruhs-media fenced JSON block: {"kind":"video|audio|pdf|image","src":"project-relative-or-absolute-file-path-or-https-url","title":"description"}. Local media must be inside the current project/worktree or Bruhs attachments. For short comparisons where switching views helps, use a top-level bruhs-choice fence. Write a title on the first line inside, then 2–4 unique short ## labels (up to 18 characters each), each followed by literal text. First view is shown initially. Close the fence before continuing. Example:
+```bruhs-choice
+Test runs
+## Before
+2 failed
+## After
+All passed
+```
+Use ordinary Markdown otherwise. For interactive charts, forms, simulations, or widgets, use a bruhs-html fenced block (optional title after the language) containing self-contained HTML, CSS, and inline JavaScript. Always close the fence. It runs in a sandbox: no parent/app access, fetches, external resources, popups, or server submissions; bundle data and code inline. External media is shown after the user clicks Load. Ordinary html code fences remain source code. These are display features, not image/video generation tools; never claim to have generated media without creating it."#;
 
 #[cfg(test)]
 mod tests;

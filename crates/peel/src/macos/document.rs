@@ -237,6 +237,14 @@ define_class!(
     }
 );
 
+pub(super) fn focus_choice(button: &NSButton) {
+    if button.isAccessibilityElement() {
+        if let Some(window) = button.window() {
+            window.makeFirstResponder(Some(button));
+        }
+    }
+}
+
 pub(super) fn is_document(responder: &objc2_app_kit::NSResponder) -> bool {
     responder.downcast_ref::<DocumentView>().is_some()
 }
@@ -312,6 +320,7 @@ struct Anchor {
     range: std::ops::Range<usize>,
     name: String,
     expanded: Option<bool>,
+    selected: Option<bool>,
 }
 
 impl Anchor {
@@ -320,6 +329,7 @@ impl Anchor {
             && self.range == action.utf16
             && self.name == action.name
             && self.expanded == action.expanded
+            && self.selected == action.selected
             && self.icon == action_icon(action)
     }
 }
@@ -525,19 +535,34 @@ impl Document {
         }
     }
 
-    fn place_presses<A>(&self, actions: &[crate::TextAction<A>], rebuild: bool, moved: bool) {
+    fn focused_press<A>(&self, actions: &[crate::TextAction<A>]) -> Option<(usize, usize)> {
+        let responder = self.view.window()?.firstResponder()?;
+        let button = responder.downcast_ref::<NSButton>()?;
+        let from = self
+            .presses
+            .borrow()
+            .iter()
+            .position(|p| std::ptr::eq(&**p, button))?;
+        let id = u64::from_ne_bytes(button.tag().to_ne_bytes());
+        let to = actions.iter().position(|a| a.id() == id)?;
+        Some((from, to))
+    }
+
+    fn place_presses<A>(
+        &self,
+        actions: &[crate::TextAction<A>],
+        rebuild: bool,
+        moved: bool,
+        focus: Option<(usize, usize)>,
+    ) {
         let mut presses = self.presses.borrow_mut();
         if !rebuild && !moved && presses.len() == actions.len() {
             return;
         }
-        let keep = actions.len().min(presses.len());
         if rebuild {
             for icon in self.icons.borrow().iter() {
                 icon.reset();
             }
-        }
-        for old in presses.drain(keep..) {
-            old.removeFromSuperview();
         }
         let delegate = self.view.delegate();
         let target: Option<&objc2::runtime::AnyObject> = delegate.as_deref().map(AsRef::as_ref);
@@ -546,10 +571,17 @@ impl Document {
             self.view.addSubview(&press);
             presses.push(press);
         }
+        if let Some((from, to)) = focus {
+            presses.swap(from, to);
+        }
+        for old in presses.drain(actions.len()..) {
+            old.removeFromSuperview();
+        }
         for (press, action) in presses.iter().zip(actions) {
             press.setTag(isize::from_ne_bytes(action.id().to_ne_bytes()));
             press.setAccessibilityLabel(Some(&NSString::from_str(&action.name)));
             press.setAccessibilityElement(!action.name.is_empty());
+            press.setAccessibilitySelected(action.selected.unwrap_or(false));
             press.setAccessibilityExpanded(action.expanded.unwrap_or(false));
         }
         if rebuild {
@@ -678,7 +710,14 @@ impl Document {
         let previous = shown.as_ref().filter(|prev| next.same_document(prev));
         let visible = self.scroll.documentVisibleRect();
         let selection = text.selectedRange();
-        let follow = selection.length == 0
+        let focus = previous.and_then(|_| self.focused_press(actions));
+        let pin = focus.and_then(|(from, to)| {
+            let frame = self.presses.borrow()[from].frame();
+            let offset = frame.origin.y - visible.origin.y;
+            (offset >= 0. && offset < visible.size.height).then_some((to, offset))
+        });
+        let follow = pin.is_none()
+            && selection.length == 0
             && visible.origin.y + visible.size.height >= self.view.bounds().size.height - 1.;
         let anchor = previous.and_then(|prev| {
             if follow || (delta.is_some() && !resize) || prev.utf16_len() == 0 {
@@ -797,6 +836,7 @@ impl Document {
                     range: a.utf16.clone(),
                     name: a.name.clone(),
                     expanded: a.expanded,
+                    selected: a.selected,
                 }));
                 // SAFETY: Text storage and document actions both use UTF-16 offsets.
                 unsafe {
@@ -843,7 +883,7 @@ impl Document {
                 }
             }
         }
-        self.place_presses(actions, relink, resize || !unchanged);
+        self.place_presses(actions, relink, resize || !unchanged, focus);
         if resize || !unchanged {
             let from = if resize {
                 0
@@ -872,7 +912,10 @@ impl Document {
             0.
         };
         let keep_top = unchanged && visible.origin.y == 0. && selection.length == 0;
-        if next.starts_at_top() && (previous.is_none() || keep_top) {
+        if let Some((index, offset)) = pin {
+            let y = self.presses.borrow()[index].frame().origin.y;
+            self.view.scrollPoint(NSPoint::new(x, (y - offset).max(0.)));
+        } else if next.starts_at_top() && (previous.is_none() || keep_top) {
             text.scrollRangeToVisible(NSRange::new(0, 0));
             self.view.scrollPoint(NSPoint::new(x, 0.));
         } else if previous.is_none() || follow {

@@ -4,14 +4,13 @@ use bruhs_models::logic::{
     context_chip::extra_limit_chars,
     recall::{recall_step, RecallAction, RecallCursor, RecallDirection},
 };
-use peel::{button, label, Context, ControlStyle, View};
+use peel::{label, Context, ControlStyle, View};
 
 mod formatting;
 pub(crate) mod hints;
 pub(crate) use formatting::{plain_edit, plain_newline, Formatting};
 
 pub(crate) const LIMIT_HINT_HEIGHT: u16 = 20;
-const STOP_GLYPH: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 12 12"><rect width="12" height="12" rx="3" fill="black"/></svg>"#;
 
 #[derive(Clone)]
 pub(crate) enum Command {
@@ -41,38 +40,6 @@ impl Conversation {
 }
 
 impl Live {
-    pub(crate) fn stop_button(&self, thread: &Thread, height: u16) -> Option<View<Action>> {
-        let state = self.conversations.get(&thread.key)?;
-        if state.running.is_none() || thread.draft.trim().is_empty() {
-            return None;
-        }
-        let control = button("stop", "Stop", Action::Composer(Command::Stop)).height(height);
-        if !cfg!(target_os = "macos") {
-            return Some(control.width(72).control_style(ControlStyle {
-                accessibility_label: Some("Stop generation".into()),
-                ..Default::default()
-            }));
-        }
-        use crate::appearance;
-        Some(
-            control
-                .width(height)
-                .background(peel::Rgb::from_hex(0xdf3f37))
-                .corner_radius(height / 2)
-                .control_style(ControlStyle {
-                    text: peel::TextStyle {
-                        foreground: Some(peel::Rgb::from_hex(0xfef2f2)),
-                        ..appearance::small_action()
-                    },
-                    icon_only: true,
-                    svg: Some(STOP_GLYPH),
-                    svg_size: Some(12),
-                    accessibility_label: Some("Stop generation".into()),
-                    ..Default::default()
-                }),
-        )
-    }
-
     fn recall_outcome(
         &self,
         thread: &Thread,

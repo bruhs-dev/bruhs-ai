@@ -130,14 +130,28 @@ def register_routes(path, full_text, body, offset=0, handler_prefix="", listener
             route_path, path_source, path_line = resolve_path_constant(expression)
             path_origin.update({"path_source": path_source, "path_line": path_line})
         assert isinstance(route_path, str) and route_path.startswith("/"), expression
+        method_prefix = handler_prefix
+        if re.fullmatch(r'routes::environment_parity::simlock_policy\(\),?', re.sub(r'\s+', '', call[1:-1].split(",", 1)[1])):
+            module = "crates/bruhs-server/src/routes/environment_parity.rs"
+            implementation = source(module)
+            declaration = re.search(r'\bfn simlock_policy\(\)\s*->\s*axum::routing::MethodRouter<[^>]+>\s*\{', implementation)
+            assert declaration, "Resolve the device policy method router explicitly"
+            call = balanced(implementation, declaration.end() - 1, "{", "}")
+            assert re.fullmatch(r'\{\s*axum::routing::get\(\w+\)\s*\.put\(\w+\)\s*}', call), call
+            path_origin.update(method_source=module, method_line=implementation.count("\n", 0, declaration.start()) + 1)
+            method_prefix = "routes::environment_parity::"
         assert not re.search(r'\b(?:any|on|trace|connect)\s*\(', call), "Catalogue additional method routing explicitly"
         methods = re.findall(r'\b(get|post|put|patch|delete|options|head)\s*\(\s*([\w:]+|\|\|)', call)
         assert methods, call
         for verb, handler in methods:
             if handler == "||":
                 handler = f"{handler_prefix}<inline closure>"
+            elif handler.startswith("super::"):
+                parent, separator, _ = handler_prefix.removesuffix("::").rpartition("::")
+                assert separator and not handler.startswith("super::super::"), "Resolve this relative handler explicitly"
+                handler = parent + separator + handler.removeprefix("super::")
             elif "::" not in handler:
-                handler = handler_prefix + handler
+                handler = method_prefix + handler
             identity = f"{verb.upper()} {route_path}"
             if listener != "main":
                 identity = listener + ":" + identity
@@ -181,13 +195,13 @@ merges = list(re.finditer(r'\.merge\s*\(', text))
 workbench = re.search(r'\bfn workbench_services\s*\(', text)
 composed = []
 # Self-contained routers merged by name; each is catalogued from its module.
-mail_merges = []
-for module in ['mail', 'backup', 'import']:
+named_merges = []
+for module in ['mail', 'backup', 'import', 'meetings']:
     found = [merge for merge in merges
              if re.sub(r'\s+', '', balanced(text, text.index('(', merge.start()))) == f'(routes::{module}::router())']
     assert len(found) <= 1, f"Resolve repeated {module} router registration"
     if found:
-        mail_merges.extend(found)
+        named_merges.extend(found)
         composed.append((module, found[0], {}))
 if workbench is not None:
     start = text.index('{', workbench.start())
@@ -201,7 +215,7 @@ if workbench is not None:
         '(workbench_services(delivery,remote_hosts.clone(),config.access.clone()))',
         '(routes::remote_hosts::router(hosts))',
     }
-    calls = [(merge, re.sub(r'\s+', '', balanced(text, text.index('(', merge.start())))) for merge in merges if merge not in mail_merges]
+    calls = [(merge, re.sub(r'\s+', '', balanced(text, text.index('(', merge.start())))) for merge in merges if merge not in named_merges]
     assert len(calls) == 2 and all(call in expected for _, call in calls), 'Catalogue this merged workbench router explicitly'
     outer = [merge for merge, call in calls if call.startswith('(workbench_services(')]
     assert len(outer) == 1 and all(call != '(routes::remote_hosts::router(hosts))' or start <= merge.start() < start + len(helper) for merge, call in calls), 'Resolve workbench registration'
@@ -209,11 +223,11 @@ if workbench is not None:
         composed.append((module, outer[0], {'composition_source': path, 'composition_line': text.count('\n', 0, workbench.start()) + 1}))
 else:
     for merge in merges:
-        if merge in mail_merges:
+        if merge in named_merges:
             continue
         call = balanced(text, text.index("(", merge.start()))
         assert re.match(r'\(\s*routes::delivery::router\(delivery\)\.with_state\(', call), "Catalogue this merged router explicitly"
-    delivery_merges = [merge for merge in merges if merge not in mail_merges]
+    delivery_merges = [merge for merge in merges if merge not in named_merges]
     assert len(delivery_merges) <= 1, "Resolve repeated delivery router composition"
     if delivery_merges:
         composed.append(('delivery', delivery_merges[0], {}))

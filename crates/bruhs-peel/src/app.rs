@@ -448,9 +448,10 @@ impl App for Sidebar {
             0
         };
         let content_width = pane_width - f64::from(2 * gutter);
+        let reading_width = self.conversation_width(pane_width, gutter);
         let footer_height = self.prompt_footer_height(compact, content_width);
         let min_rows = u16::try_from(tokens::CHAT_COMPOSER_MIN_ROWS).expect("composer row count");
-        let width = self.conversation_width(pane_width, gutter);
+        let width = f64::from(reading_width);
         let panel = self.composer_files(current, width, self.terminal.chat_bounds(bounds).height);
         let language = if self.live.as_ref().is_some_and(|live| live.formatting.plain) {
             None
@@ -581,135 +582,136 @@ impl App for Sidebar {
             })
         });
         let mut pane_review = false;
-        let body =
-            if self.prompts.is_open() {
-                column([
-                    self.prompts
-                        .panel(!current.draft.trim().is_empty(), compact),
-                    draft,
-                ])
-            } else if reply.utf16_len() == 0 {
-                column(
-                    [spacer(), self.hero(current, content_width)]
-                        .into_iter()
-                        .chain(banner)
-                        .chain(trust)
-                        .chain([draft, spacer().flex_basis(menu_height)]),
+        let body = if self.prompts.is_open() {
+            column([
+                self.prompts
+                    .panel(!current.draft.trim().is_empty(), compact),
+                draft,
+            ])
+            .width(reading_width)
+        } else if reply.utf16_len() == 0 {
+            column(
+                [spacer(), self.hero(current, content_width)]
+                    .into_iter()
+                    .chain(banner)
+                    .chain(trust)
+                    .chain([draft, spacer().flex_basis(menu_height)]),
+            )
+            .width(reading_width)
+        } else {
+            let mut body = Vec::new();
+            if let Some(title) = current
+                .reply
+                .activity_label()
+                .filter(|_| !cfg!(any(target_os = "macos", target_os = "ios")))
+            {
+                body.push(
+                    button("activity", title, Action::ToggleActivity)
+                        .width(reading_width)
+                        .height(if compact { 44 } else { 32 }),
+                );
+            }
+            let mut review = self.live.as_ref().and_then(|live| {
+                live.permission(
+                    current.key,
+                    compact,
+                    self.terminal.chat_bounds(bounds).height,
                 )
-            } else {
-                let mut body = Vec::new();
-                if let Some(title) = current
-                    .reply
-                    .activity_label()
-                    .filter(|_| !cfg!(any(target_os = "macos", target_os = "ios")))
-                {
-                    body.push(
-                        button("activity", title, Action::ToggleActivity).height(if compact {
-                            44
-                        } else {
-                            32
-                        }),
-                    );
-                }
-                let transcript = document(
-                    "reply",
-                    if self.live.is_some() {
-                        "Conversation"
-                    } else {
-                        "Saved conversation"
-                    },
-                    reply,
-                )
-                .text_actions(current.reply.actions())
-                .hover_reveals(current.reply.reveals())
-                .control_style(ControlStyle {
-                    fill: Some(appearance::theme().window),
-                    text_padding: Some((TRANSCRIPT_SIDE_PADDING, TRANSCRIPT_TOP_PADDING)),
-                    search_match: self.find_match(found.as_ref()),
-                    #[cfg(target_os = "macos")]
-                    search_outline: self.find_outline(found.as_ref()),
-                    #[cfg(target_os = "macos")]
-                    scroll_to_end: Some(&snapshot::History::SCROLL_TO_END),
-                    ..ControlStyle::default()
-                });
-                let transcript = match progress {
-                    Some((footer, height)) => transcript.scroll_footer(footer, height),
-                    None => transcript,
-                };
-                body.push(if answering {
-                    transcript.flex_basis(48)
+            });
+            let secret = self
+                .live
+                .as_ref()
+                .and_then(|_| self.secret_card(content_width, bounds.height));
+            pane_review = cfg!(target_os = "macos")
+                && review.is_some()
+                && !answering
+                && !compact
+                && self.details.is_none()
+                && secret.is_none()
+                && trust.is_none();
+            let margin = self
+                .transcript_margin(pane_width, reading_width)
+                .saturating_sub(if pane_review { 16 } else { 0 });
+            let transcript = document(
+                "reply",
+                if self.live.is_some() {
+                    "Conversation"
                 } else {
-                    transcript
-                });
-                if self
-                    .live
-                    .as_ref()
-                    .is_some_and(|live| live.can_send(current))
-                    && current.reply.can_retry()
-                {
-                    body.push(
-                        button("retry", "Retry", Action::RetryTurn(current.key))
-                            .height(if compact { 44 } else { 32 }),
-                    );
+                    "Saved conversation"
+                },
+                reply,
+            )
+            .text_actions(current.reply.actions())
+            .hover_reveals(current.reply.reveals())
+            .control_style(ControlStyle {
+                fill: Some(appearance::theme().window),
+                text_padding: Some((
+                    margin.saturating_add(TRANSCRIPT_SIDE_PADDING),
+                    TRANSCRIPT_TOP_PADDING,
+                )),
+                search_match: self.find_match(found.as_ref()),
+                #[cfg(target_os = "macos")]
+                search_outline: self.find_outline(found.as_ref()),
+                #[cfg(target_os = "macos")]
+                scroll_to_end: Some(&snapshot::History::SCROLL_TO_END),
+                ..ControlStyle::default()
+            });
+            let transcript = match progress {
+                Some((footer, height)) => {
+                    transcript.scroll_footer(footer.padding_xy(margin, 0), height)
                 }
-                body.extend(banner);
-                let mut review = self.live.as_ref().and_then(|live| {
-                    live.permission(
-                        current.key,
-                        compact,
-                        self.terminal.chat_bounds(bounds).height,
-                    )
-                });
-                let secret = self
-                    .live
-                    .as_ref()
-                    .and_then(|_| self.secret_card(content_width, bounds.height));
-                let wide = cfg!(target_os = "macos")
-                    && !answering
-                    && !compact
-                    && self.details.is_none()
-                    && secret.is_none()
-                    && trust.is_none();
-                if let Some(tool) = wide.then(|| review.take()).flatten() {
-                    pane_review = true;
-                    let inset = bruhs_models::num::ToIntSaturating::to_u16_saturating(
-                        ((pane_width - width) / 2. - 16.).max(0.),
-                    );
-                    column([
-                        column(body).padding_xy(inset, 0),
-                        tool,
-                        column([draft])
-                            .padding_xy(inset, 0)
-                            .height(draft_height + menu_height),
-                    ])
-                    .padding_xy(16, 12)
-                    .gap(8)
-                } else {
-                    body.extend(review);
-                    body.extend(secret);
-                    body.extend(trust);
-                    body.push(draft);
-                    let body = column(body);
-                    if answering {
-                        body.gap(4)
-                    } else {
-                        body
-                    }
-                }
+                None => transcript,
             };
+            let transcript = if cfg!(target_os = "macos") {
+                transcript
+            } else {
+                transcript.width(reading_width)
+            };
+            body.push(if answering {
+                transcript.flex_basis(48)
+            } else {
+                transcript
+            });
+            let fit = |view: View<Action>| view.width(reading_width);
+            if self
+                .live
+                .as_ref()
+                .is_some_and(|live| live.can_send(current))
+                && current.reply.can_retry()
+            {
+                body.push(
+                    button("retry", "Retry", Action::RetryTurn(current.key))
+                        .width(reading_width)
+                        .height(if compact { 44 } else { 32 }),
+                );
+            }
+            body.extend(banner.map(fit));
+            if let Some(tool) = pane_review.then(|| review.take()).flatten() {
+                column([
+                    column(body).center_items(),
+                    tool,
+                    column([fit(draft)])
+                        .center_items()
+                        .height(draft_height + menu_height),
+                ])
+                .padding_xy(16, 12)
+                .gap(8)
+            } else {
+                body.extend(review.map(fit));
+                body.extend(secret.map(fit));
+                body.extend(trust.map(fit));
+                body.push(fit(draft));
+                let body = column(body).center_items();
+                if answering {
+                    body.gap(4)
+                } else {
+                    body
+                }
+            }
+        };
         let find = self.find_bar(pane_width, found.as_ref());
-        let (body, pane_find) = match find {
-            Some(bar) if !cfg!(target_os = "macos") => (column([bar, body]).gap(0), None),
-            bar => (body, bar),
-        };
-        let body = match self.fork_source(pane_width) {
-            Some(source) => column([source, body]).gap(0),
-            None => body,
-        };
-        let body = match self.alerts.view() {
-            Some(notice) => column([notice, body]).gap(8),
-            None => body,
-        };
+        let (content, pane_find) =
+            self.conversation_layers(body, find, pane_width, reading_width, pane_review);
         let leading = if self.visible && !compact {
             0
         } else {
@@ -880,11 +882,6 @@ impl App for Sidebar {
                 .height(43)
         };
         let rule = appearance::pane_border(appearance::theme().window);
-        let content = if pane_review {
-            body
-        } else {
-            self.conversation(body, gutter)
-        };
         let pane = column(
             std::iter::once(header)
                 .chain(second_row)

@@ -6,6 +6,9 @@ fn finish(log: &Log, index: usize, ui: &mut Session<impl App>) {
     ui.poll_local(|| {});
 }
 
+#[cfg(target_os = "macos")]
+mod interrupt;
+
 #[test]
 fn stop_shows_beside_queue_while_typing_and_keeps_the_draft() {
     let (mut ui, log) = window();

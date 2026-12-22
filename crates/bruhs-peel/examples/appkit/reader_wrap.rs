@@ -61,6 +61,14 @@ fn step(index: usize) {
         .expect("reply");
     let content = window.contentView().expect("content");
     content.displayIfNeeded();
+    let scroll = view.enclosingScrollView().expect("transcript viewport");
+    let vertical = crate::scrollbars::track(&scroll, "peel-scroll-y");
+    let frame = vertical.convertRect_toView(vertical.bounds(), Some(&content));
+    assert!(!vertical.isHidden());
+    assert_eq!(
+        frame.origin.x + frame.size.width,
+        content.bounds().size.width
+    );
     let value = view.string().to_string();
     let start = value[..value.find(&code).expect("unmodified code")]
         .encode_utf16()
@@ -251,7 +259,7 @@ fn step(index: usize) {
             );
             assert_eq!(point(second), adjacent);
             assert!(
-                last().x < view.bounds().size.width,
+                last().x < view.bounds().size.width - view.textContainerInset().width,
                 "cannot reach last glyph"
             );
             check();

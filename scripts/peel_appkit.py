@@ -131,6 +131,7 @@ def main():
     if options.reader:
         probes = [(f"--{mode}{scene}", SCENES["reader"])
                   for scene in ("", "-edit", "-inline") for mode in ("reader", "follow")]
+        probes.append(("--reader-choice", "AppKit streaming choice, keyboard focus and reading position passed"))
     if options.media:
         probes = [("--media", "audio resized, video decoded and closed, PDF rendered"),
                   ("--widgets", "AppKit sandboxed Counter saved its state, resized and closed"),

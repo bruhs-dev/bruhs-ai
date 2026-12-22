@@ -12,6 +12,13 @@ Keep machine-specific settings, credentials and private project notes out of Git
   Check the number of tests that actually ran. For shared changes, inspect
   `scripts/check.sh --affected --plan` and run the affected checks.
   Use `--base <revision>` to include committed changes.
+- Keep build disk usage bounded: `scripts/check.sh` and `scripts/engineering.py`
+  default to `CARGO_INCREMENTAL=0`. Run raw `cargo` builds through
+  [`scripts/build_slot.py`](CONTRIBUTING.md#one-build-at-a-time), which turns it on,
+  caps its size and queues heavy builds across worktrees. Never set `BRUHS_TARGET_SWEEP=0` in automated runs, and
+  do not create custom `CARGO_TARGET_DIR` directories or staged checkouts under
+  `target/` without cleaning them up when finished (use `scripts/check.sh --isolated`
+  or `--snapshot` instead).
 - Keep unit tests in a sibling file (`#[cfg(test)] mod tests;`), not an inline
   `mod tests { … }` block: editing them then rebuilds only the test binary, not the
   crate and everything that depends on it. The cases in

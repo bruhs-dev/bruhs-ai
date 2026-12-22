@@ -51,6 +51,7 @@ def run_test(folder, label, package, *, name=None, root=None, substring=None, fl
         command.append(substring)
     env = dict(os.environ, CARGO_TERM_COLOR="never", CARGO_NET_OFFLINE="true",
                BRUHS_SERVER_URL="http://127.0.0.1:0", BRUHS_CAPTURE_URL="http://127.0.0.1:0")
+    env.setdefault("CARGO_INCREMENTAL", "0")
     if root:
         env.update(CARGO_TARGET_DIR=str(Path("target/regression-build").resolve()),
                    CARGO_PROFILE_TEST_DEBUG="0")
@@ -268,6 +269,7 @@ def check(args, folder, report):
 def deep(args, folder, report):
     steps = report["steps"] = {}
     env = dict(os.environ, PROPTEST_CASES="4096", CARGO_NET_OFFLINE="true", CARGO_TERM_COLOR="never")
+    env.setdefault("CARGO_INCREMENTAL", "0")
     cargo = ["test", "--offline", "--locked"]
     models = ["-p", "bruhs-models", "--lib", "--"]
     for name, command in [

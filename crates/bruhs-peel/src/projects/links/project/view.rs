@@ -138,15 +138,10 @@ impl Page {
         if c.active() {
             let stop = show(Screen::Stop);
             buttons.push(if self.project_open() {
-                crate::chat::mac_composer_button(
-                    "linked-stop",
-                    stop,
-                    bruhs_models::logic::follow_up::ComposerAction::Interrupt,
-                    can_change,
-                    32,
-                    false,
-                )
-                .0
+                let control = button("linked-stop", "Interrupt", stop).enabled(can_change);
+                crate::chat::stop_control(control, 32, false)
+                    .0
+                    .accessibility("Interrupt")
             } else {
                 button("linked-stop", "Stop", stop)
                     .width(72)

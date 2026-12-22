@@ -45,6 +45,9 @@
     "typescript": "~6.0.3"
   },
   "overrides": {
+    "simple-plist": {
+      "plist": "5.0.1"
+    },
     "@expo/fingerprint": {
       "minimatch": "^11.0.8"
     }

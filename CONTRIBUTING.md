@@ -380,11 +380,21 @@ directory even when another process is running Cargo outside the coordinator.
 Other requests queue. The extra cache lives in `target/check-coordinator/build`.
 The runner removes it before and after a run if it exceeds `BRUHS_CHECK_CACHE_GIB`
 (default 16 GiB), and the target sweep removes it while it is idle, so a
-killed run cannot leave it unbounded. Allow room for a larger peak during the build. Check runs also
-sweep old `target/checks-*` and `target/coverage-*` folders and cap Cargo
-`incremental/` (`BRUHS_TARGET_INCREMENTAL_GIB`, default 8 GiB) and `deps/`
+killed run cannot leave it unbounded. Allow room for a larger peak during the build.
+Coordinated check runs and `scripts/engineering.py` default to
+`CARGO_INCREMENTAL=0` to prevent stale incremental sessions from accumulating
+across short-lived or agent runs (set `CARGO_INCREMENTAL=1` to opt in for local
+iteration). Check runs also sweep old `target/checks-*`, `target/coverage-*`,
+and `target/regressions-*` folders, prune stale abandoned ad-hoc scratch/stage
+directories (`verify-*`, `*-stage`, `*-isolated`, staged repo copies, and
+ad-hoc sub-targets past `BRUHS_TARGET_SCRATCH_HOURS`, default 6 h), and cap
+Cargo `incremental/` (`BRUHS_TARGET_INCREMENTAL_GIB`, default 8 GiB) and `deps/`
 (`BRUHS_TARGET_DEPS_GIB`, default 25 GiB) via `scripts/target_budget.py`
-(`--dry-run` reports reclaimable space; `BRUHS_TARGET_SWEEP=0` disables it).
+(`--dry-run` reports reclaimable space; `--scan-parent` is repeatable and
+`--worktrees` discovers `git worktree list` checkouts). Do not set
+`BRUHS_TARGET_SWEEP=0` in automated or agent runs (reserve it for debugging
+retention), and do not spawn unbounded custom `CARGO_TARGET_DIR` directories or
+staged repository copies under `target/` without removing them when done.
 
 Use `--snapshot` during concurrent editing. It copies Git-visible files,
 including staged and untracked work, into a temporary local repository and
@@ -552,6 +562,32 @@ the original and fail on the corresponding fault. Stale fault sites, compiler
 errors, timeouts and unrelated failures earn no credit. See
 `target/regressions-*/report.json` and `target/coverage-*/report.json`.
 
+### One build at a time
+
+Agents in several worktrees share one computer. Put heavy builds in its queue:
+
+```sh
+python3 scripts/build_slot.py cargo test -p bruhs-peel --features test-support --lib --no-run
+```
+
+It holds a lock shared by every worktree of the repository, uses two thirds of the
+cores and turns on incremental compilation. Set `CARGO_BUILD_JOBS` or
+`CARGO_INCREMENTAL` to override either. Wrap the build or a whole
+`engineering.py prove`, and run simulators and app checks outside the slot.
+
+Rebuilding the `bruhs-peel` tests after an edit (2026-12-21, 12-core 32 GiB Mac,
+other builds stopped, 1 to 2 samples each):
+
+| Edit | 1 job, not incremental | 8 jobs, incremental |
+| --- | --- | --- |
+| End of `bruhs-peel/src/lib.rs` | 52.9 s | 8.5 s |
+| Top of `bruhs-peel/src/chat.rs` | 55.0, 55.1 s | 12.3, 8.9 s |
+| `bruhs-models/src/lib.rs` | 78.6 s | 16.5, 11.2 s |
+
+Two one-job builds side by side took 60.4 s and peaked at 5.2 GiB. One build with
+the new settings peaked at 2.8 GiB. Eight jobs without incremental took 28.7 s.
+A real `bruhs-peel` proof took 214 s with `--cold` and 63 to 67 s in the warm folder.
+
 ### Prove a Rust fix
 
 Use `python3 scripts/engineering.py prove` with an exact libtest name and a
@@ -569,7 +605,10 @@ python3 scripts/engineering.py prove -p bruhs-models \
   --expect 'left: 150'
 ```
 
-Each side uses a private checkout and a fresh build directory. Run only
+Each side uses a private checkout. Both sides, and later proofs, share the build
+folder `target/check-coordinator/proof`, which rebuilds only crates whose
+contents changed and is cleared above `BRUHS_CHECK_CACHE_GIB` (default 16).
+Pass `--cold` to build each side from an empty directory. Run only
 trusted revisions with the locked dependencies already cached. The runner
 copies the proposed `#[test]` function into the original file's existing
 module. New helpers or changed APIs may prevent it from compiling. For a

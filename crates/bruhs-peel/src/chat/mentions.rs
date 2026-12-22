@@ -4,7 +4,7 @@ use bruhs_models::{
     logic::context_chip::{insert_chip, replace_range, retarget, ChipKind},
     Uuid,
 };
-use peel::{button, column, label, list_box, Item, Rows, View};
+use peel::{column, label, list_box, Item, Rows, View};
 use std::{ops::Range, time::Duration};
 
 const SEARCH: &str = "draft-mention-search";
@@ -210,11 +210,11 @@ impl Sidebar {
             Some(menu) => !menu.targets.is_empty(),
             None => self.hint_ready()?,
         };
-        Some((
-            button("send", "Insert", Action::Submit)
-                .enabled(ready)
-                .height(height)
-                .width(68),
+        Some(super::send_button::text_button(
+            "Insert",
+            "Insert selection",
+            height,
+            ready,
             68,
         ))
     }

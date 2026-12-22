@@ -79,6 +79,12 @@ pub fn queue(folder: Option<std::path::PathBuf>) -> std::io::Result<()> {
                 assert!(status.isDescendantOf(&control(&window, "reply")));
                 assert!(find_control(&window, "notice").is_none());
             };
+            let capture = |name: &str| {
+                if let Some(dir) = &folder {
+                    std::fs::create_dir_all(dir).expect("capture folder");
+                    save_view(&window.contentView().expect("content"), &dir.join(name));
+                }
+            };
             for prompt in ["running", "queued 🍊"] {
                 type_text(prompt);
                 if prompt == "running" {
@@ -111,27 +117,19 @@ pub fn queue(folder: Option<std::path::PathBuf>) -> std::io::Result<()> {
                         rect(&stop).origin.x + rect(&stop).size.width <= rect(&button).origin.x,
                         "stop overlaps queue"
                     );
-                    if let Some(dir) = &folder {
-                        std::fs::create_dir_all(dir).expect("capture folder");
-                        save_view(
-                            &window.contentView().expect("content"),
-                            &dir.join("composer-stop.png"),
-                        );
-                    }
+                    capture("composer-stop.png");
                 }
                 enter(&window);
                 assert_eq!(draft(&window).string().length(), 0);
+                if prompt == "running" {
+                    capture("composer-interrupt.png");
+                }
             }
             type_text("prior draft");
             let queue = || {
                 control(&window, "queued")
                     .downcast::<NSTableView>()
                     .expect("queue")
-            };
-            let capture = |name: &str| {
-                if let Some(dir) = &folder {
-                    save_view(&window.contentView().expect("content"), &dir.join(name));
-                }
             };
             capture("composer-ready.png");
             let open = || {

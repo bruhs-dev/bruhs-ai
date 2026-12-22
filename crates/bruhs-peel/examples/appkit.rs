@@ -440,6 +440,7 @@ fn main() -> std::io::Result<()> {
                 return inbox_split::run(args.next().expect("capture directory").into())
             }
             Some("--inbox") => return dock::inbox(args.next().map(Into::into)),
+            Some("--reader-choice") => return reader::choice::run(args.next().map(Into::into)),
             Some("--reader") => return reader::run(false, Scene::Standard),
             Some("--follow") => return reader::run(true, Scene::Standard),
             Some("--reader-inline") => return reader::run(false, Scene::Inline),

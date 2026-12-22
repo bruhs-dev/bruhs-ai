@@ -16,6 +16,7 @@ pub(crate) enum MetaEvent {
     Fork(usize),
     OpenForkSource,
     Row(super::RowKey),
+    Choice(usize, usize, usize),
 }
 
 pub(super) const META_HEIGHT: u16 = 24;
@@ -336,6 +337,11 @@ impl Sidebar {
             }
             MetaEvent::Fork(index) => self.fork_from_reply(index, cx),
             MetaEvent::OpenForkSource => self.open_fork_source(cx),
+            MetaEvent::Choice(message, block, option) => {
+                if let Some(thread) = self.threads.get_mut(&self.current) {
+                    thread.reply.select_choice(message, block, option);
+                }
+            }
             MetaEvent::Row(key) => {
                 if let Some(thread) = self.threads.get_mut(&self.current) {
                     thread.reply.toggle_row(key);

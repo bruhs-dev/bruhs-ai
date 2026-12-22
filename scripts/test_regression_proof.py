@@ -7,7 +7,7 @@ import sys
 import tempfile
 import unittest
 
-from regression_proof import classify
+from regression_proof import classify, mirror
 
 
 ENGINEERING = Path(__file__).with_name("engineering.py").resolve()
@@ -138,3 +138,50 @@ fn exact_other() { panic!(); }
         self.prove(path="../src/lib.rs", status="inconclusive")
         self.source.write_text(FIXED.replace("assert!", "std::thread::sleep(std::time::Duration::from_secs(20)); assert!"))
         self.assertTrue(self.prove("--timeout", "1", status="inconclusive")["before"]["timed_out"])
+
+    def test_warm_folder_rebuilds_the_changed_side_and_reuses_the_rest(self):
+        (self.root / "dep/src").mkdir(parents=True)
+        (self.root / "dep/Cargo.toml").write_text('[package]\nname="dep"\nversion="0.1.0"\nedition="2021"\n')
+        (self.root / "dep/src/lib.rs").write_text("pub const LIMIT: u8 = 10;\n")
+        with (self.root / "Cargo.toml").open("a") as manifest:
+            manifest.write('[dependencies]\ndep = { path = "dep" }\n')
+        old, fixed = (text.replace("10\n}\n", "dep::LIMIT\n}\n", 1) for text in (OLD, FIXED))
+        subprocess.run(["cargo", "generate-lockfile", "--offline"], cwd=self.root, check=True)
+        self.source.write_text(old)
+        self.commit()
+        self.source.write_text(fixed)
+        # An edit older than the last build must still replace the original code.
+        os.utime(self.source, (1_000_000_000, 1_000_000_000))
+        for run in range(3):
+            report = self.prove(*(["--cold"] if run == 2 else []))
+            self.assertEqual([report[k]["outcome"] for k in ("before", "after")], ["expected_failure", "passed"])
+            self.assertEqual(report["warm"], run != 2)
+            logs = [(self.root / report[k]["log"]).read_text() for k in ("before", "after")]
+            self.assertEqual(["Compiling dep " in log for log in logs], [[True, False], [False, False], [True, True]][run])
+            self.assertTrue(all("Compiling fixture " in log for log in logs))
+
+
+class MirrorTests(unittest.TestCase):
+    def test_copies_only_changes_with_new_timestamps(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            source, tree = Path(tmp, "source"), Path(tmp, "tree")
+            (source / "kept").mkdir(parents=True)
+            (tree / "file").mkdir(parents=True)
+            (tree / "gone").mkdir()
+            for path, text in [(source / "same", "a"), (source / "edited", "new"), (source / "kept/run", "x"),
+                               (source / "file", "f"), (tree / "same", "a"), (tree / "edited", "old"),
+                               (tree / "file/inner", "i"), (tree / "gone/file", "g")]:
+                path.write_text(text)
+                os.utime(path, (1_000_000_000, 1_000_000_000))
+            (source / "kept/run").chmod(0o755)
+            (source / "link").symlink_to("same")
+            (tree / "link").symlink_to("edited")
+            mirror(source, tree)
+            files = {str(p.relative_to(tree)) for p in tree.rglob("*")}
+            self.assertEqual(files, {"same", "edited", "kept", "kept/run", "file", "link"})
+            self.assertEqual((tree / "edited").read_text(), "new")
+            self.assertEqual(os.readlink(tree / "link"), "same")
+            self.assertTrue(os.access(tree / "kept/run", os.X_OK))
+            self.assertEqual((tree / "same").stat().st_mtime, 1_000_000_000)
+            for name in ("edited", "kept/run", "file"):
+                self.assertGreater((tree / name).stat().st_mtime, 1_500_000_000)

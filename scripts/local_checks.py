@@ -217,6 +217,7 @@ def run_once(args):
 
     env = dict(os.environ, CARGO_TERM_COLOR="never", CARGO_NET_OFFLINE="true",
                BRUHS_SERVER_URL="http://127.0.0.1:0", BRUHS_CAPTURE_URL="http://127.0.0.1:0")
+    env.setdefault("CARGO_INCREMENTAL", "0")
     pending = {path for path in changed_paths("HEAD")
                if not scopes or any(Path(path).is_relative_to(scope) for scope in scopes)}
     with coordinate(report, env, pending) as (directory, result):

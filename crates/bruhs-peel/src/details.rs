@@ -295,39 +295,82 @@ impl Sidebar {
         })
     }
 
-    pub(super) fn conversation_width(&self, pane: f64, gutter: u16) -> f64 {
-        let available = (pane - 2. * f64::from(PADDING + gutter)).max(0.);
+    pub(super) fn conversation_width(&self, pane: f64, gutter: u16) -> u16 {
+        use bruhs_models::num::ToIntSaturating;
+        let available = pane
+            .to_u16_saturating()
+            .saturating_sub(2 * (PADDING + gutter));
         self.layout
             .width
             .limit()
-            .map_or(available, |limit| available.min(f64::from(limit)))
+            .map_or(available, |limit| available.min(limit))
     }
 
-    pub(super) fn conversation(&self, body: View<Action>, gutter: u16) -> View<Action> {
-        let body = row([spacer().width(gutter), body, spacer().width(gutter)]).gap(0);
-        let Some(width) = self.layout.width.limit() else {
-            return row([body]).padding(PADDING);
+    fn inline_card(&self) -> Option<&Card> {
+        self.details.as_ref().filter(|_| self.layout.inline)
+    }
+
+    pub(super) fn transcript_margin(&self, pane: f64, width: u16) -> u16 {
+        use bruhs_models::num::ToIntSaturating;
+        if !cfg!(target_os = "macos") {
+            return 0;
+        }
+        let margin = ((pane - f64::from(width)) / 2.).round().to_u16_saturating();
+        if self.inline_card().is_some() {
+            margin.saturating_sub(CARD_WIDTH + RIGHT)
+        } else {
+            margin
+        }
+    }
+
+    pub(super) fn conversation_layers(
+        &self,
+        body: View<Action>,
+        find: Option<View<Action>>,
+        pane_width: f64,
+        reading_width: u16,
+        pane_review: bool,
+    ) -> (View<Action>, Option<View<Action>>) {
+        let (find, pane_find) = if cfg!(target_os = "macos") {
+            (None, find)
+        } else {
+            (find, None)
         };
-        let right = if let Some(card) = self.details.as_ref().filter(|_| self.layout.inline) {
-            let (panel, height) = self.card_body(card);
-            row([
-                spacer(),
-                column([
-                    spacer().height(TOP - PADDING),
-                    panel.height(height),
-                    spacer(),
-                ])
+        let body = [
+            (find, 0),
+            (self.fork_source(pane_width), 0),
+            (self.alerts.view(), 8),
+        ]
+        .into_iter()
+        .fold(body, |body, (bar, gap)| match bar {
+            Some(bar) => column([bar.width(reading_width), body])
+                .center_items()
+                .gap(gap),
+            None => body,
+        });
+        let content = if pane_review {
+            body
+        } else {
+            self.conversation(body)
+        };
+        (content, pane_find)
+    }
+
+    fn conversation(&self, body: View<Action>) -> View<Action> {
+        let body = column([body]).center_items().padding_xy(0, PADDING);
+        let Some(card) = self.inline_card() else {
+            return body;
+        };
+        let (panel, height) = self.card_body(card);
+        row([
+            spacer().width(CARD_WIDTH + RIGHT),
+            body,
+            column([spacer().height(TOP), panel.height(height), spacer()])
                 .width(CARD_WIDTH)
                 .gap(0),
-                spacer().width(RIGHT - PADDING),
-            ])
-            .gap(0)
-        } else {
-            spacer()
-        };
-        row([spacer(), body.width(width + 2 * gutter), right])
-            .gap(0)
-            .padding(PADDING)
+            spacer().width(RIGHT),
+        ])
+        .gap(0)
     }
 
     fn card_body(&self, card: &Card) -> (View<Action>, u16) {
@@ -640,7 +683,14 @@ mod tests {
         assert!(ui.input("details-toggle", Input::Activate));
         assert!(ui.node("detail-new-side-chat").is_none());
         assert_eq!(ui.node("draft").unwrap().bounds, draft);
-        assert_eq!(ui.node("reply").unwrap().bounds, reply);
+        let expanded = ui.node("reply").unwrap().bounds;
+        assert_eq!(expanded.x + expanded.width / 2., reply.x + reply.width / 2.);
+        if cfg!(target_os = "macos") {
+            assert_eq!(reply.x + reply.width, 1720. - 296.);
+            assert_eq!(expanded.x + expanded.width, 1720.);
+        } else {
+            assert_eq!(expanded, reply);
+        }
         assert!(ui.input("threads", Input::Open(4)));
         assert!(ui.node("detail-new-side-chat").is_some());
         ui.resize(820., 640.);
