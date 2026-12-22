@@ -79,6 +79,9 @@ mod environments;
 #[path = "appkit/fields.rs"]
 mod fields;
 #[cfg(target_os = "macos")]
+#[path = "appkit/file_browser.rs"]
+mod file_browser;
+#[cfg(target_os = "macos")]
 #[path = "appkit/find_thread.rs"]
 mod find_thread;
 #[cfg(target_os = "macos")]
@@ -514,6 +517,9 @@ fn main() -> std::io::Result<()> {
         }
         if option == "--rename" {
             return rename::run(args.next().expect("capture directory").into());
+        }
+        if option == "--file-browser" {
+            return file_browser::run(args.next().expect("capture directory").into());
         }
         if option == "--launcher" {
             return launcher::run(args.next().expect("capture directory").into());

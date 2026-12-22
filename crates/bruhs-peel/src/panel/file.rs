@@ -453,3 +453,65 @@ pub(super) fn data_rows(rows: peel::Rows) -> peel::Rows {
         .padding_xy(10, 8)
     })
 }
+
+impl Panel {
+    pub(super) fn folder_rows(&mut self, entries: &[super::Entry]) {
+        use crate::{appearance, icons};
+        use std::sync::LazyLock;
+        static FOLDER: LazyLock<peel::SvgIcon> =
+            LazyLock::new(|| appearance::icon(icons::FOLDER, ""));
+        static FILE: LazyLock<peel::SvgIcon> = LazyLock::new(|| appearance::icon(icons::FILE, ""));
+        let items = entries.iter().map(|entry| {
+            self.serial += 1;
+            self.entries
+                .push((self.serial, entry.path.clone(), entry.directory));
+            let item = peel::Item::new(self.serial, entry.name.as_str());
+            if cfg!(target_os = "macos") {
+                let (icon, kind) = if entry.directory {
+                    (&*FOLDER, "Folder")
+                } else {
+                    (&*FILE, "File")
+                };
+                item.detail_icons(icon, None)
+                    .trailing(kind)
+                    .tooltip(entry.name.as_str())
+            } else if entry.directory {
+                item.trailing("›")
+            } else {
+                item
+            }
+        });
+        let rows = peel::Rows::new(items).expect("fresh entry ids");
+        self.rows = if cfg!(target_os = "macos") {
+            rows.with_tooltips().with_cells(32, file_cell)
+        } else {
+            rows
+        };
+    }
+}
+
+fn file_cell(item: &peel::Item, theme: peel::Theme) -> peel::View<()> {
+    use peel::{label, row, ControlStyle, TextStyle};
+    row([
+        label("project-entry-icon", "")
+            .control_style(ControlStyle {
+                text: theme.secondary,
+                svg: item.detail_icon.map(|icon| icon.bytes),
+                svg_size: Some(14),
+                ..Default::default()
+            })
+            .width(14)
+            .height(14),
+        label("project-entry-name", item.label.as_ref()).control_style(ControlStyle {
+            text: TextStyle {
+                size: 12,
+                ..theme.body
+            },
+            truncate_tail: true,
+            ..Default::default()
+        }),
+    ])
+    .padding_xy(6, 0)
+    .gap(8)
+    .center_items()
+}

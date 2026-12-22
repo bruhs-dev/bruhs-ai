@@ -397,19 +397,7 @@ impl Panel {
         match result {
             Err(reason) => self.error = Some(reason.clone()),
             Ok(Page::Folder(entries)) => {
-                let mut rows = Vec::with_capacity(entries.len());
-                for entry in entries {
-                    self.serial += 1;
-                    self.entries
-                        .push((self.serial, entry.path.clone(), entry.directory));
-                    let item = Item::new(self.serial, entry.name.as_str());
-                    rows.push(if entry.directory {
-                        item.trailing("›")
-                    } else {
-                        item
-                    });
-                }
-                self.rows = Rows::new(rows).expect("fresh entry ids");
+                self.folder_rows(entries);
                 if self.entries.is_empty() {
                     self.note = "This folder is empty.".into();
                 }

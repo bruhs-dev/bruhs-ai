@@ -767,7 +767,15 @@ impl Panel {
             };
             body.push(label("panel-loading", msg).height(32));
         } else if let Some(error) = &self.error {
-            body.push(label("panel-error", error).height(56));
+            let mut message = label("panel-error", error);
+            if cfg!(target_os = "macos") {
+                message = message.control_style(ControlStyle {
+                    text: appearance::theme().body,
+                    wrap_label: true,
+                    ..Default::default()
+                });
+            }
+            body.push(message.height(56));
         } else {
             if self.active == Tool::Diff && self.changes.available() {
                 self.review_controls(&mut body);
