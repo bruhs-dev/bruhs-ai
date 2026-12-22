@@ -133,7 +133,7 @@ impl Life {
         .height(164)
     }
 
-    fn import_card(&self) -> View<Action> {
+    fn import_card(&self, width: f64) -> View<Action> {
         let form = Kind::Csv.form();
         let field = &form.fields[0];
         let draft = self
@@ -156,10 +156,15 @@ impl Life {
         .height(96);
         let (submit_key, help, help_height) = if self.kind == Kind::Csv {
             let text = self.summary.clone().expect("CSV instructions");
+            let height = if single_line(CSV_HELP, width - 68.) {
+                36
+            } else {
+                54
+            };
             (
                 "life-save",
-                document("life-summary", "Summary", text).height(54),
-                54,
+                document("life-summary", "Summary", text).height(height),
+                height,
             )
         } else {
             ("life-import-save", note("life-import-note", CSV_HELP), 18)
@@ -180,7 +185,23 @@ impl Life {
         .height(196 + help_height)
     }
 
-    pub(super) fn dashboard(&self, data: &LifeContext) -> View<Action> {
+    pub(super) fn dashboard_navigation(&self, pages: [View<Action>; 4]) -> View<Action> {
+        let size = appearance::small_action().size;
+        let sections = self.sections().iter().map(|entry| {
+            self.section(entry)
+                .flex_basis(appearance::small_action_width(entry.1.form().title, size))
+        });
+        row([row(pages).gap(3).width(332), row(sections).gap(3)])
+            .gap(14)
+            .height(34)
+    }
+
+    pub(super) fn dashboard(
+        &self,
+        data: &LifeContext,
+        navigation: View<Action>,
+        width: f64,
+    ) -> View<Action> {
         let primary = self.ledger_kind();
         let (purchases, accounts) = if primary == Kind::Spend {
             (self.records.len(), self.peer.records.len())
@@ -197,10 +218,11 @@ impl Life {
         let spend = 228 + rows(purchases) + if primary == Kind::Spend { extra } else { 0 };
         let accounts = 118 + rows(accounts) + if primary == Kind::Account { extra } else { 0 };
         column([
+            navigation,
             self.overview(data, true),
             self.finance_cards(true).height(spend.max(accounts)),
             self.supplements(data),
-            self.import_card(),
+            self.import_card(width),
             finance_sources(),
         ])
         .gap(12)

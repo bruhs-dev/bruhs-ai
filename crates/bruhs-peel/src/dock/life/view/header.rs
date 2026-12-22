@@ -84,7 +84,13 @@ impl Life {
 }
 
 impl Sidebar {
-    pub(super) fn life_header(&self, compact: bool, width: f64) -> Vec<View<Action>> {
+    pub(super) fn life_header(
+        &self,
+        compact: bool,
+        width: f64,
+        dashboard: bool,
+        notice: Option<View<Action>>,
+    ) -> Vec<View<Action>> {
         let life = &self.dock.life;
         let sidebar = self.visible && !compact;
         let finance = life.kind.finance();
@@ -128,6 +134,9 @@ impl Sidebar {
                         .width(28)
                 }
             };
+            if let Some(result) = notice {
+                bar.push(result.width(360).height(32));
+            }
             if self.dock.library.writable {
                 bar.push(
                     tool(
@@ -157,7 +166,8 @@ impl Sidebar {
                 )
                 .enabled(self.can_append_workspace_prompt()),
             );
-        } else {
+        }
+        if dashboard || !life.ready() {
             bar.push(life.tools());
         }
         let mut parts = vec![row(bar).gap(6).height(32).center_items()];

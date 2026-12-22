@@ -268,9 +268,15 @@ fn life_csv_review_keeps_the_local_import_instructions_and_example_visible() {
     press(&mut ui, "life-csv");
     for (width, height) in [(390., 520.), (540., 580.), (900., 420.), (1280., 820.)] {
         ui.resize(width, height);
-        let summary = ui.node("life-summary").unwrap().bounds;
+        let help = ui.node("life-summary").unwrap();
+        let summary = help.bounds;
+        let minimum = if help.scroll == Some("life-dashboard") && summary.width >= 930. {
+            36.
+        } else {
+            54.
+        };
         assert!(
-            summary.height >= 54.,
+            summary.height >= minimum,
             "Local import instructions clipped at {width}x{height}: {summary:?}"
         );
         let editor = ui.node(FIRST).unwrap();
@@ -969,4 +975,99 @@ fn finance_sources_reserve_three_lines_for_bank_privacy_at_the_dashboard_breakpo
             "Bank privacy can lose its last line at {width}: {privacy:?}"
         );
     }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn finance_review_viewport_shows_import_and_source_statuses_from_the_transaction_card() {
+    let root = bruhs_os::temp::tempdir().unwrap();
+    let mut ui = open(&root.path().join("workspace.json"), true);
+    ui.resize(1280., 900.);
+    press(&mut ui, "life-csv");
+    let csv = "Coffee, Food, -5.25, client meeting\nRent, Home, -1200";
+    assert!(ui.input(FIRST, Input::Edit(csv.into())));
+    press(&mut ui, "life-save");
+    finish(&mut ui);
+    assert_eq!(ui.take_focus(), Some(FIRST));
+    assert_eq!(
+        ui.take_announcements(),
+        ["Imported 2 transactions locally."]
+    );
+    let area = ui
+        .scroll_areas()
+        .iter()
+        .find(|a| a.key == "life-dashboard")
+        .unwrap();
+    let top = ui.node("life-ledger-title").unwrap().bounds.y - 13.;
+    for key in [
+        "life-save",
+        "life-manual-status",
+        "life-import-status",
+        "life-bank-status",
+    ] {
+        let node = ui.node(key).unwrap();
+        let rect = node.bounds;
+        assert_eq!(node.scroll, Some(area.key));
+        assert!(
+            rect.y >= top && rect.y + rect.height <= top + area.viewport.height + 0.1,
+            "Finance review clips {key} when aligned to Transactions: {rect:?} top={top} viewport={:?}",
+            area.viewport
+        );
+    }
+    let notice = ui.node("life-notice").unwrap();
+    assert!(notice.scroll.is_none());
+    assert!(notice.bounds.height >= 28.);
+    for width in [1140., 1152., 1280.] {
+        ui.resize(width, 900.);
+        let area = ui
+            .scroll_areas()
+            .iter()
+            .find(|a| a.key == "life-dashboard")
+            .unwrap();
+        for key in [
+            "life-refresh",
+            "life-chat",
+            "life-ask",
+            "life-primary-entry",
+            "life-entries",
+            "life-privacy",
+            "life-insights",
+            "life-providers",
+            "life-spend",
+            "life-account",
+            "life-budget",
+            "life-income",
+            "life-holding",
+            "life-csv",
+        ] {
+            let node = ui.node(key).unwrap();
+            let rect = node.bounds;
+            let visible = if node.scroll.is_some() {
+                area.viewport
+            } else {
+                ui.bounds()
+            };
+            assert!(
+                rect.width >= 24.
+                    && rect.height >= 24.
+                    && rect.x >= 0.
+                    && rect.x + rect.width <= visible.width + 0.1
+                    && rect.y >= 0.
+                    && rect.y + rect.height <= visible.height + 0.1,
+                "{key} at {width}: {rect:?}"
+            );
+        }
+        assert!(ui.node("life-title").unwrap().bounds.width >= 90.);
+    }
+    ui.resize(540., 580.);
+    assert!(ui.scroll_areas().iter().all(|a| a.key != "life-dashboard"));
+    assert!(ui.node("life-summary").unwrap().bounds.height >= 54.);
+    assert!(ui.node("life-notice").unwrap().bounds.height >= 46.);
+    ui.resize(1280., 900.);
+    press(&mut ui, "life-account");
+    assert_eq!(ui.take_focus(), Some(FIRST));
+    press(&mut ui, "life-privacy");
+    assert!(ui.node("life-privacy-text").is_some());
+    press(&mut ui, "life-chat");
+    assert_eq!(field(&ui, "draft"), "Keep this draft");
 }

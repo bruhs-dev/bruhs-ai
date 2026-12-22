@@ -42,21 +42,7 @@ fn capture(name: &str) {
             if suffix.is_empty() && matches!(name, "review" | "reopened") {
                 show_on_dashboard(&help);
             }
-            // SAFETY: The live text view owns its layout objects on the main thread.
-            let (layout, container) = unsafe {
-                (
-                    help.layoutManager().expect("layout manager"),
-                    help.textContainer().expect("text container"),
-                )
-            };
-            layout.ensureLayoutForTextContainer(&container);
-            let glyph = layout.glyphIndexForCharacterAtIndex(help.string().length() - 1);
-            let rect = layout.boundingRectForGlyphRange_inTextContainer(
-                objc2_foundation::NSRange::new(glyph, 1),
-                &container,
-            );
-            let viewport = help.visibleRect();
-            let bottom = help.textContainerOrigin().y + rect.origin.y + rect.size.height;
+            let (bottom, viewport) = last_line(&help);
             println!("CSV help {name}{suffix}: {bottom} of {viewport:?}");
             assert!(
                 viewport.origin.y.abs() < 1. && bottom <= viewport.size.height + 1.,
@@ -68,6 +54,59 @@ fn capture(name: &str) {
         }
         let content = window.contentView().expect("window content");
         super::super::mac::save_view(&content, &dir.join(format!("{name}{suffix}.png")));
+    }
+}
+
+fn last_line(document: &NSTextView) -> (f64, objc2_foundation::NSRect) {
+    // SAFETY: The live text view owns its layout objects on the main thread.
+    let (layout, container) = unsafe {
+        (
+            document.layoutManager().expect("layout manager"),
+            document.textContainer().expect("text container"),
+        )
+    };
+    layout.ensureLayoutForTextContainer(&container);
+    let glyph = layout.glyphIndexForCharacterAtIndex(document.string().length() - 1);
+    let rect = layout.boundingRectForGlyphRange_inTextContainer(
+        objc2_foundation::NSRange::new(glyph, 1),
+        &container,
+    );
+    let viewport = document.visibleRect();
+    let bottom = document.textContainerOrigin().y + rect.origin.y + rect.size.height;
+    (bottom, viewport)
+}
+
+fn check_dashboard_controls() {
+    let window = test_window();
+    let marker = objc2::MainThreadMarker::new().expect("main thread");
+    for key in [
+        "life-entries",
+        "life-privacy",
+        "life-insights",
+        "life-providers",
+        "life-spend",
+        "life-account",
+        "life-budget",
+        "life-income",
+        "life-holding",
+        "life-csv",
+    ] {
+        let button = control(&window, key)
+            .downcast::<objc2_app_kit::NSButton>()
+            .expect("navigation button");
+        let title = button.title();
+        let measure = NSTextField::labelWithString(&title, marker);
+        measure.setFont(button.font().as_deref());
+        let required = measure.cell().expect("button title").cellSize().width;
+        let visible = button.visibleRect().size;
+        assert!(
+            visible.width >= required && visible.height >= 30.,
+            "{key} needs {required}pt, has {visible:?}"
+        );
+        let cell = button.cell().expect("navigation button cell");
+        let label = objc2_app_kit::NSAccessibility::accessibilityLabel(&*cell)
+            .expect("accessible page label");
+        assert!(button.isEnabled() && label.to_string().starts_with(&title.to_string()));
     }
 }
 
@@ -94,6 +133,12 @@ fn compare_dashboard(name: &str) {
             .to_string(),
         "Finance"
     );
+    let result = control(&window, "life-notice")
+        .downcast::<NSTextView>()
+        .expect("import result");
+    let (bottom, visible) = last_line(&result);
+    println!("Finance result {name} bottom={bottom}, visible={visible:?}");
+    assert!(visible.origin.y.abs() < 1. && bottom <= visible.size.height + 1.);
     let page = scroll.documentView().expect("Finance cards");
     let before = page.visibleRect();
     let position = |key| {
@@ -129,6 +174,7 @@ fn compare_dashboard(name: &str) {
         dashboard_capture("invalid-dashboard");
     } else {
         page.scrollPoint(NSPoint::new(0., 0.));
+        check_dashboard_controls();
         dashboard_capture("imported-dashboard");
         page.scrollPoint(NSPoint::new(0., transaction.origin.y - 13.));
         let records = position("life-records");
@@ -138,6 +184,23 @@ fn compare_dashboard(name: &str) {
                 && records.origin.y + records.size.height <= top + before.size.height + 1.
         );
         assert!(csv.origin.y + csv.size.height <= top + before.size.height);
+        for key in [
+            "life-save",
+            "life-manual-status",
+            "life-import-status",
+            "life-bank-status",
+        ] {
+            let rect = position(key);
+            let bottom = rect.origin.y + rect.size.height - top;
+            println!(
+                "Finance review {key} bottom={bottom} viewport={}",
+                before.size.height
+            );
+            assert!(
+                rect.origin.y >= top && bottom <= before.size.height + 1.,
+                "Finance source status clipped: {key}"
+            );
+        }
         println!(
             "Finance review at y={top} transactions={records:?} budgets={budget:?} import={csv:?}"
         );
@@ -244,7 +307,10 @@ fn review() {
     assert!(!pressed("life-access"));
     assert!(!pressed("life-amounts"));
     capture("review");
-    press(&window, "life-spend");
+    let transactions = control(&window, "life-spend");
+    show_on_dashboard(&transactions);
+    assert!(window.makeFirstResponder(Some(&transactions)));
+    send_key(&window, " ", 49, Mod::empty());
     let account = control(&window, "life-peer-first")
         .downcast::<NSTextField>()
         .expect("account name beside transactions");

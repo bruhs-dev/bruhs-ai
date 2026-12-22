@@ -21,6 +21,11 @@ const HEALTH: [(Key, Kind); 4] = [
     ("life-habit", Kind::Habit),
 ];
 
+fn single_line(text: &str, width: f64) -> bool {
+    let style = appearance::theme().body;
+    style.size <= 15 && style.wrapped_lines(text, width, 2) == Some(1)
+}
+
 fn tab(key: Key, title: &str, selected: bool, command: Command) -> View<Action> {
     let theme = appearance::theme();
     button(key, title, edit(command)).control_style(ControlStyle {
@@ -296,8 +301,25 @@ impl Sidebar {
         let narrow = width < 520.;
         let short = bounds.height < if narrow { 740. } else { 520. };
         let mac = cfg!(target_os = "macos");
+        let overview = mac && width >= 740. && bounds.height >= 740. && life.metrics.is_some();
+        let dashboard =
+            overview && width >= 860. && life.peer_kind().is_some() && writable && life.ready();
+        let mut notice = (life.ready() && !life.notice.is_empty()).then(|| {
+            let mut text = TextBuffer::default();
+            text.push(&life.notice);
+            document(
+                "life-notice",
+                "Life notice",
+                text.snapshot().start_at_top(true),
+            )
+        });
         let mut parts = if mac {
-            self.life_header(compact, width)
+            let inline = if dashboard && sidebar && single_line(&life.notice, 320.) {
+                notice.take()
+            } else {
+                None
+            };
+            self.life_header(compact, width, dashboard, inline)
         } else {
             vec![row([
                 self.dock_back(compact),
@@ -337,7 +359,10 @@ impl Sidebar {
                     Command::Panel(Panel::Providers),
                 ),
             ];
-            if mac {
+            let mut navigation = None;
+            if dashboard {
+                navigation = Some(life.dashboard_navigation(pages));
+            } else if mac {
                 parts.push(self.life_sections(pages, width, sidebar));
             } else {
                 let finance = life.kind.finance();
@@ -366,33 +391,22 @@ impl Sidebar {
                     );
                 }
             }
-            if (!sidebar || mac) && life.panel == Panel::Entries {
+            if !dashboard && (!sidebar || mac) && life.panel == Panel::Entries {
                 for group in life.sections().chunks(if narrow { 3 } else { 6 }) {
                     parts.push(row(group.iter().map(|entry| life.section(entry))).height(34));
                 }
             }
-            if !life.notice.is_empty() {
-                let mut text = TextBuffer::default();
-                text.push(&life.notice);
-                parts.push(
-                    document(
-                        "life-notice",
-                        "Life notice",
-                        text.snapshot().start_at_top(true),
-                    )
-                    .height(46),
-                );
+            if let Some(result) = notice {
+                parts.push(result.height(46));
             }
             if !writable {
                 parts.push(label("life-read-only", "Saved workspace (read only)").height(22));
             }
-            let overview = mac && width >= 740. && bounds.height >= 740. && life.metrics.is_some();
-            let dashboard = overview && width >= 860. && life.peer_kind().is_some() && writable;
             if overview && !dashboard {
                 parts.push(life.overview(data, writable));
             }
-            if dashboard {
-                parts.push(life.dashboard(data));
+            if let Some(navigation) = navigation {
+                parts.push(life.dashboard(data, navigation, width));
             } else if life.panel == Panel::Privacy {
                 let privacy = life.privacy(data, writable && !overview);
                 parts.push(if overview {
