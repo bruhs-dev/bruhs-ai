@@ -20,7 +20,16 @@ impl Host {
     }
 }
 
+#[cfg(target_os = "macos")]
+#[path = "../project_icon.rs"]
+mod project_icon;
+
 impl CodeHost for Host {
+    #[cfg(target_os = "macos")]
+    fn project_image(&self, path: &Path) -> Result<Vec<u8>, String> {
+        project_icon::thumbnail(path).map_err(|error| error.to_string())
+    }
+
     #[cfg(target_os = "macos")]
     fn create_project_folder(&self, path: &Path, home: &Path) -> Result<PathBuf, String> {
         bruhs_core::files::create_project_folder(path, home).map_err(|error| error.to_string())

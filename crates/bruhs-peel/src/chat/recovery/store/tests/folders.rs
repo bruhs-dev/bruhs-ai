@@ -1,5 +1,9 @@
 use super::*;
 
+#[cfg(target_os = "macos")]
+#[path = "artwork.rs"]
+mod artwork;
+
 fn workspace() -> Value {
     let threads: Vec<_> = ["alpha","beta","gamma","delta"].into_iter().enumerate().map(|(index, name)| {
         json!({"id":name,"title":format!("Chat {name}"),"project_path":format!("/{name}"),
@@ -1003,4 +1007,66 @@ fn projects_picker_reserves_space_for_wide_project_titles() {
         wide.0 > single.0 && wide.1 > single.1,
         "wide project names lost their last glyph"
     );
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn settings_project_icon_changes_one_checkout_and_survives_restart_and_reset() {
+    let dir = bruhs_os::temp::tempdir().unwrap();
+    let path = dir.path().join("desktop-state.json");
+    let mut data = workspace();
+    data["project_defaults"] = json!({
+        "/alpha":{"permissions":"plan","future":{"flag":42},"artwork":{"emoji":"🥝"}},
+        "/beta":{"artwork":{"emoji":"🌱"}}
+    });
+    fs::write(&path, serde_json::to_vec(&data).unwrap()).unwrap();
+    let mut ui = window(dir.path(), &path).unwrap();
+    select_project(&mut ui, "/alpha");
+    assert!(ui.input("settings-project-name", Input::Edit("unsaved".into())));
+    assert!(
+        ui.input("choose-project-emoji", Input::Activate),
+        "Project settings need an icon chooser for the selected checkout"
+    );
+    assert_eq!(ui.take_focus(), Some("custom-project-emoji"));
+    assert!(ui.input("custom-project-emoji", Input::Edit("two".into())));
+    assert!(ui.input("apply-project-emoji", Input::Activate));
+    assert_eq!(
+        ui.node("project-icon-error").unwrap().control.name(),
+        "Choose one emoji or symbol."
+    );
+    assert!(ui.input("custom-project-emoji", Input::Edit("  👩🏽‍💻 ".into())));
+    assert!(ui.input("custom-project-emoji", Input::Activate));
+    assert_eq!(ui.take_focus(), Some("choose-project-emoji"));
+    assert!(ui.node("custom-project-emoji").is_none());
+    assert!(
+        matches!(&ui.node("settings-project-name").unwrap().control,Control::Field{value,..} if value.as_str()=="unsaved")
+    );
+    assert_eq!(
+        ui.model().project_marks.folder("/alpha").unwrap().text,
+        "👩🏽‍💻"
+    );
+    assert_eq!(ui.model().project_marks.folder("/beta").unwrap().text, "🌱");
+    save(&mut ui);
+    drop(ui);
+    data["project_defaults"]["/alpha"]["artwork"] = json!({"emoji":"👩🏽‍💻"});
+    assert_eq!(read(&path)["project_defaults"], data["project_defaults"]);
+    let mut ui = window(dir.path(), &path).unwrap();
+    assert_eq!(
+        ui.model().project_marks.folder("/alpha").unwrap().text,
+        "👩🏽‍💻"
+    );
+    select_project(&mut ui, "/alpha");
+    assert!(ui.input("choose-project-emoji", Input::Activate));
+    assert!(ui.input("reset-project-icon", Input::Activate));
+    assert_eq!(
+        ui.model().project_marks.folder("/alpha").unwrap().text,
+        "AL"
+    );
+    save(&mut ui);
+    drop(ui);
+    data["project_defaults"]["/alpha"]
+        .as_object_mut()
+        .unwrap()
+        .remove("artwork");
+    assert_eq!(read(&path)["project_defaults"], data["project_defaults"]);
 }

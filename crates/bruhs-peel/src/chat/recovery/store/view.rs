@@ -5,6 +5,7 @@ use std::{collections::BTreeSet, sync::Arc};
 
 #[derive(Default)]
 pub(super) struct View {
+    pub(super) artwork: crate::projects::art::Saved,
     pub(super) checkouts: Arc<crate::dock::CheckoutList>,
     pub(super) actions: Option<Arc<crate::panel::scripts::Book>>,
     pub(super) preferred: Option<Arc<std::collections::BTreeMap<String, String>>>,
@@ -39,6 +40,11 @@ impl View {
             .collect::<serde_json::Result<_>>()?;
         Ok(Self {
             root: root(state)?,
+            artwork: state
+                .store
+                .as_ref()
+                .map(|extras| extras.artwork.clone())
+                .unwrap_or_default(),
             checkouts: state.project_list.clone(),
             actions: state.project_actions.clone(),
             preferred: state.thread_preferred_scripts.clone(),

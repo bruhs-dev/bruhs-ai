@@ -336,18 +336,18 @@ fn page(parts: Vec<(View<Action>, u16)>) -> View<Action> {
 }
 
 impl Sidebar {
-    pub(in crate::dock::settings) fn code_page(&self, page: Page) -> View<Action> {
+    pub(in crate::dock::settings) fn code_page(&self, page: Page, width: f64) -> View<Action> {
         let s = style();
         match page {
-            Page::Projects => self.projects_page(&s),
+            Page::Projects => self.projects_page(&s, width),
             Page::SourceControl => self.source_page(&s),
             Page::Worktrees => self.worktrees_page(&s),
         }
     }
 
-    fn projects_page(&self, s: &Style) -> View<Action> {
+    fn projects_page(&self, s: &Style, width: f64) -> View<Action> {
         if let Some(detail) = self.dock.settings.project.as_deref() {
-            return self.checkout_page(detail, s);
+            return self.checkout_page(detail, s, width);
         }
         let rows = if self.projects.is_empty() {
             let title = "Add project";
@@ -370,7 +370,14 @@ impl Sidebar {
             .view(Some(add), (width, SMALL), s)]
         } else {
             let rows = Rows::new((0u64..).zip(&self.projects).map(|(id, project)| {
-                Item::new(id, self.checkout_label(project)).detail(project.path.as_str())
+                let item =
+                    Item::new(id, self.checkout_label(project)).detail(project.path.as_str());
+                if cfg!(target_os = "macos") {
+                    if let Some(mark) = self.project_marks.folder(&project.path) {
+                        return item.detail_mark(mark, None);
+                    }
+                }
+                item
             }))
             .expect("one row per project")
             .with_cells(PROJECT_ROW, project::project_row);

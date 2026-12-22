@@ -9,6 +9,7 @@ use std::{
     sync::Arc,
 };
 
+mod artwork;
 mod meeting_notes;
 mod scripts;
 mod shortcuts;
@@ -91,10 +92,10 @@ pub(super) fn apply(doc: &str, base: &View, next: &View) -> Result<String, Store
             origins.remove(id);
         }
     }
-    if edit.is_empty() {
-        return Ok(doc);
+    if !edit.is_empty() {
+        doc = store::edit_root(&doc, &edit)?;
     }
-    store::edit_root(&doc, &edit)
+    artwork::write(doc, &base.artwork, &next.artwork)
 }
 
 fn checkout_changes<T: PartialEq + serde::Serialize>(

@@ -95,7 +95,7 @@ impl Sidebar {
         self.check_project_icons(cx);
     }
 
-    pub(super) fn check_project_icons(&mut self, cx: &mut Context<Action>) {
+    pub(crate) fn check_project_icons(&mut self, cx: &mut Context<Action>) {
         if !cfg!(target_os = "macos") || self.live.is_none() || self.project_marks.scanning {
             return;
         }

@@ -12,6 +12,9 @@ use std::{
     time::{Duration, Instant},
 };
 
+#[path = "project_settings/artwork.rs"]
+mod artwork;
+
 struct Scene {
     _root: bruhs_os::temp::TempDir,
     path: PathBuf,
@@ -73,6 +76,7 @@ impl Scene {
             }
             3 => {
                 capture(w, &self.dir, "selected");
+                artwork::check(w, &self.dir);
                 type_field(w, "settings-project-name", "Orchard tools");
                 press(w, "settings-project-name-save");
                 press(w, "settings-project-grouping-override");
@@ -132,6 +136,7 @@ impl Scene {
                     return Some(step);
                 }
                 assert_eq!(root["project_list"]["titles"][path], "Orchard tools");
+                assert_eq!(root["project_defaults"][path]["artwork"]["emoji"], "🚀");
                 assert_eq!(
                     root["project_list"]["grouping"]["overrides"][path],
                     "repository"

@@ -18,6 +18,7 @@ mod view;
 pub(super) struct Extras {
     titles: BTreeMap<String, crate::titles::Pending>,
     ranks: BTreeMap<String, (Option<i64>, Option<i64>)>,
+    artwork: crate::projects::art::Saved,
     placement: crate::chat::placement::Saved,
     pulls: crate::panel::lifecycle::Observations,
     collapsed: Option<Arc<std::collections::BTreeSet<String>>>,
@@ -49,6 +50,7 @@ impl Extras {
                 .as_ref()
                 .map(|state| state.observations.clone())
                 .unwrap_or_default(),
+            artwork: sidebar.project_marks.saved.clone(),
             placement: crate::chat::placement::Saved::capture(sidebar),
             roles: sidebar.live.as_ref().map(|live| live.roles.saved()),
             labs: sidebar.dock.labs.flags.map(|mut p| {

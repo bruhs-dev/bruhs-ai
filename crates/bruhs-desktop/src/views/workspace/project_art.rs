@@ -2,11 +2,12 @@
 use super::*;
 use bruhs_models::base64::STANDARD;
 use std::{
-    io::{self, Cursor, Read},
+    io,
     path::Path,
     sync::{Arc, OnceLock},
 };
-use unicode_segmentation::UnicodeSegmentation;
+#[path = "../../project_icon.rs"]
+mod project_icon;
 
 #[derive(Clone)]
 pub(super) enum ProjectMark {
@@ -83,33 +84,8 @@ impl PartialEq for Artwork {
 impl Eq for Artwork {}
 impl Artwork {
     fn from_file(path: &Path) -> io::Result<Self> {
-        let mut bytes = Vec::new();
-        std::fs::File::open(path)?
-            .take(16 * 1024 * 1024 + 1)
-            .read_to_end(&mut bytes)?;
-        if bytes.len() > 16 * 1024 * 1024 {
-            return Err(io::Error::other("Choose an image smaller than 16 MB."));
-        }
-        let mut reader = image::ImageReader::new(Cursor::new(bytes)).with_guessed_format()?;
-        let mut limits = image::Limits::default();
-        limits.max_image_width = Some(8192);
-        limits.max_image_height = Some(8192);
-        limits.max_alloc = Some(128 * 1024 * 1024);
-        reader.limits(limits);
-        let thumb = reader
-            .decode()
-            .map_err(|_| {
-                io::Error::other(
-                    "Choose a PNG, JPEG, GIF or WebP image up to 8192 pixels per side.",
-                )
-            })?
-            .thumbnail(96, 96);
-        let mut png = Cursor::new(Vec::new());
-        thumb
-            .write_to(&mut png, image::ImageFormat::Png)
-            .map_err(io::Error::other)?;
         Ok(Self::Png {
-            data: STANDARD.encode(png.into_inner()),
+            data: STANDARD.encode(project_icon::thumbnail(path)?),
             image: Default::default(),
         })
     }
@@ -341,10 +317,7 @@ impl Workspace {
                             .value()
                             .trim()
                             .to_owned();
-                        if value.len() > 64
-                            || value.graphemes(true).count() != 1
-                            || value.chars().any(char::is_control)
-                        {
+                        if !bruhs_models::logic::text::project_symbol(&value) {
                             this.action_editor.art_error =
                                 Some("Choose one emoji or symbol.".into());
                             cx.notify();

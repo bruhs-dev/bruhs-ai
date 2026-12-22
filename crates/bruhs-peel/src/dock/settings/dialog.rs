@@ -383,7 +383,7 @@ impl Sidebar {
                 if settings.project.is_some() {
                     lifted = Some(("settings-checkout-scroll", "Project settings"));
                 }
-                self.code_page(page)
+                self.code_page(page, page_width)
             } else {
                 lifted = Some(("appearance-scroll", "Appearance"));
                 self.appearance_settings(page_width)

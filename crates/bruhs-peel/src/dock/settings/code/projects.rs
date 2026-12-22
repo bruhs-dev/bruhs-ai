@@ -2,6 +2,8 @@ use super::*;
 use crate::{folds::CheckoutMode, panel::scripts, terminal};
 use bruhs_models::logic::project_action::ProjectAction;
 
+pub(super) mod icon;
+
 pub(super) const BACK: Key = "project-settings-back";
 pub(super) const PROJECT_NAME: Key = "settings-project-name";
 pub(super) const ACTIONS: Key = "settings-project-actions";
@@ -22,6 +24,7 @@ const CHECK: Key = "settings-verify-checkout";
 #[derive(Clone)]
 pub(crate) enum Event {
     Open(u64),
+    Icon(icon::Command),
     Back,
     Name(String),
     Rename(u64),
@@ -61,12 +64,15 @@ pub(in crate::dock::settings) struct Detail {
     editor: Option<scripts::Form>,
     pub(super) choosing: bool,
     launch: Option<Launch>,
+    pub(super) icon: Option<icon::Editor>,
 }
 
 impl Detail {
     pub(in crate::dock::settings) fn back(&self) -> Action {
         action(if self.choosing {
             Event::CloseRules
+        } else if let Some(icon) = &self.icon {
+            Event::Icon(icon::Command::Toggle(icon.generation))
         } else {
             Event::Back
         })
@@ -281,6 +287,7 @@ impl Sidebar {
                 editor: None,
                 choosing: false,
                 launch: None,
+                icon: None,
             });
             detail.bind(self);
             self.dock.settings.project = Some(detail);
@@ -294,6 +301,7 @@ impl Sidebar {
             _ if d.editor.is_some() => {}
             Event::Back => {
                 cx.cancel(CHECK);
+                cx.cancel(icon::LOAD);
                 if d.current(self) {
                     cx.select(view::PROJECT_LIST, d.index as u64);
                 }
@@ -307,7 +315,10 @@ impl Sidebar {
                     return;
                 }
             }
-            _ if d.busy() || !d.current(self) => {}
+            Event::Icon(cmd) if cfg!(target_os = "macos") => d.edit_icon(self, cmd, cx),
+            _ if d.busy()
+                || !d.current(self)
+                || d.icon.as_ref().is_some_and(|icon| icon.loading) => {}
             _ if d.choosing
                 && !matches!(event, Event::Group(_) | Event::Rule(_) | Event::CloseRules) => {}
             Event::Pick(id) => {
@@ -345,6 +356,7 @@ impl Sidebar {
                 }
             }
             Event::Group(id) if id == d.first => {
+                d.icon = None;
                 d.choosing = !d.choosing;
                 cx.focus(if d.choosing { OPTIONS } else { GROUP });
             }
