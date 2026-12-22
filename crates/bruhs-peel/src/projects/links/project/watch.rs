@@ -59,6 +59,11 @@ impl Page {
             } else {
                 Err(CHANGED.into())
             };
+            let title = self.project_open().then(|| {
+                self.projects[self.project].threads[self.thread]
+                    .title()
+                    .to_owned()
+            });
             self.refreshing = true;
             if let Err(message) = result
                 .and_then(|v| Arc::try_unwrap(v).map_err(|_| CHANGED.into()))
@@ -71,6 +76,13 @@ impl Page {
                 }
                 self.error = Some(message);
                 self.rebuild(cx);
+            } else if let Some(previous) = title {
+                let name = self.projects[self.project].threads[self.thread].title();
+                if previous != name {
+                    let mut rows = self.rows.items().to_vec();
+                    rows[self.thread].label = bruhs_models::secrets::review_text(name).into();
+                    self.rows = shared_rows(rows);
+                }
             }
             self.follow_history(cx);
         } else {

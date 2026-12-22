@@ -22,6 +22,7 @@ struct Hosted {
     changed: AtomicBool,
     receipts: AtomicBool,
     running: AtomicBool,
+    renamed: AtomicBool,
     allow: AtomicBool,
 }
 impl Host for Hosted {
@@ -35,6 +36,9 @@ impl Host for Hosted {
     fn read_link(&self, id: Uuid, request: Request) -> Result<Content, String> {
         let mut result = self.fixture.read_link(id, request)?;
         if let Content::Project(thread) = &mut result {
+            if self.renamed.load(Relaxed) {
+                thread.title = "Simulator review · 東京".into();
+            }
             thread.state = if self.running.load(Relaxed) {
                 TaskState::WaitingApproval
             } else {
@@ -570,6 +574,44 @@ fn linked_project_sidebar_reviews_unsent_edits_before_changing_threads() {
     assert!(host.sent.lock().unwrap().is_empty());
     assert!(ui.dismiss_dialog());
     assert!(ui.node("linked-list").is_some());
+}
+
+#[test]
+fn linked_project_background_rename_updates_the_sidebar_without_resetting_focus() {
+    let (mut ui, host) = begin(true);
+    host.running.store(true, Relaxed);
+    open(&mut ui, 0);
+    finish(&mut ui);
+    let rows = |ui: &Session<Sidebar>| {
+        let Control::List { rows, .. } = &ui.node("linked-workspace-threads").unwrap().control
+        else {
+            panic!()
+        };
+        rows.items()
+            .iter()
+            .map(|i| (i.id, i.label.clone()))
+            .collect::<Vec<_>>()
+    };
+    let before = rows(&ui);
+    assert_eq!(before.len(), 2);
+    assert!(ui.input(FIELD, Input::Edit("Unsent question".into())));
+    ui.take_focus();
+    host.renamed.store(true, Relaxed);
+    run(&mut ui, "linked-follow");
+    run(&mut ui, "linked-follow");
+    let now = rows(&ui);
+    assert_eq!(
+        now[0].1.as_ref(),
+        "Simulator review · 東京",
+        "Background title changed only in the reader"
+    );
+    assert_eq!(now[0].0, before[0].0);
+    assert_eq!(now[1], before[1]);
+    assert_eq!(ui.take_focus(), None);
+    assert!(
+        matches!(&ui.node(FIELD).unwrap().control, Control::Editor{value,..} if value=="Unsent question")
+    );
+    assert!(host.sent.lock().unwrap().is_empty());
 }
 
 #[cfg(target_os = "macos")]

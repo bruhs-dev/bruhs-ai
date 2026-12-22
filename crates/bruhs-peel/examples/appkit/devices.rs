@@ -35,6 +35,9 @@ use std::{
     time::{Duration, Instant},
 };
 
+#[path = "devices/stream.rs"]
+mod stream;
+
 #[derive(Default)]
 struct Fake(Mutex<Option<ToolGrant>>, Mutex<LinkedFixture>);
 #[derive(Default)]
@@ -43,6 +46,7 @@ struct LinkedFixture {
     reconnected: bool,
     sent: Option<String>,
     sent_reads: u32,
+    live_reads: u32,
     project: Option<ThreadId>,
     state: Option<TaskState>,
 }
@@ -179,9 +183,13 @@ impl Host for Fake {
             } => {
                 assert_eq!(path, "/lab/Orchard");
                 assert!(before.is_none());
-                let fixture = self.1.lock().expect("fixture");
+                let mut fixture = self.1.lock().expect("fixture");
                 assert_eq!(fixture.project.as_ref(), Some(&thread.id));
                 let state = fixture.state.expect("started");
+                if state == TaskState::Running {
+                    fixture.live_reads += 1;
+                }
+                let reads = fixture.live_reads;
                 drop(fixture);
                 let approval = PendingApproval {
                     id: "build".into(),
@@ -193,8 +201,14 @@ impl Host for Fake {
                         id: thread.id,
                         checkout: thread.checkout,
                         state,
-                        title: "Check release candidate".into(),
-                        live_output: if state == TaskState::Running {
+                        title: if state == TaskState::Running && reads >= 2 {
+                            stream::TITLE.into()
+                        } else {
+                            "Check release candidate".into()
+                        },
+                        live_output: if state == TaskState::Running && reads >= 2 {
+                            stream::output(reads)
+                        } else if state == TaskState::Running {
                             "Checking the **build log**… [Report](https://example.invalid/build)\n\n```rust\nlet city = \"東京\";\n```".into()
                         } else {
                             String::new()
@@ -353,6 +367,8 @@ enum Step {
     CompactApproval,
     RestoreApproval,
     Running,
+    Selected(f64, Instant),
+    Tail(Instant),
     Stopped,
     Reopened,
     ProjectCompact,
@@ -388,7 +404,7 @@ fn advance(step: Step, directory: &Path) -> Option<Step> {
         Step::Models => "linked-options",
         Step::Started => "linked-review",
         Step::CompactApproval | Step::RestoreApproval => "linked-approval-allow",
-        Step::Running => "linked-stop",
+        Step::Running | Step::Selected(..) | Step::Tail(_) => "linked-stop",
         Step::History | Step::Earlier | Step::Reconnected | Step::Sent | Step::Updated => {
             "linked-history"
         }
@@ -696,6 +712,23 @@ fn advance(step: Step, directory: &Path) -> Option<Step> {
                     && !live.contains("**build"),
                 "The shared live reply still shows raw Markdown"
             );
+            let position = stream::select(window);
+            capture(window, directory, "linked-reading");
+            Some(Step::Selected(position, Instant::now()))
+        }
+        Step::Selected(position, start) => {
+            if !stream::verify_reading(window, position, start) {
+                return Some(step);
+            }
+            capture(window, directory, "linked-renamed");
+            stream::end(window);
+            Some(Step::Tail(Instant::now()))
+        }
+        Step::Tail(start) => {
+            if !stream::verify_tail(window, start) {
+                return Some(step);
+            }
+            capture(window, directory, "linked-streamed");
             press(window, "linked-stop");
             capture(window, directory, "linked-stop");
             press(window, "linked-stop-confirm");
@@ -893,7 +926,7 @@ pub(super) fn run(directory: PathBuf) -> std::io::Result<()> {
             root,
             directory,
             Step::Chat,
-            Instant::now() + Duration::from_secs(20),
+            Instant::now() + Duration::from_secs(45),
         )
     });
     peel::run("Peel checks", 1280, 820, model)
