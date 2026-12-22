@@ -94,7 +94,17 @@ async fn knowledge_peel_and_gpui_exchange_revisions_and_source_metadata(
     }
     assert!(ui.input("knowledge-save", Input::Activate));
     finish(&mut ui);
-    assert_eq!(ui.take_focus(), Some("knowledge-detail"));
+    if cfg!(target_os = "macos") {
+        assert_eq!(ui.take_focus(), Some("clip-title"));
+        assert!(ui.dialog_bounds().is_none());
+        let Control::Field { value, .. } = &ui.node("clip-title").unwrap().control else {
+            panic!("missing saved source title")
+        };
+        assert_eq!(value, "Harvest report");
+        assert!(!ui.input("knowledge-save", Input::Activate));
+    } else {
+        assert_eq!(ui.take_focus(), Some("knowledge-detail"));
+    }
     drop(ui);
 
     init(cx);
