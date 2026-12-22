@@ -13,6 +13,8 @@ pub(in crate::dock) use profile::Origin;
 mod store;
 #[cfg(test)]
 mod tests;
+mod triage;
+use triage::Choice;
 mod view;
 
 const BLUR: Key = "local-reply-save-on-blur";
@@ -57,17 +59,14 @@ pub(crate) enum Command {
     BlurSaved(u64),
     Save,
     Log,
-    More,
+    More(u64),
     Read,
-    Archive,
-    Important,
-    Snooze,
+    Archive(u64),
+    Choose(Choice, peel::ButtonBinding),
     Person,
     OpenPerson(u64),
     PersonLoaded(u64, Result<Arc<crate::dock::library::Content>, ()>),
     Link(u64),
-    Delete,
-    Confirm,
     Ask,
     Wake,
 }
@@ -80,7 +79,7 @@ enum Next {
     List,
     Import,
     Connected,
-    Detail(String),
+    Detail(String, Option<Key>),
     Switch(String),
     Profile(Arc<PersonProfile>),
 }
@@ -93,7 +92,7 @@ struct Import {
     body: String,
 }
 
-#[derive(Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
 enum Menu {
     #[default]
     None,
@@ -125,6 +124,9 @@ pub(super) struct Local {
     ids: Vec<String>,
     selected: Option<String>,
     menu: Menu,
+    menu_token: peel::ButtonBinding,
+    more_button: peel::ButtonBinding,
+    menu_anchor: Option<Rect>,
     document: Option<messages::Transcript>,
     reply: String,
     generation: u64,
@@ -187,6 +189,7 @@ impl Local {
             let _ = worker.finish();
             command(Command::Finished)
         }) {
+            self.menu = Menu::None;
             self.pending = Some((job, next));
         } else {
             self.error = Some("A previous save is still running. Please try again.");
@@ -204,7 +207,12 @@ impl Local {
                 self.menu = Menu::None;
                 self.rebuild(cx);
                 match next {
-                    Next::Detail(id) => self.show(&id, false, cx),
+                    Next::Detail(id, restore) => {
+                        self.show(&id, false, cx);
+                        if let Some(key) = restore.filter(|_| self.current().is_some()) {
+                            cx.focus(key);
+                        }
+                    }
                     Next::Switch(id) => self.show(&id, true, cx),
                     Next::List => self.back(cx),
                     Next::Import => {
@@ -239,6 +247,8 @@ impl Local {
         };
         self.reply = row.draft_body().to_owned();
         self.document = Some(messages::Transcript::default());
+        self.more_button = Default::default();
+        self.menu_anchor = None;
         self.generation += 1;
         self.selected = Some(id.to_owned());
         self.menu = Menu::None;
@@ -279,7 +289,13 @@ impl Local {
         if self.dirty() {
             next.upsert_draft(&self.reply, now());
         }
-        let mut route = Next::Detail(row.id.clone());
+        let restore = match cmd {
+            Command::Choose(..) => Some("local-more"),
+            Command::Archive(_) => Some("local-archive"),
+            Command::Link(_) => Some("local-person"),
+            _ => None,
+        };
+        let mut route = Next::Detail(row.id.clone(), restore);
         match cmd {
             Command::Back => route = Next::List,
             Command::Import => route = Next::Import,
@@ -301,9 +317,9 @@ impl Local {
                     return;
                 }
             }
-            Command::Read => next.mark_read(row.unread),
-            Command::Archive => next.set_archived(!row.archived),
-            Command::Snooze => {
+            Command::Read | Command::Choose(Choice::Read, _) => next.mark_read(row.unread),
+            Command::Archive(id) if id == self.generation => next.set_archived(!row.archived),
+            Command::Choose(Choice::Snooze, _) => {
                 let time = now();
                 next.snooze_until(
                     row.snoozed_until_ms
@@ -311,7 +327,7 @@ impl Local {
                         .then_some(time + 86_400_000),
                 );
             }
-            Command::Important => next.toggle_label("important"),
+            Command::Choose(Choice::Important, _) => next.toggle_label("important"),
             Command::Link(key) if self.menu == Menu::Person => {
                 let Ok(i) = usize::try_from(key) else { return };
                 let target = if i == 0 {
@@ -324,7 +340,7 @@ impl Local {
                 };
                 next.link_person(target);
             }
-            Command::Confirm if self.menu == Menu::Delete => {
+            Command::Choose(Choice::Confirm, _) if self.menu == Menu::Delete => {
                 self.submit(
                     Change::Replace {
                         before: Box::new(row.clone()),
@@ -343,7 +359,7 @@ impl Local {
                 return self.lookup_person(person, cx);
             }
             self.menu = Menu::None;
-            cx.focus(REPLY);
+            cx.focus(restore.unwrap_or(REPLY));
             return;
         }
         let change = Change::Replace {
@@ -391,8 +407,7 @@ impl Local {
             }
             Command::Wake => self.rebuild(cx),
             Command::Back if self.menu != Menu::None => {
-                self.menu = Menu::None;
-                cx.focus(BACK);
+                self.close_menu(cx);
             }
             Command::Back if !self.dirty() => self.back(cx),
 
@@ -417,7 +432,7 @@ impl Local {
                             return;
                         }
                         let row = form.conversation();
-                        let next = Next::Detail(row.id.clone());
+                        let next = Next::Detail(row.id.clone(), None);
                         self.submit(Change::Import(Box::new(row)), next, cx);
                     }
                     _ => {}
@@ -467,17 +482,20 @@ impl Local {
                 }
                 match cmd {
                     Command::Reply(body) => self.reply = body,
-                    Command::More => {
-                        self.menu = Menu::Actions;
-                        cx.focus("local-read");
+                    Command::Choose(choice, ref token) if *token == self.menu_token => {
+                        match (self.menu, choice) {
+                            (Menu::Actions, Choice::Delete) => self.open_menu(Menu::Delete, cx),
+                            (Menu::Delete | Menu::Actions, Choice::Cancel) => self.close_menu(cx),
+                            (Menu::Actions, Choice::Read | Choice::Snooze | Choice::Important)
+                            | (Menu::Delete, Choice::Confirm) => self.change(cmd, cx),
+                            _ => {}
+                        }
                     }
+                    Command::Choose(..) | Command::Read => {}
+                    Command::More(id) if id == self.generation => self.open_menu(Menu::Actions, cx),
                     Command::Person => {
                         self.menu = Menu::Person;
                         cx.focus("local-people");
-                    }
-                    Command::Delete if self.menu == Menu::Actions => {
-                        self.menu = Menu::Delete;
-                        cx.focus("local-keep");
                     }
                     _ => self.change(cmd, cx),
                 }
@@ -684,6 +702,18 @@ impl Sidebar {
         if self.dock.page != Page::Inbox {
             return;
         }
+        if self.dock.inbox.local.as_ref().is_some_and(Local::triaging)
+            && !matches!(
+                cmd,
+                Command::Choose(..)
+                    | Command::Back
+                    | Command::Wake
+                    | Command::BlurSaved(_)
+                    | Command::Finished
+            )
+        {
+            return;
+        }
         if matches!(cmd, Command::Local) && self.dock.inbox.composer.is_none() {
             self.show_local(None, false, cx);
             return;
@@ -691,6 +721,14 @@ impl Sidebar {
         let Some(local) = self.dock.inbox.local.as_mut() else {
             return;
         };
+        if let Command::More(id) | Command::Archive(id) = cmd {
+            if id != local.generation || local.menu != Menu::None {
+                return;
+            }
+            if matches!(cmd, Command::More(_)) {
+                local.menu_anchor = cx.button_anchor().or(local.menu_anchor);
+            }
+        }
         if local.intercept(&cmd, cx) {
             return;
         }

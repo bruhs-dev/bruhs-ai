@@ -294,18 +294,18 @@ impl App for Sidebar {
                 }
             })
     }
-
     fn dialog_anchor(&mut self) -> Option<peel::ButtonBinding> {
-        if self.dock.page != dock::Page::Calendar {
-            return self.models.opener();
+        match self.dock.page {
+            dock::Page::Calendar => self.dock.agenda.card_anchor(),
+            dock::Page::Inbox if self.dock.inbox.local_menu_open() => self.dock.inbox.menu_anchor(),
+            _ => self.models.opener(),
         }
-        self.dock.agenda.card_anchor()
     }
     fn reanchor_dialog(&mut self, opener: Option<(Key, Rect)>) {
         self.models.reanchor(opener);
         self.dock.agenda.reanchor_card(opener);
+        self.dock.inbox.reanchor_menu(opener);
     }
-
     fn dialog_full_screen(&self) -> bool {
         self.widget_full_screen()
     }
@@ -323,6 +323,7 @@ impl App for Sidebar {
             || (cfg!(target_os = "macos") && self.models.is_open())
             || self.dock.agenda.drawer
             || self.dock.agenda.event_card_open()
+            || self.dock.inbox.local_menu_open()
             || self.dock.board.calendar_open()
             || (self.snooze.open() && !self.snooze.custom())
             || self.details_modal()

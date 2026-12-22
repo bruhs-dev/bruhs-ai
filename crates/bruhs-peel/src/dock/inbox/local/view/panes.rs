@@ -163,7 +163,8 @@ impl Local {
                     InboxFilter::Snoozed => counts.snoozed,
                     InboxFilter::Archived | InboxFilter::All => 0,
                 };
-                let title = if count > 0 {
+                let trailing = cfg!(target_os = "macos") && count > 0;
+                let title = if count > 0 && !trailing {
                     format!("{}  {count}", filter.label())
                 } else {
                     filter.label().to_owned()
@@ -175,6 +176,9 @@ impl Local {
                         text: theme.body,
                         svg: Some(appearance::icon(icon, "").bytes),
                         svg_spacing: 8,
+                        accessibility_label: trailing
+                            .then(|| format!("{}, {count}", filter.label())),
+                        trailing_caption: trailing.then(|| (count.to_string(), theme.secondary)),
                         leading: true,
                         text_padding: Some((8, 0)),
                         ..Default::default()

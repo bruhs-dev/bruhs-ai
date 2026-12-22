@@ -189,7 +189,7 @@ fn local_inbox_conversation_uses_the_saved_id_from_search_then_logs_without_prov
     let Control::Document { text, .. } = &ui.node("local-transcript").unwrap().control else {
         panic!()
     };
-    assert!(text.text().contains("Logged locally"));
+    assert!(text.text().contains("Logged here, not sent"));
     activate(&mut ui, "local-ask");
     let thread = &ui.model().threads[&ui.model().current];
     assert!(thread.draft.starts_with("Keep this"));
@@ -296,8 +296,19 @@ fn local_inbox_rejects_stale_and_malformed_records_and_never_modifies_read_only_
     assert!(ui.node("local-import").is_none());
     select(&mut ui, 0);
     assert!(ui.node(REPLY).is_none());
-    ui.dispatch(command(Command::Delete));
-    ui.dispatch(command(Command::Confirm));
+    let mut writer = open(&path, true);
+    select(&mut writer, 0);
+    activate(&mut writer, "local-more");
+    for key in ["local-delete", "local-confirm"] {
+        let Control::Button { action, .. } = &writer.node(key).unwrap().control else {
+            panic!("missing writable conversation action");
+        };
+        ui.dispatch(action.clone());
+        if key == "local-delete" {
+            activate(&mut writer, key);
+        }
+    }
+    drop(writer);
     drop(ui);
     assert_eq!(fs::read_to_string(&path).unwrap(), before);
     let mut ui = open(&path, true);
@@ -808,7 +819,7 @@ fn local_inbox_message_directions_share_one_selectable_document_across_resizes()
         };
         let shown = text.text();
         assert!(!shown.contains("Unpublished"));
-        assert!(shown.contains("Logged locally"));
+        assert!(shown.contains("Logged here, not sent"));
         let style = |value: &str| {
             let at = shown.find(value).unwrap();
             let layout = text
@@ -1082,4 +1093,234 @@ fn local_inbox_reply_reserves_its_actions_before_and_after_reparenting() {
             .len(),
         1
     );
+}
+
+#[cfg(target_os = "macos")]
+fn triage_fixture(path: &Path) -> Session<Sidebar> {
+    let before = json!({"threads":[],"inbox_conversations":[row("one"),row("two")]});
+    fs::write(path, before.to_string()).unwrap();
+    let mut ui = open(path, true);
+    select(&mut ui, 0);
+    ui
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn local_triage_arrow_keys_and_delete_confirmation_stay_in_the_conversation_menu() {
+    let root = bruhs_os::temp::tempdir().unwrap();
+    let path = root.path().join("desktop.json");
+    let mut ui = triage_fixture(&path);
+    ui.resize(760., 380.);
+    activate(&mut ui, "local-more");
+    assert_eq!(ui.take_focus(), Some("local-read"));
+    assert!(
+        ui.input("local-read", Input::Down),
+        "More actions ignores the Down arrow"
+    );
+    assert_eq!(ui.take_focus(), Some("local-snooze"));
+    let short = ui.dialog_bounds().unwrap();
+    assert!(short.y < 72., "The short reader lost its fixed actions");
+    ui.resize(1280., 900.);
+    let wide = ui.dialog_bounds().unwrap();
+    assert!(wide.x > short.x + 200.);
+    ui.resize(760., 380.);
+    assert_eq!(ui.dialog_bounds(), Some(short));
+    assert!(ui.input("local-snooze", Input::End));
+    assert_eq!(ui.take_focus(), Some("local-delete"));
+    assert!(ui.input("local-delete", Input::Home));
+    assert_eq!(ui.take_focus(), Some("local-read"));
+    activate(&mut ui, "local-delete");
+    assert!(ui.dialog_bounds().is_some());
+    let detail = ui.node("local-delete-text").unwrap().bounds;
+    assert!(detail.height >= 40., "Deletion warning lost its last line");
+    let cancel = ui.node("local-keep").unwrap().bounds;
+    assert!(detail.y + detail.height <= cancel.y);
+    assert_eq!(ui.take_focus(), Some("local-keep"));
+    assert!(ui.dismiss_dialog());
+    assert_eq!(ui.take_focus(), Some("local-more"));
+    assert!(ui.dialog_bounds().is_none());
+    assert_eq!(
+        read(&path)["inbox_conversations"].as_array().unwrap().len(),
+        2
+    );
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn local_triage_completed_commands_return_to_their_triggers_with_saved_draft() {
+    let root = bruhs_os::temp::tempdir().unwrap();
+    let path = root.path().join("desktop.json");
+    let mut ui = triage_fixture(&path);
+    assert!(ui.input(REPLY, Input::Edit("Keep this reply 🍊".into())));
+    activate(&mut ui, "local-more");
+    activate(&mut ui, "local-important");
+    assert_eq!(
+        ui.take_focus(),
+        Some("local-more"),
+        "Importance sent keyboard focus away from More"
+    );
+    assert_eq!(
+        local(&ui).current().unwrap().draft_body(),
+        "Keep this reply 🍊"
+    );
+    assert!(local(&ui)
+        .current()
+        .unwrap()
+        .labels
+        .iter()
+        .any(|label| label == "important"));
+    activate(&mut ui, "local-archive");
+    assert_eq!(ui.take_focus(), Some("local-archive"));
+    assert!(local(&ui).current().unwrap().archived);
+    assert_eq!(local(&ui).reply, "Keep this reply 🍊");
+    activate(&mut ui, "local-person");
+    activate(&mut ui, "local-person-close");
+    assert_eq!(ui.take_focus(), Some("local-person"));
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn local_triage_a_stale_delete_confirmation_cannot_remove_a_different_conversation() {
+    let root = bruhs_os::temp::tempdir().unwrap();
+    let path = root.path().join("desktop.json");
+    let mut ui = triage_fixture(&path);
+    let before = fs::read(&path).unwrap();
+    let first = local(&ui).selected.clone();
+    activate(&mut ui, "local-more");
+    activate(&mut ui, "local-delete");
+    let Control::Button { action, .. } = &ui.node("local-confirm").unwrap().control else {
+        panic!("missing delete confirmation")
+    };
+    let stale = action.clone();
+    activate(&mut ui, "local-keep");
+    activate(&mut ui, BACK);
+    select(&mut ui, 1);
+    assert_ne!(local(&ui).selected, first);
+    activate(&mut ui, "local-more");
+    activate(&mut ui, "local-delete");
+    ui.dispatch(stale);
+    settle(&mut ui);
+    assert!(
+        fs::read(&path).unwrap() == before,
+        "An old delete confirmation removed a different Inbox conversation"
+    );
+    assert!(ui.node("local-confirm").is_some());
+    let Control::Button { action, .. } = &ui.node("local-confirm").unwrap().control else {
+        panic!("missing second confirmation")
+    };
+    let replaced = action.clone();
+    activate(&mut ui, "local-keep");
+    activate(&mut ui, "local-more");
+    activate(&mut ui, "local-delete");
+    ui.dispatch(replaced);
+    settle(&mut ui);
+    assert_eq!(fs::read(&path).unwrap(), before);
+    activate(&mut ui, "local-confirm");
+    let saved = read(&path);
+    assert_eq!(saved["inbox_conversations"].as_array().unwrap().len(), 1);
+    assert_eq!(saved["inbox_conversations"][0]["id"], first.unwrap());
+    select(&mut ui, 0);
+    activate(&mut ui, "local-more");
+    activate(&mut ui, "local-delete");
+    let mut changed = saved;
+    changed["inbox_conversations"][0]["subject"] = json!("Concurrent update");
+    fs::write(&path, changed.to_string()).unwrap();
+    activate(&mut ui, "local-confirm");
+    assert!(ui.node("local-error").is_some());
+    assert_eq!(read(&path), changed);
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn local_inbox_compact_reader_keeps_folders_and_account_navigation_beside_the_reply() {
+    let root = bruhs_os::temp::tempdir().unwrap();
+    let path = root.path().join("desktop.json");
+    let mut ui = triage_fixture(&path);
+    let id = local(&ui).selected.clone();
+    assert!(ui.input(REPLY, Input::Edit("Keep this draft 🍎".into())));
+    for (width, height) in [(760., 380.), (1280., 900.), (760., 740.)] {
+        ui.resize(width, height);
+        let folder = ui
+            .node("local-archived")
+            .expect("The compact Inbox reader lost its folders");
+        assert!(folder.bounds.height >= 24.);
+        assert!(ui.node("local-accounts").unwrap().bounds.height >= 28.);
+        activate(&mut ui, "local-archived");
+        assert_eq!(local(&ui).filter, InboxFilter::Archived);
+        assert_eq!(local(&ui).selected, id);
+        assert_eq!(local(&ui).reply, "Keep this draft 🍎");
+        assert!(ui.node(REPLY).is_some());
+        activate(&mut ui, "local-inbox");
+        assert_eq!(local(&ui).filter, InboxFilter::Inbox);
+    }
+    activate(&mut ui, BACK);
+    assert_eq!(local(&ui).filter, InboxFilter::Inbox);
+    assert!(ui.node(LIST).is_some());
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn inbox_folders_scroll_separately_from_a_short_conversation() {
+    let root = bruhs_os::temp::tempdir().unwrap();
+    let path = root.path().join("desktop.json");
+    fs::write(
+        &path,
+        json!({"threads":[],"inbox_conversations":[row("one")]}).to_string(),
+    )
+    .unwrap();
+    let mut ui = Session::with_scroll_areas(sidebar(&path, true), 760., 330.);
+    ui.take_requests();
+    launch(&mut ui);
+    select(&mut ui, 0);
+    let folders = ui.node("local-accounts").unwrap().scroll.unwrap();
+    assert_eq!(ui.node("local-inbox").unwrap().scroll, Some(folders));
+    assert_ne!(ui.node(REPLY).unwrap().scroll, Some(folders));
+    let area = ui
+        .scroll_areas()
+        .iter()
+        .find(|area| area.key == folders)
+        .unwrap();
+    assert!(area.content_height > area.viewport.height);
+    assert_eq!(area.label, "Inbox folders");
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn local_inbox_compact_exchange_shows_where_to_reply_before_scrolling() {
+    let dir = bruhs_os::temp::tempdir().unwrap();
+    let path = dir.path().join("desktop.json");
+    let mut item = row("one");
+    item.upsert_draft("Yes, we should arrive by noon.", 3);
+    assert!(item.send_draft(4));
+    fs::write(
+        &path,
+        json!({"threads":[],"inbox_conversations":[item]}).to_string(),
+    )
+    .unwrap();
+    let mut ui = Session::with_scroll_areas(sidebar(&path, true), 760., 380.);
+    ui.take_requests();
+    launch(&mut ui);
+    select(&mut ui, 0);
+    let reply = ui.node(REPLY).unwrap();
+    let area = ui
+        .scroll_areas()
+        .iter()
+        .find(|area| Some(area.key) == reply.scroll)
+        .unwrap();
+    assert!(
+        area.viewport.height - reply.bounds.y >= 40.,
+        "The compact conversation hides the reply field before scrolling. Viewport {:?}, reply {:?}, document {:?}",
+        area.viewport, reply.bounds, ui.node("local-transcript").unwrap().bounds
+    );
+    let messages = ui.node("local-transcript").unwrap();
+    assert!(messages.bounds.height >= 148.);
+    let participants = ui.node("local-participants").unwrap();
+    let link = ui.node("local-person").unwrap();
+    assert!(participants.bounds.y < link.bounds.y + link.bounds.height);
+    assert!(participants.bounds.y + participants.bounds.height > link.bounds.y);
+    assert!(participants.bounds.x + participants.bounds.width <= link.bounds.x);
+    let Control::Editor { name, .. } = &reply.control else {
+        panic!("Missing draft")
+    };
+    assert_eq!(name, "Write a reply…");
 }

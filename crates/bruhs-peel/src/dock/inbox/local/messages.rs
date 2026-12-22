@@ -30,10 +30,8 @@ impl Transcript {
             });
         }
         let text = cache.as_ref().expect("rendered conversation").text.clone();
-        let compact = short
-            && text.byte_len() <= 512
-            && text
-                .text()
+        let lines = if short && text.byte_len() <= 512 {
+            text.text()
                 .lines()
                 .map(|line| {
                     appearance::wrapped_lines(
@@ -43,7 +41,9 @@ impl Transcript {
                     )
                 })
                 .fold(0u16, u16::saturating_add)
-                <= 3;
+        } else {
+            u16::MAX
+        };
         let doc = document("local-transcript", "Conversation messages", text).control_style(
             ControlStyle {
                 text: theme.body,
@@ -53,7 +53,12 @@ impl Transcript {
             },
         );
         if short {
-            doc.height(if compact { 120 } else { 220 })
+            doc.height(match lines {
+                0..=3 => 120,
+                4 if cfg!(target_os = "macos") => 156,
+                5 if cfg!(target_os = "macos") => 168,
+                _ => 220,
+            })
         } else {
             doc
         }
@@ -100,7 +105,7 @@ impl Transcript {
             }));
             let time = browse::card_date(msg.sent_at_ms, today, true);
             let note = if msg.logged_locally() {
-                "Logged locally · Not sent    "
+                "Logged here, not sent  "
             } else {
                 ""
             };

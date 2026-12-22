@@ -200,6 +200,7 @@ impl Dock {
             || self.agenda.editing()
             || self.board.editing()
             || self.library.editing()
+            || (self.page == Page::Inbox && self.inbox.local_dialog_open())
             || self.boards.editing()
     }
     pub(crate) fn overlay_open(&self) -> bool {
@@ -391,6 +392,7 @@ impl Sidebar {
                         )
                     })
                     .or_else(|| self.dock.library.dialog(bounds))
+                    .or_else(|| self.dock.inbox.local_dialog(bounds))
                     .or_else(|| self.dock.boards.dialog(bounds));
             }
             Overlay::Apps => return Some(self.app_picker(bounds)),

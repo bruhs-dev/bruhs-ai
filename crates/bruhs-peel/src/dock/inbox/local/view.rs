@@ -6,6 +6,16 @@ use bruhs_models::{
 };
 use peel::{editor, input};
 
+fn action_style(style: ControlStyle) -> ControlStyle {
+    ControlStyle {
+        #[cfg(target_os = "macos")]
+        return_activates: true,
+        #[cfg(target_os = "macos")]
+        tab_moves_focus: true,
+        ..style
+    }
+}
+
 fn control(key: Key, name: &str, cmd: Command) -> View<Action> {
     button(key, name, command(cmd)).control_style(appearance::outline(
         &appearance::theme(),
@@ -238,7 +248,7 @@ impl Local {
                 self.accounts_view()
             } else if self.current().is_some()
                 && !self.busy()
-                && self.menu == Menu::None
+                && self.inline_menu() == Menu::None
                 && !self.loading
                 && !self.failed
             {
@@ -300,6 +310,8 @@ impl Local {
     }
 
     fn actions(&self, item: &Conversation, ask: bool) -> [View<Action>; 3] {
+        let theme = appearance::theme();
+        let style = || action_style(appearance::outline(&theme, theme.surface));
         [
             control("local-ask", "Ask agent", Command::Ask).enabled(ask),
             control(
@@ -309,21 +321,25 @@ impl Local {
                 } else {
                     "Archive"
                 },
-                Command::Archive,
-            ),
+                Command::Archive(self.generation),
+            )
+            .control_style(style()),
             control(
                 "local-more",
-                if self.menu == Menu::Actions {
+                if self.inline_menu() == Menu::Actions {
                     "Close"
                 } else {
                     "More"
                 },
-                if self.menu == Menu::Actions {
+                if self.inline_menu() == Menu::Actions {
                     Command::Back
                 } else {
-                    Command::More
+                    Command::More(self.generation)
                 },
-            ),
+            )
+            .control_style(style())
+            .button_binding(&self.more_button)
+            .accessibility("More conversation actions"),
         ]
     }
 
@@ -331,7 +347,7 @@ impl Local {
         &self,
         item: &Conversation,
         width: f64,
-        ask: bool,
+        inline_actions: Option<bool>,
         split: bool,
         short: bool,
     ) -> View<Action> {
@@ -342,7 +358,7 @@ impl Local {
         let mut body = vec![heading("local-subject-title", &item.subject).height(28)];
         let participants = panes::participants(item);
         let mut links = vec![];
-        if self.menu == Menu::None {
+        if self.inline_menu() == Menu::None {
             let person = self.linked_person();
             if self.writable {
                 let title = person.map_or("Link person", |p| p.display_name.as_str());
@@ -380,7 +396,7 @@ impl Local {
         }
         if links.is_empty() {
             body.push(participants.height(22));
-        } else if narrow {
+        } else if narrow && (!cfg!(target_os = "macos") || reader_width < 460) {
             body.push(participants.height(22));
             body.push(row(links).gap(6).height(30));
         } else {
@@ -395,20 +411,20 @@ impl Local {
             body.push(flags);
         }
         body.push(panes::separator());
-        if self.menu == Menu::Delete {
+        if self.inline_menu() == Menu::Delete {
             body.push(heading("local-delete-title", DELETE_CONVERSATION_TITLE).height(30));
             body.push(message("local-delete-text", DELETE_CONVERSATION_DETAIL).height(52));
             body.push(
                 row([
                     control("local-keep", "Keep", Command::Back),
-                    control("local-confirm", "Delete", Command::Confirm),
+                    control("local-confirm", "Delete", self.choice(Choice::Confirm)),
                 ])
                 .height(34),
             );
             body.push(spacer());
             return column(body).gap(8);
         }
-        if self.menu == Menu::Person {
+        if self.inline_menu() == Menu::Person {
             let mut rows = vec![Item::new(0, "Unlinked")];
             rows.extend(
                 (1..)
@@ -433,10 +449,10 @@ impl Local {
             return column(body).gap(8);
         }
         if self.writable {
-            if !split {
+            if let Some(ask) = inline_actions {
                 body.push(row(self.actions(item, ask)).height(32).gap(6));
             }
-            if self.menu == Menu::Actions {
+            if self.inline_menu() == Menu::Actions {
                 let active = item.snoozed_until_ms.is_some_and(|ms| ms > now());
                 let important = item.labels.iter().any(|l| l == "important");
                 body.push(
@@ -448,12 +464,12 @@ impl Local {
                             } else {
                                 "Mark unread"
                             },
-                            Command::Read,
+                            self.choice(Choice::Read),
                         ),
                         control(
                             "local-snooze",
                             if active { "Unsnooze" } else { "Snooze 24h" },
-                            Command::Snooze,
+                            self.choice(Choice::Snooze),
                         ),
                     ])
                     .height(32),
@@ -467,9 +483,9 @@ impl Local {
                             } else {
                                 "Mark important"
                             },
-                            Command::Important,
+                            self.choice(Choice::Important),
                         ),
-                        control("local-delete", "Delete", Command::Delete),
+                        control("local-delete", "Delete", self.choice(Choice::Delete)),
                     ])
                     .height(32),
                 );
@@ -482,18 +498,23 @@ impl Local {
                 .view(item, reader_width, short)
                 .padding_xy(inset, 0),
         );
-        if self.writable && self.menu == Menu::None {
+        if self.writable && self.inline_menu() == Menu::None {
             body.push(panes::separator());
             let mut reply = vec![];
             let editor_height = if split { 76 } else { 90 };
             let controls_height = if narrow { 68 } else { 40 };
             reply.push(
-                editor(REPLY, "Reply draft", self.generation, &self.reply, |s| {
-                    command(Command::Reply(s))
-                })
+                editor(
+                    REPLY,
+                    "Write a reply…",
+                    self.generation,
+                    &self.reply,
+                    |s| command(Command::Reply(s)),
+                )
                 .on_blur(command(Command::Blur(self.generation)))
                 .height(editor_height)
                 .control_style(ControlStyle {
+                    accessibility_label: Some("Reply draft".into()),
                     editor_reveal_below: controls_height,
                     ..appearance::outline(&appearance::theme(), appearance::theme().surface)
                 }),
@@ -572,17 +593,42 @@ impl Sidebar {
         let narrow = width < 600.;
         let busy = local.busy();
         const LIST_WIDTH: u16 = 292;
-        let split = bounds.width >= browse::SPLIT_WIDTH
-            && local.current().is_some()
-            && local.menu == Menu::None
+        let reading = local.current().is_some()
+            && local.inline_menu() == Menu::None
             && !busy
             && !local.loading
             && !local.failed
             && local.import.is_none();
+        let split = reading && bounds.width >= browse::SPLIT_WIDTH;
+        let leading = if sidebar {
+            0.
+        } else {
+            f64::from(self.title_inset)
+        } + if compact { 50. } else { 0. };
+        let header = split
+            || (cfg!(target_os = "macos") && reading && local.writable && width - leading >= 508.);
         let ask = self.can_append_workspace_prompt();
-        let mut bar = vec![self.dock_back(compact), heading("local-title", "Inbox")];
+        let title = if cfg!(target_os = "macos") && header && !split {
+            label("local-title", "Inbox").control_style(ControlStyle {
+                text: appearance::small_action(),
+                ..Default::default()
+            })
+        } else {
+            heading("local-title", "Inbox")
+        };
+        let mut bar = vec![self.dock_back(compact), title];
         let chat = || button("local-chat", "Chat", action(Event::Chat)).enabled(!busy);
-        if split {
+        if header && !split {
+            bar.insert(
+                1,
+                button(BACK, "Back", command(Command::Back))
+                    .height(32)
+                    .width(32)
+                    .icon(appearance::icon(icons::ARROW_LEFT, "").bytes)
+                    .accessibility("Back to Inbox"),
+            );
+        }
+        if header {
             bar.push(
                 chat()
                     .height(32)
@@ -591,26 +637,26 @@ impl Sidebar {
                     .accessibility("Return to chat"),
             );
         }
-        if split && local.writable {
-            let [ask, archive, more] = local.actions(local.current().expect("split reader"), ask);
+        if header && local.writable {
+            let [ask, archive, more] = local.actions(local.current().expect("open reader"), ask);
             bar.extend([
                 ask.control_style(panes::plain(icons::BOT))
                     .width(114)
                     .accessibility("Ask agent about this conversation"),
                 archive
-                    .control_style(ControlStyle {
+                    .control_style(action_style(ControlStyle {
                         border: Some(appearance::theme().surface),
                         radius: 7,
                         ..panes::plain(icons::ARCHIVE)
-                    })
+                    }))
                     .width(122),
                 more.height(32)
                     .width(34)
                     .icon(appearance::icon(icons::ELLIPSIS, "").bytes)
-                    .control_style(ControlStyle {
+                    .control_style(action_style(ControlStyle {
                         text: appearance::theme().body,
                         ..Default::default()
-                    })
+                    }))
                     .accessibility("More conversation actions"),
             ]);
         }
@@ -623,11 +669,11 @@ impl Sidebar {
                     .icon(appearance::icon(icons::CLOSE, "").bytes)
                     .accessibility("Close conversation"),
             );
-        } else if local.current().is_some() && !busy {
+        } else if !header && local.current().is_some() && !busy {
             bar.push(
                 control(
                     BACK,
-                    if local.menu == Menu::None {
+                    if local.inline_menu() == Menu::None {
                         "Back"
                     } else {
                         "Cancel"
@@ -636,7 +682,7 @@ impl Sidebar {
                 )
                 .width(74),
             );
-        } else if local.import.is_none() && !busy {
+        } else if !header && local.import.is_none() && !busy {
             let mut buttons = vec![];
             if self.dock.inbox.available() {
                 buttons.push(control("local-connected", "Email", Command::Connected));
@@ -657,15 +703,15 @@ impl Sidebar {
                 bar.extend(buttons.into_iter().map(|button| button.width(85)));
             }
         }
-        if !split {
-            bar.push(chat().width(60));
-        }
-        if split {
+        if header {
             body.insert(0, panes::separator());
+        } else {
+            bar.push(chat().width(60));
         }
         body.insert(
             0,
             row(bar)
+                .gap(if header && !split { 4 } else { 8 })
                 .height(if compact { 44 } else { 34 })
                 .center_items(),
         );
@@ -701,20 +747,29 @@ impl Sidebar {
                         .list(true, sidebar, self.dock.inbox.available())
                         .width(LIST_WIDTH),
                     spacer().width(1).background(appearance::theme().surface),
-                    local.detail(item, width - f64::from(LIST_WIDTH) - 65., ask, true, short),
+                    local.detail(item, width - f64::from(LIST_WIDTH) - 65., None, true, short),
                 ])
                 .gap(16)
             } else {
-                local.detail(item, width - 32., ask, false, short)
+                local.detail(item, width - 32., (!header).then_some(ask), false, short)
             }
         } else {
             local.list(narrow, sidebar, false)
         });
         let pane = column(body).padding_xy(16, 8).gap(8);
-        row(sidebar
-            .then(|| self.sidebar_with_controls(false, split.then(|| local.folders())))
-            .into_iter()
-            .chain([pane]))
-        .gap(0)
+        let navigation = sidebar.then(|| {
+            let folders = if cfg!(target_os = "macos") && reading {
+                Some(
+                    local
+                        .folders()
+                        .scroll_y("local-folders-scroll", 268)
+                        .scroll_label("Inbox folders"),
+                )
+            } else {
+                split.then(|| local.folders())
+            };
+            self.sidebar_with_controls(false, folders)
+        });
+        row(navigation.into_iter().chain([pane])).gap(0)
     }
 }
