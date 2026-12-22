@@ -42,6 +42,7 @@ struct LinkedFixture {
     thread: Option<ThreadId>,
     reconnected: bool,
     sent: Option<String>,
+    shown: bool,
     project: Option<ThreadId>,
     state: Option<TaskState>,
 }
@@ -231,13 +232,23 @@ impl Host for Fake {
                     }
                     .into(),
                 }];
-                if let Some(text) = self.1.lock().expect("linked fixture").sent.clone() {
+                let mut shared = self.1.lock().expect("linked fixture");
+                if let Some(text) = shared.sent.clone() {
                     messages.push(LinkedThreadMessage {
                         key: "3".into(),
                         assistant: false,
                         text,
-                    })
+                    });
+                    if shared.shown {
+                        messages.push(LinkedThreadMessage {
+                            key: "4".into(),
+                            assistant: true,
+                            text: "Release build verified.".into(),
+                        })
+                    }
+                    shared.shown = true;
                 }
+                drop(shared);
                 Ok(Content::WithReply(Box::new(Content::Scheduled(
                     LinkedThreadPage {
                         thread,
@@ -320,6 +331,7 @@ enum Step {
     Earlier,
     Reconnected,
     Sent,
+    Updated,
     New,
     Models,
     Started,
@@ -340,7 +352,9 @@ fn advance(step: Step, directory: &Path) -> Option<Step> {
         Step::Models => "linked-options",
         Step::Started => "linked-review",
         Step::Running => "linked-stop",
-        Step::History | Step::Earlier | Step::Reconnected | Step::Sent => "linked-history",
+        Step::History | Step::Earlier | Step::Reconnected | Step::Sent | Step::Updated => {
+            "linked-history"
+        }
     };
     if find_control(window, ready).is_none() {
         return Some(step);
@@ -462,7 +476,25 @@ fn advance(step: Step, directory: &Path) -> Option<Step> {
                 .string()
                 .to_string();
             assert!(history.contains(message) && history.contains("Check the simulator build."));
+            assert!(!history.contains("Release build verified."));
             capture(window, directory, "linked-sent");
+            replace(&editor(), "Which build number?");
+            Some(Step::Updated)
+        }
+        Step::Updated => {
+            let history = control(window, "linked-history")
+                .downcast::<NSTextView>()
+                .expect("history")
+                .string()
+                .to_string();
+            if !history.contains("Release build verified.") {
+                return Some(step);
+            }
+            assert_eq!(history.matches(message).count(), 1);
+            assert!(history.contains("Check the simulator build."));
+            assert_eq!(editor().string().to_string(), "Which build number?");
+            capture(window, directory, "linked-updated");
+            replace(&editor(), "");
             esc();
             press(window, "linked-new-thread");
             Some(Step::New)

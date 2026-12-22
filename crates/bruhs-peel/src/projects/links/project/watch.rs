@@ -4,8 +4,23 @@ use std::time::Duration;
 pub(super) const WATCH: &str = "linked-follow";
 
 impl Page {
-    pub(in super::super) fn follow_project(&self, cx: &mut Context<Action>) {
-        if self.project_target().is_some() && self.controls.active() && !self.draft.fresh {
+    fn following_history(&self) -> bool {
+        if self.history.is_none() || !matches!(self.level, Level::History) || self.draft.fresh {
+            return false;
+        }
+        match self.projects[self.project].threads[self.thread] {
+            Thread::Scheduled { .. } => cfg!(target_os = "macos"),
+            Thread::Project(_) => self.draft.allowed() && self.controls.active(),
+        }
+    }
+
+    pub(in super::super) fn pause_following(&mut self, cx: &mut Context<Action>) {
+        self.controls.watcher = Arc::new(());
+        cx.cancel(WATCH);
+    }
+
+    pub(in super::super) fn follow_history(&self, cx: &mut Context<Action>) {
+        if self.following_history() {
             cx.after(
                 WATCH,
                 Duration::from_secs(5),
@@ -25,7 +40,7 @@ impl Page {
     ) {
         if !token.ptr_eq(&Arc::downgrade(&self.controls.watcher))
             || self.pending.is_some()
-            || self.project_target().is_none()
+            || !self.following_history()
         {
             return;
         }
@@ -34,7 +49,7 @@ impl Page {
             || self.draft.reviewing()
             || self.draft.sending()
         {
-            self.follow_project(cx);
+            self.follow_history(cx);
             return;
         }
         let source = self.sources[self.source].clone();
@@ -57,7 +72,7 @@ impl Page {
                 self.error = Some(message);
                 self.rebuild(cx);
             }
-            self.follow_project(cx);
+            self.follow_history(cx);
         } else {
             let request = self.request(None);
             cx.latest(WATCH, move || {

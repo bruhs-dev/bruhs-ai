@@ -623,7 +623,7 @@ impl Page {
                 }
                 self.error = None;
                 self.rebuild(cx);
-                self.follow_project(cx);
+                self.follow_history(cx);
                 return false;
             }
             Change::Loaded(weak, result) => {
@@ -651,7 +651,7 @@ impl Page {
                         self.error = Some(e);
                     }
                     self.rebuild(cx);
-                    self.follow_project(cx);
+                    self.follow_history(cx);
                 }
                 return false;
             }
@@ -710,6 +710,7 @@ impl Page {
             }
             _ => return false,
         };
+        self.pause_following(cx);
         self.error = None;
         let source = self.sources[self.source].clone();
         let owner = Arc::new(());
