@@ -1,4 +1,3 @@
-//! A saved task can have its own conversation even when recent runs are empty.
 use super::*;
 use bruhs_models::{
     crew::{composer_block, may_have_more, task_transcript, TranscriptItem},
