@@ -300,6 +300,7 @@ impl Mounted {
         match &self.widget {
             Widget::Button(button) => button.setEnabled(false),
             Widget::Group(group) => group.detach(),
+            Widget::Document(doc) => doc.remember_position(),
             #[cfg(feature = "reference-appkit")]
             Widget::Drawn(view) => view.detach(),
             _ => {}

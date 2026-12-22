@@ -779,6 +779,8 @@ impl Sidebar {
                 .panel(bounds, f64::from(p.width))
                 .unwrap_or_else(spacer),
             Tool::Files => self.files_and_data(),
+            #[cfg(target_os = "macos")]
+            Tool::File => p.file_reader(),
             Tool::Tasks => p.task_list(),
             Tool::Pull => p.pull.as_ref().expect("opened review").view(p.width),
             Tool::Preview => p.preview.view(p.width),

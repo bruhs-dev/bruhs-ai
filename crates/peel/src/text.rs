@@ -5,6 +5,8 @@ use std::{
     rc::Rc,
 };
 
+mod position;
+pub use position::ReadingPosition;
 mod actions;
 pub use actions::{InlineButton, TextAction};
 
@@ -194,6 +196,7 @@ impl DocumentId {
 
 #[derive(Default)]
 struct Storage {
+    position: Option<ReadingPosition>,
     identity: DocumentId,
     last: Option<Fragment>,
     pending: Option<TextSnapshot>,

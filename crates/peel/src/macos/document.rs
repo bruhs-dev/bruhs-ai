@@ -11,6 +11,7 @@ mod jump;
 #[cfg(feature = "webview")]
 mod media;
 pub(super) mod outline;
+mod position;
 mod snippets;
 
 define_class!(
@@ -708,6 +709,11 @@ impl Document {
             return None;
         }
         let previous = shown.as_ref().filter(|prev| next.same_document(prev));
+        if previous.is_none() {
+            if let Some(old) = shown.as_ref() {
+                self.remember_text(old);
+            }
+        }
         let visible = self.scroll.documentVisibleRect();
         let selection = text.selectedRange();
         let focus = previous.and_then(|_| self.focused_press(actions));
@@ -924,7 +930,9 @@ impl Document {
             self.view.scrollPoint(NSPoint::new(x, bottom.max(0.)));
         } else if let Some((at, offset)) = restore {
             text.scrollRangeToVisible(NSRange::new(at, 0));
-            if let Some(y) = self.line_y(at) {
+            if next.reading_position().is_some() {
+                self.place_line(at, x, offset);
+            } else if let Some(y) = self.line_y(at) {
                 self.view.scrollPoint(NSPoint::new(x, y - offset));
             }
         }
@@ -935,6 +943,9 @@ impl Document {
             snippets::set(&self.view, next, self.overlay);
         }
         self.reveal(next, style, !unchanged);
+        if previous.is_none() && style.is_none_or(|s| s.search_match.is_none()) {
+            self.restore_position(next, horizontal);
+        }
         *shown = Some(next.clone());
         edited
     }

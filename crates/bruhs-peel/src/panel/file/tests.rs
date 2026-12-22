@@ -1049,3 +1049,72 @@ fn panel_files_wraps_project_errors_at_a_narrow_width() {
     );
     assert!(node.control.name().contains("Trust"));
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn panel_file_links_name_the_requested_lines_and_flag_a_partial_range() {
+    let mut app = model(&Arc::new(Host::default()));
+    app.panel.root = app.threads[&app.current].project;
+    app.panel.checkout = app.threads[&app.current].reply.project_path().into();
+    app.panel.file = Some(OpenFile::Project("src/lib.rs".into(), Some((2, 8))));
+    let mut ui = Session::new(app, 1280., 760.);
+    ui.dispatch(Action::Panel(Event::Open(Tool::File)));
+    ui.dispatch(Action::Panel(Event::Loaded(Arc::new(Ok(Page::Source {
+        body: "🍊\r\nline\nend".into(),
+        note: "This preview shows the first 256 KiB.".into(),
+    })))));
+    assert!(
+        ui.node("panel-path")
+            .expect("file label")
+            .control
+            .name()
+            .contains("src/lib.rs:2–8"),
+        "The file header lost the linked line range"
+    );
+    let note = ui
+        .node("panel-note")
+        .expect("linked file note")
+        .control
+        .name();
+    assert!(
+        note.contains("outside") && note.contains("256 KiB"),
+        "Partial line links must disclose missing lines"
+    );
+    let Control::Document {
+        style: Some(style),
+        text,
+        ..
+    } = &ui.node("panel-content").expect("source").control
+    else {
+        panic!("file document")
+    };
+    assert_eq!(text.text(), "🍊\r\nline\nend");
+    assert_eq!(style.search_match, Some(3..11));
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn panel_file_reader_keeps_both_html_notices_visible_in_the_narrow_panel() {
+    let mut app = model(&Arc::new(Host::default()));
+    app.panel.root = app.threads[&app.current].project;
+    app.panel.checkout = app.threads[&app.current].reply.project_path().into();
+    app.panel.file = Some(OpenFile::Project("src/notes.html".into(), None));
+    let mut ui = Session::new(app, 768., 740.);
+    ui.dispatch(Action::Panel(Event::Open(Tool::File)));
+    let message =
+        "Scripts and neighboring files are not loaded. This preview shows the first 256 KiB.";
+    ui.dispatch(Action::Panel(Event::Loaded(Arc::new(Ok(Page::Source {
+        body: "<script>ignored()</script>".into(),
+        note: message.into(),
+    })))));
+    let note = ui.node("panel-note").expect("HTML preview notice");
+    let Control::Label { style, .. } = &note.control else {
+        panic!("notice")
+    };
+    assert!(
+        style.as_ref().is_some_and(|s| s.wrap_label) && note.bounds.height > 32.,
+        "The compact file reader clips the truncation and safety notices"
+    );
+    assert_eq!(note.control.name(), message);
+    assert!(ui.node("panel-content").expect("source").bounds.height > 128.);
+}

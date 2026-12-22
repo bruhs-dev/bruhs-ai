@@ -53,10 +53,21 @@ impl Backend for Preview {
             panic!("Unexpected project read")
         };
         assert!(valid(&path));
-        assert_eq!(
-            Path::new(&path).file_name().expect("private fixture name"),
-            FILES[0].0
-        );
+        let name = Path::new(&path).file_name().expect("private fixture name");
+        if name == "map.png" {
+            let bytes = fs::read(&path).expect("fixture PNG");
+            let (asset, _) =
+                bruhs_models::whiteboard::AssetPayload::from_bytes(&bytes).expect("image");
+            return Ok(Page::Image(bruhs_peel::panel::Image {
+                bytes: bytes.into(),
+                width: asset.width,
+                height: asset.height,
+            }));
+        }
+        if name == "Report.pdf" {
+            return Ok(Page::FilePath("/fixture/Orchard/Report.pdf".into()));
+        }
+        assert_eq!(name, FILES[0].0);
         Ok(Page::Source {
             body: fs::read_to_string(path).expect("read private fixture"),
             note: String::new(),
@@ -190,21 +201,86 @@ impl Fixture {
                 assert!(w.firstResponder().as_deref() == Some(&*draft(w)));
                 assert_eq!(draft(w).selectedRange(), NSRange::new(5, 2));
                 assert_eq!(draft(w).string().to_string(), TEXT);
-                press(w, "remove-file");
-                if self.scene == "single" {
-                    assert!(find_control(w, "file-name").is_none());
-                } else if error {
-                    assert_eq!(label("file-name"), "Open window.png");
-                } else {
-                    assert_eq!(label("file-name"), "Open map.png");
+                if self.scene == "multi" {
+                    press(w, "file-name-2");
+                    return Some(7);
                 }
-                assert!(w.firstResponder().as_deref() == Some(&*draft(w)));
-                assert_eq!(draft(w).string().to_string(), TEXT);
-                return None;
+                return self.remove(w, error, TEXT);
+            }
+            7 => {
+                let Some(view) = find_control(w, "panel-image") else {
+                    return Some(7);
+                };
+                assert_eq!(
+                    view.accessibilityLabel().expect("image name").to_string(),
+                    "map.png"
+                );
+                let size = view.frame().size;
+                println!("Wide image {size:?}");
+                assert!(size.height > 400. && (size.height - size.width).abs() <= 1.);
+                capture(w, &self.output, "image");
+                w.setContentSize(NSSize::new(768., 820.));
+            }
+            8 => {
+                let frame = control(w, "panel-image").frame();
+                println!("Compact image {:?}", frame.size);
+                assert!((frame.size.height - frame.size.width).abs() <= 1.);
+                capture(w, &self.output, "image-compact");
+                w.setContentSize(NSSize::new(1280., 820.));
+                assert!(shortcut(w, "w", 13, false));
+                press(w, "file-name-3");
+            }
+            9 => {
+                let Some(view) = find_control(w, "panel-content") else {
+                    return Some(9);
+                };
+                let path = view.downcast::<objc2_app_kit::NSTextView>().expect("path");
+                assert_eq!(path.string().to_string(), "/fixture/Orchard/Report.pdf");
+                assert!(path
+                    .accessibilityLabel()
+                    .expect("document")
+                    .to_string()
+                    .contains("Report.pdf"));
+                assert!(path.isSelectable());
+                capture(w, &self.output, "binary");
+                w.setContentSize(NSSize::new(768., 820.));
+            }
+            10 => {
+                let path = control(w, "panel-content")
+                    .downcast::<objc2_app_kit::NSTextView>()
+                    .expect("compact path");
+                assert!(path.isSelectable());
+                assert!(path.visibleRect().size.height > 0.);
+                capture(w, &self.output, "binary-compact");
+                w.setContentSize(NSSize::new(1280., 820.));
+            }
+            11 => {
+                assert!(shortcut(w, "w", 13, false));
+                assert_eq!(draft(w).selectedRange(), NSRange::new(5, 2));
+                return self.remove(w, error, TEXT);
             }
             _ => unreachable!(),
         }
         Some(index + 1)
+    }
+
+    fn remove(&self, w: &objc2_app_kit::NSWindow, error: bool, text: &str) -> Option<usize> {
+        let label = |key| {
+            NSAccessibility::accessibilityLabel(&*control(w, key))
+                .expect("attachment name")
+                .to_string()
+        };
+        press(w, "remove-file");
+        if self.scene == "single" {
+            assert!(find_control(w, "file-name").is_none());
+        } else if error {
+            assert_eq!(label("file-name"), "Open window.png");
+        } else {
+            assert_eq!(label("file-name"), "Open map.png");
+        }
+        assert!(w.firstResponder().as_deref() == Some(&*draft(w)));
+        assert_eq!(draft(w).string().to_string(), text);
+        None
     }
 }
 
@@ -224,6 +300,9 @@ pub(super) fn run(output: PathBuf, scene: String) -> std::io::Result<()> {
         let path = uploads.join(name);
         let mut bytes = b"Check irrigation near the orchard.".to_vec();
         bytes.resize(size, b' ');
+        if name == "map.png" {
+            bytes = include_bytes!("../../assets/brand@3x.png").to_vec();
+        }
         fs::write(&path, bytes)?;
         saved.push(serde_json::json!({"name":name,"path":path}));
     }

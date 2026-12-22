@@ -50,6 +50,9 @@ pub struct Entry {
 pub enum Page {
     Folder(Vec<Entry>),
     Image(Image),
+    /// A binary file with no text preview. The path remains selectable.
+    #[cfg(target_os = "macos")]
+    FilePath(String),
     Source {
         body: String,
         note: String,
@@ -270,6 +273,10 @@ pub(super) struct Panel {
     checkout: String,
     directory: String,
     file: Option<OpenFile>,
+    #[cfg(target_os = "macos")]
+    reading: Option<peel::ReadingPosition>,
+    #[cfg(target_os = "macos")]
+    path_only: bool,
     image: Option<Image>,
     file_match: Option<std::ops::Range<usize>>,
     review: diff::Review,
@@ -393,6 +400,10 @@ impl Panel {
         self.document = None;
         self.image = None;
         self.file_match = None;
+        #[cfg(target_os = "macos")]
+        {
+            self.path_only = false;
+        }
         self.tasks = None;
         #[cfg(target_os = "macos")]
         {
@@ -407,14 +418,31 @@ impl Panel {
     fn loaded(&mut self, result: &Result<Page, String>) {
         self.busy = false;
         match result {
-            Err(reason) => self.error = Some(reason.clone()),
+            Err(reason) => {
+                #[cfg(target_os = "macos")]
+                if self.active == Tool::File {
+                    self.reading = None;
+                }
+                self.error = Some(reason.clone());
+            }
             Ok(Page::Folder(entries)) => {
                 self.folder_rows(entries);
                 if self.entries.is_empty() {
                     self.note = "This folder is empty.".into();
                 }
             }
-            Ok(Page::Image(image)) => self.image = Some(image.clone()),
+            Ok(Page::Image(image)) => {
+                #[cfg(target_os = "macos")]
+                {
+                    self.reading = None;
+                }
+                self.image = Some(image.clone());
+            }
+            #[cfg(target_os = "macos")]
+            Ok(Page::FilePath(path)) => self.file_path(path),
+            #[cfg(target_os = "macos")]
+            Ok(Page::Source { body, note }) => self.file_source(body, note),
+            #[cfg(not(target_os = "macos"))]
             Ok(Page::Source { body, note }) => {
                 self.note = note.clone();
                 if let Some((first, last)) = self.file.as_ref().and_then(OpenFile::lines) {
@@ -539,28 +567,9 @@ fn patch_code(
     (doc, actions.into())
 }
 
+#[cfg(any(test, not(target_os = "macos")))]
 fn source_range(body: &str, first: u32, last: u32) -> Option<std::ops::Range<usize>> {
-    if first == 0 || first > last {
-        return None;
-    }
-    let mut lines = body.split_inclusive('\n');
-    let mut start = 0;
-    for _ in 1..first {
-        start += lines.next()?.chars().count();
-    }
-    let mut end = start;
-    for number in first..=last {
-        let Some(line) = lines.next() else { break };
-        let content = line.trim_end_matches(['\r', '\n']);
-        end += if number == last && !content.is_empty() {
-            content
-        } else {
-            line
-        }
-        .chars()
-        .count();
-    }
-    (start < end).then_some(start..end)
+    file::source_extent(body, first, last).0
 }
 
 impl Sidebar {
@@ -572,7 +581,8 @@ impl Sidebar {
         cx: &mut Context<Action>,
     ) {
         self.panel_project_changed(cx);
-        self.panel.file = Some(OpenFile::Project(path.into(), Some((first, last))));
+        self.panel
+            .select_file(Some(OpenFile::Project(path.into(), Some((first, last)))));
         self.show_tool(Tool::File, cx);
     }
 
@@ -613,7 +623,7 @@ impl Sidebar {
         p.root = root;
         checkout.clone_into(&mut p.checkout);
         p.directory.clear();
-        p.file = None;
+        p.select_file(None);
         p.tabs.retain(|tool| *tool != Tool::File);
         if p.active == Tool::File {
             p.active = Tool::Files;
@@ -825,7 +835,7 @@ impl Sidebar {
                     self.panel.forget_pull(cx);
                 }
                 if tool == Tool::File {
-                    self.panel.file = None;
+                    self.panel.select_file(None);
                 }
                 if self.panel.active == tool {
                     self.show_tool(self.panel.tabs.last().copied().unwrap_or_default(), cx);
@@ -907,7 +917,8 @@ impl Sidebar {
                     self.panel.directory = path.clone();
                     self.read_panel(cx);
                 } else {
-                    self.panel.file = Some(OpenFile::Project(path.clone(), None));
+                    self.panel
+                        .select_file(Some(OpenFile::Project(path.clone(), None)));
                     self.show_tool(Tool::File, cx);
                 }
             }

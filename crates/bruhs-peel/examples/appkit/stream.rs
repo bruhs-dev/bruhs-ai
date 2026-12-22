@@ -162,6 +162,9 @@ fn check() {
 }
 
 pub(crate) fn run() -> std::io::Result<()> {
+    if super::mac::background() {
+        peel::assume_key_window(true);
+    }
     let mut transcript = Transcript(TextBuffer::default(), false);
     for _ in 0..ROWS {
         transcript.append();

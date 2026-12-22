@@ -2,6 +2,9 @@
 mod api;
 #[path = "panel/database.rs"]
 mod database;
+#[cfg(all(test, target_os = "macos"))]
+#[path = "panel/reader_tests.rs"]
+mod reader_tests;
 use super::{AppState, Arc, Handle, Path};
 use bruhs_peel::panel::{Backend, Entry, Image, Page, Read, Snapshot, Task};
 use std::{future::Future, pin::Pin};
@@ -54,6 +57,10 @@ fn preview(actual: &Path) -> Result<Page, String> {
             width: image.width,
             height: image.height,
         }));
+    }
+    #[cfg(target_os = "macos")]
+    if file.text.is_none() {
+        return Ok(Page::FilePath(file.path));
     }
     let mut notes = Vec::new();
     if file.kind == FileKind::Html {
