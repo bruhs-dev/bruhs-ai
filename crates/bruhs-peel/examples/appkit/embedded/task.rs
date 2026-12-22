@@ -16,8 +16,8 @@ const RUN: &str = "Review the orchard summary";
 const HANDOFF: &str = "fixture-handoff";
 const TASK: &str = "fixture-run";
 const STAGE: &str = "Working · Orchard";
-const UI: &str = include_str!("../../../../bruhs-server/src/routes/workbench.html");
-const COORDINATION: &str =
+pub(super) const UI: &str = include_str!("../../../../bruhs-server/src/routes/workbench.html");
+pub(super) const COORDINATION: &str =
     include_str!("../../../../bruhs-server/src/routes/coordination/remote.html");
 
 #[derive(Default)]
@@ -200,7 +200,7 @@ pub(super) enum Phase {
     Finish,
 }
 
-fn page(w: &NSWindow) -> Retained<WKWebView> {
+pub(super) fn page(w: &NSWindow) -> Retained<WKWebView> {
     control(w, "workbench-page")
         .downcast()
         .expect("embedded Workbench")
@@ -214,7 +214,7 @@ fn inspect(w: &NSWindow, base: &Url, action: &str) {
     }
 }
 
-fn snapshot(w: &NSWindow, path: PathBuf) {
+pub(super) fn snapshot(w: &NSWindow, path: PathBuf) {
     let done = block2::RcBlock::new(move |image: *mut NSImage, _: *mut NSError| {
         // SAFETY: The snapshot stays alive throughout this WebKit completion.
         let Some(rep) = unsafe { image.as_ref() }

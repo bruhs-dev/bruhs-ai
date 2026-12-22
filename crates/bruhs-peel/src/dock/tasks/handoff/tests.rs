@@ -653,3 +653,49 @@ fn task_handoff_keeps_the_selected_title_visible_beside_the_compact_panel() {
         }
     }
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn returning_from_a_task_run_restores_the_owner_page_revision_and_route() {
+    let host = Arc::new(Fake {
+        run: Some((run_id(), "Running in /repo".into())),
+        ..Fake::default()
+    });
+    let mut ui = window(Some(host.clone()));
+    let page = |ui: &Session<Sidebar>| {
+        let Control::WebView { url, revision, .. } = &ui.node("workbench-page").unwrap().control
+        else {
+            panic!("Expected embedded Workbench")
+        };
+        (url.clone(), *revision)
+    };
+    assert!(ui.input("apps", Input::Activate));
+    assert!(ui.input("apps-list", Input::Open(12)));
+    assert!(ui.input("workbench-refresh", Input::Activate));
+    let original = page(&ui);
+    assert!(ui.input("workbench-chat", Input::Activate));
+    open_task(&mut ui);
+    assert!(ui.input(STATUS, Input::Activate));
+    settle(&mut ui);
+    assert!(ui.input(RESULT, Input::Activate));
+    settle(&mut ui);
+    assert!(page(&ui).0.ends_with("#handoff=run-7"));
+    assert!(ui.input("workbench-refresh", Input::Activate));
+    assert!(ui.input("workbench-task", Input::Activate));
+    settle(&mut ui);
+    assert_eq!(ui.take_focus(), Some(STATUS));
+    assert!(ui.shortcut(peel::Shortcut::character('k', false, false), Some(STATUS)));
+    assert!(ui.input(
+        "command-query",
+        Input::Edit("agents, delivery, verification".into())
+    ));
+    assert!(ui.input("command-query", Input::Activate));
+    assert_eq!(
+        page(&ui),
+        original,
+        "Reviewing a task run replaced the owner Workbench page"
+    );
+    assert!(ui.node("workbench-task").is_none());
+    assert!(host.opened.lock().unwrap().is_empty());
+    assert!(host.prepared.lock().unwrap().is_empty());
+}

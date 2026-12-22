@@ -8,7 +8,7 @@ const CREATE: Key = "workbench-create";
 
 #[derive(Clone)]
 pub(crate) enum Edit {
-    Refresh,
+    Refresh(u64),
     Task(u64),
     Cancel,
     Confirm,
@@ -21,12 +21,24 @@ fn edit(change: Edit) -> Action {
 
 #[derive(Default)]
 pub(super) struct Workbench {
+    owner: EmbeddedPage,
+    task: Option<Box<TaskPage>>,
+    navigation: u64,
+    review: Option<Review>,
+}
+
+#[derive(Default)]
+struct EmbeddedPage {
     #[cfg(target_os = "macos")]
     session: peel::WebSession,
     address: String,
-    task: Option<(u64, String)>,
     revision: u64,
-    review: Option<Review>,
+}
+
+struct TaskPage {
+    key: u64,
+    id: String,
+    page: EmbeddedPage,
 }
 
 struct Review {
@@ -110,14 +122,38 @@ impl Workbench {
         })
     }
 
+    fn show(&mut self, address: String, task: Option<(u64, String)>) {
+        self.navigation += 1;
+        if self.owner.address.split('#').next() != address.split('#').next() {
+            self.owner = EmbeddedPage::default();
+        }
+        self.task = if let Some((key, id)) = task {
+            Some(Box::new(TaskPage {
+                key,
+                id,
+                page: EmbeddedPage {
+                    address,
+                    ..Default::default()
+                },
+            }))
+        } else {
+            if self.owner.address != address {
+                self.owner.address = address;
+                self.owner.revision += 1;
+            }
+            None
+        };
+    }
+
     #[cfg(target_os = "macos")]
     fn surface(&self) -> View<Action> {
+        let page = self.task.as_ref().map_or(&self.owner, |task| &task.page);
         peel::web_view(
             "workbench-page",
             "Workbench",
-            &self.session,
-            &self.address,
-            self.revision,
+            &page.session,
+            &page.address,
+            page.revision,
         )
     }
 
@@ -186,13 +222,7 @@ impl Sidebar {
         self.compact_detail = true;
         self.dock.page = Page::Workbench;
         let workbench = &mut self.dock.workbench;
-        #[cfg(target_os = "macos")]
-        if task.is_some() || workbench.task.is_some() {
-            workbench.session = peel::WebSession::default();
-            workbench.revision += 1;
-        }
-        workbench.address = address;
-        workbench.task = task;
+        workbench.show(address, task);
         cx.focus(if workbench.task.is_some() {
             "workbench-task"
         } else {
@@ -208,7 +238,7 @@ impl Sidebar {
                 button(
                     "workbench-task",
                     "Back to task",
-                    edit(Edit::Task(workbench.revision)),
+                    edit(Edit::Task(workbench.navigation)),
                 )
                 .width(110),
             );
@@ -218,7 +248,14 @@ impl Sidebar {
         } else {
             buttons.push(spacer());
         }
-        buttons.push(button("workbench-refresh", "Refresh", edit(Edit::Refresh)).width(76));
+        buttons.push(
+            button(
+                "workbench-refresh",
+                "Refresh",
+                edit(Edit::Refresh(workbench.navigation)),
+            )
+            .width(76),
+        );
         if !compact || workbench.task.is_none() {
             buttons.push(button("workbench-chat", "Chat", action(Event::Chat)).width(52));
         }
@@ -324,21 +361,35 @@ impl Sidebar {
     }
 
     pub(super) fn workbench_event(&mut self, change: Edit, cx: &mut Context<Action>) {
-        if let Edit::Task(revision) = change {
+        if let Edit::Task(navigation) = change {
             if self.dock.page == Page::Workbench
                 && !self.dock.open()
-                && self.dock.workbench.revision == revision
+                && self.dock.workbench.navigation == navigation
             {
-                if let Some((key, id)) = self.dock.workbench.task.take() {
+                if let Some(task) = self.dock.workbench.task.take() {
                     self.enter_tasks(cx);
-                    self.return_to_handoff(key, &id, cx);
+                    self.return_to_handoff(task.key, &task.id, cx);
                 }
             }
             return;
         }
-        if matches!(change, Edit::Refresh) && self.dock.page == Page::Workbench && !self.dock.open()
-        {
-            self.dock.workbench.revision += 1;
+        if let Edit::Refresh(navigation) = change {
+            if self.dock.page == Page::Workbench
+                && !self.dock.open()
+                && self.dock.workbench.navigation == navigation
+            {
+                let Some(base) = self.workbench_url() else {
+                    return;
+                };
+                let workbench = &mut self.dock.workbench;
+                let page = workbench
+                    .task
+                    .as_mut()
+                    .map_or(&mut workbench.owner, |task| &mut task.page);
+                if page.address.split('#').next() == Some(base.as_str()) {
+                    page.revision += 1;
+                }
+            }
             return;
         }
         let Some(review) = self.dock.workbench.review.as_ref() else {
@@ -388,7 +439,6 @@ impl Sidebar {
                 match result {
                     Ok(()) => {
                         self.dock.workbench.review = None;
-                        self.dock.workbench.revision += 1;
                         self.open_workbench(cx);
                         cx.announce("Task started in Workbench. The original chat is kept.");
                     }
