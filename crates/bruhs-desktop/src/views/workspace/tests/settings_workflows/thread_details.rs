@@ -469,7 +469,30 @@ fn agenda_peel_matches_desktop_all_day_event_and_reopens_notes(cx: &mut gpui::Te
     assert!(ui.input("agenda-title", Input::Edit("Leap day 🍊".into())));
     assert!(ui.input("agenda-body", Input::Edit("Plan".into())));
     assert!(ui.input("event-start", Input::Edit("2028-02-29T09:15".into())));
-    for key in ["event-all-day", "pandan", "agenda-save", "calendar-day"] {
+    assert!(ui.input("event-all-day", Input::Activate));
+    if cfg!(target_os = "macos") {
+        let index = bruhs_ui::calendar::EVENT_COLOR_OPTIONS
+            .iter()
+            .position(|&(id, _)| id == "pandan")
+            .unwrap();
+        assert!(ui.input("event-color-select", Input::Activate));
+        assert_eq!(ui.take_focus(), Some("event-color-options"));
+        assert!(ui.input(
+            "event-color-options",
+            Input::Open(u64::try_from(index).unwrap())
+        ));
+        assert_eq!(ui.take_focus(), Some("event-color-select"));
+        assert_eq!(
+            ui.node("event-color-select")
+                .unwrap()
+                .control
+                .accessibility_label(),
+            Some("Event color, Pandan")
+        );
+    } else {
+        assert!(ui.input("pandan", Input::Activate));
+    }
+    for key in ["agenda-save", "calendar-day"] {
         assert!(ui.input(key, Input::Activate), "{key}");
     }
     click_debug_selector(cx, "desktop-calendar-scheduling");
