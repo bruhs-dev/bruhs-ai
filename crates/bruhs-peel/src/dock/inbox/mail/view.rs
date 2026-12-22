@@ -299,7 +299,7 @@ impl Composer {
             .height(182),
         );
         if !self.files.is_empty() {
-            self.file_controls(&mut content, narrow);
+            self.file_controls(&mut content, width);
         }
         content.push(spacer());
         parts.push(center(

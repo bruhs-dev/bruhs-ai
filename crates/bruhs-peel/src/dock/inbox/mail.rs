@@ -98,6 +98,7 @@ pub enum FileChange {
 
 #[derive(Clone)]
 pub struct Attachment {
+    pub uploaded: bool,
     pub id: String,
     pub name: String,
     pub size: u64,
@@ -161,8 +162,7 @@ pub(crate) enum Event {
     Recover(Recovery, String),
     Attach(u64),
     Picked(u64, Option<Vec<std::path::PathBuf>>),
-    File(bool),
-    Remove(u64, String),
+    Remove(u64, usize, String),
     Back,
     Done(Arc<InboxData>),
 }
@@ -185,7 +185,6 @@ pub(super) struct Composer {
     error: Option<String>,
     closing: bool,
     files: Vec<Attachment>,
-    file: usize,
     picking: bool,
 }
 
@@ -234,6 +233,7 @@ impl Composer {
 
     fn reviewable(&self) -> bool {
         self.editable()
+            && self.files.iter().all(|file| file.uploaded)
             && self.pending.is_none()
             && !self.changed
             && self
@@ -308,7 +308,6 @@ impl Composer {
             }
             if let Some(output) = result {
                 self.files.clone_from(&output.files);
-                self.file = self.file.min(self.files.len().saturating_sub(1));
             }
             let mut next = draft.clone();
             if self.changed {
@@ -369,6 +368,18 @@ impl Composer {
                     "mail-write-body"
                 });
             }
+        }
+        if visible
+            && self.editable()
+            && matches!(
+                sent,
+                Operation::Files {
+                    change: FileChange::Remove(_),
+                    ..
+                }
+            )
+        {
+            cx.focus("mail-attach");
         }
         let close = self.closing && !self.changed;
         self.closing = false;
@@ -452,16 +463,9 @@ impl Composer {
                     self.error = Some("Close the other file chooser and try again.".into());
                 }
             }
-            Event::File(next) if !self.files.is_empty() => {
-                self.file = if next {
-                    (self.file + 1).min(self.files.len() - 1)
-                } else {
-                    self.file.saturating_sub(1)
-                };
-            }
-            Event::Remove(generation, id)
+            Event::Remove(generation, index, id)
                 if self.generation == generation
-                    && self.files.get(self.file).is_some_and(|f| f.id == id) =>
+                    && self.files.get(index).is_some_and(|f| f.id == id) =>
             {
                 self.files_change(FileChange::Remove(id), service, cx);
             }
@@ -642,7 +646,6 @@ impl Inbox {
                 error: None,
                 closing: false,
                 files: vec![],
-                file: 0,
                 picking: false,
             };
             if matches!(entry, Entry::Drafts) {

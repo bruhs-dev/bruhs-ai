@@ -236,6 +236,7 @@ impl Worker<'_> {
             .files
             .iter()
             .map(|file| mail::Attachment {
+                uploaded: file.server.is_some(),
                 id: file.id.clone(),
                 name: file.file_name.clone(),
                 size: file.size_bytes,

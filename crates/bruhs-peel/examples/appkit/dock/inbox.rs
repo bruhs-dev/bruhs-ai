@@ -259,9 +259,9 @@ fn inbox_step(step: usize, captures: Option<std::path::PathBuf>) {
                         assert_eq!(list.selectedRow(), 1);
                         press(&window,"mail-drafts");
                     }
-                    10|13|16 => {
+                    10|13|16|19 => {
                         let list=control(&window,"mail-draft-list").downcast::<objc2_app_kit::NSTableView>().expect("saved drafts");
-                        assert_eq!(list.numberOfRows(),3);
+                        assert_eq!(list.numberOfRows(),4);
                         assert!(window.firstResponder().as_deref()==Some(&*list));
                         let index=(step-10)/3;
                         list.selectRowIndexes_byExtendingSelection(&objc2_foundation::NSIndexSet::indexSetWithIndex(index),false);
@@ -272,6 +272,7 @@ fn inbox_step(step: usize, captures: Option<std::path::PathBuf>) {
                         assert!(find_control(&window,"mail-attach").is_none());
                         let name=control(&window,"mail-file-name").downcast::<NSTextField>().expect("attachment");
                         assert!(name.stringValue().to_string().contains("sample.txt"));
+                        check_file(&window,false,true);
                         save(if step==11 {"queued.png"}else{"uncertain.png"});
                         press(&window,if step==11 {"mail-cancel-send"}else{"mail-check-sent"});
                     }
@@ -302,6 +303,20 @@ fn inbox_step(step: usize, captures: Option<std::path::PathBuf>) {
                         verify_recovered(&window, save);
                         send_key(&window, "\u{1b}", 53, Mod::empty());
                     }
+                    20 => {
+                        check_mixed_files(&window,save);
+                        send_key(&window," ",49,Mod::empty());
+                    }
+                    21 => {
+                        assert!(find_control(&window,"mail-file-name-2").is_none());
+                        assert!(find_control(&window,"mail-save").is_none());
+                        assert!(window.firstResponder().as_deref()==Some(&*control(&window,"mail-attach")));
+                        check_file(&window,false,false);
+                        window.setContentSize(objc2_foundation::NSSize::new(1280.,900.));
+                        save("attachment-removed.png");
+                        send_key(&window,"\u{1b}",53,Mod::empty());
+                        println!("AppKit mixed attachment states, compact names, Tab and targeted Space removal passed");
+                    }
                     _ => {
                         press(&window,"mail-write-back");
                         println!("AppKit synthetic queued cancellation, Sent check and attachment state passed");
@@ -316,7 +331,7 @@ fn inbox_step(step: usize, captures: Option<std::path::PathBuf>) {
                 }
             })
             .is_ok();
-            if !ok || step == 19 {
+            if !ok || step == 22 {
                 std::process::exit(i32::from(!ok));
             }
             inbox_step(step + 1, captures);
@@ -483,4 +498,95 @@ fn verify_recovered(window: &objc2_app_kit::NSWindow, save: impl Fn(&str)) {
     window.setContentSize(NSSize::new(1280., 900.));
     save("newer.png");
     println!("AppKit interrupted send checked from keyboard, accepted version identified and newer edits preserved");
+}
+
+fn check_file(window: &objc2_app_kit::NSWindow, second: bool, locked: bool) {
+    use objc2_app_kit::{NSAccessibility, NSButton};
+    let (name, status, remove, metadata) = if second {
+        (
+            "mail-file-name-2",
+            "mail-file-status-2",
+            "mail-file-remove-2",
+            "1 byte  Waiting to upload",
+        )
+    } else {
+        (
+            "mail-file-name",
+            "mail-file-status",
+            "mail-file-remove",
+            "12 bytes  Uploaded",
+        )
+    };
+    let title = control(window, name)
+        .downcast::<NSTextField>()
+        .expect("attachment name");
+    let value = title.stringValue().to_string();
+    assert_eq!(
+        value,
+        if second {
+            "Résumé and supporting notes for the Wednesday planning meeting.txt"
+        } else {
+            "sample.txt"
+        }
+    );
+    let detail = control(window, status)
+        .downcast::<NSTextField>()
+        .expect("attachment details");
+    assert_eq!(detail.stringValue().to_string(), metadata);
+    assert_eq!(
+        NSAccessibility::accessibilityLabel(&*detail)
+            .expect("accessible file state")
+            .to_string(),
+        metadata
+    );
+    let button = control(window, remove)
+        .downcast::<NSButton>()
+        .expect("attachment removal");
+    assert_eq!(button.isEnabled(), !locked);
+    let spoken = NSAccessibility::accessibilityLabel(&*button)
+        .expect("accessible file removal")
+        .to_string();
+    assert!(spoken.contains(&value));
+    assert!(spoken.contains(if second { "2 of 2" } else { "1 of " }));
+}
+
+fn check_mixed_files(window: &objc2_app_kit::NSWindow, save: impl Fn(&str)) {
+    use objc2_foundation::NSSize;
+    check_file(window, false, false);
+    check_file(window, true, false);
+    let review = control(window, "mail-review")
+        .downcast::<objc2_app_kit::NSButton>()
+        .expect("review");
+    assert!(!review.isEnabled());
+    assert!(find_control(window, "mail-send").is_none());
+    save("attachments.png");
+    window.setContentSize(NSSize::new(408., 520.));
+    let first = control(window, "mail-file-remove");
+    assert!(window.makeFirstResponder(Some(&*first)));
+    send_key(window, "\t", 48, Mod::empty());
+    let button = control(window, "mail-file-remove-2");
+    assert!(
+        window.firstResponder().as_deref() == Some(&*button),
+        "Tab skipped the second attached file"
+    );
+    send_key(window, "\u{19}", 48, Mod::Shift);
+    assert!(
+        window.firstResponder().as_deref() == Some(&*first),
+        "Shift-Tab skipped the first attached file"
+    );
+    send_key(window, "\t", 48, Mod::empty());
+    assert!(window.firstResponder().as_deref() == Some(&*button));
+    assert!(button.visibleRect().size.height >= 28.);
+    check_file(window, true, false);
+    let title = control(window, "mail-file-name-2")
+        .downcast::<NSTextField>()
+        .expect("long filename");
+    assert!(title.frame().size.height >= title.fittingSize().height);
+    assert!(title.visibleRect().size.height >= title.frame().size.height - 1.);
+    save("attachments-compact.png");
+    let status = control(window, "mail-file-status-2");
+    assert!(
+        status.visibleRect().size.height >= status.frame().size.height - 1.,
+        "Tab revealed Remove but hid the local attachment upload state"
+    );
 }

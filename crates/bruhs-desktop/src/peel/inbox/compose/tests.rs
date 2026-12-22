@@ -910,3 +910,109 @@ async fn connected_inbox_reopens_a_dispatching_operation_but_never_queries_anoth
         }
     }
 }
+
+#[tokio::test]
+async fn connected_inbox_file_states_follow_verified_uploads_across_partial_failure_and_restart() {
+    use sha2::{Digest, Sha256};
+    let server = MockServer::start().await;
+    let client = ServerClient::new(server.uri(), server.uri()).unwrap();
+    let dir = bruhs_os::temp::tempdir().unwrap();
+    let path_db = dir.path().join("files.sqlite3");
+    let store = MailDeviceStore::open(&path_db).await.unwrap();
+    let mut existing = remote(2);
+    let first = MailDraftFile {
+        id: "uploaded".into(),
+        file_name: "notes.txt".into(),
+        size_bytes: 1,
+        sha256: format!("{:x}", Sha256::digest(b"a")),
+    };
+    existing.content.attachments.push(first.id.clone());
+    existing.uploads.push(first);
+    let initial =
+        DeviceDraft::from_server(device(&client), ServiceProvider::Gmail, existing.clone())
+            .unwrap();
+    let local = store.save(initial, None, vec![]).await.unwrap().revision;
+    let file = dir.path().join("notes.txt");
+    std::fs::write(&file, b"b").unwrap();
+    let mut second = MailDraftFile {
+        id: "second".into(),
+        ..existing.uploads[0].clone()
+    };
+    Mock::given(method("POST"))
+        .and(query_param("host_id", "host"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(&second))
+        .up_to_n_times(1)
+        .expect(1)
+        .mount(&server)
+        .await;
+    let added = run(
+        &client,
+        store.clone(),
+        attachment(
+            local,
+            existing.content.clone(),
+            mail::FileChange::Add(vec![file.clone()]),
+        ),
+    )
+    .await;
+    assert!(added.error.unwrap().contains("did not match"));
+    let output = added.compose.unwrap();
+    assert_eq!(output.files.len(), 2);
+    assert!(output.files[0].uploaded && !output.files[1].uploaded);
+    let id = output.files[1].id.clone();
+    assert_ne!(output.files[0].id, id);
+    drop(store);
+    std::fs::remove_file(file).unwrap();
+    let store = MailDeviceStore::open(&path_db).await.unwrap();
+    let opened = run(
+        &client,
+        store.clone(),
+        request(Operation::Open("client".into())),
+    )
+    .await;
+    assert!(opened.error.is_none());
+    let output = opened.compose.unwrap();
+    assert!(output.files[0].uploaded && !output.files[1].uploaded);
+    assert_eq!(output.files[1].id, id);
+    let draft = output.draft.unwrap();
+    assert!(draft.dirty);
+    assert_eq!(server.received_requests().await.unwrap().len(), 1);
+    second.sha256 = format!("{:x}", Sha256::digest(b"b"));
+    Mock::given(method("POST"))
+        .and(path(format!(
+            "/api/mail/mailboxes/box/drafts/client/files/{id}"
+        )))
+        .respond_with(ResponseTemplate::new(200).set_body_json(&second))
+        .expect(1)
+        .mount(&server)
+        .await;
+    existing.content.attachments.push(second.id.clone());
+    existing.uploads.push(second);
+    existing.revision = 3;
+    Mock::given(method("PUT"))
+        .and(path("/api/mail/mailboxes/box/drafts/client"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(existing))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let saved = run(
+        &client,
+        store,
+        request(Operation::Save {
+            client: draft.client,
+            local: draft.local,
+            reply: draft.reply,
+            content: draft.content,
+        }),
+    )
+    .await;
+    assert_eq!(saved.error, None);
+    let output = saved.compose.unwrap();
+    assert_eq!(output.files.len(), 2);
+    assert!(output.files.iter().all(|file| file.uploaded));
+    assert_eq!(output.files[1].id, id);
+    assert!(!output.draft.unwrap().dirty);
+    let requests = server.received_requests().await.unwrap();
+    assert_eq!(requests.len(), 3);
+    assert_eq!(requests[0].url.path(), requests[1].url.path());
+}

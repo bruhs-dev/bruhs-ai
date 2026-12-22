@@ -9,8 +9,40 @@ impl<M: App> Host<M> {
             Control::Editor { style, .. } | Control::Field { style, .. } => {
                 style.as_ref().is_some_and(|style| style.tab_moves_focus)
             }
+            Control::Button { style, .. } => {
+                style.as_ref().is_some_and(|style| style.tab_moves_focus)
+            }
             _ => false,
         }
+    }
+
+    pub(super) fn page_button_tab(&self, key: DialogKey, first: Option<&NSResponder>) -> bool {
+        let DialogKey::Tab { reverse } = key else {
+            return false;
+        };
+        let Some((_, control)) = self.mounted.iter().find(|(id, control)| {
+            control.focused(first)
+                && matches!(&control.widget, Widget::Button(button) if button.isEnabled())
+                && self.tab_moves_focus(id)
+        }) else {
+            return false;
+        };
+        if !self.tab_from(control, reverse) {
+            return false;
+        }
+        if let Some(next) = self.window.firstResponder() {
+            if let Some(group) = self
+                .mounted
+                .iter()
+                .find(|(id, control)| control.focused(Some(&next)) && self.tab_moves_focus(id))
+                .and_then(|(id, _)| self.ui.node(id)?.group)
+                .and_then(|key| self.mounted.get(key))
+            {
+                area::reveal(group.responder());
+            }
+            area::reveal(&next);
+        }
+        true
     }
 
     pub(super) fn composing(first: Option<&NSResponder>) -> bool {

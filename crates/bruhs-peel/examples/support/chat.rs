@@ -857,13 +857,13 @@ fn mail_recovery(op: &bruhs_peel::chat::mail::Operation) -> Option<bruhs_peel::c
                 page: 0,
                 revision: Some(2),
                 more: false,
-                rows: ["queued", "uncertain", "interrupted"]
+                rows: ["queued", "uncertain", "interrupted", "attachments"]
                     .into_iter()
                     .map(|id| PageRow {
                         client: id.into(),
                         subject: format!("Delivery update ({id})"),
                         recipients: "second@example.test".into(),
-                        pending: true,
+                        pending: id != "attachments",
                         device: true,
                     })
                     .collect(),
@@ -872,14 +872,24 @@ fn mail_recovery(op: &bruhs_peel::chat::mail::Operation) -> Option<bruhs_peel::c
         }
         Operation::Open(client) => (
             client,
-            if client == "queued" {
-                State::Queued
-            } else {
-                State::Uncertain
+            match client.as_str() {
+                "queued" => Some(State::Queued),
+                "uncertain" => Some(State::Uncertain),
+                "attachments" | "interrupted" => None,
+                _ => panic!("Unexpected draft"),
             },
         ),
+        Operation::Files {
+            client,
+            local: Some(1),
+            change: bruhs_peel::chat::mail::FileChange::Remove(id),
+            ..
+        } if client == "attachments" => {
+            assert_eq!(id, "waiting");
+            (client, None)
+        }
         Operation::Status { client, local: 1 } if client == "interrupted" => {
-            (client, State::Accepted)
+            (client, Some(State::Accepted))
         }
         Operation::Recovery {
             client,
@@ -891,23 +901,37 @@ fn mail_recovery(op: &bruhs_peel::chat::mail::Operation) -> Option<bruhs_peel::c
             assert_eq!(operation, client);
             (
                 client,
-                match kind {
+                Some(match kind {
                     Recovery::CancelSend if client == "queued" => State::Cancelled,
                     Recovery::CheckSent if client == "uncertain" => State::Accepted,
                     _ => panic!("Wrong recovery action"),
-                },
+                }),
             )
         }
         _ => return None,
     };
     outcome.files = vec![Attachment {
+        uploaded: true,
         id: "local".into(),
         name: "sample.txt".into(),
         size: 12,
     }];
+    let waiting = id == "attachments" && matches!(op, Operation::Open(_));
+    if waiting {
+        outcome.files.push(Attachment {
+            id: "waiting".into(),
+            uploaded: false,
+            size: 1,
+            name: "Résumé and supporting notes for the Wednesday planning meeting.txt".into(),
+        });
+    }
     outcome.draft = Some(Draft {
         client: id.clone(),
-        local: Some(1),
+        local: Some(if matches!(op, Operation::Files { .. }) {
+            2
+        } else {
+            1
+        }),
         revision: 2,
         reply: None,
         content: MailComposeContent {
@@ -917,10 +941,11 @@ fn mail_recovery(op: &bruhs_peel::chat::mail::Operation) -> Option<bruhs_peel::c
             attachments: vec!["server-file".into()],
             ..Default::default()
         },
-        dirty: id == "interrupted",
-        pending: matches!(state, State::Queued | State::Uncertain),
-        consumed: state == State::Accepted && id != "interrupted",
-        latest: (id != "interrupted" || state == State::Accepted).then(|| MailSendStatus {
+        dirty: id == "interrupted" || waiting,
+        pending: matches!(state, Some(State::Queued | State::Uncertain))
+            || (id == "interrupted" && state.is_none()),
+        consumed: state == Some(State::Accepted) && id != "interrupted",
+        latest: state.map(|state| MailSendStatus {
             host_id: "host-a".into(),
             mailbox_id: "box-a".into(),
             operation_id: id.clone(),
