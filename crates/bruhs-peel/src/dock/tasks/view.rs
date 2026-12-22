@@ -291,7 +291,13 @@ impl Sidebar {
             } else {
                 search()
             };
-            let chat = button("tasks-chat", "Chat", action(Event::Chat)).width(52);
+            let chat = button("tasks-chat", "Chat", action(Event::Chat));
+            let chat = if mode_below && width < 350. {
+                chat.icon(appearance::icon(icons::MESSAGE_SQUARE, "").bytes)
+                    .width(28)
+            } else {
+                chat.width(52)
+            };
             let row = row([field].into_iter().chain(filters).chain([chat]))
                 .center_items()
                 .gap(6);

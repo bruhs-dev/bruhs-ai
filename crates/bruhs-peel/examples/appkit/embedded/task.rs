@@ -388,6 +388,35 @@ impl Fixture {
                         println!("Tasks heading at {width}: {needed} in {available}");
                         assert_eq!(title.stringValue().to_string(), "All tasks");
                         assert!(needed > 0. && available >= needed - 1.);
+                        let search = control(w, "task-search")
+                            .downcast::<NSTextField>()
+                            .expect("task search");
+                        let hint = search
+                            .placeholderAttributedString()
+                            .map(|text| text.string())
+                            .or_else(|| search.placeholderString())
+                            .expect("search hint");
+                        assert_eq!(hint.to_string(), "Search tasks");
+                        let measure = NSTextField::labelWithString(
+                            &hint,
+                            objc2_foundation::MainThreadMarker::new().expect("AppKit thread"),
+                        );
+                        measure.setFont(search.font().as_deref());
+                        let needed = measure.cell().expect("search measurement").cellSize().width;
+                        let available = search
+                            .bounds()
+                            .size
+                            .width
+                            .min(search.visibleRect().size.width);
+                        println!("Tasks search at {width}: {needed} in {available}");
+                        assert!(needed > 0. && available >= needed + 10.);
+                        let chat = control(w, "tasks-chat")
+                            .downcast::<NSButton>()
+                            .expect("return to chat");
+                        assert_eq!(
+                            chat.accessibilityLabel().expect("Chat label").to_string(),
+                            "Chat"
+                        );
                         if width == 320. || width == 420. {
                             capture(w, dir, &format!("task-run-{width}"));
                         }

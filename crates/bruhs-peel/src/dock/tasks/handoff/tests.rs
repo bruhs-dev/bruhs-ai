@@ -728,3 +728,35 @@ fn compact_task_filters_leave_room_for_the_full_heading_beside_window_buttons() 
         }
     }
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn compact_task_search_preserves_its_hint_and_chat_action() {
+    let mut model = Sidebar::fixture();
+    model.title_inset = 88;
+    model.dock.board.handoff.host = Some(Arc::new(Fake::default()));
+    let mut ui = Session::with_scroll_areas(model, 1280., 900.);
+    open_task(&mut ui);
+    for width in [320., 328., 340., 354., 390., 420.] {
+        ui.resize(width, 570.);
+        let search = ui.node("task-search").unwrap();
+        assert_eq!(search.control.name(), "Search tasks");
+        assert!(
+            search.bounds.width >= 136.,
+            "The compact search hint is cut short at {width}"
+        );
+        let chat = ui.node("tasks-chat").unwrap();
+        assert_eq!(chat.control.name(), "Chat");
+        assert!(chat.bounds.width >= 28. && chat.bounds.x + chat.bounds.width <= width);
+    }
+    ui.resize(320., 570.);
+    assert!(ui.input("task-search", Input::Edit("Review".into())));
+    ui.resize(420., 570.);
+    let Control::Field { value, .. } = &ui.node("task-search").unwrap().control else {
+        panic!("expected a search field")
+    };
+    assert_eq!(value, "Review");
+    ui.resize(320., 570.);
+    assert!(ui.input("tasks-chat", Input::Activate));
+    assert!(ui.node("draft").is_some());
+}
