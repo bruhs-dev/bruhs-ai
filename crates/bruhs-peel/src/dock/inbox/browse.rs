@@ -6,6 +6,10 @@ use bruhs_models::{
 use peel::TextSnapshot;
 
 #[cfg(test)]
+mod compose_tests;
+#[cfg(test)]
+mod durability_tests;
+#[cfg(test)]
 mod tests;
 mod triage;
 mod view;
@@ -342,6 +346,9 @@ impl Browse {
 
 impl Inbox {
     pub(crate) fn cancel_reader(&self) -> Option<Action> {
+        if self.composer.is_some() {
+            return Some(mail::action(mail::Event::Back));
+        }
         self.browse.selected.as_ref().map(|_| change(Change::Back))
     }
 
@@ -350,6 +357,7 @@ impl Inbox {
     }
 
     pub(crate) fn leave(&mut self, cx: &mut Context<Action>) {
+        self.leave_composer();
         cx.cancel(READ);
         self.browse = Browse {
             next_id: self.browse.next_id + 1,
@@ -377,6 +385,8 @@ impl Sidebar {
         self.details = None;
         self.compact_detail = true;
         self.dock.page = Page::Inbox;
-        self.dock.inbox.browse_event(Change::Refresh, cx);
+        if self.dock.inbox.composer.is_none() {
+            self.dock.inbox.browse_event(Change::Refresh, cx);
+        }
     }
 }

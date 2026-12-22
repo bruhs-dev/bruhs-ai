@@ -8,7 +8,7 @@ mod dictation;
 pub(crate) mod export;
 mod voice;
 pub use crate::dock::boards::{BoardSave, BoardStorage, OpenedBoard};
-pub use crate::dock::inbox::{CalendarUpdates, InboxData, InboxRequest, InboxService};
+pub use crate::dock::inbox::{mail, CalendarUpdates, InboxData, InboxRequest, InboxService};
 pub use crate::dock::keyboard::{KeymapDisk, KeymapFile};
 pub use crate::dock::settings::code::{CodeHost, CodePreferences};
 pub use crate::dock::settings::diagnostics::{Process, Resources};
@@ -388,7 +388,7 @@ pub fn desktop_with_files(
     sidebar.panel.external_pulls = services.external_pulls;
     sidebar.panel.service = services.panel;
     sidebar.dock.usage.load = services.usage;
-    sidebar.appearance = services.appearance;
+    sidebar.apply_launch_appearance(services.appearance);
     sidebar.dock.boards.storage = services.boards;
     sidebar.dock.about = services.about;
     sidebar.dock.keymap = services.keymap;

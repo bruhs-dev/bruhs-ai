@@ -201,3 +201,58 @@ fn phone_live_thread_paired_catalog_cancels_pending_updates_on_refresh_and_disco
     assert!(ui.node("history").is_none());
     assert!(ui.node("error").is_none());
 }
+
+#[test]
+fn phone_live_thread_failure_does_not_block_a_different_thread_subscription() {
+    let (mut model, initial) = fixture();
+    let mut other = initial.clone();
+    other.thread = model.threads[1].clone();
+    let attempts = Arc::new(AtomicUsize::new(0));
+    let count = attempts.clone();
+    model.live.watch = Some(Arc::new(move |page| {
+        count.fetch_add(1, Ordering::SeqCst);
+        Box::new(Stream {
+            open: Arc::new(AtomicUsize::new(1)),
+            frames: if page.thread.id == "test" {
+                [Err(Failure::Unavailable)].into()
+            } else {
+                VecDeque::new()
+            },
+        })
+    }));
+    let mut ui = Session::new(model, 834., 1210.);
+    ui.dispatch(Action::Read(0, None, Some(Arc::new(initial))));
+    ui.poll_local(|| {});
+    let retry = ui.take_requests().pop().unwrap();
+    assert_eq!(attempts.load(Ordering::SeqCst), 1);
+    assert!(ui.input("thread-sidebar", Input::Open(1)));
+    assert!(retry.run().is_none());
+    ui.dispatch(Action::Read(1, None, Some(Arc::new(other))));
+    assert_eq!(
+        attempts.load(Ordering::SeqCst),
+        2,
+        "old feed failure blocked the new thread"
+    );
+    assert!(ui.take_requests().is_empty());
+}
+
+#[test]
+fn phone_live_thread_foreground_restarts_the_feed_after_a_network_change() {
+    let (mut model, initial) = fixture();
+    let open = attach(&mut model, vec![Err(Failure::Unavailable)]);
+    let mut ui = Session::new(Paired::with_test_inbox(model), 390., 844.);
+    ui.dispatch(Action::Read(0, None, Some(Arc::new(initial))));
+    ui.poll_local(|| {});
+    let fallback = ui.take_requests().pop().unwrap();
+    ui.set_active(false);
+    assert!(fallback.run().is_none());
+    ui.set_active(true);
+    assert_eq!(
+        open.load(Ordering::SeqCst),
+        1,
+        "resume kept an obsolete feed cooldown"
+    );
+    assert!(ui.take_requests().is_empty());
+    ui.set_active(false);
+    assert_eq!(open.load(Ordering::SeqCst), 0);
+}

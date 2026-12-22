@@ -16,7 +16,35 @@ pub(super) fn patch(
     serde_json::to_vec(&fields)
 }
 
+pub(super) fn wrap_bytes(
+    raw: Option<&RawValue>,
+    wrap: Option<bool>,
+) -> serde_json::Result<Vec<u8>> {
+    let mut fonts: BTreeMap<String, Box<RawValue>> = raw
+        .map(|value| serde_json::from_str::<Option<_>>(value.get()))
+        .transpose()?
+        .flatten()
+        .unwrap_or_default();
+    fonts.insert("wrap".into(), serde_json::value::to_raw_value(&wrap)?);
+    serde_json::to_vec(&fonts)
+}
+
 impl CopyWriter {
+    pub fn save_wrap(&mut self, wrap: Option<bool>, cx: &mut Context<Action>) {
+        self.pending.get_or_insert_default().wrap = Some(wrap);
+        self.schedule(cx);
+    }
+
+    pub fn save_width(&mut self, width: crate::details::ChatWidth, cx: &mut Context<Action>) {
+        self.pending.get_or_insert_default().width = Some(width);
+        self.schedule(cx);
+    }
+
+    pub fn save_alerts(&mut self, prefs: crate::alerts::Preferences, cx: &mut Context<Action>) {
+        self.pending.get_or_insert_default().alerts = Some(prefs);
+        self.schedule(cx);
+    }
+
     pub(crate) fn save_folders(
         &mut self,
         collapsed: Arc<BTreeSet<String>>,

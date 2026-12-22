@@ -856,3 +856,32 @@ fn panel_turn_diff_scope_reserves_both_insets_and_the_chevron() {
     assert!(ui.input("panel-scope", Input::Activate));
     assert!(ui.node("panel-scopes").is_some());
 }
+
+#[test]
+fn panel_turn_diff_respects_saved_word_wrap_and_keeps_independent_defaults() {
+    for (saved, unwrapped, snippets) in [
+        (serde_json::json!(false), true, false),
+        (serde_json::json!(true), false, true),
+        (serde_json::Value::Null, false, false),
+        (serde_json::json!("off"), false, false),
+    ] {
+        let state = serde_json::json!({
+            "threads":[{"id":"t", "title":"Review", "project_name":"Example", "messages":[]}],
+            "fonts":{"wrap": saved}
+        });
+        let app = crate::snapshot::decode(
+            &serde_json::to_vec(&state).unwrap(),
+            bruhs_models::EpochMs::now(),
+        )
+        .unwrap();
+        let _theme = app.appearance.enter();
+        assert_eq!(
+            app.panel.unwrapped, unwrapped,
+            "diff ignored saved wrap {saved}"
+        );
+        assert_eq!(
+            crate::appearance::transcript().layout.unwrap().code.wrap,
+            snippets
+        );
+    }
+}

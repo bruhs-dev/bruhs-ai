@@ -1,0 +1,408 @@
+use super::{
+    tests::{answer, body, desktop, items, launch, NEWEST},
+    *,
+};
+use bruhs_models::{connections::ServiceProvider::Gmail, mail::*};
+use peel::{Control, Input, Session};
+use std::{
+    cell::{Cell, RefCell},
+    rc::Rc,
+};
+
+fn settle(ui: &mut Session<Sidebar>) {
+    for _ in 0..5 {
+        ui.poll_local(|| {});
+    }
+}
+
+fn field(ui: &Session<Sidebar>, key: Key) -> &str {
+    match &ui.node(key).unwrap().control {
+        Control::Field { value, .. } | Control::Editor { value, .. } => value,
+        _ => panic!("Expected email editor"),
+    }
+}
+
+fn saved(
+    client: String,
+    reply: Option<MailReplyTarget>,
+    content: MailComposeContent,
+    rev: i64,
+) -> mail::Draft {
+    mail::Draft {
+        client,
+        local: Some(rev),
+        revision: rev,
+        reply,
+        content,
+        dirty: false,
+        pending: false,
+        consumed: false,
+        latest: None,
+    }
+}
+
+fn data(draft: mail::Draft, review: Option<MailSendReview>) -> InboxData {
+    InboxData {
+        compose: Some(Box::new(mail::Result {
+            draft: Some(draft),
+            review,
+            ..Default::default()
+        })),
+        ..Default::default()
+    }
+}
+
+#[test]
+fn connected_inbox_reply_all_targets_the_selected_message_and_retains_edits_during_save() {
+    let writes = Rc::new(RefCell::new(vec![]));
+    let record = writes.clone();
+    let mut ui = desktop(move |r| {
+        let InboxRequest::Compose(request) = r else {
+            let mut result = answer(r);
+            if let Some(thread) = &mut result.thread {
+                let t = Arc::make_mut(thread);
+                t.conversation.messages[0].id = "selected".into();
+                let detail = &mut t.connected_mail.messages[0];
+                detail.id = "selected".into();
+                let address = |s: &str| MailAddress {
+                    name: String::new(),
+                    address: s.into(),
+                };
+                detail.envelope.reply_to = vec![address("reply@example.test")];
+                detail.envelope.cc = vec![address("cc@example.test"), address("a@example.test")];
+                detail.envelope.subject = "Delivery".into();
+            }
+            return result;
+        };
+        assert_eq!(
+            request.scope,
+            mail::Scope {
+                host: "host".into(),
+                mailbox: "a".into(),
+                provider: Gmail
+            }
+        );
+        let mail::Operation::Save {
+            client,
+            local,
+            reply,
+            content,
+        } = request.operation
+        else {
+            panic!("Only save drafts during editing")
+        };
+        assert_eq!(
+            reply,
+            Some(MailReplyTarget {
+                external_thread_id: "external-0-0".into(),
+                message_id: "selected".into()
+            })
+        );
+        record.borrow_mut().push(content.clone());
+        data(
+            saved(client, reply, content, local.unwrap_or_default() + 1),
+            None,
+        )
+    });
+    launch(&mut ui);
+    assert!(ui.input(THREADS, Input::Activate));
+    settle(&mut ui);
+    assert!(ui.input("mail-older", Input::Activate));
+    assert!(ui.input("mail-reply-all", Input::Activate));
+    assert_eq!(ui.take_focus(), Some("mail-write-body"));
+    assert_eq!(
+        field(&ui, "mail-write-to"),
+        "reply@example.test, you@example.test"
+    );
+    assert_eq!(field(&ui, "mail-write-cc"), "cc@example.test");
+    assert_eq!(field(&ui, "mail-write-bcc"), "");
+    assert_eq!(field(&ui, "mail-write-subject"), "Delivery");
+    assert!(ui.input("mail-write-body", Input::Edit("First".into())));
+    assert!(ui.input("mail-write-body", Input::Edit("Second".into())));
+    assert!(ui.input("mail-write-body", Input::Edit("Final 🍊".into())));
+    assert!(ui.input("mail-write-back", Input::Activate));
+    settle(&mut ui);
+    assert_eq!(writes.borrow().len(), 2);
+    assert_eq!(writes.borrow()[1].body, "Final 🍊");
+    assert!(body(&ui).text().ends_with("Older saved body"));
+    assert_eq!(ui.take_focus(), Some("mail-reply-all"));
+    assert!(ui.input("mail-newer", Input::Activate));
+    assert!(body(&ui).text().ends_with(NEWEST));
+}
+
+#[test]
+fn connected_inbox_send_requires_current_preview_and_an_explicit_single_approval() {
+    let count = Rc::new(Cell::new(0));
+    let sends = count.clone();
+    let value = RefCell::new(None::<mail::Draft>);
+    let mut ui = desktop(move |r| {
+        let InboxRequest::Compose(request) = r else {
+            return answer(r);
+        };
+        match request.operation {
+            mail::Operation::Save {
+                client,
+                local,
+                reply,
+                content,
+            } => {
+                let draft = saved(client, reply, content, local.unwrap_or_default() + 1);
+                *value.borrow_mut() = Some(draft.clone());
+                data(draft, None)
+            }
+            mail::Operation::Review { client, local } => {
+                let mut draft = value.borrow().clone().unwrap();
+                assert_eq!(draft.local, Some(local));
+                draft.local = Some(local + 1);
+                draft.revision += 1;
+                *value.borrow_mut() = Some(draft.clone());
+                let review = MailSendReview {
+                    client_id: client,
+                    host_id: "host".into(),
+                    mailbox_id: "a".into(),
+                    draft_id: "canonical".into(),
+                    revision: draft.revision,
+                    connection_id: "current".into(),
+                    digest: format!("preview-{}", draft.revision),
+                    from: MailAddress {
+                        name: "A".into(),
+                        address: "a@example.test".into(),
+                    },
+                    content: draft.content.clone(),
+                    recipients: draft.content.validate_send().unwrap(),
+                    files: vec![],
+                    message_id: "message".into(),
+                    mime_size_bytes: 12,
+                    mime_sha256: "hash".into(),
+                };
+                data(draft, Some(review))
+            }
+            mail::Operation::Approve {
+                client,
+                local,
+                revision,
+                draft,
+                connection,
+                digest,
+            } => {
+                let mut d = value.borrow().clone().unwrap();
+                assert_eq!(client, d.client);
+                assert_eq!(d.local, Some(local));
+                assert_eq!(revision, d.revision);
+                assert_eq!(connection, "current");
+                assert_eq!(draft, "canonical");
+                assert_eq!(digest, format!("preview-{revision}"));
+                assert_eq!(sends.replace(1), 0);
+                d.pending = true;
+                data(d, None)
+            }
+            _ => panic!("Unexpected email request"),
+        }
+    });
+    launch(&mut ui);
+    assert!(ui.input("mail-new", Input::Activate));
+    assert_eq!(ui.take_focus(), Some("mail-write-to"));
+    for (key, text) in [
+        ("mail-write-to", "bad"),
+        ("mail-write-body", "Hello <script>"),
+    ] {
+        assert!(ui.input(key, Input::Edit(text.into())));
+    }
+    settle(&mut ui);
+    assert!(ui.input("mail-review", Input::Activate));
+    assert!(ui.node("mail-write-error").is_some());
+    assert!(ui.node("mail-send").is_none());
+    for (key, text) in [
+        ("mail-write-to", "team@example.test"),
+        ("mail-write-bcc", "bcc@example.test"),
+    ] {
+        assert!(ui.input(key, Input::Edit(text.into())));
+    }
+    settle(&mut ui);
+    assert!(ui.input("mail-review", Input::Activate));
+    settle(&mut ui);
+    assert_eq!(ui.take_focus(), Some("mail-edit-review"));
+    let Control::Document { text, actions, .. } = &ui.node("mail-preview").unwrap().control else {
+        panic!("Need preview")
+    };
+    assert!(actions.is_empty());
+    assert!(text.text().contains("Bcc: bcc@example.test"));
+    assert!(text.text().ends_with("Hello <script>"));
+    let Control::Button { action: old, .. } = &ui.node("mail-send").unwrap().control else {
+        panic!("Need Send button")
+    };
+    let stale = old.clone();
+    assert!(ui.input("mail-edit-review", Input::Activate));
+    assert!(ui.input("mail-write-body", Input::Edit("Corrected".into())));
+    settle(&mut ui);
+    assert!(ui.input("mail-review", Input::Activate));
+    settle(&mut ui);
+    ui.dispatch(stale);
+    assert_eq!(count.get(), 0);
+    assert!(ui.input("mail-send", Input::Activate));
+    assert!(ui.node("mail-send").is_none());
+    settle(&mut ui);
+    assert_eq!(count.get(), 1);
+    assert!(ui.node("mail-check-send").is_some());
+    assert!(ui.node("mail-review").is_none());
+}
+
+#[test]
+fn connected_inbox_drafts_page_and_reopen_the_selected_device_draft_without_sending() {
+    let mut ui = desktop(|r| {
+        let InboxRequest::Compose(request) = r else {
+            return answer(r);
+        };
+        match request.operation {
+            mail::Operation::List { page, revision } => {
+                assert_eq!(revision, (page == 1).then_some(4));
+                let drafts = mail::Listing {
+                    page,
+                    revision: Some(4),
+                    more: page == 0,
+                    rows: vec![mail::PageRow {
+                        client: format!("local-{page}"),
+                        subject: "Shopping list".into(),
+                        recipients: "a@example.test".into(),
+                        pending: false,
+                        device: true,
+                    }],
+                };
+                InboxData {
+                    compose: Some(Box::new(mail::Result {
+                        drafts: Some(drafts),
+                        ..Default::default()
+                    })),
+                    ..Default::default()
+                }
+            }
+            mail::Operation::Open(id) => {
+                assert_eq!(id, "local-1");
+                data(
+                    saved(
+                        id,
+                        None,
+                        MailComposeContent {
+                            body: "Device draft".into(),
+                            ..Default::default()
+                        },
+                        2,
+                    ),
+                    None,
+                )
+            }
+            _ => panic!("Reading a draft caused a write"),
+        }
+    });
+    launch(&mut ui);
+    assert!(ui.input("mail-drafts", Input::Activate));
+    settle(&mut ui);
+    assert!(ui.input("mail-drafts-next", Input::Activate));
+    settle(&mut ui);
+    let row = items(&ui, "mail-draft-list")[0].id;
+    assert!(ui.input("mail-draft-list", Input::Open(row)));
+    settle(&mut ui);
+    assert_eq!(field(&ui, "mail-write-body"), "Device draft");
+    assert!(ui.node("mail-send").is_none());
+    assert!(ui.input("mail-write-back", Input::Activate));
+    settle(&mut ui);
+    assert!(ui.node("mail-draft-list").is_some());
+    assert!(ui.input("mail-write-back", Input::Activate));
+    assert!(ui.node(THREADS).is_some());
+}
+
+#[test]
+fn connected_inbox_new_email_uses_a_native_chooser_and_cancel_does_not_save_or_send() {
+    let mut ui = desktop(answer);
+    launch(&mut ui);
+    assert!(ui.input("mail-new", Input::Activate));
+    assert!(
+        ui.input("mail-attach", Input::Activate),
+        "The email attachment chooser is missing"
+    );
+    let picker = ui.take_file_prompt().expect("file chooser");
+    assert!(ui.node("mail-send").is_none());
+    assert!(ui.complete(picker.finish(Ok(vec![])).unwrap()));
+    assert!(ui.node("mail-write-error").is_none());
+    assert!(ui.input("mail-write-back", Input::Activate));
+    assert!(ui.node(THREADS).is_some());
+}
+
+#[test]
+fn connected_inbox_restored_sends_offer_only_the_relevant_explicit_recovery() {
+    for (state, action) in [
+        (MailDispatchState::Queued, "mail-cancel-send"),
+        (MailDispatchState::Uncertain, "mail-check-sent"),
+    ] {
+        let mut ui = desktop(move |r| {
+            let InboxRequest::Compose(request) = r else {
+                return answer(r);
+            };
+            match request.operation {
+                mail::Operation::List { .. } => InboxData {
+                    compose: Some(Box::new(mail::Result {
+                        drafts: Some(mail::Listing {
+                            page: 0,
+                            revision: None,
+                            more: false,
+                            rows: vec![mail::PageRow {
+                                client: "client".into(),
+                                subject: "Delivery".into(),
+                                recipients: "team@example.test".into(),
+                                pending: true,
+                                device: true,
+                            }],
+                        }),
+                        ..Default::default()
+                    })),
+                    ..Default::default()
+                },
+                mail::Operation::Open(client) => {
+                    let mut draft = saved(client, None, MailComposeContent::default(), 4);
+                    draft.pending = true;
+                    draft.latest = Some(MailSendStatus {
+                        host_id: "host".into(),
+                        mailbox_id: "a".into(),
+                        operation_id: "operation".into(),
+                        draft_id: "draft".into(),
+                        draft_revision: 4,
+                        state,
+                        provider_message_id: None,
+                        provider_thread_id: None,
+                        problem: None,
+                    });
+                    data(draft, None)
+                }
+                _ => panic!("Restoring a draft performed an unrequested recovery action"),
+            }
+        });
+        launch(&mut ui);
+        assert!(ui.input("mail-drafts", Input::Activate));
+        settle(&mut ui);
+        assert!(ui.input("mail-draft-list", Input::Activate));
+        settle(&mut ui);
+        assert!(
+            ui.node(action).is_some(),
+            "The pending send has no explicit recovery action"
+        );
+        assert_eq!(
+            ui.take_focus(),
+            Some("mail-check-send"),
+            "Restore must focus a non-destructive send control"
+        );
+        assert_eq!(
+            ui.node("mail-write-title").unwrap().control.name(),
+            "Send status"
+        );
+        assert_eq!(
+            ui.node("mail-check-sent").is_some(),
+            state == MailDispatchState::Uncertain
+        );
+        assert_eq!(
+            ui.node("mail-cancel-send").is_some(),
+            state == MailDispatchState::Queued
+        );
+        assert!(ui.node("mail-send").is_none());
+        assert!(ui.node("mail-attach").is_none());
+    }
+}

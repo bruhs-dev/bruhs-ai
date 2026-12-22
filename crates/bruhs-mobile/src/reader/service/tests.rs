@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex};
 
 #[path = "../../../../bruhs-peel/examples/support/catalog.rs"]
 mod fixture;
-
+mod recovery;
 #[derive(Default)]
 struct Server {
     web_links: Vec<String>,

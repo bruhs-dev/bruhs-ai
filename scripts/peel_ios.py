@@ -68,6 +68,7 @@ def check_controls(uid, bundle, device, layout):
         ("paired-diff", ["--paired", "--diff"]),
         ("paired-follow", ["--paired", "--follow"]),
         ("paired-live", ["--paired", "--live"]),
+        ("paired-recovery", ["--paired", "--recovery"]),
         ("pairing", ["--pairing"]),
     )
     # The console bridge can lose the final line of a short-lived process.

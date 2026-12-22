@@ -21,6 +21,8 @@ use tokio::{
 
 #[path = "inbox/browse.rs"]
 mod browse;
+#[path = "inbox/compose.rs"]
+mod compose;
 
 const CALENDAR_ERROR: &str = "Can't reach Google Calendar. Check the Bruhs server and refresh.";
 const MAIL_ERROR: &str = "Can't read mail accounts. Check your keychain and refresh.";
@@ -33,12 +35,20 @@ pub(super) fn service(runtime: Handle, mail: Connections) -> InboxService {
     let server = Arc::new(std::sync::OnceLock::new());
     let requests = runtime.clone();
     let client = server.clone();
+    let draft_store = Arc::new(compose::Store::default());
+    let drafts = draft_store.clone();
+    let closing = server.clone();
     let service = InboxService::new(move |request| {
+        let drafts = drafts.clone();
         let mail = mail.clone();
         let client = client.clone();
         let task = requests.spawn(async move {
             let server = client.get_or_init(|| ServerClient::from_env().ok().map(Arc::new));
-            execute(&mail, server.as_deref(), request).await
+            if let InboxRequest::Compose(request) = request {
+                drafts.execute(server.as_deref(), *request).await
+            } else {
+                execute(&mail, server.as_deref(), request).await
+            }
         });
         let cancel = Cancel(task.abort_handle());
         async move {
@@ -47,6 +57,11 @@ pub(super) fn service(runtime: Handle, mail: Connections) -> InboxService {
                 error: Some("Account update interrupted. Refresh to try again.".into()),
                 ..Default::default()
             })
+        }
+    })
+    .with_draft_flush(move |checkpoint| {
+        if let Some(Some(server)) = closing.get() {
+            draft_store.flush(server.mail_compose_origin().into(), checkpoint);
         }
     });
     let events = Arc::new(Mutex::new(None));
@@ -197,7 +212,8 @@ async fn mutate(
     data: &mut InboxData,
 ) -> Result<(), Failure> {
     match request {
-        InboxRequest::Mailboxes
+        InboxRequest::Compose(_)
+        | InboxRequest::Mailboxes
         | InboxRequest::Browse { .. }
         | InboxRequest::Thread { .. }
         | InboxRequest::ResolveMail { .. }

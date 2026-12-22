@@ -55,6 +55,7 @@ pub enum ResultKind {
     Receipt(MobileCommand, MobileCommandReceipt),
     Linked(MobileCommand, MobileCommandReceipt, Arc<MobileLinkedDraft>),
     Retry(MobileCommand),
+    Reserved(MobileCommand),
     Review,
 }
 
@@ -106,8 +107,12 @@ impl Outbox {
         Ok(())
     }
 
-    pub(super) fn activate(&self, active: bool) {
-        self.active.store(active, Ordering::Release);
+    pub(super) fn activate(&mut self, active: bool) {
+        if !active {
+            self.active.store(false, Ordering::Release);
+        } else if !self.active.load(Ordering::Acquire) {
+            self.active = Arc::new(AtomicBool::new(true));
+        }
     }
 }
 
@@ -141,6 +146,16 @@ impl SendState {
             Self::Send => "Send",
         }
     }
+}
+
+fn can_check_receipt(command: &MobileCommand) -> bool {
+    matches!(
+        command.action,
+        MobileAction::Prompt { .. }
+            | MobileAction::SetModel { .. }
+            | MobileAction::Permission { .. }
+            | MobileAction::AnswerQuestion { .. }
+    )
 }
 
 impl Inbox {
@@ -255,9 +270,13 @@ impl Inbox {
 
     fn reconnect_later(&self, cx: &mut Context<Action>) {
         cx.cancel("outbox");
-        if self.can_queue()
+        if self.can_deliver()
             && self.outbox.as_ref().is_some_and(|q| {
-                q.held.is_none() && q.state.next().is_some() && q.state.pending.is_none()
+                q.held.is_none()
+                    && match &q.state.pending {
+                        Some(command) => can_check_receipt(command),
+                        None => q.state.next().is_some(),
+                    }
             })
         {
             cx.after(
@@ -283,17 +302,7 @@ impl Inbox {
             return;
         }
         let attempt = match (&queue.state.pending, retry) {
-            (Some(cmd), _)
-                if !matches!(
-                    cmd.action,
-                    MobileAction::Prompt { .. }
-                        | MobileAction::SetModel { .. }
-                        | MobileAction::Permission { .. }
-                        | MobileAction::AnswerQuestion { .. }
-                ) =>
-            {
-                return
-            }
+            (Some(cmd), _) if !can_check_receipt(cmd) => return,
             (Some(cmd), Some(id)) if cmd.id == id && queue.retry.as_ref() == Some(cmd) => {
                 Attempt::Retry(cmd.clone())
             }
@@ -429,6 +438,7 @@ impl Inbox {
                         return;
                     }
                 };
+                let recovered = queue.offline;
                 queue.offline = false;
                 match result.as_ref() {
                     ResultKind::Receipt(cmd, receipt) | ResultKind::Linked(cmd, receipt, _) => {
@@ -500,18 +510,28 @@ impl Inbox {
                         }
                         self.deliver_next(cx);
                     }
-                    ResultKind::Retry(_) | ResultKind::Review => {
+                    ResultKind::Retry(_) | ResultKind::Reserved(_) | ResultKind::Review => {
                         if let Err(reason) = queue.change(Edit::Read) {
                             self.outbox_error(reason, cx);
                             return;
                         }
-                        if let ResultKind::Retry(command) = result.as_ref() {
-                            if queue.state.pending.as_ref() == Some(command) {
-                                queue.retry = Some(command.clone());
-                            }
-                        }
                         queue.notice =
                             Some("Check delivery on the computer before sending another command.");
+                        if let ResultKind::Retry(command) | ResultKind::Reserved(command) =
+                            result.as_ref()
+                        {
+                            if queue.state.pending.as_ref() == Some(command) {
+                                queue.retry = Some(command.clone());
+                                if matches!(result.as_ref(), ResultKind::Reserved(_)) {
+                                    queue.notice =
+                                        Some("Reserved on the computer. Checking delivery…");
+                                    self.reconnect_later(cx);
+                                }
+                            }
+                        }
+                        if recovered {
+                            self.follow(cx);
+                        }
                     }
                 }
             }

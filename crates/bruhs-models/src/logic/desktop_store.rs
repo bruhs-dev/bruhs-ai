@@ -53,6 +53,7 @@
 //!   [`crate::api::UsageInfo`].
 //! - Archived records (`archived_threads[]`): `thread`, `archived_at`,
 //!   `draft`, written by [`archive_thread`].
+//! - `fonts` merges only `wrap` and preserves the other type settings.
 //! - `maintenance` is only merged (its `auto_pull` key), never set whole: GPUI
 //!   keeps other maintenance settings there. `project_defaults` is only
 //!   merged too: Peel sets a project's `placement` and leaves its other
@@ -211,6 +212,7 @@ pub mod keys {
         "right_panel_width",
         "editor_id",
         "chat_width",
+        "fonts",
         "thread_notifications",
         "task_view_mode",
         "health_interval",

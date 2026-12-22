@@ -25,7 +25,7 @@ pub trait Feed {
 pub(super) struct Live {
     pub(super) watch: Option<Watch>,
     stream: Option<Stream>,
-    failed_at: Option<Instant>,
+    pub(super) failed_at: Option<Instant>,
 }
 
 struct Stream {
@@ -58,6 +58,19 @@ impl Inbox {
         self.live.stream = None;
     }
 
+    pub(super) fn retry_follow(&self, cx: &mut Context<Action>) {
+        if self.foreground
+            && self.terminal.is_none()
+            && self.changes.is_none()
+            && self.pages.connection.is_some()
+            && self
+                .opened()
+                .is_some_and(|t| self.live.watch.is_some() || t.state == MobileThreadState::Running)
+        {
+            cx.after("follow", Duration::from_secs(30), Action::Follow);
+        }
+    }
+
     pub(super) fn follow(&mut self, cx: &mut Context<Action>) {
         if !self.foreground
             || self.reading
@@ -65,8 +78,11 @@ impl Inbox {
             || self.changes.is_some()
             || self.pages.connection.is_none()
             || self.live.stream.is_some()
-            || self.outbox.as_ref().is_some_and(|q| q.offline)
         {
+            return;
+        }
+        if self.outbox.as_ref().is_some_and(|q| q.offline) {
+            self.retry_follow(cx);
             return;
         }
         let (Some(thread), Some(History::Ready(page))) = (self.opened(), &self.history) else {

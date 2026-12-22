@@ -1,0 +1,272 @@
+use super::*;
+use std::time::Duration;
+
+#[test]
+fn outbox_recovers_a_pending_receipt_after_session_failure_without_a_second_post() {
+    let (fake, vault, mut ui) = queued_reply();
+    {
+        let mut server = fake.0.lock().unwrap();
+        server.offline = false;
+        server.lose_next = true;
+        server.lose_after_accept = true;
+    }
+    finish_reconnect_timer(&mut ui);
+    finish_session_check(&mut ui, &fake);
+    let accepted = ui.take_requests().pop().unwrap().run().unwrap();
+    drop(accepted);
+    drop(ui);
+
+    let host = test_host();
+    assert!(vault.pending(&host).unwrap().is_some());
+    let mut ui = connect(&fake);
+    fake.0.lock().unwrap().offline = true;
+    finish_session_check(&mut ui, &fake);
+    let mut timers = ui.take_requests();
+    assert_eq!(timers.len(), 1, "pending receipt lost its reconnect timer");
+    let timer = timers.pop().unwrap();
+    assert_eq!(timer.delay(), Some(Duration::from_secs(5)));
+    assert!(ui.complete(timer.run().unwrap()));
+    finish_session_check(&mut ui, &fake);
+    finish_reconnect_timer(&mut ui);
+    fake.0.lock().unwrap().offline = false;
+    finish_session_check(&mut ui, &fake);
+    assert!(ui.take_requests().is_empty());
+    assert!(ui.node("outbox").is_none());
+    assert!(vault.pending(&host).unwrap().is_none());
+    assert!(vault.workspace(&host).unwrap().outbox.is_empty());
+    assert!(vault.drafts(&host).unwrap().is_empty());
+    let server = fake.0.lock().unwrap();
+    assert_eq!(server.posted.len(), 1);
+    assert_eq!(
+        server
+            .requests
+            .iter()
+            .filter(|r| *r == "/api/mobile/command")
+            .count(),
+        1
+    );
+}
+
+#[test]
+fn outbox_cannot_revive_pre_background_delivery_after_a_quick_resume() {
+    let (fake, vault, mut ui) = queued_reply();
+    fake.0.lock().unwrap().offline = false;
+    finish_reconnect_timer(&mut ui);
+    finish_session_check(&mut ui, &fake);
+    let previous = ui.take_requests().pop().unwrap();
+    assert_eq!(previous.key(), Some("command"));
+    let requests = fake.0.lock().unwrap().requests.len();
+    ui.set_active(false);
+    ui.set_active(true);
+    assert!(ui.complete(previous.run().unwrap()));
+    assert_eq!(
+        fake.0.lock().unwrap().requests.len(),
+        requests,
+        "resume revived a stale delivery"
+    );
+    assert!(vault.pending(&test_host()).unwrap().is_none());
+    finish_reconnect_timer(&mut ui);
+    finish_session_check(&mut ui, &fake);
+    finish(&mut ui);
+    finish(&mut ui);
+    assert_eq!(fake.0.lock().unwrap().posted.len(), 1);
+    assert!(vault.workspace(&test_host()).unwrap().outbox.is_empty());
+}
+
+#[test]
+fn reader_background_discards_inflight_history_and_rechecks_access_on_resume() {
+    let fake = Fake::default();
+    let mut ui = connect(&fake);
+    assert!(ui.input("results", Input::Open(1)));
+    let page = ui.take_requests().pop().unwrap().run().unwrap();
+    ui.set_active(false);
+    assert!(
+        !ui.complete(page),
+        "background accepted a stale history page"
+    );
+    assert!(ui.take_requests().is_empty());
+    fake.0.lock().unwrap().revoked = true;
+    ui.set_active(true);
+    finish_session_check(&mut ui, &fake);
+    assert!(ui.node("history").is_none());
+    assert!(ui.node("error").is_some());
+    assert!(ui.take_requests().is_empty());
+}
+
+#[test]
+fn reader_rejects_a_reduced_grant_before_fetching_another_page() {
+    let fake = Fake::default();
+    fake.0.lock().unwrap().diff = true;
+    let mut ui = connect(&fake);
+    assert!(ui.input("results", Input::Open(1)));
+    finish(&mut ui);
+    fake.0.lock().unwrap().diff = false;
+    assert!(ui.input("refresh", Input::Activate));
+    finish(&mut ui);
+    assert!(
+        ui.node("error").is_some(),
+        "reduced grant left stale controls available"
+    );
+    assert!(ui.node("history").is_none());
+    assert!(ui.take_requests().is_empty());
+    assert_eq!(
+        fake.0.lock().unwrap().requests.last().unwrap(),
+        "/api/mobile/session"
+    );
+}
+
+#[test]
+fn reader_resumes_a_running_turn_after_a_failed_poll_and_cancels_retry_on_back() {
+    let fake = Fake::default();
+    fake.0.lock().unwrap().running = true;
+    let mut ui = connect(&fake);
+    assert!(ui.input("results", Input::Open(1)));
+    finish(&mut ui);
+    finish(&mut ui);
+    fake.0.lock().unwrap().offline = true;
+    finish_session_check(&mut ui, &fake);
+    assert!(ui.node("history").is_some());
+    let mut pending = ui.take_requests();
+    assert_eq!(
+        pending.len(),
+        1,
+        "a failed running read permanently stopped following"
+    );
+    let retry = pending.pop().unwrap();
+    assert!(retry.delay().unwrap() >= Duration::from_secs(5));
+    assert!(ui.complete(retry.run().unwrap()));
+    fake.0.lock().unwrap().offline = false;
+    finish(&mut ui);
+    let timer = ui.take_requests().pop().unwrap();
+    assert_eq!(timer.delay(), Some(Duration::from_millis(REFRESH_MS)));
+    assert!(ui.input("back", Input::Activate));
+    assert!(timer.run().is_none());
+}
+
+#[test]
+fn reader_hides_the_cached_diff_until_foreground_grants_are_rechecked() {
+    let fake = Fake::default();
+    fake.0.lock().unwrap().diff = true;
+    let mut ui = connect(&fake);
+    assert!(ui.input("results", Input::Open(1)));
+    finish(&mut ui);
+    assert!(ui.input("message", Input::Edit("Keep this draft".into())));
+    assert!(ui.input("view-diff", Input::Activate));
+    finish(&mut ui);
+    assert!(ui.input("next", Input::Activate));
+    finish(&mut ui);
+    assert!(ui.node("diff").is_some());
+    ui.set_active(false);
+    assert!(
+        ui.node("diff").is_none(),
+        "cached diff visible while inactive"
+    );
+    assert!(ui.take_requests().is_empty());
+    ui.set_active(true);
+    assert!(ui.node("diff").is_none());
+    finish(&mut ui);
+    let Control::Document { text, .. } = &ui.node("diff").unwrap().control else {
+        panic!("diff");
+    };
+    assert!(text.text().contains("+second"));
+    assert!(ui.input("previous", Input::Activate));
+    let late = ui.take_requests().pop().unwrap().run().unwrap();
+    ui.set_active(false);
+    assert!(!ui.complete(late));
+    fake.0.lock().unwrap().diff = false;
+    ui.set_active(true);
+    finish_session_check(&mut ui, &fake);
+    assert!(ui.node("error").is_some());
+    assert!(ui.node("diff").is_none());
+    assert_eq!(fake.0.lock().unwrap().drafts["phone-1"], "Keep this draft");
+}
+
+#[test]
+fn outbox_polls_for_a_final_receipt_after_an_accepted_command_is_still_pending() {
+    let (fake, vault, mut ui) = queued_reply();
+    {
+        let mut server = fake.0.lock().unwrap();
+        server.offline = false;
+        server.lose_next = true;
+        server.lose_after_accept = true;
+        server.receipt_outcome = Some(MobileCommandOutcome::Pending);
+    }
+    finish_reconnect_timer(&mut ui);
+    finish_session_check(&mut ui, &fake);
+    finish(&mut ui);
+    assert!(vault.pending(&test_host()).unwrap().is_some());
+    let mut checks = ui.take_requests();
+    assert_eq!(
+        checks.len(),
+        1,
+        "server reservation never checked for final receipt"
+    );
+    let timer = checks.pop().unwrap();
+    assert_eq!(timer.delay(), Some(Duration::from_secs(5)));
+    assert!(ui.complete(timer.run().unwrap()));
+    finish_session_check(&mut ui, &fake);
+    finish_reconnect_timer(&mut ui);
+    fake.0.lock().unwrap().receipt_outcome = None;
+    finish_session_check(&mut ui, &fake);
+    finish(&mut ui);
+    assert!(ui.take_requests().is_empty());
+    assert!(ui.node("outbox").is_none());
+    assert!(vault.workspace(&test_host()).unwrap().outbox.is_empty());
+    assert!(vault.pending(&test_host()).unwrap().is_none());
+    let server = fake.0.lock().unwrap();
+    assert_eq!(
+        server
+            .requests
+            .iter()
+            .filter(|r| *r == "/api/mobile/command")
+            .count(),
+        1
+    );
+}
+
+#[test]
+fn reader_active_preview_rechecks_the_session_without_reloading_the_diff() {
+    use bruhs_peel::companion::{live::Feed, paired::Event, Action};
+    struct Waiting;
+    impl Feed for Waiting {
+        fn poll_frame(
+            &mut self,
+            _: &mut std::task::Context<'_>,
+        ) -> std::task::Poll<Result<MobileThreadSnapshot, Failure>> {
+            std::task::Poll::Pending
+        }
+    }
+    let fake = Fake::default();
+    fake.0.lock().unwrap().diff = true;
+    let catalog = catalog_with_feeds(
+        HostClient::new(test_host(), fake.clone(), false).unwrap(),
+        |_, _, _| (None, Some(Arc::new(|_| Box::new(Waiting)))),
+        ["phone-0".into()].into(),
+        |_| Ok(()),
+        None::<fn() -> Vault<super::super::command_tests::Memory>>,
+    )
+    .unwrap();
+    let mut ui = Session::new(Paired::new(|| panic!("no vault")), 390., 844.);
+    ui.dispatch(Action::Connection(Event::Connected(Arc::new(catalog))));
+    assert!(ui.input("results", Input::Open(1)));
+    finish(&mut ui);
+    assert!(ui.input("view-diff", Input::Activate));
+    finish(&mut ui);
+    assert!(ui.node("diff").is_some());
+    for revoked in [false, true] {
+        let mut pending = ui.take_requests();
+        assert_eq!(
+            pending.len(),
+            1,
+            "open preview lost foreground grant checks"
+        );
+        let timer = pending.pop().unwrap();
+        assert_eq!(timer.delay(), Some(Duration::from_secs(8)));
+        assert!(ui.complete(timer.run().unwrap()));
+        fake.0.lock().unwrap().diff = !revoked;
+        finish_session_check(&mut ui, &fake);
+        assert_eq!(ui.node("diff").is_none(), revoked);
+        assert_eq!(ui.node("error").is_some(), revoked);
+    }
+    assert!(ui.take_requests().is_empty());
+}

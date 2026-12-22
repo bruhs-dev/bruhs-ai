@@ -65,6 +65,7 @@ impl TextSource {
 }
 
 pub enum Request {
+    CheckPreview,
     Text {
         source: TextSource,
         thread: String,
@@ -82,6 +83,7 @@ pub enum Request {
 impl Request {
     pub fn scope(&self) -> MobileScope {
         match self {
+            Self::CheckPreview => MobileScope::Diff,
             Self::ThreadModels(_) => MobileScope::Prompt,
             Self::Text { source, .. } => source.scope(),
             Self::Limits(_) | Self::History(_) => MobileScope::Usage,
@@ -92,6 +94,7 @@ impl Request {
 
 #[derive(Clone)]
 pub enum Data {
+    PreviewAllowed,
     Text(MobileTextPage),
     Limits(MobileLimits),
     History(Box<MobileUsageHistory>),

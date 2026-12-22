@@ -8,9 +8,11 @@ pub fn run(capture: bool) -> std::io::Result<()> {
     let model = super::chat::turn_diff_with(root.path(), |services| {
         let scheme = if option("--light") { "light" } else { "dark" };
         let preferences = serde_json::json!({ "blue_orange": option("--blue-orange"), "split": option("--split") });
+        let fonts = option("--no-wrap").then(|| serde_json::json!({"wrap": false}));
         services
             .with_appearance(&serde_json::json!({ "scheme": scheme }))
             .with_diff_preferences(Some(&preferences))
+            .with_saved_fonts(fonts.as_ref())
     })?;
     if capture {
         super::mac::schedule_driver(true, || schedule(0, 0));
@@ -201,6 +203,25 @@ fn check(step: usize, attempts: usize) {
             let doc = control(&window, key)
                 .downcast::<NSTextView>()
                 .expect("patch view");
+            if step == 2 && option("--no-wrap") {
+                let wrap = control(&window, "panel-wrap");
+                assert_eq!(
+                    wrap.toolTip().expect("wrap action").to_string(),
+                    "Enable line wrap"
+                );
+                let scroll = doc.enclosingScrollView().expect("diff scroll");
+                let horizontal = super::scrollbars::track(&scroll, "peel-scroll-x");
+                assert!(
+                    doc.isHorizontallyResizable(),
+                    "saved diff unexpectedly wraps"
+                );
+                press(&window, "panel-wrap");
+                assert!(
+                    horizontal.isHidden(),
+                    "switching to wrap kept the scrollbar"
+                );
+                println!("AppKit respected saved word wrap and restored wrapped review");
+            }
             check_palette(&doc, &patch, git);
             let removed = patch
                 .find(if git { "-fn original()" } else { "-old" })

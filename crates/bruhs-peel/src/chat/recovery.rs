@@ -65,6 +65,8 @@ struct Workspace {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     chat_width: Option<crate::details::ChatWidth>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    fonts: Option<crate::appearance::Wrapping>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     thread_notifications: Option<crate::alerts::Preferences>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     peel_shortcuts: Option<Arc<Vec<bruhs_models::logic::keybindings::Keybinding>>>,
@@ -268,6 +270,7 @@ impl Workspace {
             peel_voice: sidebar.dock.voice.saved(),
             peel_code: sidebar.dock.code.saved_preferences(),
             peel_access: live.access,
+            fonts: sidebar.layout.wrapping,
             chat_width: (sidebar.layout.width != crate::details::ChatWidth::default())
                 .then_some(sidebar.layout.width),
             thread_notifications: sidebar.alerts.saved.then_some(sidebar.alerts.prefs),
@@ -428,6 +431,7 @@ impl Workspace {
         sidebar.panel.viewed = self.diff_viewed;
         sidebar.panel.collapsed = self.diff_collapsed;
         sidebar.layout.width = self.chat_width.unwrap_or_default();
+        sidebar.layout.wrapping = self.fonts;
         if let Some(prefs) = self.thread_notifications {
             sidebar.set_alert_preferences(prefs);
         }

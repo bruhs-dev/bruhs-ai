@@ -449,3 +449,17 @@ fn connected_inbox_refresh_keeps_an_opening_thread_after_it_moves_off_the_page()
     assert!(ui.input(BACK, Input::Activate));
     assert_eq!(ui.take_focus(), Some(THREADS));
 }
+
+#[test]
+fn connected_inbox_offers_composition_and_reply_without_sending_from_the_reader() {
+    let mut ui = desktop(answer);
+    launch(&mut ui);
+    assert!(ui.node("mail-new").is_some(), "Saved Inbox lacks New email");
+    assert!(ui.node("mail-drafts").is_some());
+    assert!(ui.node("mail-send").is_none());
+    assert!(ui.input(THREADS, Input::Activate));
+    ui.poll_local(|| {});
+    assert!(ui.node("mail-reply").is_some());
+    assert!(ui.node("mail-reply-all").is_some());
+    assert!(ui.node("mail-send").is_none());
+}

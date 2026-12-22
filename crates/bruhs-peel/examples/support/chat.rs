@@ -599,6 +599,7 @@ fn saved_mail(request: &bruhs_peel::chat::InboxRequest) -> Option<bruhs_peel::ch
                 external_id: format!("{id}-{index}"),
                 label_ids: vec!["INBOX".into()],
                 envelope: MailEnvelope {
+                    subject: subject.into(),
                     from: vec![MailAddress {
                         name: sender.into(),
                         address: format!("{id}@example.test"),
@@ -624,6 +625,76 @@ fn saved_mail(request: &bruhs_peel::chat::InboxRequest) -> Option<bruhs_peel::ch
         }
     };
     match request {
+        InboxRequest::Compose(request) => {
+            use bruhs_peel::chat::mail as draft;
+            assert_eq!(request.scope.host, "host-a");
+            assert_eq!(request.scope.mailbox, "box-a");
+            assert_eq!(request.scope.provider, Gmail);
+            if let Some(recovery) = mail_recovery(&request.operation) {
+                data.compose = Some(Box::new(recovery));
+                return Some(data);
+            }
+            let expected = MailComposeContent {
+                to: "second@example.test".into(),
+                subject: "Native mail fixture".into(),
+                body: "Tuesday works for me.".into(),
+                ..Default::default()
+            };
+            let target = Some(MailReplyTarget {
+                external_thread_id: "second".into(),
+                message_id: "saved-second-0".into(),
+            });
+            let (client, review, revision) = match &request.operation {
+                draft::Operation::Save {
+                    client,
+                    reply,
+                    content,
+                    local: None,
+                } => {
+                    assert_eq!(content, &expected);
+                    assert_eq!(reply, &target);
+                    (client, None, 1)
+                }
+                draft::Operation::Review { client, local: 1 } => {
+                    let review = MailSendReview {
+                        host_id: "host-a".into(),
+                        mailbox_id: "box-a".into(),
+                        client_id: client.clone(),
+                        draft_id: "draft".into(),
+                        revision: 2,
+                        connection_id: "new-connection".into(),
+                        digest: "synthetic".into(),
+                        from: MailAddress {
+                            name: "Alex".into(),
+                            address: "a@example.test".into(),
+                        },
+                        content: expected.clone(),
+                        recipients: expected.validate_send().expect("valid fixture recipients"),
+                        files: vec![],
+                        message_id: "message".into(),
+                        mime_size_bytes: 10,
+                        mime_sha256: "synthetic".into(),
+                    };
+                    (client, Some(review), 2)
+                }
+                _ => panic!("This synthetic probe only saves and previews a reply"),
+            };
+            data.compose = Some(Box::new(draft::Result {
+                draft: Some(draft::Draft {
+                    client: client.clone(),
+                    local: Some(revision),
+                    revision,
+                    reply: target,
+                    content: expected,
+                    dirty: false,
+                    consumed: false,
+                    pending: false,
+                    latest: None,
+                }),
+                review,
+                ..Default::default()
+            }));
+        }
         InboxRequest::ResolveMail {
             provider: Gmail,
             mailbox,
@@ -713,4 +784,91 @@ fn saved_mail(request: &bruhs_peel::chat::InboxRequest) -> Option<bruhs_peel::ch
         _ => return None,
     }
     Some(data)
+}
+
+fn mail_recovery(op: &bruhs_peel::chat::mail::Operation) -> Option<bruhs_peel::chat::mail::Result> {
+    use bruhs_models::mail::{MailComposeContent, MailDispatchState as State, MailSendStatus};
+    use bruhs_peel::chat::mail::{
+        Attachment, Draft, Listing, Operation, PageRow, Recovery, Result,
+    };
+    let mut outcome = Result::default();
+    let (id, state) = match op {
+        Operation::List { page: 0, .. } => {
+            outcome.drafts = Some(Listing {
+                page: 0,
+                revision: Some(2),
+                more: false,
+                rows: ["queued", "uncertain"]
+                    .into_iter()
+                    .map(|id| PageRow {
+                        client: id.into(),
+                        subject: format!("Delivery update ({id})"),
+                        recipients: "second@example.test".into(),
+                        pending: true,
+                        device: true,
+                    })
+                    .collect(),
+            });
+            return Some(outcome);
+        }
+        Operation::Open(client) => (
+            client,
+            if client == "queued" {
+                State::Queued
+            } else {
+                State::Uncertain
+            },
+        ),
+        Operation::Recovery {
+            client,
+            operation,
+            kind,
+            local: local_revision,
+        } => {
+            assert_eq!(*local_revision, 1);
+            assert_eq!(operation, client);
+            (
+                client,
+                match kind {
+                    Recovery::CancelSend if client == "queued" => State::Cancelled,
+                    Recovery::CheckSent if client == "uncertain" => State::Accepted,
+                    _ => panic!("Wrong recovery action"),
+                },
+            )
+        }
+        _ => return None,
+    };
+    outcome.files = vec![Attachment {
+        id: "local".into(),
+        name: "sample.txt".into(),
+        size: 12,
+    }];
+    outcome.draft = Some(Draft {
+        client: id.clone(),
+        local: Some(1),
+        revision: 2,
+        reply: None,
+        content: MailComposeContent {
+            to: "second@example.test".into(),
+            subject: "Delivery update".into(),
+            body: "Tuesday works for me.".into(),
+            attachments: vec!["server-file".into()],
+            ..Default::default()
+        },
+        dirty: false,
+        pending: matches!(state, State::Queued | State::Uncertain),
+        consumed: state == State::Accepted,
+        latest: Some(MailSendStatus {
+            host_id: "host-a".into(),
+            mailbox_id: "box-a".into(),
+            operation_id: id.clone(),
+            draft_id: "draft".into(),
+            draft_revision: 2,
+            state,
+            provider_message_id: None,
+            provider_thread_id: None,
+            problem: None,
+        }),
+    });
+    Some(outcome)
 }

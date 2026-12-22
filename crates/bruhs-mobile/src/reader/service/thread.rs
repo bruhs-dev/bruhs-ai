@@ -37,13 +37,18 @@ impl Feed for Subscription {
     }
 }
 
-fn expiry(initial: &MobileDevice, fresh: &MobileDevice, host: Option<i64>) -> Result<i64, Failure> {
+pub(super) fn expiry(
+    initial: &MobileDevice,
+    fresh: &MobileDevice,
+    host: Option<i64>,
+) -> Result<i64, Failure> {
     let end = initial
         .expires_at_ms
         .min(fresh.expires_at_ms)
         .min(host.unwrap_or(i64::MAX));
     if initial.id.is_nil()
         || fresh.id != initial.id
+        || !initial.scopes.is_subset(&fresh.scopes)
         || end <= now_ms()
         || [initial, fresh]
             .iter()

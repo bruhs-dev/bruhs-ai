@@ -165,7 +165,7 @@ impl DesktopServices {
         self
     }
 
-    /// Choose whether long code lines in replies wrap on first display.
+    /// Choose initial line wrapping for reply snippets and review diffs.
     #[must_use]
     pub fn with_saved_fonts(mut self, saved: Option<&serde_json::Value>) -> Self {
         self.appearance = self.appearance.with_fonts(saved);

@@ -233,7 +233,10 @@ pub(super) async fn attempt<T: Transport>(
             }
             if recovery.permits_exact_retry() {
                 if !matches!(work, Attempt::Retry(_)) {
-                    return Ok(ResultKind::Retry(command.clone()));
+                    return Ok(match recovery {
+                        Recovery::Receipt(_) => ResultKind::Reserved(command.clone()),
+                        _ => ResultKind::Retry(command.clone()),
+                    });
                 }
                 if let MobileAction::Permission { thread_id, .. }
                 | MobileAction::AnswerQuestion { thread_id, .. } = &command.action
@@ -299,7 +302,7 @@ pub(super) async fn attempt<T: Transport>(
         }
     };
     if matches!(receipt.outcome, MobileCommandOutcome::Pending) {
-        return Ok(ResultKind::Retry(command.clone()));
+        return Ok(ResultKind::Reserved(command));
     }
     Ok(ResultKind::Receipt(command, receipt))
 }

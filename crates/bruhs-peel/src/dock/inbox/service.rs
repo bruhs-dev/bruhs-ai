@@ -9,6 +9,7 @@ use std::{future::Future, pin::Pin};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum InboxRequest {
+    Compose(Box<mail::Request>),
     Mailboxes,
     Browse {
         host: String,
@@ -76,6 +77,7 @@ pub enum InboxRequest {
 
 #[derive(Default)]
 pub struct InboxData {
+    pub compose: Option<Box<mail::Result>>,
     pub mailboxes: Option<Arc<MailboxesSnapshot>>,
     pub page: Option<Arc<MailThreadsPage>>,
     pub thread: Option<Arc<ConnectedMailThread>>,
@@ -99,6 +101,7 @@ pub struct CalendarUpdates {
 type Response = Pin<Box<dyn Future<Output = InboxData>>>;
 type Batch = Pin<Box<dyn Future<Output = Option<CalendarUpdates>>>>;
 pub struct InboxService {
+    pub(super) flush: Option<Box<dyn Fn(mail::Checkpoint)>>,
     pub(super) send: Box<dyn Fn(InboxRequest) -> Response>,
     pub(super) next: Option<Box<dyn Fn() -> Batch>>,
 }
@@ -110,7 +113,13 @@ impl InboxService {
         Self {
             send: Box::new(move |request| Box::pin(send(request))),
             next: None,
+            flush: None,
         }
+    }
+
+    pub fn with_draft_flush(mut self, flush: impl Fn(mail::Checkpoint) + 'static) -> Self {
+        self.flush = Some(Box::new(flush));
+        self
     }
 
     pub fn with_events<F: Future<Output = Option<CalendarUpdates>> + 'static>(
