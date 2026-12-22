@@ -500,10 +500,8 @@ impl Board {
             LABEL_HEIGHT + FIELD_GAP + CONTROL,
         ));
         if self.inline_planning {
-            body.push(planning(key, &task.planning, &tones));
-            if let Some((links, height)) = self.planning_links(key, task, content) {
-                body.push(inset(links).height(height));
-            }
+            let links = self.planning_links(key, task, content, PLANNING_GAP);
+            body.push(planning(key, &task.planning, &tones, links));
         } else {
             body.push(
                 inset(
@@ -668,7 +666,12 @@ fn status_key(status: Status) -> Key {
     }
 }
 
-fn planning(owner: u64, plan: &WorkItemPlanning, tones: &Tones) -> View<Action> {
+fn planning(
+    owner: u64,
+    plan: &WorkItemPlanning,
+    tones: &Tones,
+    links: Option<(View<Action>, u16)>,
+) -> View<Action> {
     let prose = appearance::prose();
     let estimate = plan.estimate_minutes.map_or_else(
         || "No estimate".into(),
@@ -720,6 +723,27 @@ fn planning(owner: u64, plan: &WorkItemPlanning, tones: &Tones) -> View<Action> 
         edit_detail(details::Change::Plan(planning::Command::Dependencies)),
         tones,
     );
+    let dependencies = field(
+        field_label("task-dependencies-label", "Dependencies", tones),
+        dependencies,
+        CONTROL,
+    );
+    let (dependencies, dependency_height) = if let Some((links, height)) = links {
+        let gap = if plan.dependency_ids.is_empty() {
+            PLANNING_GAP
+        } else {
+            FIELD_GAP
+        };
+        let total = pair + gap + height;
+        (
+            column([dependencies, inset(links).height(height)])
+                .gap(gap)
+                .height(total),
+            total,
+        )
+    } else {
+        (dependencies, pair)
+    };
     column([
         inset(line(tones.ring)).height(1),
         column([
@@ -768,14 +792,10 @@ fn planning(owner: u64, plan: &WorkItemPlanning, tones: &Tones) -> View<Action> 
             ),
             pair,
         ),
-        field(
-            field_label("task-dependencies-label", "Dependencies", tones),
-            dependencies,
-            CONTROL,
-        ),
+        dependencies,
     ])
     .gap(PLANNING_GAP)
-    .height(1 + 18 + 28 + 2 * pair + 5 * PLANNING_GAP)
+    .height(1 + 18 + 28 + pair + dependency_height + 4 * PLANNING_GAP)
 }
 
 pub(super) fn chip_rows(

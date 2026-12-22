@@ -172,3 +172,63 @@ fn short_task_details_edit_recurrence_inline_and_retain_dates_across_sheet_resiz
     assert!(items[1].planning.recurrence.is_none());
     assert!(items[1].planning.dependency_ids.is_empty());
 }
+
+#[test]
+fn scheduled_task_keeps_the_dependency_label_and_its_controls_in_view_at_scroll_end() {
+    let root = bruhs_os::temp::tempdir().unwrap();
+    let source = root.path().join("source");
+    let copy = root.path().join("copy");
+    let initial = serde_json::json!({
+        "threads":[{"id":"a","title":"Hello","project_name":"","messages":[]}],
+        "work_items":[
+            {"id":"work","title":"Review","status":"todo","priority":"high","updated_at":1,
+             "planning":{"dependency_ids":["source"],"time_block_event_ids":["a","b"]}},
+            {"id":"source","title":"Review style","status":"done","priority":"low","updated_at":2}
+        ]
+    });
+    std::fs::write(&source, initial.to_string()).unwrap();
+    let mut ui = Session::with_scroll_areas(
+        crate::open_workspace_copy(&source, &copy).unwrap(),
+        1280.,
+        900.,
+    );
+    assert!(ui.input("apps", Input::Activate));
+    assert!(ui.input("apps-list", Input::Open(1)));
+    assert!(ui.input("task-list", Input::Open(0)));
+    for (width, height) in [(320., 400.), (390., 400.), (640., 480.)] {
+        ui.resize(width, height);
+        let area = ui
+            .scroll_areas()
+            .iter()
+            .find(|area| area.key == "task-detail-scroll")
+            .unwrap();
+        let field = |key| ui.node(key).unwrap().bounds;
+        let heading = field("task-dependencies-label");
+        let picker = field("task-dependencies");
+        let chip = field("task-dependency-0");
+        let blocks = field("task-focus-blocks");
+        let top = area.content_height - area.viewport.height;
+        assert!(heading.y>=top, "Bottom of short task panel clips the Dependencies heading at {width}: {}pt above the viewport", top-heading.y);
+        assert!(heading.y + heading.height <= picker.y);
+        let gap = chip.y - picker.y - picker.height;
+        assert!(
+            (8.0..=10.).contains(&gap),
+            "Dependencies must sit beside their picker, gap {gap}"
+        );
+        assert!(chip.y + chip.height < blocks.y);
+        assert!(blocks.y + blocks.height <= area.content_height);
+        assert_eq!(field("task-body").height, 118.);
+        assert!(ui.input("task-dependencies", Input::Down));
+        assert_eq!(ui.take_focus(), Some("task-dependency-0"));
+    }
+    assert!(ui.input("task-dependency-0", Input::Activate));
+    assert!(ui.node("task-dependency-0").is_none());
+    assert_eq!(ui.take_focus(), Some("task-dependencies"));
+    let picker = ui.node("task-dependencies").unwrap().bounds;
+    let blocks = ui.node("task-focus-blocks").unwrap().bounds;
+    assert!(blocks.y > picker.y + picker.height);
+    assert_eq!(
+        ui.node("task-focus-blocks").unwrap().control.name(),
+        "Scheduled in 2 focus block(s)"
+    );
+}

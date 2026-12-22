@@ -36,6 +36,7 @@ pub(super) fn check(w: &NSWindow, dir: &Path) {
         short >= 110. && tiny >= 110. && medium >= 110.,
         "Short Tasks squeezed the description"
     );
+    let mut dependencies_visible = true;
     for (width, height, name) in [
         (640., 480., "detail-medium-scroll"),
         (320., 400., "detail-tiny-scroll"),
@@ -140,6 +141,20 @@ pub(super) fn check(w: &NSWindow, dir: &Path) {
             "Focus summary needs {needed}pt in {available}pt"
         );
         assert_eq!(fixed, (close.frame(), delete.frame()));
+        let heading = field("task-dependencies-label");
+        let inset = heading
+            .convertRect_toView(heading.bounds(), Some(&page))
+            .origin
+            .y
+            - page.visibleRect().origin.y;
+        let chip = field("task-dependency-0");
+        let button = field("task-dependencies");
+        let picker = button.convertRect_toView(button.bounds(), Some(&page));
+        let gap = chip.convertRect_toView(chip.bounds(), Some(&page)).origin.y
+            - picker.origin.y
+            - picker.size.height;
+        println!("Task dependencies at {width}pt, heading inset {inset}pt, gap to chip {gap}pt");
+        dependencies_visible &= shown("task-dependencies-label") && shown("task-dependencies");
         capture(w, dir, name);
         println!("Verified {width}pt inline planning, dependency Escape and {needed}pt focus summary in {available}pt");
         if width == 390. {
@@ -161,4 +176,8 @@ pub(super) fn check(w: &NSWindow, dir: &Path) {
         assert!(shown("task-detail-title"));
         println!("Verified {width}×{height} task controls, focus reveal and delete cancellation");
     }
+    assert!(
+        dependencies_visible,
+        "Dependencies heading clipped above the picker at scroll end"
+    );
 }
