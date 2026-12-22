@@ -358,3 +358,41 @@ fn invalidated_empty_creation_returns_to_the_host_picker_and_allows_another_refr
     finish(&mut ui);
     assert!(ui.node(LIST).is_some());
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn linked_project_reader_retains_selection_across_refresh_and_completion() {
+    let (mut ui, host) = begin(true);
+    host.running.store(true, Relaxed);
+    open(&mut ui, 0);
+    finish(&mut ui);
+    let history = |ui: &Session<Sidebar>| {
+        let Control::Document { text, .. } = &ui.node("linked-history").unwrap().control else {
+            panic!()
+        };
+        text.clone()
+    };
+    let before = history(&ui);
+    run(&mut ui, "linked-follow");
+    run(&mut ui, "linked-follow");
+    let unchanged = history(&ui);
+    assert_eq!(unchanged.text(), before.text());
+    assert_eq!(
+        unchanged.appended_since(&before),
+        Some(before.byte_len()),
+        "Unchanged shared project history must retain its native document"
+    );
+    host.running.store(false, Relaxed);
+    run(&mut ui, "linked-follow");
+    run(&mut ui, "linked-follow");
+    let updated = history(&ui);
+    assert_ne!(updated.text(), before.text());
+    assert!(updated.same_document(&before));
+    assert!(ui.node("linked-stop").is_none());
+    press(&mut ui, "linked-back");
+    open(&mut ui, 0);
+    finish(&mut ui);
+    let reopened = history(&ui);
+    assert_eq!(reopened.text(), updated.text());
+    assert!(!reopened.same_document(&updated));
+}

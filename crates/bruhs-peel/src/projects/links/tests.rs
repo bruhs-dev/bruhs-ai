@@ -473,3 +473,20 @@ fn linked_scheduled_tasks_open_from_settings_without_accessing_unrelated_project
     assert_eq!(ui.take_focus(), Some("automation-linked"));
     assert!(ui.node("automation-heading").is_some());
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn linked_project_reader_starts_at_the_latest_output() {
+    let (mut ui, _) = picker(false);
+    threads(&mut ui);
+    open(&mut ui, 0);
+    finish(&mut ui);
+    let Control::Document { text, .. } = &ui.node("linked-history").unwrap().control else {
+        panic!()
+    };
+    assert!(text.text().ends_with("Reading the build logs"));
+    assert!(
+        !text.starts_at_top(),
+        "A shared project must open at the latest output"
+    );
+}

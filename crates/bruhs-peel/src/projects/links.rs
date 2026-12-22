@@ -495,7 +495,13 @@ impl Page {
                 {
                     return Err(CHANGED.into());
                 }
-                let mut text = TextBuffer::default();
+                let previous = self
+                    .history
+                    .as_ref()
+                    .filter(|_| cfg!(target_os = "macos") && self.refreshing);
+                let mut text = previous
+                    .map(|old| TextBuffer::for_document(&old.identity()))
+                    .unwrap_or_default();
                 self.draft.authorize(writable, Some(summary.state));
                 self.controls.loaded(&summary);
                 if let Thread::Project(t) = &mut self.projects[self.project].threads[self.thread] {
@@ -515,7 +521,11 @@ impl Page {
                 if let Some(error) = summary.error {
                     text.push(&format!("\n\n{error}"));
                 }
-                self.history = Some(text.snapshot().start_at_top(!self.refreshing));
+                let next = text.snapshot();
+                if !previous.is_some_and(|old| old.same_text(&next)) {
+                    self.history =
+                        Some(next.start_at_top(!cfg!(target_os = "macos") && !self.refreshing));
+                }
                 Ok(())
             }
             Content::Scheduled(mut page) if matches!(self.level, Level::History) => {

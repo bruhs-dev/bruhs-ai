@@ -203,7 +203,10 @@ impl Host for Fake {
                         options: Default::default(),
                         messages: vec![TaskMessage {
                             role: "You".into(),
-                            text: "Check the release candidate.".into(),
+                            text: format!(
+                                "{}Check the release candidate.",
+                                "Build information from the simulator.\n".repeat(110)
+                            ),
                             at: EpochMs::UNIX_EPOCH,
                         }],
                         approvals: if state == TaskState::WaitingApproval {
@@ -349,6 +352,7 @@ enum Step {
     Started,
     Running,
     Stopped,
+    Reopened,
     Scheduled,
     SharedTasks,
     SharedReply,
@@ -371,6 +375,7 @@ fn advance(step: Step, directory: &Path) -> Option<Step> {
         | Step::Latest
         | Step::Prepended
         | Step::New
+        | Step::Reopened
         | Step::Stopped => "linked-history",
         Step::Models => "linked-options",
         Step::Started => "linked-review",
@@ -623,6 +628,17 @@ fn advance(step: Step, directory: &Path) -> Option<Step> {
         Step::Started => {
             assert!(editor().string().is_empty());
             capture(window, directory, "linked-started");
+            let history = control(window, "linked-history")
+                .downcast::<NSTextView>()
+                .expect("project reader");
+            let visible = history.visibleRect();
+            let gap = history.bounds().size.height - visible.origin.y - visible.size.height;
+            println!("Shared project initial gap {gap} points");
+            assert!(history.bounds().size.height > visible.size.height * 2.);
+            assert!(
+                gap.abs() < 2.,
+                "Opening a shared project hid its latest message by {gap} points"
+            );
             press(window, "linked-review");
             capture(window, directory, "linked-approval");
             esc();
@@ -646,6 +662,33 @@ fn advance(step: Step, directory: &Path) -> Option<Step> {
                 .to_string()
                 .contains("Cancelled"));
             capture(window, directory, "linked-stopped");
+            esc();
+            let list = control(window, "linked-list")
+                .downcast::<NSTableView>()
+                .expect("linked threads");
+            assert!(row_name(&list, 1).contains("Check release candidate"));
+            assert!(window.makeFirstResponder(Some(&list)));
+            list.selectRowIndexes_byExtendingSelection(
+                &objc2_foundation::NSIndexSet::indexSetWithIndex(1),
+                false,
+            );
+            enter(window);
+            Some(Step::Reopened)
+        }
+        Step::Reopened => {
+            capture(window, directory, "linked-reopened");
+            let history = control(window, "linked-history")
+                .downcast::<NSTextView>()
+                .expect("reopened project reader");
+            assert!(history.string().to_string().contains("Cancelled"));
+            let visible = history.visibleRect();
+            let gap = history.bounds().size.height - visible.origin.y - visible.size.height;
+            println!("Shared project reopen gap {gap} points");
+            assert!(history.bounds().size.height > visible.size.height * 2.);
+            assert!(
+                gap.abs() < 2.,
+                "Reopening a shared project hid its latest message by {gap} points"
+            );
             for _ in 0..4 {
                 esc();
             }

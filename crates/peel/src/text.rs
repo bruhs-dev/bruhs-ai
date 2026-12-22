@@ -611,7 +611,7 @@ impl TextSnapshot {
         Some(start..start + range.len())
     }
 
-    pub(crate) fn identity(&self) -> DocumentId {
+    pub fn identity(&self) -> DocumentId {
         self.data.borrow().identity.clone()
     }
 
@@ -650,8 +650,7 @@ impl TextSnapshot {
             .then_some(previous.end)
     }
 
-    #[cfg(any(test, all(target_os = "ios", feature = "native")))]
-    pub(crate) fn same_text(&self, other: &Self) -> bool {
+    pub fn same_text(&self, other: &Self) -> bool {
         self.end == other.end
             && (Rc::ptr_eq(&self.data, &other.data) || *self.slice(0) == *other.slice(0))
     }
