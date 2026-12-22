@@ -67,6 +67,8 @@ struct Host {
 }
 #[path = "crew/grants.rs"]
 mod grants;
+#[path = "crew/room.rs"]
+mod room;
 impl AutomationHost for Host {
     fn crew_plugins(
         &self,
@@ -566,7 +568,7 @@ fn advance(step: Step, directory: &Path, host: &Host) -> Option<Step> {
             assert!(summary.contains("Hand work to Sol"), "{summary}");
             esc();
             measure_press("crew-edit");
-            capture(window, directory, "room-settings");
+            room::review(window, directory);
             press(window, "crew-delete-room");
             assert!(field("crew-review-text")
                 .string()

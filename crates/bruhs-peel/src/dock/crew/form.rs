@@ -24,10 +24,18 @@ impl Review {
     }
 }
 
+#[cfg(target_os = "macos")]
+pub(super) struct Leads {
+    pub first: u64,
+    pub choices: Vec<(String, String)>,
+}
+
 pub(super) struct Form {
     pub id: String,
     pub new: bool,
     pub fields: RoomForm,
+    #[cfg(target_os = "macos")]
+    pub leads: Option<Leads>,
     pub room: bool,
     pub instructions: String,
     pub project: String,
@@ -95,6 +103,8 @@ impl Crew {
             id,
             new,
             fields,
+            #[cfg(target_os = "macos")]
+            leads: None,
             room,
             instructions,
             model,
@@ -602,6 +612,41 @@ impl Crew {
         }
         let Some(form) = &mut self.form else { return };
         #[cfg(target_os = "macos")]
+        if form.room && !form.discarding {
+            if let Some(Leads { first, choices }) = &form.leads {
+                match event {
+                    Edit::ChooseLead(id) => {
+                        let Some((id, _)) = id
+                            .checked_sub(*first)
+                            .and_then(|index| usize::try_from(index).ok())
+                            .and_then(|index| choices.get(index))
+                        else {
+                            return;
+                        };
+                        let lead = (!id.is_empty()).then(|| id.clone());
+                        if form.fields.lead != lead {
+                            form.fields.lead = lead;
+                            form.dirty = true;
+                            self.dialog_error = None;
+                        }
+                    }
+                    Edit::Cancel => {}
+                    _ => return,
+                }
+                form.leads = None;
+                cx.focus("crew-lead");
+                return;
+            }
+            if matches!(event, Edit::Lead) {
+                let choices = lead_choices(&form.fields, &self.snapshot.bruhs);
+                let first = self.lead_cursor;
+                self.lead_cursor += u64::try_from(choices.len()).expect("room lead count");
+                form.leads = Some(Leads { first, choices });
+                cx.focus("crew-leads");
+                return;
+            }
+        }
+        #[cfg(target_os = "macos")]
         if let Edit::Profile(change) = event {
             if !form.discarding && create::apply(form, change, cx) {
                 self.dialog_error = None;
@@ -645,15 +690,19 @@ impl Crew {
                 match event {
                     Edit::Name(name) => form.fields.name = name,
                     Edit::Instructions(value) if !form.room => form.instructions = value,
-                    Edit::Member(i) if form.room => {
+                    Edit::Member(i, desired) if form.room => {
                         let Some(b) = usize::try_from(i)
                             .ok()
                             .and_then(|n| self.snapshot.bruhs.get(n))
                         else {
                             return;
                         };
+                        if desired == Some(form.fields.members.contains(&b.agent_id)) {
+                            return;
+                        }
                         form.fields.toggle_member(&b.agent_id);
                     }
+                    #[cfg(not(target_os = "macos"))]
                     Edit::Lead if form.room => {
                         let choices = lead_choices(&form.fields, &self.snapshot.bruhs);
                         let pos = choices

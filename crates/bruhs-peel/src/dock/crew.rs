@@ -105,7 +105,9 @@ pub(crate) enum Edit {
     Name(String),
     Instructions(String),
     NextModel,
-    Member(u64),
+    Member(u64, Option<bool>),
+    #[cfg(target_os = "macos")]
+    ChooseLead(u64),
     Lead,
     Cancel,
     Discard,
@@ -128,6 +130,8 @@ pub(crate) struct Crew {
     #[cfg(target_os = "macos")]
     live: Box<computer::live::Live>,
     first: u64,
+    #[cfg(target_os = "macos")]
+    lead_cursor: u64,
     selected: Option<Target>,
     tab: Tab,
     index: usize,
