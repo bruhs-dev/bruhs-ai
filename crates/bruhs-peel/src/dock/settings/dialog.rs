@@ -287,6 +287,9 @@ impl Sidebar {
                     content
                 }
             } else if settings.diagnostics {
+                if self.dock.diagnostics.has_receivers() {
+                    lifted = Some(("diagnostics-scroll", "Diagnostics"));
+                }
                 self.dock.diagnostics.view()
             } else if let Some(page) = alerts {
                 #[cfg(target_os = "macos")]

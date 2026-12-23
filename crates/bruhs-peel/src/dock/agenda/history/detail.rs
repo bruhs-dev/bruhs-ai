@@ -24,11 +24,16 @@ struct Cache {
     transcripts: HashMap<String, Box<serde_json::value::RawValue>>,
 }
 
-fn load(path: &Path, id: &str, started: f64) -> Result<Arc<[TranscriptSegment]>, ()> {
+pub(crate) struct Recording {
+    pub(super) meeting: Arc<Meeting>,
+    pub(super) segments: Arc<[TranscriptSegment]>,
+}
+
+fn load(path: &Path, id: &str, started: f64) -> Result<Arc<Recording>, ()> {
     let cache = workspace::<Workspace>(path)?.meeting_cache.0;
-    cache
+    let meeting = cache
         .records
-        .iter()
+        .into_iter()
         .find(|m| m.id == id && m.started_at_ms == started)
         .ok_or(())?;
     let mut segments: Vec<TranscriptSegment> = cache
@@ -41,42 +46,84 @@ fn load(path: &Path, id: &str, started: f64) -> Result<Arc<[TranscriptSegment]>,
     bruhs_models::validate_transcript_records(id, &segments).map_err(|_| ())?;
     segments.retain(|s| !s.partial);
     segments.sort_by_key(|s| s.start_ms);
-    Ok(segments.into())
+    Ok(Arc::new(Recording {
+        meeting: Arc::new(meeting),
+        segments: segments.into(),
+    }))
+}
+
+fn speaker_color(slot: bruhs_models::ColorIndex) -> peel::Rgb {
+    use bruhs_models::ColorIndex::*;
+    let pandan = appearance::fruit(0x7fcc6e, 0x245521);
+    match slot {
+        Me => appearance::fruit(0xe864a3, 0x993567),
+        Them => pandan,
+        Cluster(n) => match n % 4 {
+            0 => pandan,
+            1 => appearance::danger_text(),
+            2 => appearance::fruit(0x5b9adf, 0x225b96),
+            _ => appearance::fruit(bruhs_ui::tokens::DURIAN_300_DARK, 0x705009),
+        },
+        Unknown => peel::Rgb::from_hex(appearance::prose().palette.text[2]),
+    }
 }
 
 struct Transcript {
+    editable: bool,
     snapshot: TextSnapshot,
-    segments: Arc<[TranscriptSegment]>,
+    recording: Arc<Recording>,
     starts: HashMap<String, usize>,
 }
 
 impl Transcript {
-    fn render(meeting: &Record, segments: Arc<[TranscriptSegment]>) -> Self {
+    fn render(meeting: &Record, recording: Arc<Recording>) -> Self {
+        let segments = &recording.segments;
         let theme = appearance::theme();
         let mut text = TextBuffer::default();
         text.push_styled(&meeting.title, theme.heading);
         let mut start = meeting.title.chars().count();
         let mut starts = HashMap::new();
-        for segment in segments.iter() {
-            let prefix = format!("\n\n{}  ", segment.time_label());
+        for (index, segment) in segments.iter().enumerate() {
+            if index == 0 || segments[index - 1].speaker_id != segment.speaker_id {
+                let speaker = bruhs_models::SpeakerIdentity::resolve(
+                    segment.speaker_id.as_deref(),
+                    &recording.meeting.speakers,
+                );
+                let style = peel::TextStyle {
+                    font: appearance::medium(),
+                    foreground: Some(speaker_color(speaker.color_index)),
+                    ..theme.body
+                };
+                text.push("\n\n");
+                text.push_styled(&speaker.display, style);
+                start += 2 + speaker.display.chars().count();
+            }
+            let prefix = format!("\n{}  ", segment.time_label());
             text.push_styled(&prefix, theme.secondary);
-            start += prefix.len();
+            start += prefix.chars().count();
             starts.insert(segment.id.clone(), start);
             text.push(&segment.text);
             start += segment.text.chars().count();
+            if let Some(confidence) = segment.speaker_confidence.filter(|c| *c < 0.85) {
+                let hint = format!("  ·  {:.0}% speaker match", (confidence * 100.).trunc());
+                text.push_styled(&hint, theme.secondary);
+                start += hint.chars().count();
+            }
         }
         if segments.is_empty() {
             text.push("\n\nNo transcript has been saved for this meeting yet.");
         }
         Self {
+            editable: speakers::available(&recording),
             snapshot: text.snapshot(),
-            segments,
+            recording,
             starts,
         }
     }
 
     fn find(&self, query: &str) -> Vec<TextHit> {
         let sources = self
+            .recording
             .segments
             .iter()
             .map(|s| (s.id.as_str(), s.text.as_str()))
@@ -100,6 +147,8 @@ pub(in crate::dock::agenda) struct Detail {
     pub(super) query: String,
     hits: Vec<TextHit>,
     current: usize,
+    pub(super) speakers_enabled: bool,
+    pub(super) panel: Option<Box<speakers::Panel>>,
 }
 
 impl Detail {
@@ -113,6 +162,8 @@ impl Detail {
             query: String::new(),
             hits: vec![],
             current: 0,
+            speakers_enabled: false,
+            panel: None,
         }
     }
     pub(super) fn show(&mut self, path: &Path, cx: &mut Context<Action>) {
@@ -180,6 +231,43 @@ impl Detail {
             _ => {}
         }
     }
+    pub(super) fn edit_speaker(
+        &mut self,
+        edit: speakers::Edit,
+        service: Option<(&Path, &Arc<dyn crate::SpeakerHost>)>,
+        cx: &mut Context<Action>,
+    ) {
+        let Some(Ok(text)) = &self.transcript else {
+            return;
+        };
+        if !self.showing {
+            return;
+        }
+        let Some(panel) = &mut self.panel else {
+            if service.is_some() && matches!(edit, speakers::Edit::Open) {
+                self.panel = speakers::Panel::open(text.recording.clone(), cx).map(Box::new);
+            }
+            return;
+        };
+        match panel.update(edit, service, cx) {
+            speakers::Outcome::Stay => return,
+            speakers::Outcome::Close => {}
+            speakers::Outcome::Updated(meeting) => {
+                let data = Arc::new(Recording {
+                    meeting,
+                    segments: text.recording.segments.clone(),
+                });
+                self.transcript = Some(Ok(Transcript::render(&self.record, data)));
+                let current = self.current;
+                self.find();
+                self.current = current.min(self.hits.len().saturating_sub(1));
+                cx.announce("Speaker updated.");
+            }
+        }
+        self.panel = None;
+        cx.focus(speakers::OPEN);
+    }
+
     pub(super) fn restore_focus(&self, cx: &mut Context<Action>) {
         cx.focus(if !self.showing {
             "meeting-summary"
@@ -190,6 +278,9 @@ impl Detail {
         });
     }
     pub(super) fn view(&self, compact: bool, writable: bool) -> View<Action> {
+        if let Some(panel) = &self.panel {
+            return panel.view(compact);
+        }
         let title = row([
             appearance::controls().segmented_fit(
                 "meeting-sections",
@@ -216,15 +307,23 @@ impl Detail {
         .gap(4);
         let mut body = vec![title];
         if writable && bruhs_models::ids::validate_id(&self.record.id).is_ok() {
-            body.push(
-                button(
-                    "meeting-new-linked-note",
-                    "New linked note",
-                    notes::new_action(self.row),
-                )
-                .enabled(!self.showing || self.transcript.is_some())
-                .height(32),
-            );
+            let mut actions = vec![button(
+                "meeting-new-linked-note",
+                "New linked note",
+                notes::new_action(self.row),
+            )
+            .enabled(!self.showing || self.transcript.is_some())];
+            if self.showing
+                && self.speakers_enabled
+                && matches!(&self.transcript,Some(Ok(text)) if text.editable)
+            {
+                actions.push(button(
+                    speakers::OPEN,
+                    "Speakers",
+                    command(Command::Speaker(speakers::Edit::Open)),
+                ));
+            }
+            body.push(row(actions).gap(6).height(32));
         }
         if !self.showing {
             body.push(document(

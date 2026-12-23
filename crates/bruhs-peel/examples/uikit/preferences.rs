@@ -107,7 +107,7 @@ pub(crate) fn catalog(mut conn: Connection, mode: &'static str) -> Catalog {
     catalog
 }
 
-fn spoken(root: &UIView, key: &str) -> String {
+pub(super) fn spoken(root: &UIView, key: &str) -> String {
     control(root, key)
         .unwrap_or_else(|| panic!("missing {key}"))
         .accessibilityLabel(root.mtm())
@@ -115,7 +115,7 @@ fn spoken(root: &UIView, key: &str) -> String {
         .to_string()
 }
 
-fn button(root: &UIView, key: &str) -> Retained<UIButton> {
+pub(super) fn button(root: &UIView, key: &str) -> Retained<UIButton> {
     let view = control(root, key)
         .unwrap_or_else(|| panic!("missing {key}"))
         .downcast::<UIButton>()
@@ -129,7 +129,7 @@ fn button(root: &UIView, key: &str) -> Retained<UIButton> {
     view
 }
 
-fn activate(root: &UIView, key: &str) {
+pub(super) fn activate(root: &UIView, key: &str) {
     let button = button(root, key);
     assert!(button.isEnabled(), "unexpected disabled control {key}");
     if let Some(view) = button.superview() {
@@ -369,6 +369,11 @@ pub(super) fn check(root: &UIView, mode: &'static str) -> Option<&'static str> {
             activate(root, "disconnect");
             assert!(control(root, "computers").is_some());
         } else {
+            activate(root, "sharing");
+            assert!(!button(root, "revoke-pairing").isEnabled());
+            activate(root, "forget-connection");
+            assert!(button(root, "confirm-remove").isEnabled());
+            activate(root, "cancel-remove");
             activate(root, "settings-host");
         }
         STAGE.set(4);

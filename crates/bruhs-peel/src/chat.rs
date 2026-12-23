@@ -11,7 +11,7 @@ pub use crate::dock::boards::{BoardSave, BoardStorage, OpenedBoard};
 pub use crate::dock::inbox::{mail, CalendarUpdates, InboxData, InboxRequest, InboxService};
 pub use crate::dock::keyboard::{KeymapDisk, KeymapFile};
 pub use crate::dock::settings::code::{CodeHost, CodePreferences};
-pub use crate::dock::settings::diagnostics::{Process, Resources};
+pub use crate::dock::settings::diagnostics::{Process, ReceiverHost, Resources};
 pub use crate::dock::settings::providers::{
     CustomRuntime, RuntimeCheck, RuntimeHost, RuntimeInventory, RuntimeState,
 };
@@ -391,6 +391,7 @@ pub fn desktop_with_files(
     sidebar.dock.library.source = services.desktop_history;
     sidebar.dock.library.writable = services.edit_library;
     sidebar.dock.library.people_host = services.people_host;
+    sidebar.dock.library.speaker_host = services.speaker_host;
     sidebar.dock.library.storage = services.knowledge_storage;
     sidebar.terminal.launch = services.terminal;
     sidebar.panel.manual_panels = services.manual_panels;

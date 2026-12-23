@@ -29,13 +29,19 @@ fn destinations(
     .chain(workbench.then_some((12, "Workbench", Page::Workbench)))
 }
 
+impl Page {
+    pub(super) fn history_key(self) -> &'static str {
+        destinations(true, true, true, true, true, true, true)
+            .find(|(_, _, page)| *page == self)
+            .expect("page in Apps")
+            .1
+    }
+}
+
 impl Sidebar {
-    pub(super) fn app_picker(&self, bounds: Rect) -> Dialog<Action> {
-        const ROW_HEIGHT: u16 = 30;
-        let theme = appearance::theme();
-        let terminal = self.terminal.available();
-        let active = destinations(
-            terminal,
+    pub(super) fn destinations(&self) -> impl Iterator<Item = (u64, &'static str, Page)> {
+        destinations(
+            self.terminal.available(),
             self.dock.library.available(),
             self.dock.boards.storage.is_some(),
             self.inbox_available(),
@@ -43,28 +49,24 @@ impl Sidebar {
             self.workbench_available(),
             self.crew_available(),
         )
-        .find(|(_, _, target)| *target == self.dock.page)
-        .expect("current workspace page")
-        .0;
-        let rows = Rows::new(
-            destinations(
-                terminal,
-                self.dock.library.available(),
-                self.dock.boards.storage.is_some(),
-                self.inbox_available(),
-                self.automations_available(),
-                self.workbench_available(),
-                self.crew_available(),
-            )
-            .map(|(id, name, _)| {
-                let item = Item::new(id, name);
-                if id == active {
-                    item.trailing("✓")
-                } else {
-                    item
-                }
-            }),
-        )
+    }
+
+    pub(super) fn app_picker(&self, bounds: Rect) -> Dialog<Action> {
+        const ROW_HEIGHT: u16 = 30;
+        let theme = appearance::theme();
+        let active = self
+            .destinations()
+            .find(|(_, _, target)| *target == self.dock.page)
+            .expect("current workspace page")
+            .0;
+        let rows = Rows::new(self.destinations().map(|(id, name, _)| {
+            let item = Item::new(id, name);
+            if id == active {
+                item.trailing("✓")
+            } else {
+                item
+            }
+        }))
         .expect("distinct workspace views")
         .with_cells(ROW_HEIGHT, |item, theme| {
             let mut text = if item.trailing.is_some() {
@@ -118,19 +120,14 @@ impl Sidebar {
         if !self.dock.apps() {
             return;
         }
-        let Some((_, _, destination)) = destinations(
-            self.terminal.available(),
-            self.dock.library.available(),
-            self.dock.boards.storage.is_some(),
-            self.inbox_available(),
-            self.automations_available(),
-            self.workbench_available(),
-            self.crew_available(),
-        )
-        .find(|(key, _, _)| *key == id) else {
+        let Some((_, _, destination)) = self.destinations().find(|(key, _, _)| *key == id) else {
             return;
         };
         self.dock.overlay = Overlay::Closed;
+        self.open_destination(destination, cx);
+    }
+
+    pub(super) fn open_destination(&mut self, destination: Page, cx: &mut Context<Action>) {
         match destination {
             page @ (Page::Knowledge | Page::People) => self.open_library(page, cx),
             Page::Workbench => self.open_workbench(cx),

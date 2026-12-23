@@ -128,7 +128,19 @@ impl Draft {
         };
         let mac = cfg!(target_os = "macos");
         let primary = target.command == mac && target.ctrl != mac;
-        let calendar = Sidebar::calendar_key(&rule.command).is_some()
+        let plain = (Sidebar::calendar_key(&rule.command).is_some()
+            || matches!(
+                rule.command.as_str(),
+                "task.new"
+                    | "composer.focus"
+                    | "view.knowledge"
+                    | "view.inbox"
+                    | "navigation.back"
+                    | "navigation.forward"
+                    | "thread.continueInWorkbench"
+                    | "agents.stopAll"
+            )
+            || rule.command.starts_with("usage."))
             && !target.command
             && !target.ctrl
             && !target.shift
@@ -137,7 +149,13 @@ impl Draft {
         if !target.command && !target.ctrl && target.alt {
             return "Alt shortcuts leave text editing to the system.".into();
         }
-        if !primary && !calendar {
+        if !primary
+            && !plain
+            && !target
+                .key
+                .strip_prefix('f')
+                .is_some_and(|n| n.parse::<u8>().is_ok())
+        {
             return if mac {
                 "Peel needs Command or Option for this shortcut."
             } else {

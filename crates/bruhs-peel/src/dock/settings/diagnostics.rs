@@ -1,7 +1,9 @@
 mod chart;
+mod receivers;
 use super::*;
 use bruhs_models::{backup::format_bytes, num::ToIntSaturating};
 use peel::{document, TextBuffer, TextSnapshot};
+pub use receivers::ReceiverHost;
 use std::{
     collections::VecDeque,
     sync::{Arc, Mutex},
@@ -52,6 +54,7 @@ impl crate::chat::DesktopServices {
 #[derive(Clone)]
 pub(crate) enum Change {
     Poll,
+    Receiver(receivers::Event),
     Measured(Option<Arc<Resources>>),
     Metric(usize),
     Range(usize),
@@ -66,6 +69,7 @@ fn change(event: Change) -> Action {
 pub(crate) struct Monitor {
     pub(crate) read: Option<Read>,
     running: bool,
+    receivers: Option<Box<receivers::Editor>>,
     rates_ready: bool,
     metric: usize,
     range: usize,
@@ -94,6 +98,7 @@ impl Monitor {
     }
 
     pub(super) fn start(&mut self, cx: &mut Context<Action>) {
+        self.receiver(receivers::Event::Load, true, cx);
         if !self.running && self.read.is_some() {
             self.running = true;
             self.update(Change::Poll, cx);
@@ -163,7 +168,36 @@ impl Monitor {
         }
     }
 
+    pub(crate) fn attach(&mut self, host: Option<Arc<dyn ReceiverHost>>) {
+        self.receivers = host.map(|host| Box::new(receivers::Editor::new(host)));
+    }
+
+    pub(super) fn has_receivers(&self) -> bool {
+        self.receivers.is_some()
+    }
+
+    pub(super) fn receiver(
+        &mut self,
+        event: receivers::Event,
+        visible: bool,
+        cx: &mut Context<Action>,
+    ) {
+        if let Some(editor) = &mut self.receivers {
+            editor.update(event, visible, cx);
+        }
+    }
+
     pub(super) fn view(&self) -> View<Action> {
+        let resources = self.resources();
+        if let Some(editor) = &self.receivers {
+            let height = if self.read.is_some() { 424 } else { 44 };
+            column([resources.height(height), editor.view()]).gap(18)
+        } else {
+            resources
+        }
+    }
+
+    fn resources(&self) -> View<Action> {
         if self.read.is_none() {
             return label(
                 "diagnostic-offline",
@@ -228,11 +262,14 @@ impl Monitor {
 
 impl Dock {
     pub(in crate::dock) fn stop_diagnostics_if_hidden(&mut self, cx: &mut Context<Action>) {
-        if self.diagnostics.running
-            && (!matches!(self.overlay, Overlay::Settings(_)) || !self.settings.diagnostics)
-        {
-            cx.cancel(SAMPLE);
-            self.diagnostics.stop();
+        if !matches!(self.overlay, Overlay::Settings(_)) || !self.settings.diagnostics {
+            if let Some(editor) = &mut self.diagnostics.receivers {
+                editor.dismiss();
+            }
+            if self.diagnostics.running {
+                cx.cancel(SAMPLE);
+                self.diagnostics.stop();
+            }
         }
     }
 }

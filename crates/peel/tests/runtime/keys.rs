@@ -490,3 +490,72 @@ fn focus_candidates_resolve_after_layout_and_yield_to_explicit_focus() {
     assert!(ui.input("new", Input::Activate));
     assert_eq!(ui.take_focus(), Some("start"));
 }
+
+#[test]
+fn dispatch_punctuation_and_dialog_shortcuts_require_opt_in_and_respect_fields() {
+    #[derive(Default)]
+    struct Demo {
+        enabled: bool,
+        open: bool,
+        hits: usize,
+    }
+    impl App for Demo {
+        type Action = u8;
+        fn view(&self) -> View<u8> {
+            column([
+                input("text", "Field", "", |_| 7),
+                button("start", "Open", 1),
+            ])
+        }
+        fn dialog(&self, bounds: Rect) -> Option<Dialog<u8>> {
+            self.open.then(|| Dialog {
+                bounds,
+                body: button("close", "Close", 0),
+                dismiss: 0,
+            })
+        }
+        fn page_punctuation(&self) -> bool {
+            self.enabled
+        }
+        fn page_key(&self, ch: char, _: Option<Key>) -> Option<u8> {
+            (ch == '/').then_some(2)
+        }
+        fn shortcut(&self, key: Shortcut, _: Option<Key>) -> Option<u8> {
+            (key == Shortcut::character('k', false, false)).then_some(2)
+        }
+        fn page_only(&self, action: &u8) -> bool {
+            *action == 2
+        }
+        fn dismiss_shortcut(&self, key: Shortcut, _: Option<ShortcutFocus>) -> bool {
+            self.enabled && key == Shortcut::character('r', false, false)
+        }
+        fn update(&mut self, id: u8, _: &mut Context<u8>) {
+            match id {
+                0 => self.open = false,
+                1 => self.open = true,
+                2 => self.hits += 1,
+                _ => {}
+            }
+        }
+    }
+    let dismiss = Shortcut::character('r', false, false);
+    for enabled in [false, true] {
+        let mut ui = Session::new(
+            Demo {
+                enabled,
+                ..Default::default()
+            },
+            400.,
+            500.,
+        );
+        assert!(!ui.character('/', Some("text")));
+        assert!(!ui.character('/', Some("stale")));
+        assert_eq!(ui.character('/', Some("start")), enabled);
+        assert!(!ui.shortcut(dismiss, Some("start")));
+        assert!(ui.input("start", Input::Activate));
+        assert!(!ui.shortcut(Shortcut::character('k', false, false), Some("close")));
+        assert_eq!(ui.shortcut(dismiss, Some("close")), enabled);
+        assert_eq!(ui.model().hits, usize::from(enabled));
+        assert_eq!(ui.model().open, !enabled);
+    }
+}

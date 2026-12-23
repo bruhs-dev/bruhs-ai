@@ -295,3 +295,29 @@ fn forget_rechecks_identity_in_the_catalog_used_for_deletion() {
     assert_eq!(vault.drafts(&current).unwrap()["keep"], "Draft");
     assert_eq!(vault.hosts().unwrap(), vec![current]);
 }
+
+#[test]
+fn saved_reader_choices_show_the_origin_and_task_authority_without_connecting() {
+    use bruhs_peel::companion::paired::Paired;
+    use peel::{Control, Input, Session};
+    let app = Paired::new(|| {
+        let mut desktop = host(Authority::Desktop);
+        desktop.name = desktop.origin.clone();
+        Ok(vec![computer(desktop), computer(host(Authority::Tasks))])
+    });
+    let mut ui = Session::new(app, 320., 568.);
+    assert!(ui.input("computers", Input::Activate));
+    let ready = ui.take_requests().pop().unwrap().run().unwrap();
+    assert!(ui.complete(ready));
+    let Control::List { rows, .. } = &ui.node("hosts").unwrap().control else {
+        unreachable!()
+    };
+    let desktop = &rows.items()[0];
+    assert_eq!(desktop.label.as_ref(), "computer.invalid:7411");
+    assert_eq!(
+        desktop.detail.as_deref(),
+        Some("https://computer.invalid:7411")
+    );
+    assert_eq!(rows.items()[1].leading.as_deref(), Some("Task host"));
+    assert!(ui.take_requests().is_empty());
+}

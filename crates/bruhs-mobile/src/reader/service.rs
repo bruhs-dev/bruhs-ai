@@ -95,13 +95,14 @@ pub(super) fn computer(host: Host) -> Computer {
     let selected = host.clone();
     #[cfg(feature = "peel-actions")]
     let managed = host.clone();
+    let name = bruhs_mobile_client::host::host_title(&host).to_owned();
+    let origin = host.origin.clone();
     let computer = match host.authority {
         #[cfg(feature = "peel-actions")]
-        Authority::Tasks => Computer::task_host(format!("Tasks on {}", host.name), move || {
-            tasks::connect(&host)
-        }),
-        _ => Computer::new(host.name.clone(), move || connect(&host)),
-    };
+        Authority::Tasks => Computer::task_host(name, move || tasks::connect(&host)),
+        _ => Computer::new(name, move || connect(&host)),
+    }
+    .with_origin(&origin);
     #[cfg(target_os = "ios")]
     let computer = computer.on_select(move || {
         Vault::new(DeviceStore, DEVELOPMENT)

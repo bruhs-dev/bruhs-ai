@@ -110,7 +110,7 @@ impl<M: App> Session<M> {
         }
         let action = if self.dialog.is_some() {
             self.model.dialog_key(ch, focus)
-        } else if ch.is_ascii_alphanumeric() {
+        } else if ch.is_ascii_alphanumeric() || self.model.page_punctuation() {
             self.model.page_key(ch, focus)
         } else {
             None

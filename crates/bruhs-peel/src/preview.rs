@@ -235,6 +235,15 @@ impl App for Preview {
     fn cancel(&self, key: Key) -> Option<Action> {
         self.app.cancel(key)
     }
+    fn page_punctuation(&self) -> bool {
+        self.app.page_punctuation()
+    }
+    fn page_only(&self, action: &Action) -> bool {
+        self.app.page_only(action)
+    }
+    fn dismiss_shortcut(&self, key: Shortcut, focus: Option<ShortcutFocus>) -> bool {
+        self.app.dismiss_shortcut(key, focus)
+    }
     fn page_key(&self, ch: char, focus: Option<Key>) -> Option<Action> {
         self.app.page_key(ch, focus)
     }

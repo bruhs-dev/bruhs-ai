@@ -1,5 +1,7 @@
 //! Desktop views with explicit offline and provider-backed entry points. Snapshot loading requires an explicit path.
 pub mod chat;
+mod speakers;
+pub use speakers::{SpeakerChange, SpeakerHost, SpeakerReview};
 pub mod panel;
 pub mod phone;
 #[cfg(feature = "test-support")]
@@ -293,6 +295,7 @@ impl Sidebar {
     fn binding_context(&self, focus: Option<Key>, editable_focus: bool) -> KeyContext {
         KeyContext {
             calendar_page_open: self.calendar_keys_live(),
+            usage_page_open: self.dock.usage_keys_live(),
             is_desktop: true,
             terminal_open: self.terminal.open || self.dock.page == dock::Page::Terminal,
             terminal_focus: focus == Some("terminal"),

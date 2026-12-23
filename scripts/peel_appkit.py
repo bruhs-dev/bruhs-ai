@@ -21,6 +21,7 @@ SCENES = {
     "task-details": "AppKit Task details passed",
     "workbench": "AppKit Workbench and scheduling passed",
     "api": "AppKit API client passed",
+    "meeting-speakers": "AppKit Meeting speakers passed",
     "notes": "AppKit Linked notes passed",
     "people": "AppKit People passed",
     "plugins": "AppKit Plugins passed",
@@ -38,6 +39,7 @@ SCENES = {
     "notifications": "AppKit Notifications passed",
     "terminal-workspace": "AppKit Terminal workspace passed",
     "appearance": "AppKit Appearance settings passed",
+    "diagnostics": "AppKit Diagnostics passed",
     "shortcuts": "AppKit Shortcuts passed",
     "vault": "AppKit Vault settings passed",
     "environments": "AppKit Environments settings passed",
@@ -178,7 +180,7 @@ def main():
                     renderer.extend(["--env", "BRUHS_REPLY_SAMPLES=0", "--env", f"PEEL_REPLY_CAPTURE={folder}"])
                 else:
                     args = [str(folder)]
-            if background_library or options.scene in ("task-details", "workbench", "notes", "people", "plugins", "devices", "api", "database", "crew", "project-settings", "provider-setup", "automations", "creation", "inbox", "knowledge", "capture", "local-inbox", "thread-import", "move-in", "prediction", "maintenance", "notifications", "terminal-workspace", "shortcuts", "appearance", "vault", "environments", "backup", "meetings", "meeting-dock"):
+            if background_library or options.scene in ("task-details", "workbench", "notes", "people", "plugins", "devices", "api", "database", "crew", "project-settings", "provider-setup", "automations", "creation", "inbox", "knowledge", "capture", "local-inbox", "thread-import", "move-in", "prediction", "maintenance", "notifications", "terminal-workspace", "shortcuts", "diagnostics", "appearance", "vault", "environments", "backup", "meetings", "meeting-dock", "meeting-speakers"):
                 renderer.extend(["-g", "--env", "PEEL_CAPTURE_BACKGROUND=1"])
             subprocess.run(["open", "-nW", *renderer, "--stdout", stdout, "--stderr", stderr,
                             app, "--args", action, *args], check=True, timeout=60 if options.dock or options.scene == "dock" else 30)

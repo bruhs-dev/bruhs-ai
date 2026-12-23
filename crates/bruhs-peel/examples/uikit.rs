@@ -28,6 +28,9 @@ fn main() -> std::io::Result<()> {
         eprintln!("Timed out waiting for a presented window");
         std::process::exit(2);
     });
+    if projects::connections::enabled() {
+        return peel::run("Peel checks", 390, 844, projects::connections::app());
+    }
     if std::env::args().any(|arg| arg == "--checks") {
         return peel::run("Peel checks", 390, 844, ios::Review::default());
     }
@@ -822,6 +825,9 @@ mod ios {
             .ok()?;
         let window = scene.keyWindow()?;
         let root = window.rootViewController()?.view()?;
+        if super::projects::connections::enabled() {
+            return super::projects::connections::check(&root);
+        }
         if std::env::args().any(|arg| arg == "--checks") {
             return check_review(&root);
         }

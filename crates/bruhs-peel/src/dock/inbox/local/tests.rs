@@ -406,3 +406,39 @@ fn local_inbox_opens_connected_email_only_on_explicit_request_and_returns_to_loc
     assert!(ui.node("local-empty").is_some());
     assert_eq!(calls.get(), 1);
 }
+
+#[test]
+fn dispatch_inbox_and_knowledge_respect_availability_and_keep_the_chat_draft() {
+    let inbox = Shortcut::character('i', true, false);
+    let knowledge = Shortcut::character('k', true, false);
+    let mut offline = Session::new(Sidebar::fixture(), 1160., 750.);
+    assert!(!offline.shortcut(inbox, Some("threads")));
+    assert!(!offline.shortcut(knowledge, Some("threads")));
+    let dir = bruhs_os::temp::tempdir().unwrap();
+    let path = dir.path().join("desktop.json");
+    fs::write(&path, br#"{"threads":[],"inbox_conversations":[]}"#).unwrap();
+    let mut ui = Session::new(sidebar(&path, false), 1160., 750.);
+    ui.take_requests();
+    assert!(ui.input("draft", Input::Edit("Unsent".into())));
+    assert!(
+        ui.shortcut(inbox, Some("threads")),
+        "Inbox shortcut did not reach the saved conversations"
+    );
+    settle(&mut ui);
+    assert!(ui.model().dock.inbox.local.is_some());
+    assert!(
+        ui.shortcut(knowledge, None),
+        "Knowledge shortcut did not open from Inbox"
+    );
+    settle(&mut ui);
+    assert!(ui.node("knowledge-search").is_some());
+    assert!(ui.shortcut(
+        Shortcut::character('[', false, false),
+        Some("knowledge-search")
+    ));
+    settle(&mut ui);
+    assert!(ui.model().dock.inbox.local.is_some());
+    assert!(ui.shortcut(Shortcut::character('[', false, false), None));
+    assert_eq!(ui.take_focus(), Some("draft"));
+    assert_eq!(ui.model().threads[&ui.model().current].draft, "Unsent");
+}

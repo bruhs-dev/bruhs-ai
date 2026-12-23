@@ -3,6 +3,7 @@ use bruhs_ui::tokens::LYCHEE_300_DARK;
 use peel::{document, ControlStyle, Key, Rgb, TextBuffer, TextStyle};
 use std::sync::atomic::{AtomicU64, Ordering};
 
+mod current;
 #[cfg(test)]
 mod tests;
 
@@ -33,7 +34,8 @@ enum Step {
     Failed(Removal, Failure),
 }
 
-pub(super) struct Page {
+#[derive(Clone)]
+pub(in crate::companion) struct Page {
     rows: Rows,
     targets: Vec<Manage>,
     step: Step,
@@ -50,6 +52,8 @@ pub(super) fn display_origin(value: &str) -> Option<&str> {
         .or_else(|| value.strip_prefix("http://"))?;
     (!address.is_empty()
         && address.len() <= 320
+        && !address.ends_with(':')
+        && url::Url::parse(value).is_ok_and(|url| url.has_host())
         && address
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || b".-_:[]".contains(&b)))
@@ -75,19 +79,13 @@ pub(in crate::companion) fn display_name(value: &str) -> &str {
 }
 
 impl Page {
-    pub(super) fn new(hosts: Arc<Vec<Computer>>) -> Self {
+    pub(super) fn new(hosts: &[Computer]) -> Self {
         static NEXT: AtomicU64 = AtomicU64::new(1);
         let (items, targets): (Vec<_>, Vec<_>) = hosts
             .iter()
             .filter_map(|host| {
-                let mut manage = host.manage.clone()?;
-                let origin = display_origin(&manage.origin);
-                manage.revoke &= origin.is_some();
-                let item = Item::new(
-                    NEXT.fetch_add(1, Ordering::Relaxed),
-                    display_name(&host.name),
-                )
-                .detail(origin.unwrap_or("Address unavailable"));
+                let manage = host.manage.clone()?;
+                let item = host.item(NEXT.fetch_add(1, Ordering::Relaxed));
                 Some((item, manage))
             })
             .unzip();
@@ -109,18 +107,22 @@ impl Page {
         cx.focus(focus);
     }
 
-    fn control(&self, id: Key, caption: &str, button_action: Button) -> View<Action> {
-        button(
-            id,
-            caption,
-            action(Message::Press(self.token.clone(), button_action)),
-        )
-        .height(44)
+    fn press(&self, button: Button) -> Action {
+        action(Message::Press(self.token.clone(), button))
     }
 
-    pub(super) fn view(&self, mode: ThemeMode) -> View<Action> {
+    fn control(&self, id: Key, caption: &str, button_action: Button) -> View<Action> {
+        button(id, caption, self.press(button_action)).height(44)
+    }
+
+    pub(super) fn view(&self, mode: ThemeMode, bounds: peel::Rect) -> View<Action> {
         let back = || self.control("manage-back", "Back", Button::Back);
         let (index, review) = match self.step {
+            Step::List if cfg!(target_os = "ios") => {
+                return selection::managed_list(mode, bounds, &self.rows, back(), |id| {
+                    action(Message::Select(id))
+                });
+            }
             Step::List => {
                 return column([
                     back(),

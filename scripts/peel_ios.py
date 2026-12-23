@@ -66,6 +66,7 @@ def check_controls(uid, bundle, device, layout):
         ("companion", ["--companion"]),
         ("paired", ["--paired"]),
         ("usage-off", ["--paired", "--grouped-directory", "--usage-off"]),
+        ("connections", ["--connections"]),
         ("settings", ["--paired", "--grouped-directory", "--settings"]),
         ("read-settings", ["--paired", "--grouped-directory", "--read-settings"]),
         ("offline-settings", ["--paired", "--grouped-directory", "--offline-settings"]),

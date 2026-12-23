@@ -1,4 +1,6 @@
 use super::ios::{control, press};
+#[path = "connections.rs"]
+pub(crate) mod connections;
 #[path = "keys.rs"]
 mod keys;
 #[path = "preferences.rs"]

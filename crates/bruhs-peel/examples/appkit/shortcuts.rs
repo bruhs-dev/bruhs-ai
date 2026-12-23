@@ -9,7 +9,8 @@ use super::{
 use bruhs_models::logic::keybindings::{default_keybindings, Keybinding};
 use bruhs_peel::chat::{desktop_with_files, DesktopServices, FileStore, KeymapDisk, KeymapFile};
 use dispatch2::{DispatchQueue, DispatchTime};
-use objc2_app_kit::{NSEventModifierFlags as Mod, NSTableView, NSTextField};
+use objc2_app_kit::{NSEventModifierFlags as Mod, NSTableView, NSTextField, NSTextInputClient};
+use objc2_foundation::{NSRange, NSString};
 use std::{
     path::PathBuf,
     sync::{Arc, Mutex},
@@ -64,6 +65,7 @@ impl KeymapFile for Bridge {
 }
 
 struct Scene {
+    root: bruhs_os::temp::TempDir,
     dir: PathBuf,
     deadline: Instant,
     disk: Bridge,
@@ -94,6 +96,12 @@ impl Scene {
             "keyboard-stale",
             "keyboard-refresh",
             "keyboard-search",
+            "draft",
+            "local-empty",
+            "knowledge-search",
+            "local-empty",
+            "knowledge-search",
+            "local-empty",
             "draft",
         ];
         if find_control(w, ready[step]).is_none() {
@@ -230,6 +238,42 @@ impl Scene {
                 assert!(!shortcut(w, "r", 15, false));
                 assert!(find_control(w, "filter").is_some());
                 assert_eq!(chat.string().to_string(), DRAFT);
+                // SAFETY: The focused fixture editor contains the single ASCII letter at the marked range.
+                unsafe {
+                    chat.setMarkedText_selectedRange_replacementRange(
+                        &NSString::from_str("R"),
+                        NSRange::new(1, 0),
+                        NSRange::new(0, 1),
+                    );
+                    assert!(NSTextInputClient::hasMarkedText(&*chat));
+                    assert!(!shortcut(w, "i", 34, true));
+                    assert!(NSTextInputClient::hasMarkedText(&*chat));
+                    NSTextInputClient::unmarkText(&*chat);
+                }
+                assert!(shortcut(w, "i", 34, true));
+            }
+            21 => {
+                capture("inbox-shortcut");
+                assert!(shortcut(w, "k", 40, true));
+            }
+            22 => {
+                let query = field("knowledge-search");
+                assert!(w.makeFirstResponder(Some(&query)));
+                send_key(w, "/", 44, Mod::empty());
+                send_key(w, "c", 8, Mod::empty());
+                assert_eq!(text("knowledge-search"), "/c");
+                capture("knowledge-shortcut");
+                assert!(shortcut(w, "[", 33, false));
+            }
+            23 => assert!(shortcut(w, "]", 30, false)),
+            24 | 25 => assert!(shortcut(w, "[", 33, false)),
+            26 => {
+                let chat = draft(w);
+                assert!(w.makeFirstResponder(None));
+                send_key(w, "/", 44, Mod::empty());
+                assert!(w.firstResponder().as_deref() == Some(&*chat));
+                assert_eq!(chat.string().to_string(), DRAFT);
+                capture("history-return");
                 return None;
             }
             _ => unreachable!(),
@@ -253,6 +297,7 @@ impl Scene {
                 .expect("schedule Shortcuts step");
             return;
         }
+        drop(self.root);
         if result.is_ok() {
             println!("AppKit Shortcuts passed");
         }
@@ -262,7 +307,11 @@ impl Scene {
 pub(super) fn run(dir: PathBuf) -> std::io::Result<()> {
     std::fs::create_dir_all(&dir)?;
     let disk = Bridge::default();
+    let root = bruhs_os::temp::tempdir()?;
+    let workspace = root.path().join("synthetic.json");
+    std::fs::write(&workspace, br#"{"threads":[],"inbox_conversations":[]}"#)?;
     let services = DesktopServices::from(FileStore::new(|_, _| unreachable!(), |_| false))
+        .with_desktop_history(workspace)
         .with_keymap_file(disk.clone());
     let model = desktop_with_files(
         None,
@@ -275,6 +324,7 @@ pub(super) fn run(dir: PathBuf) -> std::io::Result<()> {
     )?;
     schedule_driver(true, move || {
         Scene {
+            root,
             disk,
             dir,
             deadline: Instant::now() + Duration::from_secs(15),

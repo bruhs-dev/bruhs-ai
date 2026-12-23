@@ -489,3 +489,26 @@ fn settings_environments_follow_inbox_without_activating_the_service() {
         .any(|r| r.key() == Some("environment-load")));
     assert!(ui.node("width-wide").is_some());
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn settings_diagnostics_search_finds_opentelemetry_receiver_urls() {
+    for query in ["OpenTelemetry", "receiver", "OTLP"] {
+        let mut ui = open(650.);
+        assert!(ui.shortcut(
+            Shortcut::character('f', false, false),
+            Some("width-comfortable")
+        ));
+        assert!(ui.input("settings-search", Input::Edit(query.into())));
+        assert!(
+            ui.input("settings-search", Input::Activate),
+            "Diagnostics cannot be found by receiver settings"
+        );
+        assert_eq!(
+            ui.node("dock-title").unwrap().control.name(),
+            "Diagnostics",
+            "Diagnostics cannot be found by receiver settings"
+        );
+        assert_eq!(ui.take_focus(), Some("settings-diagnostics"));
+    }
+}

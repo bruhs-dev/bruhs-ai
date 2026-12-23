@@ -50,6 +50,29 @@ fn edit(value: Edit) -> Action {
     action(Event::Report(value))
 }
 
+impl Dock {
+    pub(crate) fn usage_keys_live(&self) -> bool {
+        matches!(self.overlay, Overlay::Usage(_))
+            && self.usage.load.is_some()
+            && self.usage.filters.is_none()
+    }
+
+    pub(crate) fn usage_key(&self, command: &str) -> Option<Action> {
+        if !self.usage_keys_live() {
+            return None;
+        }
+        Some(edit(match command {
+            "usage.tokens" => Edit::Metric(Metric::Tokens),
+            "usage.cost" => Edit::Metric(Metric::Cost),
+            "usage.period.day" => Edit::Period(Period::Last24h),
+            "usage.period.week" => Edit::Period(Period::Days(7)),
+            "usage.period.month" => Edit::Period(Period::Days(30)),
+            "usage.period.quarter" => Edit::Period(Period::Days(90)),
+            _ => return None,
+        }))
+    }
+}
+
 impl Usage {
     pub(super) fn dismiss(&self) -> Action {
         if self.filters.is_some() {

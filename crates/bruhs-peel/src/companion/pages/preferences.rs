@@ -6,7 +6,7 @@ use crate::{
 use bruhs_models::{agent_extensions::quota_countdown, num::ToIntSaturating, EpochMs};
 use bruhs_ui::{
     phone::{permission, OPTIONAL_SCOPES},
-    tokens::{ThemeMode, PANDAN_400_DARK},
+    tokens::{ThemeMode, LYCHEE_300_DARK, PANDAN_400_DARK},
 };
 
 struct Style {
@@ -249,6 +249,125 @@ impl Style {
         self.card(permissions, 4)
     }
 
+    fn management(
+        &self,
+        views: &mut Vec<View<Action>>,
+        page: &paired::ManagementPage,
+        valid: bool,
+        offline: bool,
+        idle: bool,
+    ) {
+        use paired::Removal;
+        let danger = if self.theme.dark {
+            Rgb::from_hex(LYCHEE_300_DARK)
+        } else {
+            Rgb::from_hex(0x8f2930)
+        };
+        let red = TextStyle {
+            foreground: Some(danger),
+            ..self.body
+        };
+        if let Some(kind) = page.reviewing() {
+            let (title, hint) = match kind {
+                Removal::Forget => (
+                    "Forget connection",
+                    "Remove this pairing, drafts and queued work from this phone? Access on the computer won’t change.",
+                ),
+                Removal::Revoke => (
+                    "Revoke access",
+                    "End access on this computer and remove this pairing, drafts and queued work from this phone? You’ll need to pair again.",
+                ),
+            };
+            let text = TextStyle {
+                size: self.muted.size,
+                ..self.body
+            };
+            views.push(
+                note("remove-hint", hint, text, self.width)
+                    .height(display(18).saturating_mul(lines(hint, text.size, self.width))),
+            );
+            let height = display(44)
+                .max(display(21).saturating_mul(lines(title, self.body.size, self.inside())) + 16);
+            views.push(
+                button("confirm-remove", title, page.confirm())
+                    .enabled(idle && (kind == Removal::Forget || (valid && !offline)))
+                    .height(height)
+                    .control_style(ControlStyle {
+                        text: red,
+                        fill: Some(overlay(self.theme.window, danger, 9)),
+                        border: Some(overlay(self.theme.window, danger, 25)),
+                        radius: 8,
+                        wrap_label: true,
+                        centered: true,
+                        ..Default::default()
+                    }),
+            );
+            views.push(
+                button("cancel-remove", "Cancel", page.cancel())
+                    .height(display(44))
+                    .control_style(ControlStyle {
+                        text: self.body,
+                        border: Some(self.divider),
+                        radius: 8,
+                        ..Default::default()
+                    }),
+            );
+        } else {
+            let mut options = vec![];
+            for (key, title, kind, image) in [
+                (
+                    "revoke-pairing",
+                    "Revoke this pairing",
+                    Removal::Revoke,
+                    asset!("shield-check"),
+                ),
+                (
+                    "forget-connection",
+                    "Forget on this phone",
+                    Removal::Forget,
+                    asset!("x"),
+                ),
+            ] {
+                if kind == Removal::Revoke && (!page.can_revoke() || !valid) {
+                    continue;
+                }
+                let side = display(16).min(20);
+                let width = self.inside().saturating_sub(side * 2 + 24);
+                let style = TextStyle {
+                    size: self.muted.size,
+                    ..red
+                };
+                let count = lines(title, style.size, width);
+                let caption = if count == 2 {
+                    match kind {
+                        Removal::Forget => "Forget on\n this phone",
+                        Removal::Revoke => "Revoke this\n pairing",
+                    }
+                } else {
+                    title
+                };
+                let height = display(20).saturating_mul(count) + display(16);
+                options.push(
+                    button(key, caption, page.review(kind))
+                        .enabled(idle && (kind == Removal::Forget || !offline))
+                        .height(height.max(44))
+                        .control_style(ControlStyle {
+                            text: style,
+                            leading: true,
+                            image: Some(image),
+                            svg_size: Some(side),
+                            wrap_label: true,
+                            accessory: Some((asset!("chevron-right").png, side)),
+                            trailing_caption: Some((String::new(), self.muted)),
+                            accessibility_label: Some(title.into()),
+                            ..Default::default()
+                        }),
+                );
+            }
+            views.push(self.card(options, 4));
+        }
+    }
+
     fn pair(
         &self,
         first: View<Action>,
@@ -411,21 +530,36 @@ impl Inbox {
                 .accessibility(format!("Switch computer, {host}, {status}"));
             if page.sharing {
                 page.sharing_page(&mut content, &s, conn, computer, now, valid);
-                content.push(
-                    button(
-                        "disconnect",
-                        "Disconnect",
-                        Action::Connection(paired::Event::Disconnect),
-                    )
-                    .height(display(44))
-                    .enabled(!self.commands.busy())
-                    .control_style(ControlStyle {
-                        text: s.body,
-                        fill: Some(s.theme.surface),
-                        radius: display(12),
-                        ..Default::default()
-                    }),
-                );
+                if let Some(management) = &page.management {
+                    s.management(
+                        &mut content,
+                        management,
+                        valid,
+                        offline,
+                        !self.commands.busy(),
+                    );
+                }
+                if page
+                    .management
+                    .as_ref()
+                    .is_none_or(|m| m.reviewing().is_none())
+                {
+                    content.push(
+                        button(
+                            "disconnect",
+                            "Disconnect",
+                            Action::Connection(paired::Event::Disconnect),
+                        )
+                        .height(display(44))
+                        .enabled(!self.commands.busy())
+                        .control_style(ControlStyle {
+                            text: s.body,
+                            fill: Some(s.theme.surface),
+                            radius: display(12),
+                            ..Default::default()
+                        }),
+                    );
+                }
             } else {
                 let hint = if valid && page.allowed(MobileScope::Prompt) {
                     "Can send prompts and replies"
