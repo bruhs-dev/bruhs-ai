@@ -72,7 +72,7 @@ impl Sidebar {
                 width.min(220 - effort_width)
             };
             bruhs_ui::controls::Controls::small_width(caption, true)
-                .saturating_add(2)
+                .saturating_add(3)
                 .clamp(44, limit)
         } else {
             width

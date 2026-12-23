@@ -5,6 +5,11 @@ use objc2_app_kit::{NSAttributedStringNSStringDrawing, NSBezierPath, NSPasteboar
 use objc2_foundation::{NSAttributedString, NSObjectNSDelayedPerforming};
 use std::time::{Duration, Instant};
 
+mod fit;
+pub(in crate::macos) use fit::fit_snippets;
+
+const WRAP_WIDTH: f64 = 62.;
+
 struct Headers {
     view: usize,
     text: TextSnapshot,
@@ -20,6 +25,7 @@ struct Header {
     content: RefCell<Content>,
     language: Retained<NSAttributedString>,
     toggle: Retained<NSButton>,
+    caption: std::cell::OnceCell<Retained<objc2_app_kit::NSTextField>>,
     wrapped: Cell<Option<bool>>,
     until: Cell<Option<Instant>>,
     #[cfg(feature = "test-support")]
@@ -110,6 +116,10 @@ struct Content {
 }
 
 impl Content {
+    fn row_width(&self, language: &NSAttributedString) -> f64 {
+        self.copy_width + WRAP_WIDTH + language.size().width.ceil() + 18.
+    }
+
     fn new(block: Snippet) -> Self {
         let style = block.style;
         let copy = title(if block.partial { "Copy so far" } else { "Copy" }, style);
@@ -138,6 +148,7 @@ impl CopyButton {
         let object = Self::alloc(view.mtm()).set_ivars(Header {
             language: title(block.label, style),
             toggle: NSButton::new(view.mtm()),
+            caption: std::cell::OnceCell::new(),
             wrapped: Cell::new(None),
             content: RefCell::new(Content::new(block)),
             until: Cell::new(None),
@@ -191,6 +202,9 @@ impl CopyButton {
     }
 
     fn detach(&self) {
+        if let Some(caption) = self.ivars().caption.get() {
+            caption.removeFromSuperview();
+        }
         self.ivars().toggle.removeFromSuperview();
         self.removeFromSuperview();
     }
@@ -208,9 +222,12 @@ impl CopyButton {
             };
             button.setAttributedTitle(&title(label, block.style));
             button.setAccessibilityLabel(Some(&name));
+            if let Some(cell) = button.cell() {
+                cell.setAccessibilityLabel(Some(&name));
+            }
             button.setToolTip(Some(&name));
         }
-        let width = 62.;
+        let width = WRAP_WIDTH;
         let right = frame.origin.x + frame.size.width - header.content.borrow().copy_width;
         let visible = right - frame.origin.x >= width;
         if button.isHidden() == visible {
@@ -244,6 +261,9 @@ impl CopyButton {
         let name = NSString::from_str(&name);
         self.setTitle(&name);
         self.setAccessibilityLabel(Some(&name));
+        if let Some(cell) = self.cell() {
+            cell.setAccessibilityLabel(Some(&name));
+        }
         self.setToolTip(Some(&name));
         objc2_app_kit::NSView::setNeedsDisplay(self, true);
     }
@@ -291,13 +311,25 @@ impl CopyButton {
                 back.stroke();
             }
         }
-        if size.width > header.language.size().width + content.copy_width + 76. {
+        if size.width > header.language.size().width + content.copy_width + WRAP_WIDTH + 14. {
             header.language.drawInRect(NSRect::new(
                 NSPoint::new(6., y),
                 NSSize::new(x - 16., height),
             ));
         }
     }
+}
+
+pub(super) fn accessible_cell(
+    view: &objc2_app_kit::NSView,
+) -> Option<Retained<objc2::runtime::AnyObject>> {
+    let button = view.downcast_ref::<NSButton>()?;
+    if button.isHidden() || button.target()?.downcast_ref::<CopyButton>().is_none() {
+        return None;
+    }
+    let cell = button.cell()?;
+    cell.isAccessibilityElement()
+        .then(|| Retained::into_super(Retained::into_super(cell)))
 }
 
 pub(super) fn forget(view: &NSTextView) {
@@ -402,7 +434,7 @@ pub(super) fn place(view: &NSTextView) {
                     NSPoint::new(origin.x + left, origin.y + line.origin.y),
                     NSSize::new(width, f64::from(Snippet::HEADER_HEIGHT)),
                 );
-                button.place_toggle(view, &block, frame);
+                let frame = fit::toolbar(view, button, &block, frame, line.size.height);
                 if button.frame() != frame {
                     button.setFrame(frame);
                 }

@@ -72,7 +72,20 @@ fn step(index: usize, capture: Option<PathBuf>, position: f64) {
                     window.firstResponder().as_deref() == Some(&*revised),
                     "keyboard focus at step {index}"
                 );
+                let row = crate::align::presses(&view)
+                    .into_iter()
+                    .find(|press| press.button == revised)
+                    .expect("painted Revised row");
+                let painted = crate::align::line_y(&view, row.at) - view.visibleRect().origin.y;
                 let offset = revised.frame().origin.y - view.visibleRect().origin.y;
+                println!("Revised at step {index}: painted {painted:.1}, button {offset:.1}");
+                crate::align::check(&view, &format!("choice step {index}"));
+                if index > 3 {
+                    assert!(
+                        (position - painted).abs() < 2.,
+                        "painted choice moved from {position} to {painted}"
+                    );
+                }
                 if index == 3 {
                     next = offset;
                     send(Event::Text("\nMore context follows.\n\n".repeat(60)));

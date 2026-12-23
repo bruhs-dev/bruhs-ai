@@ -155,6 +155,8 @@ pub(super) fn update(
     let (start, units) = delta.unwrap_or_default();
     let replacement = NSRange::new(units, if delta.is_some() { 0 } else { storage.length() });
     replace(storage, next, start..next.byte_len(), replacement, theme);
+    #[cfg(target_os = "macos")]
+    super::document::fit_paragraphs(storage, next, units);
 }
 
 pub(super) fn replace(
@@ -259,10 +261,19 @@ fn apply_paragraph(
             tab,
         ])));
     }
-    if layout.line_height > 0 {
-        let height = (f64::from(layout.line_height) - font(style).leading()).max(1.);
+    let line = match layout.line_halves {
+        0 => f64::from(layout.line_height),
+        halves => f64::from(halves) * 0.5,
+    };
+    if line > 0. {
+        let font = font(style);
+        let height = (line - font.leading()).max(1.);
         paragraph.setMinimumLineHeight(height);
         paragraph.setMaximumLineHeight(height);
+        if layout.line_halves > 0 {
+            let (height, lift) = (layout.line_halves, layout.lift_halves);
+            super::document::lines::mark(storage, range, height, lift, &font);
+        }
     }
     // SAFETY: This is the range just inserted in the attached storage.
     unsafe {

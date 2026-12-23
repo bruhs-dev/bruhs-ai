@@ -14,6 +14,8 @@ pub struct CodePanel {
     pub padding_y: u16,
     pub size: u16,
     pub line_height: u16,
+    /// The line height in half points on AppKit, or zero for `line_height`.
+    pub line_halves: u16,
     /// Comment, string, keyword, constant, name and type colors.
     pub syntax: [Rgb; 6],
 }
@@ -24,6 +26,8 @@ pub struct Layout {
     pub inset: u16,
     pub end_inset: u16,
     pub line_height: u16,
+    /// The line height in half points on AppKit, or zero for `line_height`.
+    pub line_halves: u16,
     pub gap: u16,
     pub item_gap: u16,
     pub list_indent: u16,
@@ -93,6 +97,7 @@ impl Layout {
             inset: self.inset + indent,
             end_inset: self.end_inset,
             line_height: self.line_height,
+            line_halves: self.line_halves,
             run_padding: self.chip_padding,
             ..Paragraph::default()
         }
@@ -192,8 +197,10 @@ impl Prose {
 
     fn gap(&self, out: &mut TextBuffer, height: u16) {
         out.push_styled("\n", self.body);
+        let exact = self.layout.is_some_and(|layout| layout.line_halves > 0);
         out.set_paragraph(Some(Paragraph {
             line_height: height,
+            line_halves: if exact { height * 2 } else { 0 },
             ..Paragraph::default()
         }));
         out.push_styled("\n", self.body);
@@ -237,6 +244,11 @@ impl Prose {
                 };
                 out.set_paragraph(Some(Paragraph {
                     line_height: size + size * 3 / 10,
+                    line_halves: if layout.line_halves > 0 {
+                        (size * 26 + 5) / 10
+                    } else {
+                        0
+                    },
                     ..layout.paragraph(indent)
                 }));
                 self.inline(
@@ -387,6 +399,7 @@ impl Prose {
             inset: layout.inset + indent + edge,
             end_inset: layout.end_inset + edge,
             line_height: panel.line_height,
+            line_halves: panel.line_halves,
             decoration: Some(TextDecoration::Background {
                 color: panel.fill,
                 radius: panel.radius,

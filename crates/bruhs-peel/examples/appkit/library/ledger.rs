@@ -537,6 +537,68 @@ fn dashboard_capture(name: &str) {
     );
 }
 
+fn check_fields(window: &objc2_app_kit::NSWindow) {
+    for key in [
+        "life-first",
+        "life-second",
+        "life-third",
+        "life-peer-first",
+        "life-peer-second",
+        "life-budget-category",
+        "life-budget-limit",
+        "life-income-name",
+        "life-income-amount",
+        "life-holding-symbol",
+        "life-holding-value",
+    ] {
+        let field = control(window, key)
+            .downcast::<NSTextField>()
+            .expect("finance field");
+        let font = field.font().expect("field font").fontName().to_string();
+        assert!(!font.starts_with('.'), "{key} uses {font}");
+        // SAFETY: The framed field stays in the window during this check.
+        let frame = unsafe { field.superview() }.expect("field frame");
+        let layer = frame.layer().expect("field layer");
+        let outer = frame.bounds().size.height;
+        assert!((outer - 36.).abs() < 0.5, "{key} is {outer} points high");
+        assert!(layer.borderWidth() >= 1. && layer.cornerRadius() > 0.);
+        let inner = field.frame();
+        let line = field.intrinsicContentSize().height;
+        let middle = inner.origin.y + line / 2.;
+        println!("field {key} font={font} height={outer} text middle={middle}");
+        assert!(
+            (middle - outer / 2.).abs() <= 1.,
+            "{key} text sits at {middle}"
+        );
+        for y in [2., outer - 2.] {
+            // SAFETY: The frame's superview stays in the window during this check.
+            let parent = unsafe { frame.superview() }.expect("frame parent");
+            let point = frame.convertPoint_toView(
+                objc2_foundation::NSPoint::new(inner.origin.x + 4., y),
+                Some(&parent),
+            );
+            let hit = frame.hitTest(point).expect("field press");
+            assert!(hit.isDescendantOf(&field), "{key} ignores a press at {y}");
+        }
+    }
+}
+
+fn check_rows(window: &objc2_app_kit::NSWindow) {
+    let middle = |view: &objc2_app_kit::NSView| {
+        let bounds = view.convertRect_toView(view.bounds(), None);
+        bounds.origin.y + bounds.size.height / 2.
+    };
+    for (field, button) in [
+        ("life-peer-first", "life-peer-save"),
+        ("life-budget-limit", "life-add-budget"),
+        ("life-income-amount", "life-add-income"),
+        ("life-holding-value", "life-add-holding"),
+    ] {
+        let offset = middle(&control(window, field)) - middle(&control(window, button));
+        assert!(offset.abs() <= 1., "{button} sits {offset} from {field}");
+    }
+}
+
 fn budget() {
     use super::super::local_inbox::type_field;
     use objc2_app_kit::{NSAccessibility, NSScrollView};
@@ -552,6 +614,8 @@ fn budget() {
     );
     let page = scroll.documentView().expect("finance cards");
     assert!(page.bounds().size.height > page.visibleRect().size.height);
+    check_fields(&window);
+    check_rows(&window);
     type_field(&window, "life-first", "Keep this draft");
     type_field(&window, "life-budget-category", "Greens");
     enter(&window);

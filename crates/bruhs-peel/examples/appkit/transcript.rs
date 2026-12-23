@@ -1,6 +1,13 @@
+#[path = "transcript/matched.rs"]
+mod matched;
+#[path = "transcript/reading.rs"]
+mod reading;
+#[path = "transcript/snippet.rs"]
+mod snippet;
 use super::{
+    align,
     creation::{capture, replace},
-    mac::{control, draft, find_control, press, schedule_driver, test_window},
+    mac::{control, draft, find_control, press, schedule_driver, shortcut, test_window},
 };
 use bruhs_models::{agent::DEFAULT_AGENT_MODEL, logic::transcript::ToolCall};
 use bruhs_peel::chat::{desktop_with_files, DesktopServices, Event, FileStore, Turn};
@@ -135,7 +142,19 @@ impl Driver {
             .trim_end_matches("-tail")
             .trim_end_matches("-auto");
         let save = |name: &str| capture(w, &self.output, &format!("general-{width}-{name}"));
+        if automatic && !matched::ready(w, width, i) {
+            return Some(i);
+        }
         if i == 0 {
+            if self.scene.contains("-zoom") {
+                for _ in 0..3 {
+                    assert!(shortcut(w, "=", 24, false));
+                }
+                let content = w.contentView().expect("content");
+                let zoom = content.frame().size.width / content.bounds().size.width;
+                println!("Transcript zoom {zoom:.2}");
+                assert!(zoom > 1.2, "zoom stayed at {zoom}");
+            }
             replace(&draft(w), "Review the fruit counter.");
             press(w, "send");
             return Some(1);
@@ -143,6 +162,10 @@ impl Driver {
         let view = control(w, "reply").downcast::<NSTextView>().expect("reply");
         let content = w.contentView().expect("content");
         content.displayIfNeeded();
+        align::check(&view, &format!("{} step {i}", self.scene));
+        if self.scene != "wide-fit" {
+            align::check_chevrons(&view, &format!("{} step {i}", self.scene));
+        }
         let text = view.string().to_string();
         let scroll = view.enclosingScrollView().expect("scroll");
         let jump = scroll
@@ -180,6 +203,7 @@ impl Driver {
             NSRange::new(text[..at].encode_utf16().count(), 2)
         };
         let long = self.scene.ends_with("-tail");
+        let resize = self.scene == "wide-fit";
         match i {
             1 => {
                 assert!(jump.isHidden());
@@ -193,10 +217,7 @@ impl Driver {
                 }
                 emit([
                     Event::Thinking("Reviewing the local fixture.".into()),
-                    Event::Text(
-                        "I found the **counter** in the orchard.\n\n```rust\nlet fruit = \"🍊\";"
-                            .into(),
-                    ),
+                    Event::Text(snippet::initial(resize)),
                     tool(
                         "read",
                         "Read",
@@ -212,6 +233,7 @@ impl Driver {
                 );
                 if !long {
                     save("progress");
+                    snippet::check(w, &view, true);
                     let thought = action("Thought process, expand activity");
                     let frame = thought.convertRect_toView(thought.bounds(), Some(&view));
                     let previous = self.thinking_y.get().expect("pending row");
@@ -249,6 +271,13 @@ impl Driver {
                     return Some(6);
                 }
                 save("activity");
+                snippet::check(w, &view, true);
+                if resize {
+                    assert!(w.makeFirstResponder(Some(&view)));
+                    view.setSelectedRange(select());
+                    snippet::press_wrap(w);
+                    return Some(10);
+                }
                 if !automatic {
                     let wrap = label("wrap-snippet-0");
                     press(w, "wrap-snippet-0");
@@ -377,10 +406,12 @@ impl Driver {
                     (32. ..=36.).contains(&separation),
                     "activity row spacing {separation}"
                 );
-                let threads = control(w, "threads")
-                    .downcast::<objc2_app_kit::NSTableView>()
-                    .expect("threads");
-                assert_eq!(threads.selectedRow(), 0, "the latest turn must be first");
+                if !self.scene.starts_with("compact-zoom") {
+                    let threads = control(w, "threads")
+                        .downcast::<objc2_app_kit::NSTableView>()
+                        .expect("threads");
+                    assert_eq!(threads.selectedRow(), 0, "the latest turn must be first");
+                }
                 assert_eq!(text.contains("Used Tool result (failed)"), !automatic);
                 super::turns::hover_reply(w, "The total is seven");
                 for name in ["Copy response", "Export reply", "Fork from this response"] {
@@ -454,6 +485,23 @@ impl Driver {
                 assert!(distance().abs() < 1. && jump.isHidden());
                 return None;
             }
+            10..=12 => {
+                assert_eq!(view.selectedRange(), select());
+                assert_eq!(label("wrap-snippet-0"), "Unwrap Rust code");
+                snippet::check(w, &view, i != 11);
+                if i == 12 {
+                    #[cfg(feature = "test-support")]
+                    snippet::copy(w, &view);
+                    assert!(w.firstResponder().as_deref() == Some(&view));
+                    save("restored");
+                    return None;
+                }
+                save(if i == 10 { "before-resize" } else { "stacked" });
+                w.setContentSize(objc2_foundation::NSSize::new(
+                    if i == 10 { 680. } else { 1280. },
+                    720.,
+                ));
+            }
             _ => unreachable!(),
         }
         Some(i + 1)
@@ -494,6 +542,12 @@ pub(super) fn run(output: PathBuf, scene: String) -> std::io::Result<()> {
         services,
         |_| Box::new(Provider),
     )?;
+    if scene.contains("-read") || scene.contains("-grow") {
+        let width = if scene.starts_with("wide") { 1280 } else { 680 };
+        peel::assume_key_window(true);
+        schedule_driver(false, move || reading::run(root, output, scene));
+        return peel::run("Peel checks", width, 720, model);
+    }
     let (width, height) = if scene.starts_with("wide") {
         (1280, 820)
     } else {

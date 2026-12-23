@@ -218,6 +218,8 @@ pub struct ControlStyle {
     pub scroll_to_end: Option<&'static ScrollToEnd>,
     /// Horizontal and vertical text padding in points for editors and documents.
     pub text_padding: Option<(u16, u16)>,
+    /// Points an AppKit document's text moves towards the right edge, keeping its width.
+    pub text_shift: u16,
     /// AppKit editor space below the final row. Defaults to the vertical text padding.
     pub editor_bottom_padding: Option<u16>,
     pub editor_reveal_below: u16,
@@ -285,4 +287,14 @@ pub struct ControlStyle {
     /// accessibility tree. AppKit and GTK track the pointer; other hosts
     /// always draw it.
     pub reveal_with: Option<&'static [crate::Key]>,
+}
+
+impl ControlStyle {
+    pub(crate) fn leaves_look_to_app(&self) -> bool {
+        Self {
+            accessibility_label: None,
+            tab_moves_focus: false,
+            ..self.clone()
+        } == Self::default()
+    }
 }

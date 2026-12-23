@@ -4,7 +4,7 @@ use bruhs_models::logic::follow_up::{action_label, action_title, ComposerAction}
 use peel::{button, ControlStyle, Rgb, TextStyle, View};
 
 pub(crate) const STOP_GAP: u16 = if cfg!(target_os = "macos") { 6 } else { 4 };
-const ACTION_WIDTH: u16 = 72;
+const ACTION_WIDTH: u16 = if cfg!(target_os = "macos") { 76 } else { 72 };
 
 pub(crate) fn stop_control(
     control: View<Action>,
@@ -35,7 +35,7 @@ pub(crate) fn stop_control(
             svg_size: Some(12),
             icon_only,
             leading: !icon_only,
-            text_padding: (!icon_only).then_some((11, 0)),
+            text_padding: (!icon_only).then_some((13, 0)),
             svg_spacing: bruhs_ui::controls::SMALL_SVG_SPACING,
             ..Default::default()
         });

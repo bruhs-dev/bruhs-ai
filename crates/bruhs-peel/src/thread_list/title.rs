@@ -17,21 +17,60 @@ const PEN_ICON: u16 = 16;
 const FIELD_HEIGHT: u16 = 24;
 
 impl Sidebar {
-    pub(crate) fn header_crumbs(&self, current: &Thread, pane_width: f64) -> [View<Action>; 3] {
-        [
-            self.project_crumb(current, pane_width),
-            label("crumb-slash", "/")
-                .width(8)
-                .height(16)
-                .control_style(ControlStyle {
-                    text: TextStyle {
-                        foreground: Some(Rgb::from_hex(appearance::prose().palette.text[5])),
-                        ..appearance::theme().body
-                    },
-                    ..ControlStyle::default()
-                }),
-            self.header_title(current),
-        ]
+    pub(crate) fn sidebar_toggle(&self) -> View<Action> {
+        let name = if self.visible {
+            "Hide sidebar"
+        } else {
+            "Show sidebar"
+        };
+        let toggle = button("toggle", name, Action::ToggleSidebar)
+            .width(122)
+            .icon(appearance::icon(icons::PANEL_LEFT, "").bytes);
+        if !cfg!(target_os = "macos") {
+            return toggle;
+        }
+        toggle.control_style(ControlStyle {
+            text: TextStyle {
+                foreground: Some(Rgb::from_hex(appearance::prose().palette.text[3])),
+                ..appearance::theme().body
+            },
+            ..ControlStyle::default()
+        })
+    }
+
+    pub(crate) fn header_crumbs(&self, current: &Thread, pane_width: f64) -> Vec<View<Action>> {
+        let project = self.project_crumb(current, pane_width);
+        let slash = label("crumb-slash", "/")
+            .width(match Self::project_icon_only(pane_width) {
+                true => 10,
+                false if cfg!(target_os = "macos") => 12,
+                false => 8,
+            })
+            .height(16)
+            .control_style(ControlStyle {
+                text: TextStyle {
+                    foreground: Some(Rgb::from_hex(appearance::prose().palette.text[5])),
+                    ..appearance::theme().body
+                },
+                ..ControlStyle::default()
+            });
+        let title = self.header_title(current);
+        if !cfg!(target_os = "macos") {
+            return vec![project, slash, title];
+        }
+        let (before, after) = if Self::project_icon_only(pane_width) {
+            (0, 5)
+        } else {
+            (5, 5)
+        };
+        let crumbs = [
+            project,
+            spacer().width(before),
+            slash,
+            spacer().width(after),
+            title,
+        ];
+        vec![row(crumbs).gap(0).center_items()]
     }
 
     pub(crate) fn header_title(&self, current: &Thread) -> View<Action> {
@@ -42,7 +81,10 @@ impl Sidebar {
         let title = if cfg!(target_os = "macos") {
             title
                 .control_style(ControlStyle {
-                    text: appearance::theme().body,
+                    text: TextStyle {
+                        foreground: Some(Rgb::from_hex(appearance::prose().palette.text[0])),
+                        ..appearance::theme().body
+                    },
                     truncate_tail: true,
                     ..ControlStyle::default()
                 })

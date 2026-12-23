@@ -394,6 +394,9 @@ each system before relying on the new host.
 
 ## Desktop chat
 
+[Intentional differences from GPUI on a Mac](docs/mac-visual-differences.md) lists
+where the two chats look different on purpose, and how to compare them.
+
 Run `cargo run --locked -p bruhs-desktop` for Peel or add `--features gpui`
 to return to the previous workspace. On a normal launch with no arguments,
 Peel uses the saved model of any runtime when available. If there is no

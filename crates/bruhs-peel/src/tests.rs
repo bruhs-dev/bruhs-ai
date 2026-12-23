@@ -712,6 +712,27 @@ fn transcript_scrolls_at_the_pane_edge_with_centered_reading_width() {
 
 #[cfg(target_os = "macos")]
 #[test]
+fn compact_transcript_and_status_clear_the_docked_sidebar_border() {
+    let mut ui = Session::new(Sidebar::fixture(), 680., 720.);
+    let shift = |ui: &Session<Sidebar>| {
+        let Control::Document {
+            style: Some(style), ..
+        } = &ui.node("reply").expect("conversation").control
+        else {
+            panic!("missing transcript style")
+        };
+        style.text_shift
+    };
+    assert_eq!(shift(&ui), 1);
+    ui.resize(1280., 720.);
+    assert_eq!(shift(&ui), 0, "the wide column is already centered");
+    ui.resize(680., 720.);
+    assert!(ui.input("toggle", Input::Activate));
+    assert_eq!(shift(&ui), 0, "no sidebar border to clear");
+}
+
+#[cfg(target_os = "macos")]
+#[test]
 fn compact_chat_transcript_uses_the_full_pane_before_text_padding() {
     let mut ui = Session::new(Sidebar::fixture(), 680., 720.);
     for width in [680., 710., 540., 680.] {

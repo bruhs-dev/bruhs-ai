@@ -8,11 +8,14 @@ use std::cell::{Cell, RefCell};
 mod activity;
 mod flow;
 mod jump;
+pub(super) mod lines;
 #[cfg(feature = "webview")]
 mod media;
 pub(super) mod outline;
+mod paragraphs;
 mod position;
 mod snippets;
+pub(super) use paragraphs::fit_paragraphs;
 
 define_class!(
     // SAFETY: A read-only AppKit document. Size changes occur on the main thread.
@@ -29,6 +32,10 @@ define_class!(
             let mut items = original.as_ref().map_or_else(Vec::new, |values| values.to_vec());
             let mut known: std::collections::HashSet<_> = items.iter().map(Retained::as_ptr).collect();
             for view in self.subviews().to_vec() {
+                if let Some(cell) = snippets::accessible_cell(&view) {
+                    if known.insert(Retained::as_ptr(&cell)) { items.push(cell); }
+                    continue;
+                }
                 if view.downcast_ref::<TextPress>().is_none() || view.isHidden() || !view.isAccessibilityElement() {
                     continue;
                 }
@@ -62,6 +69,7 @@ define_class!(
             if point.x > self.textContainerInset().width && flow::uses_columns(self) {
                 point.x = self.textContainerInset().width;
             }
+            point.x += lines::shift(self);
             point
         }
 
@@ -196,7 +204,7 @@ define_class!(
     #[unsafe(super=NSButton)]
     #[thread_kind=MainThreadOnly]
     #[name="PeelTextPress"]
-    #[ivars=Cell<Option<bool>>]
+    #[ivars=Cell<Option<activity::Marker>>]
     struct TextPress;
 
     impl TextPress {
@@ -355,6 +363,7 @@ pub(super) struct Document {
     fill: Cell<Option<Rgb>>,
     padding: Cell<(u16, u16)>,
     line_height: Cell<Option<f64>>,
+    lines: Option<Retained<lines::Lines>>,
 }
 
 impl Document {
@@ -378,9 +387,10 @@ impl Document {
             .expect("AppKit scrollable text view");
         debug_assert!(view.downcast_ref::<DocumentView>().is_some());
         // SAFETY: This is the new scroll view's attached document view.
-        if let Some(layout) = unsafe { view.layoutManager() } {
+        let lines = unsafe { view.layoutManager() }.map(|layout| {
             layout.setAllowsNonContiguousLayout(true);
-        }
+            lines::Lines::attach(&layout)
+        });
         view.setEditable(false);
         view.setSelectable(true);
         view.setRichText(true);
@@ -409,6 +419,7 @@ impl Document {
             fill: Cell::default(),
             padding: Cell::new((12, 10)),
             line_height: Cell::default(),
+            lines,
         }
     }
 
@@ -481,7 +492,8 @@ impl Document {
         {
             end = end.min(layout.extraLineFragmentRect().origin.y);
         }
-        let y = (self.view.textContainerOrigin().y + end).ceil();
+        let scale = self.view.window().map_or(2., |w| w.backingScaleFactor());
+        let y = ((self.view.textContainerOrigin().y + end) * scale).ceil() / scale;
         let size = self.view.frame().size;
         let height = f64::from(self.footer_height.get());
         if let Some(page) = footer {
@@ -631,16 +643,20 @@ impl Document {
             let first = NSRange::new(glyphs.location, end.saturating_sub(glyphs.location).max(1));
             let bounds = layout.boundingRectForGlyphRange_inTextContainer(first, &container);
             press.setHidden(false);
-            let frame = NSRect::new(
+            let mut frame = NSRect::new(
                 NSPoint::new(origin.x + bounds.origin.x, origin.y + bounds.origin.y),
                 bounds.size,
             );
             let marker = action.expanded.and_then(|open| {
                 let inset = super::decoration::icon_line_end(&self.view, range.start)?;
-                Some((
+                activity::fit_line(&layout, glyphs.location, origin.y, &mut frame);
+                Some(activity::Marker {
                     open,
-                    origin.x + container.size().width - container.lineFragmentPadding() + inset,
-                ))
+                    color: action.arrow,
+                    end: origin.x + container.size().width - container.lineFragmentPadding()
+                        + inset,
+                    middle: super::decoration::cap_middle_in_view(&self.view, range.start)?,
+                })
             });
             press
                 .downcast_ref::<TextPress>()
@@ -679,7 +695,10 @@ impl Document {
             self.scroll.setBackgroundColor(&background);
         }
         let padding = style.and_then(|s| s.text_padding).unwrap_or((12, 10));
-        let inset_changed = self.padding.get() != padding;
+        let shift = style.map_or(0, |s| s.text_shift);
+        let lines = self.lines.as_ref().map(|lines| lines.shift());
+        let shifted = lines.is_some_and(|lines| lines.replace(shift) != shift);
+        let inset_changed = shifted || self.padding.get() != padding;
         let horizontal = style.is_some_and(|s| s.horizontal_scroll);
         let wrap_changed = text.isHorizontallyResizable() != horizontal;
         let line_height = style.and_then(|s| s.line_height);
@@ -707,6 +726,7 @@ impl Document {
                 .as_ref()
                 .is_some_and(|old| old.final_snippets_before != next.final_snippets_before)
         {
+            flow::sync(&self.view, next);
             snippets::set(&self.view, next, self.overlay);
             *shown = Some(next.clone());
         }
@@ -724,8 +744,7 @@ impl Document {
         let selection = text.selectedRange();
         let focus = previous.and_then(|_| self.focused_press(actions));
         let pin = focus.and_then(|(from, to)| {
-            let frame = self.presses.borrow()[from].frame();
-            let offset = frame.origin.y - visible.origin.y;
+            let offset = self.line_y(links[from].range.start)? - visible.origin.y;
             (offset >= 0. && offset < visible.size.height).then_some((to, offset))
         });
         let follow = pin.is_none()
@@ -754,6 +773,7 @@ impl Document {
         if inset_changed {
             self.view
                 .setTextContainerInset(NSSize::new(padding.0.into(), padding.1.into()));
+            self.view.invalidateTextContainerOrigin();
             self.padding.set(padding);
         }
         if resize {
@@ -783,6 +803,7 @@ impl Document {
         if !unchanged {
             flow::sync(&self.view, next);
         }
+        let mut fit_from = resize.then_some(0);
         let mut selected = selection;
         let mut restore = anchor;
         let edited = (!unchanged).then(|| delta.map_or(0, |(_, units)| units));
@@ -815,9 +836,11 @@ impl Document {
                                 NSRange::new(0, replace),
                                 theme,
                             );
+                            fit_from = Some(0);
                         }
                         let tail = part.new.0 + part.bytes;
                         let remove = prev.utf16_len() - (part.old.1 + part.units);
+                        fit_from.get_or_insert(part.new.1 + part.units);
                         if tail < next.byte_len() || remove != 0 {
                             apple_text::replace(
                                 &storage,
@@ -829,12 +852,14 @@ impl Document {
                         }
                     } else {
                         apple_text::update(&storage, next, None, theme);
+                        fit_from = None;
                     }
                 } else {
                     if previous.is_none() {
                         selected = NSRange::new(0, 0);
                     }
                     apple_text::update(&storage, next, delta, theme);
+                    fit_from = fit_from.filter(|_| delta.is_some());
                 }
             }
             if !unchanged && next.introduces_fragment(previous) {
@@ -895,16 +920,24 @@ impl Document {
                 }
             }
         }
+        if let Some(from) = fit_from {
+            // SAFETY: The attached view retains its storage and no edit is active.
+            if let Some(storage) = unsafe { self.view.textStorage() } {
+                fit_paragraphs(&storage, next, from);
+            }
+        }
+        let pin = pin.map(|(index, offset)| (actions[index].utf16.start, offset));
+        let reading = pin.or(restore).map_or(0, |(at, _)| at + 1);
+        self.finish_layout_through(
+            actions
+                .iter()
+                .map(|a| a.utf16.end)
+                .fold(reading, usize::max),
+        );
         self.place_presses(actions, relink, resize || !unchanged, focus);
         if resize || !unchanged {
-            let from = if resize {
-                0
-            } else {
-                delta.map_or(0, |(_, units)| units)
-            };
-            super::decoration::fit(&self.view, from);
             #[cfg(feature = "webview")]
-            if resize || delta.is_none() || next.has_media_since(from) {
+            if resize || delta.is_none_or(|(_, from)| next.has_media_since(from)) {
                 self.media.sync(&self.view, next, fill);
             }
             if self.footer().is_some() && (previous.is_none() || follow) {
@@ -924,9 +957,8 @@ impl Document {
             0.
         };
         let keep_top = unchanged && visible.origin.y == 0. && selection.length == 0;
-        if let Some((index, offset)) = pin {
-            let y = self.presses.borrow()[index].frame().origin.y;
-            self.view.scrollPoint(NSPoint::new(x, (y - offset).max(0.)));
+        if let Some((at, offset)) = pin {
+            self.place_line(at, x, offset);
         } else if next.starts_at_top() && (previous.is_none() || keep_top) {
             text.scrollRangeToVisible(NSRange::new(0, 0));
             self.view.scrollPoint(NSPoint::new(x, 0.));

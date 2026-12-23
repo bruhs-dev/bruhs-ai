@@ -33,7 +33,7 @@ pub(crate) use media::{ImageAction, Loaded, Pictures};
 #[cfg(test)]
 pub(crate) use meta::prose;
 pub(crate) use meta::MetaEvent;
-use peel::{Paragraph, Rgb, TextDecoration, TextStyle};
+use peel::{Guide, Paragraph, Rgb, TextDecoration, TextStyle};
 pub(crate) use rows::RowKey;
 use serde::Deserialize;
 use std::{

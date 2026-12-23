@@ -571,7 +571,10 @@ impl InputStyles {
             Control::Editor { style, .. } => (true, style),
             _ => return,
         };
-        if style.is_some() {
+        if style
+            .as_deref()
+            .is_some_and(|own| !own.leaves_look_to_app())
+        {
             return;
         }
         let cached = self.0.entry((multiline, background)).or_default();
@@ -582,7 +585,17 @@ impl InputStyles {
             }
             cached.used = true;
         }
-        style.clone_from(&cached.style);
+        let Some(shared) = &cached.style else {
+            return;
+        };
+        *style = Some(match style.take() {
+            Some(own) => std::rc::Rc::new(crate::ControlStyle {
+                accessibility_label: own.accessibility_label.clone(),
+                tab_moves_focus: own.tab_moves_focus,
+                ..crate::ControlStyle::clone(shared)
+            }),
+            None => shared.clone(),
+        });
     }
 
     fn finish(&mut self) {

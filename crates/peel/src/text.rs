@@ -24,6 +24,12 @@ pub struct Paragraph {
     /// backdrop, so a bubble keeps its share of any column on Apple hosts.
     pub inset_percent: u8,
     pub line_height: u16,
+    /// The line height in half points on AppKit, where each line's text is
+    /// then centered in it, whatever font draws its characters. Zero uses
+    /// `line_height`, which the other hosts always do.
+    pub line_halves: u16,
+    /// Half points the text sits above the center of a `line_halves` line.
+    pub lift_halves: u16,
     pub before: u16,
     /// How much of the spacing before a block belongs inside its backdrop.
     pub header_height: u16,
@@ -36,6 +42,19 @@ pub struct Paragraph {
     pub trailing_tab: Option<u16>,
     /// AppKit's horizontal padding inside each run background, in points.
     pub run_padding: u16,
+    /// Lines AppKit draws beside the paragraph to group it with its neighbors.
+    pub guides: [Option<Guide>; 2],
+}
+
+/// A vertical line one point wide, `inset` points into the text column. It
+/// covers the paragraph's lines and runs `above` and `below` points past
+/// them. It is not part of the text and takes no clicks.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Guide {
+    pub color: crate::Rgb,
+    pub inset: u16,
+    pub above: u16,
+    pub below: u16,
 }
 
 /// A noninteractive backdrop or trailing rule for a single styled run.

@@ -1,4 +1,6 @@
 #[cfg(target_os = "macos")]
+#[path = "appkit/align.rs"]
+mod align;
 #[path = "appkit/api.rs"]
 mod api;
 #[cfg(target_os = "macos")]
