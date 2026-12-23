@@ -267,14 +267,15 @@ fn dictation_handles_denial_failure_changed_drafts_and_silent_recordings() {
     }
 }
 
+struct Pending;
+impl Turn for Pending {
+    fn poll_event(&mut self, _: &mut task::Context<'_>) -> task::Poll<Event> {
+        task::Poll::Pending
+    }
+}
+
 #[test]
 fn dictation_footer_preserves_targets_with_queue_and_saved_prompt() {
-    struct Pending;
-    impl Turn for Pending {
-        fn poll_event(&mut self, _: &mut task::Context<'_>) -> task::Poll<Event> {
-            task::Poll::Pending
-        }
-    }
     let mut model = build(
         "Example".into(),
         None,
@@ -323,6 +324,54 @@ fn dictation_footer_preserves_targets_with_queue_and_saved_prompt() {
             }
         }
     }
+}
+
+#[test]
+#[cfg(target_os = "macos")]
+fn narrow_running_composer_gives_its_spare_gaps_to_the_model_name() {
+    let mut model = build(
+        "Example".into(),
+        None,
+        "claude-sonnet-4-6".into(),
+        Box::new(|_| Box::new(Pending)),
+    );
+    install(&mut model, vec![]);
+    let mut ui = Session::new(model, 1280., 740.);
+    let natural = ui.node("model").unwrap().bounds.width;
+    send(&mut ui, "first");
+    let mut shortened = 0;
+    let mut previous = None;
+    for width in (680..=1000).map(f64::from) {
+        ui.resize(width, 740.);
+        let at = |key| ui.node(key).unwrap().bounds;
+        let (model, effort) = (at("model"), at("effort"));
+        let (mic, send) = (at("dictate"), at("send"));
+        assert_eq!(ui.node("send").unwrap().control.name(), "Interrupt");
+        assert!(effort.width >= 32. && mic.width >= 32. && mic.height >= 32.);
+        assert_eq!(effort.x, model.x + model.width);
+        let before = mic.x - effort.x - effort.width;
+        let after = send.x - mic.x - mic.width;
+        if model.width < natural {
+            shortened += 1;
+            assert_eq!(
+                (before, after),
+                (0., 1.),
+                "{width} keeps gaps beside a shortened model name"
+            );
+        }
+        if let Some((sidebar, gap)) = previous.replace((model.x, before)) {
+            let docked: f64 = model.x - sidebar;
+            assert!(
+                docked.abs() > 40. || (before - gap).abs() <= 1.,
+                "the microphone jumped at {width}"
+            );
+        }
+    }
+    assert!(shortened > 30, "{shortened} widths shorten the model name");
+    ui.resize(1280., 740.);
+    let (effort, mic) = (ui.node("effort").unwrap(), ui.node("dictate").unwrap());
+    assert_eq!(mic.bounds.x - effort.bounds.x - effort.bounds.width, 6.);
+    assert_eq!(ui.node("send").unwrap().bounds.x - mic.bounds.x, 38.);
 }
 
 #[test]

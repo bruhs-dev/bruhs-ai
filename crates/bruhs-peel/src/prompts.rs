@@ -122,6 +122,7 @@ impl Prompts {
 impl Sidebar {
     const FOOTER_GAP: u16 = 4;
     pub(crate) const MODEL_AND_EFFORT: u16 = 104;
+    pub(crate) const FULL_CHIPS: f64 = 210.;
     pub(crate) const FOOTER_INSETS: u16 = 2 * (12 + 12);
 
     fn prompt_control_height(compact: bool) -> u16 {
@@ -190,6 +191,7 @@ impl Sidebar {
         } else {
             56
         };
+        let mic_size = mic_width.saturating_sub(mic_gap);
         let tight = attach && pane_width - f64::from(camera_width + mic_width) < 360.;
         let short = !cfg!(target_os = "macos")
             && pane_width - f64::from(mic_width) < if attach { 464. } else { 420. };
@@ -358,7 +360,21 @@ impl Sidebar {
             + stop_width
             + if stop.is_some() { stop_gap } else { 0 }
             + submit.as_ref().map_or(0, |(_, width)| width + lead);
-        self.model_controls(&mut controls, height, pane_width, reserved);
+        let spare = mic_gap.saturating_sub(1) + lead;
+        let room = pane_width - f64::from(reserved + Self::FOOTER_INSETS);
+        let packed = chip
+            && native_files
+            && mic_width > 0
+            && room >= f64::from(Self::MODEL_AND_EFFORT)
+            && room + f64::from(spare) < Self::FULL_CHIPS;
+        let reserved = if packed { reserved - spare } else { reserved };
+        let unused = self.model_controls(&mut controls, height, pane_width, reserved);
+        let (mic_gap, lead) = if packed {
+            let before = unused.div_ceil(2).min(lead);
+            (mic_gap.min(1 + unused - before), before)
+        } else {
+            (mic_gap, lead)
+        };
         if let Some((chip, _)) = access {
             controls.push(spacer().width(access_gap));
             controls.push(chip);
@@ -389,7 +405,7 @@ impl Sidebar {
                         ..Default::default()
                     })
                     .icon(crate::appearance::icon(crate::icons::MIC, "").bytes)
-                    .width(mic_width - mic_gap)
+                    .width(mic_size)
                     .height(height),
                     8,
                 ));

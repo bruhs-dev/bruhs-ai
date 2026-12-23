@@ -8,11 +8,11 @@ impl Sidebar {
         height: u16,
         pane_width: f64,
         reserved: u16,
-    ) {
+    ) -> u16 {
         let selection = &self.threads[&self.current].model;
         let desktop = cfg!(target_os = "macos") && height == 32;
         let budget = pane_width - f64::from(reserved + Self::FOOTER_INSETS);
-        let compact_chips = desktop && (f64::from(Self::MODEL_AND_EFFORT)..210.).contains(&budget);
+        let compact_chips = desktop && (f64::from(Self::MODEL_AND_EFFORT)..270.).contains(&budget);
         let effort = self
             .live
             .as_ref()
@@ -21,13 +21,14 @@ impl Sidebar {
         let bars =
             effort.and_then(|level| self.appearance.effort_bars?.bars(level.count, level.filled));
         let effort = effort.map(|level| level.label).filter(|label| {
-            budget >= 210. || (compact_chips && (bars.is_some() || label.chars().count() <= 5))
+            budget >= Self::FULL_CHIPS
+                || (compact_chips && (bars.is_some() || label.chars().count() <= 5))
         });
         let width = if compact_chips && effort.is_some() {
             budget.to_u16_saturating()
         } else if budget >= 270. {
             164
-        } else if budget >= 210. {
+        } else if budget >= Self::FULL_CHIPS {
             112
         } else if budget >= 146. {
             138
@@ -123,6 +124,13 @@ impl Sidebar {
                     ..Default::default()
                 }),
             ));
+        }
+        if fitted {
+            budget
+                .to_u16_saturating()
+                .saturating_sub(width + effort_width)
+        } else {
+            0
         }
     }
 }
