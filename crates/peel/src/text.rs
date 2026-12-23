@@ -9,6 +9,8 @@ mod position;
 pub use position::ReadingPosition;
 mod actions;
 pub use actions::{InlineButton, TextAction};
+mod numbers;
+pub use numbers::NumberedLook;
 
 /// Layout hints in points for a paragraph of styled text on UIKit and AppKit.
 /// A line height is exact; an empty paragraph with one is a fixed gap.
@@ -437,6 +439,7 @@ pub struct LineNumbers {
     pub column_width: u16,
     /// Logical line indices for centered, unnumbered section labels.
     pub dividers: Box<[usize]>,
+    pub look: NumberedLook,
 }
 
 impl TextSnapshot {
@@ -494,6 +497,7 @@ impl TextSnapshot {
         self.numbers = Some(Rc::new(LineNumbers {
             lines: lines.into_boxed_slice(),
             dividers: dividers.into(),
+            look: NumberedLook::default(),
             style,
             column_width: u16::try_from(width)
                 .unwrap_or(u16::MAX / 2)

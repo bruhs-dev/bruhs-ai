@@ -5,7 +5,7 @@ use objc2::{define_class, msg_send, rc::Retained, AllocAnyThread, DefinedClass, 
 use objc2_app_kit::{
     NSAttributedStringNSStringDrawing, NSAutoresizingMaskOptions, NSBackgroundColorAttributeName,
     NSBaselineOffsetAttributeName, NSBezierPath, NSColor, NSFontAttributeName,
-    NSForegroundColorAttributeName, NSMutableParagraphStyle, NSParagraphStyle,
+    NSForegroundColorAttributeName, NSKernAttributeName, NSMutableParagraphStyle, NSParagraphStyle,
     NSParagraphStyleAttributeName, NSTextStorage, NSTextView, NSView,
 };
 use objc2_foundation::{
@@ -71,7 +71,8 @@ impl Gutter {
         let width = f64::from(numbers.column_width) * 2.;
         let paragraph = NSMutableParagraphStyle::new();
         let gap = 4.;
-        paragraph.setFirstLineHeadIndent(width - gap);
+        let marker_gap = numbers.look.marker_gap;
+        paragraph.setFirstLineHeadIndent(width - gap - marker_gap);
         let sign = NSMutableAttributedString::initWithString(
             NSMutableAttributedString::alloc(),
             &NSString::from_str("+"),
@@ -119,6 +120,10 @@ impl Gutter {
             }
         }
         paired_layout(storage, numbers, &paragraph);
+        space_markers(storage, numbers);
+        if let Some(height) = line_height.filter(|_| numbers.look.centered) {
+            center_rows(storage, numbers, height - spacing, spacing);
+        }
         storage.endEditing();
         let dividers = numbers
             .dividers
@@ -296,6 +301,43 @@ impl Gutter {
             let Some(line) = numbers.lines.get(index) else {
                 break;
             };
+            if numbers.look.fill_edges && line.side.is_none() {
+                if let Some(fill) = line_fill(&storage, line.utf16) {
+                    fill.setFill();
+                    let text = layout.locationForGlyphAtIndex(range.location).x;
+                    let end = origin.x + container.size().width - container.lineFragmentPadding();
+                    for (from, to) in [
+                        (0., origin.x + row.origin.x + text),
+                        (end, self.bounds().size.width),
+                    ] {
+                        NSBezierPath::fillRect(NSRect::new(
+                            NSPoint::new(from, origin.y + row.origin.y),
+                            NSSize::new((to - from).max(0.), row.size.height),
+                        ));
+                    }
+                    let spacing = self.ivars().spacing;
+                    let next = numbers
+                        .lines
+                        .get(index + 1)
+                        .map_or_else(|| storage.length(), |next| next.utf16);
+                    if layout.characterIndexForGlyphAtIndex(glyph - 1) + 1 == next {
+                        NSBezierPath::fillRect(NSRect::new(
+                            NSPoint::new(0., origin.y + row.origin.y + row.size.height - spacing),
+                            NSSize::new(self.bounds().size.width, spacing),
+                        ));
+                    }
+                }
+            }
+            if glyph >= layout.numberOfGlyphs() {
+                if let Some((ink, below)) = numbers.look.closing_rule {
+                    color(ink).setFill();
+                    let end = origin.y + row.origin.y + row.size.height;
+                    NSBezierPath::fillRect(NSRect::new(
+                        NSPoint::new(0., end + f64::from(below)),
+                        NSSize::new(self.bounds().size.width, 1.),
+                    ));
+                }
+            }
             if line.columns == [None, None] {
                 if at == line.utf16 {
                     if let Ok(i) = numbers.dividers.binary_search(&index) {
@@ -308,10 +350,11 @@ impl Gutter {
                                 )
                                 .origin
                                 .x;
+                        let side = 8. + origin.x;
                         let y = origin.y + row.origin.y + row.size.height / 2.;
                         let right = x + divider.width;
                         ink.colorWithAlphaComponent(0.18).setFill();
-                        for (a, b) in [(8., x - 8.), (right + 8., right + x - 8.)] {
+                        for (a, b) in [(side, x - 8.), (right + 8., right + x - side)] {
                             if b > a {
                                 NSBezierPath::fillRect(NSRect::new(
                                     NSPoint::new(a, y.floor() - 0.5),
@@ -323,18 +366,8 @@ impl Gutter {
                 }
                 continue;
             }
-            // SAFETY: The logical line was indexed from this text storage.
-            let bg = unsafe {
-                storage.attribute_atIndex_effectiveRange(
-                    NSBackgroundColorAttributeName,
-                    line.utf16,
-                    std::ptr::null_mut(),
-                )
-            };
-            if let Some(bg) = bg
-                .filter(|_| line.side.is_none())
-                .and_then(|v| v.downcast::<NSColor>().ok())
-            {
+            let plain = line.side.is_none() && !numbers.look.fill_edges;
+            if let Some(bg) = line_fill(&storage, line.utf16).filter(|_| plain) {
                 bg.setFill();
                 let top = origin.y + row.origin.y;
                 let margin = origin.x
@@ -393,6 +426,70 @@ impl Gutter {
     }
 }
 
+fn line_fill(storage: &NSTextStorage, at: usize) -> Option<Retained<NSColor>> {
+    if at >= storage.length() {
+        return None;
+    }
+    // SAFETY: The offset lies inside the storage, and no output range is requested.
+    unsafe {
+        storage.attribute_atIndex_effectiveRange(
+            NSBackgroundColorAttributeName,
+            at,
+            std::ptr::null_mut(),
+        )
+    }
+    .and_then(|value| value.downcast::<NSColor>().ok())
+}
+
+fn halves(points: f64) -> u16 {
+    (0..=u16::MAX)
+        .find(|value| f64::from(*value) * 0.5 >= points)
+        .unwrap_or(0)
+}
+
+fn center_rows(storage: &NSTextStorage, numbers: &LineNumbers, height: f64, spacing: f64) {
+    let face = font(numbers.style);
+    for (i, line) in numbers.lines.iter().enumerate() {
+        let end = numbers
+            .lines
+            .get(i + 1)
+            .map_or_else(|| storage.length(), |next| next.utf16);
+        if line.columns != [None, None] && end > line.utf16 {
+            super::document::lines::mark(
+                storage,
+                NSRange::new(line.utf16, end - line.utf16),
+                halves(height),
+                -(halves(spacing / 2.).cast_signed()),
+                &face,
+            );
+        }
+    }
+}
+
+fn space_markers(storage: &NSTextStorage, numbers: &LineNumbers) {
+    let gap = numbers.look.marker_gap;
+    if gap == 0. {
+        return;
+    }
+    for (i, line) in numbers.lines.iter().enumerate() {
+        let end = numbers
+            .lines
+            .get(i + 1)
+            .map_or_else(|| storage.length(), |next| next.utf16);
+        if line.columns == [None, None] || end < line.utf16 + 2 {
+            continue;
+        }
+        // SAFETY: The range covers the first character of an indexed line in this storage.
+        unsafe {
+            storage.addAttribute_value_range(
+                NSKernAttributeName,
+                &NSNumber::new_f64(gap),
+                NSRange::new(line.utf16, 1),
+            );
+        }
+    }
+}
+
 fn paired_layout(storage: &NSTextStorage, numbers: &LineNumbers, paragraph: &NSParagraphStyle) {
     use objc2_app_kit::{
         NSTextBlock, NSTextBlockValueType, NSTextTable, NSTextTableBlock,
@@ -421,16 +518,7 @@ fn paired_layout(storage: &NSTextStorage, numbers: &LineNumbers, paragraph: &NSP
             1,
         );
         cell.setContentWidth_type(50., NSTextBlockValueType::PercentageValueType);
-        // SAFETY: Each UTF-16 offset indexes the installed text, and no output range is requested.
-        let background = unsafe {
-            storage.attribute_atIndex_effectiveRange(
-                NSBackgroundColorAttributeName,
-                line.utf16,
-                std::ptr::null_mut(),
-            )
-        }
-        .and_then(|value| value.downcast::<NSColor>().ok());
-        cell.setBackgroundColor(background.as_deref());
+        cell.setBackgroundColor(line_fill(storage, line.utf16).as_deref());
         let block: &NSTextBlock = &cell;
         let style = NSMutableParagraphStyle::new();
         style.setParagraphStyle(paragraph);

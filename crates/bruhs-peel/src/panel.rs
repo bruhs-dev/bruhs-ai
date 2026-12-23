@@ -517,6 +517,7 @@ fn patch_code(
         foreground: Some(Rgb::from_hex(appearance::prose().palette.text[3])),
         ..style
     };
+    let mac = cfg!(target_os = "macos");
     let added = tint(colors.added_text, colors.added);
     let removed = tint(colors.removed_text, colors.removed);
     for (i, line) in body.split_inclusive('\n').enumerate() {
@@ -548,6 +549,8 @@ fn patch_code(
             [None, None] if line.starts_with("@@ edit ") => {
                 buffer.set_paragraph(Some(peel::Paragraph {
                     line_height: 22,
+                    line_halves: if mac { 44 } else { 0 },
+                    inset: if mac { 3 } else { 0 },
                     ..Default::default()
                 }));
                 buffer.push_styled(line, heading);
@@ -562,7 +565,9 @@ fn patch_code(
     }
     let mut doc = buffer.snapshot().start_at_top(true);
     if columns.iter().any(|pair| *pair != [None, None]) {
-        doc = doc.with_paired_lines(muted, columns, gaps, pairs);
+        doc = doc
+            .with_paired_lines(muted, columns, gaps, pairs)
+            .with_numbered_look(view::patch::numbered_look());
     }
     (doc, actions.into())
 }

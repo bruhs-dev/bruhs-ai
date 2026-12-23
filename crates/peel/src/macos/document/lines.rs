@@ -85,7 +85,7 @@ pub(in crate::macos) fn mark(
     storage: &NSTextStorage,
     range: NSRange,
     halves: u16,
-    lift: u16,
+    lift: i16,
     font: &NSFont,
 ) {
     let above = (f64::from(halves) * 0.5 + font.ascender() + font.descender()) * 0.5;
@@ -93,7 +93,7 @@ pub(in crate::macos) fn mark(
         .rev()
         .find(|center| f64::from(*center) * 0.5 - 0.25 < above)
         .unwrap_or(0)
-        .saturating_sub(lift);
+        .saturating_add_signed(-lift);
     let packed = NSNumber::new_u32(u32::from(halves) << 16 | u32::from(center));
     // SAFETY: A private number attribute on a range just inserted in this storage.
     unsafe { storage.addAttribute_value_range(&NSString::from_str(KEY), &packed, range) };

@@ -144,15 +144,19 @@ objc2::define_class!(
                 NSBezierPath::bezierPathWithOvalInRect(NSRect::new(NSPoint::new(x, 2.), NSSize::new(16., 16.))).fill();
                 return;
             }
-            let inset = if checked { 0. } else { 0.5 };
+            let size = f64::from(palette.size).min(CHECK);
+            let margin = (CHECK - size) / 2.;
+            let edge = if checked { 0. } else { 0.5 };
+            let inset = margin + edge;
             let rect = NSRect::new(NSPoint::new(inset, inset), NSSize::new(CHECK - 2.*inset, CHECK - 2.*inset));
-            let radius = 4. - inset;
+            let radius = 4. - edge;
             let box_path = NSBezierPath::bezierPathWithRoundedRect_xRadius_yRadius(rect, radius, radius);
             style::color(if checked { palette.selected } else { palette.background }).setFill();
             box_path.fill();
             if checked {
                 let tick = NSBezierPath::bezierPath();
-                let point = |x, y| NSPoint::new(x, if self.isFlipped() { y } else { CHECK - y });
+                let scaled = |v: f64| margin + v * size / CHECK;
+                let point = |x, y| NSPoint::new(scaled(x), scaled(if self.isFlipped() { y } else { CHECK - y }));
                 tick.moveToPoint(point(7., 12.));
                 tick.lineToPoint(point(10.5, 15.));
                 tick.lineToPoint(point(17., 8.));

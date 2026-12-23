@@ -324,6 +324,7 @@ fn checkable_lists_inherit_once_per_commit_and_keep_explicit_overrides() {
         border: Rgb(100, 110, 120),
         selected: Rgb(200, 110, 10),
         mark: Rgb(20, 10, 5),
+        size: 24,
     };
     struct Model {
         rows: Rows,

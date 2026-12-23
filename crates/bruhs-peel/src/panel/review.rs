@@ -680,6 +680,8 @@ mod tests {
         );
         assert!(shaded("--- a/old") && shaded("+++ b/new"));
         let nums = doc.line_numbers().expect("source coordinates");
+        assert!(nums.look.marker_gap > 0. && nums.look.centered && nums.look.fill_edges);
+        assert!(nums.look.closing_rule.is_some());
         assert_eq!(nums.lines[4].columns, [Some(28), Some(35)]);
         assert_eq!(nums.lines[5].columns, [Some(29), None]);
         assert_eq!(nums.lines[6].columns, [None, None]);

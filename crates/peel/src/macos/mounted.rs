@@ -397,6 +397,7 @@ impl Mounted {
                 frame,
             );
             d.set_reveals(reveals, edited);
+            divider::raise(self.view());
             return;
         }
         #[cfg(feature = "webview")]

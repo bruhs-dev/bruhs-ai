@@ -631,6 +631,7 @@ fn colors(mode: ThemeMode, style: Prose) -> Theme {
             border: Rgb::from_hex(style.palette.text[5]),
             selected: Rgb::from_hex(style.palette.accent[4]),
             mark: Rgb::from_hex(style.palette.surface[0]),
+            size: 24,
         }),
         selection: overlay(
             Rgb::from_hex(style.palette.surface[1]),

@@ -107,6 +107,21 @@ fn rule(percent: u8) -> View<Action> {
     ))
 }
 
+pub(in crate::panel) fn numbered_look() -> peel::NumberedLook {
+    let theme = appearance::theme();
+    let rule = appearance::overlay(
+        theme.window,
+        Rgb::from_hex(appearance::prose().palette.surface[2]),
+        50,
+    );
+    peel::NumberedLook {
+        marker_gap: 5.5,
+        fill_edges: true,
+        centered: true,
+        closing_rule: Some((rule, 4)),
+    }
+}
+
 fn lowered<A>(view: View<A>, width: u16) -> View<A> {
     column([spacer().height(7), view.height(20)])
         .gap(0)
@@ -540,7 +555,7 @@ impl Panel {
                 search_line: Some(Rgb::from_hex(appearance::prose().palette.accent[3])),
                 horizontal_scroll: self.unwrapped,
                 line_height: Some(20.),
-                text_padding: Some((0, 0)),
+                text_padding: Some((if cfg!(target_os = "macos") { 4 } else { 0 }, 0)),
                 fill: Some(appearance::theme().window),
                 ..Default::default()
             })
@@ -577,7 +592,8 @@ impl Panel {
             }
             if let Some(text) = &self.document {
                 body.push(spacer().height(4));
-                body.push(column([self.diff_document(text)]).padding_xy(4, 0));
+                let edge = if cfg!(target_os = "macos") { 0 } else { 4 };
+                body.push(column([self.diff_document(text)]).padding_xy(edge, 0));
                 body.push(spacer().height(8));
             }
         }

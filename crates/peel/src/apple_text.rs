@@ -271,7 +271,8 @@ fn apply_paragraph(
         paragraph.setMinimumLineHeight(height);
         paragraph.setMaximumLineHeight(height);
         if layout.line_halves > 0 {
-            let (height, lift) = (layout.line_halves, layout.lift_halves);
+            let height = layout.line_halves;
+            let lift = i16::try_from(layout.lift_halves).unwrap_or(i16::MAX);
             super::document::lines::mark(storage, range, height, lift, &font);
         }
     }

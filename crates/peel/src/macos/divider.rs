@@ -69,3 +69,38 @@ impl Divider {
         }
     }
 }
+
+pub(super) fn raise(control: &NSView) {
+    // SAFETY: Mounted views are read on the main thread and objc2 retains the superview.
+    let Some(parent) = (unsafe { control.superview() }) else {
+        return;
+    };
+    let frame = control.frame();
+    let behind = parent
+        .subviews()
+        .to_vec()
+        .into_iter()
+        .take_while(|view| **view != *control)
+        .filter_map(|view| view.downcast::<Divider>().ok())
+        .filter(|divider| {
+            let grab = divider.frame();
+            let apart = |at: f64, size: f64, from: f64, length: f64| {
+                at >= from + length || from >= at + size
+            };
+            !apart(
+                grab.origin.x,
+                grab.size.width,
+                frame.origin.x,
+                frame.size.width,
+            ) && !apart(
+                grab.origin.y,
+                grab.size.height,
+                frame.origin.y,
+                frame.size.height,
+            )
+        })
+        .collect::<Vec<_>>();
+    for divider in behind {
+        parent.addSubview(&divider);
+    }
+}

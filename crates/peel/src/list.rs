@@ -453,6 +453,8 @@ pub struct CheckStyle {
     pub border: crate::Rgb,
     pub selected: crate::Rgb,
     pub mark: crate::Rgb,
+    /// Points of the drawn box, centered in the row's full-size check target.
+    pub size: u16,
 }
 
 /// Immutable, cheaply shared list snapshot. Reuse it until the contents change.
