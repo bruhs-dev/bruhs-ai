@@ -430,7 +430,7 @@ impl App for Inbox {
             return view;
         }
         if let Some(changes) = &self.changes {
-            return changes.view(self.mode);
+            return changes.view(self.mode, bounds);
         }
         if let (Some(thread), Some(key)) = (self.opened(), self.opened) {
             if self.thread_access && self.has_read_only_footer() {

@@ -223,12 +223,20 @@ fn settings_arrow_navigation_moves_focus_without_activating_an_account() {
     assert!(ui.input(code::PROJECTS_LINK, Input::Down));
     assert_eq!(ui.take_focus(), Some("settings-inbox"));
     assert!(ui.input("settings-inbox", Input::Down));
+    if cfg!(target_os = "macos") {
+        assert_eq!(ui.take_focus(), Some("settings-backup"));
+        assert!(ui.input("settings-backup", Input::Down));
+    }
     assert_eq!(ui.take_focus(), Some("settings-diagnostics"));
     assert!(ui.input("settings-diagnostics", Input::Down));
     assert_eq!(ui.take_focus(), Some(archive::LINK));
     assert!(ui.input(archive::LINK, Input::Up));
     assert_eq!(ui.take_focus(), Some("settings-diagnostics"));
     assert!(ui.input("settings-diagnostics", Input::Up));
+    if cfg!(target_os = "macos") {
+        assert_eq!(ui.take_focus(), Some("settings-backup"));
+        assert!(ui.input("settings-backup", Input::Up));
+    }
     assert_eq!(ui.take_focus(), Some("settings-inbox"));
     assert!(ui.input("settings-inbox", Input::Up));
     assert_eq!(ui.take_focus(), Some(code::PROJECTS_LINK));
@@ -327,5 +335,49 @@ fn settings_word_wrap_search_and_choices_keep_code_and_diff_defaults_distinct() 
             assert!(ui.input("settings-search", Input::Activate));
             assert_eq!(ui.take_focus(), Some(key));
         }
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn settings_backup_search_opens_without_exposing_passwords_or_writing_offline() {
+    for width in [1100., 650.] {
+        let mut ui = open(width);
+        ui.dispatch(edit(Edit::Find));
+        assert!(ui.input(SEARCH, Input::Edit("bruhsbak".into())));
+        assert!(
+            ui.node(RESULTS).is_some(),
+            "Backup is missing from Settings search"
+        );
+        assert!(ui.input(SEARCH, Input::Activate));
+        assert!(
+            ui.node("backup-unavailable").is_some(),
+            "Backup is missing from Settings search"
+        );
+        assert!(ui.node("backup-password").is_none());
+        assert!(ui.node("backup-make").is_none());
+        assert!(ui
+            .take_requests()
+            .iter()
+            .all(|r| r.key() != Some("backup-request")));
+        assert!(ui.input("settings-close", Input::Activate));
+        assert_eq!(ui.take_focus(), Some("draft"));
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn settings_restore_search_preserves_archived_threads_before_backup() {
+    for width in [1100., 650.] {
+        let mut ui = open(width);
+        ui.dispatch(edit(Edit::Find));
+        assert!(ui.input(SEARCH, Input::Edit("restore".into())));
+        assert_eq!(
+            ui.node(RESULTS).unwrap().selected,
+            Some(ARCHIVED),
+            "Backup displaced the archive restore action"
+        );
+        assert!(ui.input(SEARCH, Input::Edit("backup".into())));
+        assert_eq!(ui.node(RESULTS).unwrap().selected, Some(BACKUP));
     }
 }

@@ -1,0 +1,212 @@
+use super::{
+    creation::{capture, row_name},
+    mac::{control, enter, find_control, press, schedule_driver, send_key, shortcut, test_window},
+};
+use bruhs_models::{
+    environment_parity::{SimlockHostSpec, SimlockPoolSnapshot, SimlockProbeResult},
+    local_tools::*,
+};
+use bruhs_peel::chat::{
+    desktop_with_files,
+    devices::{Host, Remote},
+    DesktopServices, FileStore,
+};
+use dispatch2::{DispatchQueue, DispatchTime};
+use objc2_app_kit::{NSEventModifierFlags as Mod, NSTableView};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    sync::Mutex,
+    time::{Duration, Instant},
+};
+
+#[derive(Default)]
+struct Fake(Mutex<Option<ToolGrant>>);
+impl Host for Fake {
+    fn tools(&self) -> Result<LocalToolsSnapshot, String> {
+        Ok(LocalToolsSnapshot {
+            grants: self
+                .0
+                .lock()
+                .expect("device fixture")
+                .clone()
+                .into_iter()
+                .collect(),
+            ..Default::default()
+        })
+    }
+    fn set_grant(&self, request: GrantRequest, revoke: Option<&str>) -> Result<(), String> {
+        assert_eq!(request.scope, ToolScope::Devices);
+        assert!(revoke.is_none());
+        *self.0.lock().expect("device fixture") = Some(ToolGrant {
+            id: "orchard".into(),
+            principal: request.principal,
+            scope: request.scope,
+        });
+        Ok(())
+    }
+    fn inventory(&self, grant: &str) -> Result<DeviceInventory, String> {
+        assert_eq!(grant, "orchard");
+        Ok(DeviceInventory {
+            devices: vec![
+                Device {
+                    id: "SIM-001".into(),
+                    name: "Orchard iPhone".into(),
+                    platform: DevicePlatform::Ios,
+                    state: "Shutdown".into(),
+                },
+                Device {
+                    id: "emulator-5554".into(),
+                    name: "Field tablet".into(),
+                    platform: DevicePlatform::Android,
+                    state: "device".into(),
+                },
+            ],
+            diagnostics: vec![],
+        })
+    }
+    fn power(&self, _: DeviceCommand) -> Result<(), String> {
+        panic!("unexpected power action")
+    }
+    fn pool(&self) -> Result<SimlockPoolSnapshot, String> {
+        Ok(SimlockPoolSnapshot {
+            hosts: vec![SimlockHostSpec {
+                label: "Orchard Lab".into(),
+                origin: "https://orchard.invalid".into(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        })
+    }
+    fn remote(&self, _: Remote) -> Result<Option<SimlockProbeResult>, String> {
+        panic!("unexpected remote action")
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+enum Step {
+    Chat,
+    Settings,
+    Access,
+    Granted,
+    Inventory,
+}
+fn advance(step: Step, directory: &Path) -> Option<Step> {
+    let window = test_window();
+    let window = &*window;
+    let ready = match step {
+        Step::Chat => "draft",
+        Step::Settings => "settings-devices",
+        Step::Access => "settings-agent-device-access",
+        Step::Granted => "device-status",
+        Step::Inventory => "device-list",
+    };
+    if find_control(window, ready).is_none() {
+        return Some(step);
+    }
+    let esc = || send_key(window, "\u{1b}", 53, Mod::empty());
+    let open = |key, name: &str| {
+        let view = control(window, key)
+            .downcast::<NSTableView>()
+            .expect("Device list");
+        assert!(row_name(&view, 0).contains(name));
+        assert!(window.makeFirstResponder(Some(&view)));
+        enter(window);
+    };
+    match step {
+        Step::Chat => {
+            assert!(shortcut(window, ",", 43, false));
+            Some(Step::Settings)
+        }
+        Step::Settings => {
+            press(window, "settings-devices");
+            Some(Step::Access)
+        }
+        Step::Access => {
+            assert!(find_control(window, "device-list").is_none());
+            capture(window, directory, "access");
+            press(window, "settings-agent-device-access");
+            capture(window, directory, "review");
+            esc();
+            assert!(find_control(window, "device-status").is_none());
+            press(window, "settings-agent-device-access");
+            press(window, "device-confirm");
+            Some(Step::Granted)
+        }
+        Step::Granted => {
+            assert!(find_control(window, "device-list").is_none());
+            press(window, "device-settings-scan");
+            Some(Step::Inventory)
+        }
+        Step::Inventory => {
+            open("device-list", "Orchard iPhone");
+            capture(window, directory, "devices");
+            press(window, "device-power");
+            capture(window, directory, "power");
+            esc();
+            press(window, "device-manage");
+            open("device-simlock-list", "Orchard Lab");
+            capture(window, directory, "hosts");
+            press(window, "device-probe");
+            capture(window, directory, "probe");
+            esc();
+            press(window, "settings-device-policy");
+            capture(window, directory, "policy");
+            esc();
+            esc();
+            esc();
+            assert!(find_control(window, "settings-devices").is_none());
+            None
+        }
+    }
+}
+fn drive(root: bruhs_os::temp::TempDir, directory: PathBuf, step: Step, deadline: Instant) {
+    let result = std::panic::catch_unwind(|| {
+        assert!(
+            Instant::now() < deadline,
+            "Devices check stalled at {step:?}"
+        );
+        advance(step, &directory)
+    });
+    if let Ok(Some(next)) = result {
+        let delay = DispatchTime::try_from(Duration::from_millis(80)).expect("driver delay");
+        DispatchQueue::main()
+            .after(delay, move || drive(root, directory, next, deadline))
+            .expect("schedule check");
+        return;
+    }
+    drop(root);
+    if result.is_ok() {
+        println!("AppKit Devices passed");
+    }
+    std::process::exit(i32::from(result.is_err()));
+}
+
+pub(super) fn run(directory: PathBuf) -> std::io::Result<()> {
+    let root = bruhs_os::temp::tempdir()?;
+    let project = root.path().join("Orchard");
+    fs::create_dir(&project)?;
+    fs::create_dir_all(&directory)?;
+    let services = DesktopServices::from(FileStore::new(|_, _| unreachable!(), |_| false))
+        .with_desktop_workspace(root.path().join("desktop.json"))
+        .with_devices(Fake::default());
+    let model = desktop_with_files(
+        None,
+        Some(&project),
+        "codex/fixture".into(),
+        |_| unreachable!(),
+        None,
+        services,
+        |_| unreachable!(),
+    )?;
+    peel::assume_key_window(true);
+    schedule_driver(false, move || {
+        drive(
+            root,
+            directory,
+            Step::Chat,
+            Instant::now() + Duration::from_secs(12),
+        )
+    });
+    peel::run("Peel checks", 1280, 820, model)
+}

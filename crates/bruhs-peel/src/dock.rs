@@ -102,9 +102,12 @@ pub(super) struct Dock {
     keyboard: Option<keyboard::Keyboard>,
     pub(crate) voice: settings::voice::Voice,
     pub(crate) recording: recording::Recorder,
+    pub(crate) devices: Option<std::sync::Arc<dyn settings::devices::Host>>,
     pub(crate) labs: settings::labs::State,
     pub(crate) simlock_hosts: bool,
+    pub(crate) simlock_configured: bool,
     pub(crate) maintenance: settings::maintenance::State,
+    pub(crate) backup: settings::backup::State,
     pub(crate) meetings: settings::meetings::Capture,
     pub(crate) code: settings::code::Code,
     pub(crate) trusted: settings::trusted::Folders,
@@ -481,6 +484,9 @@ impl Sidebar {
         }
         if !matches!(self.dock.overlay, Overlay::Keyboard(_)) {
             self.dock.keyboard = None;
+        }
+        if !matches!(self.dock.overlay, Overlay::Settings(_)) {
+            self.dock.settings.devices = None;
         }
         self.dock.stop_diagnostics_if_hidden(cx);
         if !matches!(self.dock.overlay, Overlay::Settings(_)) || !self.dock.settings.voice {

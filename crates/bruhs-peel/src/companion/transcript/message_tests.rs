@@ -1327,3 +1327,56 @@ fn streaming_actions_never_follow_replaced_messages() {
         assert!(ui.node("copy-message").is_none());
     }
 }
+
+#[test]
+fn apple_diff_copy_expires_and_keeps_the_raw_page() {
+    use crate::companion::pages::Data;
+    use bruhs_models::mobile::MobileTextPage;
+    use std::cell::RefCell;
+    const PATCH: &str = "diff --git a/a b/a\n--- a/a\n+++ b/a\n@@ -1 +1,2 @@\n-old\n+🍊\n+two\n";
+    let mut model = inbox(false, "");
+    let host = model.pages.connection.as_mut().unwrap();
+    host.device.scopes.insert(MobileScope::Diff);
+    host.read = Arc::new(|_| {
+        Ok(Data::Text(MobileTextPage {
+            revision: "sample".into(),
+            text: PATCH.into(),
+            offset: 0,
+            next_offset: None,
+            source_truncated: false,
+        }))
+    });
+    let mut ui = Session::new(model, 390., 844.);
+    assert!(ui.input("view-diff", Input::Activate));
+    let load = ui.take_requests().pop().unwrap();
+    assert!(ui.complete(load.run().unwrap()));
+    let copied = Rc::new(RefCell::new(String::new()));
+    let recorded = copied.clone();
+    ui.set_clipboard_writer(move |value| {
+        *recorded.borrow_mut() = value.to_string();
+        true
+    });
+    let copy = || Action::Changes(Change::Copy);
+    ui.dispatch(copy());
+    assert_eq!(
+        copied.borrow().as_str(),
+        PATCH,
+        "diff copy skipped the host clipboard"
+    );
+    let previous = ui
+        .take_requests()
+        .pop()
+        .expect("copy feedback never expires");
+    assert_eq!(previous.delay(), Some(Duration::from_millis(1500)));
+    let previous = previous.run().unwrap();
+    ui.dispatch(copy());
+    assert!(!ui.complete(previous));
+    let current = ui.take_requests().pop().unwrap();
+    assert!(ui.complete(current.run().unwrap()));
+    ui.set_clipboard_writer(|_| false);
+    ui.dispatch(copy());
+    assert!(ui.take_requests().is_empty());
+    ui.dispatch(Action::Changes(Change::Close));
+    ui.set_clipboard_writer(|_| panic!("closed diff cannot be copied"));
+    ui.dispatch(copy());
+}

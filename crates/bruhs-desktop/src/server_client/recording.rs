@@ -61,17 +61,9 @@ impl ServerClient {
     reason = "only the Peel binary requests generation-bound meeting controls"
 )]
 impl ServerClient {
-    pub fn local_recorder(mut self) -> Result<Self, ServerError> {
-        self.local_owner_base()?;
+    pub fn local_recorder(self) -> Result<Self, ServerError> {
         Self::local_base(self.capture.base_url())?;
-        let http = http_client::builder()
-            .no_proxy()
-            .redirect(reqwest::redirect::Policy::none())
-            .timeout(REQUEST_TIMEOUT)
-            .build()
-            .map_err(|error| ServerError::Client(Arc::new(error)))?;
-        self.http = Ok(http);
-        Ok(self)
+        self.local_owner_client()
     }
 
     async fn capture_json<T: DeserializeOwned>(

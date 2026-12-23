@@ -16,6 +16,7 @@ pub enum Change {
     Previous,
     Close,
     Copy,
+    ExpireCopy,
     Loaded(Option<MobileTextPage>),
 }
 
@@ -34,6 +35,7 @@ impl Inbox {
     pub(super) fn changes(&mut self, event: Change, cx: &mut Context<Action>) {
         if matches!(event, Change::Close) {
             cx.cancel("diff");
+            cx.cancel("diff-copy");
             self.changes = None;
             self.follow(cx);
             return;
@@ -88,6 +90,7 @@ impl Inbox {
             self.stop_media(cx);
             self.stop_follow(cx);
             cx.cancel("history");
+            cx.cancel("diff-copy");
             self.reading = false;
             self.commands.cancel_loading(cx);
             self.changes = Some(Changes {
@@ -165,16 +168,29 @@ impl Inbox {
                         changes.previous.pop();
                     }
                 }
+                cx.cancel("diff-copy");
                 changes.copied = false;
                 changes.page = Some(page);
                 return;
             }
             Change::Copy => {
-                #[cfg(target_os = "ios")]
-                if let Some(page) = &changes.page {
-                    peel::copy_text(&page.text);
+                if matches!(changes.source, TextSource::Diff)
+                    && changes
+                        .page
+                        .as_ref()
+                        .is_some_and(|page| !page.text.is_empty() && cx.copy_text(&page.text))
+                {
                     changes.copied = true;
+                    cx.after(
+                        "diff-copy",
+                        std::time::Duration::from_millis(1500),
+                        Action::Changes(Change::ExpireCopy),
+                    );
                 }
+                return;
+            }
+            Change::ExpireCopy => {
+                changes.copied = false;
                 return;
             }
             Change::Close => return,
@@ -221,13 +237,15 @@ impl Changes {
 
     pub(super) fn suspend(&mut self, cx: &mut Context<Action>) {
         cx.cancel("diff");
+        cx.cancel("diff-copy");
+        self.copied = false;
         self.pending = None;
         if let Some(page) = self.page.take() {
             self.resume = Some((page.offset, page.revision));
         }
     }
 
-    pub fn view(&self, mode: ThemeMode) -> View<Action> {
+    pub fn view(&self, mode: ThemeMode, bounds: Rect) -> View<Action> {
         let (title, error_key, error, loading) = match self.source {
             TextSource::QuestionLink { .. } => (
                 "Preview",
@@ -249,11 +267,16 @@ impl Changes {
             ),
         };
         let command = |id, title, event| button(id, title, Action::Changes(event)).height(44);
-        let mut views = vec![row([
-            command("back", "Back", Change::Close).width(80),
-            heading("changes-title", title),
-        ])
-        .height(44)];
+        let phone = cfg!(target_os = "ios") && matches!(self.source, TextSource::Diff);
+        let mut views = if phone {
+            Vec::new()
+        } else {
+            vec![row([
+                command("back", "Back", Change::Close).width(80),
+                heading("changes-title", title),
+            ])
+            .height(44)]
+        };
         if self.failed {
             views.push(label(error_key, error).height(44));
             views.push(command("reload", "Reload", Change::Reload));
@@ -284,7 +307,7 @@ impl Changes {
             } else if page.text.is_empty() {
                 views.push(label("empty-diff", "No changes."));
             } else {
-                let (patch, totals) = render(&page.text, mode);
+                let (patch, totals, height) = render(&page.text, mode, bounds.width);
                 let mut toolbar = vec![totals];
                 if cfg!(target_os = "ios") {
                     let (title, icon) = if self.copied {
@@ -297,14 +320,26 @@ impl Changes {
                             .width(44)
                             .control_style(ControlStyle {
                                 image: Some(icon),
+                                svg_size: Some(phone::display(16)),
                                 icon_only: true,
                                 text: crate::appearance::theme_for(mode).secondary,
                                 ..Default::default()
                             }),
                     );
                 }
-                views.push(row(toolbar).height(44).center_items());
-                views.push(document("diff", "Changes", patch));
+                views.push(row(toolbar).height(height).center_items());
+                let body = document("diff", "Changes", patch);
+                views.push(if phone {
+                    body.control_style(ControlStyle {
+                        text_padding: Some((5, 4)),
+                        fit_document: true,
+                        radius: 12,
+                        fill: Some(crate::appearance::theme_for(mode).surface),
+                        ..Default::default()
+                    })
+                } else {
+                    body
+                });
                 if page.source_truncated {
                     views.push(label("truncated", "Diff truncated by the computer.").height(36));
                 }
@@ -322,17 +357,63 @@ impl Changes {
                 );
             }
         }
-        column(views).padding(16)
+        let content = column(views);
+        if !phone {
+            return content.padding(16);
+        }
+        let p = crate::appearance::prose_for(mode);
+        let size = phone::display(17);
+        let height = (size * 19 / 10).max(44);
+        let header = row([
+            command("back", "Back", Change::Close)
+                .width(44)
+                .control_style(ControlStyle {
+                    image: Some(asset!("chevron-left")),
+                    svg_size: Some(phone::display(16)),
+                    icon_only: true,
+                    text: p.body,
+                    ..Default::default()
+                }),
+            heading("changes-title", title)
+                .height(height)
+                .control_style(ControlStyle {
+                    text: TextStyle {
+                        size,
+                        font: p.heading,
+                        ..p.body
+                    },
+                    ..Default::default()
+                }),
+        ])
+        .gap(phone::display(8))
+        .center_items()
+        .padding_xy(14, 4)
+        .height(height + 8);
+        let center = |pane: View<Action>| row([spacer(), pane.width(760), spacer()]).gap(0);
+        column([
+            center(header).height(height + 8),
+            spacer()
+                .height(1)
+                .background(Rgb::from_hex(p.palette.surface[2])),
+            center(content.gap(12).padding(16)),
+        ])
+        .gap(0)
     }
 }
 
-fn render(text: &str, mode: ThemeMode) -> (TextSnapshot, View<Action>) {
+fn render(text: &str, mode: ThemeMode, width: f64) -> (TextSnapshot, View<Action>, u16) {
     let mut out = TextBuffer::default();
     let p = crate::appearance::prose_for(mode);
+    let phone = cfg!(target_os = "ios");
+    let decorated = phone && text.lines().take(401).count() <= 400;
+    let theme = crate::appearance::theme_for(mode);
     let body = TextStyle {
+        size: if phone { 13 } else { p.body.size },
         font: p.code,
         ..p.body
     };
+    let gutter = phone::display(8);
+    let edge = gutter - 5;
     let mut hunk = Hunk::default();
     let mut lines = text.lines();
     let dark = mode == ThemeMode::Dark;
@@ -342,19 +423,34 @@ fn render(text: &str, mode: ThemeMode) -> (TextSnapshot, View<Action>) {
     while let Some(line) = lines.next() {
         let number = hunk.advance(line);
         if let Some(path) = file_header(line, &mut lines) {
+            #[cfg(target_os = "ios")]
+            if decorated {
+                out.set_paragraph(Some(Paragraph {
+                    inset: edge + 16 + gutter,
+                    end_inset: edge,
+                    line_height: 20,
+                    before: gutter,
+                    after: gutter + (gutter - 8) / 2,
+                    decoration: Some(TextDecoration::RasterIcon(
+                        asset!("file-diff").png,
+                        16,
+                        gutter,
+                        Rgb::from_hex(p.palette.text[3]),
+                    )),
+                    ..Default::default()
+                }));
+            }
             out.push_styled(
                 &format!("{path}\n"),
                 TextStyle {
-                    font: p.strong,
+                    font: if phone { p.code } else { p.strong },
                     ..body
                 },
             );
             continue;
         }
-        if let Some(n) = number {
-            out.push_styled(&format!("{n:>4}  "), body);
-        }
-        let ink = if number.is_none() && (line.starts_with("+++ ") || line.starts_with("--- ")) {
+        let file = number.is_none() && (line.starts_with("+++ ") || line.starts_with("--- "));
+        let ink = if file {
             p.palette.text[2]
         } else if line.starts_with('+') {
             added += usize::from(!line.starts_with("+++ "));
@@ -371,12 +467,119 @@ fn render(text: &str, mode: ThemeMode) -> (TextSnapshot, View<Action>) {
         } else {
             p.palette.text[1]
         };
+        if decorated {
+            let indent = number.map_or(edge, |n| {
+                edge + gutter
+                    + crate::appearance::small_action_width(&n.to_string(), phone::display(13))
+                        .max(28)
+            });
+            let backdrop =
+                (!file && line.starts_with(['+', '-', '@'])).then(|| TextDecoration::Background {
+                    color: crate::appearance::overlay(theme.surface, Rgb::from_hex(ink), 10),
+                    radius: 0,
+                    padding_x: indent + 5,
+                    padding_y: phone::display(4).max(5),
+                    border: None,
+                });
+            out.set_paragraph(Some(Paragraph {
+                inset: indent,
+                first_line_inset: number.map(|_| edge),
+                marker_gap: number.map(|_| gutter),
+                end_inset: edge,
+                line_height: 20,
+                before: 2,
+                after: 2,
+                decoration: backdrop,
+                ..Default::default()
+            }));
+        }
+        if let Some(n) = number {
+            if decorated {
+                out.push_styled(
+                    &format!("{n}\t"),
+                    TextStyle {
+                        foreground: theme.secondary.foreground,
+                        ..body
+                    },
+                );
+            } else {
+                out.push_styled(&format!("{n:>4}  "), body);
+            }
+        }
         out.push_styled(
-            &format!("{line}\n"),
+            &format!(
+                "{line}{}",
+                if phone && lines.clone().next().is_none() {
+                    ""
+                } else {
+                    "\n"
+                }
+            ),
             TextStyle {
                 foreground: Some(Rgb::from_hex(ink)),
                 ..body
             },
+        );
+    }
+    if phone {
+        let size = phone::display(13);
+        let plus = format!("+{added}");
+        let minus = format!("−{removed}");
+        let caption = "On this page";
+        let measure = |value: &str| crate::appearance::small_action_width(value, size);
+        let available =
+            (width.min(760.) - 84. - f64::from(2 * gutter + measure(&plus) + measure(&minus)))
+                .max(0.);
+        let stacked = available < f64::from(measure("On this"));
+        let wrapped = !stacked && available < f64::from(measure(caption) + size);
+        let line = size * 15 / 8;
+        let height = if stacked {
+            line
+        } else if wrapped {
+            line * 2
+        } else {
+            line.max(44)
+        };
+        let count = |key, value: &str, color, spoken| {
+            label(key, value.to_owned())
+                .width(measure(value))
+                .height(height)
+                .control_style(ControlStyle {
+                    text: TextStyle {
+                        size,
+                        foreground: Some(Rgb::from_hex(color)),
+                        ..theme.secondary
+                    },
+                    accessibility_label: Some(spoken),
+                    ..Default::default()
+                })
+        };
+        let heading = label(
+            "diff-totals",
+            if wrapped { "On this\npage" } else { caption },
+        )
+        .height(height)
+        .control_style(ControlStyle {
+            accessibility_label: Some(caption.to_owned()),
+            text: TextStyle {
+                size,
+                ..theme.secondary
+            },
+            ..Default::default()
+        });
+        let plus = count("diff-added", &plus, green, format!("{added} added"));
+        let minus = count("diff-removed", &minus, red, format!("{removed} removed"));
+        let totals = if stacked {
+            column([heading, row([plus, minus, spacer()]).height(height).gap(8)])
+                .height(height * 2)
+                .gap(0)
+        } else {
+            row([heading, plus, minus]).height(height).gap(gutter)
+        };
+        return (
+            out.snapshot().start_at_top(true),
+            totals,
+            if stacked { height * 2 } else { height },
         );
     }
     let mut summary = TextBuffer::default();
@@ -398,5 +601,5 @@ fn render(text: &str, mode: ThemeMode) -> (TextSnapshot, View<Action>) {
         accessibility_label: Some(format!("On this page, {added} added, {removed} removed")),
         ..Default::default()
     });
-    (out.snapshot().start_at_top(true), totals)
+    (out.snapshot().start_at_top(true), totals, 44)
 }

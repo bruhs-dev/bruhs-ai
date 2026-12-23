@@ -5,6 +5,9 @@ mod api;
 #[path = "appkit/automations.rs"]
 mod automations;
 #[cfg(target_os = "macos")]
+#[path = "appkit/backup.rs"]
+mod backup;
+#[cfg(target_os = "macos")]
 #[path = "support/boards.rs"]
 mod board_fixture;
 #[cfg(target_os = "macos")]
@@ -36,6 +39,9 @@ mod crew;
 #[cfg(target_os = "macos")]
 #[path = "appkit/database.rs"]
 mod database;
+#[cfg(target_os = "macos")]
+#[path = "appkit/devices.rs"]
+mod devices;
 #[cfg(target_os = "macos")]
 #[path = "appkit/dock.rs"]
 mod dock;
@@ -74,6 +80,9 @@ mod move_in;
 mod native;
 #[path = "appkit/picker.rs"]
 mod picker;
+#[cfg(target_os = "macos")]
+#[path = "appkit/prediction.rs"]
+mod prediction;
 #[cfg(target_os = "macos")]
 #[path = "appkit/preview.rs"]
 mod preview;
@@ -183,9 +192,13 @@ fn main() -> std::io::Result<()> {
                 )
             }
             Some("--fields") => return fields::run(args.next().expect("capture directory").into()),
+            Some("--prediction") => {
+                return prediction::run(args.next().expect("capture directory").into())
+            }
             Some("--maintenance") => {
                 return maintenance::run(args.next().expect("capture directory").into())
             }
+            Some("--backup") => return backup::run(args.next().expect("capture directory").into()),
             Some("--meetings") => {
                 return meetings::run(args.next().expect("capture directory").into())
             }
@@ -205,6 +218,9 @@ fn main() -> std::io::Result<()> {
                 return embedded::run(args.next().expect("capture directory").into())
             }
             Some("--api") => return api::run(args.next().expect("capture directory").into()),
+            Some("--devices") => {
+                return devices::run(args.next().expect("capture directory").into())
+            }
             Some("--database") => {
                 return database::run(args.next().expect("capture directory").into())
             }

@@ -91,13 +91,30 @@ pub fn ios_keyboard_visible() -> bool {
     ios::keyboard_visible()
 }
 
+#[cfg(all(target_os = "ios", feature = "native", feature = "test-support"))]
+thread_local! {
+    static TEST_BOARD: std::cell::RefCell<Option<objc2::rc::Retained<objc2_ui_kit::UIPasteboard>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+#[cfg(all(target_os = "ios", feature = "native", feature = "test-support"))]
+pub fn set_test_pasteboard(board: Option<objc2::rc::Retained<objc2_ui_kit::UIPasteboard>>) {
+    TEST_BOARD.replace(board);
+}
+
 #[cfg(all(target_os = "ios", feature = "native"))]
 /// Write a user-selected text fragment to the system pasteboard on the UI thread.
 pub fn copy_text(text: &str) {
     objc2_foundation::MainThreadMarker::new().expect("copy from a UI action");
     let value = objc2_foundation::NSString::from_str(text);
+    #[cfg(feature = "test-support")]
+    let board = TEST_BOARD
+        .with_borrow(Clone::clone)
+        .unwrap_or_else(objc2_ui_kit::UIPasteboard::generalPasteboard);
+    #[cfg(not(feature = "test-support"))]
+    let board = objc2_ui_kit::UIPasteboard::generalPasteboard();
     // SAFETY: The caller is on the main thread and the setter copies its input.
-    unsafe { objc2_ui_kit::UIPasteboard::generalPasteboard().setString(Some(&value)) };
+    unsafe { board.setString(Some(&value)) };
 }
 
 #[cfg(all(target_os = "linux", feature = "native"))]

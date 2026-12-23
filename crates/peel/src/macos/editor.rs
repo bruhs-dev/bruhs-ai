@@ -24,6 +24,7 @@ use objc2_foundation::{
 };
 use std::cell::Cell;
 
+mod completion;
 mod headers;
 mod measure;
 mod presentation;
@@ -119,6 +120,7 @@ define_class!(
 );
 
 struct State {
+    completion: completion::Preview,
     offset: Cell<f64>,
     headers: headers::Headers,
     paint: Retained<presentation::LayoutDelegate>,
@@ -164,6 +166,7 @@ define_class!(
         #[unsafe(method(textViewDidChangeSelection:))]
         fn selected(&self, _: &NSNotification) {
             let state = self.ivars();
+            state.completion.layout(&state.view);
             if state.paint.ivars().selection(&state.view) {
                 state.headers.invalidate();
                 send(Event::Input(state.key, Input::EditorReflow));
@@ -188,7 +191,8 @@ define_class!(
 
         #[unsafe(method(textView:doCommandBySelector:))]
         unsafe fn command(&self, editor: &NSTextView, selector: Sel) -> bool {
-            !editor.hasMarkedText()
+            (selector == sel!(insertTab:) && self.ivars().completion.accept(editor))
+                || !editor.hasMarkedText()
                 && self.ivars().command.get().is_some_and(|handler| {
                     apply(editor, selector, handler)
                         || (selector == sel!(insertNewline:)
@@ -390,6 +394,7 @@ impl Editor {
             .and_then(|v| v.downcast::<NSTextView>().ok())
             .expect("AppKit scrollable text view");
         let this = Delegate::alloc(mtm).set_ivars(State {
+            completion: Default::default(),
             offset: Cell::new(0.),
             headers: Default::default(),
             paint: presentation::LayoutDelegate::new(),
@@ -625,6 +630,10 @@ impl Editor {
                 available.min(40.),
             ),
         ));
+        self.delegate
+            .ivars()
+            .completion
+            .sync(self, style.and_then(|s| s.editor_completion.as_deref()));
     }
 }
 

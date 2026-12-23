@@ -1,6 +1,8 @@
 mod about;
+pub(crate) mod backup;
 mod browser;
 pub(crate) mod code;
+pub mod devices;
 pub(crate) mod diagnostics;
 mod dialog;
 pub(crate) mod labs;
@@ -31,6 +33,7 @@ const CHAT_WIDTH: u64 = 2;
 const INBOX: u64 = 3;
 const ARCHIVED: u64 = 4;
 const KEYBOARD: u64 = 5;
+const BACKUP: u64 = 30;
 const DIAGNOSTICS: u64 = 6;
 pub(super) const SHARING: u64 = 7;
 const HEADER_HEIGHT: u16 = 43;
@@ -66,6 +69,7 @@ const WORKTREES: u64 = 15;
 const TRUSTED: u64 = 16;
 const WORD_WRAP: u64 = 17;
 const BROWSER: u64 = 18;
+pub(super) const DEVICES: u64 = 29;
 const SCHEDULED: u64 = 19;
 const THEME: u64 = 20;
 const LABS: u64 = 23;
@@ -110,8 +114,10 @@ pub(crate) enum Edit {
     Query(String),
     Wrap(Option<bool>),
     Browser(browser::Change),
+    Devices(devices::Change),
     Labs(labs::Change),
     Maintenance(maintenance::Change),
+    Backup(backup::Change),
     Meetings(meetings::Change),
     Theme(themes::Change),
     Clear,
@@ -142,6 +148,7 @@ fn edit(change: Edit) -> Action {
 
 #[derive(Clone, Copy)]
 struct Offered {
+    devices: bool,
     scheduled: bool,
     maintenance: bool,
     meetings: bool,
@@ -157,6 +164,7 @@ struct Offered {
 impl Offered {
     fn of(dock: &super::Dock) -> Self {
         Self {
+            devices: cfg!(target_os = "macos") && dock.devices.is_some(),
             scheduled: dock.automations.host.is_some(),
             maintenance: cfg!(target_os = "macos") && dock.maintenance.loaded,
             meetings: cfg!(target_os = "macos") && dock.meetings.loaded,
@@ -175,10 +183,11 @@ impl Offered {
             reveal::ROLES => self.runtimes && self.roles,
             id if reveal::is_row(id) => self.has(reveal::page_of(id)),
             ABOUT | LICENSES => self.about,
+            DEVICES => self.devices,
             SCHEDULED => self.scheduled,
             LABS | MAINTENANCE => self.maintenance,
             MEETINGS => self.meetings,
-            BROWSER | THEME | TYPEFACES => cfg!(target_os = "macos"),
+            BACKUP | BROWSER | THEME | TYPEFACES => cfg!(target_os = "macos"),
             SHARING => self.phone || self.trusted,
             VOICE => self.voice,
             PROVIDERS => self.runtimes,
@@ -200,8 +209,10 @@ pub(super) struct Settings {
     sharing: Option<sharing::Page>,
     providers: bool,
     browser: Option<browser::Page>,
+    pub(super) devices: Option<Box<devices::Page>>,
     labs: Option<labs::Page>,
     maintenance: Option<maintenance::Page>,
+    backup: Option<Box<backup::Page>>,
     meetings: Option<meetings::Page>,
     restoring: bool,
     notifications: Option<notifications::Page>,
@@ -249,10 +260,18 @@ impl AboutPage {
 
 impl Settings {
     pub(super) fn leave_about(&mut self, cx: &mut Context<Action>) {
+        self.backup = None;
         if self.about.take().is_some() {
             cx.cancel(NOTICES);
             cx.cancel(SITE);
         }
+    }
+
+    fn expand_search(&mut self) {
+        if let Some(backup) = &mut self.backup {
+            backup.hide_form();
+        }
+        self.expanded = true;
     }
 
     fn search(
@@ -262,7 +281,7 @@ impl Settings {
         offered: Offered,
         cx: &mut Context<Action>,
     ) {
-        self.expanded = true;
+        self.expand_search();
         self.query = query;
         let query = settings_search::normalize_search(&self.query);
         if query.is_empty() {
@@ -277,6 +296,7 @@ impl Settings {
             worktrees,
             notifications::search_entry(),
             (SCHEDULED,"Scheduled tasks","Agent workflows","automations schedule recurring jobs prompt"),
+            (DEVICES,"Devices","Devices","thread agent device access permissions scan local iOS Apple simulator Android emulator start stop remote gateway Simlock hosts leases policy"),
             (BROWSER, "Browser", "Browser", "preview links search engine default profile page zoom appearance viewport recording frame rate fps key presses mouse clicks holds"),
             (LABS,"Labs","Labs","experimental guest links suggest next prompt suggestions simlock device hosts reuse worktree files checkout cache"),
             (MAINTENANCE,"Maintenance","Maintenance","agent work prevent sleep while threads run keep awake cleanup rotated log retention browser capture retention delete expired logs"),
@@ -322,6 +342,7 @@ impl Settings {
                 ARCHIVED_THREADS_TITLE,
                 "archived threads restore unarchive chats",
             ),
+            (BACKUP,"Backup","Backup","restore choose file password encrypted archive keychain saved logins keys app tokens meeting audio browser sign-ins bruhsbak"),
             (
                 KEYBOARD,
                 keyboard::TITLE,
@@ -447,6 +468,9 @@ impl Sidebar {
         if let Edit::Labs(event) = change {
             return self.edit_labs(event, cx);
         }
+        if let Edit::Backup(event) = change {
+            return self.edit_backup(event, cx);
+        }
         if let Edit::Maintenance(event) = change {
             return self.edit_maintenance(event, cx);
         }
@@ -511,9 +535,10 @@ impl Sidebar {
                 }
             }
             Edit::Wrap(wrap) => self.set_word_wrap(wrap, cx),
+            Edit::Devices(event) => self.edit_devices(event, cx),
             Edit::Browser(event) => self.edit_browser(event, cx),
             Edit::Theme(event) => self.theme_event(event, cx),
-            Edit::Labs(_) | Edit::Maintenance(_) => unreachable!(),
+            Edit::Labs(_) | Edit::Backup(_) | Edit::Maintenance(_) => unreachable!(),
             Edit::Meetings(event) => self.edit_meetings(event, cx),
             Edit::Restore => {
                 if self
@@ -548,7 +573,7 @@ impl Sidebar {
                 }
             }
             Edit::Find => {
-                settings.expanded = true;
+                settings.expand_search();
                 cx.focus(SEARCH);
             }
             Edit::Clear => {
@@ -594,6 +619,12 @@ impl Sidebar {
                         }
                         self.open_maintenance(origin, cx);
                     }
+                    BACKUP => {
+                        if inbox {
+                            self.dock.inbox.back(cx);
+                        }
+                        self.open_backup(origin, cx);
+                    }
                     MEETINGS => {
                         if inbox {
                             self.dock.inbox.back(cx);
@@ -604,6 +635,12 @@ impl Sidebar {
                         };
                         self.dock.overlay = Overlay::Settings(origin);
                         cx.focus_first_available(vec!["meetings-provider", "settings-meetings"]);
+                    }
+                    DEVICES => {
+                        if inbox {
+                            self.dock.inbox.back(cx);
+                        }
+                        self.open_device_settings(origin, cx);
                     }
                     BROWSER => {
                         if inbox {

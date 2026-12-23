@@ -50,6 +50,7 @@ impl Area {
                 | "settings-source-control"
                 | "settings-projects"
                 | "settings-browser"
+                | "settings-devices"
                 | "settings-scheduled"
                 | "settings-voice"
                 | "settings-providers" => Self::SettingsNav,

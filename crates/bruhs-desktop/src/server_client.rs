@@ -19,6 +19,8 @@ mod computer;
 mod database;
 #[path = "server_client/imports.rs"]
 mod imports;
+#[path = "server_client/local_owner.rs"]
+mod local_owner;
 #[path = "server_client/mail.rs"]
 mod mail;
 #[path = "server_client/mail_compose.rs"]
@@ -228,42 +230,6 @@ impl ServerClient {
             .pop_if_empty()
             .extend(["api", "meetings", id, "local-focus"]);
         Ok(url)
-    }
-
-    fn local_owner_base(&self) -> Result<reqwest::Url, ServerError> {
-        Self::local_base(&self.base)
-    }
-
-    fn local_base(base: &str) -> Result<reqwest::Url, ServerError> {
-        let url = reqwest::Url::parse(base)
-            .map_err(|_| ServerError::Invalid("Invalid local server URL"))?;
-        if url.scheme() != "http"
-            || !matches!(url.host_str(), Some("127.0.0.1" | "[::1]"))
-            || !url.username().is_empty()
-            || url.password().is_some()
-            || url.query().is_some()
-            || url.fragment().is_some()
-            || url.path() != "/"
-            || url.port().is_none()
-        {
-            return Err(ServerError::Invalid("Local app context requires an HTTP server on 127.0.0.1 or [::1] with an explicit port."));
-        }
-        Ok(url)
-    }
-
-    async fn local_owner_http(&self) -> Result<ServerHttp<'_>, ServerError> {
-        let client = self
-            .local_context_http
-            .get_or_try_init(|| async {
-                http_client::builder()
-                    .no_proxy()
-                    .redirect(reqwest::redirect::Policy::none())
-                    .timeout(REQUEST_TIMEOUT)
-                    .build()
-            })
-            .await
-            .map_err(|error| ServerError::Client(Arc::new(error)))?;
-        Ok(self.server_http(client))
     }
 
     /// `client` with this launch's owner token for the server's address.

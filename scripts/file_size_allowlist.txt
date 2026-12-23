@@ -34,7 +34,7 @@
 1506 crates/bruhs-core/src/secrets/storage/vault_tests.rs
 1330 crates/bruhs-core/src/updates.rs
 1872 crates/bruhs-desktop/src/peel/tests.rs
-1404 crates/bruhs-desktop/src/server_client.rs
+1357 crates/bruhs-desktop/src/server_client.rs
 2651 crates/bruhs-desktop/src/views/chat.rs
 3169 crates/bruhs-desktop/src/views/chat/composer_ui.rs
 1552 crates/bruhs-desktop/src/views/chat/hints_ui.rs
@@ -45,7 +45,7 @@
 1955 crates/bruhs-desktop/src/views/chat/timeline_ui.rs
 1020 crates/bruhs-desktop/src/views/database_panel.rs
 1721 crates/bruhs-desktop/src/views/diff_panel.rs
-2382 crates/bruhs-desktop/src/views/meetings_hub.rs
+2341 crates/bruhs-desktop/src/views/meetings_hub.rs
 1026 crates/bruhs-desktop/src/views/preview_panel.rs
 2907 crates/bruhs-desktop/src/views/reactive_automations.rs
 2406 crates/bruhs-desktop/src/views/reactive_automations/bruh_page.rs
@@ -113,12 +113,12 @@
 1215 crates/bruhs-models/src/vault.rs
 1020 crates/bruhs-os/src/temp.rs
 1061 crates/bruhs-peel/examples/appkit/dock.rs
-1680 crates/bruhs-peel/src/chat/tests.rs
+1671 crates/bruhs-peel/src/chat/tests.rs
 1302 crates/bruhs-peel/src/dock/agenda.rs
 1041 crates/bruhs-peel/src/dock/agenda/time_grid.rs
 1196 crates/bruhs-peel/src/dock/agenda/view.rs
 2254 crates/bruhs-peel/src/dock/keyboard.rs
-1367 crates/bruhs-peel/src/workspace_copy.rs
+1357 crates/bruhs-peel/src/workspace_copy.rs
 1008 crates/bruhs-server/src/main.rs
 1401 crates/bruhs-server/src/service.rs
 1526 crates/bruhs-server/src/service/tests.rs

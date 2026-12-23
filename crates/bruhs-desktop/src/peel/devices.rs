@@ -1,0 +1,52 @@
+use super::automations::owner;
+use bruhs_models::{
+    environment_parity::{SimlockPoolSnapshot, SimlockProbeResult},
+    local_tools::{DeviceCommand, DeviceInventory, GrantRequest, LocalToolsSnapshot},
+};
+use bruhs_peel::chat::devices::{self, Remote};
+
+const UNAVAILABLE: &str = "Couldn’t read device access. Check the local service and refresh.";
+const CHANGED: &str = "Couldn’t confirm this change. Refresh before trying again.";
+pub(super) struct Host(pub tokio::runtime::Handle);
+
+impl devices::Host for Host {
+    fn tools(&self) -> Result<LocalToolsSnapshot, String> {
+        self.0
+            .block_on(owner()?.tool_snapshot())
+            .map_err(|_| UNAVAILABLE.into())
+    }
+    fn set_grant(&self, request: GrantRequest, revoke: Option<&str>) -> Result<(), String> {
+        self.0
+            .block_on(owner()?.set_tool_grant(&request, revoke))
+            .map_err(|_| CHANGED.into())
+    }
+    fn inventory(&self, grant: &str) -> Result<DeviceInventory, String> {
+        self.0
+            .block_on(owner()?.device_inventory(grant))
+            .map_err(|_| "Couldn’t scan local devices. Check this thread’s access.".into())
+    }
+    fn power(&self, cmd: DeviceCommand) -> Result<(), String> {
+        self.0
+            .block_on(owner()?.device_power(&cmd))
+            .map_err(|_| CHANGED.into())
+    }
+    fn pool(&self) -> Result<SimlockPoolSnapshot, String> {
+        self.0.block_on(owner()?.simlock_snapshot()).map_err(|_| {
+            "The Simlock pool is unavailable. Check the local service and refresh.".into()
+        })
+    }
+    fn remote(&self, change: Remote) -> Result<Option<SimlockProbeResult>, String> {
+        let client = owner()?;
+        self.0
+            .block_on(async {
+                match change {
+                    Remote::Policy(p) => client.simlock_set_policy(p).await.map(|_| None),
+                    Remote::Add(spec) => client.simlock_upsert_host(&spec).await.map(|_| None),
+                    Remote::Remove(id) => client.simlock_remove_host(id).await.map(|_| None),
+                    Remote::Probe(id) => client.simlock_probe_host(id).await.map(Some),
+                    Remote::Release(id) => client.simlock_release_lease(id).await.map(|()| None),
+                }
+            })
+            .map_err(|_| CHANGED.into())
+    }
+}

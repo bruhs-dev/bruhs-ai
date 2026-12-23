@@ -340,6 +340,27 @@ impl ServerClient {
         Self::decode(response, "Flush held webhooks").await
     }
 
+    /// Read this host's active simulator leases and pool configuration.
+    #[expect(
+        clippy::allow_attributes,
+        reason = "the shared client is compiled into several binaries"
+    )]
+    #[allow(
+        dead_code,
+        reason = "only the Mac Peel binary refreshes persisted simulator pools"
+    )]
+    pub async fn simlock_snapshot(
+        &self,
+    ) -> Result<bruhs_models::environment_parity::SimlockPoolSnapshot, ServerError> {
+        let mut url = self.local_owner_base()?;
+        url.set_path("/api/local-tools/devices/policy");
+        let response = Self::check(
+            self.local_owner_http().await?.get(url).send().await,
+            "Read device pool",
+        )
+        .await?;
+        Self::decode(response, "Read device pool").await
+    }
     pub async fn simlock_set_policy(
         &self,
         policy: bruhs_models::environment_parity::DeviceAccessPolicy,

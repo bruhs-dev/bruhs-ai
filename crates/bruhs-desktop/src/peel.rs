@@ -25,12 +25,18 @@ mod about;
 mod account;
 #[path = "peel/automations.rs"]
 mod automations;
+#[cfg(target_os = "macos")]
+#[path = "peel/backup.rs"]
+mod backup;
 #[path = "peel/boards.rs"]
 mod boards;
 #[path = "peel/code.rs"]
 mod code;
 #[path = "peel/composer.rs"]
 mod composer;
+#[cfg(target_os = "macos")]
+#[path = "peel/devices.rs"]
+mod devices;
 #[path = "peel/dictation.rs"]
 mod dictation;
 mod editors;
@@ -66,6 +72,9 @@ mod quota;
 #[cfg(target_os = "macos")]
 #[path = "peel/recording.rs"]
 mod recording;
+#[cfg(target_os = "macos")]
+#[path = "restore_relaunch/process.rs"]
+mod restore_relaunch;
 #[path = "peel/runtime_models.rs"]
 mod runtime_models;
 #[expect(
@@ -359,8 +368,19 @@ fn desktop_with_preferences(
     .with_about(about::service(runtime.clone()));
     #[cfg(target_os = "macos")]
     {
-        services = services.with_maintenance(maintenance::Host(runtime.clone()));
-        services = recording::Host::install(services, runtime.clone());
+        let suggestions = runtime.clone();
+        services = services
+            .with_maintenance(maintenance::Host(runtime.clone()))
+            .with_devices(devices::Host(runtime.clone()))
+            .with_prompt_suggestions(move |request, project| {
+                suggestions
+                    .block_on(bruhs_core::prompt_suggestion::suggest_in_project(
+                        request, project,
+                    ))
+                    .ok()
+            });
+        services = recording::Host::install(services, runtime.clone())
+            .with_backup(backup::Host(runtime.clone()));
     }
     if let Some(voice) = voice {
         services = services.with_voice(voice);

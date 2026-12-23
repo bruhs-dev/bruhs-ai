@@ -31,6 +31,7 @@ mod dock;
 pub use dock::automations::AutomationHost;
 pub use dock::move_in::MoveInHost;
 pub use dock::recording::{MeetingRecorder, RecordingError};
+pub use dock::settings::backup::{BackupHost, BackupReply, BackupRequest};
 mod folds;
 mod messaging;
 mod model_picker;
@@ -189,6 +190,7 @@ enum Action {
     Clear,
     Open(u64),
     Snooze(snooze::Event),
+    Prediction(Box<chat::prediction::Change>),
     Draft(String),
     Step(isize),
     ToggleSidebar,
@@ -476,6 +478,7 @@ impl Sidebar {
                 self.new_thread(inherit_project, cx);
                 return;
             }
+            Action::Prediction(event) => return self.apply_prediction(*event, cx),
             Action::Draft(value) => {
                 let end = value.len();
                 return self.edit_draft(value, Some(end), cx);

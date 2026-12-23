@@ -5,56 +5,8 @@ use std::{
     rc::Rc,
 };
 
-/// A tappable range in a document. IDs belong to the mounted actions, so a
-/// delayed tap can never activate the next occupant of a text range. A
-/// clone keeps the ID: it is the same action, for a list that grows.
-#[derive(Clone)]
-pub struct TextAction<A> {
-    id: u64,
-    pub utf16: Range<usize>,
-    pub name: String,
-    pub action: A,
-    pub button: Option<InlineButton>,
-    /// Some for a choice in a group, with its current selection state.
-    pub selected: Option<bool>,
-    pub expanded: Option<bool>,
-}
-
-/// Position a 44-point-high button at the start of an anchor line.
-/// An offset of zero puts it at the chosen edge of the text column.
-#[derive(Clone)]
-pub struct InlineButton {
-    pub trailing: bool,
-    pub offset: u16,
-    /// None spans the column with equal offsets on both sides.
-    pub width: Option<u16>,
-    pub style: crate::ControlStyle,
-}
-
-impl<A> TextAction<A> {
-    pub fn new(utf16: Range<usize>, name: impl Into<String>, action: A) -> Self {
-        use std::sync::atomic::{AtomicU64, Ordering};
-        static NEXT: AtomicU64 = AtomicU64::new(1);
-        Self {
-            id: NEXT.fetch_add(1, Ordering::Relaxed),
-            utf16,
-            name: name.into(),
-            action,
-            button: None,
-            selected: None,
-            expanded: None,
-        }
-    }
-
-    pub fn id(&self) -> u64 {
-        self.id
-    }
-
-    pub fn button(mut self, button: InlineButton) -> Self {
-        self.button = Some(button);
-        self
-    }
-}
+mod actions;
+pub use actions::{InlineButton, TextAction};
 
 /// Layout hints in points for a paragraph of styled text on UIKit and AppKit.
 /// A line height is exact; an empty paragraph with one is a fixed gap.
@@ -118,6 +70,9 @@ pub enum TextDecoration {
         size: u16,
         gap: u16,
     },
+    /// Leading template PNG, size, gap and tint. Like Icon, it leaves the text intact.
+    #[cfg(target_os = "ios")]
+    RasterIcon(&'static [u8], u16, u16, crate::Rgb),
     /// An image in a box `height` points tall, `gap` points below the
     /// run's last line, spanning the paragraph from its inset to its end
     /// inset. The image keeps its aspect ratio, is scaled up or down to fit

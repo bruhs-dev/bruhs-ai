@@ -462,3 +462,58 @@ fn settings_labs_preserves_unknown_switches_and_task_models_across_restarts() {
     state["labs_flags"]["guest_links"] = json!(true);
     assert_eq!(read(&path)["labs_flags"], state["labs_flags"]);
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn prompt_prediction_accepts_only_a_live_matching_prefix_without_sending() {
+    use crate::chat::{DesktopServices, FileStore};
+    use bruhs_models::logic::prompt_suggestion::SuggestionReply;
+    let dir = bruhs_os::temp::tempdir().unwrap();
+    let path = dir.path().join("desktop-state.json");
+    let sent = Sent::default();
+    let mut ui = launch_with(dir.path(), &path, None, &sent, |s| {
+        s.live.as_mut().unwrap().predictions =
+            DesktopServices::from(FileStore::new(|_, _| unreachable!(), |_| false))
+                .with_prompt_suggestions(|req, _| {
+                    assert!(req.is_valid());
+                    assert_eq!(req.model, "gpt-6-luna");
+                    assert!(req.messages.last().unwrap().text.starts_with("answer to "));
+                    Some(SuggestionReply {
+                        suggestion: "Inspect 京都 🍊".into(),
+                    })
+                })
+                .predictions;
+    })
+    .unwrap();
+    let pending = |ui: &mut Session<Sidebar>| {
+        ui.take_requests()
+            .into_iter()
+            .find(|r| r.key() == Some("next-prompt"))
+            .unwrap()
+    };
+    send(&mut ui, "one");
+    let job = pending(&mut ui);
+    assert!(ui.complete(job.run().unwrap()));
+    assert_eq!(
+        ui.model().prompt_completion().as_deref(),
+        Some("Inspect 京都 🍊")
+    );
+    assert_eq!(draft(&ui), "");
+    assert!(ui.input("draft", Input::Edit("Inspect 京".into())));
+    assert!(ui.model().prompt_completion().is_some());
+    assert!(ui.input("draft", Input::Cancel));
+    assert_eq!(draft(&ui), "Inspect 京");
+    assert!(ui.model().prompt_completion().is_none());
+    assert_eq!(sent.borrow().len(), 1);
+    send(&mut ui, "two");
+    let old = pending(&mut ui).run().unwrap();
+    send(&mut ui, "three");
+    let new = pending(&mut ui).run().unwrap();
+    assert!(!ui.complete(old));
+    assert!(ui.model().prompt_completion().is_none());
+    assert!(ui.complete(new));
+    assert!(ui.input("draft", Input::Edit("Unrelated".into())));
+    assert!(ui.input("draft", Input::Edit(String::new())));
+    assert!(ui.model().prompt_completion().is_none());
+    assert_eq!(sent.borrow().len(), 3);
+}

@@ -171,7 +171,10 @@ pub(super) fn restore(
     };
     sidebar.dock.simlock_hosts = sidebar.dock.labs.flags.is_some_and(|p| p.simlock_hosts);
     sidebar.dock.labs.suggestions = if present(root.get("task_models")).is_some() {
-        field::<bruhs_models::roles::TaskModels>(&root, "task_models").map(|p| p.prompt_suggestions)
+        field::<bruhs_models::roles::TaskModels>(&root, "task_models").map(|p| {
+            sidebar.dock.labs.suggestion_model = p.suggestion_model;
+            p.prompt_suggestions
+        })
     } else {
         Some(true)
     };

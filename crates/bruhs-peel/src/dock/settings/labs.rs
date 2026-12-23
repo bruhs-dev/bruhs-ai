@@ -26,6 +26,7 @@ impl Default for Flags {
 pub(crate) struct State {
     pub(crate) flags: Option<Flags>,
     pub(crate) suggestions: Option<bool>,
+    pub(crate) suggestion_model: Option<String>,
     reuse: Option<bool>,
     busy: bool,
     error: Option<String>,
@@ -41,6 +42,7 @@ pub(crate) enum Change {
     Guests,
     Suggestions,
     Hosts,
+    ManageHosts,
     Reuse,
     Keep,
     Remove,
@@ -86,6 +88,18 @@ impl Sidebar {
     pub(super) fn edit_labs(&mut self, change: Change, cx: &mut Context<Action>) {
         let active =
             matches!(self.dock.overlay, Overlay::Settings(_)) && self.dock.settings.labs.is_some();
+        if matches!(change, Change::ManageHosts) {
+            if let Overlay::Settings(origin) = self.dock.overlay {
+                if active
+                    && self.dock.simlock_hosts
+                    && self.devices_available()
+                    && self.dock.settings.labs.as_ref().is_some_and(|p| !p.confirm)
+                {
+                    self.open_simlock_settings(origin, cx);
+                }
+            }
+            return;
+        }
         let writable = self.labs_writable();
         let labs = &mut self.dock.labs;
         if let Change::Result(result) = change {
@@ -133,6 +147,7 @@ impl Sidebar {
                     return;
                 };
                 *on = !*on;
+                self.dismiss_prediction(cx);
             }
             Change::Hosts if labs.flags.is_some() => {
                 self.dock.simlock_hosts = !self.dock.simlock_hosts
@@ -254,6 +269,16 @@ impl Page {
             enabled,
             Change::Hosts,
         ));
+        if sidebar.dock.simlock_hosts && sidebar.devices_available() {
+            let title = if sidebar.dock.simlock_configured {
+                "Manage hosts"
+            } else {
+                "Set up hosts"
+            };
+            rows.push(
+                button("labs-set-up-simlock-hosts", title, act(Change::ManageHosts)).height(36),
+            );
+        }
         if enabled && sidebar.dock.maintenance.host.is_some() {
             if let Some(error) = &state.error {
                 rows.push(note("labs-error", error));
