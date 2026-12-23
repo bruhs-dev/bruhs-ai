@@ -324,6 +324,7 @@ impl Buttons {
             node.key,
             Mounted {
                 presentation: Some(node.presentation_revision),
+                scale,
                 hover_area: None,
                 accessory: None,
                 caption: None,

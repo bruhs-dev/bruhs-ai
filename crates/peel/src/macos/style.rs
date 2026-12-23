@@ -1,5 +1,7 @@
+mod baseline;
 mod mark;
 use crate::{Font, Rgb, TextStyle};
+pub(super) use baseline::scale;
 pub(super) use mark::mark;
 use objc2::rc::Retained;
 use objc2_app_kit::{NSColor, NSFont, NSFontDescriptor};
@@ -193,8 +195,8 @@ pub fn svg(
 }
 
 /// `text` in `font` and `ink` with every line `height` points tall and
-/// its glyphs centered in the line, keeping the label's alignment and
-/// line breaking.
+/// its glyphs centered in the line to the nearest device pixel, keeping
+/// the label's alignment and line breaking.
 pub fn spaced(
     text: &objc2_foundation::NSString,
     font: &NSFont,
@@ -216,7 +218,7 @@ pub fn spaced(
     paragraph.setAlignment(label.alignment());
     paragraph.setLineBreakMode(label.lineBreakMode());
     let range = NSRange::new(0, text.length());
-    let raise = ((height - font.ascender() + font.descender()) / 2.).max(0.);
+    let raise = baseline::raise(font, height, scale(label)).max(0.);
     // SAFETY: Each value has the type its AppKit attribute declares, and the
     // range covers the whole UTF-16 string just copied into this storage.
     unsafe {
