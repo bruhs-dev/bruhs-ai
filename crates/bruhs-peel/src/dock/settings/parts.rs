@@ -1,7 +1,7 @@
 use super::*;
 pub(super) use code::view::{
-    even_page, icon_button, page, switch_with, text, Setting, CONTENT, CONTROL_WIDTH, DISCLOSURE,
-    LINE, OPTION_HEIGHT, ROW_INSET, ROW_PADDING, SELECT_HEIGHT, SMALL,
+    even_page, icon_button, icon_button_sized, page, switch_with, text, Setting, CONTENT,
+    CONTROL_WIDTH, DISCLOSURE, LINE, OPTION_HEIGHT, ROW_INSET, ROW_PADDING, SELECT_HEIGHT, SMALL,
 };
 use peel::{Rows, TextStyle};
 pub(super) use voice::{card, section, style, tinted, Style};
@@ -16,6 +16,8 @@ const HEADING: u16 = 20;
 const DETAIL_GAP: u16 = 2;
 const CARD_GAP: u16 = 7;
 const MARK: u16 = 16;
+const CARET: u16 = 16;
+const CARET_GAP: u16 = 7;
 const MARK_GAP: u16 = 6;
 
 pub(super) fn page_style(width: f64) -> Style {
@@ -263,23 +265,35 @@ pub(super) fn disclosure(
     action: Action,
     s: &Style,
 ) -> (View<Action>, u16) {
+    (
+        caret_button((key, title), (open, name), ROW_INSET, action, s),
+        DISCLOSURE,
+    )
+}
+
+pub(super) fn caret_button(
+    (key, title): (Key, &str),
+    (open, name): (bool, &str),
+    inset: u16,
+    action: Action,
+    s: &Style,
+) -> View<Action> {
     let caret = if open {
         icons::CHEVRON_DOWN
     } else {
         icons::CHEVRON_RIGHT
     };
-    let view = button(key, title, action).control_style(ControlStyle {
+    button(key, title, action).control_style(ControlStyle {
         text: s.title,
         leading: true,
         svg: Some(tinted(caret, s.icon)),
         preserve_svg_color: true,
-        svg_size: Some(14),
-        svg_spacing: 7,
-        text_padding: Some((ROW_INSET + 2, 0)),
+        svg_size: Some(CARET),
+        svg_spacing: CARET_GAP,
+        text_padding: Some((inset, 0)),
         accessibility_label: Some(name.to_owned()),
         ..Default::default()
-    });
-    (view, DISCLOSURE)
+    })
 }
 
 pub(super) fn title(key: Key, value: &str) -> View<Action> {

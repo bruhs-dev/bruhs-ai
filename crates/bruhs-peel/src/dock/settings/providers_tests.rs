@@ -946,3 +946,49 @@ fn settings_providers_edit_registry_overrides_without_detaching_the_managed_laun
     instance.registry = Some(origin);
     assert_eq!(host.instance.lock().unwrap().as_ref(), Some(&instance));
 }
+
+#[test]
+fn settings_providers_keep_add_provider_in_place_while_the_first_check_runs() {
+    let mut ui = open(&Arc::new(Host::default()));
+    let add = |ui: &Session<Sidebar>| {
+        let node = ui
+            .node("acp-add-provider")
+            .expect("Add provider keeps its place");
+        let Control::Button { enabled, .. } = node.control else {
+            panic!("expected a button")
+        };
+        (node.bounds.x + node.bounds.width, enabled)
+    };
+    let (edge, enabled) = add(&ui);
+    assert!(!enabled);
+    assert!(!ui.input("acp-add-provider", Input::Activate));
+    run(&mut ui);
+    assert_eq!(add(&ui), (edge, true));
+}
+
+#[test]
+fn settings_providers_center_the_enabled_name_beside_its_switch() {
+    struct Name(peel::Rows);
+    impl peel::App for Name {
+        type Action = ();
+        fn view(&self) -> peel::View<()> {
+            self.0
+                .cell(0, crate::appearance::theme())
+                .expect("Enabled draws its own name")
+        }
+        fn update(&mut self, (): (), _: &mut peel::Context<()>) {}
+    }
+    let ui = open(&Arc::new(Host::default()));
+    let Control::List { rows, .. } = &ui.node(SWITCH).unwrap().control else {
+        panic!("expected the Enabled switch")
+    };
+    let height = f64::from(rows.cell_height_at(0).unwrap_or(32));
+    let name = Session::new(Name(rows.clone()), 300., height);
+    let bounds = name.node("provider-enabled-label").unwrap().bounds;
+    assert_eq!(bounds.x, 15.);
+    assert!((bounds.y * 2. + bounds.height - height).abs() < 1.);
+    assert_eq!(
+        rows.items()[0].check_label.as_deref(),
+        Some("Enable Claude Code")
+    );
+}

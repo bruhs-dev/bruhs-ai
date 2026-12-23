@@ -34,9 +34,9 @@ const CARD_RADIUS: u16 = 14;
 const ROW_INSET: u16 = 15;
 const SELECT_ROW: u16 = 56;
 const SWITCH_ROW: u16 = 68;
-const SELECT_WIDTH: u16 = 318;
+const SELECT_WIDTH: u16 = 320;
 const SELECT_HEIGHT: u16 = 32;
-const SELECT_PADDING: u16 = 7;
+const SELECT_PADDING: u16 = 8;
 const SELECT_TEXT: u16 = 14;
 const CHEVRON: u16 = 19;
 const CHEVRON_ART: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" width="28.5" height="28.5" viewBox="0 -2.25 28.5 28.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>"#;
@@ -388,7 +388,7 @@ impl Sidebar {
                     TEXT_DROP,
                 ),
                 centered(select, SELECT_HEIGHT, SELECT_ROW).width(select_width),
-                spacer().width(ROW_INSET + 1),
+                spacer().width(ROW_INSET),
             ])
             .gap(0)
             .height(SELECT_ROW)
@@ -431,7 +431,7 @@ impl Sidebar {
                     if compact {
                         spacer()
                     } else {
-                        spacer().width(ROW_INSET + 1)
+                        spacer().width(ROW_INSET)
                     },
                 ])
                 .gap(0)
