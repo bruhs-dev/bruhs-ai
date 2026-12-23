@@ -179,7 +179,7 @@ impl Scene {
                 chip("task-dependency-1", "Review style");
                 scheduled();
                 snap("added-wide");
-                w.setContentSize(NSSize::new(610., 570.));
+                w.setContentSize(NSSize::new(530., 570.));
                 press(w, "task-planning");
             }
             6 => {
