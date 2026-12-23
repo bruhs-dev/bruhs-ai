@@ -516,3 +516,36 @@ fn crew_profile_tabs_already_report_the_selected_page() {
         assert_eq!(on, [key]);
     }
 }
+
+#[test]
+fn crew_refresh_keeps_focus_through_a_load() {
+    let (mut ui, _) = open(data(), false);
+    let enabled = |ui: &Session<Sidebar>| ui.node("crew-refresh").unwrap().control.is_enabled();
+    ui.take_focus();
+    press(&mut ui, "crew-refresh");
+    assert_eq!(ui.take_focus(), Some("crew-refresh"));
+    assert!(enabled(&ui), "focus landed on a disabled control");
+    ui.set_focus(Some("crew-refresh"));
+    press(&mut ui, "crew-refresh");
+    finish(&mut ui);
+    let landed = ui.take_focus().expect("a loaded crew takes focus");
+    assert_ne!(landed, "crew-refresh");
+    assert!(ui.node(landed).unwrap().control.is_enabled());
+    finish(&mut ui);
+
+    press(&mut ui, "crew-refresh");
+    ui.take_focus();
+    ui.set_focus(Some("crew-chat"));
+    finish(&mut ui);
+    assert_eq!(ui.take_focus(), Some("crew-chat"), "the load moved focus");
+    finish(&mut ui);
+
+    press(&mut ui, "crew-refresh");
+    ui.take_focus();
+    ui.set_focus(Some("crew-refresh"));
+    assert_eq!(ui.take_requests().len(), 1);
+    ui.dispatch(edit(Edit::Loaded(Err("Offline".into()), false)));
+    assert!(ui.node("crew-error").is_some());
+    assert!(matches!(ui.take_focus(), None | Some("crew-refresh")));
+    assert!(enabled(&ui));
+}

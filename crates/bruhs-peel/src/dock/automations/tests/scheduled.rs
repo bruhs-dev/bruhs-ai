@@ -315,3 +315,34 @@ fn workflow_tabs_report_the_selected_page() {
         }
     }
 }
+
+#[test]
+fn workflow_refresh_keeps_focus_through_a_load() {
+    let host = Arc::new(Host::default());
+    let mut ui = ui(&host, false);
+    press(&mut ui, "settings-scheduled");
+    for (moved, result) in [
+        (None, None),
+        (Some("automation-chat"), None),
+        (None, Some("Synthetic failure")),
+    ] {
+        let key = ui.take_focus().unwrap();
+        assert_eq!(key, "automation-reload");
+        let enabled = |ui: &Session<Sidebar>| ui.node(key).unwrap().control.is_enabled();
+        assert!(enabled(&ui), "focus landed on a disabled control");
+        ui.set_focus(moved.or(Some(key)));
+        press(&mut ui, key);
+        if let Some(error) = result {
+            assert_eq!(ui.take_requests().len(), 1, "one read at a time");
+            ui.dispatch(edit(Edit::Loaded(Arc::new(service::Data {
+                error: Some(error.into()),
+                ..Default::default()
+            }))));
+        } else {
+            finish(&mut ui);
+        }
+        assert_eq!(ui.take_focus(), None, "the load moved focus");
+        assert!(enabled(&ui));
+        press(&mut ui, key);
+    }
+}

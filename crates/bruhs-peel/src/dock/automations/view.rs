@@ -132,10 +132,8 @@ impl Sidebar {
         let narrow = compact || (cfg!(target_os = "macos") && self.visible && bounds.width < 840.);
         let mut children = vec![row([
             self.dock_back(compact),
-            heading("automation-heading", page.tab.info().1),
-            button("automation-reload", "Refresh", edit(Edit::Reload))
-                .width(74)
-                .enabled(!page.loading),
+            heading("automation-heading", page.tab.info().1).height(20),
+            button("automation-reload", "Refresh", edit(Edit::Reload)).width(74),
             button("automation-chat", "Chat", action(Event::Chat)).width(48),
         ])
         .height(if compact { 44 } else { 32 })

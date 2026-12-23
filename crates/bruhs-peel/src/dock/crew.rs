@@ -327,6 +327,16 @@ impl Crew {
         }
         self.focus(cx);
     }
+    /// Leave focus on a control the user reached during a load. One which the
+    /// loaded page no longer shows gives way to the page's own.
+    fn stay(&self, key: Key, rail: bool, cx: &mut Context<Action>) {
+        let landing = if rail && !self.targets.is_empty() {
+            LIST
+        } else {
+            self.focus_key()
+        };
+        cx.focus_first_available(vec![key, landing, "crew-refresh"]);
+    }
     fn focus_rail(&self, cx: &mut Context<Action>) {
         if self.targets.is_empty() {
             cx.focus(if self.writable() {
@@ -340,7 +350,10 @@ impl Crew {
         }
     }
     fn focus(&self, cx: &mut Context<Action>) {
-        cx.focus(match self.tab {
+        cx.focus(self.focus_key());
+    }
+    fn focus_key(&self) -> Key {
+        match self.tab {
             #[cfg(target_os = "macos")]
             Tab::Computer => "crew-computer-tab",
             Tab::Memory => "crew-memory",
@@ -350,7 +363,7 @@ impl Crew {
             Tab::Chat if self.selected.is_none() => "crew-new-bruh",
             Tab::Chat if self.writable() && self.block().is_none() => WRITE,
             _ => "crew-refresh",
-        });
+        }
     }
     fn fetch(&mut self, host: Arc<dyn AutomationHost>, cx: &mut Context<Action>) {
         let Some(target) = self.selected.clone() else {
@@ -578,6 +591,7 @@ impl Sidebar {
         match event {
             Edit::Loaded(result, rail) if page.loading => {
                 page.loading = false;
+                let moved = cx.focused().filter(|key| *key != "crew-refresh");
                 match result {
                     Ok(snapshot) => {
                         page.install(snapshot, host, cx);
@@ -595,6 +609,9 @@ impl Sidebar {
                         page.first += page.targets.len() as u64 + 1;
                         page.targets.clear();
                     }
+                }
+                if let Some(key) = moved {
+                    self.dock.crew.stay(key, rail, cx);
                 }
             }
             _ if page.loading => {}

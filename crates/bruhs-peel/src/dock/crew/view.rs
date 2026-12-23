@@ -788,10 +788,8 @@ impl Sidebar {
         let narrow = cfg!(target_os = "macos") && pane_width < 690.;
         let mut parts = vec![row([
             self.dock_back(compact),
-            heading("crew-heading", "Crew"),
-            button("crew-refresh", "Refresh", edit(Edit::Reload))
-                .width(74)
-                .enabled(!page.loading),
+            heading("crew-heading", "Crew").height(20),
+            button("crew-refresh", "Refresh", edit(Edit::Reload)).width(74),
             button("crew-chat", "Chat", action(Event::Chat)).width(50),
         ])
         .height(if compact { 42 } else { 32 })
