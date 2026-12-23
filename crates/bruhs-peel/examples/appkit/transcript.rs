@@ -393,6 +393,7 @@ impl Driver {
                 let hint = "Review the fruit counter.\nDouble click to rename";
                 assert_eq!(label("title"), hint);
                 assert_eq!(title.toolTip().expect("title tooltip").to_string(), hint);
+                super::turns::hover_reply(w, "Review the fruit counter.");
                 save("done");
                 let summary = if automatic {
                     "Read 1 file, ran 1 command and used 1 tool, expand activity"

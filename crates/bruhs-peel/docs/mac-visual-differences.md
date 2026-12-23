@@ -46,7 +46,8 @@ break one word later.
 
 The `transcript+wide-auto` and `transcript+compact-auto` scenes stop at the five
 states that GPUI was captured in. They clear focus from the composer, so neither
-side shows a caret, and wait until the elapsed label shows the reference's
+side shows a caret, move the simulated pointer off the reply, so its footer stays
+hidden wherever the real pointer rests, and wait until the elapsed label shows the reference's
 second. A scene fails if that second has already passed. Only the capture example
 does this; the app's focus and clock are unchanged.
 
