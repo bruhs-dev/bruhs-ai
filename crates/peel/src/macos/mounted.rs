@@ -172,15 +172,7 @@ impl Mounted {
                 field.setUsesSingleLineMode(true);
                 // SAFETY: The target is retained alongside the field.
                 unsafe { field.setDelegate(Some(ProtocolObject::from_ref(&*target))) };
-                let frame = framed_field(control).then(|| {
-                    let frame = NSView::new(mtm);
-                    frame.setWantsLayer(true);
-                    field.setBezeled(false);
-                    field.setDrawsBackground(false);
-                    field.setFocusRingType(NSFocusRingType::Exterior);
-                    frame.addSubview(&field);
-                    frame
-                });
+                let frame = framed_field(control).then(|| super::field::Frame::make(&field));
                 Widget::Field(field, frame, Default::default())
             }
             Role::List => {
@@ -801,19 +793,8 @@ impl Mounted {
                 }
                 if let (Some(style), Some(wrapper)) = (hints, wrapper) {
                     if restyle || resized {
-                        let (x, y) = style.text_padding.unwrap_or_default();
-                        let (x, y) = (f64::from(x), f64::from(y));
-                        let y = y.min(
-                            ((frame.size.height - widget.intrinsicContentSize().height) / 2.)
-                                .max(0.),
-                        );
-                        let inner = NSRect::new(
-                            NSPoint::new(x, y),
-                            NSSize::new(
-                                (frame.size.width - 2. * x).max(0.),
-                                (frame.size.height - 2. * y).max(0.),
-                            ),
-                        );
+                        let (x, _) = style.text_padding.unwrap_or_default();
+                        let inner = super::field::text_frame(widget, frame.size, x);
                         if widget.frame() != inner {
                             widget.setFrame(inner);
                         }

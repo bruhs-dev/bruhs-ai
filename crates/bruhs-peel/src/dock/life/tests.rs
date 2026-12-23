@@ -1260,3 +1260,42 @@ fn finance_observation_commands_respect_refresh_compact_and_external_edits() {
     assert!(reader.node("life-action").is_none());
     assert!(reader.take_requests().is_empty());
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn finance_fields_keep_the_app_font_and_a_full_border() {
+    let root = bruhs_os::temp::tempdir().unwrap();
+    let ui = open(&root.path().join("workspace.json"), true);
+    let body = appearance::theme().body;
+    for (key, name) in [
+        ("life-first", "Merchant"),
+        ("life-second", "Spend amount"),
+        ("life-peer-first", "Name"),
+        ("life-budget-category", "Category"),
+        ("life-holding-symbol", "Symbol"),
+    ] {
+        let Some(node) = ui.node(key) else {
+            panic!("missing Finance field {key}")
+        };
+        let Control::Field {
+            style: Some(style), ..
+        } = &node.control
+        else {
+            panic!("{key} has no field style")
+        };
+        assert!(
+            style.text.font == body.font,
+            "{key} fell back to the system font"
+        );
+        assert!(style.fill.is_some() && style.border.is_some() && style.radius > 0);
+        assert!(
+            (node.bounds.height - 36.).abs() < 0.01,
+            "{key} is {} points high",
+            node.bounds.height
+        );
+        assert!(
+            style.accessibility_label.is_some(),
+            "{key} lost its {name} label"
+        );
+    }
+}

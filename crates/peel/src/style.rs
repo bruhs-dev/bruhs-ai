@@ -286,3 +286,13 @@ pub struct ControlStyle {
     /// always draw it.
     pub reveal_with: Option<&'static [crate::Key]>,
 }
+
+impl ControlStyle {
+    pub(crate) fn leaves_look_to_app(&self) -> bool {
+        Self {
+            accessibility_label: None,
+            tab_moves_focus: false,
+            ..self.clone()
+        } == Self::default()
+    }
+}

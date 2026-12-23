@@ -568,6 +568,41 @@ fn input_style_is_shared_and_preserves_explicit_and_plain_fields() {
 }
 
 #[test]
+fn a_named_input_keeps_the_shared_field_style() {
+    struct Form;
+
+    impl App for Form {
+        type Action = ();
+        fn view(&self) -> View<()> {
+            input("amount", "42.00", "", |_| ()).control_style(ControlStyle {
+                accessibility_label: Some("Spend amount".into()),
+                tab_moves_focus: true,
+                ..Default::default()
+            })
+        }
+        fn input_style(&self, _: bool, _: Option<Rgb>) -> Option<ControlStyle> {
+            Some(ControlStyle {
+                radius: 7,
+                fill: Some(Rgb(1, 2, 3)),
+                ..Default::default()
+            })
+        }
+        fn update(&mut self, (): (), _: &mut Context<()>) {}
+    }
+
+    let ui = Session::new(Form, 500., 400.);
+    let Control::Field {
+        style: Some(style), ..
+    } = &ui.node("amount").unwrap().control
+    else {
+        panic!("missing field style")
+    };
+    assert_eq!((style.radius, style.fill), (7, Some(Rgb(1, 2, 3))));
+    assert_eq!(style.accessibility_label.as_deref(), Some("Spend amount"));
+    assert!(style.tab_moves_focus);
+}
+
+#[test]
 fn disclosure_headers_toggle_without_opening_and_never_match_search() {
     #[derive(Clone, Debug, PartialEq)]
     enum Action {

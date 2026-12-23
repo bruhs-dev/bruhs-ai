@@ -75,6 +75,7 @@ impl Life {
             let words = &form.fields[i];
             let value = draft.and_then(|d| d.get(i)).map_or("", String::as_str);
             input(key, words.placeholder, value, change)
+                .height(36)
                 .control_style(ControlStyle {
                     accessibility_label: Some(words.label.into()),
                     ..Default::default()
@@ -96,6 +97,7 @@ impl Life {
                 Command::Save(self.binding.clone(), save),
             ),
             self.save_button(add, form.submit, save)
+                .height(36)
                 .width(if kind == Kind::Holding { 56 } else { 76 }),
         ])
         .gap(8)

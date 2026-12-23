@@ -12,6 +12,7 @@ mod drawing;
 #[cfg(feature = "reference-appkit")]
 mod drawn;
 mod editor;
+mod field;
 mod group;
 mod gutter;
 mod host;
