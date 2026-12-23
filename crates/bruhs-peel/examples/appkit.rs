@@ -353,7 +353,7 @@ fn main() -> std::io::Result<()> {
             Some("--local-inbox") => {
                 return local_inbox::run(args.next().expect("capture directory").into())
             }
-            Some("--capture") => {
+            Some("--capture") if args.len() == 1 => {
                 return capture::run(args.next().expect("capture directory").into())
             }
             Some("--workbench") => {

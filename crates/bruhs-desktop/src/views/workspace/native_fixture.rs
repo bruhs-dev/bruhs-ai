@@ -4,6 +4,9 @@ use bruhs_ui::zoom::px;
 use serde_json::{json, Value};
 use sha2::Digest as _;
 
+#[cfg(feature = "visual-reference")]
+pub(crate) mod screens;
+
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum NativeAction {
     Redraw,

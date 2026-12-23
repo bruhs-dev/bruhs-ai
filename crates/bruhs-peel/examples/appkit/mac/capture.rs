@@ -1,8 +1,13 @@
 use super::panel::check_dragged_chat;
 use super::*;
 
+mod screens;
+
 pub fn capture(directory: &std::path::Path) {
     let window = test_window();
+    if let Some(size) = screens::requested() {
+        return screens::capture(&window, directory, size);
+    }
     let save = |action: &str| save_window(&window, &directory.join(format!("{action}.png")));
     focus_workspace(&window);
     save("redraw");
