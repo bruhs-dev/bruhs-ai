@@ -24,9 +24,10 @@ impl Runtimes {
         };
         let field = bruhs_ui::controls::overlay(fill, ink, 5);
         let name = self.selected.label();
-        let caption = self
-            .state(self.selected)
-            .map_or_else(|| name.to_owned(), |state| format!("{name} ({})", state.label()));
+        let caption = self.state(self.selected).map_or_else(
+            || name.to_owned(),
+            |state| format!("{name} ({})", state.label()),
+        );
         let select = button(KEY, &caption, change(Change::Pick)).control_style(ControlStyle {
             text: TextStyle {
                 font: prose.code,
@@ -37,10 +38,7 @@ impl Runtimes {
             leading: true,
             text_padding: Some((10, 0)),
             accessory: Some((
-                voice::tinted(
-                    icons::CHEVRON_DOWN,
-                    Rgb::from_hex(prose.palette.text[3]),
-                ),
+                voice::tinted(icons::CHEVRON_DOWN, Rgb::from_hex(prose.palette.text[3])),
                 16,
             )),
             accessibility_label: Some(format!("Provider, {caption}")),

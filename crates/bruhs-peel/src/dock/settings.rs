@@ -12,6 +12,7 @@ pub(crate) mod maintenance;
 pub(crate) mod meetings;
 mod navigation;
 pub(super) mod notifications;
+mod parts;
 pub mod plugins;
 pub(crate) mod providers;
 mod restore;

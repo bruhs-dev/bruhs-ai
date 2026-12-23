@@ -460,7 +460,11 @@ impl Sidebar {
             )
             .height(LINE),
         ])
-        .gap(if compact { LINE_GAP - TEXT_DROP } else { LINE_GAP });
+        .gap(if compact {
+            LINE_GAP - TEXT_DROP
+        } else {
+            LINE_GAP
+        });
         rows.push(if compact {
             column([
                 spacer().height(ROW_PADDING + TEXT_DROP),

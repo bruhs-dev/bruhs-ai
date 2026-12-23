@@ -31,27 +31,27 @@ const EDITOR_INSET: u16 = 16;
 const PROJECT_ROW: u16 = 52;
 const ICON_BUTTON: u16 = 24;
 const TITLE_GAP: u16 = 4;
-const CONTENT: u16 = 672;
+pub(in crate::dock::settings) const CONTENT: u16 = 672;
 const GAP: u16 = 32;
-const LINE: u16 = 20;
+pub(in crate::dock::settings) const LINE: u16 = 20;
 const TEXT_GAP: u16 = 4;
-const ROW_PADDING: u16 = 12;
+pub(in crate::dock::settings) const ROW_PADDING: u16 = 12;
 const TEXT_INSET: u16 = 13;
-const ROW_INSET: u16 = 15;
+pub(in crate::dock::settings) const ROW_INSET: u16 = 15;
 const SECTION_GAP: u16 = 24;
 const MIN_ROW: u16 = 44;
 const SCOPED_TITLE: u16 = 28;
-const CONTROL_WIDTH: u16 = 320;
+pub(in crate::dock::settings) const CONTROL_WIDTH: u16 = 320;
 const STACK_GAP: u16 = 12;
 const SWITCH_HEIGHT: u16 = 20;
 const FIELD_HEIGHT: u16 = 33;
-const SELECT_HEIGHT: u16 = 32;
+pub(in crate::dock::settings) const SELECT_HEIGHT: u16 = 32;
 const SELECT_INSET: u16 = 10;
 const SELECT_TEXT: u16 = 14;
 const ICON: u16 = 16;
-const SMALL: u16 = 28;
+pub(in crate::dock::settings) const SMALL: u16 = 28;
 const FOLDER_WIDTH: u16 = 400;
-const OPTION_HEIGHT: u16 = 30;
+pub(in crate::dock::settings) const OPTION_HEIGHT: u16 = 30;
 const DISCLOSURE: u16 = 39;
 const STATUS_LINE: u16 = 22;
 const CHAR_TENTHS: u16 = 78;
@@ -74,7 +74,12 @@ fn lines(value: &str, width: u16) -> u16 {
     wrapped(value, width.saturating_sub(2) * 10 / CHAR_TENTHS)
 }
 
-fn text(key: Key, value: &str, style: TextStyle, lines: u16) -> View<Action> {
+pub(in crate::dock::settings) fn text(
+    key: Key,
+    value: &str,
+    style: TextStyle,
+    lines: u16,
+) -> View<Action> {
     label(key, value)
         .control_style(ControlStyle {
             text: style,
@@ -85,7 +90,11 @@ fn text(key: Key, value: &str, style: TextStyle, lines: u16) -> View<Action> {
         .height(LINE * lines.max(1))
 }
 
-fn vcenter(view: View<Action>, height: u16, outer: u16) -> View<Action> {
+pub(in crate::dock::settings) fn vcenter(
+    view: View<Action>,
+    height: u16,
+    outer: u16,
+) -> View<Action> {
     column([
         spacer().height(outer.saturating_sub(height) / 2),
         view.height(height),
@@ -94,7 +103,7 @@ fn vcenter(view: View<Action>, height: u16, outer: u16) -> View<Action> {
     .height(outer)
 }
 
-struct Setting<'a> {
+pub(in crate::dock::settings) struct Setting<'a> {
     keys: (Key, Key),
     title: &'a str,
     description: &'a str,
@@ -103,7 +112,11 @@ struct Setting<'a> {
 }
 
 impl<'a> Setting<'a> {
-    fn new(keys: (Key, Key), title: &'a str, description: &'a str) -> Self {
+    pub(in crate::dock::settings) fn new(
+        keys: (Key, Key),
+        title: &'a str,
+        description: &'a str,
+    ) -> Self {
         Self {
             keys,
             title,
@@ -126,7 +139,7 @@ impl<'a> Setting<'a> {
         self
     }
 
-    fn view(
+    pub(in crate::dock::settings) fn view(
         self,
         control: Option<View<Action>>,
         (width, height): (u16, u16),
@@ -250,7 +263,7 @@ fn switch(key: Key, name: &str, on: bool, action: Action, s: &Style) -> View<Act
     switch_with(key, name, (on, true), action, s)
 }
 
-fn switch_with(
+pub(in crate::dock::settings) fn switch_with(
     key: Key,
     name: &str,
     (on, enabled): (bool, bool),
@@ -260,7 +273,7 @@ fn switch_with(
     appearance::controls().switch(key, name, (on, enabled), action, s.fill, s.field)
 }
 
-fn icon_button(
+pub(in crate::dock::settings) fn icon_button(
     key: Key,
     (name, icon): (&str, &'static str),
     ink: Rgb,
@@ -354,7 +367,7 @@ fn disclosure(open: bool, s: &Style) -> (View<Action>, u16) {
     )
 }
 
-fn page(parts: Vec<(View<Action>, u16)>) -> View<Action> {
+pub(in crate::dock::settings) fn page(parts: Vec<(View<Action>, u16)>) -> View<Action> {
     column([
         spacer().height(1),
         column(parts.into_iter().map(|(view, h)| view.height(h))).gap(SECTION_GAP),

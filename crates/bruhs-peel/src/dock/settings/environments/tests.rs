@@ -199,3 +199,23 @@ fn settings_environments_ignore_late_loads_and_recheck_on_reopen() {
     finish(&mut ui);
     assert!(ui.node("environment-add").is_some());
 }
+
+#[test]
+fn settings_environments_keep_buttons_beside_their_titles_or_below_when_narrow() {
+    for (width, beside) in [(1100., true), (650., false)] {
+        let (ui, _) = open(width);
+        for (title, button) in [
+            ("environment-local-title-row", "environment-sharing"),
+            ("environment-title", "environment-add"),
+        ] {
+            let Some(control) = ui.node(button).map(|node| node.bounds) else {
+                assert_eq!(button, "environment-sharing");
+                continue;
+            };
+            let title = ui.node(title).unwrap().bounds;
+            assert_eq!(control.y < title.y + title.height, beside, "{button}");
+            assert!(control.width < 180., "{button} is stretched");
+            assert!(control.x + control.width <= width);
+        }
+    }
+}

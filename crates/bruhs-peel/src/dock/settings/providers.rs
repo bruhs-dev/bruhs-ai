@@ -473,7 +473,7 @@ impl Runtimes {
             });
         let facts = self.facts(provider);
         let mut detail = if compact {
-            vec![spacer().height(DETAIL_INSET)]
+            vec![spacer().height(DETAIL_INSET + 6)]
         } else {
             vec![spacer().height(DETAIL_INSET + 3), heading]
         };

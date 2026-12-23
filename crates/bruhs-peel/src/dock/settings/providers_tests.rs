@@ -222,7 +222,8 @@ fn providers_do_not_claim_to_be_unchecked_while_a_check_runs() {
     let mut ui = open(&Arc::new(Host::default()));
     assert_eq!(title(&ui, REFRESH), "Checking…");
     assert!(!ui
-        .nodes().iter()
+        .nodes()
+        .iter()
         .any(|node| node.control.name() == "Not checked"));
     run(&mut ui);
     assert_eq!(title(&ui, "provider-state"), "Ready");

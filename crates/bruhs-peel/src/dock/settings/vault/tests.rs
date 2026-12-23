@@ -399,3 +399,27 @@ fn settings_vault_secret_providers_require_an_explicit_visit_before_reading_conf
     assert!(ui.node(NEW).is_some());
     assert!(host.events().is_empty());
 }
+
+#[test]
+fn settings_vault_shows_its_controls_while_the_entries_load() {
+    let mut app = Sidebar::fixture();
+    app.dock.vault.host = Some(Arc::new(Fixture {
+        data: Mutex::new(listing()),
+        ..Default::default()
+    }));
+    let mut ui = Session::new(app, 710., 680.);
+    assert!(ui.shortcut(Shortcut::character(',', false, false), Some("draft")));
+    press(&mut ui, LINK);
+    assert_eq!(
+        ui.node("vault-wait").unwrap().control.name(),
+        "Loading the vault."
+    );
+    for key in [REFRESH, NEW, sources::LINK] {
+        assert!(ui.node(key).is_some(), "{key} is missing");
+        assert!(!ui.input(key, Input::Activate), "{key} acts too early");
+    }
+    run(&mut ui);
+    assert!(ui.node("vault-wait").is_none());
+    press(&mut ui, NEW);
+    assert!(ui.node("vault-name").is_some());
+}
