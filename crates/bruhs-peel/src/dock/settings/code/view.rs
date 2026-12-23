@@ -1,5 +1,7 @@
 use super::*;
-use crate::dock::settings::voice::{card, section, style, tinted, Style};
+use crate::dock::settings::voice::{
+    card, section, stacked_lines, stacked_width, style, tinted, wrapped, Style,
+};
 use bruhs_ui::controls::{ButtonStyle, Controls, SWITCH_WIDTH};
 use peel::{editor, input, Item, Rgb, Rows, TextStyle};
 
@@ -29,25 +31,27 @@ const EDITOR_INSET: u16 = 16;
 const PROJECT_ROW: u16 = 52;
 const ICON_BUTTON: u16 = 24;
 const TITLE_GAP: u16 = 4;
-const CONTENT: u16 = 672;
+pub(in crate::dock::settings) const CONTENT: u16 = 672;
 const GAP: u16 = 32;
-const LINE: u16 = 20;
+pub(in crate::dock::settings) const LINE: u16 = 20;
 const TEXT_GAP: u16 = 4;
-const ROW_PADDING: u16 = 12;
+pub(in crate::dock::settings) const ROW_PADDING: u16 = 12;
 const TEXT_INSET: u16 = 13;
-const ROW_INSET: u16 = 15;
+pub(in crate::dock::settings) const ROW_INSET: u16 = 15;
 const SECTION_GAP: u16 = 24;
 const MIN_ROW: u16 = 44;
 const SCOPED_TITLE: u16 = 28;
-const CONTROL_WIDTH: u16 = 320;
+pub(in crate::dock::settings) const CONTROL_WIDTH: u16 = 320;
+const STACK_GAP: u16 = 12;
+const SWITCH_HEIGHT: u16 = 20;
 const FIELD_HEIGHT: u16 = 33;
-const SELECT_HEIGHT: u16 = 32;
+pub(in crate::dock::settings) const SELECT_HEIGHT: u16 = 32;
 const SELECT_INSET: u16 = 10;
 const SELECT_TEXT: u16 = 14;
 const ICON: u16 = 16;
-const SMALL: u16 = 28;
+pub(in crate::dock::settings) const SMALL: u16 = 28;
 const FOLDER_WIDTH: u16 = 400;
-const OPTION_HEIGHT: u16 = 30;
+pub(in crate::dock::settings) const OPTION_HEIGHT: u16 = 30;
 const DISCLOSURE: u16 = 39;
 const STATUS_LINE: u16 = 22;
 const CHAR_TENTHS: u16 = 78;
@@ -67,28 +71,15 @@ fn select_name(select: Select) -> &'static str {
 }
 
 fn lines(value: &str, width: u16) -> u16 {
-    if value.is_empty() {
-        return 0;
-    }
-    let per_line = usize::from((width.saturating_sub(2) * 10 / CHAR_TENTHS).max(1));
-    let mut count = 0u16;
-    let mut used = 0usize;
-    for word in value.split(' ') {
-        let len = word.chars().count();
-        if used == 0 {
-            count += 1;
-            used = len;
-        } else if used + 1 + len <= per_line {
-            used += 1 + len;
-        } else {
-            count += 1;
-            used = len;
-        }
-    }
-    count
+    wrapped(value, width.saturating_sub(2) * 10 / CHAR_TENTHS)
 }
 
-fn text(key: Key, value: &str, style: TextStyle, lines: u16) -> View<Action> {
+pub(in crate::dock::settings) fn text(
+    key: Key,
+    value: &str,
+    style: TextStyle,
+    lines: u16,
+) -> View<Action> {
     label(key, value)
         .control_style(ControlStyle {
             text: style,
@@ -99,7 +90,11 @@ fn text(key: Key, value: &str, style: TextStyle, lines: u16) -> View<Action> {
         .height(LINE * lines.max(1))
 }
 
-fn vcenter(view: View<Action>, height: u16, outer: u16) -> View<Action> {
+pub(in crate::dock::settings) fn vcenter(
+    view: View<Action>,
+    height: u16,
+    outer: u16,
+) -> View<Action> {
     column([
         spacer().height(outer.saturating_sub(height) / 2),
         view.height(height),
@@ -108,7 +103,7 @@ fn vcenter(view: View<Action>, height: u16, outer: u16) -> View<Action> {
     .height(outer)
 }
 
-struct Setting<'a> {
+pub(in crate::dock::settings) struct Setting<'a> {
     keys: (Key, Key),
     title: &'a str,
     description: &'a str,
@@ -117,7 +112,11 @@ struct Setting<'a> {
 }
 
 impl<'a> Setting<'a> {
-    fn new(keys: (Key, Key), title: &'a str, description: &'a str) -> Self {
+    pub(in crate::dock::settings) fn new(
+        keys: (Key, Key),
+        title: &'a str,
+        description: &'a str,
+    ) -> Self {
         Self {
             keys,
             title,
@@ -140,19 +139,21 @@ impl<'a> Setting<'a> {
         self
     }
 
-    fn view(
+    pub(in crate::dock::settings) fn view(
         self,
         control: Option<View<Action>>,
         (width, height): (u16, u16),
         s: &Style,
     ) -> (View<Action>, u16) {
-        let text_width = CONTENT + 2 - GAP - width;
+        let text_width = s.stacked.unwrap_or(CONTENT + 2 - GAP - width);
         let described = if self.keys.1 == "settings-project-folder" {
             let per_line = usize::from((text_width * 10 / CHAR_TENTHS).max(1));
             let wrapped = self.description.chars().count().div_ceil(per_line);
             u16::try_from(wrapped.min(32))
                 .expect("bounded folder text")
                 .max(lines(self.description, text_width).min(32))
+        } else if let Some(content) = s.stacked {
+            stacked_lines(self.description, content)
         } else {
             lines(self.description, text_width)
         };
@@ -183,6 +184,48 @@ impl<'a> Setting<'a> {
         if described > 0 {
             left.push(spacer().height(TEXT_GAP));
             left.push(text(self.keys.1, self.description, s.muted, described));
+        }
+        if let Some(content) = s.stacked {
+            let heading = row([
+                spacer().width(TEXT_INSET),
+                column(left).gap(0),
+                spacer().width(ROW_INSET + 2),
+            ])
+            .gap(0)
+            .height(text_height);
+            let Some(control) = control else {
+                let height = text_height + 2 * ROW_PADDING;
+                return (heading.padding_xy(0, ROW_PADDING).height(height), height);
+            };
+            let slack = if width == SWITCH_WIDTH {
+                (height - SWITCH_HEIGHT) / 2
+            } else {
+                0
+            };
+            let below = height + STACK_GAP - slack;
+            let total = text_height + below + 2 * ROW_PADDING - slack;
+            return (
+                column([
+                    spacer().height(ROW_PADDING),
+                    heading,
+                    spacer().height(STACK_GAP - slack),
+                    row([
+                        spacer().width(if height <= STATUS_LINE {
+                            TEXT_INSET
+                        } else {
+                            ROW_INSET
+                        }),
+                        control.width(width.min(content)).height(height),
+                        spacer(),
+                    ])
+                    .gap(0)
+                    .height(height),
+                    spacer().height(ROW_PADDING - slack),
+                ])
+                .gap(0)
+                .height(total),
+                total,
+            );
         }
         let mut parts = vec![
             spacer().width(TEXT_INSET),
@@ -220,7 +263,7 @@ fn switch(key: Key, name: &str, on: bool, action: Action, s: &Style) -> View<Act
     switch_with(key, name, (on, true), action, s)
 }
 
-fn switch_with(
+pub(in crate::dock::settings) fn switch_with(
     key: Key,
     name: &str,
     (on, enabled): (bool, bool),
@@ -230,7 +273,7 @@ fn switch_with(
     appearance::controls().switch(key, name, (on, enabled), action, s.fill, s.field)
 }
 
-fn icon_button(
+pub(in crate::dock::settings) fn icon_button(
     key: Key,
     (name, icon): (&str, &'static str),
     ink: Rgb,
@@ -272,15 +315,12 @@ fn select(select: Select, caption: &str, s: &Style) -> View<Action> {
             accessibility_label: Some(format!("{name}, {caption}")),
             ..Default::default()
         });
-    column([row([spacer().width(SELECT_INSET), control])
+    column([control.background(s.field).corner_radius(7)])
         .gap(0)
-        .background(s.field)
-        .corner_radius(7)])
-    .gap(0)
-    .padding(1)
-    .background(s.field_ring)
-    .corner_radius(8)
-    .height(SELECT_HEIGHT)
+        .padding(1)
+        .background(s.field_ring)
+        .corner_radius(8)
+        .height(SELECT_HEIGHT)
 }
 
 fn field(
@@ -327,7 +367,7 @@ fn disclosure(open: bool, s: &Style) -> (View<Action>, u16) {
     )
 }
 
-fn page(parts: Vec<(View<Action>, u16)>) -> View<Action> {
+pub(in crate::dock::settings) fn page(parts: Vec<(View<Action>, u16)>) -> View<Action> {
     column([
         spacer().height(1),
         column(parts.into_iter().map(|(view, h)| view.height(h))).gap(SECTION_GAP),
@@ -337,7 +377,14 @@ fn page(parts: Vec<(View<Action>, u16)>) -> View<Action> {
 
 impl Sidebar {
     pub(in crate::dock::settings) fn code_page(&self, page: Page, width: f64) -> View<Action> {
-        let s = style();
+        let s = if self.dock.settings.project.is_some() {
+            style()
+        } else {
+            Style {
+                stacked: stacked_width(width),
+                ..style()
+            }
+        };
         match page {
             Page::Projects => self.projects_page(&s, width),
             Page::SourceControl => self.source_page(&s),
@@ -513,9 +560,13 @@ impl Sidebar {
                 list = list.initial_selection(id).active_row(id);
             }
             (
-                row([spacer(), list, spacer().width(ROW_INSET + 1)])
-                    .gap(0)
-                    .height(height + ROW_PADDING),
+                if s.stacked.is_some() {
+                    row([spacer().width(ROW_INSET), list, spacer()])
+                } else {
+                    row([spacer(), list, spacer().width(ROW_INSET + 1)])
+                }
+                .gap(0)
+                .height(height + ROW_PADDING),
                 height + ROW_PADDING,
             )
         };
@@ -700,15 +751,12 @@ impl Sidebar {
             ..Default::default()
         })
         .enabled(peel::FOLDER_PICKER && !folder.busy);
-        let browse = column([row([spacer().width(SELECT_INSET), choose])
+        let browse = column([choose.background(s.fill).corner_radius(7)])
             .gap(0)
-            .background(s.fill)
-            .corner_radius(7)])
-        .gap(0)
-        .padding(1)
-        .background(s.field_ring)
-        .corner_radius(8)
-        .height(SMALL);
+            .padding(1)
+            .background(s.field_ring)
+            .corner_radius(8)
+            .height(SMALL);
         let control = match &folder.path {
             Some(_) => {
                 let (name, icon, ink) = match folder.copied {

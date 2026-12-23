@@ -1,4 +1,16 @@
 use super::*;
+use crate::dock::settings::parts::{
+    card, field, icon_button, lines, page, page_style, small, text, tinted, Style, FIELD_HEIGHT,
+    LINE, ROW_INSET, SELECT_HEIGHT,
+};
+use bruhs_ui::controls::ButtonStyle;
+
+const INSET: u16 = 16;
+const GAP: u16 = 8;
+const SOURCES_GAP: u16 = 19;
+const DISCLOSURE: u16 = 40;
+const NEW_WIDTH: u16 = 88;
+const LIST_HEIGHT: u16 = 312;
 
 pub(super) fn note(key: Key, text: impl Into<String>) -> View<Action> {
     label(key, text.into())
@@ -29,11 +41,17 @@ impl Page {
                 "Open Vault in the main desktop window to manage credentials.",
             );
         }
-        if let Some(wait) = model::wait_reason(state.busy, !self.ready) {
+        let wait = model::wait_reason(state.busy, !self.ready);
+        let overview = self.sources.is_none() && self.editor.is_none() && self.selected.is_none();
+        if let Some(wait) = wait.filter(|_| self.ready || !overview) {
             return note("vault-wait", wait);
         }
         if let Some(page) = &self.sources {
             return page.view(width);
+        }
+        if overview {
+            let s = &page_style(width);
+            return page(vec![self.list(wait, s)]);
         }
         let mut body = Vec::new();
         if let Some(message) = self.notice {
@@ -83,52 +101,125 @@ impl Page {
                     body.push(row(actions).gap(8).height(34));
                 }
             }
-        } else {
-            self.list(&mut body);
         }
         column(body).gap(10)
     }
 
-    fn list(&self, body: &mut Vec<View<Action>>) {
-        let mut controls = vec![
-            heading("vault-title", model::VAULT_TITLE),
-            button(REFRESH, model::REFRESH, act(Change::Refresh)).width(90),
-        ];
-        if self.ready {
-            controls.push(button(NEW, model::NEW_ENTRY, act(Change::New)).width(108));
-        }
-        body.push(row(controls).center_items().gap(8).height(34));
-        body.push(note("vault-description", model::VAULT_DESCRIPTION));
-        if !self.ready {
-            return;
-        }
-        body.push(
-            button(
-                sources::LINK,
-                "Secret providers",
-                act(Change::Sources(sources::Event::Open)),
-            )
-            .height(34),
-        );
-        if self.data.entries.is_empty() {
-            body.push(heading("vault-empty", model::EMPTY).height(28));
-            body.push(note("vault-empty-hint", model::EMPTY_HINT));
-            return;
-        }
-        let mut search = input(QUERY, model::SEARCH_PLACEHOLDER, &self.query, |value| {
-            act(Change::Query(value))
-        })
-        .height(34);
-        let Some((first, _)) = self.visible().next() else {
-            body.push(search);
-            body.push(note("vault-no-match", model::NO_MATCH));
-            return;
+    fn toolbar(&self, wait: Option<&'static str>, s: &Style) -> View<Action> {
+        let idle = wait.is_none();
+        let lead = if !self.ready || self.data.entries.is_empty() {
+            if self.ready {
+                text("vault-empty", model::EMPTY, s.title, 1)
+            } else {
+                spacer()
+            }
+        } else {
+            let search = field(
+                QUERY,
+                (model::SEARCH_PLACEHOLDER, model::SEARCH_PLACEHOLDER),
+                &self.query,
+                |value| act(Change::Query(value)),
+                s,
+            );
+            match self.visible().next() {
+                Some((first, _)) => search.on_submit(act(Change::Select(first))),
+                None => search,
+            }
         };
-        search = search.on_submit(act(Change::Select(first)));
-        body.push(search);
+        let refresh = icon_button(
+            REFRESH,
+            (model::REFRESH, icons::REFRESH),
+            s.icon,
+            act(Change::Refresh),
+        )
+        .enabled(idle);
+        let (new, _) = small(
+            NEW,
+            model::NEW_ENTRY,
+            (act(Change::New), self.ready && idle),
+            ButtonStyle::Primary,
+            s,
+        );
+        let mut controls = vec![lead, refresh.width(SELECT_HEIGHT).height(SELECT_HEIGHT)];
+        if self.ready || !idle {
+            controls.push(new.width(NEW_WIDTH).height(SELECT_HEIGHT));
+        }
+        row(controls).center_items().gap(GAP).height(FIELD_HEIGHT)
+    }
+
+    fn list(&self, wait: Option<&'static str>, s: &Style) -> (View<Action>, u16) {
+        let mut parts = vec![(self.toolbar(wait, s), FIELD_HEIGHT)];
+        let mut say = |key, value: &str| {
+            let lines = lines(value, s);
+            parts.push((text(key, value, s.muted, lines), LINE * lines));
+        };
+        if let Some(wait) = wait {
+            say("vault-wait", wait);
+        }
+        if let Some(message) = self.notice {
+            say("vault-notice", message);
+        }
+        if let Some(message) = self.error {
+            say("vault-error", message);
+        }
+        if self.ready && self.data.entries.is_empty() {
+            say("vault-empty-hint", model::EMPTY_HINT);
+        } else if self.ready {
+            match self.visible().next() {
+                Some((first, _)) => parts.push((self.entries(first), LIST_HEIGHT)),
+                None => say("vault-no-match", model::NO_MATCH),
+            }
+        }
+        let sources = button(
+            sources::LINK,
+            "Secret providers",
+            act(Change::Sources(sources::Event::Open)),
+        )
+        .control_style(ControlStyle {
+            text: s.title,
+            leading: true,
+            svg: Some(tinted(icons::CHEVRON_RIGHT, s.icon)),
+            preserve_svg_color: true,
+            svg_size: Some(14),
+            svg_spacing: 7,
+            text_padding: Some((2, 0)),
+            ..Default::default()
+        })
+        .enabled(self.ready && wait.is_none());
+        let gaps = GAP * u16::try_from(parts.len() - 1).unwrap_or(0);
+        let above = gaps + parts.iter().map(|(_, height)| height).sum::<u16>();
+        let mut content = vec![
+            column(parts.into_iter().map(|(view, height)| view.height(height)))
+                .gap(GAP)
+                .height(above),
+        ];
+        let mut height = above;
+        if self.ready || wait.is_some() {
+            content.push(spacer().height(SOURCES_GAP));
+            content.push(sources.height(DISCLOSURE));
+            height += SOURCES_GAP + DISCLOSURE;
+        }
+        let content = column(content).gap(0).height(height);
+        let outer = height + 2 * INSET;
+        let inset = || spacer().width(ROW_INSET);
+        card(
+            vec![(
+                column([
+                    spacer().height(INSET),
+                    row([inset(), content, inset()]).gap(0).height(height),
+                ])
+                .gap(0)
+                .height(outer),
+                outer,
+            )],
+            s,
+        )
+    }
+
+    fn entries(&self, first: u64) -> View<Action> {
         let rows = Rows::new(self.visible().map(|(id, entry)| {
             let row = model::vault_row(entry, &self.data.bruhs);
-            Item::new(id, row.name).detail(format!("{}  ·  {}", row.kind, row.scope))
+            Item::new(id, row.name).detail(format!("{}  {}", row.kind, row.scope))
         }))
         .expect("distinct vault rows")
         .with_tooltips()
@@ -148,11 +239,9 @@ impl Page {
             .padding_xy(10, 5)
             .gap(2)
         });
-        body.push(
-            list_box(LIST, "Vault entries", rows, |id| act(Change::Select(id)))
-                .initial_selection(first)
-                .wrap_navigation()
-                .height(312),
-        );
+        list_box(LIST, "Vault entries", rows, |id| act(Change::Select(id)))
+            .initial_selection(first)
+            .wrap_navigation()
+            .height(LIST_HEIGHT)
     }
 }

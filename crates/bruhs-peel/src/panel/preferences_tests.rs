@@ -347,3 +347,41 @@ fn settings_browser_switches_have_visible_and_spoken_states() {
         assert_ne!(art, other);
     }
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn settings_browser_groups_its_choices_and_stacks_them_when_narrow() {
+    for (width, beside) in [(1100., true), (650., false)] {
+        let mut ui = workspace(None);
+        ui.resize(width, 820.);
+        assert!(ui.shortcut(peel::Shortcut::character(',', false, false), Some("draft")));
+        press(&mut ui, "settings-browser");
+        let bounds = |key: &str| ui.node(key).unwrap_or_else(|| panic!("{key}")).bounds;
+        let order = [
+            "browser-engine",
+            "browser-links",
+            "browser-profiles",
+            "browser-profile-name",
+            "browser-preview",
+            "browser-viewport",
+            "browser-appearance",
+            "browser-zoom",
+            "browser-auto-preview",
+            "browser-recording",
+            "browser-frame-rate",
+            "browser-show-keys",
+            "browser-show-clicks",
+        ];
+        for pair in order.windows(2) {
+            assert!(bounds(pair[0]).y < bounds(pair[1]).y, "{pair:?}");
+        }
+        let title = bounds("browser-engine-label");
+        let choice = bounds("browser-engine");
+        assert_eq!(choice.y < title.y + title.height, beside);
+        assert!((choice.width - 318.).abs() <= 2.);
+        assert!(
+            ui.node("browser-profile").is_none(),
+            "one built-in profile leaves nothing to choose"
+        );
+    }
+}

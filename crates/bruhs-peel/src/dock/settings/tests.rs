@@ -1,5 +1,5 @@
 use super::*;
-use peel::{Input, Session, Shortcut};
+use peel::{Control, Input, Session, Shortcut};
 
 fn open(width: f64) -> Session<Sidebar> {
     let mut ui = Session::new(Sidebar::fixture(), width, 900.);
@@ -511,4 +511,72 @@ fn settings_diagnostics_search_finds_opentelemetry_receiver_urls() {
         );
         assert_eq!(ui.take_focus(), Some("settings-diagnostics"));
     }
+}
+
+#[test]
+#[cfg(target_os = "macos")]
+fn short_windows_scroll_the_settings_links_at_their_full_height() {
+    let mut ui = Session::with_scroll_areas(Sidebar::fixture(), 800., 560.);
+    assert!(ui.shortcut(Shortcut::character(',', false, false), Some("draft")));
+    for key in [
+        "settings-appearance",
+        "settings-inbox",
+        "settings-diagnostics",
+    ] {
+        let height = ui.node(key).unwrap().bounds.height;
+        assert!((height - 36.).abs() < 0.01, "{key} is {height} points tall");
+    }
+    let heading = ui.node("settings-code").unwrap().bounds.height;
+    assert!(
+        (heading - 16.).abs() < 0.01,
+        "heading is {heading} points tall"
+    );
+    let area = |ui: &Session<Sidebar>| {
+        ui.scroll_areas()
+            .iter()
+            .any(|area| area.key == "settings-links-scroll")
+    };
+    assert!(area(&ui));
+    assert!(ui.input("settings-search", Input::Edit("inbox".into())));
+    assert!(!area(&ui), "search results scroll themselves");
+}
+
+#[test]
+#[cfg(target_os = "macos")]
+fn the_settings_links_keep_the_open_page_in_sight_with_a_quiet_scrollbar() {
+    let mut ui = Session::with_scroll_areas(Sidebar::fixture(), 800., 560.);
+    assert!(ui.shortcut(Shortcut::character(',', false, false), Some("draft")));
+    let links = |ui: &Session<Sidebar>| {
+        *ui.scroll_areas()
+            .iter()
+            .find(|area| area.key == "settings-links-scroll")
+            .unwrap()
+    };
+    for (query, key) in [
+        ("diagnostics", "settings-diagnostics"),
+        ("keyboard", "settings-keyboard"),
+    ] {
+        assert!(ui.input("settings-search", Input::Edit(query.into())));
+        assert!(ui.input("settings-search", Input::Activate));
+        assert!(ui.node(key).is_some());
+        assert_eq!(links(&ui).reveal, Some(key));
+        assert!(links(&ui).quiet);
+    }
+}
+
+#[test]
+#[cfg(target_os = "macos")]
+fn settings_section_headings_are_lighter_than_the_rows_they_introduce() {
+    let mut ui = Session::with_scroll_areas(Sidebar::fixture(), 1280., 900.);
+    assert!(ui.shortcut(Shortcut::character(',', false, false), Some("draft")));
+    assert!(ui.input("settings-notifications", Input::Activate));
+    let font = |key: &str| match &ui.node(key).unwrap().control {
+        Control::Label {
+            style: Some(style), ..
+        } => style.text.font,
+        _ => panic!("{key} is no styled label"),
+    };
+    let row = font("settings-desktop-alerts");
+    assert!(font("settings-thread-notifications-title") != row);
+    assert!(font("agent-notifications-title") != row);
 }

@@ -44,6 +44,12 @@ const OPTION_HEIGHT: u16 = 30;
 use bruhs_ui::controls::SWITCH_WIDTH;
 const LINE: u16 = 20;
 const LINE_GAP: u16 = 4;
+const ROW_PADDING: u16 = 12;
+const STACK_GAP: u16 = 12;
+const SWITCH_SLACK: u16 = (SWITCH_WIDTH - 20) / 2;
+const STACKED_SELECT_ROW: u16 = 2 * ROW_PADDING + LINE + STACK_GAP + SELECT_HEIGHT;
+const STACKED_SWITCH_ROW: u16 =
+    2 * ROW_PADDING + 2 * LINE + LINE_GAP + STACK_GAP + SWITCH_WIDTH - 2 * SWITCH_SLACK;
 
 #[derive(Clone)]
 pub(crate) enum Change {
@@ -292,6 +298,7 @@ impl Sidebar {
     }
 
     pub(super) fn notifications_page(&self, page: &Page, width: f64) -> View<Action> {
+        let compact = super::voice::stacked_width(width).is_some();
         let theme = appearance::theme();
         let palette = appearance::prose().palette;
         let fill = Rgb::from_hex(palette.surface[1]);
@@ -310,6 +317,15 @@ impl Sidebar {
                 ..Default::default()
             })
         };
+        let section = |key, text: &str| {
+            label(key, text.to_owned()).control_style(ControlStyle {
+                text: TextStyle {
+                    foreground: Some(Rgb::from_hex(palette.text[0])),
+                    ..theme.body
+                },
+                ..Default::default()
+            })
+        };
         let muted = |key, text: &'static str| {
             label(key, text).control_style(ControlStyle {
                 text: TextStyle {
@@ -317,13 +333,13 @@ impl Sidebar {
                     ..theme.body
                 },
                 wrap_label: cfg!(target_os = "macos"),
+                line_height: compact.then_some(f64::from(LINE)),
                 ..Default::default()
             })
         };
         let prefs = self.alerts.prefs;
         let control = overlay(fill, ink, 5);
-        let compact = cfg!(target_os = "macos") && width < 500.;
-        let select_width = if compact { 248 } else { SELECT_WIDTH };
+        let select_width = SELECT_WIDTH;
         let select = button(MODE, prefs.mode.label(), change(Change::Choose))
             .control_style(ControlStyle {
                 text: TextStyle {
@@ -347,12 +363,21 @@ impl Sidebar {
             .width(select_width);
         let mut rows = vec![if compact {
             column([
-                strong("settings-desktop-alerts", "Desktop alerts").height(LINE),
-                select.height(SELECT_HEIGHT),
+                spacer().height(ROW_PADDING + TEXT_DROP),
+                row([
+                    spacer().width(TEXT_INSET),
+                    strong("settings-desktop-alerts", "Desktop alerts"),
+                ])
+                .gap(0)
+                .height(LINE),
+                spacer().height(STACK_GAP - TEXT_DROP),
+                row([spacer().width(ROW_INSET), select, spacer()])
+                    .gap(0)
+                    .height(SELECT_HEIGHT),
+                spacer().height(ROW_PADDING),
             ])
-            .padding_xy(ROW_INSET, 8)
-            .gap(4)
-            .height(72)
+            .gap(0)
+            .height(STACKED_SELECT_ROW)
         } else {
             row([
                 spacer().width(TEXT_INSET),
@@ -368,8 +393,17 @@ impl Sidebar {
             .gap(0)
             .height(SELECT_ROW)
         }];
-        let switch_row = if compact { 86 } else { SWITCH_ROW };
-        let mut inner = if compact { 72 } else { SELECT_ROW } + 1 + switch_row;
+        let switch_row = if compact {
+            STACKED_SWITCH_ROW
+        } else {
+            SWITCH_ROW
+        };
+        let mut inner = if compact {
+            STACKED_SELECT_ROW
+        } else {
+            SELECT_ROW
+        } + 1
+            + switch_row;
         if page.choosing {
             let options = Rows::new(
                 Mode::ALL
@@ -382,7 +416,11 @@ impl Sidebar {
             inner += height + ROW_INSET / 2;
             rows.push(
                 row([
-                    spacer(),
+                    if compact {
+                        spacer().width(ROW_INSET)
+                    } else {
+                        spacer()
+                    },
                     list_box(MODES, "Desktop alerts", options, |id| {
                         change(Change::Mode(id))
                     })
@@ -390,7 +428,11 @@ impl Sidebar {
                     .wrap_navigation()
                     .width(select_width)
                     .height(height),
-                    spacer().width(ROW_INSET + 1),
+                    if compact {
+                        spacer()
+                    } else {
+                        spacer().width(ROW_INSET + 1)
+                    },
                 ])
                 .gap(0)
                 .height(height + ROW_INSET / 2),
@@ -404,36 +446,53 @@ impl Sidebar {
             fill,
             control,
         );
-        let detail = if compact { 40 } else { LINE };
-        let text_height = LINE + detail + LINE_GAP;
+        let text_height = 2 * LINE + LINE_GAP;
         rows.push(spacer().height(1).background(overlay(
             fill,
             Rgb::from_hex(palette.surface[2]),
             70,
         )));
-        rows.push(
+        let words = column([
+            strong("settings-in-app-alerts", "In-app alerts").height(LINE),
+            muted(
+                "settings-in-app-alerts-detail",
+                "For other threads while the app is active.",
+            )
+            .height(LINE),
+        ])
+        .gap(if compact {
+            LINE_GAP - TEXT_DROP
+        } else {
+            LINE_GAP
+        });
+        rows.push(if compact {
+            column([
+                spacer().height(ROW_PADDING + TEXT_DROP),
+                row([spacer().width(TEXT_INSET), words])
+                    .gap(0)
+                    .height(text_height - TEXT_DROP),
+                spacer().height(STACK_GAP - SWITCH_SLACK),
+                row([
+                    spacer().width(ROW_INSET),
+                    switch.width(SWITCH_WIDTH).height(SWITCH_WIDTH),
+                    spacer(),
+                ])
+                .gap(0)
+                .height(SWITCH_WIDTH),
+                spacer().height(ROW_PADDING - SWITCH_SLACK),
+            ])
+            .gap(0)
+            .height(switch_row)
+        } else {
             row([
                 spacer().width(TEXT_INSET),
-                dropped(
-                    column([
-                        strong("settings-in-app-alerts", "In-app alerts").height(LINE),
-                        muted(
-                            "settings-in-app-alerts-detail",
-                            "For other threads while the app is active.",
-                        )
-                        .height(detail),
-                    ])
-                    .gap(LINE_GAP),
-                    text_height,
-                    switch_row,
-                    TEXT_DROP,
-                ),
+                dropped(words, text_height, switch_row, TEXT_DROP),
                 centered(switch, SWITCH_WIDTH, switch_row).width(SWITCH_WIDTH),
                 spacer().width(ROW_INSET),
             ])
             .gap(0)
-            .height(switch_row),
-        );
+            .height(switch_row)
+        });
         let card = column([column(rows)
             .gap(0)
             .background(fill)
@@ -443,14 +502,14 @@ impl Sidebar {
         .background(overlay(fill, ink, 5))
         .corner_radius(CARD_RADIUS)
         .height(inner + 2);
-        let detail = if compact { 42 } else { HEADING_LINE };
+        let detail = if compact { 2 * LINE } else { HEADING_LINE };
         column([
             row([
                 spacer().width(TEXT_INSET + 1),
                 column([
                     spacer().height(TEXT_DROP),
                     column([
-                        strong(
+                        section(
                             "settings-thread-notifications-title",
                             "Thread notifications",
                         )
@@ -461,9 +520,10 @@ impl Sidebar {
                         )
                         .height(detail),
                     ])
-                    .gap(HEADING_GAP),
+                    .gap(if compact { 0 } else { HEADING_GAP }),
                 ])
                 .gap(0),
+                spacer().width(if compact { TEXT_INSET + 1 } else { 0 }),
             ])
             .gap(0)
             .height(TEXT_DROP + HEADING_LINE + detail + HEADING_GAP),

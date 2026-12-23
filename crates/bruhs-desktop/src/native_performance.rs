@@ -12,6 +12,8 @@ pub(crate) use auth_fixture::{
 mod clocks;
 #[cfg(target_os = "macos")]
 mod runner;
+#[cfg(all(target_os = "macos", feature = "visual-reference"))]
+mod screens;
 #[cfg(target_os = "macos")]
 mod startup_auth;
 
@@ -66,6 +68,10 @@ pub(crate) fn run() -> Result<(), String> {
         return Err(
             "Build the normal native binary; test targets change GPUI frame flushing".into(),
         );
+    }
+    #[cfg(all(target_os = "macos", feature = "visual-reference"))]
+    if args.get(1).is_some_and(|arg| arg == "--screens") {
+        return screens::run(&args[2..]);
     }
     #[cfg(target_os = "macos")]
     return runner::run(&args[1..]);

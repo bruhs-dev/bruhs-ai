@@ -35,6 +35,9 @@ const SELECT_TEXT: u16 = 14;
 const ICON: u16 = 16;
 const ICON_GAP: u16 = 6;
 const TEXT_WIDTH: u16 = 312;
+const INLINE_WIDTH: f64 = 512.;
+const STACK_GAP: u16 = 12;
+const STACKED_CHAR_TENTHS: u16 = 81;
 const CHAR_WIDTH: u16 = 8;
 const DISCLOSURE: u16 = 40;
 const SMALL: u16 = 28;
@@ -192,6 +195,10 @@ impl Voice {
 
     pub(in crate::dock) fn back(&self) -> Option<Action> {
         (self.page.picker.is_some() || self.page.section.is_some()).then(|| voice(Edit::Back))
+    }
+
+    pub(in crate::dock) fn scrolls(&self) -> bool {
+        matches!(self.view_state(), Screen::Main)
     }
 
     fn view_state(&self) -> Screen {
@@ -412,6 +419,7 @@ pub(super) struct Style {
     pub(super) title: TextStyle,
     pub(super) text: TextStyle,
     pub(super) muted: TextStyle,
+    pub(super) stacked: Option<u16>,
 }
 
 pub(super) fn style() -> Style {
@@ -444,7 +452,14 @@ pub(super) fn style() -> Style {
             foreground: Some(Rgb::from_hex(palette.text[3])),
             ..theme.body
         },
+        stacked: None,
     }
+}
+
+pub(super) fn stacked_width(page: f64) -> Option<u16> {
+    let content = page - 2. - 2. * f64::from(ROW_INSET);
+    (cfg!(target_os = "macos") && content < INLINE_WIDTH)
+        .then(|| bruhs_models::num::ToIntSaturating::to_u16_saturating(content))
 }
 
 fn text(key: Key, value: &str, style: TextStyle, lines: u16) -> View<Action> {
@@ -458,11 +473,19 @@ fn text(key: Key, value: &str, style: TextStyle, lines: u16) -> View<Action> {
         .height(LINE * lines.max(1))
 }
 
+pub(super) fn stacked_lines(value: &str, content: u16) -> u16 {
+    wrapped(value, content.saturating_sub(4) * 10 / STACKED_CHAR_TENTHS)
+}
+
 fn lines(value: &str, width: u16) -> u16 {
+    wrapped(value, width / CHAR_WIDTH)
+}
+
+pub(super) fn wrapped(value: &str, per_line: u16) -> u16 {
     if value.is_empty() {
         return 0;
     }
-    let per_line = usize::from((width / CHAR_WIDTH).max(1));
+    let per_line = usize::from(per_line.max(1));
     let mut count = 0u16;
     let mut used = 0usize;
     for word in value.split(' ') {
@@ -524,7 +547,7 @@ pub(super) fn section(
     let height = TITLE_LINE + TITLE_GAP + card.1;
     (
         column([
-            row([spacer().width(TITLE_INSET), text(key, title, s.title, 1)])
+            row([spacer().width(TITLE_INSET), text(key, title, s.text, 1)])
                 .gap(0)
                 .height(TITLE_LINE),
             spacer().height(TITLE_GAP),
@@ -544,7 +567,10 @@ fn setting(
     (control_width, control_height): (u16, u16),
     s: &Style,
 ) -> (View<Action>, u16) {
-    let described = lines(description, TEXT_WIDTH);
+    let described = s.stacked.map_or_else(
+        || lines(description, TEXT_WIDTH),
+        |content| stacked_lines(description, content),
+    );
     let text_height = LINE
         + if described > 0 {
             TEXT_GAP + LINE * described
@@ -556,6 +582,32 @@ fn setting(
     if described > 0 {
         left.push(spacer().height(TEXT_GAP));
         left.push(text(detail, description, s.muted, described));
+    }
+    if let Some(width) = s.stacked {
+        let height = text_height + STACK_GAP + control_height + 2 * ROW_PADDING;
+        return (
+            column([
+                row([
+                    spacer().width(TEXT_INSET),
+                    column(left).gap(0),
+                    spacer().width(ROW_INSET + 2),
+                ])
+                .gap(0)
+                .height(text_height),
+                spacer().height(STACK_GAP),
+                row([
+                    spacer().width(ROW_INSET),
+                    control.width(control_width.min(width)),
+                    spacer(),
+                ])
+                .gap(0)
+                .height(control_height),
+            ])
+            .gap(0)
+            .padding_xy(0, ROW_PADDING)
+            .height(height),
+            height,
+        );
     }
     let height = inner + 2 * ROW_PADDING;
     (
@@ -613,12 +665,7 @@ fn select(picker: Picker, caption: &str, icon: Option<&'static str>, s: &Style) 
             ..Default::default()
         },
     );
-    let inner = if icon.is_some() {
-        control
-    } else {
-        row([spacer().width(SELECT_INSET), control]).gap(0)
-    };
-    column([inner.background(s.field).corner_radius(7)])
+    column([control.background(s.field).corner_radius(7)])
         .gap(0)
         .padding(1)
         .background(s.field_ring)
@@ -641,9 +688,12 @@ impl Sidebar {
             .map(|(index, rule)| (index, rule.key.as_str()))
     }
 
-    pub(in crate::dock) fn voice_page(&self) -> View<Action> {
+    pub(in crate::dock) fn voice_page(&self, width: f64) -> View<Action> {
         let voice = &self.dock.voice;
-        let s = style();
+        let s = Style {
+            stacked: stacked_width(width),
+            ..style()
+        };
         match voice.view_state() {
             Screen::Main => voice.main(self.dictate_rule().map(|(_, key)| key), &s),
             Screen::Pick(picker) => voice.picker_page(picker, &s),

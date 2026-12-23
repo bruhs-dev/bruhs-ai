@@ -32,15 +32,12 @@ fn choice_button(choice: Choice, caption: &str, s: &Style) -> View<Action> {
             ..Default::default()
         },
     );
-    column([row([spacer().width(SELECT_INSET), control])
+    column([control.background(s.field).corner_radius(7)])
         .gap(0)
-        .background(s.field)
-        .corner_radius(7)])
-    .gap(0)
-    .padding(1)
-    .background(s.field_ring)
-    .corner_radius(8)
-    .height(SELECT_HEIGHT)
+        .padding(1)
+        .background(s.field_ring)
+        .corner_radius(8)
+        .height(SELECT_HEIGHT)
 }
 
 fn advanced(section: Section, open: bool, s: &Style) -> (View<Action>, u16) {

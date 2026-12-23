@@ -8,6 +8,8 @@ mod due;
 pub(super) use due::month_grid;
 mod form;
 pub(crate) mod handoff;
+#[cfg(test)]
+mod list_tests;
 mod mode;
 mod panel;
 mod planning;

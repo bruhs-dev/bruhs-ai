@@ -1,6 +1,40 @@
 use super::panel::check_dragged_chat;
 use super::*;
 
+#[cfg(feature = "test-support")]
+mod screens;
+
+pub fn run(mut args: impl Iterator<Item = std::ffi::OsString>) -> std::io::Result<()> {
+    let directory = std::path::PathBuf::from(args.next().expect("capture directory"));
+    let height = args
+        .next()
+        .expect("expected viewport height")
+        .to_str()
+        .expect("UTF-8 height")
+        .parse()
+        .expect("valid height");
+    let snapshot = std::path::PathBuf::from(args.next().expect("desktop workspace"));
+    #[cfg(feature = "test-support")]
+    if let Some(size) = screens::requested() {
+        return screens::run(directory, size, &snapshot);
+    }
+    schedule_driver(true, move || {
+        let result = std::panic::catch_unwind(|| capture(&directory));
+        std::process::exit(i32::from(result.is_err()));
+    });
+    #[cfg(feature = "test-support")]
+    let model = bruhs_peel::open_snapshot_with_runtimes(
+        &snapshot,
+        crate::voice::Microphones,
+        crate::runtimes::Fixture::default(),
+        crate::workbench::Fixture,
+        crate::code::Fixture,
+    )?;
+    #[cfg(not(feature = "test-support"))]
+    let model = bruhs_peel::open_snapshot_with_voice(&snapshot, crate::voice::Microphones)?;
+    peel::run("Peel checks", 1280, height, model)
+}
+
 pub fn capture(directory: &std::path::Path) {
     let window = test_window();
     let save = |action: &str| save_window(&window, &directory.join(format!("{action}.png")));

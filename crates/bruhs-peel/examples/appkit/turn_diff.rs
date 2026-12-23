@@ -197,8 +197,12 @@ fn check(step: usize, attempts: usize) {
                 editor.setSelectedRange(NSRange::new(5, 2));
                 if directory.is_some() {
                     press(&window, "panel-toggle");
-                    send_key(&window, "t", 17, NSEventModifierFlags::empty());
-                    control(&window, "panel-no-tasks");
+                    if option("--diff-only") {
+                        control(&window, "panel-launcher");
+                    } else {
+                        send_key(&window, "t", 17, NSEventModifierFlags::empty());
+                        control(&window, "panel-no-tasks");
+                    }
                     super::mac::drag_panel(
                         &window,
                         742.,

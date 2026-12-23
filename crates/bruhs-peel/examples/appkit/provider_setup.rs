@@ -378,6 +378,7 @@ impl Scene {
                 assert!(find_control(w, "provider-error").is_none());
                 capture(w, &self.dir, "ready");
                 w.setContentSize(objc2_foundation::NSSize::new(610., 570.));
+                press(w, "provider-picker");
                 press(w, "provider-select-cursor");
             }
             6 => {

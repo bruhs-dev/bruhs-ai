@@ -133,7 +133,7 @@ impl Sidebar {
             self.terminal.available(),
             self.may_edit_custom_providers(),
         );
-        let Some((card, height)) = self.roles_card() else {
+        let Some((card, height)) = self.roles_card(width) else {
             return (runtimes, None);
         };
         let natural = runtimes.natural_height().ceil().to_u16_saturating();
@@ -189,9 +189,12 @@ impl Sidebar {
         }
     }
 
-    fn roles_card(&self) -> Option<(View<Action>, u16)> {
+    fn roles_card(&self, width: f64) -> Option<(View<Action>, u16)> {
         let book = self.role_book()?;
-        let s = style();
+        let s = Style {
+            stacked: stacked_width(width),
+            ..style()
+        };
         let editor = &self.dock.roles;
         let new_width = Controls::small_width(NEW_ROLE, false) + BUTTON_PADDING;
         let new = outline(

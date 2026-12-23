@@ -34,6 +34,22 @@ const CARDS: [Card; 5] = [
     card!(Iris),
 ];
 
+const CARD_PADDING: u16 = 8;
+const HALF: u16 = 28;
+const SCHEME_WIDTHS: [u16; 3] = [93, 85, 78];
+
+pub(super) fn height(compact: bool) -> u16 {
+    if compact {
+        116
+    } else {
+        84
+    }
+}
+
+pub(super) fn ringed(view: View<Action>, fill: Rgb) -> View<Action> {
+    parts::framed(view, appearance::card_ring(fill), 8)
+}
+
 fn disc(palette: &Palette) -> Vec<u8> {
     let edge = palette.surface[4];
     let start = palette.surface[0];
@@ -127,7 +143,7 @@ impl Card {
                 },
                 choose(Some(mode)),
             )
-            .height(30)
+            .height(HALF)
             .background(fill)
             .corner_radius(6)
             .control_style(ControlStyle {
@@ -139,7 +155,8 @@ impl Card {
                 svg_size: Some(16),
                 preserve_svg_color: true,
                 svg_spacing: 4,
-                text_padding: Some((8, 0)),
+                leading: true,
+                text_padding: Some((12, 0)),
                 border: Some(appearance::card_ring(fill)),
                 radius: 6,
                 accessibility_label: Some(format!(
@@ -154,16 +171,12 @@ impl Card {
             half(ThemeMode::Dark, "Dark", dark),
         ];
         let options = if compact {
-            column(halves).gap(4).height(64)
+            column(halves).gap(4).height(2 * HALF + 4)
         } else {
-            row(halves).gap(4).height(30)
+            row(halves).gap(4).height(HALF)
         };
-        column([heading, options])
-            .gap(6)
-            .padding(8)
-            .height(if compact { 114 } else { 80 })
-            .background(fill)
-            .corner_radius(8)
+        let view = column([heading, options]).gap(10).padding(CARD_PADDING);
+        ringed(view.height(height(compact) - 2).background(fill), fill)
     }
 }
 
@@ -175,6 +188,7 @@ pub(super) fn preview(width: f64) -> View<Action> {
         .control_style(ControlStyle {
             text: theme.body,
             wrap_label: small,
+            line_height: Some(if small { 21. } else { 22. }),
             ..Default::default()
         });
     let bubble = column([bubble])
@@ -267,18 +281,14 @@ impl Sidebar {
         }
         let mut rows = Vec::new();
         while !cards.is_empty() {
-            rows.push(
-                row(cards.drain(..columns))
-                    .gap(8)
-                    .height(if compact { 114 } else { 80 }),
-            );
+            rows.push(row(cards.drain(..columns)).gap(8).height(height(compact)));
         }
         rows.extend(pages);
         column(rows)
             .gap(8)
             .padding(12)
             .background(theme.surface)
-            .corner_radius(10)
+            .corner_radius(9)
     }
 
     pub(super) fn select_preset(
@@ -345,12 +355,14 @@ impl Sidebar {
                         svg: Some(appearance::icon(icon, "").bytes),
                         svg_size: Some(16),
                         svg_spacing: 5,
+                        leading: true,
+                        text_padding: Some((11, 0)),
                         accessibility_label: Some(format!("Use {name} appearance{state}")),
                         ..Default::default()
                     })
             });
         let title = row([
-            label("theme-scheme-label", "Theme").height(24),
+            parts::title("theme-scheme-label", "Theme"),
             button("theme-scheme", choice, act(Change::Open(Field::Scheme)))
                 .height(24)
                 .width(26)
@@ -374,23 +386,25 @@ impl Sidebar {
                 .height(150)
                 .gap(8);
         }
-        let controls = row(buttons)
-            .gap(4)
-            .padding(3)
-            .height(34)
-            .background(color)
-            .corner_radius(8);
+        let controls = row(buttons
+            .zip(SCHEME_WIDTHS)
+            .map(|(button, width)| button.width(width)))
+        .gap(4)
+        .padding(3)
+        .height(34)
+        .background(color)
+        .corner_radius(8);
         if width < 610. {
-            column([title, controls.width(272)])
-                .padding_xy(16, 10)
+            column([title, controls.width(270)])
+                .padding_xy(14, 10)
                 .gap(8)
                 .height(88)
         } else {
-            row([title, families.unwrap_or_else(spacer), controls.width(272)])
+            row([title, families.unwrap_or_else(spacer), controls.width(270)])
                 .gap(8)
                 .center_items()
-                .padding_xy(16, 12)
-                .height(58)
+                .padding_xy(14, 11)
+                .height(56)
         }
     }
 }

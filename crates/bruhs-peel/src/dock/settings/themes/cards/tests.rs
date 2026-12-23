@@ -133,3 +133,45 @@ fn settings_theme_editor_reports_utf16_cursor_and_rejects_stale_selection() {
     assert_eq!(position(&ui), "Ln 1, Col 1");
     assert!(ui.node("theme-css-clear").is_none());
 }
+
+#[test]
+fn settings_theme_buttons_keep_icons_beside_their_names_and_rows_centered() {
+    use peel::Control;
+    let ui = open();
+    for key in [
+        "settings-scheme-system",
+        "settings-scheme-dark",
+        "settings-theme-Grove-Light",
+        "settings-theme-Bruhs-Dark",
+    ] {
+        let Control::Button {
+            style: Some(style), ..
+        } = &ui.node(key).unwrap().control
+        else {
+            panic!("{key} is a styled button")
+        };
+        assert!(style.svg.is_some() && style.leading, "{key}");
+    }
+    for (label, control) in [
+        ("theme-scheme-label", "settings-scheme-system"),
+        ("contrast-label", "contrast-value"),
+        ("zoom-label", "zoom-more"),
+    ] {
+        let middle = |key: &str| {
+            let bounds = ui.node(key).unwrap().bounds;
+            bounds.y + bounds.height / 2.
+        };
+        assert!((middle(label) - middle(control)).abs() <= 1., "{label}");
+    }
+    let Control::Label {
+        style: Some(style), ..
+    } = &ui.node("theme-scheme-label").unwrap().control
+    else {
+        panic!("Theme is a label")
+    };
+    let theme = appearance::theme();
+    assert_eq!(style.text.foreground, theme.body.foreground);
+    assert!(style.text.font == appearance::medium());
+    let family = ui.node("theme-light-family").unwrap().control.name();
+    assert!(!family.contains('·'), "{family}");
+}

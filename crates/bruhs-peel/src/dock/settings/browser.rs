@@ -1,6 +1,8 @@
 use super::*;
 use bruhs_ui::browser::{BrowserAppearance, BrowserPreferences as Prefs, BrowserViewport};
 
+mod view;
+
 pub(super) const LINK: Key = "settings-browser";
 const LIST: Key = "browser-choices";
 const PROFILE: Key = "browser-profile-name";
@@ -18,15 +20,54 @@ pub(crate) enum Field {
 }
 
 impl Field {
-    fn label(self) -> (Key, &'static str) {
+    fn keys(self) -> (Key, Key, Key) {
         match self {
-            Self::Links => ("browser-links", "Open web links"),
-            Self::Engine => ("browser-engine", "Search engine"),
-            Self::Appearance => ("browser-appearance", "Appearance"),
-            Self::Zoom => ("browser-zoom", "Page zoom"),
-            Self::Viewport => ("browser-viewport", "Viewport"),
-            Self::FrameRate => ("browser-frame-rate", "Frame rate"),
-            Self::Profile => ("browser-profile", "Default profile"),
+            Self::Links => (
+                "browser-links",
+                "browser-links-label",
+                "browser-links-detail",
+            ),
+            Self::Engine => (
+                "browser-engine",
+                "browser-engine-label",
+                "browser-engine-detail",
+            ),
+            Self::Appearance => (
+                "browser-appearance",
+                "browser-appearance-label",
+                "browser-appearance-detail",
+            ),
+            Self::Zoom => ("browser-zoom", "browser-zoom-label", "browser-zoom-detail"),
+            Self::Viewport => (
+                "browser-viewport",
+                "browser-viewport-label",
+                "browser-viewport-detail",
+            ),
+            Self::FrameRate => (
+                "browser-frame-rate",
+                "browser-frame-rate-label",
+                "browser-frame-rate-detail",
+            ),
+            Self::Profile => (
+                "browser-profile",
+                "browser-profile-label",
+                "browser-profile-detail",
+            ),
+        }
+    }
+
+    fn text(self) -> (&'static str, &'static str) {
+        match self {
+            Self::Links => ("Open links in", ""),
+            Self::Engine => ("Search engine", ""),
+            Self::Appearance => ("Color scheme", ""),
+            Self::Zoom => ("Zoom for new pages", ""),
+            Self::Viewport => (
+                "Viewport size",
+                "Set the preview width and height in pixels, or let the page fill the panel.",
+            ),
+            Self::FrameRate => ("Frame rate", "30 fps saves storage. 60 fps is smoother."),
+            Self::Profile => ("Default profile", ""),
         }
     }
 
@@ -39,7 +80,7 @@ impl Field {
         };
         match self {
             Self::Links => (
-                vec!["System browser".into(), "In app".into()],
+                vec!["Default browser".into(), "bruhs".into()],
                 Some(usize::from(prefs.open_links_in_app)),
             ),
             Self::Engine => options(Prefs::ENGINES, &prefs.engine),
@@ -49,11 +90,11 @@ impl Field {
             ),
             Self::Zoom => options(Prefs::ZOOM, &prefs.zoom_percent.to_string()),
             Self::Viewport => {
-                let mut items = vec!["Fill".into(), "Responsive".into()];
+                let mut items = vec!["Fill panel".into(), "Custom size".into()];
                 items.extend(
                     BrowserViewport::PRESETS
                         .iter()
-                        .map(|(_, name, w, h)| format!("{name}  ·  {w} × {h}")),
+                        .map(|(_, name, w, h)| format!("{name} ({w} × {h})")),
                 );
                 let at = match prefs.viewport.mode.as_str() {
                     "fill" => Some(0),
@@ -261,7 +302,7 @@ impl Sidebar {
                     cx.focus("browser-delete");
                 }
                 if let Some(field) = page.field.take() {
-                    cx.focus(field.label().0);
+                    cx.focus(field.keys().0);
                 }
                 return;
             }
@@ -279,7 +320,7 @@ impl Sidebar {
                     page.height = None;
                 }
                 page.field = None;
-                cx.focus(field.label().0);
+                cx.focus(field.keys().0);
             }
             Change::Name(name) => {
                 page.name = name;
@@ -375,238 +416,6 @@ impl Sidebar {
     }
 }
 
-fn switch(key: Key, title: Key, name: &'static str, on: bool, change: Change) -> View<Action> {
-    let theme = appearance::theme();
-    let control = appearance::controls().switch(
-        key,
-        name,
-        (on, true),
-        act(change),
-        theme.window,
-        theme.surface,
-    );
-    row([label(title, name), control.height(36)])
-        .gap(10)
-        .center_items()
-        .height(40)
-}
-
-impl Page {
-    pub(super) fn choosing(&self) -> bool {
-        #[cfg(target_os = "macos")]
-        if self.confirming.is_some() {
-            return true;
-        }
-        self.field.is_some()
-    }
-
-    pub(super) fn view(&self, prefs: Result<&Prefs, &'static str>, width: f64) -> View<Action> {
-        let Ok(prefs) = prefs else {
-            let msg = match prefs.err() {
-                Some("Pending") => "Loading browser settings…",
-                Some(e) => e,
-                None => "",
-            };
-            return label("browser-read-error", msg).height(48);
-        };
-        #[cfg(target_os = "macos")]
-        if self.removing {
-            return label("browser-removing", "Deleting profile…").height(40);
-        }
-        #[cfg(target_os = "macos")]
-        if let Some(id) = self.confirming {
-            if let Some(profile) = prefs.profiles.iter().find(|p| p.id == id) {
-                return column([
-                    label("browser-profile-heading",format!("Delete “{}”?",profile.name)).height(50),
-                    label("browser-warning","This permanently removes cookies, sign-ins and site storage for this profile.").height(if width<485.{64}else{36}),
-                    button("browser-keep","Cancel",act(Change::Close)).height(36),
-                    button("browser-confirm","Delete profile",act(Change::Confirm(id))).height(36)
-                ]).gap(10);
-            }
-        }
-        let theme = appearance::theme();
-        let mut body = Vec::new();
-        let compact = width < 485.;
-        for field in [
-            Field::Links,
-            Field::Engine,
-            Field::Appearance,
-            Field::Zoom,
-            Field::Viewport,
-            Field::Profile,
-            Field::FrameRate,
-        ] {
-            if field == Field::FrameRate {
-                #[cfg(target_os = "macos")]
-                if let Some(id) = prefs.default_profile.filter(|_| self.can_delete) {
-                    body.push(
-                        button(
-                            "browser-delete",
-                            "Delete selected profile…",
-                            act(Change::Delete(id)),
-                        )
-                        .height(34),
-                    );
-                }
-                body.push(
-                    row([
-                        input(PROFILE, "New browser profile", &self.name, |s| {
-                            act(Change::Name(s))
-                        })
-                        .on_submit(act(Change::Add))
-                        .height(34),
-                        button("browser-add-profile", "Add profile", act(Change::Add))
-                            .width(118)
-                            .height(34),
-                    ])
-                    .gap(8)
-                    .height(36),
-                );
-                body.push(switch(
-                    "browser-auto-preview",
-                    "browser-auto-label",
-                    "Show floating preview automatically",
-                    prefs.auto_show_floating_preview,
-                    Change::TogglePreview,
-                ));
-                body.push(heading("browser-recording", "Recording").height(30));
-            }
-            let (key, name) = field.label();
-            let (names, selected) = field.choices(prefs);
-            let value =
-                selected
-                    .and_then(|i| names.get(i))
-                    .cloned()
-                    .unwrap_or_else(|| match field {
-                        Field::Zoom => format!("{}%", prefs.zoom_percent),
-                        _ => "Choose…".into(),
-                    });
-            let choice = button(key, format!("{value}  ⌄"), act(Change::Choose(field)))
-                .height(34)
-                .background(theme.surface)
-                .corner_radius(8)
-                .control_style(ControlStyle {
-                    text: theme.body,
-                    accessibility_label: Some(format!("{name}, {value}")),
-                    ..Default::default()
-                });
-            let title = label(
-                match field {
-                    Field::Links => "browser-links-label",
-                    Field::Engine => "browser-engine-label",
-                    Field::Zoom => "browser-zoom-label",
-                    Field::Appearance => "browser-appearance-label",
-                    Field::Viewport => "browser-viewport-label",
-                    Field::Profile => "browser-profile-label",
-                    Field::FrameRate => "browser-frame-rate-label",
-                },
-                name,
-            )
-            .height(24);
-            body.push(if compact {
-                column([title, choice]).gap(4).height(62)
-            } else {
-                row([title, choice.width(300)]).center_items().height(38)
-            });
-            if self.field == Some(field) {
-                let rows = Rows::new((0u64..).zip(names).map(|(i, name)| Item::new(i, name)))
-                    .expect("unique browser choices");
-                let height = 32 * u16::try_from(rows.items().len().min(6)).unwrap_or(6) + 2;
-                let pick: fn(u64) -> Action = match field {
-                    Field::Links => |id| act(Change::Pick(Field::Links, id)),
-                    Field::Engine => |id| act(Change::Pick(Field::Engine, id)),
-                    Field::Appearance => |id| act(Change::Pick(Field::Appearance, id)),
-                    Field::Zoom => |id| act(Change::Pick(Field::Zoom, id)),
-                    Field::Viewport => |id| act(Change::Pick(Field::Viewport, id)),
-                    Field::Profile => |id| act(Change::Pick(Field::Profile, id)),
-                    Field::FrameRate => |id| act(Change::Pick(Field::FrameRate, id)),
-                };
-                let mut list = list_box(LIST, name, rows, pick)
-                    .wrap_navigation()
-                    .height(height);
-                if let Some(at) = selected {
-                    list = list.initial_selection(at as u64);
-                }
-                body.push(list);
-            }
-            if field == Field::Engine && prefs.engine == "custom" {
-                body.push(
-                    input(
-                        CUSTOM,
-                        "https://example.org/search?q=%s",
-                        self.custom.as_deref().unwrap_or(&prefs.custom_url),
-                        |v| act(Change::Template(v)),
-                    )
-                    .on_submit(act(Change::SaveTemplate))
-                    .height(34),
-                );
-                body.push(
-                    button(
-                        "browser-save-template",
-                        "Save search URL",
-                        act(Change::SaveTemplate),
-                    )
-                    .height(32),
-                );
-            }
-            if field == Field::Viewport && prefs.viewport.mode == "responsive" {
-                let size = |key, name, v: String, callback| {
-                    input(key, name, v, callback)
-                        .on_submit(act(Change::ApplySize))
-                        .height(32)
-                };
-                body.push(
-                    row([
-                        size(
-                            "browser-width",
-                            "Width",
-                            self.width
-                                .clone()
-                                .unwrap_or_else(|| prefs.viewport.width.to_string()),
-                            |value| act(Change::Size(true, value)),
-                        ),
-                        size(
-                            "browser-height",
-                            "Height",
-                            self.height
-                                .clone()
-                                .unwrap_or_else(|| prefs.viewport.height.to_string()),
-                            |value| act(Change::Size(false, value)),
-                        ),
-                        button("browser-resize", "Apply", act(Change::ApplySize))
-                            .width(88)
-                            .height(32),
-                    ])
-                    .gap(6)
-                    .height(34),
-                );
-            }
-        }
-        for (key, title, name, on, change) in [
-            (
-                "browser-show-keys",
-                "browser-keys-label",
-                "Show key presses",
-                prefs.recording_show_key_presses,
-                Change::ToggleKeys,
-            ),
-            (
-                "browser-show-clicks",
-                "browser-clicks-label",
-                "Highlight clicks and holds",
-                prefs.recording_show_mouse_presses,
-                Change::ToggleClicks,
-            ),
-        ] {
-            body.push(switch(key, title, name, on, change));
-        }
-        if let Some(problem) = self.problem {
-            body.push(label("browser-problem", problem).height(44));
-        }
-        column(body).gap(10)
-    }
-}
-
 #[cfg(target_os = "macos")]
 impl Sidebar {
     pub(super) fn restore_browser_defaults(&mut self, cx: &mut Context<Action>) {
@@ -675,7 +484,7 @@ impl Sidebar {
             page.removing = false;
             page.problem = Some(message);
             if matches!(self.dock.overlay, Overlay::Settings(_)) {
-                cx.focus("browser-profile");
+                cx.focus_first_available(vec!["browser-profile", PROFILE]);
             }
         }
     }

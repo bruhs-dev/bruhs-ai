@@ -1286,6 +1286,15 @@ matching GPUI. Other scenarios keep the active editor and its selection.
 The two planners use the same 10:15 local fixture time recorded in
 `planning-ms.txt`.
 
+`python3 scripts/peel_screens.py` compares Settings, a filled Tasks page and
+Review at 1280 × 900, and Settings and Tasks again at 800 × 700. Review runs with
+a 640-point and a 360-point panel. It measures 40 pairs of whole windows with the
+same limits and writes `screens.json` under `target/peel-screens/`. Both apps read
+the same synthetic tasks, and neither signs in. Only the GPUI window comes to the
+front. While you change Peel, pass `--reuse-reference DIRECTORY` with an earlier
+run to keep its GPUI images. [Mac screen differences](docs/mac-screen-differences.md)
+lists what the two apps show differently.
+
 To check the reference itself, run the full command twice on the same local
 day. Then run `python3 scripts/peel_perceptual.py FIRST --repeat-reference SECOND`
 with the two capture directories. This compares the 30 standard GPUI windows

@@ -83,7 +83,7 @@ impl Sidebar {
                 } else {
                     name
                 };
-                button(key, format!("{short} · {value}"), act(Change::Open(field)))
+                button(key, format!("{short}: {value}"), act(Change::Open(field)))
                     .height(32)
                     .background(theme.surface)
                     .corner_radius(7)
@@ -107,19 +107,28 @@ impl Sidebar {
             .height(32)
         };
         let mut selection = Some(selection);
+        let ring = keyboard::section_cards().ring;
         let header = if self.dock.settings.choosing_theme == Some(Field::Scheme) {
             sized(column([self.pickers(width - 24., &[Field::Scheme])]).padding_xy(12, 8))
         } else {
             self.scheme_selector(width, if inline { selection.take() } else { None })
         };
-        let mut sections = vec![header, cards::preview(width), sized(self.cards(width))];
+        let rule = || spacer().height(1).background(ring);
+        let mut sections = vec![
+            header,
+            rule(),
+            cards::preview(width),
+            rule(),
+            sized(self.cards(width)),
+        ];
         if let Some(selection) = selection {
             sections.push(sized(column([selection]).padding_xy(12, 6)));
         }
-        column(sections)
-            .gap(0)
-            .background(theme.surface)
-            .corner_radius(10)
+        parts::framed(
+            sized(column(sections).gap(0).background(theme.surface)),
+            ring,
+            10,
+        )
     }
 
     pub(super) fn font_settings(&self, width: f64) -> View<Action> {
@@ -149,7 +158,7 @@ impl Sidebar {
                 ),
                 svg_size: Some(13),
                 svg_spacing: 6,
-                text_padding: Some((8, 0)),
+                text_padding: Some((12, 0)),
                 accessibility_label: Some(format!("Fonts, {status}")),
                 ..Default::default()
             });
@@ -168,11 +177,8 @@ impl Sidebar {
                 .padding_xy(8, 4),
             );
         }
-        column(rows)
-            .padding(8)
-            .gap(6)
-            .background(theme.surface)
-            .corner_radius(10)
+        let card = column(rows).padding(4).gap(6).background(theme.surface);
+        parts::framed(sized(card), keyboard::section_cards().ring, 10)
     }
 
     pub(super) fn contrast_settings(&self, width: f64) -> View<Action> {
@@ -255,7 +261,7 @@ impl Sidebar {
                 selected_name = items.swap_remove(index);
                 &selected_name
             };
-            let mut caption = label(title, name).height(24);
+            let mut caption = parts::title(title, name);
             let detail = field == Field::Code && width >= 540.;
             if detail {
                 let note = if choices.separate() {
@@ -276,7 +282,7 @@ impl Sidebar {
                         }),
                 ])
                 .gap(2)
-                .height(46);
+                .height(42);
             }
 
             let button = button(key, value, act(Change::Open(field)))

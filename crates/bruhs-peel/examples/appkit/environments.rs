@@ -22,7 +22,7 @@ use std::{
 };
 
 #[derive(Clone, Default)]
-struct Synthetic(Arc<Mutex<(Snapshot, Vec<&'static str>)>>);
+pub(super) struct Synthetic(Arc<Mutex<(Snapshot, Vec<&'static str>)>>);
 impl EnvironmentHost for Synthetic {
     fn environments(&self, command: Option<&Command>) -> Result<Snapshot, String> {
         let mut state = self.0.lock().expect("environment fixture");

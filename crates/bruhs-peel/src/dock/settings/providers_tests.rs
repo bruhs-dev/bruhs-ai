@@ -197,12 +197,65 @@ fn providers_search_lists_only_available_runtimes_and_includes_disabled_ones() {
         let query = format!("enable {}", provider.label());
         assert!(ui.input(SEARCH, Input::Edit(query)));
         assert!(ui.input(SEARCH, Input::Activate));
-        assert_eq!(ui.take_focus(), Some(select_key(provider)));
+        let compact = cfg!(target_os = "macos");
+        assert_eq!(
+            ui.take_focus(),
+            Some(if compact {
+                "provider-picker"
+            } else {
+                select_key(provider)
+            })
+        );
         run(&mut ui);
-        assert_eq!(title(&ui, "provider-title"), provider.label());
+        if compact {
+            assert!(title(&ui, "provider-picker").starts_with(provider.label()));
+        } else {
+            assert_eq!(title(&ui, "provider-title"), provider.label());
+        }
         assert_eq!(switch(&ui), provider != AgentProvider::Cursor);
     }
     assert!(host.writes.lock().unwrap().is_empty());
+}
+
+#[test]
+fn providers_do_not_claim_to_be_unchecked_while_a_check_runs() {
+    let mut ui = open(&Arc::new(Host::default()));
+    assert_eq!(title(&ui, REFRESH), "Checking…");
+    assert!(!ui
+        .nodes()
+        .iter()
+        .any(|node| node.control.name() == "Not checked"));
+    run(&mut ui);
+    assert_eq!(title(&ui, "provider-state"), "Ready");
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn compact_providers_choose_a_runtime_from_a_full_width_menu() {
+    let mut ui = window(&Arc::new(Host::default()));
+    ui.resize(650., 820.);
+    assert!(ui.shortcut(Shortcut::character(',', false, false), Some("draft")));
+    assert!(ui.input(LINK, Input::Activate));
+    run(&mut ui);
+    ui.take_focus();
+    let shown = |ui: &Session<Sidebar>| {
+        RUNTIMES
+            .into_iter()
+            .filter(|provider| ui.node(select_key(*provider)).is_some())
+            .count()
+    };
+    assert_eq!(shown(&ui), 0);
+    assert_eq!(title(&ui, "provider-picker"), "Claude Code (Ready)");
+    let picker = ui.node("provider-picker").unwrap().bounds;
+    assert!(picker.y + picker.height <= ui.node(SWITCH).unwrap().bounds.y);
+
+    assert!(ui.input("provider-picker", Input::Activate));
+    assert_eq!(shown(&ui), RUNTIMES.len());
+    assert_eq!(ui.take_focus(), Some("provider-select-claude"));
+    assert!(ui.input("provider-select-codex", Input::Activate));
+    assert_eq!(shown(&ui), 0);
+    assert_eq!(ui.take_focus(), Some("provider-picker"));
+    assert_eq!(title(&ui, "provider-picker"), "Codex (Signed out)");
 }
 
 #[test]

@@ -1,4 +1,9 @@
 use super::*;
+use crate::dock::settings::parts::{
+    button_row, buttons, card, content, field as entry, icon_button, inset, note, page, page_style,
+    small, tinted, Setting, Style, CONTROL_WIDTH, FIELD_HEIGHT, SMALL,
+};
+use bruhs_ui::controls::{ButtonStyle, Controls};
 
 fn status(state: Status) -> &'static str {
     match state {
@@ -13,85 +18,114 @@ fn status(state: Status) -> &'static str {
 pub(super) fn rows(hosts: &[Host], keys: &[u64]) -> Rows {
     Rows::new(hosts.iter().zip(keys).map(|(h, &key)| {
         let p = &h.profile;
-        Item::new(key, p.name.as_str()).detail(format!("{}  ·  {}", status(h.state), p.host))
+        Item::new(key, p.name.as_str()).detail(format!("{}  {}", status(h.state), p.host))
     }))
     .expect("unique environment row keys")
 }
-fn note(key: Key, text: impl Into<String>) -> View<Action> {
-    label(key, text.into())
-        .control_style(ControlStyle {
-            text: appearance::theme().secondary,
-            wrap_label: true,
-            ..Default::default()
-        })
-        .height(44)
-}
-fn control(key: Key, name: &str, change: Change) -> View<Action> {
-    button(key, name, act(change)).height(34)
+type Row = (View<Action>, u16);
+
+fn control(key: Key, name: &str, (change, enabled): (Change, bool), s: &Style) -> Row {
+    small(key, name, (act(change), enabled), ButtonStyle::Outline, s)
 }
 fn field<const I: usize>(text: String) -> Action {
     act(Change::Field(I, text))
 }
-fn controls(parts: Vec<View<Action>>, width: f64) -> View<Action> {
-    if width < 410. {
-        column(parts).gap(6)
-    } else {
-        row(parts).gap(8).height(34)
-    }
-}
 impl Page {
-    fn form(&self, form: &Form, parts: &mut Vec<View<Action>>, width: f64) {
+    fn form(&self, form: &Form, s: &Style) -> Vec<Row> {
         let actions: [fn(String) -> Action; 6] = [
             field::<0>, field::<1>, field::<2>, field::<3>, field::<4>, field::<5>,
         ];
+        let title = if form.original.is_some() {
+            "Edit environment"
+        } else {
+            "Add SSH environment"
+        };
+        let mut rows = vec![Setting::new(
+            ("environment-editor", "environment-editor-detail"),
+            title,
+            "Only connect to a host you trust.",
+        )
+        .view(None, (0, 0), s)];
         for (i, (key, title, name)) in FIELDS.iter().copied().enumerate() {
             let submit = if i == 5 {
                 act(Change::Save)
             } else {
                 act(Change::Next(i + 1))
             };
-            let editor = input(key, name, &form.fields[i], actions[i])
-                .height(32)
+            let editor = entry(key, (name, name), &form.fields[i], actions[i], s)
                 .on_submit(submit)
                 .on_cancel(act(Change::Cancel))
                 .enabled(!self.saving);
-            let caption = label(title, name).height(22);
-            parts.push(if width < 480. {
-                column([caption, editor]).gap(3).height(57)
-            } else {
-                row([caption.width(220), editor])
-                    .gap(10)
-                    .center_items()
-                    .height(34)
-            });
+            rows.push(Setting::new((title, title), name, "").view(
+                Some(editor),
+                (CONTROL_WIDTH.min(content(s)), FIELD_HEIGHT),
+                s,
+            ));
         }
         if let Some(error) = &self.error {
-            parts.push(note("environment-editor-error", error));
+            rows.push(note("environment-editor-error", error, s));
         }
-        parts.push(controls(
-            vec![
-                control("environment-save", "Save", Change::Save).enabled(!self.saving),
-                control("environment-cancel", "Cancel", Change::Cancel).enabled(!self.saving),
-            ],
-            width,
-        ));
+        rows.push(button_row(vec![
+            small(
+                "environment-save",
+                "Save",
+                (act(Change::Save), !self.saving),
+                ButtonStyle::Primary,
+                s,
+            ),
+            control(
+                "environment-cancel",
+                "Cancel",
+                (Change::Cancel, !self.saving),
+                s,
+            ),
+        ]));
+        rows
     }
 
-    fn selected_controls(&self, host: &Host, parts: &mut Vec<View<Action>>, width: f64) {
+    fn removal(&self, host: &Host, s: &Style) -> Vec<Row> {
+        let place = format!("{} ({})", host.profile.name, host.profile.host);
+        let mut rows = vec![Setting::new(
+            ("environment-review", "environment-review-name"),
+            "Remove environment?",
+            &place,
+        )
+        .view(None, (0, 0), s)];
+        if let Some(error) = &self.error {
+            rows.push(note("environment-delete-error", error, s));
+        }
+        rows.push(button_row(vec![
+            control(
+                "environment-keep",
+                "Keep",
+                (Change::Cancel, !self.saving),
+                s,
+            ),
+            control(
+                "environment-confirm",
+                "Remove",
+                (Change::Confirm(host.profile.id), !self.saving),
+                s,
+            ),
+        ]));
+        rows
+    }
+
+    fn selected_controls(&self, host: &Host, rows: &mut Vec<Row>, s: &Style) {
         let p = &host.profile;
-        let action =
-            |key, name, op| control(key, name, Change::Act(p.id, op)).enabled(!self.saving);
-        parts.push(note(
+        let action = |key, name, op| control(key, name, (Change::Act(p.id, op), !self.saving), s);
+        rows.push(note(
             "environment-address",
-            format!(
-                "{}  ·  {}:{}\nLocal port {} → remote task port {}",
+            &format!(
+                "{} ({}:{})\nLocal port {} → remote task port {}",
                 p.name, p.host, p.ssh_port, p.local_port, p.remote_port
             ),
+            s,
         ));
         if let Some(error) = &host.error {
-            parts.push(note("environment-host-error", error));
+            rows.push(note("environment-host-error", error, s));
         }
-        let buttons = match host.state {
+        let actions = match host.state {
             Status::Disconnecting => return,
             Status::Connected => vec![
                 action(
@@ -112,104 +146,136 @@ impl Page {
                 action("environment-remove", "Remove…", Operation::Remove),
             ],
         };
-        parts.push(controls(buttons, width));
+        rows.push(button_row(actions));
+    }
+
+    fn title_controls(&self, s: &Style) -> Row {
+        let title = "Add SSH remote";
+        let palette = appearance::prose().palette;
+        let refresh = icon_button(
+            REFRESH,
+            ("Refresh", icons::REFRESH),
+            s.icon,
+            act(Change::Refresh),
+        )
+        .height(SMALL)
+        .enabled(!self.saving);
+        let add = if self.saving {
+            small(
+                "environment-add",
+                title,
+                (act(Change::Add), false),
+                ButtonStyle::Primary,
+                s,
+            )
+        } else {
+            let width = Controls::small_width(title, true) + 4;
+            let plus = tinted(icons::PLUS, Rgb::from_hex(palette.surface[0]));
+            let add = appearance::controls().small_button(
+                "environment-add",
+                title,
+                Some(plus),
+                act(Change::Add),
+                ButtonStyle::Primary,
+                s.fill,
+            );
+            (add.width(width).height(SMALL), width)
+        };
+        buttons(vec![(refresh, 24), add])
+    }
+
+    fn remotes(&self, s: &Style) -> Vec<Row> {
+        let heading = |description, control: Option<Row>| {
+            let (control, width) = control.map_or((None, 0), |(view, width)| (Some(view), width));
+            Setting::new(
+                ("environment-title", "environment-empty"),
+                "Remote environments",
+                description,
+            )
+            .view(control, (width, SMALL), s)
+        };
+        if self.unavailable {
+            return vec![
+                heading("", None),
+                note(
+                    "environment-unavailable",
+                    "Manage SSH environments on the local owner computer.",
+                    s,
+                ),
+            ];
+        }
+        let mut rows = Vec::new();
+        if self.loaded {
+            let description = if self.hosts.is_empty() {
+                "Add an SSH alias or user@host to forward a remote task port to this computer."
+            } else {
+                ""
+            };
+            rows.push(heading(description, Some(self.title_controls(s))));
+        } else if self.error.is_some() {
+            let retry = control(REFRESH, "Retry", (Change::Refresh, true), s);
+            rows.push(heading("", Some(retry)));
+        } else {
+            rows.push(heading("", None));
+            rows.push(note("environment-loading", "Checking environments…", s));
+        }
+        if let Some(error) = &self.error {
+            rows.push(note("environment-error", error, s));
+        }
+        if !self.loaded || self.hosts.is_empty() {
+            return rows;
+        }
+        let height = match self.hosts.len() {
+            1 => 76,
+            2 => 134,
+            _ => 192,
+        };
+        let key = self
+            .hosts
+            .iter()
+            .position(|h| Some(h.profile.id) == self.selected)
+            .map_or(self.keys[0], |i| self.keys[i]);
+        let list = list_box(LIST, "Remote environments", self.rows.clone(), |id| {
+            act(Change::Select(id))
+        })
+        .height(height)
+        .wrap_navigation()
+        .initial_selection(key);
+        rows.push(inset(list, height));
+        if let Some(host) = self.selected() {
+            self.selected_controls(host, &mut rows, s);
+        }
+        rows
     }
 
     pub(in crate::dock::settings) fn view(&self, dock: &Dock, width: f64) -> View<Action> {
-        let mut parts = vec![];
+        let s = &page_style(width);
         if let Some(form) = &self.editing {
-            let title = if form.original.is_some() {
-                "Edit environment"
-            } else {
-                "Add SSH environment"
-            };
-            parts.push(heading("environment-editor", title).height(30));
-            self.form(form, &mut parts, width);
-        } else if let Some(host) = &self.deleting {
-            parts.push(heading("environment-review", "Remove environment?").height(32));
-            parts.push(note(
-                "environment-review-name",
-                format!("{}  ·  {}", host.profile.name, host.profile.host),
-            ));
-            if let Some(error) = &self.error {
-                parts.push(note("environment-delete-error", error));
-            }
-            parts.push(controls(
-                vec![
-                    control("environment-keep", "Keep", Change::Cancel).enabled(!self.saving),
-                    control(
-                        "environment-confirm",
-                        "Remove",
-                        Change::Confirm(host.profile.id),
-                    )
-                    .enabled(!self.saving),
-                ],
-                width,
-            ));
-        } else {
-            let local = heading("environment-local-title-row", "This computer").height(30);
-            if Offered::of(dock).has(SHARING) {
-                parts.push(controls(
-                    vec![
-                        local,
-                        button(
-                            "environment-sharing",
-                            "Sharing & access",
-                            edit(Edit::Section(SHARING)),
-                        )
-                        .height(34),
-                    ],
-                    width,
-                ));
-            }
-            parts.push(heading("environment-title", "Remote environments").height(30));
-            if self.unavailable {
-                parts.push(note(
-                    "environment-unavailable",
-                    "Manage SSH environments on the local owner computer.",
-                ));
-            } else {
-                if let Some(error) = &self.error {
-                    parts.push(note("environment-error", error));
-                }
-                if self.loaded {
-                    if self.hosts.is_empty() {
-                        parts.push(note("environment-empty","Add an SSH alias or user@host to forward a remote task port to this computer."));
-                    } else {
-                        let list = list_box(LIST, "Remote environments", self.rows.clone(), |id| {
-                            act(Change::Select(id))
-                        })
-                        .height(match self.hosts.len() {
-                            1 => 76,
-                            2 => 134,
-                            _ => 192,
-                        })
-                        .wrap_navigation();
-                        let key = self
-                            .hosts
-                            .iter()
-                            .position(|h| Some(h.profile.id) == self.selected)
-                            .map_or(self.keys[0], |i| self.keys[i]);
-                        parts.push(list.initial_selection(key));
-                        if let Some(host) = self.selected() {
-                            self.selected_controls(host, &mut parts, width);
-                        }
-                    }
-                    parts.push(controls(
-                        vec![
-                            control("environment-add", "Add environment", Change::Add)
-                                .enabled(!self.saving),
-                            control(REFRESH, "Refresh", Change::Refresh).enabled(!self.saving),
-                        ],
-                        width,
-                    ));
-                } else if self.error.is_some() {
-                    parts.push(control(REFRESH, "Retry", Change::Refresh));
-                } else {
-                    parts.push(note("environment-loading", "Checking environments…"));
-                }
-            }
+            return page(vec![card(self.form(form, s), s)]);
         }
-        column(parts).gap(8)
+        if let Some(host) = &self.deleting {
+            return page(vec![card(self.removal(host, s), s)]);
+        }
+        let mut parts = Vec::new();
+        if Offered::of(dock).has(SHARING) {
+            let (sharing, width) = small(
+                "environment-sharing",
+                "Sharing & access",
+                (edit(Edit::Section(SHARING)), true),
+                ButtonStyle::Outline,
+                s,
+            );
+            parts.push(card(
+                vec![Setting::new(
+                    ("environment-local-title-row", "environment-local-detail"),
+                    "This computer",
+                    "",
+                )
+                .view(Some(sharing), (width, SMALL), s)],
+                s,
+            ));
+        }
+        parts.push(card(self.remotes(s), s));
+        page(parts)
     }
 }

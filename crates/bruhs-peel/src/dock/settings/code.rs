@@ -10,7 +10,7 @@ use std::{
 };
 
 pub(super) mod projects;
-mod view;
+pub(super) mod view;
 
 pub(in crate::dock) const PROJECTS_LINK: Key = "settings-projects";
 pub(in crate::dock) const SOURCE_LINK: Key = "settings-source-control";

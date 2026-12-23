@@ -57,6 +57,7 @@ pub(super) struct Area {
     before_resize: Option<NSRect>,
     pub(super) horizontal: bool,
     active: Option<(Key, u64)>,
+    revealed: Option<Key>,
 }
 
 impl Area {
@@ -83,6 +84,9 @@ impl Area {
         }
         if let Some(style) = style {
             scrollbar::install(&scroll, style, horizontal);
+            if area.quiet {
+                scrollbar::quiet(&scroll);
+            }
         }
         parent.addSubview_positioned_relativeTo(&scroll, NSWindowOrderingMode::Below, None);
         Self {
@@ -91,6 +95,7 @@ impl Area {
             before_resize: None,
             horizontal,
             active: None,
+            revealed: None,
         }
     }
 
@@ -154,6 +159,18 @@ impl Area {
                     ));
                 }
                 self.active = Some(active);
+            }
+        } else if self.revealed != area.reveal {
+            self.revealed = area.reveal;
+            if let Some(rect) = nodes
+                .iter()
+                .find(|node| Some(node.key) == area.reveal && node.scroll == Some(area.key))
+                .map(|node| node.bounds)
+            {
+                self.page.scrollRectToVisible(NSRect::new(
+                    NSPoint::new(rect.x, rect.y),
+                    NSSize::new(rect.width, rect.height),
+                ));
             }
         }
     }

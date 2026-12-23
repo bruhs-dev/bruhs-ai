@@ -136,7 +136,15 @@ impl Sidebar {
                 Direction::Out,
                 zoom_out(current) < current,
             ),
-            label("zoom-value", &display).width(50).height(22),
+            label("zoom-value", &display)
+                .width(50)
+                .height(20)
+                .control_style(ControlStyle {
+                    text: theme.body,
+                    line_height: Some(20.),
+                    centered: true,
+                    ..Default::default()
+                }),
             step(
                 MORE,
                 "+",
@@ -154,7 +162,7 @@ impl Sidebar {
                 true,
             ));
         }
-        let heading = label("zoom-label", "Zoom").height(24);
+        let heading = parts::title("zoom-label", "Zoom");
         let row_width = if is_default(current) { 128 } else { 166 };
         let choices = row(controls)
             .gap(6)

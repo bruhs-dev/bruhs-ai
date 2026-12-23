@@ -41,7 +41,7 @@ impl Sidebar {
         });
         let mut sections = Vec::new();
         if cfg!(target_os = "macos") {
-            let heading = label("width-heading", "Chat width").height(28);
+            let heading = parts::title("width-heading", "Chat width");
             let widths = if width >= 500. {
                 row([heading, row(buttons).gap(4).width(390)])
                     .gap(8)
@@ -59,29 +59,20 @@ impl Sidebar {
                         row([label("interface-heading", "Interface")])
                             .padding_xy(14, 0)
                             .height(22),
-                        themes::sized(
-                            column([
-                                self.contrast_settings(width),
-                                #[cfg(target_os = "macos")]
-                                self.zoom_settings(width),
-                                self.wrap_settings(width),
-                            ])
-                            .padding(12)
-                            .gap(8)
-                            .background(theme.surface)
-                            .corner_radius(10),
-                        ),
+                        parts::ruled(vec![
+                            (self.contrast_settings(width - 8.), 6),
+                            #[cfg(target_os = "macos")]
+                            (self.zoom_settings(width - 32.), 8),
+                            (self.wrap_settings(width - 32.), 6),
+                        ]),
                     ])
-                    .gap(8),
+                    .gap(3),
                     self.font_settings(width),
-                    column([widths])
-                        .padding(12)
-                        .background(theme.surface)
-                        .corner_radius(10),
+                    parts::ruled(vec![(widths, 12)]),
                 ]
                 .map(themes::sized),
             )
-            .gap(18);
+            .gap(20);
         }
         sections.extend([
             label("width-heading", "Chat width").height(28),
@@ -333,7 +324,13 @@ impl Sidebar {
                 .height(1)
                 .background(appearance::pane_border(theme.window));
             let padding = if height < 520. { 6 } else { PAGE_PADDING };
-            let horizontal = if compact { 12 } else { 20 };
+            let horizontal = if cfg!(target_os = "macos") {
+                PAGE_GUTTER
+            } else if compact {
+                12
+            } else {
+                20
+            };
             let page_width =
                 (width - 2. - f64::from(rail) - 2. * f64::from(horizontal)).clamp(0., 704.);
             let page_height = height - 2. - f64::from(HEADER_HEIGHT) - 1. - 2. * f64::from(padding);
@@ -376,7 +373,10 @@ impl Sidebar {
                 }
                 self.notifications_page(page, page_width)
             } else if voice_page {
-                self.voice_page()
+                if self.dock.voice.scrolls() {
+                    lifted = Some(("settings-voice-scroll", voice::TITLE));
+                }
+                self.voice_page(page_width)
             } else if settings.providers {
                 let (page, scroll) = self.providers_page(page_width);
                 lifted = scroll;
@@ -411,6 +411,8 @@ impl Sidebar {
             } else if let Some(page) = settings.code {
                 if settings.project.is_some() {
                     lifted = Some(("settings-checkout-scroll", "Project settings"));
+                } else if cfg!(target_os = "macos") {
+                    lifted = Some(("settings-code-scroll", page.title()));
                 }
                 self.code_page(page, page_width)
             } else {
