@@ -101,3 +101,73 @@ fn opened_tool_output_sits_in_one_bordered_card_with_its_command_on_top() {
         open.text()
     );
 }
+
+fn opened(name: &str, input: serde_json::Value, output: &str, row: &str) -> TextSnapshot {
+    let (mut ui, log) = window();
+    send(&mut ui, "Question");
+    let call = ToolCall {
+        id: "one".into(),
+        tool: name.into(),
+        input,
+        text_offset: None,
+        output: None,
+        is_error: false,
+    };
+    deliver(&mut ui, &log, Event::Tool(call));
+    let result = Event::Output {
+        id: "one".into(),
+        text: output.into(),
+        error: false,
+    };
+    deliver(&mut ui, &log, result);
+    deliver(&mut ui, &log, Event::Text("Answer".into()));
+    let Control::Document { actions, .. } = &ui.node("reply").unwrap().control else {
+        panic!("missing transcript")
+    };
+    let toggle = actions
+        .iter()
+        .find(|action| action.name == format!("{row}, expand activity"))
+        .unwrap_or_else(|| panic!("missing {row}"))
+        .action
+        .clone();
+    ui.dispatch(toggle);
+    reply(&ui)
+}
+
+#[test]
+fn an_opened_edit_shows_its_changed_lines_in_one_card() {
+    let input = serde_json::json!({
+        "file_path": "src/fruit.rs",
+        "old_string": "let a = 1;\nlet b = 2;",
+        "new_string": "let a = 1;\nlet b = 3;",
+    });
+    let open = opened("Edit", input, "File updated.", "Edited src/fruit.rs");
+    assert!(
+        open.text()
+            .contains("src/fruit.rs  +1 -1\n\n  let a = 1;\n- let b = 2;\n+ let b = 3;"),
+        "opened edit has no diff: {:?}",
+        open.text()
+    );
+    let line = |label| paragraph_at(&open, label).unwrap();
+    let card = line("- let b = 2;");
+    assert!(card.decoration.is_some());
+    for label in ["  let a = 1;", "+ let b = 3;"] {
+        assert!(line(label).decoration == card.decoration);
+        assert!(line(label).first_line_inset < Some(line(label).inset));
+    }
+}
+
+#[test]
+fn an_opened_question_boxes_only_its_answer() {
+    let input = serde_json::json!({"question": "Which fruit?", "options": ["Pear", "Plum"]});
+    let open = opened("AskUserQuestion", input, "Plum", "Asked a question");
+    assert!(
+        open.text()
+            .contains("Which fruit?\nPear\nPlum\nAnswer\nPlum"),
+        "opened question has no layout: {:?}",
+        open.text()
+    );
+    let line = |label| paragraph_at(&open, label).unwrap();
+    assert!(line("Which fruit?").decoration.is_none() && line("Pear").decoration.is_none());
+    assert!(line("Answer\nPlum").decoration.is_some());
+}
