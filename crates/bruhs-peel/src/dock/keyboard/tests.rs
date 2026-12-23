@@ -1044,3 +1044,20 @@ fn keyboard_palette_chords_leave_the_project_chooser_open_and_preserve_its_query
         "Keep my draft"
     );
 }
+
+#[test]
+#[cfg(target_os = "macos")]
+fn cards_line_up_with_the_search_row() {
+    let mut ui = page();
+    ui.resize(800., 700.);
+    let list = ui.node(LIST).unwrap().bounds;
+    let search = ui.node(FILTER).unwrap().bounds;
+    let file = ui.node(FILE).unwrap().bounds;
+    let margin = f64::from(CARD_MARGIN);
+    assert_eq!(list.x + margin, search.x, "{list:?} {search:?}");
+    assert_eq!(
+        list.x + list.width - margin,
+        file.x + file.width,
+        "{list:?} {file:?}"
+    );
+}

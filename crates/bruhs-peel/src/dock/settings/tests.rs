@@ -512,3 +512,31 @@ fn settings_diagnostics_search_finds_opentelemetry_receiver_urls() {
         assert_eq!(ui.take_focus(), Some("settings-diagnostics"));
     }
 }
+
+#[test]
+#[cfg(target_os = "macos")]
+fn short_windows_scroll_the_settings_links_at_their_full_height() {
+    let mut ui = Session::with_scroll_areas(Sidebar::fixture(), 800., 560.);
+    assert!(ui.shortcut(Shortcut::character(',', false, false), Some("draft")));
+    for key in [
+        "settings-appearance",
+        "settings-inbox",
+        "settings-diagnostics",
+    ] {
+        let height = ui.node(key).unwrap().bounds.height;
+        assert!((height - 36.).abs() < 0.01, "{key} is {height} points tall");
+    }
+    let heading = ui.node("settings-code").unwrap().bounds.height;
+    assert!(
+        (heading - 16.).abs() < 0.01,
+        "heading is {heading} points tall"
+    );
+    let area = |ui: &Session<Sidebar>| {
+        ui.scroll_areas()
+            .iter()
+            .any(|area| area.key == "settings-links-scroll")
+    };
+    assert!(area(&ui));
+    assert!(ui.input("settings-search", Input::Edit("inbox".into())));
+    assert!(!area(&ui), "search results scroll themselves");
+}

@@ -48,7 +48,7 @@ impl State {
         };
         let control = overlay(fill, ink, 5);
         let mut body = vec![row([
-            spacer().width(ROW_INSET),
+            spacer().width(ROW_INSET - 1),
             label("agent-notifications-title", "Agent notifications").control_style(ControlStyle {
                 text: TextStyle {
                     font: appearance::medium(),

@@ -350,3 +350,63 @@ fn imported_settings_never_replace_settings_changed_in_peel() {
     assert_eq!(voice.settings.shortcut_mode, ShortcutMode::Hold);
     assert!(voice.saved().is_some());
 }
+
+fn scrolling(width: f64, height: f64) -> Session<Sidebar> {
+    let mut model = Sidebar::fixture();
+    model
+        .dock
+        .voice
+        .attach(None, Some(Arc::new(Fake::default())));
+    let mut ui = Session::with_scroll_areas(model, width, height);
+    assert!(ui.shortcut(Shortcut::character(',', false, false), Some("draft")));
+    assert!(ui.input(LINK, Input::Activate));
+    settle(&mut ui);
+    ui
+}
+
+#[test]
+#[cfg(target_os = "macos")]
+fn voice_page_scrolls_instead_of_squeezing_its_rows() {
+    let ui = scrolling(800., 700.);
+    for key in [
+        "voice-microphone-title",
+        "voice-row-shortcut",
+        "voice-row-destination",
+        "voice-row-language",
+    ] {
+        let height = ui.node(key).unwrap().bounds.height;
+        assert!((height - 20.).abs() < 0.01, "{key} is {height} points tall");
+    }
+    let area = ui
+        .scroll_areas()
+        .iter()
+        .find(|area| area.key == "settings-voice-scroll")
+        .expect("the Voice page scrolls");
+    assert!(area.content_height > area.viewport.height);
+}
+
+#[test]
+#[cfg(target_os = "macos")]
+fn voice_rows_put_controls_below_their_text_in_a_narrow_page() {
+    for (width, stacked) in [(1280., false), (914., false), (913., true), (800., true)] {
+        let ui = scrolling(width, 900.);
+        let title = ui.node("voice-row-destination").unwrap().bounds;
+        let control = ui.node("settings-voice-destination").unwrap().bounds;
+        assert_eq!(
+            control.y >= title.y + title.height,
+            stacked,
+            "{width}: {title:?} {control:?}"
+        );
+        if stacked {
+            assert!((control.x - title.x).abs() <= 3., "{title:?} {control:?}");
+        }
+    }
+}
+
+#[test]
+fn selects_without_an_icon_start_their_text_at_the_field_edge() {
+    let (ui, _) = page();
+    let plain = ui.node("settings-voice-destination").unwrap().bounds;
+    let icon = ui.node("settings-voice-model").unwrap().bounds;
+    assert!((plain.x - icon.x).abs() < 0.01, "{plain:?} {icon:?}");
+}

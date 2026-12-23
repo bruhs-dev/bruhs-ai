@@ -65,7 +65,7 @@ const FIELD_HEIGHT: u16 = 32;
 const TOOL_GAP: u16 = 8;
 const FIELD_PADDING: (u16, u16) = (10, 8);
 const PAGE_WIDTH: u16 = 704;
-const CARD_MARGIN: u16 = 20;
+const CARD_MARGIN: u16 = 24;
 const WIDE_CARDS: bool = cfg!(target_os = "macos");
 pub(super) const COMMAND_BASE: u64 = 100;
 

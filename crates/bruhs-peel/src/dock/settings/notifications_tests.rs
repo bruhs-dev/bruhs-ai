@@ -143,3 +143,24 @@ fn notifications_search_finds_quiet_hours_and_keeps_thread_alerts_available_offl
     assert!(ui.model().alerts.prefs.in_app);
     assert!(ui.take_alerts().is_empty());
 }
+
+#[test]
+#[cfg(target_os = "macos")]
+fn narrow_notifications_keep_full_controls_below_their_text() {
+    let mut ui = page();
+    let wide = ui.node(MODE).unwrap().bounds.width;
+    ui.resize(800., 700.);
+    let select = ui.node(MODE).unwrap().bounds;
+    assert!((select.width - wide).abs() < 0.01, "{select:?}");
+    let switch = ui.node(IN_APP).unwrap().bounds;
+    assert_eq!((switch.width, switch.height), (36., 36.));
+    for (text, control) in [
+        ("settings-desktop-alerts", MODE),
+        ("settings-in-app-alerts-detail", IN_APP),
+    ] {
+        let text = ui.node(text).unwrap().bounds;
+        let control = ui.node(control).unwrap().bounds;
+        assert!(control.y >= text.y + text.height, "{text:?} {control:?}");
+        assert!((control.x - text.x).abs() <= 3., "{text:?} {control:?}");
+    }
+}

@@ -1395,3 +1395,39 @@ fn projects_folder_search_filters_source_actions_and_restores_them_when_cleared(
     assert!(ui.input("project-filter", Input::Edit(String::new())));
     assert!(ui.node("project-clone-show").is_some());
 }
+
+#[test]
+#[cfg(target_os = "macos")]
+fn narrow_source_control_stacks_controls_and_shows_every_word() {
+    let mut model = Sidebar::fixture();
+    model.dock.code.host = Some(Host::new() as Arc<dyn CodeHost>);
+    let mut ui = Session::with_scroll_areas(model, 800., 700.);
+    settings(&mut ui);
+    assert!(ui.input(SOURCE_LINK, Input::Activate));
+    let detail = ui.node("settings-credits-detail").unwrap().bounds;
+    assert!((detail.height - 80.).abs() < 0.01, "{detail:?}");
+    for (text, control) in [
+        ("settings-auto-pull-detail", "settings-auto-pull"),
+        ("settings-credits-detail", "settings-delivery-credits"),
+        ("settings-merge-detail", "settings-delivery-merge"),
+    ] {
+        let text = ui.node(text).unwrap().bounds;
+        let node = ui.node(control).unwrap();
+        assert!(
+            node.bounds.y >= text.y + text.height,
+            "{control} sits beside its text: {text:?} {:?}",
+            node.bounds
+        );
+        if let Control::Label { .. } = &node.control {
+            let letters =
+                bruhs_models::num::ToFloatLossy::to_f64_lossy(node.control.name().chars().count());
+            assert!(node.bounds.width >= 7.8 * letters, "{control} is clipped");
+        }
+    }
+    let area = ui
+        .scroll_areas()
+        .iter()
+        .find(|area| area.key == "settings-code-scroll")
+        .expect("Source control scrolls");
+    assert!(area.content_height > area.viewport.height);
+}

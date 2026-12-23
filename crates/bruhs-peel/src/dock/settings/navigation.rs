@@ -95,12 +95,17 @@ impl Settings {
                     },
                     ..Default::default()
                 };
-                let icon = appearance::icon(path, "").bytes;
+                let icon = if rail {
+                    appearance::icon(path, "").bytes
+                } else {
+                    voice::tinted(path, peel::Rgb::from_hex(palette.text[3]))
+                };
                 let item = if rail {
                     item.width(112).icon(icon)
                 } else {
                     style.leading = true;
                     style.svg = Some(icon);
+                    style.preserve_svg_color = true;
                     style.svg_size = Some(16);
                     style.svg_spacing = LINK_ICON_GAP;
                     style.text_padding = Some((LINK_INSET, 0));
@@ -188,7 +193,7 @@ impl Settings {
                 content.push(link(
                     "settings-devices",
                     "Devices",
-                    icons::MONITOR,
+                    icons::SMARTPHONE,
                     DEVICES,
                     self.devices.is_some(),
                 ));
@@ -231,7 +236,7 @@ impl Settings {
                 content.push(link(
                     "settings-environments",
                     "Environments",
-                    icons::MONITOR,
+                    icons::SERVER,
                     ENVIRONMENTS,
                     self.environments.is_some(),
                 ));
@@ -240,7 +245,7 @@ impl Settings {
                 content.push(link(
                     sharing::LINK,
                     sharing::TITLE,
-                    icons::SMARTPHONE,
+                    icons::SHIELD_CHECK,
                     SHARING,
                     self.sharing.is_some(),
                 ));
@@ -267,7 +272,7 @@ impl Settings {
                 content.push(link(
                     "settings-meetings",
                     "Meetings",
-                    icons::CALENDAR,
+                    icons::MIC,
                     MEETINGS,
                     self.meetings.is_some(),
                 ));
@@ -330,12 +335,16 @@ impl Settings {
         let rule = spacer()
             .height(1)
             .background(appearance::pane_border(appearance::sidebar()));
-        column([
-            header,
-            rule,
-            column(content).padding(8).center_items().gap(2),
-        ])
-        .gap(0)
-        .background(appearance::sidebar())
+        let links = column(content).padding(8).center_items().gap(2);
+        let links = if self.query.trim().is_empty() {
+            links
+                .scroll_y_fit("settings-links-scroll")
+                .scroll_label("Settings sections")
+        } else {
+            links
+        };
+        column([header, rule, links])
+            .gap(0)
+            .background(appearance::sidebar())
     }
 }

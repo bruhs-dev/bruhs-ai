@@ -333,7 +333,13 @@ impl Sidebar {
                 .height(1)
                 .background(appearance::pane_border(theme.window));
             let padding = if height < 520. { 6 } else { PAGE_PADDING };
-            let horizontal = if compact { 12 } else { 20 };
+            let horizontal = if cfg!(target_os = "macos") {
+                PAGE_GUTTER
+            } else if compact {
+                12
+            } else {
+                20
+            };
             let page_width =
                 (width - 2. - f64::from(rail) - 2. * f64::from(horizontal)).clamp(0., 704.);
             let page_height = height - 2. - f64::from(HEADER_HEIGHT) - 1. - 2. * f64::from(padding);
@@ -376,7 +382,10 @@ impl Sidebar {
                 }
                 self.notifications_page(page, page_width)
             } else if voice_page {
-                self.voice_page()
+                if self.dock.voice.scrolls() {
+                    lifted = Some(("settings-voice-scroll", voice::TITLE));
+                }
+                self.voice_page(page_width)
             } else if settings.providers {
                 let (page, scroll) = self.providers_page(page_width);
                 lifted = scroll;
@@ -411,6 +420,8 @@ impl Sidebar {
             } else if let Some(page) = settings.code {
                 if settings.project.is_some() {
                     lifted = Some(("settings-checkout-scroll", "Project settings"));
+                } else if cfg!(target_os = "macos") {
+                    lifted = Some(("settings-code-scroll", page.title()));
                 }
                 self.code_page(page, page_width)
             } else {
