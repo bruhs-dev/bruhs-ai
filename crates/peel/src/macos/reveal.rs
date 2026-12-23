@@ -22,6 +22,7 @@ impl Icon {
         use objc2::Message;
         let image = super::style::svg(svg, false, size, 0, 0)?;
         press.setImagePosition(objc2_app_kit::NSCellImagePosition::ImageOnly);
+        press.setImage(None);
         Some(Self {
             press: press.retain(),
             image,
@@ -371,6 +372,28 @@ mod tests {
             repaint_from(Some((&old, None)), &same, None, Some(0)),
             Some(0)
         );
+    }
+
+    #[test]
+    fn an_icon_whose_first_paint_is_already_hovered_shows_its_image_and_hint() {
+        use objc2_app_kit::{NSAccessibility, NSButton};
+        use objc2_foundation::{MainThreadMarker, NSString};
+        const SVG: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><rect width="24" height="24"/></svg>"#;
+
+        // SAFETY: This test creates, uses and drops one unmounted button on one thread.
+        let press = NSButton::new(unsafe { MainThreadMarker::new_unchecked() });
+        press.setAccessibilityLabel(Some(&NSString::from_str("Copy response")));
+        let icon = Icon::new(&press, 0..4, SVG, 14).expect("icon");
+        icon.show(true);
+        assert!(
+            press.image().is_some_and(|image| image == icon.image),
+            "the hovered icon is not drawn"
+        );
+        assert_eq!(press.toolTip().unwrap().to_string(), "Copy response");
+        icon.show(false);
+        assert!(press.image().is_none() && press.toolTip().is_none());
+        icon.show(true);
+        assert!(press.image().is_some() && press.toolTip().is_some());
     }
 
     #[test]

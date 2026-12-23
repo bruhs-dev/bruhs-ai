@@ -44,6 +44,20 @@ pub struct Paragraph {
     pub run_padding: u16,
     /// Lines AppKit draws beside the paragraph to group it with its neighbors.
     pub guides: [Option<Guide>; 2],
+    /// A line AppKit draws across the column near the paragraph's first line.
+    pub separator: Option<Separator>,
+}
+
+/// A horizontal line one point thick, from `inset` to `end_inset` points
+/// inside the text column. Its top is `offset` points below the top of the
+/// first line of text, or above it when negative. It is drawn over a backdrop,
+/// is not part of the text and takes no clicks.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Separator {
+    pub color: crate::Rgb,
+    pub inset: u16,
+    pub end_inset: u16,
+    pub offset: i16,
 }
 
 /// A vertical line one point wide, `inset` points into the text column. It

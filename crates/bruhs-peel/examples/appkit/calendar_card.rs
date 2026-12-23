@@ -237,6 +237,31 @@ fn over_caption(w: &objc2_app_kit::NSWindow, key: &str, drag: f64) {
     }
     mouse(NSEventType::LeftMouseUp, drag);
 }
+fn scroll_to_hour(w: &objc2_app_kit::NSWindow, hour: usize) {
+    use objc2_app_kit::{NSEvent, NSEventType};
+    use objc2_foundation::NSPoint;
+    let track = control(w, "calendar-time-scroll");
+    let frame = track.convertRect_toView(track.bounds(), None);
+    let pointer = |kind, y| {
+        let point = NSPoint::new(frame.origin.x + 8., frame.origin.y + frame.size.height - y);
+        let event = NSEvent::mouseEventWithType_location_modifierFlags_timestamp_windowNumber_context_eventNumber_clickCount_pressure(
+            kind, point, NSEventModifierFlags::empty(), 0., w.windowNumber(), None, 1, 1, 1.,
+        )
+        .expect("hour scrollbar pointer");
+        w.sendEvent(&event);
+    };
+    let above = |hour| (0..hour).any(|at| find_control(w, &format!("hour-{at}")).is_some());
+    let mut y = 8.;
+    pointer(NSEventType::LeftMouseDown, y);
+    control(w, "hour-0");
+    while above(hour) && y < frame.size.height {
+        y += 1.;
+        pointer(NSEventType::LeftMouseDragged, y);
+    }
+    pointer(NSEventType::LeftMouseUp, y);
+    control(w, &format!("hour-{hour}"));
+}
+
 fn check_grid(w: &objc2_app_kit::NSWindow, dir: &std::path::Path) {
     use objc2_app_kit::NSTableView;
     let escape = || send_key(w, "\u{1b}", 53, NSEventModifierFlags::empty());
@@ -251,6 +276,7 @@ fn check_grid(w: &objc2_app_kit::NSWindow, dir: &std::path::Path) {
     };
     assert!(find_control(w, "agenda-list").is_none());
     assert_eq!(label("calendar-grid-events"), "Events and tasks");
+    scroll_to_hour(w, 8);
     press(w, "calendar-next");
     control(w, "calendar-all-day-label");
     assert!(find_control(w, "block-0-0").is_none());

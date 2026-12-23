@@ -31,7 +31,16 @@ pub fn timed_wake() -> std::io::Result<()> {
             let text: &NSText = &editor;
             text.setSelectedRange(NSRange::new(5, 2));
         }
-        assert_eq!(rows.numberOfRows(), if after { 2 } else { 1 });
+        let snoozed = crate::shelves::header(&rows, "Snoozed").map(|(row, _)| row);
+        assert_eq!(snoozed, if after { None } else { Some(1) });
+        assert_eq!(rows.numberOfRows(), 2);
+        assert_eq!(
+            crate::row_actions::row_titled(&rows, "Current"),
+            isize::from(after)
+        );
+        if after {
+            assert_eq!(crate::row_actions::row_titled(&rows, "Wake"), 0);
+        }
         assert_eq!(rows.selectedRow(), isize::from(after));
         assert!(window.firstResponder().as_deref() == Some(&*editor));
         let text: &NSText = &editor;

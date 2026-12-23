@@ -84,9 +84,7 @@ impl Store {
         let window = test_window();
         match step {
             Step::Apps => {
-                press(&window, "apps");
-                send_key(&window, "\u{f700}", 126, Mod::Function);
-                enter(&window);
+                super::board_library::launch(&window);
                 Some(Step::Catalog)
             }
             Step::Catalog => {

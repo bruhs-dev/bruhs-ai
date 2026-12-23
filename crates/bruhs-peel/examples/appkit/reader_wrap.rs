@@ -262,6 +262,11 @@ fn step(index: usize) {
                 last().x < view.bounds().size.width - view.textContainerInset().width,
                 "cannot reach last glyph"
             );
+            let controls = button("wrap-snippet-0").frame();
+            assert!(
+                controls.origin.y < first().y + 10. && last().x + 8. < controls.origin.x,
+                "the first line ends under the controls"
+            );
             check();
             // SAFETY: This attached button accepts a nil sender.
             unsafe { action.performClick(None) };

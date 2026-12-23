@@ -51,3 +51,53 @@ fn guide_lines_join_group_members_and_opened_thinking_without_entering_the_text(
         .text()
         .contains("Thought process\nFirst.\nSecond.\nAnswer\nRan 2 commands"));
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn opened_tool_output_sits_in_one_bordered_card_with_its_command_on_top() {
+    let (mut ui, log) = window();
+    send(&mut ui, "Question");
+    deliver(&mut ui, &log, tool("one", "ls"));
+    deliver(
+        &mut ui,
+        &log,
+        Event::Output {
+            id: "one".into(),
+            text: "First file\n\nLast file\n".into(),
+            error: false,
+        },
+    );
+    deliver(&mut ui, &log, Event::Text("Answer".into()));
+    let Control::Document { actions, .. } = &ui.node("reply").unwrap().control else {
+        panic!("missing transcript")
+    };
+    let row = actions
+        .iter()
+        .find(|action| action.name == "Ran ls, expand activity")
+        .expect("tool action")
+        .action
+        .clone();
+    ui.dispatch(row);
+    let open = reply(&ui);
+    let line = |label| paragraph_at(&open, label).unwrap();
+    let (title, body, row) = (line("$ ls"), line("First file"), line("Ran ls"));
+    assert!(
+        matches!(
+            body.decoration,
+            Some(peel::TextDecoration::Background {
+                border: Some(_),
+                ..
+            })
+        ),
+        "opened output has no card"
+    );
+    assert!(title.decoration == body.decoration && line("Last file").decoration == body.decoration);
+    assert!(title.inset == body.inset && body.inset > row.inset);
+    assert!(title.before > 0 && body.before == 0 && line("Last file").after > body.after);
+    assert!(
+        open.text()
+            .contains("Ran ls\n$ ls\n\nFirst file\n\nLast file"),
+        "{}",
+        open.text()
+    );
+}

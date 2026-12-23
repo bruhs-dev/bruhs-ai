@@ -20,29 +20,29 @@ fn action(w: &NSWindow, key: &str) -> Retained<NSButton> {
         .expect("snippet action")
 }
 
-pub(super) fn check(w: &NSWindow, view: &NSTextView, inline: bool) {
+pub(super) fn check(w: &NSWindow, view: &NSTextView) {
     let text = view.string().to_string();
     let start = text.find(LINE).expect("first code line");
     let units = text[..start].encode_utf16().count();
     // SAFETY: The attached manager owns this first glyph. No effective range is requested.
-    let (glyphs, line, first) = unsafe {
+    let (glyphs, line) = unsafe {
         let layout = view.layoutManager().expect("transcript layout");
         let at = layout.glyphIndexForCharacterAtIndex(units);
-        let first = layout.boundingRectForGlyphRange_inTextContainer(
-            NSRange::new(at, 1),
-            &view.textContainer().expect("text container"),
-        );
         let used =
             layout.lineFragmentUsedRectForGlyphAtIndex_effectiveRange(at, std::ptr::null_mut());
         let line = layout.lineFragmentRectForGlyphAtIndex_effectiveRange(at, std::ptr::null_mut());
-        (used, line, first)
+        (used, line)
     };
     let origin = view.textContainerOrigin();
     let code_right = origin.x + glyphs.origin.x + glyphs.size.width;
     let y = origin.y + line.origin.y;
     let copy = action(w, "copy-snippet-0");
     let wrap = action(w, "wrap-snippet-0");
-    println!("Snippet inline={inline} source edge {code_right}, line {y}, glyphs {glyphs:?}, Copy {:?}, Wrap {:?}",copy.frame(),wrap.frame());
+    println!(
+        "Snippet source edge {code_right}, line {y}, glyphs {glyphs:?}, Copy {:?}, Wrap {:?}",
+        copy.frame(),
+        wrap.frame()
+    );
     let children = view.accessibilityChildren().expect("transcript actions");
     for button in [&copy, &wrap] {
         let cell = button.cell().expect("action cell");
@@ -66,26 +66,20 @@ pub(super) fn check(w: &NSWindow, view: &NSTextView, inline: bool) {
         );
         let frame = button.frame();
         assert!(!button.isHidden() && frame.size.height >= 24.);
-        if inline {
-            assert!(frame.origin.x >= code_right + 8., "button overlaps source");
-            assert!(frame.origin.y <= y && frame.origin.y + frame.size.height > y + 10.);
-            let point = button.convertPoint_toView(
-                NSPoint::new(frame.size.width / 2., frame.size.height / 2.),
-                None,
-            );
-            let hit = w
-                .contentView()
-                .expect("content")
-                .hitTest(point)
-                .expect("action hit");
-            assert!(hit.isDescendantOf(button), "wrong snippet hit");
-        } else {
-            assert!((frame.origin.y + frame.size.height - (origin.y + first.origin.y)).abs() < 2.);
-        }
+        assert!(frame.origin.x >= code_right + 8., "button overlaps source");
+        assert!(frame.origin.y <= y && frame.origin.y + frame.size.height > y + 10.);
+        let point = button.convertPoint_toView(
+            NSPoint::new(frame.size.width / 2., frame.size.height / 2.),
+            None,
+        );
+        let hit = w
+            .contentView()
+            .expect("content")
+            .hitTest(point)
+            .expect("action hit");
+        assert!(hit.isDescendantOf(button), "wrong snippet hit");
     }
-    if inline {
-        assert!(wrap.frame().origin.x + wrap.frame().size.width <= copy.frame().origin.x);
-    }
+    assert!(wrap.frame().origin.x + wrap.frame().size.width <= copy.frame().origin.x);
 }
 
 pub(super) fn press_wrap(w: &NSWindow) {

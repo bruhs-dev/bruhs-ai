@@ -13,6 +13,7 @@ use objc2_foundation::{
 };
 
 mod guides;
+mod separators;
 
 const KEY: &str = "PeelDecoration";
 const CHIP: &str = "PeelChip";
@@ -205,6 +206,7 @@ fn decode(value: &str) -> Option<Shape> {
 
 pub(super) fn mark(storage: &NSTextStorage, range: NSRange, layout: &Paragraph) {
     guides::mark(storage, range, layout);
+    separators::mark(storage, range, layout);
     let Some(value) = encode(layout) else { return };
     // SAFETY: A private string attribute on a range just inserted in this storage.
     unsafe {
@@ -468,7 +470,10 @@ impl Geometry<'_> {
                 let before = style_at(self.storage, chars.location)
                     .map_or(0., |style| style.paragraphSpacingBefore());
                 let top = first.origin.y + (before - header).max(0.) - py;
-                let bottom = last.origin.y + last.size.height + py;
+                let after = style_at(self.storage, chars.location + chars.length - 1)
+                    .filter(|_| chars.location + chars.length < self.storage.length())
+                    .map_or(0., |style| style.paragraphSpacing());
+                let bottom = last.origin.y + last.size.height - after + py;
                 (left, top, end - left, bottom - top, radius)
             }
             Shape::Rule { gap, .. } => {
@@ -723,6 +728,7 @@ pub(super) fn draw(view: &NSTextView, dirty: NSRect) {
             path.stroke();
         }
     }
+    separators::draw(&geometry, NSRange::new(start, end - start), dirty);
     for (range, fill, padding) in chips(&storage, NSRange::new(start, end - start)) {
         if range.location + range.length < start_line {
             continue;

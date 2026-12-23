@@ -1,5 +1,7 @@
 #[path = "transcript/matched.rs"]
 mod matched;
+#[path = "transcript/opened.rs"]
+mod opened;
 #[path = "transcript/reading.rs"]
 mod reading;
 #[path = "transcript/snippet.rs"]
@@ -233,7 +235,7 @@ impl Driver {
                 );
                 if !long {
                     save("progress");
-                    snippet::check(w, &view, true);
+                    snippet::check(w, &view);
                     let thought = action("Thought process, expand activity");
                     let frame = thought.convertRect_toView(thought.bounds(), Some(&view));
                     let previous = self.thinking_y.get().expect("pending row");
@@ -271,7 +273,7 @@ impl Driver {
                     return Some(6);
                 }
                 save("activity");
-                snippet::check(w, &view, true);
+                snippet::check(w, &view);
                 if resize {
                     assert!(w.makeFirstResponder(Some(&view)));
                     view.setSelectedRange(select());
@@ -391,6 +393,7 @@ impl Driver {
                 let hint = "Review the fruit counter.\nDouble click to rename";
                 assert_eq!(label("title"), hint);
                 assert_eq!(title.toolTip().expect("title tooltip").to_string(), hint);
+                super::turns::hover_reply(w, "Review the fruit counter.");
                 save("done");
                 let summary = if automatic {
                     "Read 1 file, ran 1 command and used 1 tool, expand activity"
@@ -488,7 +491,7 @@ impl Driver {
             10..=12 => {
                 assert_eq!(view.selectedRange(), select());
                 assert_eq!(label("wrap-snippet-0"), "Unwrap Rust code");
-                snippet::check(w, &view, i != 11);
+                snippet::check(w, &view);
                 if i == 12 {
                     #[cfg(feature = "test-support")]
                     snippet::copy(w, &view);
@@ -496,7 +499,7 @@ impl Driver {
                     save("restored");
                     return None;
                 }
-                save(if i == 10 { "before-resize" } else { "stacked" });
+                save(if i == 10 { "before-resize" } else { "narrow" });
                 w.setContentSize(objc2_foundation::NSSize::new(
                     if i == 10 { 680. } else { 1280. },
                     720.,
@@ -553,6 +556,11 @@ pub(super) fn run(output: PathBuf, scene: String) -> std::io::Result<()> {
     } else {
         (680, 720)
     };
+    if scene.ends_with("-open") {
+        peel::assume_key_window(true);
+        schedule_driver(false, move || opened::run(root, output, scene));
+        return peel::run("Peel checks", width, height, model);
+    }
     let driver = Driver {
         root,
         output,

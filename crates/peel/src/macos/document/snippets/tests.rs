@@ -114,10 +114,14 @@ fn reply_snippet_controls_fit_beside_source_without_moving_the_first_line() {
     for partial in [true, false] {
         assert_eq!(header(420., code, partial), 0., "partial {partial}");
         assert_eq!(header(220., code, partial), stacked, "partial {partial}");
-        assert_eq!(header(420., &code.repeat(8), partial), stacked);
-        assert_eq!(header(4000., &code.repeat(16), partial), stacked);
+        assert_eq!(header(420., &code.repeat(8), partial), 0.);
+        assert_eq!(header(4000., &code.repeat(16), partial), 0.);
+        assert_eq!(header(220., &code.repeat(8), partial), stacked);
+        assert_eq!(header(420., &format!("\t{code}"), partial), 0.);
+        for reversed in ["let تفاح = 7;", "let אשכולית = 7;", "\u{202e}let"] {
+            assert_eq!(header(420., reversed, partial), stacked, "{reversed}");
+        }
     }
-    assert_eq!(header(420., "let تفاح = 7;", false), stacked);
     assert_eq!(header(420., &format!("{code}\nlet count = 7;"), true), 0.);
 
     let stages = [
@@ -154,5 +158,89 @@ fn reply_snippet_controls_fit_beside_source_without_moving_the_first_line() {
             );
         }
         assert_eq!(page.storage.string().to_string(), stages[4].0);
+    }
+}
+
+#[test]
+fn long_first_code_line_stays_put_and_clear_of_the_controls_while_streaming() {
+    use crate::{Paragraph, Rgb, TextBuffer, TextDecoration};
+    use objc2_app_kit::{NSLayoutManager, NSTextStorage};
+    use objc2_foundation::MainThreadMarker;
+
+    const INSET: f64 = 17.;
+    const PADDING: f64 = 5.;
+    let style = TextStyle {
+        size: 12,
+        ..TextStyle::default()
+    };
+    let panel = |code: &str, wrap: bool| {
+        let mut text = TextBuffer::default();
+        text.set_paragraph(Some(Paragraph {
+            inset: 17,
+            end_inset: 17,
+            line_height: 19,
+            decoration: Some(TextDecoration::Background {
+                color: Rgb(28, 25, 22),
+                radius: 14,
+                padding_x: 13,
+                padding_y: 10,
+                border: None,
+            }),
+            ..Paragraph::default()
+        }));
+        text.push_snippet_with_status(wrap, true, "Rust", code, style, []);
+        text.snapshot()
+    };
+    let word = "let orange = 7; ";
+    for (width, wrap) in [(420., false), (420., true), (740., false), (740., true)] {
+        // SAFETY: This test creates, uses and drops the text system on one thread and mounts no view.
+        let mtm = unsafe { MainThreadMarker::new_unchecked() };
+        let storage = NSTextStorage::new();
+        let layout = NSLayoutManager::new();
+        let container = flow::container(mtm, NSSize::new(width, 0.), &panel(word, wrap));
+        container.setLineFragmentPadding(PADDING);
+        layout.addTextContainer(&container);
+        storage.addLayoutManager(&layout);
+        let mut shown = 0;
+        for words in 1..=16 {
+            let code = word.repeat(words);
+            let next = panel(&code, wrap);
+            flow::replace(&container, &next);
+            apple_text::update(&storage, &next, (shown > 0).then_some((shown, shown)), None);
+            shown = code.len();
+            let block = next.snippet_at(0).expect("snippet");
+            let line = |at| {
+                let glyph = layout.glyphIndexForCharacterAtIndex(at);
+                // SAFETY: The index is inside the storage and no effective range is requested.
+                unsafe {
+                    layout.lineFragmentUsedRectForGlyphAtIndex_effectiveRange(
+                        glyph,
+                        std::ptr::null_mut(),
+                    )
+                }
+            };
+            let first = line(0);
+            assert_eq!(first.origin.y, 0., "{words} words moved the first line");
+            let right = width - PADDING - INSET;
+            let edge = right - reserved(&storage, &block);
+            assert!(edge < right - 150., "controls have no room at {width}");
+            let end = first.origin.x + first.size.width - PADDING;
+            let last = line(shown - 1);
+            if wrap {
+                assert!(end <= edge + 0.5, "code at {end} runs under {edge}");
+                assert!(last.origin.x + last.size.width - PADDING <= right + 0.5);
+                if words == 1 || words == 16 {
+                    assert_eq!(last.origin.y > 0., words == 16, "{words} words");
+                }
+            } else {
+                assert_eq!(last.origin.y, 0., "unwrapped code broke");
+                let reach = flow::extent(&layout, &block) - right;
+                assert!(
+                    (reach - (end - edge)).abs() < 0.5,
+                    "scrolling {reach} leaves the end at {}",
+                    end - reach
+                );
+            }
+        }
     }
 }

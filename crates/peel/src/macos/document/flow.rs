@@ -85,6 +85,11 @@ define_class!(
                 if !choice.wrap && rect.size.width > 0. {
                     rect.origin.x -= choice.x;
                     rect.size.width = 10_000_000.;
+                } else if index == block.utf16.start && rect.size.width > 0. {
+                    // SAFETY: The manager and its storage own this container during layout.
+                    let controls = unsafe { self.layoutManager() }
+                        .map_or(0., |layout| beside(&layout, &block));
+                    rect.size.width = (rect.size.width - controls).max(1.);
                 }
             }
             rect
@@ -97,6 +102,25 @@ fn columns(view: &NSTextView) -> Option<Retained<Columns>> {
     unsafe { view.textContainer() }?.downcast().ok()
 }
 
+pub(super) fn container(
+    mtm: objc2::MainThreadMarker,
+    size: NSSize,
+    text: &TextSnapshot,
+) -> Retained<NSTextContainer> {
+    let mut lines = Lines::default();
+    lines.update(text);
+    let object = Columns::alloc(mtm).set_ivars(RefCell::new(lines));
+    // SAFETY: The NSTextContainer designated initializer receives a finite size.
+    let container: Retained<Columns> = unsafe { msg_send![super(object), initWithSize: size] };
+    Retained::into_super(container)
+}
+
+#[cfg(test)]
+pub(super) fn replace(container: &NSTextContainer, text: &TextSnapshot) {
+    let columns = container.downcast_ref::<Columns>().expect("code columns");
+    columns.ivars().borrow_mut().update(text);
+}
+
 pub(super) fn sync(view: &NSTextView, next: &TextSnapshot) {
     if let Some(columns) = columns(view) {
         columns.ivars().borrow_mut().update(next);
@@ -105,12 +129,7 @@ pub(super) fn sync(view: &NSTextView, next: &TextSnapshot) {
         let Some(previous) = (unsafe { view.textContainer() }) else {
             return;
         };
-        let mut lines = Lines::default();
-        lines.update(next);
-        let object = Columns::alloc(view.mtm()).set_ivars(RefCell::new(lines));
-        // SAFETY: The NSTextContainer designated initializer receives its original finite size.
-        let container: Retained<Columns> =
-            unsafe { msg_send![super(object),initWithSize: previous.size()] };
+        let container = container(view.mtm(), previous.size(), next);
         container.setWidthTracksTextView(previous.widthTracksTextView());
         container.setHeightTracksTextView(previous.heightTracksTextView());
         container.setLineFragmentPadding(previous.lineFragmentPadding());
@@ -188,16 +207,27 @@ pub(super) fn toggle(view: &NSTextView, block: &Snippet) {
     snippets::place(view);
 }
 
-fn extent(layout: &NSLayoutManager, block: &Snippet) -> f64 {
+fn beside(layout: &NSLayoutManager, block: &Snippet) -> f64 {
+    // SAFETY: The manager's storage is read synchronously on the thread that lays it out.
+    unsafe { layout.textStorage() }.map_or(0., |storage| snippets::reserved(&storage, block))
+}
+
+pub(super) fn extent(layout: &NSLayoutManager, block: &Snippet) -> f64 {
+    let mut controls = beside(layout, block);
     let mut at = layout.glyphIndexForCharacterAtIndex(block.utf16.start);
     let last = layout.glyphIndexForCharacterAtIndex(block.utf16.end - 1);
+    let padding = layout
+        .textContainers()
+        .firstObject()
+        .map_or(0., |container| container.lineFragmentPadding());
     let mut right = 0f64;
     while at <= last {
         let mut range = NSRange::new(0, 0);
         // SAFETY: Both endpoints are in the current snippet. The out parameter lives through this call.
         let used =
             unsafe { layout.lineFragmentUsedRectForGlyphAtIndex_effectiveRange(at, &mut range) };
-        right = right.max(used.origin.x + used.size.width);
+        right = right.max(used.origin.x + used.size.width - padding + controls);
+        controls = 0.;
         let next = range.location + range.length;
         if next <= at {
             break;
@@ -306,6 +336,14 @@ pub(super) fn margins(view: &NSTextView, rect: NSRect) -> Option<Retained<NSBezi
             NSPoint::new(right, top),
             NSSize::new(view.bounds().size.width - right, height),
         ));
+        if first <= block.utf16.start {
+            let controls = beside(&layout, &block);
+            let row = line(&layout, block.utf16.start);
+            path.appendBezierPathWithRect(NSRect::new(
+                NSPoint::new(right - controls, row.origin.y + origin.y),
+                NSSize::new(controls, row.size.height),
+            ));
+        }
     };
     if let Some(block) = text
         .snippet_at(first)
@@ -454,8 +492,12 @@ pub(super) fn reveal(view: &NSTextView, range: NSRange) {
         return;
     };
     let left = container.lineFragmentPadding() + f64::from(block.inset);
-    let right =
+    let mut right =
         container.size().width - container.lineFragmentPadding() - f64::from(block.end_inset);
+    let limit = (extent(&layout, &block) + choice.x - right).max(0.);
+    if line(&layout, range.location).origin.y == line(&layout, block.utf16.start).origin.y {
+        right -= beside(&layout, &block);
+    }
     let start = layout.glyphIndexForCharacterAtIndex(range.location);
     let pos = layout.locationForGlyphAtIndex(start).x - choice.x;
     let last = (range.location + range.length.saturating_sub(1)).min(block.utf16.end - 1);
@@ -465,7 +507,6 @@ pub(super) fn reveal(view: &NSTextView, range: NSRange) {
         - choice.x
         + f64::from(block.style.size);
     if pos < left || end > right {
-        let limit = (extent(&layout, &block) + choice.x - right).max(0.);
         seek(
             view,
             block.utf16.start,
