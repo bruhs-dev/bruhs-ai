@@ -186,7 +186,11 @@ impl Sidebar {
         let hide = if available < 79. + 28. {
             hide.icon(appearance::icon(icons::EYE, "").bytes).width(28)
         } else if mac_bar {
-            hide.width(79)
+            hide.width(if available >= 92. + 28. && !split {
+                92
+            } else {
+                79
+            })
         } else {
             hide
         };

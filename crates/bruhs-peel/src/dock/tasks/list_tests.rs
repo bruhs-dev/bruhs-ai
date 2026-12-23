@@ -125,7 +125,9 @@ fn an_untouched_task_list_highlights_no_task_until_one_opens() {
     assert!(ui.input("task-create", Input::Activate));
     let selected = |ui: &Session<Sidebar>| match &ui.node("task-list").unwrap().control {
         Control::List {
-            active, auto_select, ..
+            active,
+            auto_select,
+            ..
         } => (*active, *auto_select),
         _ => panic!("expected the task list"),
     };
@@ -133,4 +135,16 @@ fn an_untouched_task_list_highlights_no_task_until_one_opens() {
     assert!(ui.input("task-list", Input::Down));
     assert!(ui.input("task-list", Input::Activate));
     assert!(ui.node("task-detail-title").is_some());
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn a_compact_task_bar_leaves_room_around_open_only() {
+    let mut ui = Session::with_scroll_areas(Sidebar::fixture(), 800., 700.);
+    assert!(ui.input("apps", Input::Activate));
+    assert!(ui.input("apps-list", Input::Open(1)));
+    let open_only = ui.node("task-hide").unwrap().bounds;
+    let create = ui.node("task-new").unwrap().bounds;
+    assert_eq!(open_only.width, 92.);
+    assert!(open_only.x + open_only.width <= create.x);
 }
