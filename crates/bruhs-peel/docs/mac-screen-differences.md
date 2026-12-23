@@ -12,10 +12,12 @@ image or raise a limit to make a comparison pass. Chat has
 |-|-|-|-|
 | Settings links in a short window | Scroll without a bar | Show a scroll bar while the pointer is over them | People can see that more pages follow |
 | Task rows | A status dot | A checkbox | A task can be completed from the list, by keyboard and in VoiceOver |
-| Tasks below 820 points | No search field | **Search tasks** above the list | Search stays available beside open details |
+| Tasks below 820 points | No search field | **Search tasks** in the toolbar, or above the list when the heading leaves less than 120 points | Search stays available beside open details |
 | Task list beside details | Columns run under the details | Titles only | Every title stays readable |
 | Task sidebar | No link back | A **Chat** link | Chat stays one press away |
 | Review toolbar | No whitespace button | A **¶** button | Whitespace changes can be shown |
+| Task board columns | As wide as the average column's longest title | The same, up to 400 points, and 190 in windows with less than 480 points for the board | One long title cannot push the other columns out of reach |
+| Task delete dialog in a short window | Details keep their place | Details scroll to **Due date** | Closing its calendar returns focus there and shows it |
 | Vault while loading | **Secret providers** opens | The row waits | Its settings need the loaded vault |
 | Settings links in a short window | Stop at the row's edge | Scroll 4 points further | The focus ring stays visible |
 
@@ -40,12 +42,25 @@ shortcuts**. They make GPUI's compact Environments page taller.
   still names the last app, and GPUI's shows **Apps** and a selected gear.
 - Vault is captured while it loads in both apps, because its entries come from a
   running owner app. Environments uses an empty synthetic list.
-- Providers are captured during the first check. Peel offers **Add provider** after
-  that check finishes.
+- Providers are captured during the first check. Peel shows **Add provider** disabled
+  until that check finishes, because the installed agents are not known yet.
 - With nothing saved, Peel starts dark and GPUI follows the system. The fixture saves
   **System** for both.
 - The Keyboard shortcuts file button is disabled in Peel's fixture, which has no
   shortcuts file.
+
+## Left to the shared renderer
+
+These come from the native controls every screen uses. Do not offset one page to
+hide them.
+
+- AppKit table cells ignore `line_height`, so the second line of a board card sits
+  5 points higher than GPUI's. The card keeps GPUI's height.
+- AppKit labels start their text 2 points in, and sit 1 to 2 points higher in their box.
+- AppKit ignores `svg_spacing` when an icon sits above its title, as on **Add theme**.
+- Small outlined buttons are 2 points narrower than GPUI's, and their icons are
+  12 points instead of 14.
+- A two-line label that is cut short shows no ellipsis.
 
 ## Half points
 
