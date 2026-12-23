@@ -1,7 +1,7 @@
+use super::scroll::{Extent, Spec};
 use super::{
     scrollbar, Background, Band, Control, Key, Kind, Placement, Rect, ScrollArea, View, WheelTarget,
 };
-use super::scroll::{Extent, Spec};
 impl<A> View<A> {
     /// Keep the row at least `width` points wide in a horizontal scroll area.
     /// On hosts without horizontal scrolling and inside another scroll area,

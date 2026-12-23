@@ -1,4 +1,3 @@
-//! Card rows and controls shared by Settings pages.
 use super::*;
 pub(super) use code::view::{
     icon_button, page, switch_with, text, Setting, CONTENT, CONTROL_WIDTH, LINE, OPTION_HEIGHT,
@@ -17,7 +16,6 @@ const HEADING: u16 = 20;
 const DETAIL_GAP: u16 = 2;
 const CARD_GAP: u16 = 7;
 
-/// Card styling for a page this wide. Narrow pages put controls under their text.
 pub(super) fn page_style(width: f64) -> Style {
     let content = width - 2. - 2. * f64::from(ROW_INSET);
     Style {
@@ -27,7 +25,6 @@ pub(super) fn page_style(width: f64) -> Style {
     }
 }
 
-/// The width between a card's left and right insets.
 pub(super) fn content(s: &Style) -> u16 {
     s.stacked.unwrap_or(CONTENT - 2 - 2 * ROW_INSET)
 }
@@ -61,7 +58,6 @@ pub(super) fn dropdown(
         .height(SELECT_HEIGHT)
 }
 
-/// The open choices of a [`dropdown`], under it.
 pub(super) fn choices(
     (key, name): (Key, &'static str),
     names: Vec<String>,
@@ -120,7 +116,6 @@ pub(super) fn field(
         .height(FIELD_HEIGHT)
 }
 
-/// A compact button and the width it needs.
 pub(super) fn small(
     key: Key,
     title: &str,
@@ -138,7 +133,6 @@ pub(super) fn small(
     (button.width(width).height(SMALL), width)
 }
 
-/// Buttons side by side, and the width they need.
 pub(super) fn buttons(buttons: Vec<(View<Action>, u16)>) -> (View<Action>, u16) {
     let gaps = GAP * u16::try_from(buttons.len().saturating_sub(1)).unwrap_or(0);
     let width = gaps + buttons.iter().map(|(_, width)| width).sum::<u16>();
@@ -146,7 +140,6 @@ pub(super) fn buttons(buttons: Vec<(View<Action>, u16)>) -> (View<Action>, u16) 
     (row, width)
 }
 
-/// Content across the whole card, between its insets.
 pub(super) fn inset(view: View<Action>, height: u16) -> (View<Action>, u16) {
     let outer = height + 2 * ROW_PADDING;
     (
@@ -183,7 +176,6 @@ pub(super) fn note(key: Key, value: &str, s: &Style) -> (View<Action>, u16) {
     inset(text(key, value, s.muted, lines), LINE * lines)
 }
 
-/// A card under a heading with a line of explanation.
 pub(super) fn described(
     (key, detail_key): (Key, Key),
     (title, detail): (&str, &str),
@@ -211,7 +203,6 @@ pub(super) fn described(
     )
 }
 
-/// A one-point ring around card content.
 pub(super) fn framed(view: View<Action>, ring: Rgb, radius: u16) -> View<Action> {
     column([view.corner_radius(radius - 1)])
         .gap(0)
@@ -220,7 +211,6 @@ pub(super) fn framed(view: View<Action>, ring: Rgb, radius: u16) -> View<Action>
         .corner_radius(radius)
 }
 
-/// Settings rows of any height in one card, a divider between them.
 pub(super) fn ruled(rows: Vec<(View<Action>, u16)>) -> View<Action> {
     let s = style();
     let rows = rows
@@ -242,5 +232,9 @@ pub(super) fn ruled(rows: Vec<(View<Action>, u16)>) -> View<Action> {
 }
 
 pub(super) fn title(key: Key, value: &str) -> View<Action> {
-    text(key, value, style().title, 1)
+    let style = TextStyle {
+        font: appearance::medium(),
+        ..appearance::theme().body
+    };
+    text(key, value, style, 1)
 }

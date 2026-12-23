@@ -163,6 +163,15 @@ fn settings_theme_buttons_keep_icons_beside_their_names_and_rows_centered() {
         };
         assert!((middle(label) - middle(control)).abs() <= 1., "{label}");
     }
+    let Control::Label {
+        style: Some(style), ..
+    } = &ui.node("theme-scheme-label").unwrap().control
+    else {
+        panic!("Theme is a label")
+    };
+    let theme = appearance::theme();
+    assert_eq!(style.text.foreground, theme.body.foreground);
+    assert!(style.text.font == appearance::medium());
     let family = ui.node("theme-light-family").unwrap().control.name();
     assert!(!family.contains('·'), "{family}");
 }

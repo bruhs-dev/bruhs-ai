@@ -9,7 +9,6 @@ impl Runtimes {
         cx.focus_first_available(vec![select_key(self.selected), KEY]);
     }
 
-    /// Narrow windows name the runtime in a menu above its settings.
     pub(super) fn compact_body(
         &self,
         items: [View<Action>; RUNTIMES.len()],
