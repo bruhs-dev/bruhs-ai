@@ -121,7 +121,7 @@ fn open(data: VaultListing) -> (Session<Sidebar>, Arc<Fixture>) {
     run(&mut ui);
     (ui, host)
 }
-fn run(ui: &mut Session<Sidebar>) {
+pub(super) fn run(ui: &mut Session<Sidebar>) {
     let request = ui
         .take_requests()
         .into_iter()
@@ -129,10 +129,10 @@ fn run(ui: &mut Session<Sidebar>) {
         .expect("vault work");
     assert!(ui.complete(request.run().expect("fixture response")));
 }
-fn press(ui: &mut Session<Sidebar>, key: Key) {
+pub(super) fn press(ui: &mut Session<Sidebar>, key: Key) {
     assert!(ui.input(key, Input::Activate), "{key}");
 }
-fn text(ui: &mut Session<Sidebar>, key: Key, value: &str) {
+pub(super) fn text(ui: &mut Session<Sidebar>, key: Key, value: &str) {
     assert!(ui.input(key, Input::Edit(value.into())), "{key}");
 }
 fn secret(ui: &mut Session<Sidebar>, key: Key) {
@@ -149,7 +149,7 @@ fn verify_masked(ui: &Session<Sidebar>) {
         assert!(!leaked, "A value was exposed");
     }
 }
-fn choose(ui: &mut Session<Sidebar>, key: Key, index: usize) {
+pub(super) fn choose(ui: &mut Session<Sidebar>, key: Key, index: usize) {
     let Control::List { rows, .. } = &ui.node(key).expect("list").control else {
         panic!("missing list")
     };
@@ -378,4 +378,24 @@ fn settings_vault_validates_linked_items_and_disallows_editing_unknown_kinds() {
         assert!(ui.node(key).is_none());
     }
     assert!(ui.node("vault-delete").is_some());
+}
+
+#[test]
+fn settings_vault_secret_providers_require_an_explicit_visit_before_reading_configuration() {
+    let (mut ui, host) = open(VaultListing::default());
+    assert!(
+        ui.node("vault-providers").is_some(),
+        "Secret providers are missing from Vault"
+    );
+    assert!(ui
+        .take_requests()
+        .iter()
+        .all(|request| request.key() != Some(LOAD)));
+    press(&mut ui, "vault-providers");
+    run(&mut ui);
+    assert!(ui.node("secret-providers-unavailable").is_some());
+    assert!(ui.node("secret-provider-add").is_none());
+    assert!(ui.dismiss_dialog());
+    assert!(ui.node(NEW).is_some());
+    assert!(host.events().is_empty());
 }

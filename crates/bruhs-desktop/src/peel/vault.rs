@@ -7,12 +7,30 @@ use bruhs_peel::{
     VaultHost, VaultOperation as Op, VaultProblem as Problem, VaultReply as Reply, VaultRequest,
 };
 
+#[path = "vault/sources.rs"]
+mod sources;
 pub(super) struct Host {
     pub(super) runtime: Handle,
     pub(super) app: Arc<AppState>,
 }
 
 impl VaultHost for Host {
+    fn providers(
+        &self,
+        request: &bruhs_peel::secret_sources::Request,
+    ) -> bruhs_peel::secret_sources::Outcome {
+        use bruhs_peel::secret_sources::Error;
+        let client = ServerClient::workbench_client()
+            .local_owner_client()
+            .map_err(|_| Error::Unavailable)?;
+        if client.owner_token().is_none() {
+            return Err(Error::Unavailable);
+        }
+        self.runtime
+            .block_on(client.vault_listing())
+            .map_err(|_| Error::Unavailable)?;
+        sources::execute(&self.runtime, request)
+    }
     fn vault(&self, request: &VaultRequest) -> Result<Reply, Problem> {
         let client = ServerClient::workbench_client()
             .local_owner_client()

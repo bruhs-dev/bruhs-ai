@@ -127,8 +127,15 @@ pub struct TitleBar {
 
 pub(crate) const MAX_WIDGET_PACKET: usize = 512 * 1024;
 
+mod compact;
+pub use compact::CompactPanel;
+
 pub trait App: 'static {
     type Action: Clone + Send + 'static;
+    /// Present an ongoing activity in a compact window on supported hosts.
+    fn compact_panel(&self) -> Option<CompactPanel> {
+        None
+    }
     /// Opt into integrated window controls. Read once at window creation.
     fn title_bar(&self) -> Option<TitleBar> {
         None

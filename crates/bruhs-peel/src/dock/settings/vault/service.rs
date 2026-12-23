@@ -20,6 +20,7 @@ pub struct VaultRequest {
 #[derive(Clone)]
 pub enum VaultReply {
     Listed(VaultListing),
+    Providers(sources::Outcome),
     Saved(Box<VaultEntry>),
     Deleted,
     Checked(bool),
@@ -35,6 +36,9 @@ pub enum VaultProblem {
 }
 
 pub trait VaultHost: Send + Sync {
+    fn providers(&self, _request: &sources::Request) -> sources::Outcome {
+        Err(sources::Error::Unavailable)
+    }
     fn vault(&self, request: &VaultRequest) -> Result<VaultReply, VaultProblem>;
 }
 

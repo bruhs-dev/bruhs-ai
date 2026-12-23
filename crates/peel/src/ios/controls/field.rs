@@ -12,6 +12,7 @@ use std::cell::Cell;
 pub(super) struct Bindings {
     key: Key,
     navigate: Cell<bool>,
+    styled: Cell<bool>,
     cancel: Cell<bool>,
 }
 
@@ -82,6 +83,7 @@ impl Field {
         let this = Self::alloc(mtm).set_ivars(Bindings {
             key,
             navigate: Cell::new(false),
+            styled: Cell::new(false),
             cancel: Cell::new(false),
         });
         // SAFETY: This field inherits UITextField's default initializer.
@@ -91,6 +93,61 @@ impl Field {
     pub(super) fn bind(&self, navigate: bool, cancel: bool) {
         self.ivars().navigate.set(navigate);
         self.ivars().cancel.set(cancel);
+    }
+
+    pub(super) fn appearance(
+        &self,
+        name: &objc2_foundation::NSString,
+        style: Option<&crate::ControlStyle>,
+        theme: Option<crate::Theme>,
+        restyle: bool,
+    ) {
+        use super::{color, font};
+        use objc2::AllocAnyThread;
+        use objc2_foundation::{NSMutableAttributedString, NSRange};
+        if self.markedTextRange().is_some() {
+            return;
+        }
+        let reset = self.ivars().styled.replace(style.is_some());
+        if let Some(style) = style {
+            super::super::style::surface(self, style);
+            let face = font(style.text);
+            self.setFont(Some(&face));
+            self.setTextColor(style.text.foreground.map(color).as_deref());
+            if let Some(ink) = style.placeholder {
+                let hint = NSMutableAttributedString::initWithString(
+                    NSMutableAttributedString::alloc(),
+                    name,
+                );
+                let range = NSRange::new(0, name.length());
+                // SAFETY: UIKit retains both attributes for the full UTF-16 placeholder range.
+                unsafe {
+                    hint.addAttribute_value_range(NSFontAttributeName, &face, range);
+                    hint.addAttribute_value_range(
+                        NSForegroundColorAttributeName,
+                        &color(ink),
+                        range,
+                    );
+                }
+                self.setAttributedPlaceholder(Some(&hint));
+                return;
+            }
+        } else if restyle || reset {
+            if let Some(theme) = theme {
+                self.setFont(Some(&font(theme.body)));
+                self.setTextColor(theme.body.foreground.map(color).as_deref());
+            }
+            if reset {
+                super::super::style::surface(
+                    self,
+                    &crate::ControlStyle {
+                        fill: theme.map(|t| t.surface),
+                        ..Default::default()
+                    },
+                );
+            }
+        }
+        self.setPlaceholder(Some(name));
     }
 
     fn accepts(&self, action: Sel) -> Option<bool> {

@@ -4,6 +4,9 @@ mod steps;
 
 impl App for Sidebar {
     type Action = Action;
+    fn compact_panel(&self) -> Option<peel::CompactPanel> {
+        self.recording_panel()
+    }
     fn widget_message(&self, key: Key, id: u64, packet: String) -> Option<Action> {
         (key == "reply").then_some(Action::Widget(snapshot::WidgetCommand::Packet(id, packet)))
     }

@@ -70,7 +70,7 @@ impl Crew {
     }
     pub(super) fn count(&self) -> usize {
         match self.tab {
-            Tab::Chat => 0,
+            Tab::Chat | Tab::Access => 0,
             Tab::Memory => self.proposals().len(),
             Tab::Requests => self.requests().len(),
         }
@@ -85,6 +85,9 @@ impl Crew {
     fn bruh_record(&self, a: &ReactiveAgent) -> TextSnapshot {
         let mut buffer = TextBuffer::default();
         match self.tab {
+            Tab::Access => {
+                buffer.push(&self.permission_text(a));
+            }
             Tab::Memory => {
                 if let Some(p) = self.proposals().get(self.index) {
                     if imports::memory_proposal_drops(&a.memory, p.memory) {

@@ -102,6 +102,7 @@ pub(super) struct Dock {
     keyboard: Option<keyboard::Keyboard>,
     pub(crate) voice: settings::voice::Voice,
     pub(crate) recording: recording::Recorder,
+    pub(crate) plugins: settings::plugins::State,
     pub(crate) devices: Option<std::sync::Arc<dyn settings::devices::Host>>,
     pub(crate) labs: settings::labs::State,
     pub(crate) simlock_hosts: bool,
@@ -490,6 +491,7 @@ impl Sidebar {
         if !matches!(self.dock.overlay, Overlay::Settings(_)) {
             self.dock.settings.environments = None;
             self.dock.settings.devices = None;
+            self.dock.settings.plugins = None;
         }
         self.dock.stop_diagnostics_if_hidden(cx);
         if !matches!(self.dock.overlay, Overlay::Settings(_)) || !self.dock.settings.voice {

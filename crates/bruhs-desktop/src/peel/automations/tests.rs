@@ -24,3 +24,26 @@ fn crew_private_work_requires_an_owned_real_folder_for_the_selected_bruh() {
         assert!(!private_work(&db, "ada", &folder));
     }
 }
+
+#[test]
+fn crew_changes_accept_permission_and_room_commands_but_reject_vault_or_resume_all() {
+    use super::{supported, ReactiveCommand};
+    assert!(supported(&ReactiveCommand::SetBruh {
+        agent_id: "ada".into(),
+        look: Default::default(),
+        access: Default::default(),
+        effort: None
+    }));
+    assert!(supported(&ReactiveCommand::SetComputer {
+        agent_id: "ada".into(),
+        on: false
+    }));
+    assert!(supported(&ReactiveCommand::DeleteRoom {
+        id: "harvest".into()
+    }));
+    assert!(!supported(&ReactiveCommand::SetVault {
+        agent_id: "ada".into(),
+        entries: vec![]
+    }));
+    assert!(!supported(&ReactiveCommand::ResumeAll));
+}

@@ -396,7 +396,9 @@ impl<M: App> Host<M> {
         if let Some((key, range)) = self.ui.take_editor_selection() {
             if let Some(control) = self.mounted.get(key) {
                 let view = control.view();
-                view.becomeFirstResponder();
+                if !view.becomeFirstResponder() && view.downcast_ref::<UIButton>().is_some() {
+                    root.endEditing(false);
+                }
                 if let (Some(range), Some(editor), Some(crate::Control::Editor { value, .. })) = (
                     range,
                     view.downcast_ref::<UITextView>(),

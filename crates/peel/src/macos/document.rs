@@ -2,7 +2,7 @@ use super::{apple_text, gutter::Gutter, style::color};
 use crate::{ControlStyle, Rgb, TextSnapshot, Theme};
 use objc2::{define_class, msg_send, rc::Retained, ClassType, MainThreadOnly};
 use objc2_app_kit::{NSAccessibility, NSButton, NSScrollView, NSText, NSTextView};
-use objc2_foundation::{MainThreadMarker, NSPoint, NSRange, NSRect, NSSize, NSString};
+use objc2_foundation::{MainThreadMarker, NSArray, NSPoint, NSRange, NSRect, NSSize, NSString};
 use std::cell::{Cell, RefCell};
 
 mod flow;
@@ -18,6 +18,25 @@ define_class!(
     struct DocumentView;
 
     impl DocumentView {
+        #[unsafe(method_id(accessibilityChildren))]
+        fn accessible_children(&self) -> Option<Retained<NSArray>> {
+            // SAFETY: NSTextView returns its native text attachments on the main thread.
+            let original: Option<Retained<NSArray>> = unsafe { msg_send![super(self), accessibilityChildren] };
+            let mut items = original.as_ref().map_or_else(Vec::new, |values| values.to_vec());
+            let mut known: std::collections::HashSet<_> = items.iter().map(Retained::as_ptr).collect();
+            for view in self.subviews().to_vec() {
+                if view.downcast_ref::<TextPress>().is_none() || view.isHidden() || !view.isAccessibilityElement() {
+                    continue;
+                }
+                let item: Retained<objc2::runtime::AnyObject> =
+                    Retained::into_super(Retained::into_super(Retained::into_super(view)));
+                if known.insert(Retained::as_ptr(&item)) {
+                    items.push(item);
+                }
+            }
+            if items.is_empty() { original } else { Some(NSArray::from_retained_slice(&items)) }
+        }
+
         #[unsafe(method(scrollPoint:))]
         fn scroll_to(&self, point: NSPoint) {
             // SAFETY: Forward this document's scroll request before reading its viewport.
@@ -168,6 +187,15 @@ define_class!(
     struct TextPress;
 
     impl TextPress {
+        #[unsafe(method(accessibilityPerformPress))]
+        fn press(&self) -> bool {
+            self.isEnabled() && self.isAccessibilityElement() && !self.isHiddenOrHasHiddenAncestor()
+                && self.window().is_some() && self.target().is_some_and(|target| {
+                    // SAFETY: This mounted button's delegate implements its peelTextPress: selector.
+                    unsafe { self.sendAction_to(self.action(), Some(&target)) }
+                })
+        }
+
         #[unsafe(method(becomeFirstResponder))]
         fn become_first_responder(&self) -> bool {
             // SAFETY: Forward to the superclass exactly once.
@@ -246,12 +274,28 @@ impl Drop for Document {
     }
 }
 
+struct Anchor {
+    id: u64,
+    range: std::ops::Range<usize>,
+    name: String,
+    expanded: Option<bool>,
+}
+
+impl Anchor {
+    fn matches<A>(&self, action: &crate::TextAction<A>) -> bool {
+        self.id == action.id()
+            && self.range == action.utf16
+            && self.name == action.name
+            && self.expanded == action.expanded
+    }
+}
+
 pub(super) struct Document {
     pub scroll: Retained<NSScrollView>,
     overlay: Option<crate::ScrollbarStyle>,
     recolor: Cell<bool>,
     pub view: Retained<NSTextView>,
-    links: RefCell<Vec<(u64, std::ops::Range<usize>)>>,
+    links: RefCell<Vec<Anchor>>,
     presses: RefCell<Vec<Retained<NSButton>>>,
     #[cfg(feature = "webview")]
     media: media::Previews,
@@ -482,8 +526,9 @@ impl Document {
         for (press, action) in presses.iter().zip(actions) {
             press.setTag(isize::from_ne_bytes(action.id().to_ne_bytes()));
             press.setAccessibilityLabel(Some(&NSString::from_str(&action.name)));
-            press.setAccessibilityElement(action.selected.is_some());
+            press.setAccessibilityElement(!action.name.is_empty());
             press.setAccessibilitySelected(action.selected.unwrap_or(false));
+            press.setAccessibilityExpanded(action.expanded.unwrap_or(false));
         }
         // SAFETY: The attached view owns its text system on the main thread.
         let (Some(layout), Some(container)) =
@@ -563,9 +608,13 @@ impl Document {
         let resize = resize || self.media.needs_layout();
         let unchanged = delta.is_some_and(|(_, units)| units == next.utf16_len());
         let mut links = self.links.borrow_mut();
-        let anchors = actions.iter().map(|a| (a.id(), a.utf16.clone()));
         let relink = (!links.is_empty() || !actions.is_empty())
-            && (delta.is_none() || !links.iter().cloned().eq(anchors.clone()));
+            && (delta.is_none()
+                || links.len() != actions.len()
+                || !links
+                    .iter()
+                    .zip(actions)
+                    .all(|(anchor, action)| anchor.matches(action)));
         if unchanged
             && !resize
             && shown
@@ -702,13 +751,18 @@ impl Document {
             }
             if relink {
                 links.clear();
-                links.extend(anchors);
+                links.extend(actions.iter().map(|a| Anchor {
+                    id: a.id(),
+                    range: a.utf16.clone(),
+                    name: a.name.clone(),
+                    expanded: a.expanded,
+                }));
                 // SAFETY: Text storage and document actions both use UTF-16 offsets.
                 unsafe {
                     let key = objc2_app_kit::NSLinkAttributeName;
                     storage.beginEditing();
                     storage.removeAttribute_range(key, NSRange::new(0, storage.length()));
-                    for (id, range) in links.iter() {
+                    for Anchor { id, range, .. } in links.iter() {
                         if !range.is_empty() && range.end <= storage.length() {
                             storage.addAttribute_value_range(
                                 key,

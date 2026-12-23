@@ -40,6 +40,7 @@ impl Area {
                 | "settings-clear-search"
                 | "settings-appearance"
                 | "settings-notifications"
+                | "settings-plugins"
                 | "settings-inbox"
                 | "settings-about"
                 | "settings-keyboard"

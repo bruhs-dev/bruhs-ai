@@ -139,6 +139,7 @@ impl Crew {
                     tab("crew-conversation", "Messages", 0, Tab::Chat),
                     tab("crew-memory", "Memory", proposals, Tab::Memory),
                     tab("crew-requests", "Requests", count, Tab::Requests),
+                    tab("crew-access", "Access", 0, Tab::Access),
                 ])
                 .height(32)
                 .gap(6),
@@ -162,9 +163,16 @@ impl Crew {
         if let Some(detail) = &self.detail {
             parts.push(document(
                 "crew-transcript",
-                "Crew conversation",
+                if self.tab == Tab::Access {
+                    "Bruh access"
+                } else {
+                    "Crew conversation"
+                },
                 detail.clone(),
             ));
+        }
+        if self.tab == Tab::Access {
+            self.permission_controls(parts, enabled);
         }
         if self.tab == Tab::Chat || self.question().is_some() {
             if !enabled {
@@ -190,13 +198,20 @@ impl Crew {
                     "Message this bruh"
                 };
                 parts.push(note("crew-message-caption", caption).height(22));
-                parts.push(
-                    composer(WRITE, caption, self.rev, self.draft(), |s| {
-                        edit(Edit::Draft(s))
-                    })
-                    .height(if compact { 52 } else { 82 }),
-                );
+                let field = composer(WRITE, caption, self.rev, self.draft(), |s| {
+                    let caret = s.len();
+                    edit(Edit::Draft(s, Some(caret)))
+                })
+                .height(if compact { 52 } else { 82 });
+                parts.push(if self.room().is_some() {
+                    self.mentions.bind(field)
+                } else {
+                    field
+                });
                 if self.tab == Tab::Chat {
+                    if self.mentions.visible() {
+                        parts.push(self.mentions.view());
+                    }
                     parts.push(
                         row([
                             spacer(),
@@ -270,7 +285,7 @@ impl Crew {
                 },
                 review.title,
                 "crew-confirm",
-                Edit::Confirm,
+                Edit::Confirm(self.review_id),
                 true,
             )
         } else {
@@ -327,6 +342,17 @@ impl Crew {
                     parts.push(
                         button("crew-lead", format!("Lead · {lead}"), edit(Edit::Lead)).height(34),
                     );
+                    if !f.new {
+                        parts.push(
+                            button(
+                                "crew-delete-room",
+                                DELETE_ROOM,
+                                edit(Edit::Review(Intent::DeleteRoom)),
+                            )
+                            .enabled(self.deletable().is_some())
+                            .height(32),
+                        );
+                    }
                 } else {
                     parts.push(note("crew-job-label", "Instructions").height(22));
                     parts.push(composer(

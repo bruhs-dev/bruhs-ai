@@ -1,6 +1,8 @@
 use super::ios::{control, press};
 #[path = "keys.rs"]
 mod keys;
+#[path = "search.rs"]
+mod search;
 use objc2::{rc::Retained, sel, MainThreadOnly};
 use objc2_foundation::{NSIndexPath, NSObjectProtocol, NSString};
 use objc2_ui_kit::*;
@@ -195,8 +197,46 @@ pub(super) fn check_paired(root: &UIView) -> Option<&'static str> {
         static STAGE: Cell<usize> = const {Cell::new(0)};
         static START: Cell<Option<Instant>>=const {Cell::new(None)};
     }
+    if std::env::args().any(|arg| arg == "--paired-search") {
+        return search::check(root);
+    }
     let stage = STAGE.get();
     let filter = control(root, "filter")?;
+    if std::env::args().any(|arg| arg == "--short-project") {
+        for name in ["All projects", "Q"] {
+            let chosen = control(root, "filter").expect("project filter");
+            let size = chosen.bounds().size;
+            assert_eq!(
+                chosen
+                    .accessibilityLabel(root.mtm())
+                    .expect("project name")
+                    .to_string(),
+                format!("Filter projects, {name}")
+            );
+            assert!(
+                size.width >= 44. && size.height >= 44.,
+                "project filter {name} has a small target {size:?}"
+            );
+            let point = chosen
+                .superview()
+                .expect("filter container")
+                .convertPoint_toView(chosen.center(), Some(root));
+            assert!(
+                root.hitTest_withEvent(point, None)
+                    .is_some_and(|view| view.isDescendantOfView(&chosen)),
+                "project filter is unreachable"
+            );
+            if name == "All projects" {
+                press(root, "filter");
+                let projects = control(root, "project-list")
+                    .expect("project choices")
+                    .downcast::<UITableView>()
+                    .expect("project choices list");
+                super::ios::select_first(&projects);
+            }
+        }
+        return Some("paired-short-project");
+    }
     let name = ["paired-directory", "project-filter", "grouped", "collapsed"][stage];
     if std::env::args().any(|v| v == "--capture-groups") {
         if let Some(time) = START.get() {

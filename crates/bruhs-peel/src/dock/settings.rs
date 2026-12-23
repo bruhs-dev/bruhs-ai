@@ -12,6 +12,7 @@ pub(crate) mod maintenance;
 pub(crate) mod meetings;
 mod navigation;
 mod notifications;
+pub mod plugins;
 pub(crate) mod providers;
 mod restore;
 mod reveal;
@@ -40,6 +41,7 @@ const SHOW: Key = "settings-show-search";
 const APPEARANCE: u64 = 1;
 const CHAT_WIDTH: u64 = 2;
 const INBOX: u64 = 3;
+const PLUGINS: u64 = 33;
 const ARCHIVED: u64 = 4;
 const KEYBOARD: u64 = 5;
 const VAULT: u64 = 31;
@@ -126,6 +128,7 @@ pub(crate) enum Edit {
     Wrap(Option<bool>),
     Browser(browser::Change),
     Environments(Box<environments::Change>),
+    Plugins(plugins::Change),
     Devices(devices::Change),
     Labs(labs::Change),
     Maintenance(maintenance::Change),
@@ -171,7 +174,7 @@ struct Offered {
     runtimes: bool,
     code: bool,
     trusted: bool,
-    roles: bool,
+    live: bool,
 }
 
 impl Offered {
@@ -187,13 +190,14 @@ impl Offered {
             runtimes: dock.runtimes.available(),
             code: dock.code.available(),
             trusted: dock.trusted.available(),
-            roles: false,
+            live: false,
         }
     }
 
     fn has(self, id: u64) -> bool {
         match id {
-            reveal::ROLES => self.runtimes && self.roles,
+            reveal::ROLES => self.runtimes && self.live,
+            PLUGINS => cfg!(target_os = "macos") && self.live,
             id if reveal::is_row(id) => self.has(reveal::page_of(id)),
             ABOUT | LICENSES => self.about,
             DEVICES => self.devices,
@@ -224,6 +228,7 @@ pub(super) struct Settings {
     sharing: Option<sharing::Page>,
     providers: bool,
     browser: Option<browser::Page>,
+    pub(super) plugins: Option<Box<plugins::Page>>,
     pub(super) devices: Option<Box<devices::Page>>,
     labs: Option<labs::Page>,
     maintenance: Option<maintenance::Page>,
@@ -280,6 +285,9 @@ impl Settings {
         self.vault = None;
         self.environments = None;
         self.backup = None;
+        if self.plugins.take().is_some() {
+            cx.cancel(plugins::LOAD);
+        }
         if self.about.take().is_some() {
             cx.cancel(NOTICES);
             cx.cancel(SITE);
@@ -289,6 +297,9 @@ impl Settings {
     fn expand_search(&mut self) {
         if let Some(vault) = &mut self.vault {
             vault.hide_form();
+        }
+        if let Some(page) = &mut self.plugins {
+            page.hide_sensitive();
         }
         if let Some(backup) = &mut self.backup {
             backup.hide_form();
@@ -323,7 +334,7 @@ impl Settings {
             (BROWSER, "Browser", "Browser", "preview links search engine default profile page zoom appearance viewport recording frame rate fps key presses mouse clicks holds"),
             (LABS,"Labs","Labs","experimental guest links suggest next prompt suggestions simlock device hosts reuse worktree files checkout cache"),
             (MAINTENANCE,"Maintenance","Maintenance","agent work prevent sleep while threads run keep awake cleanup rotated log retention browser capture retention delete expired logs"),
-            (VAULT,"Vault","Vault","saved credentials encrypted login key password manager one-time code totp keychain 1password bitwarden"),
+            (VAULT,"Vault","Vault","saved credentials encrypted login key password manager one-time code totp keychain 1password bitwarden secret providers agent variables"),
             (MEETINGS,"Meetings","Meetings","recording transcription speakers people whisper diarize transcription provider final transcript live preview server model auto record calendar meetings minimum attendees stop after the event ends ask before recording detect audio activity excluded from auto recording separate remote max speakers read participant names from video link voices across meetings linking threshold save notes by speaker"),
             trusted::search_entry(),
             (
@@ -373,6 +384,7 @@ impl Settings {
                 keyboard::TITLE,
                 "keybindings shortcuts record hotkeys restore defaults reset",
             ),
+            (PLUGINS,plugins::TITLE,plugins::TITLE,"apps plugin token keychain account grants access connect github slack stripe linear figma cloudflare"),
             (INBOX, "Inbox", "Inbox", inbox.as_str()),
             (
                 VOICE,
@@ -498,6 +510,9 @@ impl Sidebar {
         if let Edit::Environments(event) = change {
             return self.edit_environments(*event, cx);
         }
+        if let Edit::Plugins(event) = change {
+            return self.edit_plugins(event, cx);
+        }
         if let Edit::Backup(event) = change {
             return self.edit_backup(event, cx);
         }
@@ -524,7 +539,7 @@ impl Sidebar {
             return self.notifications_edit(event, cx);
         }
         let offered = Offered {
-            roles: self.live.is_some(),
+            live: self.live.is_some(),
             ..Offered::of(&self.dock)
         };
         let phone = &self.dock.phone;
@@ -569,6 +584,7 @@ impl Sidebar {
             Edit::Browser(event) => self.edit_browser(event, cx),
             Edit::Theme(event) => self.theme_event(event, cx),
             Edit::Labs(_)
+            | Edit::Plugins(_)
             | Edit::Environments(_)
             | Edit::Vault(_)
             | Edit::Backup(_)
@@ -806,6 +822,12 @@ impl Sidebar {
                         *settings = Settings::default();
                         self.dock.overlay = Overlay::Archived(origin);
                         self.open_archive(cx);
+                    }
+                    PLUGINS => {
+                        if inbox {
+                            self.dock.inbox.back(cx);
+                        }
+                        self.open_plugins(origin, cx);
                     }
                     INBOX => {
                         settings.diagnostics = false;

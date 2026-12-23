@@ -628,7 +628,12 @@ impl App for Inbox {
                     self.query.clear();
                 }
             }
-            Action::ChooseProject => self.choosing_project = !self.choosing_project,
+            Action::ChooseProject => {
+                self.choosing_project = !self.choosing_project;
+                if self.search_open && self.choosing_project {
+                    cx.focus("filter");
+                }
+            }
             Action::Project(key) => {
                 let Some(name) = usize::try_from(key).ok().and_then(|i| self.projects.get(i))
                 else {

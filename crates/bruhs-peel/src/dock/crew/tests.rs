@@ -124,6 +124,25 @@ impl AutomationHost for Host {
                 let i = s.agents.iter().position(|a| a.id == agent.id).unwrap();
                 s.agents[i] = agent;
             }
+            ReactiveCommand::SetBruh {
+                agent_id,
+                look,
+                access,
+                effort,
+            } => {
+                let b = s.bruhs.iter_mut().find(|b| b.agent_id == agent_id).unwrap();
+                assert_eq!(b.look, look);
+                assert_eq!(b.effort, effort);
+                b.access = access;
+            }
+            ReactiveCommand::SetComputer { agent_id, on } => {
+                s.bruhs
+                    .iter_mut()
+                    .find(|b| b.agent_id == agent_id)
+                    .unwrap()
+                    .computer = on;
+            }
+            ReactiveCommand::DeleteRoom { id } => s.rooms.retain(|r| r.room.id != id),
             ReactiveCommand::CreateRoom { room } => s.rooms.push(RoomState {
                 room,
                 last_seq: 0,
@@ -499,4 +518,228 @@ fn requests_show_full_tool_details_and_changed_fingerprints_block_approval() {
     press(&mut ui, "crew-confirm");
     finish(&mut ui);
     assert_eq!(host.writes.lock().unwrap().len(), 1);
+}
+
+#[test]
+fn apple_bruh_access_reviews_a_single_permission_and_preserves_the_draft() {
+    let mut state = data();
+    state.agents[0].model = bruhs_models::agent::AgentProvider::Claude
+        .default_model()
+        .unwrap()
+        .into();
+    let (mut ui, host) = open(state, false);
+    write(&mut ui, WRITE, "Draft for Ada");
+    assert!(
+        ui.input("crew-access", Input::Activate),
+        "missing bruh access controls"
+    );
+    assert!(ui.node(WRITE).is_none());
+    press(&mut ui, "crew-ask");
+    let text = doc(&ui, "crew-review-text");
+    assert!(text.contains("Ada") && text.contains("Ask first"));
+    assert_eq!(ui.take_focus(), Some("crew-cancel"));
+    assert!(ui.dismiss_dialog());
+    assert_eq!(ui.take_focus(), Some("crew-access"));
+    press(&mut ui, "crew-conversation");
+    assert_eq!(ui.model().dock.crew.draft(), "Draft for Ada");
+    assert!(host.writes.lock().unwrap().is_empty());
+}
+
+#[test]
+fn apple_room_composer_completes_a_member_before_review_without_sending() {
+    let (mut ui, host) = open(data(), false);
+    select(&mut ui, 2);
+    write(&mut ui, WRITE, "Please ask @So");
+    let Some(node) = ui.node("crew-mentions") else {
+        panic!("missing room member suggestions")
+    };
+    let Control::List { rows, .. } = &node.control else {
+        panic!("expected member list")
+    };
+    assert_eq!(rows.items().len(), 1);
+    let key = rows.items()[0].id;
+    assert!(ui.input("crew-mentions", Input::Open(key)));
+    assert_eq!(ui.model().dock.crew.draft(), "Please ask @Sol ");
+    assert_eq!(ui.take_focus(), Some(WRITE));
+    press(&mut ui, "crew-send");
+    assert!(doc(&ui, "crew-review-text").contains("Hand work to Sol"));
+    assert!(host.writes.lock().unwrap().is_empty());
+}
+
+fn claude(level: AccessLevel) -> ReactiveSnapshot {
+    let mut state = data();
+    state.agents[0].model = bruhs_models::agent::AgentProvider::Claude
+        .default_model()
+        .unwrap()
+        .into();
+    state.bruhs[0].access.level = level;
+    state.bruhs[0].effort = Some("high".into());
+    state
+}
+
+#[test]
+fn access_updates_only_reviewed_fields_and_drops_delivery_on_downgrade() {
+    let (mut ui, host) = open(claude(AccessLevel::ReadOnly), false);
+    press(&mut ui, "crew-access");
+    assert!(!ui.input("crew-computer", Input::Activate));
+    assert!(!ui.input("crew-deliver", Input::Activate));
+    press(&mut ui, "crew-ask");
+    let Control::Button { action, .. } = &ui.node("crew-confirm").unwrap().control else {
+        panic!()
+    };
+    let old = action.clone();
+    assert!(ui.dismiss_dialog());
+    press(&mut ui, "crew-full");
+    ui.dispatch(old);
+    assert!(ui.take_requests().is_empty());
+    confirm(&mut ui);
+    press(&mut ui, "crew-computer");
+    assert!(doc(&ui, "crew-review-text").contains("signed-in sites"));
+    confirm(&mut ui);
+    for key in ["crew-send-as-me", "crew-deliver"] {
+        press(&mut ui, key);
+        confirm(&mut ui);
+    }
+    let snapshot = host.snapshot().unwrap();
+    assert_eq!(
+        snapshot.bruhs[0].access,
+        BruhAccess {
+            level: AccessLevel::Full,
+            send_as_me: true,
+            can_deliver: true
+        }
+    );
+    assert!(snapshot.bruhs[0].computer);
+    assert_eq!(snapshot.bruhs[1], data().bruhs[1]);
+    host.untrusted.store(true, Ordering::SeqCst);
+    press(&mut ui, "crew-read-only");
+    assert!(doc(&ui, "crew-review-text").contains("On, inactive"));
+    confirm(&mut ui);
+    let snapshot = host.snapshot().unwrap();
+    assert_eq!(
+        snapshot.bruhs[0].access,
+        BruhAccess {
+            level: AccessLevel::ReadOnly,
+            send_as_me: true,
+            can_deliver: false
+        }
+    );
+    assert_eq!(host.writes.lock().unwrap().len(), 5);
+}
+
+#[test]
+fn computer_and_access_follow_owner_provider_protocol_and_trust_checks() {
+    let mut state = claude(AccessLevel::Ask);
+    state.protocol = COMPUTER_PROTOCOL - 1;
+    let (mut ui, _) = open(state, false);
+    press(&mut ui, "crew-access");
+    assert!(!ui.input("crew-computer", Input::Activate));
+    let mut state = claude(AccessLevel::ReadOnly);
+    state.agents[0].model = bruhs_models::agent::AgentProvider::Codex
+        .default_model()
+        .unwrap()
+        .into();
+    let (mut ui, _) = open(state, false);
+    press(&mut ui, "crew-access");
+    assert!(!ui.input("crew-ask", Input::Activate));
+    assert!(!ui.input("crew-computer", Input::Activate));
+    let (mut ui, host) = open(claude(AccessLevel::Ask), true);
+    press(&mut ui, "crew-access");
+    for key in ["crew-computer", "crew-full", "crew-send-as-me"] {
+        assert!(!ui.input(key, Input::Activate));
+    }
+    assert!(host.writes.lock().unwrap().is_empty());
+    for key in ["crew-computer", "crew-full", "crew-send-as-me"] {
+        for scenario in 0..4 {
+            let (mut ui, host) = open(claude(AccessLevel::Ask), false);
+            press(&mut ui, "crew-access");
+            press(&mut ui, key);
+            match scenario {
+                0 => host.untrusted.store(true, Ordering::SeqCst),
+                1 => host.state.lock().unwrap().bruhs[0]
+                    .vault
+                    .push("new-login".into()),
+                2 => host.state.lock().unwrap().agents[0].project_path = "/another".into(),
+                _ => host.state.lock().unwrap().protocol = 0,
+            }
+            press(&mut ui, "crew-confirm");
+            finish(&mut ui);
+            assert!(host.writes.lock().unwrap().is_empty());
+            assert!(ui.node("crew-error").is_some());
+        }
+    }
+}
+
+#[test]
+fn room_deletion_requires_a_current_idle_room_and_fresh_confirmation() {
+    for scenario in 0..4 {
+        let (mut ui, host) = open(data(), false);
+        select(&mut ui, 2);
+        write(&mut ui, WRITE, "Keep my draft");
+        press(&mut ui, "crew-edit");
+        press(&mut ui, "crew-delete-room");
+        let summary = doc(&ui, "crew-review-text");
+        assert!(summary.contains("Orchard") && summary.contains("unsent draft"));
+        assert!(ui.dismiss_dialog());
+        assert_eq!(ui.take_focus(), Some("crew-delete-room"));
+        assert!(host.writes.lock().unwrap().is_empty());
+        press(&mut ui, "crew-delete-room");
+        match scenario {
+            0 => host.state.lock().unwrap().rooms[0].last_seq += 1,
+            1 => host.state.lock().unwrap().rooms[0]
+                .working
+                .push("sol".into()),
+            2 => host.state.lock().unwrap().rooms[0].room.lead = None,
+            _ => {
+                confirm(&mut ui);
+                assert_eq!(host.writes.lock().unwrap().len(), 1);
+                assert!(host.snapshot().unwrap().rooms.is_empty());
+                assert!(ui.model().dock.crew.drafts.is_empty());
+                assert!(ui.model().dock.crew.bruh().is_some());
+                continue;
+            }
+        }
+        press(&mut ui, "crew-confirm");
+        finish(&mut ui);
+        assert!(host.writes.lock().unwrap().is_empty());
+        assert_eq!(ui.model().dock.crew.draft(), "Keep my draft");
+    }
+}
+
+#[test]
+fn mentions_use_editor_selection_preserve_unicode_and_disambiguate_members() {
+    let mut state = data();
+    for a in &mut state.agents {
+        a.name = "Lee".into();
+    }
+    for b in &mut state.bruhs {
+        b.name = "Lee".into();
+    }
+    let (mut ui, host) = open(state, false);
+    select(&mut ui, 2);
+    write(&mut ui, WRITE, "hello @");
+    let stale = ui.node("crew-mentions").unwrap().selected.unwrap();
+    let text = "🍏 @Leplease reply";
+    let pos = "🍏 @Le".len();
+    assert!(
+        ui.input_with_selection(WRITE, Input::Edit(text.into()), |_| Some((
+            text.into(),
+            pos..pos
+        )))
+    );
+    ui.input("crew-mentions", Input::Open(stale));
+    assert_eq!(ui.model().dock.crew.draft(), text);
+    let Control::List { rows, .. } = &ui.node("crew-mentions").unwrap().control else {
+        panic!()
+    };
+    let row = rows.items()[1].id;
+    assert!(ui.input("crew-mentions", Input::Open(row)));
+    assert_eq!(ui.model().dock.crew.draft(), "🍏 @sol please reply");
+    assert_eq!(
+        ui.take_editor_focus(),
+        Some((WRITE, Some("🍏 @sol ".len())))
+    );
+    press(&mut ui, "crew-send");
+    assert!(doc(&ui, "crew-review-text").contains("Hand work to Lee (@sol)"));
+    assert!(host.writes.lock().unwrap().is_empty());
 }

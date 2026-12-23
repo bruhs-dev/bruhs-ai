@@ -84,6 +84,9 @@ mod native;
 #[path = "appkit/picker.rs"]
 mod picker;
 #[cfg(target_os = "macos")]
+#[path = "appkit/plugins.rs"]
+mod plugins;
+#[cfg(target_os = "macos")]
 #[path = "appkit/prediction.rs"]
 mod prediction;
 #[cfg(target_os = "macos")]
@@ -209,8 +212,11 @@ fn main() -> std::io::Result<()> {
                 return environments::run(args.next().expect("capture directory").into())
             }
             Some("--backup") => return backup::run(args.next().expect("capture directory").into()),
+            Some("--meeting-dock") => {
+                return meetings::run(args.next().expect("capture directory").into(), true)
+            }
             Some("--meetings") => {
-                return meetings::run(args.next().expect("capture directory").into())
+                return meetings::run(args.next().expect("capture directory").into(), false)
             }
             Some("--move-in") => {
                 return move_in::run(args.next().expect("capture directory").into())
@@ -228,6 +234,9 @@ fn main() -> std::io::Result<()> {
                 return embedded::run(args.next().expect("capture directory").into())
             }
             Some("--api") => return api::run(args.next().expect("capture directory").into()),
+            Some("--plugins") => {
+                return plugins::run(args.next().expect("capture directory").into())
+            }
             Some("--devices") => {
                 return devices::run(args.next().expect("capture directory").into())
             }

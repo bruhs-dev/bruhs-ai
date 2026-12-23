@@ -13,7 +13,7 @@ pub use crate::dock::keyboard::{KeymapDisk, KeymapFile};
 pub use crate::dock::settings::code::{CodeHost, CodePreferences};
 pub use crate::dock::settings::diagnostics::{Process, Resources};
 pub use crate::dock::settings::providers::{RuntimeCheck, RuntimeHost, RuntimeState};
-pub use crate::dock::settings::{devices, maintenance::MaintenanceHost, About, Component};
+pub use crate::dock::settings::{devices, maintenance::MaintenanceHost, plugins, About, Component};
 pub use crate::dock::tasks::handoff::WorkbenchHost;
 pub use crate::model_picker::RuntimeModelHost;
 pub use crate::task_threads::TaskThreadHost;
@@ -416,6 +416,7 @@ pub fn desktop_with_files(
     sidebar.dock.automations.host = services.automations;
     sidebar.trust.host = services.workspace_trust;
     sidebar.dock.inbox.service = services.inbox;
+    sidebar.dock.plugins.host = services.plugins;
     sidebar.install_imports(services.imports, services.move_in);
     sidebar.layout.pictures.host = services.media;
     sidebar.layout.widgets.host = services.widgets;

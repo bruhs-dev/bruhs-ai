@@ -21,6 +21,7 @@ fn hold_row(controls: &HashMap<Key, Mounted>, key: Key, held: Option<rows::Held>
 }
 
 pub(super) struct Host<M: App> {
+    pub(super) compact: compact::State,
     pub(super) tooltip: rows::tooltip::State,
     pub(super) preview: Option<(Retained<NSView>, f64, Option<&'static str>)>,
     pub(super) move_mark: Option<(Key, Retained<NSView>)>,
@@ -213,6 +214,9 @@ impl<M: App> Host<M> {
     }
 
     pub(super) fn event(&mut self, event: Event) -> bool {
+        if matches!(event, Event::CompactTick) {
+            return self.compact.tick(&self.window);
+        }
         if !matches!(
             event,
             Event::RowTooltip(_)
@@ -227,6 +231,7 @@ impl<M: App> Host<M> {
         }
         self.report_scroll_offsets();
         let handled = match event {
+            Event::CompactTick => unreachable!(),
             Event::RowTooltip(signal) => {
                 self.row_tooltip(signal);
                 return true;
@@ -670,6 +675,8 @@ impl<M: App> Host<M> {
             });
         });
         self.sync_theme();
+        self.compact
+            .sync(&self.window, self.ui.model().compact_panel(), self.theme);
         self.sync_dialog();
         if self.presentation.toggle(
             self.covered.is_some() && self.ui.model().dialog_full_screen(),

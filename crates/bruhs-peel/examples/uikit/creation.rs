@@ -121,10 +121,19 @@ pub(super) fn catalog() -> Catalog {
     });
     let mut first = crate::catalog::threads().remove(3);
     first.needs_answer = false;
+    if crate::projects::paired() {
+        first.updated_at_ms = bruhs_models::EpochMs::now()
+            .as_millis()
+            .saturating_sub(180_000);
+        if std::env::args().any(|arg| arg == "--short-project") {
+            first.project = "Q".into();
+            conn.host = "Test laptop ".repeat(12);
+        }
+    }
     let mut second = first.clone();
     second.id = "next".into();
     second.title = "Check the map".into();
-    second.updated_at_ms = first.updated_at_ms.saturating_sub(1000);
+    second.updated_at_ms = first.updated_at_ms.saturating_sub(60_000);
     Catalog::new(
         vec![first.clone(), second.clone()],
         Default::default(),
