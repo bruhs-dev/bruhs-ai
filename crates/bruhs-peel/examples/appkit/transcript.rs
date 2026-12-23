@@ -1,3 +1,5 @@
+#[path = "transcript/matched.rs"]
+mod matched;
 #[path = "transcript/reading.rs"]
 mod reading;
 #[path = "transcript/snippet.rs"]
@@ -140,6 +142,9 @@ impl Driver {
             .trim_end_matches("-tail")
             .trim_end_matches("-auto");
         let save = |name: &str| capture(w, &self.output, &format!("general-{width}-{name}"));
+        if automatic && !matched::ready(w, width, i) {
+            return Some(i);
+        }
         if i == 0 {
             if self.scene.contains("-zoom") {
                 for _ in 0..3 {
