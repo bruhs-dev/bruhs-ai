@@ -11,7 +11,6 @@ pub struct AccessGroup {
     pub alert: bool,
 }
 
-/// Carry the name of a style being replaced into one without its own.
 pub(super) fn keep_name(replaced: &Option<Box<ControlStyle>>, value: &mut ControlStyle) {
     if value.accessibility_label.is_none() {
         value.accessibility_label = replaced

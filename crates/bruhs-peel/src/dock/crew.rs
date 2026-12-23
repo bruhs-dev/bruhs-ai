@@ -327,8 +327,6 @@ impl Crew {
         }
         self.focus(cx);
     }
-    /// Leave focus on a control the user reached during a load. One which the
-    /// loaded page no longer shows gives way to the page's own.
     fn stay(&self, key: Key, rail: bool, cx: &mut Context<Action>) {
         let landing = if rail && !self.targets.is_empty() {
             LIST

@@ -1,4 +1,3 @@
-//! What AppKit reports and draws for shared control semantics.
 use super::super::mac::control;
 use objc2::rc::Retained;
 use objc2_app_kit::{

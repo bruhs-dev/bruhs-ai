@@ -298,8 +298,6 @@ impl ControlStyle {
         } == Self::default()
     }
 
-    /// The text of a control with this `style`. One that leaves its text
-    /// unset, such as only a name, keeps the theme's.
     pub(crate) fn text_or(style: Option<&Self>, theme: Option<TextStyle>) -> Option<TextStyle> {
         let own = style.map(|style| style.text);
         own.filter(|text| *text != TextStyle::default())
@@ -307,8 +305,6 @@ impl ControlStyle {
             .or(own)
     }
 
-    /// Whether a button with this style keeps the native frame. A button with
-    /// neither a title nor a look is an invisible hit target.
     pub(crate) fn keeps_frame(&self, title: &str) -> bool {
         !title.is_empty() && self.leaves_look_to_app()
     }

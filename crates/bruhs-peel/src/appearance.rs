@@ -651,8 +651,6 @@ fn colors(mode: ThemeMode, style: Prose) -> Theme {
     }
 }
 
-/// The title in a page's bar, at the size GPUI's `page_title` uses. An unstyled
-/// heading takes the empty chat's larger size.
 pub(crate) fn page_title<A>(key: peel::Key, text: impl Into<peel::Caption>) -> peel::View<A> {
     peel::heading(key, text)
         .height(20)
@@ -666,7 +664,6 @@ pub(crate) fn page_title<A>(key: peel::Key, text: impl Into<peel::Caption>) -> p
         })
 }
 
-/// A titled button named `name` which draws no frame of its own.
 pub(crate) fn frameless(name: impl Into<String>) -> peel::ControlStyle {
     peel::ControlStyle {
         text: theme().body,

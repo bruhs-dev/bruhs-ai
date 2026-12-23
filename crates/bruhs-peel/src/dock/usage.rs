@@ -111,7 +111,6 @@ impl Dock {
     }
 }
 
-/// The wide reports' name, centered on the tools beside it.
 fn bar_title() -> View<Action> {
     label("dock-title", "Usage")
         .height(20)

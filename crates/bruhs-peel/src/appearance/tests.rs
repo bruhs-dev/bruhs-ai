@@ -785,8 +785,6 @@ fn contrast_percentage_editor_accepts_saved_intermediate_values_and_blocks_stale
     assert_eq!(ui.model().theme().unwrap().window, Rgb::from_hex(0x141210));
 }
 
-/// A page title uses the size GPUI's `page_title` does, not the larger heading
-/// the empty chat shows.
 pub(crate) fn check_page_title<A>(control: &Control<A>) {
     let Control::Label {
         heading: true,
@@ -802,8 +800,6 @@ pub(crate) fn check_page_title<A>(control: &Control<A>) {
     assert_eq!((style.text.size, style.line_height), (15, Some(20.)));
 }
 
-/// Eight points under a sidebar's tabs, which inset their choices by four.
-/// `row` starts the key of the first row.
 pub(crate) fn check_tab_gap(ui: &Session<crate::Sidebar>, tab: &str, row: &str) {
     let tab = ui.node(tab).unwrap().bounds;
     let row = ui.nodes().iter().find(|n| n.key.starts_with(row)).unwrap();
@@ -811,7 +807,6 @@ pub(crate) fn check_tab_gap(ui: &Session<crate::Sidebar>, tab: &str, row: &str) 
     assert_eq!(row.y - tab.y - tab.height, 12., "space under the tabs");
 }
 
-/// The Usage reports name themselves in the body face, centered on their tools.
 pub(crate) fn check_usage_title(
     title: &peel::Node<crate::Action>,
     tool: &peel::Node<crate::Action>,

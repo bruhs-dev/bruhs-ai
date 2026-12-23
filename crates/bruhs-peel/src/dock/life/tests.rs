@@ -427,7 +427,6 @@ fn life_header_keeps_domain_switches_and_actions_reachable_beside_window_buttons
                 .node(key)
                 .expect("missing Life navigation control")
                 .bounds;
-            // The title is text, not a target. It keeps its line's height.
             let height = if key == "life-title" { 20. } else { 24. };
             assert!(
                 bounds.x >= 0.
