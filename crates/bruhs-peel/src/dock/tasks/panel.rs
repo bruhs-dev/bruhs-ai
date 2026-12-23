@@ -20,12 +20,14 @@ const CONTROL: u16 = 32;
 const CHIP_HEIGHT: u16 = 28;
 const CHIP_GAP: u16 = 6;
 const DESCRIPTION_HEIGHT: u16 = 118;
+const DESCRIPTION_LINE: f64 = 20.;
 const PLANNING_GAP: u16 = 12;
 const PLANNING_HEADING_DROP: u16 = 2;
 const SMALL_CHAR_WIDTH: f64 = 7.57;
 const CHIP_INSET: u16 = 11;
 const LABEL_INSET: u16 = 3;
 const SELECT_INSET: u16 = 8;
+const MARK_GAP: u16 = 2;
 const SELECT_CHEVRON: &str = "\u{2304}";
 const DUE_ICON_INSET: u16 = 11;
 const DUE_TEXT_GAP: u16 = 6;
@@ -244,6 +246,16 @@ fn grid(left: View<Action>, right: View<Action>, height: u16) -> View<Action> {
 }
 
 fn select(key: Key, value: String, name: &str, action: Action, tones: &Tones) -> View<Action> {
+    select_marked(key, value, name, action, (None, tones))
+}
+
+fn select_marked(
+    key: Key,
+    value: String,
+    name: &str,
+    action: Action,
+    (mark, tones): (Option<Status>, &Tones),
+) -> View<Action> {
     let prose = appearance::prose();
     let control = button(key, value.as_str(), action).control_style(ControlStyle {
         text: TextStyle {
@@ -254,6 +266,10 @@ fn select(key: Key, value: String, name: &str, action: Action, tones: &Tones) ->
         },
         leading: true,
         text_padding: Some((SELECT_INSET, 0)),
+        svg: mark.map(|status| glyph(status, tones.select)),
+        preserve_svg_color: mark.is_some(),
+        svg_size: mark.map(|status| glyph_metrics(status).0),
+        svg_spacing: mark.map_or(0, |status| glyph_metrics(status).1 + MARK_GAP),
         trailing_caption: Some((
             SELECT_CHEVRON.into(),
             TextStyle {
@@ -274,7 +290,7 @@ fn select(key: Key, value: String, name: &str, action: Action, tones: &Tones) ->
     } else {
         control
     };
-    framed(row([spacer().width(SELECT_INSET), control]).gap(0), tones)
+    framed(control, tones)
 }
 
 fn framed(content: View<Action>, tones: &Tones) -> View<Action> {
@@ -380,6 +396,7 @@ impl Board {
             } else {
                 (9, CONTROL / 2)
             });
+            style.line_height = multiline.then_some(DESCRIPTION_LINE);
             style
         };
         let header = row([
@@ -451,7 +468,6 @@ impl Board {
             .control_style(input_style(true)),
             DESCRIPTION_HEIGHT,
         ));
-        let status_value = format!("{} {}", glyph_text(status), status.label());
         body.push(grid(
             field(
                 field_label("task-detail-project-label", "Project", &tones),
@@ -469,12 +485,12 @@ impl Board {
             ),
             field(
                 field_label("task-detail-status-label", "Status", &tones),
-                select(
+                select_marked(
                     Menu::Status.origin(),
-                    status_value,
+                    status.label().to_owned(),
                     "Status",
                     edit_detail(details::Change::Menu(Menu::Status)),
-                    &tones,
+                    (Some(status), &tones),
                 ),
                 CONTROL,
             ),

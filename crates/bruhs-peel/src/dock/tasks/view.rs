@@ -1,5 +1,8 @@
 use super::*;
 
+const BESIDE_WIDTH: f64 = 540.;
+const LIST_COLUMNS_WIDTH: f64 = 480.;
+
 impl Sidebar {
     fn task_pane_width(&self, bounds: Rect) -> f64 {
         if self.visible && bounds.width >= bruhs_models::logic::layout::SM_BREAKPOINT {
@@ -15,7 +18,9 @@ impl Sidebar {
         }
         let width = self.task_pane_width(bounds);
         let wide = width >= 820.;
-        let embedded = !wide && self.workbench_available() && self.dock.board.selected.is_some();
+        let beside = cfg!(target_os = "macos") && width >= BESIDE_WIDTH;
+        let embedded =
+            !wide && (beside || self.workbench_available()) && self.dock.board.selected.is_some();
         let height = bounds.height.to_bits();
         let selected = self.dock.board.selected;
         let section = match (selected, self.dock.board.handoff_fit) {
@@ -51,7 +56,7 @@ impl Sidebar {
         board.docked = fit.docked;
         board.detail_only = !wide
             && if embedded {
-                width < 600. || board.columns.is_some()
+                width < BESIDE_WIDTH || board.columns.is_some()
             } else {
                 bounds.height < 560.
             };
@@ -65,6 +70,12 @@ impl Sidebar {
         let width = self.task_pane_width(bounds);
         let narrow = width < 820.;
         let split = narrow && board.docked && !board.detail_only && board.selected.is_some();
+        let edge = split
+            || (cfg!(target_os = "macos")
+                && narrow
+                && width >= LIST_COLUMNS_WIDTH
+                && board.selected.is_none()
+                && board.columns.is_none());
         let tasks = &self.components(narrow, board.hide_done).tasks;
         let mac_bar = cfg!(target_os = "macos") && narrow;
         let icons_only = board.compact_mode;
@@ -161,7 +172,7 @@ impl Sidebar {
         let new_icon = mac_bar && width < 600.;
         let available = if mac_bar && inline_project {
             let back = self.title_inset + if compact { 28 } else { 32 };
-            let margins = if split { 28 } else { 32 };
+            let margins = if edge { 28 } else { 32 };
             let heading = 92 + 2;
             let mode = if icons_only { 72 } else { MODES_WIDTH };
             let create = if new_icon { 28 } else { tasks.new_width };
@@ -302,13 +313,13 @@ impl Sidebar {
             let row = row([field].into_iter().chain(filters).chain([chat]))
                 .center_items()
                 .gap(6);
-            body.push(if split {
+            body.push(if edge {
                 column([row]).padding_xy(8, 0).height(30)
             } else {
                 row.height(34)
             });
         } else if !board.items.is_empty() && !inline_search {
-            body.push(if split {
+            body.push(if edge {
                 column([search()]).padding_xy(8, 0).height(30)
             } else {
                 search().height(34)
@@ -470,7 +481,7 @@ impl Sidebar {
             )
             .background(theme.window)
         };
-        let list = if cfg!(target_os = "macos") && board.columns.is_none() && (!narrow || split) {
+        let list = if cfg!(target_os = "macos") && board.columns.is_none() && (!narrow || edge) {
             column([cards::list_header(split), list]).gap(4)
         } else {
             list
@@ -500,7 +511,7 @@ impl Sidebar {
             }
             _ => list,
         });
-        let bleed = cfg!(target_os = "macos") && (!narrow || split) && board.columns.is_none();
+        let bleed = cfg!(target_os = "macos") && (!narrow || edge) && board.columns.is_none();
         if let Some(copy) = &self.workspace_copy {
             let notice = copy.notice().height(32);
             body.push(if bleed {
@@ -509,7 +520,7 @@ impl Sidebar {
                 notice
             });
         }
-        let pane = if narrow && !split {
+        let pane = if narrow && !edge {
             column(body).padding_xy(16, 6)
         } else {
             let mut body = body.into_iter();

@@ -140,25 +140,25 @@ pub(super) fn list_row(item: &Item, theme: Theme, day: Date) -> View<()> {
         .find(|p| p.label() == name)
         .and_then(priority_symbol)
     });
-    let priority = match symbol {
-        Some(_) => row([
-            spacer(),
-            priority_bars(symbol, &appearance::prose().palette, theme.window).height(10),
-            spacer(),
-        ])
-        .center_items()
-        .gap(0),
-        None => spacer(),
-    };
+    let priority = row([
+        spacer(),
+        priority_bars(symbol, &appearance::prose().palette, theme.window).height(10),
+        spacer(),
+    ])
+    .center_items()
+    .gap(0);
     row([
         title_row(item, theme),
         spacer().width(COLUMN_GAP - 1),
         priority.width(PRIORITY),
         spacer().width(COLUMN_GAP + 1),
-        dates::label(item, theme, day, true)
-            .unwrap_or_else(|| label("due", ""))
-            .width(DUE),
-        spacer().width(GUTTER - SCROLLER_GUTTER),
+        column([
+            spacer().height(TITLE_DROP),
+            dates::label(item, theme, day, true).unwrap_or_else(|| label("due", "")),
+        ])
+        .gap(0)
+        .width(DUE + 1),
+        spacer().width(GUTTER - SCROLLER_GUTTER - 1),
     ])
     .gap(0)
     .center_items()
@@ -176,7 +176,6 @@ pub(super) fn title_row(item: &Item, theme: Theme) -> View<()> {
                     font: prose.code,
                     size: 12,
                     foreground: Some(Rgb::from_hex(prose.palette.text[1])),
-                    strikethrough: item.checked == Some(true),
                     ..theme.body
                 },
                 ..Default::default()
