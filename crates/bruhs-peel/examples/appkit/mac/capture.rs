@@ -1,6 +1,7 @@
 use super::panel::check_dragged_chat;
 use super::*;
 
+#[cfg(feature = "test-support")]
 mod screens;
 
 pub fn run(mut args: impl Iterator<Item = std::ffi::OsString>) -> std::io::Result<()> {
@@ -13,6 +14,7 @@ pub fn run(mut args: impl Iterator<Item = std::ffi::OsString>) -> std::io::Resul
         .parse()
         .expect("valid height");
     let snapshot = std::path::PathBuf::from(args.next().expect("desktop workspace"));
+    #[cfg(feature = "test-support")]
     if let Some(size) = screens::requested() {
         return screens::run(directory, size, &snapshot);
     }

@@ -82,8 +82,13 @@ def candidate(binary, output, name, snapshot):
     if name.startswith("review"):
         command = [binary, "--capture-review", output, "--diff-only", *(["--narrow"] if panel == 360 else []), *scroll]
     else:
-        command = [binary, "--capture", output, str(height), snapshot,
-                   "--screens", str(width), str(height), *scroll]
+        # Nothing is saved for a theme that never changed. Spell out the desktop default,
+        # and resolve it to the dark colors that the GPUI fixture always draws.
+        records = output.parent / f"{name}-records.json"
+        records.write_text(json.dumps(
+            {**json.loads(Path(snapshot).read_text()), "appearance": {"scheme": "system"}}))
+        command = [binary, "--capture", output, str(height), records,
+                   "--screens", str(width), str(height), "-AppleInterfaceStyle", "Dark", *scroll]
     # The window acts as key without taking focus, so these runs need no lock.
     subprocess.run(command, cwd=ROOT, check=True, timeout=120,
                    env={**os.environ, "PEEL_CAPTURE_BACKGROUND": "1"})

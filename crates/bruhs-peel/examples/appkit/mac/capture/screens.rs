@@ -117,19 +117,52 @@ pub(super) fn run(
         |_| unreachable!("the screens start no turns"),
     )?;
     schedule_driver(true, move || {
-        if std::panic::catch_unwind(|| capture(&test_window(), &directory, size)).is_err() {
-            std::process::exit(1);
-        }
-        task(root, directory, 0);
+        step(|| start(&test_window(), size));
+        page(root, directory, 0, 0);
     });
     peel::run("Peel checks", 1280, 900, model)
+}
+
+const PAGES: [&str; 11] = [
+    "appearance",
+    "notifications",
+    "keyboard",
+    "voice",
+    "providers",
+    "projects",
+    "source-control",
+    "worktrees",
+    "browser",
+    "environments",
+    "vault",
+];
+
+fn step<T>(run: impl FnOnce() -> T) -> T {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(run))
+        .unwrap_or_else(|_| std::process::exit(1))
+}
+
+fn later(run: impl FnOnce() + Send + 'static) {
+    let delay = dispatch2::DispatchTime::try_from(std::time::Duration::from_millis(30));
+    dispatch2::DispatchQueue::main()
+        .after(delay.expect("delay"), run)
+        .expect("schedule the next screen");
+}
+
+fn waiting(key: &str, attempts: usize) -> bool {
+    let waiting = find_control(&test_window(), key).is_some();
+    if waiting && attempts == 200 {
+        eprintln!("{key} never finished");
+        std::process::exit(1);
+    }
+    waiting
 }
 
 fn down(window: &NSWindow) {
     send_key(window, DOWN.0, DOWN.1, NSEventModifierFlags::Function);
 }
 
-fn capture(window: &NSWindow, directory: &std::path::Path, size: NSSize) {
+fn start(window: &NSWindow, size: NSSize) {
     window.setContentSize(size);
     assert_eq!(
         window.contentView().expect("content").frame().size,
@@ -137,25 +170,35 @@ fn capture(window: &NSWindow, directory: &std::path::Path, size: NSSize) {
         "the display has no room for this window"
     );
     focus_workspace(window);
-    let save = |name: &str| save_window(window, &directory.join(format!("{name}.png")));
     assert!(shortcut(window, ",", 43, false));
-    for page in [
-        "appearance",
-        "notifications",
-        "keyboard",
-        "voice",
-        "providers",
-        "projects",
-        "source-control",
-        "worktrees",
-        "browser",
-        "environments",
-        "vault",
-    ] {
-        press(window, &format!("settings-{page}"));
-        focus_workspace(window);
-        save(&format!("settings-{page}"));
+}
+
+fn page(root: bruhs_os::temp::TempDir, directory: PathBuf, index: usize, attempts: usize) {
+    let Some(name) = PAGES.get(index) else {
+        step(|| tasks(&test_window(), &directory));
+        return task(root, directory, 0);
+    };
+    if attempts == 0 {
+        step(|| press(&test_window(), &format!("settings-{name}")));
     }
+    let loading = match *name {
+        "browser" => "browser-read-error",
+        "environments" => "environment-loading",
+        _ => "",
+    };
+    if !loading.is_empty() && waiting(loading, attempts) {
+        return later(move || page(root, directory, index, attempts + 1));
+    }
+    step(|| {
+        let window = test_window();
+        focus_workspace(&window);
+        save_window(&window, &directory.join(format!("settings-{name}.png")));
+    });
+    page(root, directory, index + 1, 0);
+}
+
+fn tasks(window: &NSWindow, directory: &std::path::Path) {
+    let save = |name: &str| save_window(window, &directory.join(format!("{name}.png")));
     press(window, "settings-close");
 
     press(window, "apps");
@@ -187,22 +230,12 @@ fn capture(window: &NSWindow, directory: &std::path::Path, size: NSSize) {
 }
 
 fn task(root: bruhs_os::temp::TempDir, directory: PathBuf, attempts: usize) {
-    let delay = dispatch2::DispatchTime::try_from(std::time::Duration::from_millis(30));
-    dispatch2::DispatchQueue::main()
-        .after(delay.expect("delay"), move || {
-            let window = test_window();
-            if find_control(&window, "task-agent-save-first").is_some() {
-                if attempts == 200 {
-                    eprintln!("The synthetic workspace did not save");
-                    std::process::exit(1);
-                }
-                return task(root, directory, attempts + 1);
-            }
-            let result = std::panic::catch_unwind(|| details(&test_window(), &directory));
-            drop(root);
-            std::process::exit(i32::from(result.is_err()));
-        })
-        .expect("schedule task details");
+    if waiting("task-agent-save-first", attempts) {
+        return later(move || task(root, directory, attempts + 1));
+    }
+    step(|| details(&test_window(), &directory));
+    drop(root);
+    std::process::exit(0);
 }
 
 fn details(window: &NSWindow, directory: &std::path::Path) {
