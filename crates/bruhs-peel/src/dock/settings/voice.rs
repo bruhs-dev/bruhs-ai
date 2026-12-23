@@ -547,7 +547,7 @@ pub(super) fn section(
     let height = TITLE_LINE + TITLE_GAP + card.1;
     (
         column([
-            row([spacer().width(TITLE_INSET), text(key, title, s.title, 1)])
+            row([spacer().width(TITLE_INSET), text(key, title, s.text, 1)])
                 .gap(0)
                 .height(TITLE_LINE),
             spacer().height(TITLE_GAP),

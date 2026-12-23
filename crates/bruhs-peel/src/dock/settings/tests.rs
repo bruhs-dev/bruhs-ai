@@ -1,5 +1,5 @@
 use super::*;
-use peel::{Input, Session, Shortcut};
+use peel::{Control, Input, Session, Shortcut};
 
 fn open(width: f64) -> Session<Sidebar> {
     let mut ui = Session::new(Sidebar::fixture(), width, 900.);
@@ -562,4 +562,21 @@ fn the_settings_links_keep_the_open_page_in_sight_with_a_quiet_scrollbar() {
         assert_eq!(links(&ui).reveal, Some(key));
         assert!(links(&ui).quiet);
     }
+}
+
+#[test]
+#[cfg(target_os = "macos")]
+fn settings_section_headings_are_lighter_than_the_rows_they_introduce() {
+    let mut ui = Session::with_scroll_areas(Sidebar::fixture(), 1280., 900.);
+    assert!(ui.shortcut(Shortcut::character(',', false, false), Some("draft")));
+    assert!(ui.input("settings-notifications", Input::Activate));
+    let font = |key: &str| match &ui.node(key).unwrap().control {
+        Control::Label {
+            style: Some(style), ..
+        } => style.text.font,
+        _ => panic!("{key} is no styled label"),
+    };
+    let row = font("settings-desktop-alerts");
+    assert!(font("settings-thread-notifications-title") != row);
+    assert!(font("agent-notifications-title") != row);
 }

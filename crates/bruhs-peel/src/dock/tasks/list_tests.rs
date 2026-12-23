@@ -114,3 +114,23 @@ fn the_status_picker_shows_its_icon_beside_a_plain_label() {
         "{title:?}"
     );
 }
+
+#[test]
+fn an_untouched_task_list_highlights_no_task_until_one_opens() {
+    let mut ui = Session::new(Sidebar::fixture(), 1280., 900.);
+    assert!(ui.input("apps", Input::Activate));
+    assert!(ui.input("apps-list", Input::Open(1)));
+    assert!(ui.input("task-new", Input::Activate));
+    assert!(ui.input("task-title", Input::Edit("Review".into())));
+    assert!(ui.input("task-create", Input::Activate));
+    let selected = |ui: &Session<Sidebar>| match &ui.node("task-list").unwrap().control {
+        Control::List {
+            active, auto_select, ..
+        } => (*active, *auto_select),
+        _ => panic!("expected the task list"),
+    };
+    assert_eq!(selected(&ui), (None, false));
+    assert!(ui.input("task-list", Input::Down));
+    assert!(ui.input("task-list", Input::Activate));
+    assert!(ui.node("task-detail-title").is_some());
+}

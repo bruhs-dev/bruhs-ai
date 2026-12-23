@@ -317,6 +317,15 @@ impl Sidebar {
                 ..Default::default()
             })
         };
+        let section = |key, text: &str| {
+            label(key, text.to_owned()).control_style(ControlStyle {
+                text: TextStyle {
+                    foreground: Some(Rgb::from_hex(palette.text[0])),
+                    ..theme.body
+                },
+                ..Default::default()
+            })
+        };
         let muted = |key, text: &'static str| {
             label(key, text).control_style(ControlStyle {
                 text: TextStyle {
@@ -354,14 +363,14 @@ impl Sidebar {
             .width(select_width);
         let mut rows = vec![if compact {
             column([
-                spacer().height(ROW_PADDING),
+                spacer().height(ROW_PADDING + TEXT_DROP),
                 row([
                     spacer().width(TEXT_INSET),
                     strong("settings-desktop-alerts", "Desktop alerts"),
                 ])
                 .gap(0)
                 .height(LINE),
-                spacer().height(STACK_GAP),
+                spacer().height(STACK_GAP - TEXT_DROP),
                 row([spacer().width(ROW_INSET), select, spacer()])
                     .gap(0)
                     .height(SELECT_HEIGHT),
@@ -451,13 +460,13 @@ impl Sidebar {
             )
             .height(LINE),
         ])
-        .gap(LINE_GAP);
+        .gap(if compact { LINE_GAP - TEXT_DROP } else { LINE_GAP });
         rows.push(if compact {
             column([
-                spacer().height(ROW_PADDING),
+                spacer().height(ROW_PADDING + TEXT_DROP),
                 row([spacer().width(TEXT_INSET), words])
                     .gap(0)
-                    .height(text_height),
+                    .height(text_height - TEXT_DROP),
                 spacer().height(STACK_GAP - SWITCH_SLACK),
                 row([
                     spacer().width(ROW_INSET),
@@ -496,7 +505,7 @@ impl Sidebar {
                 column([
                     spacer().height(TEXT_DROP),
                     column([
-                        strong(
+                        section(
                             "settings-thread-notifications-title",
                             "Thread notifications",
                         )
@@ -507,9 +516,10 @@ impl Sidebar {
                         )
                         .height(detail),
                     ])
-                    .gap(HEADING_GAP),
+                    .gap(if compact { 0 } else { HEADING_GAP }),
                 ])
                 .gap(0),
+                spacer().width(if compact { TEXT_INSET + 1 } else { 0 }),
             ])
             .gap(0)
             .height(TEXT_DROP + HEADING_LINE + detail + HEADING_GAP),

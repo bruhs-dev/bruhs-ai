@@ -326,9 +326,10 @@ impl Sidebar {
             });
         }
         let list = |key, name: &str, rows: &Rows| {
-            let list = list_box(key, name, rows.clone(), |key| edit(Edit::Select(key)));
+            let list = list_box(key, name, rows.clone(), |key| edit(Edit::Select(key)))
+                .without_default_selection();
             let list = if board.columns.is_some() {
-                list.without_default_selection()
+                list
             } else {
                 list.on_check(|key, done| {
                     edit(Edit::Set(

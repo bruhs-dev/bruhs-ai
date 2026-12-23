@@ -51,7 +51,7 @@ impl State {
             spacer().width(ROW_INSET - 1),
             label("agent-notifications-title", "Agent notifications").control_style(ControlStyle {
                 text: TextStyle {
-                    font: appearance::medium(),
+                    foreground: Some(Rgb::from_hex(appearance::prose().palette.text[0])),
                     ..theme.body
                 },
                 ..Default::default()
@@ -164,18 +164,33 @@ impl State {
             });
         } else {
             let loading = available && self.busy;
-            let mut rows = vec![note(
-                STATUS,
-                if loading {
-                    "Loading notification preferences…"
-                } else {
-                    OFFLINE
-                },
-            )];
+            let status = if loading {
+                label(STATUS, "Loading notification preferences…")
+                    .control_style(ControlStyle {
+                        text: TextStyle {
+                            font: appearance::medium(),
+                            foreground: Some(Rgb::from_hex(appearance::prose().palette.text[0])),
+                            ..theme.body
+                        },
+                        ..Default::default()
+                    })
+                    .height(LINE)
+            } else {
+                note(STATUS, OFFLINE)
+            };
+            let mut rows = if loading {
+                vec![row([spacer().width(0), status]).center_items().height(34)]
+            } else {
+                vec![status]
+            };
             if available && !loading {
                 rows.push(button(RETRY, "Retry", dispatch(Event::Retry)).height(32));
             }
-            body.push(card(rows).height(if available && !loading { 86 } else { 52 }));
+            body.push(card(rows).height(match (available, loading) {
+                (_, true) => 46,
+                (true, false) => 86,
+                (false, false) => 52,
+            }));
         }
         column(body).gap(6)
     }
