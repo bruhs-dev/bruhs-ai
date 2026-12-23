@@ -1,5 +1,7 @@
 use super::{rows::RowKey, *};
 
+mod tool_card;
+
 impl History {
     pub(crate) fn live_tail(&self) -> u16 {
         let Some(message) = self
@@ -434,7 +436,23 @@ impl History {
                 if output.is_some() { 0 } else { end },
             );
             if let Some(output) = output {
-                let reach = ROW_PADDING + if last { 0 } else { row_after };
+                let after = ROW_PADDING + row_after;
+                let reach = if last { ROW_PADDING } else { after };
+                if ICONS_DRAWN {
+                    let row = member(TOOL_LINE, 0, tool_card::AFTER + reach);
+                    let parts = tool_card::parts(call, &output, &prose, body(row, TOOL_BODY));
+                    let count = parts.len();
+                    for (at, part) in parts.into_iter().enumerate() {
+                        let after = if at + 1 == count {
+                            tool_card::AFTER + after + end
+                        } else {
+                            0
+                        };
+                        let (text, layout) = (part.text, part.layout);
+                        line(buffer, actions, text, part.style, layout, None, after);
+                    }
+                    continue;
+                }
                 line(
                     buffer,
                     actions,
@@ -445,11 +463,7 @@ impl History {
                     },
                     body(member(TOOL_LINE, 0, reach), TOOL_BODY),
                     None,
-                    if ICONS_DRAWN {
-                        ROW_PADDING + row_after + end
-                    } else {
-                        0
-                    },
+                    0,
                 );
             }
         }
@@ -818,9 +832,6 @@ pub(crate) fn error_row(note: TextStyle, window: Rgb) -> (TextStyle, Paragraph) 
 
 fn tool_panel(prose: &bruhs_ui::text::Prose) -> (TextStyle, Paragraph) {
     let window = Rgb::from_hex(prose.palette.surface[0]);
-    let (fill, border) = prose
-        .layout
-        .map_or((window, None), |layout| (window, layout.code.border));
     (
         TextStyle {
             foreground: Some(Rgb::from_hex(prose.palette.text[2])),
@@ -832,11 +843,11 @@ fn tool_panel(prose: &bruhs_ui::text::Prose) -> (TextStyle, Paragraph) {
             end_inset: BUBBLE_PADDING_X + 1,
             line_height: 18,
             decoration: Some(TextDecoration::Background {
-                color: fill,
+                color: window,
                 radius: 8,
                 padding_x: BUBBLE_PADDING_X + 1,
                 padding_y: 9,
-                border,
+                border: Some(appearance::surface_ring(window, 5)),
             }),
             ..Paragraph::default()
         },

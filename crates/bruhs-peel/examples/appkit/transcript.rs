@@ -1,5 +1,7 @@
 #[path = "transcript/matched.rs"]
 mod matched;
+#[path = "transcript/opened.rs"]
+mod opened;
 #[path = "transcript/reading.rs"]
 mod reading;
 #[path = "transcript/snippet.rs"]
@@ -553,6 +555,11 @@ pub(super) fn run(output: PathBuf, scene: String) -> std::io::Result<()> {
     } else {
         (680, 720)
     };
+    if scene.ends_with("-open") {
+        peel::assume_key_window(true);
+        schedule_driver(false, move || opened::run(root, output, scene));
+        return peel::run("Peel checks", width, height, model);
+    }
     let driver = Driver {
         root,
         output,
