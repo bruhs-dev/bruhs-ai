@@ -1,28 +1,7 @@
 use super::{
     scrollbar, Background, Band, Control, Key, Kind, Placement, Rect, ScrollArea, View, WheelTarget,
 };
-#[derive(Clone, Copy)]
-pub(super) enum Extent {
-    Height(f64),
-    Width {
-        minimum: f64,
-        wrap: usize,
-        supported: bool,
-    },
-}
-
-impl ScrollArea {
-    pub(crate) fn horizontal(self) -> bool {
-        self.content_width > self.viewport.width
-    }
-
-    pub(crate) fn limit(self) -> f64 {
-        (self.content_width - self.viewport.width)
-            .max(self.content_height - self.viewport.height)
-            .max(0.)
-    }
-}
-
+use super::scroll::{Extent, Spec};
 impl<A> View<A> {
     /// Keep the row at least `width` points wide in a horizontal scroll area.
     /// On hosts without horizontal scrolling and inside another scroll area,
@@ -49,14 +28,13 @@ impl<A> View<A> {
                 ),
             "scroll_x_or_wrap requires a row and a nonzero column count"
         );
-        self.scroll = Some((
+        self.scroll = Some(Spec::new(
             key,
             Extent::Width {
                 minimum: width.into(),
                 wrap,
                 supported,
             },
-            "",
         ));
         self
     }
@@ -181,8 +159,8 @@ impl<A> View<A> {
         }
         let mut bounds = bounds;
         let mut scroll = parent.scroll;
-        let content = self.scroll.and_then(|(key, extent, label)| {
-            let size = match extent {
+        let content = self.scroll.and_then(|spec| {
+            let size = match spec.extent {
                 Extent::Width { minimum, .. } if bounds.width >= minimum => return None,
                 Extent::Width {
                     wrap, supported, ..
@@ -193,11 +171,12 @@ impl<A> View<A> {
                 Extent::Width { minimum, .. } => (minimum, bounds.height),
                 Extent::Height(height) => (bounds.width, bounds.height.max(height)),
             };
-            Some((key, size, label))
+            Some((spec, size))
         });
-        if let (Some((key, (content_width, content_height), label)), Some(areas), None) =
+        if let (Some((spec, (content_width, content_height))), Some(areas), None) =
             (content, areas.as_deref_mut(), scroll)
         {
+            let key = spec.key;
             assert!(
                 !areas.iter().any(|a| a.key == key),
                 "duplicate scroll area: {key}"
@@ -207,7 +186,9 @@ impl<A> View<A> {
                 viewport: bounds,
                 content_width,
                 content_height,
-                label,
+                label: spec.label,
+                reveal: spec.reveal,
+                quiet: spec.quiet,
             });
             scroll = Some(key);
             bounds = Rect {

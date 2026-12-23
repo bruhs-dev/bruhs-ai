@@ -66,6 +66,7 @@ impl Settings {
             row(parts).center_items().gap(4)
         };
         let mut content = Vec::new();
+        let current = std::cell::Cell::new(None);
         if !self.query.trim().is_empty() {
             if self.results.items().is_empty() {
                 content.push(label("settings-empty", "No settings found").height(32));
@@ -113,6 +114,7 @@ impl Settings {
                 }
                 .control_style(style);
                 if active {
+                    current.set(Some(key));
                     item.background(appearance::sidebar_selection())
                         .corner_radius(8)
                 } else {
@@ -340,6 +342,8 @@ impl Settings {
             links
                 .scroll_y_fit("settings-links-scroll")
                 .scroll_label("Settings sections")
+                .scroll_reveal(current.get())
+                .quiet_scrollbar()
         } else {
             links
         };

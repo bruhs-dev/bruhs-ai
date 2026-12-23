@@ -9,7 +9,7 @@ use objc2_app_kit::*;
 use objc2_foundation::{
     NSNotification, NSNotificationCenter, NSNumber, NSPoint, NSRect, NSSize, NSString,
 };
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 
 #[derive(Clone, Copy)]
 struct Inline {
@@ -27,6 +27,8 @@ pub(super) struct State {
     colors: std::cell::RefCell<(Retained<NSColor>, Retained<NSColor>)>,
     over: Cell<bool>,
     grab: Cell<Option<f64>>,
+    quiet: RefCell<Option<Retained<NSTrackingArea>>>,
+    near: Cell<bool>,
 }
 
 define_class!(
@@ -55,6 +57,7 @@ define_class!(
             let state = self.ivars();
             let Some(thumb) = state.thumb.get() else { return };
             let active = state.over.get() || state.grab.get().is_some();
+            if !active && !state.near.get() && state.quiet.borrow().is_some() { return; }
             let width = Thumb::width(active);
             let edge = self.edge() - width;
             let rect = if state.vertical {
@@ -68,14 +71,14 @@ define_class!(
         }
 
         #[unsafe(method(mouseEntered:))]
-        fn entered(&self, _: &NSEvent) {
-            self.ivars().over.set(true);
+        fn entered(&self, event: &NSEvent) {
+            self.crossing(event).set(true);
             self.setNeedsDisplay(true);
         }
 
         #[unsafe(method(mouseExited:))]
-        fn exited(&self, _: &NSEvent) {
-            self.ivars().over.set(false);
+        fn exited(&self, event: &NSEvent) {
+            self.crossing(event).set(false);
             self.setNeedsDisplay(true);
         }
 
@@ -131,8 +134,20 @@ impl Track {
     fn edge(&self) -> f64 {
         if self.ivars().inline.get().is_some() {
             self.bounds().size.height - 2.
+        } else if self.ivars().quiet.borrow().is_some() {
+            TRACK
         } else {
             TRACK - INSET
+        }
+    }
+
+    fn crossing(&self, event: &NSEvent) -> &Cell<bool> {
+        let state = self.ivars();
+        let region = state.quiet.borrow();
+        if region.is_some() && event.trackingArea() == *region {
+            &state.near
+        } else {
+            &state.over
         }
     }
 
@@ -304,6 +319,31 @@ pub(super) fn recolor(view: &NSView, style: ScrollbarStyle) {
     }
 }
 
+pub(super) fn quiet(scroll: &NSScrollView) {
+    use NSTrackingAreaOptions as Options;
+    for child in scroll.subviews().iter() {
+        let Some(track) = child.downcast_ref::<Track>() else {
+            continue;
+        };
+        // SAFETY: The track implements both crossing methods and is a child of
+        // the scroll view that keeps this area.
+        let area = unsafe {
+            NSTrackingArea::initWithRect_options_owner_userInfo(
+                NSTrackingArea::alloc(),
+                NSRect::default(),
+                Options::ActiveInKeyWindow
+                    | Options::MouseEnteredAndExited
+                    | Options::InVisibleRect,
+                Some(track),
+                None,
+            )
+        };
+        scroll.addTrackingArea(&area);
+        track.ivars().quiet.replace(Some(area));
+        track.setNeedsDisplay(true);
+    }
+}
+
 pub(super) fn install(scroll: &NSScrollView, style: ScrollbarStyle, both: bool) {
     let Some(doc) = scroll.documentView() else {
         return;
@@ -360,6 +400,8 @@ impl Track {
             thumb: Cell::new(None),
             over: Cell::new(false),
             grab: Cell::new(None),
+            quiet: RefCell::default(),
+            near: Cell::new(false),
             colors: std::cell::RefCell::new((color(style.thumb), color(style.active))),
         });
         // SAFETY: NSView initializes the allocated main-thread subclass and its ivars.

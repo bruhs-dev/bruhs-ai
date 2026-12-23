@@ -540,3 +540,26 @@ fn short_windows_scroll_the_settings_links_at_their_full_height() {
     assert!(ui.input("settings-search", Input::Edit("inbox".into())));
     assert!(!area(&ui), "search results scroll themselves");
 }
+
+#[test]
+#[cfg(target_os = "macos")]
+fn the_settings_links_keep_the_open_page_in_sight_with_a_quiet_scrollbar() {
+    let mut ui = Session::with_scroll_areas(Sidebar::fixture(), 800., 560.);
+    assert!(ui.shortcut(Shortcut::character(',', false, false), Some("draft")));
+    let links = |ui: &Session<Sidebar>| {
+        *ui.scroll_areas()
+            .iter()
+            .find(|area| area.key == "settings-links-scroll")
+            .unwrap()
+    };
+    for (query, key) in [
+        ("diagnostics", "settings-diagnostics"),
+        ("keyboard", "settings-keyboard"),
+    ] {
+        assert!(ui.input("settings-search", Input::Edit(query.into())));
+        assert!(ui.input("settings-search", Input::Activate));
+        assert!(ui.node(key).is_some());
+        assert_eq!(links(&ui).reveal, Some(key));
+        assert!(links(&ui).quiet);
+    }
+}

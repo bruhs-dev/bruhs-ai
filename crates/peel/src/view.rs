@@ -14,6 +14,8 @@ mod layout;
 mod reveal_tests;
 mod rows;
 pub use rows::RowViewport;
+mod scroll;
+pub use scroll::ScrollArea;
 #[path = "viewport_scrollbar.rs"]
 pub(crate) mod scrollbar;
 #[cfg(test)]
@@ -435,17 +437,6 @@ impl<A> Control<A> {
     }
 }
 
-/// A viewport in window coordinates. Descendant frames are relative to the
-/// content origin, regardless of the current native scroll position.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct ScrollArea {
-    pub key: Key,
-    pub viewport: Rect,
-    pub content_width: f64,
-    pub content_height: f64,
-    pub label: &'static str,
-}
-
 /// A flat fill behind a layout subtree. Backgrounds follow the same
 /// clipping and coordinate system as the layout and never intercept input.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -545,7 +536,7 @@ pub struct RowTransfer<A> {
 /// A layout tree. Rows and columns share remaining space between flexible children.
 pub struct View<A> {
     kind: Kind<A>,
-    scroll: Option<(Key, layout::Extent, &'static str)>,
+    scroll: Option<scroll::Spec>,
     width: Option<f64>,
     height: Option<f64>,
     flex_basis: u16,
@@ -964,31 +955,6 @@ impl<A> View<A> {
                 *enabled = value
             }
             _ => panic!("enabled requires a field or button"),
-        }
-        self
-    }
-
-    /// Keep at least this much vertical content inside a shorter viewport.
-    /// AppKit, UIKit and headless sessions with scroll areas retain the
-    /// viewport by key. Flat backends and nested areas use normal stack
-    /// sizing.
-    pub fn scroll_y(mut self, key: Key, content_height: u16) -> Self {
-        self.scroll = Some((key, layout::Extent::Height(content_height.into()), ""));
-        self
-    }
-
-    /// Scroll vertically like `scroll_y`, keeping this view's natural
-    /// height as the content height.
-    pub fn scroll_y_fit(mut self, key: Key) -> Self {
-        self.scroll = Some((key, layout::Extent::Height(self.natural_height()), ""));
-        self
-    }
-
-    /// Name a scroll area for assistive technologies. Has no effect on a
-    /// view that does not scroll.
-    pub fn scroll_label(mut self, label: &'static str) -> Self {
-        if let Some((_, _, name)) = &mut self.scroll {
-            *name = label;
         }
         self
     }
