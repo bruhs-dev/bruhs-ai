@@ -159,10 +159,7 @@ impl Editor {
                     },
                     edit(Edit::Workspace(Change::Remote)),
                 )
-                .control_style(ControlStyle {
-                    accessibility_label: Some("Prefer remote for new branches".into()),
-                    ..Default::default()
-                })
+                .control_style(appearance::frameless("Prefer remote for new branches"))
                 .checked(workspace.remote)
                 .width(160),
             ])

@@ -476,10 +476,7 @@ impl Sidebar {
                 heading("welcome-title", "Welcome to bruhs"),
                 control("welcome-close", "×", Edit::Close)
                     .width(32)
-                    .control_style(ControlStyle {
-                        accessibility_label: Some("Close".into()),
-                        ..Default::default()
-                    }),
+                    .control_style(appearance::frameless("Close")),
             ])
             .height(32)
             .center_items(),

@@ -377,6 +377,7 @@ impl Scene {
             }
             4 => {
                 capture(w, &self.dir, "review");
+                super::semantics::check_theme_font(w, "usage-limit-prompt", key);
                 send_key(w, "\u{1b}", 53, Mod::empty());
             }
             5 => {
@@ -394,6 +395,7 @@ impl Scene {
             }
             8 => {
                 capture(w, &self.dir, "compact");
+                super::semantics::check_named_button(w, "usage-limit-provider", "usage-refresh");
                 press(w, "usage-limit-provider");
             }
             9 => {

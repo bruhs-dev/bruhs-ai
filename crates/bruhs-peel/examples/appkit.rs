@@ -188,6 +188,9 @@ mod search_details;
 #[path = "appkit/secret.rs"]
 mod secret;
 #[cfg(target_os = "macos")]
+#[path = "appkit/semantics.rs"]
+mod semantics;
+#[cfg(target_os = "macos")]
 #[path = "appkit/sharing.rs"]
 mod sharing;
 #[cfg(target_os = "macos")]

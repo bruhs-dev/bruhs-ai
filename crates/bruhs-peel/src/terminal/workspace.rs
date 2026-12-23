@@ -134,7 +134,7 @@ impl Height {
 
 pub(super) fn cite_button() -> View<Action> {
     button("terminal-cite", "Cite", action(Change::Cite(0..0)))
-        .accessibility("Cite selection in composer")
+        .control_style(appearance::frameless("Cite selection in composer"))
         .on_editor_selection("terminal", |range| action(Change::Cite(range)))
         .width(44)
         .height(24)
@@ -185,7 +185,9 @@ impl Drawer {
             ] {
                 header.push(
                     button(id, title, action(Change::Nudge(step)))
-                        .accessibility(format!("{description}, currently {current} points"))
+                        .control_style(appearance::frameless(format!(
+                            "{description}, currently {current} points"
+                        )))
                         .width(if width >= 800. { 74 } else { 26 })
                         .height(24)
                         .enabled(enabled),

@@ -1,5 +1,6 @@
 use super::list::ListView;
 use super::*;
+use crate::ControlStyle;
 
 pub(super) enum Widget {
     Divider(Retained<divider::Divider>),
@@ -533,7 +534,7 @@ impl Mounted {
                 } else {
                     NSTextAlignment::Natural
                 });
-                let label = hints.as_ref().map(|s| s.text).or(fallback);
+                let label = ControlStyle::text_or(hints.as_deref(), fallback);
                 let ink = label
                     .and_then(|s| s.foreground)
                     .or_else(|| fallback.and_then(|s| s.foreground))
@@ -569,6 +570,7 @@ impl Mounted {
             (
                 Widget::Button(widget),
                 Control::Button {
+                    title,
                     enabled,
                     icon,
                     radio,
@@ -646,7 +648,8 @@ impl Mounted {
                 } else {
                     NSCellImagePosition::NoImage
                 });
-                widget.setBordered(image.is_none() && hints.is_none());
+                let framed = hints.as_ref().is_none_or(|s| s.keeps_frame(title));
+                widget.setBordered(image.is_none() && framed);
                 let description = node.control.accessibility_label().map(NSString::from_str);
                 let accessible = description.as_deref().unwrap_or(&name);
                 widget.setToolTip((image.is_some() || description.is_some()).then_some(accessible));
@@ -654,11 +657,7 @@ impl Mounted {
                 if let Some(cell) = widget.cell() {
                     cell.setAccessibilityLabel(Some(accessible));
                 }
-                if let Some(text) = hints
-                    .as_ref()
-                    .map(|s| s.text)
-                    .or_else(|| theme.map(|t| t.body))
-                {
+                if let Some(text) = ControlStyle::text_or(hints.as_deref(), theme.map(|t| t.body)) {
                     widget.setFont(Some(&style::font(text)));
                 }
                 widget.setLineBreakMode(NSLineBreakMode::ByTruncatingTail);

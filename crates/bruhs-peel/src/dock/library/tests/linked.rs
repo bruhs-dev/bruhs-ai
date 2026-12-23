@@ -277,6 +277,8 @@ fn linked_document_conflict_announces_failure_and_reloads_only_after_discard() {
     };
     open_link(&mut ui);
     assert_eq!(value(&ui, "knowledge-body"), "Grafting");
+    let link = &ui.node("knowledge-first-link").unwrap().control;
+    assert_eq!(link.accessibility_label(), Some("Linked record Orchard"));
     assert!(ui.input("knowledge-body", Input::Edit("My edit 🍊".into())));
     state["knowledge_documents"][1]["body_markdown"] = "Other edit".into();
     let changed = serde_json::to_vec(&state).unwrap();

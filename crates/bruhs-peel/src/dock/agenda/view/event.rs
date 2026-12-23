@@ -243,10 +243,7 @@ impl EventForm {
                 ..Default::default()
             }),
             button("event-close", "×", close.clone())
-                .control_style(ControlStyle {
-                    accessibility_label: Some("Close event dialog".into()),
-                    ..Default::default()
-                })
+                .control_style(appearance::frameless("Close event dialog"))
                 .width(30),
         ])
         .height(32)];

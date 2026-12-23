@@ -651,6 +651,15 @@ fn colors(mode: ThemeMode, style: Prose) -> Theme {
     }
 }
 
+/// A titled button named `name` which draws no frame of its own.
+pub(crate) fn frameless(name: impl Into<String>) -> peel::ControlStyle {
+    peel::ControlStyle {
+        text: theme().body,
+        accessibility_label: Some(name.into()),
+        ..Default::default()
+    }
+}
+
 pub(crate) fn outline(theme: &Theme, background: Rgb) -> peel::ControlStyle {
     let ink = theme.heading.foreground.unwrap_or(background);
     peel::ControlStyle {

@@ -279,12 +279,8 @@ impl Sidebar {
         } else {
             field
         };
-        let named = |view: View<crate::Action>, name: &str| {
-            view.control_style(ControlStyle {
-                accessibility_label: Some(name.into()),
-                ..Default::default()
-            })
-        };
+        let named =
+            |view: View<crate::Action>, name: &str| view.control_style(appearance::frameless(name));
         let room = bruhs_models::num::ToIntSaturating::to_u16_saturating(width)
             .saturating_sub(2 * BAR_PADDING + 2 * STEP + CLOSE + 4 * 8 + 80);
         let count_width =
@@ -311,13 +307,11 @@ impl Sidebar {
             )
             .width(STEP)
             .height(STEP),
-            named(
-                button("thread-find-close", "Close find", action(FindEvent::Close)),
-                "Close find",
-            )
-            .width(CLOSE)
-            .height(CLOSE)
-            .icon(appearance::icon(icons::CLOSE, "").bytes),
+            button("thread-find-close", "Close find", action(FindEvent::Close))
+                .accessibility("Close find")
+                .width(CLOSE)
+                .height(CLOSE)
+                .icon(appearance::icon(icons::CLOSE, "").bytes),
         ])
         .gap(8)
         .padding_xy(BAR_PADDING, 0)

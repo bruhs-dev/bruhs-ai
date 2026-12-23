@@ -155,3 +155,20 @@ fn reference_png_round_trips_multiple_stored_blocks() {
         assert_eq!(&row[1..], pixels);
     }
 }
+
+#[test]
+fn a_named_button_keeps_its_native_bezel() {
+    struct Named;
+    impl App for Named {
+        type Action = ();
+        fn theme(&self) -> Option<Theme> {
+            Fixture(true).theme()
+        }
+        fn view(&self) -> View<()> {
+            button("titled", "A", ()).accessibility("Archive")
+        }
+        fn update(&mut self, (): (), _: &mut Context<()>) {}
+    }
+    let ui = Session::new(Named, 80., 60.);
+    assert!(!button_candidate(&ui.nodes()[0]), "drawn without a bezel");
+}

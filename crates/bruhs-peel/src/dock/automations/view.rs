@@ -414,10 +414,7 @@ impl Editor {
                             let day = u8::try_from(index + 1).expect("weekday");
                             let selected = self.weekdays.is_empty() || self.weekdays.contains(&day);
                             let cell = button(key, title, edit(Edit::Day(day)))
-                                .control_style(ControlStyle {
-                                    accessibility_label: Some(label.into()),
-                                    ..Default::default()
-                                })
+                                .control_style(appearance::frameless(label))
                                 .toggled(selected)
                                 .focus_group("automation-days");
                             if selected {
