@@ -88,6 +88,9 @@ mod move_in;
 #[path = "appkit/native.rs"]
 mod native;
 #[cfg(target_os = "macos")]
+#[path = "appkit/notes.rs"]
+mod notes;
+#[cfg(target_os = "macos")]
 #[path = "appkit/notifications.rs"]
 mod notifications;
 #[cfg(target_os = "macos")]
@@ -146,6 +149,12 @@ mod sharing;
 #[cfg(target_os = "macos")]
 #[path = "appkit/shelves.rs"]
 mod shelves;
+#[cfg(target_os = "macos")]
+#[path = "appkit/shortcuts.rs"]
+mod shortcuts;
+#[cfg(target_os = "macos")]
+#[path = "appkit/task_details.rs"]
+mod task_details;
 #[cfg(target_os = "macos")]
 #[path = "appkit/task_scroll.rs"]
 mod task_scroll;
@@ -234,6 +243,9 @@ fn main() -> std::io::Result<()> {
             Some("--terminal-workspace") => {
                 return terminal_workspace::run(args.next().expect("capture directory").into())
             }
+            Some("--shortcuts") => {
+                return shortcuts::run(args.next().expect("capture directory").into())
+            }
             Some("--appearance") => {
                 return appearance::run(args.next().expect("capture directory").into())
             }
@@ -264,6 +276,7 @@ fn main() -> std::io::Result<()> {
                 return embedded::run(args.next().expect("capture directory").into())
             }
             Some("--api") => return api::run(args.next().expect("capture directory").into()),
+            Some("--notes") => return notes::run(args.next().expect("capture directory").into()),
             Some("--people") => return people::run(args.next().expect("capture directory").into()),
             Some("--plugins") => {
                 return plugins::run(args.next().expect("capture directory").into())
@@ -288,6 +301,9 @@ fn main() -> std::io::Result<()> {
                 return creation::run(args.next().expect("capture directory").into())
             }
             Some("--dock") => return dock::run(args.next().map(Into::into)),
+            Some("--task-details") => {
+                return task_details::run(args.next().expect("capture directory").into())
+            }
             Some("--task-scroll") => {
                 return task_scroll::run(args.next().expect("capture directory").into())
             }

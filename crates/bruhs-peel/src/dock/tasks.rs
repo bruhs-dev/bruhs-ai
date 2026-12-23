@@ -142,6 +142,7 @@ pub(crate) enum Edit {
     Filter(String),
     HideDone,
     Select(u64),
+    Reveal(u64),
     Set(u64, Status),
     Drop(u64, Status),
     Handoff(handoff::Change),
@@ -158,6 +159,7 @@ pub(crate) struct Board {
     planning: Option<planning::Sheet>,
     menu: Option<panel::OpenMenu>,
     docked: bool,
+    detail_only: bool,
     inline_planning: bool,
     pub items: Arc<Vec<Arc<Task>>>,
     rows: Rows,
@@ -332,6 +334,17 @@ impl Board {
         self.columns = (mode == TaskViewMode::Board).then(Default::default);
         self.refresh();
     }
+    fn visible_in(&self, key: u64) -> Option<Key> {
+        if let Some(columns) = &self.columns {
+            let index = columns
+                .iter()
+                .position(|column| column.position(key).is_some())?;
+            Some(COLUMN_KEYS[index])
+        } else {
+            self.rows.position(key).map(|_| "task-list")
+        }
+    }
+
     fn target(&self) -> Key {
         let Some(columns) = &self.columns else {
             return "task-list";
@@ -511,7 +524,7 @@ impl Board {
         };
         self.counts = counts;
         self.columns = groups.map(|g| g.map(cards::column_rows));
-        self.selected = self.selected.filter(|id| self.rows.position(*id).is_some());
+        self.selected = self.selected.filter(|id| self.keys.index(*id).is_some());
     }
 }
 
@@ -579,7 +592,6 @@ impl Sidebar {
         }
         let board = &mut self.dock.board;
         let start = board.items.len();
-        let mut filtered_detail = None;
         let dragged = matches!(event, Edit::Drop(..));
         let from = match event {
             Edit::Handoff(change) => return self.handoff(change, cx),
@@ -634,9 +646,6 @@ impl Sidebar {
                         let task = Arc::make_mut(&mut Arc::make_mut(&mut board.items)[i]);
                         task.project_id = project_id;
                         task.updated_at = EpochMs::now();
-                        if board.projects.selected.is_some() {
-                            cx.focus("task-new");
-                        }
                         i
                     }
                     _ => return,
@@ -710,6 +719,7 @@ impl Sidebar {
                 board.refresh();
                 return;
             }
+            Edit::Reveal(key) => return self.reveal_open_task(key, cx),
             Edit::Select(key) => {
                 if board.rows.position(key).is_some() {
                     board.selected = if board.selected == Some(key) {
@@ -733,11 +743,8 @@ impl Sidebar {
                 start
             }
             Edit::Set(key, status) | Edit::Drop(key, status) => {
-                if board.rows.position(key).is_none() {
-                    if dragged || board.selected != Some(key) {
-                        return;
-                    }
-                    filtered_detail = Some(key);
+                if board.visible_in(key).is_none() && (dragged || board.selected != Some(key)) {
+                    return;
                 }
                 let i = board.keys.index(key).expect("visible or selected task");
                 if board.items[i].status() == status {
@@ -757,14 +764,9 @@ impl Sidebar {
         };
         board.projects.refresh(&board.items);
         board.refresh();
-        if let Some(key) = filtered_detail {
-            board.selected = Some(key);
-        } else if let Some(key) = board.selected {
-            if board.columns.is_none()
-                || board.items[board.keys.index(key).expect("task index")].status()
-                    != Status::Canceled
-            {
-                cx.select(board.target(), key);
+        if let Some(key) = board.selected {
+            if let Some(target) = board.visible_in(key) {
+                cx.select(target, key);
             }
         }
         if let Some(copy) = &mut self.workspace_copy {

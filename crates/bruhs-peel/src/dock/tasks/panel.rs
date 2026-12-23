@@ -398,6 +398,7 @@ impl Board {
                 }),
             ])
             .gap(0),
+            self.reveal_button(key, status),
             button(
                 "task-detail-close",
                 "Close",

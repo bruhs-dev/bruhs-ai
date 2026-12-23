@@ -11,6 +11,7 @@ use peel::*;
 use std::sync::Arc;
 
 mod create;
+mod preferences;
 pub mod terminal;
 #[cfg(test)]
 mod tests;
@@ -144,6 +145,7 @@ pub enum Event {
 pub(super) struct Pages {
     pub tab: Tab,
     pub connection: Option<Connection>,
+    pub origin: Option<String>,
     pub appearance: Option<bool>,
     sharing: bool,
     models: Option<Vec<ModelChoice>>,
@@ -539,7 +541,11 @@ impl Pages {
                 } else {
                     "not allowed"
                 };
-                views.push(label(key, format!("{title}, {state}")).height(36));
+                views.push(
+                    label(key, format!("{title}, {state}"))
+                        .accessibility(format!("{}, {state}", bruhs_ui::phone::permission(scope)))
+                        .height(36),
+                );
             }
         }
     }
@@ -559,7 +565,9 @@ impl Pages {
                 ("dark", "Dark", Some(true)),
             ]
             .map(|(key, title, mode)| {
-                action(key, title, Event::Appearance(mode)).enabled(self.appearance != mode)
+                action(key, title, Event::Appearance(mode))
+                    .toggled(self.appearance == mode)
+                    .enabled(self.appearance != mode)
             }))
             .height(44),
         );

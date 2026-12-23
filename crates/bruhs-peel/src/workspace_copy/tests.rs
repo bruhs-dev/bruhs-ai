@@ -745,8 +745,11 @@ fn agenda_rail_and_task_filters_keep_identity_and_exclude_completed_or_scheduled
     assert!(ui.node("task-body").is_some());
     assert!(ui.input("task-overdue", Input::Activate));
     assert_eq!(rows(&ui, "task-list"), [1]);
-    assert!(ui.node("task-body").is_none());
+    assert_eq!(ui.node("task-list").unwrap().selected, None);
+    assert!(ui.node("task-reveal").is_some());
     assert!(ui.input("task-waiting", Input::Activate));
+    assert_eq!(ui.node("task-list").unwrap().selected, Some(2));
+    assert!(ui.node("task-reveal").is_none());
     assert_eq!(rows(&ui, "task-list"), [2]);
     assert!(ui.input("task-list", Input::Check(2, true)));
     assert!(ui.node("task-empty").is_some());
@@ -851,6 +854,9 @@ fn dock_copy_preserves_unknown_task_fields_and_coalesces_recurrence() {
     assert!(ui.input("task-progress", Input::Activate));
     assert!(ui.input("task-search", Input::Edit("not there".into())));
     assert!(ui.node("task-empty").is_some());
+    assert!(ui.node("task-body").is_some());
+    assert!(ui.node("task-reveal").is_some());
+    assert!(ui.input("task-detail-close", Input::Activate));
     assert!(ui.node("task-body").is_none());
     finish(&mut ui);
     finish(&mut ui);
@@ -1409,4 +1415,31 @@ fn agenda_booking_rejects_delayed_activation_after_changing_links() {
     let events = saved["calendar_events"].as_array().unwrap();
     assert_eq!(events.len(), 1);
     assert!(events[0]["title"].as_str().unwrap().contains("Ada"));
+}
+
+#[test]
+fn meeting_note_copy_distinguishes_an_absent_link_from_a_removed_link() {
+    let mut changes = Changes::default();
+    let edits = changes.agenda.entry("meeting_notes").or_default();
+    for id in ["unlinked", "linked", "created"] {
+        edits.push(RecordEdit {
+            id: id.into(),
+            value: Some(
+                serde_json::value::to_raw_value(&json!({"id":id,"recording_id":null})).unwrap(),
+            ),
+            append: true,
+        });
+    }
+    let original = json!({"threads":[],"meeting_notes":[
+        {"id":"unlinked","future":42},{"id":"linked","recording_id":"old"}
+    ]});
+    let updated = patch(original.to_string().as_bytes(), &changes, 0).unwrap();
+    let data: Value = serde_json::from_slice(&updated).unwrap();
+    let notes = &data["meeting_notes"];
+    assert_eq!(
+        notes[0], original["meeting_notes"][0],
+        "filing an unlinked note introduced a recording field"
+    );
+    assert!(notes[1]["recording_id"].is_null());
+    assert!(notes[2].get("recording_id").is_none());
 }

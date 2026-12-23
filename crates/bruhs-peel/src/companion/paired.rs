@@ -1,5 +1,6 @@
 //! Computer selection and optional pairing. Credentials stay behind callbacks.
 mod management;
+pub(super) use management::display_name;
 pub mod relay;
 mod setup;
 pub use management::Edit as Management;
@@ -111,6 +112,7 @@ type Restore = Box<dyn FnOnce() -> Result<Launch, Failure> + Send>;
 
 #[derive(Clone)]
 pub struct Catalog {
+    origin: Option<String>,
     outbox: Option<super::outbox::Outbox>,
     threads: Vec<MobileThread>,
     pins: BTreeSet<String>,
@@ -189,6 +191,7 @@ impl Catalog {
     ) -> Self {
         Self {
             threads,
+            origin: None,
             outbox: None,
             pins,
             read: Arc::new(read),
@@ -317,9 +320,18 @@ impl Paired {
 
     fn connect(&mut self, host: &Computer, cx: &mut Context<Action>) {
         let connect = host.connect.clone();
+        let origin = host
+            .manage
+            .as_ref()
+            .and_then(|m| management::display_origin(&m.origin))
+            .map(str::to_owned);
         self.screen = Screen::Loading;
         cx.latest("computers", move || {
-            Action::Connection(connect().unwrap_or_else(Event::Failed))
+            let mut event = connect().unwrap_or_else(Event::Failed);
+            if let Event::Connected(catalog) = &mut event {
+                Arc::make_mut(catalog).origin = origin;
+            }
+            Action::Connection(event)
         });
     }
 
@@ -631,6 +643,7 @@ impl App for Paired {
             }
             Event::Connected(catalog) => {
                 let Catalog {
+                    origin,
                     threads,
                     outbox,
                     pins,
@@ -643,6 +656,7 @@ impl App for Paired {
                     inbox.system_appearance_changed(self.mode == ThemeMode::Dark);
                     inbox.reader = Some(read);
                     inbox.live.watch = watch;
+                    inbox.pages.origin = origin;
                     inbox.pages.connection = connection;
                     inbox.foreground = self.foreground;
                     inbox.outbox = outbox;

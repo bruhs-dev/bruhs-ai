@@ -33,6 +33,8 @@ impl Inbox {
         }
         if self.pages.tab == Tab::Usage && cfg!(target_os = "ios") {
             views.push(inset(self.usage_page(bounds)));
+        } else if self.pages.tab == Tab::Settings && cfg!(target_os = "ios") {
+            views.push(inset(self.settings_page(bounds)));
         } else if self.pages.tab != Tab::Threads {
             views.push(inset(
                 self.pages

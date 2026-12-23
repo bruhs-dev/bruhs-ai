@@ -9,8 +9,10 @@ use bruhs_ui::calendar::{
 use std::{collections::HashSet, sync::Arc};
 mod booking;
 mod day_plan;
+mod editor;
 mod folders;
 mod history;
+mod notes;
 pub(crate) use day_plan::DayPlanReceipt;
 mod scheduling;
 mod style;
@@ -28,6 +30,7 @@ pub(crate) enum Edit {
     Meetings,
     Folder(folders::Command),
     History(history::Command),
+    Link(notes::Command),
     Upcoming { id: Arc<str>, read_only: bool },
     Mode(Mode),
     Shift(i32),
@@ -102,6 +105,7 @@ pub(crate) struct Agenda {
     pub(crate) meeting_folders: Arc<Vec<bruhs_models::MeetingFolder>>,
     folders: folders::Folders,
     history: history::History,
+    link: notes::State,
     pub(crate) google_events: Arc<Vec<CalendarEvent>>,
     provider: Vec<Appointment>,
     upcoming: Option<upcoming::Upcoming>,
@@ -141,6 +145,7 @@ impl Default for Agenda {
             meeting_folders: Arc::default(),
             folders: Default::default(),
             history: Default::default(),
+            link: Default::default(),
             google_events: Arc::default(),
             provider: vec![],
             upcoming: None,
@@ -295,6 +300,7 @@ impl Agenda {
         self.form.is_some() || self.drawer || self.folder_open() || self.history.summary.is_some()
     }
     pub(crate) fn leave_history(&mut self, cx: &mut Context<Action>) {
+        self.link.clear(cx);
         self.history.clear(cx)
     }
     pub fn load_provider(&mut self, events: Vec<CalendarEvent>) {
@@ -473,21 +479,6 @@ impl Agenda {
         self.rebuild_blocks(meetings);
     }
 
-    fn begin(&mut self, form: Form, cx: &mut Context<Action>) {
-        self.editor_id += 1;
-        self.confirm = false;
-        self.error = None;
-        cx.focus(if matches!(&form,Form::Event(e) if e.read_only) {
-            "agenda-cancel"
-        } else {
-            "agenda-title"
-        });
-        if let Form::Note(draft) = &form {
-            self.begin_filing(draft);
-        }
-        self.form = Some(form);
-    }
-
     fn retime(
         &mut self,
         key: u64,
@@ -532,74 +523,6 @@ impl Agenda {
         self.reveal_hour = None;
         Some(())
     }
-
-    fn commit(
-        &mut self,
-        delete: bool,
-        mut copy: Option<&mut crate::workspace_copy::CopyWriter>,
-        cx: &mut Context<Action>,
-    ) -> Result<(), &'static str> {
-        match self.form.as_ref().ok_or("No active edit.")? {
-            Form::Note(draft) => {
-                let notes = Arc::make_mut(&mut self.notes);
-                let saved = if delete {
-                    let current = MeetingNote::find_unique(notes, &draft.id)
-                        .map_err(|_| "Note no longer unique.")?;
-                    draft
-                        .check_current(Some(current))
-                        .map_err(|e| e.message())?;
-                    notes.retain(|n| n.id != draft.id);
-                    None
-                } else {
-                    Some(
-                        draft
-                            .apply(notes, EpochMs::now().as_millis())
-                            .map_err(|e| e.message())?,
-                    )
-                };
-                let id = draft.id.clone();
-                let filed = self.save_filing(&id, delete);
-                if let Some(writer) = copy.take() {
-                    writer.save_agenda("meeting_notes", &id, saved.as_ref(), cx);
-                    if filed {
-                        writer.save_meeting_folders(self.meeting_folders.clone(), cx);
-                    }
-                }
-                self.query.clear();
-            }
-            Form::Event(f) => {
-                self.upcoming = None;
-                let id = &f.event.id;
-                if f.read_only
-                    || id.is_empty()
-                    || self.events.iter().filter(|e| &e.id == id).count() != usize::from(f.existing)
-                {
-                    return Err("Event identity is missing or ambiguous.");
-                }
-                let saved = if delete {
-                    Arc::make_mut(&mut self.events).retain(|a| &a.id != id);
-                    None
-                } else {
-                    let (a, date) = f.prepare()?;
-                    self.anchor = date;
-                    if f.quick.is_some() {
-                        self.reveal_hour = times(&a).map(|(start, _)| start.hour());
-                    }
-                    let events = Arc::make_mut(&mut self.events);
-                    if let Some(old) = events.iter_mut().find(|e| &e.id == id) {
-                        *old = a.clone();
-                    } else {
-                        events.insert(0, a.clone());
-                    }
-                    Some(a)
-                };
-                if let Some(writer) = copy.take() {
-                    writer.save_agenda("calendar_events", id, saved.as_ref(), cx);
-                }
-            }
-        }
-        Ok(())
-    }
 }
 
 impl Sidebar {
@@ -617,6 +540,7 @@ impl Sidebar {
         self.dock.agenda.query.clear();
         self.enter_agenda(true, cx);
         self.dock.agenda.begin(Form::Note(draft), cx);
+        self.inspect_note(cx);
         Ok(())
     }
 
@@ -653,13 +577,19 @@ impl Sidebar {
         }
         let meetings = self.dock.page == Page::Meetings;
         let a = &mut self.dock.agenda;
+        if let Edit::Link(command) = cmd {
+            if meetings {
+                self.note_link(command, cx);
+            }
+            return;
+        }
         if let Edit::History(command) = cmd {
             if meetings {
                 self.edit_history(command, cx);
             }
             return;
         }
-        if a.history.summary.is_some() {
+        if (a.history.summary.is_some() && !a.link.editing()) || a.link.blocked() {
             return;
         }
         if a.history.section.is_some() && matches!(cmd, Edit::Search(_) | Edit::Open(_)) {
@@ -683,61 +613,8 @@ impl Sidebar {
         if a.links.visiting() {
             return;
         }
-        if let Some(form) = &mut a.form {
-            a.error = None;
-            match cmd {
-                Edit::MoreOptions => {
-                    if let Form::Event(f) = form {
-                        f.quick = None;
-                        cx.focus("agenda-title");
-                    }
-                    return;
-                }
-                Edit::Cancel if a.confirm => {
-                    a.confirm = false;
-                    cx.focus("agenda-title");
-                    return;
-                }
-                Edit::Cancel => {
-                    a.form = None;
-                    cx.focus("agenda-new");
-                    return;
-                }
-                Edit::Delete => {
-                    a.confirm = true;
-                    cx.focus("agenda-cancel");
-                    return;
-                }
-                Edit::Save | Edit::Confirm => {
-                    if matches!(form, Form::Event(f) if f.quick.is_some() && f.event.title.trim().is_empty())
-                    {
-                        return;
-                    }
-                    let delete = matches!(cmd, Edit::Confirm);
-                    if delete != a.confirm {
-                        return;
-                    }
-                    if let Err(message) = a.commit(delete, self.workspace_copy.as_mut(), cx) {
-                        a.error = Some(message);
-                        return;
-                    }
-                    a.form = None;
-                    a.refresh(meetings, &self.dock.board.items);
-                    self.schedule_checkpoint(cx, false);
-                    cx.focus("agenda-new");
-                }
-                _ => match (form, cmd) {
-                    (Form::Note(f), Edit::Title(v)) => f.title = v,
-                    (Form::Note(f), Edit::Body(v)) => f.body = v,
-                    (Form::Event(f), Edit::Title(v)) => f.event.title = v,
-                    (Form::Event(f), Edit::Body(v)) => f.event.notes = (!v.is_empty()).then_some(v),
-                    (Form::Event(f), Edit::Start(v)) => f.start = v,
-                    (Form::Event(f), Edit::End(v)) => f.end = v,
-                    (Form::Event(f), Edit::Color(token)) => f.event.color = Some(token.into()),
-                    (Form::Event(f), Edit::AllDay) => f.event.all_day = !f.event.all_day,
-                    _ => {}
-                },
-            }
+        if a.form.is_some() {
+            self.update_form(cmd, meetings, cx);
             return;
         }
         match cmd {
@@ -831,6 +708,9 @@ impl Sidebar {
                 };
                 if let Some(form) = form {
                     a.begin(form, cx);
+                    if meetings {
+                        self.inspect_note(cx);
+                    }
                 }
                 return;
             }

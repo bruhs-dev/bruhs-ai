@@ -135,7 +135,16 @@ fn root(state: &Workspace) -> serde_json::Result<Map<String, Value>> {
     put("work_items", to(&state.work_items)?);
     put("calendar_events", to(&state.calendar_events)?);
     put("google_events", to(&state.google_events)?);
-    put("meeting_notes", to(&state.meeting_notes)?);
+    put(
+        "meeting_notes",
+        Value::Array(
+            state
+                .meeting_notes
+                .iter()
+                .map(crate::dock::Agenda::note_patch)
+                .collect(),
+        ),
+    );
     put("meeting_folders", to(&state.meeting_folders)?);
     put("recent_projects", to(&state.recent_projects)?);
     put("permission_mode", to(&state.peel_access.mode().as_str())?);

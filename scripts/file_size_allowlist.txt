@@ -114,11 +114,10 @@
 1020 crates/bruhs-os/src/temp.rs
 1038 crates/bruhs-peel/examples/appkit/dock.rs
 1671 crates/bruhs-peel/src/chat/tests.rs
-1302 crates/bruhs-peel/src/dock/agenda.rs
+1182 crates/bruhs-peel/src/dock/agenda.rs
 1041 crates/bruhs-peel/src/dock/agenda/time_grid.rs
-1196 crates/bruhs-peel/src/dock/agenda/view.rs
-2254 crates/bruhs-peel/src/dock/keyboard.rs
-1357 crates/bruhs-peel/src/workspace_copy.rs
+1024 crates/bruhs-peel/src/dock/agenda/view.rs
+1313 crates/bruhs-peel/src/workspace_copy.rs
 1008 crates/bruhs-server/src/main.rs
 1401 crates/bruhs-server/src/service.rs
 1526 crates/bruhs-server/src/service/tests.rs

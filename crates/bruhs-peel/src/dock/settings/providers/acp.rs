@@ -36,6 +36,7 @@ fn action(event: Event) -> Action {
 #[derive(Clone)]
 pub(crate) enum Event {
     New,
+    Source(bool),
     Edit(u64),
     Toggle(u64, bool),
     Command(String),
@@ -83,7 +84,7 @@ impl Catalog {
         }
     }
     pub(super) fn add_button(&self, actions: &mut Vec<View<Action>>, r: &Runtimes) {
-        if self.available {
+        if self.available && r.read_error.is_none() {
             actions.push(
                 small(ADD, "Add provider", Event::New, ButtonStyle::Outline)
                     .enabled(!r.saving && self.saving.is_none()),
@@ -137,6 +138,7 @@ enum Step {
 }
 pub(in crate::dock::settings) struct Editor {
     session: u64,
+    other: Option<Box<Self>>,
     original: Option<AcpInstance>,
     step: Step,
     draft: AcpInstance,
@@ -166,6 +168,7 @@ impl Editor {
         });
         Self {
             session,
+            other: None,
             original,
             step: Step::Command,
             args: draft.args.join("\n"),
@@ -183,7 +186,48 @@ impl Editor {
             Event::Back
         })
     }
+    fn kiro(&self) -> bool {
+        self.draft.driver == Some(bruhs_models::agent_extensions::AcpDriver::Kiro)
+    }
+
+    fn source(&mut self, kiro: bool, session: u64) {
+        if self.kiro() == kiro || self.original.is_some() {
+            return;
+        }
+        let mut other = self.other.take().unwrap_or_else(|| {
+            let mut initial = Self::new(
+                session,
+                Some(AcpInstance::kiro("kiro".into(), "Kiro".into(), "")),
+            );
+            initial.original = None;
+            Box::new(initial)
+        });
+        std::mem::swap(self, &mut other);
+        self.session = session;
+        self.other = Some(other);
+    }
+
+    fn suggested_id(&self) -> String {
+        let id = self
+            .draft
+            .name
+            .split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+            .filter(|part| !part.is_empty())
+            .collect::<Vec<_>>()
+            .join("-")
+            .to_ascii_lowercase();
+        if !self.kiro() {
+            id
+        } else if id == "kiro" || id.is_empty() {
+            "kiro".to_owned()
+        } else {
+            format!("kiro_{id}")
+        }
+    }
     fn details(&mut self) -> Result<(), String> {
+        if self.kiro() && self.draft.command.trim().is_empty() {
+            self.draft.command = "kiro-cli".into();
+        }
         let path = self.draft.command.trim();
         if path.is_empty() || path.starts_with('-') || path.chars().any(char::is_control) {
             return Err("Enter an executable name or path.".into());
@@ -196,14 +240,7 @@ impl Editor {
                 .to_owned();
         }
         if self.original.is_none() && self.draft.id.is_empty() {
-            self.draft.id = self
-                .draft
-                .name
-                .split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
-                .filter(|s| !s.is_empty())
-                .collect::<Vec<_>>()
-                .join("-")
-                .to_ascii_lowercase();
+            self.draft.id = self.suggested_id();
         }
         self.step = Step::Details;
         Ok(())
@@ -212,6 +249,9 @@ impl Editor {
         let mut next = self.draft.clone();
         next.name = next.name.trim().to_owned();
         next.id = next.id.trim().to_owned();
+        if self.original.is_none() && next.id.is_empty() {
+            next.id = self.suggested_id();
+        }
         next.command = next.command.trim().to_owned();
         next.accent_color = (!self.color.trim().is_empty()).then(|| self.color.trim().to_owned());
         if self.args != next.args.join("\n") {
@@ -273,6 +313,9 @@ impl Editor {
         .height(if wide { 108 } else { 58 })
     }
     pub(in crate::dock::settings) fn view(&self) -> View<Action> {
+        if self.busy {
+            return label("acp-write", "Saving provider settings…").height(32);
+        }
         let mut items = vec![label(
             "acp-title",
             match self.step {
@@ -292,9 +335,36 @@ impl Editor {
         }
         match self.step {
             Step::Command => {
+                if self.original.is_none() {
+                    let choice = |key, title, kiro: bool| {
+                        small(
+                            key,
+                            title,
+                            Event::Source(kiro),
+                            if self.kiro() == kiro {
+                                ButtonStyle::Outline
+                            } else {
+                                ButtonStyle::Ghost
+                            },
+                        )
+                        .radio_group("acp-sources", self.kiro() == kiro)
+                    };
+                    items.push(
+                        row([
+                            choice("acp-source-command", "Command", false),
+                            choice("acp-source-kiro", "Kiro", true),
+                        ])
+                        .height(32)
+                        .gap(8),
+                    );
+                }
                 items.push(self.field(
                     COMMAND,
-                    "Executable",
+                    if self.kiro() {
+                        "Kiro CLI executable"
+                    } else {
+                        "Executable"
+                    },
                     &self.draft.command,
                     |v| action(Event::Command(v)),
                     false,
@@ -332,13 +402,15 @@ impl Editor {
                         label("acp-identity", format!("Provider ID  {}", self.draft.id)).height(24),
                     );
                 }
-                items.push(self.field(
-                    "acp-models",
-                    "Model IDs, one per line",
-                    &self.models,
-                    |v| action(Event::Models(v)),
-                    true,
-                ));
+                if !self.kiro() || self.original.is_some() {
+                    items.push(self.field(
+                        "acp-models",
+                        "Model IDs, one per line",
+                        &self.models,
+                        |v| action(Event::Models(v)),
+                        true,
+                    ));
+                }
                 items.push(self.field(
                     "acp-color",
                     "Accent color (optional #RRGGBB)",
@@ -452,11 +524,19 @@ impl Sidebar {
             e.error = None;
             let mut write = None;
             match event {
+                Event::Source(kiro) if e.step == Step::Command && e.original.is_none() => {
+                    e.source(kiro, catalog.ticket());
+                    cx.focus(COMMAND);
+                }
                 Event::Command(v) if e.step == Step::Command => e.draft.command = v,
                 Event::Args(v) if e.step == Step::Command && e.draft.driver.is_none() => e.args = v,
                 Event::Id(v) if e.step == Step::Details && e.original.is_none() => e.draft.id = v,
                 Event::Name(v) if e.step == Step::Details => e.draft.name = v,
-                Event::Models(v) if e.step == Step::Details => e.models = v,
+                Event::Models(v)
+                    if e.step == Step::Details && (!e.kiro() || e.original.is_some()) =>
+                {
+                    e.models = v
+                }
                 Event::Color(v) if e.step == Step::Details => e.color = v,
                 Event::Next if e.step == Step::Command => match e.details() {
                     Ok(()) => cx.focus("acp-name"),

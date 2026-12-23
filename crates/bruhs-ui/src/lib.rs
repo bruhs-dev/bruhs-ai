@@ -58,7 +58,6 @@ pub mod native_blur;
 pub mod notice_stack;
 #[cfg(feature = "gpui")]
 pub mod page_header;
-#[cfg(feature = "gpui")]
 pub mod phone;
 #[cfg(feature = "gpui")]
 pub mod press;

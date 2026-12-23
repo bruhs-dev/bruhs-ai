@@ -25,6 +25,7 @@ impl Sidebar {
         board.handoff_fit = selected.map(|key| (key, height, section));
         let fit = panel::fit(panel::SCROLLS, wide, bounds.height, section);
         board.docked = fit.docked;
+        board.detail_only = !wide && bounds.height < 560.;
         board.handoff_room = fit.handoff;
         board.inline_planning = fit.inline_planning;
     }
@@ -205,6 +206,13 @@ impl Sidebar {
             }
         };
         let list = if let Some(columns) = &board.columns {
+            let detail_width = if board.selected.is_none() || narrow {
+                0.
+            } else {
+                f64::from(panel::WIDTH) + if board.docked { 0. } else { 10. }
+            };
+            let count = if board.hide_done { 3. } else { 4. };
+            let wrap = width - detail_width - 32. < count * 190. + (count - 1.) * 12.;
             let mut cards = Status::board_columns()
                 .iter()
                 .enumerate()
@@ -259,7 +267,12 @@ impl Sidebar {
             if narrow {
                 column([row(cards.by_ref().take(2)), row(cards)])
             } else {
-                column([spacer().height(16), row(cards).gap(12), spacer().height(10)]).gap(0)
+                let grid = if wrap {
+                    column([row(cards.by_ref().take(2)).gap(12), row(cards).gap(12)]).gap(12)
+                } else {
+                    row(cards).gap(12)
+                };
+                column([spacer().height(16), grid, spacer().height(10)]).gap(0)
             }
         } else if board.rows.items().is_empty() {
             let message = if !board.filter.trim().is_empty() || board.hide_done {
@@ -319,7 +332,7 @@ impl Sidebar {
         body.push(match board.selected {
             Some(key) if narrow => {
                 let detail = board.details(key, width - 32.);
-                if bounds.height < 560. {
+                if board.detail_only {
                     detail
                 } else {
                     column([list, detail.height(350)])

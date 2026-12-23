@@ -92,7 +92,7 @@ impl Transcript {
 }
 
 pub(in crate::dock::agenda) struct Detail {
-    record: Arc<Record>,
+    pub(super) record: Arc<Record>,
     pub(super) row: u64,
     summary: TextSnapshot,
     showing: bool,
@@ -180,7 +180,16 @@ impl Detail {
             _ => {}
         }
     }
-    pub(super) fn view(&self, compact: bool) -> View<Action> {
+    pub(super) fn restore_focus(&self, cx: &mut Context<Action>) {
+        cx.focus(if !self.showing {
+            "meeting-summary"
+        } else if matches!(self.transcript, Some(Ok(_))) {
+            FIND
+        } else {
+            "meeting-transcript-tab"
+        });
+    }
+    pub(super) fn view(&self, compact: bool, writable: bool) -> View<Action> {
         let title = row([
             appearance::controls().segmented_fit(
                 "meeting-sections",
@@ -206,6 +215,17 @@ impl Detail {
         .height(32)
         .gap(4);
         let mut body = vec![title];
+        if writable && bruhs_models::ids::validate_id(&self.record.id).is_ok() {
+            body.push(
+                button(
+                    "meeting-new-linked-note",
+                    "New linked note",
+                    notes::new_action(self.row),
+                )
+                .enabled(!self.showing || self.transcript.is_some())
+                .height(32),
+            );
+        }
         if !self.showing {
             body.push(document(
                 "meeting-summary",
