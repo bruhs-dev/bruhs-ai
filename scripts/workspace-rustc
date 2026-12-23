@@ -1,0 +1,4 @@
+#!/bin/sh
+# Cargo includes RUSTC_WORKSPACE_WRAPPER's path in workspace artifact hashes.
+# Distinct checkout paths keep workspace products separate in the shared cache.
+exec "$@"

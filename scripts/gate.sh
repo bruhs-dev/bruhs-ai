@@ -13,31 +13,57 @@ set -u
 cd "$(dirname "$0")/.." || exit 1
 
 mode=full
+operation=run
+base=
 comments=(python3 scripts/rust_comments.py)
 while [ "$#" -gt 0 ]; do
   case "$1" in
+    --preflight|--retry)
+      if [ "$operation" != run ]; then
+        echo "Choose either --preflight or --retry." >&2
+        exit 2
+      fi
+      operation=${1#--} ;;
     --quick) mode=quick ;;
     --base)
       if [ -z "${2:-}" ]; then
         echo "Supply a Git revision after --base." >&2
         exit 2
       fi
+      base=$2
       comments+=(--base "$2")
       shift ;;
-    *) echo "usage: scripts/gate.sh [--quick] [--base REV]" >&2; exit 2 ;;
+    *) echo "usage: scripts/gate.sh [--preflight|--retry] [--quick] [--base REV]" >&2; exit 2 ;;
   esac
   shift
 done
 
+if [ "$operation" = preflight ]; then
+  exec python3 scripts/gate_preflight.py "$mode"
+fi
+
 mkdir -p target/gate || exit 1
 logs=$(mktemp -d target/gate/run.XXXXXXXX) || exit 1
+if ! python3 scripts/gate_evidence.py begin "$logs" "$mode" "$operation" "$base"; then
+  if [ "$operation" = retry ]; then
+    rmdir "$logs" 2>/dev/null || true
+  fi
+  exit 1
+fi
 echo "Gate evidence: $logs/report.json"
-python3 scripts/gate_evidence.py begin "$logs" "$mode" || exit 1
+if ! python3 scripts/gate_preflight.py "$mode" >"$logs/preflight.log" 2>&1; then
+  cat "$logs/preflight.log" >&2
+  python3 scripts/gate_evidence.py blocked "$logs"
+  exit 1
+fi
 export CARGO_TERM_COLOR=never
 
 step() {
   local name=$1 started=$SECONDS code=0
   shift
+  if [ "$operation" = retry ]; then
+    grep -Fxq "$name" "$logs/retry" || return 0
+  fi
   printf '%-16s ' "$name"
   if "$@" >"$logs/$name.log" 2>&1; then
     echo ok
@@ -59,7 +85,7 @@ step clippy-peel cargo clippy -p bruhs-desktop --bin bruhs-desktop --tests --loc
 # Keep the desktop fixtures independent of a running Bruhs server or capture daemon.
 step test env BRUHS_SERVER_URL=http://127.0.0.1:0 BRUHS_CAPTURE_URL=http://127.0.0.1:0 \
   cargo test --workspace --locked --no-fail-fast
-step feature-tests python3 scripts/feature_tests.py
+step feature-tests python3 scripts/feature_tests.py --evidence "$logs"
 # The shared types stay buildable for the browser.
 step wasm-check cargo check -p bruhs-models -p bruhs-backup --target wasm32-unknown-unknown --locked
 
@@ -141,4 +167,8 @@ if [ "$mode" = full ]; then
 fi
 
 python3 scripts/gate_evidence.py finish "$logs" || exit 1
-echo "gate passed"
+if [ "$operation" = retry ]; then
+  echo "Diagnostic retry passed. Run a complete gate before merging."
+else
+  echo "gate passed"
+fi

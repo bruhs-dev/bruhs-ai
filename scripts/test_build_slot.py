@@ -1,11 +1,13 @@
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
 import time
 import unittest
 
+import build_cache
 from build_slot import HELD, settings
 
 SLOT = str(Path(__file__).with_name("build_slot.py").resolve())
@@ -49,6 +51,65 @@ class BuildSlotTests(unittest.TestCase):
                 os.utime(path, (time.time() - age,) * 2)
         self.assertEqual(self.start(self.linked, "true").wait(timeout=30), 0)
         self.assertEqual([p.name for p in sessions.iterdir()], ["recent"])
+
+    def test_shared_cargo_uses_one_dependency_cache_but_distinct_workspace_outputs(self):
+        # Both trees have identical package metadata and intentionally old source times.
+        dep = self.root / "dep"
+        (dep / "src").mkdir(parents=True)
+        (dep / "Cargo.toml").write_text('[package]\nname="dep"\nversion="0.1.0"\nedition="2021"\n')
+        (dep / "src/lib.rs").write_text("pub fn value() -> u32 { 7 }")
+        env = {k: v for k, v in self.env.items()
+               if k not in ("CARGO_TARGET_DIR", "CARGO_BUILD_TARGET_DIR", "CARGO_BUILD_BUILD_DIR",
+                            "RUSTC_WORKSPACE_WRAPPER", "CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER")}
+        env["CARGO_HOME"] = str(self.root / "cargo-home")
+        for index, cwd in enumerate((self.main, self.linked)):
+            (cwd / "scripts").mkdir()
+            shutil.copy(Path(SLOT).with_name("workspace-rustc"), cwd / "scripts")
+            (cwd / "Cargo.toml").write_text('[package]\nname="fixture"\nversion="0.1.0"\nedition="2021"\n'
+                                             '[dependencies]\ndep={path="../dep"}\n')
+            (cwd / "src").mkdir()
+            source = cwd / "src/lib.rs"
+            source.write_text(f"#[test] fn from_tree_{index}() {{ assert_eq!(dep::value(), 7); }}")
+            os.utime(source, (1, 1))
+            result = subprocess.run([sys.executable, SLOT, "--shared", "cargo", "test", "--offline", "--lib"],
+                                    cwd=cwd, env=env, text=True, capture_output=True, timeout=60)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn(f"from_tree_{index} ... ok", result.stdout)
+            self.assertFalse((cwd / "target").exists())
+            if index:
+                self.assertNotIn("Compiling dep ", result.stderr)
+        deps = self.main / ".git" / build_cache.CACHE_NAME / "target/debug/deps"
+        self.assertEqual(len(list(deps.glob("libdep-*.rlib"))), 1)
+        self.assertEqual(len(list(deps.glob("fixture-*.d"))), 2)
+
+    def test_expiry_only_removes_managed_idle_cache(self):
+        cache = self.root / build_cache.CACHE_NAME
+        cache.mkdir()
+        sentinel = cache / "unowned"
+        sentinel.touch()
+        self.assertFalse(build_cache.expire(self.root))
+        self.assertTrue(sentinel.exists())
+        stamp = cache / build_cache.STAMP
+        stamp.touch()
+        self.assertFalse(build_cache.expire(self.root))
+        expired = stamp.stat().st_mtime + build_cache.MAX_IDLE
+        self.assertFalse(build_cache.expire(self.root, now=expired))
+        sentinel.unlink()
+        (cache / "target").mkdir()
+        self.assertTrue(build_cache.expire(self.root, now=expired))
+        self.assertFalse(cache.exists())
+        cache.symlink_to(self.main, target_is_directory=True)
+        (self.main / build_cache.STAMP).touch()
+        self.assertFalse(build_cache.expire(self.root))
+        self.assertTrue(self.main.is_dir())
+
+    def test_shared_rejects_custom_targets_and_nested_invocations(self):
+        for args, env in ((["cargo", "check"], {"CARGO_TARGET_DIR": "elsewhere"}),
+                          (["cargo", "test", "--target-dir=other"], {}), (["cargo", "clean"], {})):
+            with self.assertRaises(ValueError):
+                build_cache.prepare(self.root, self.main, args, env)
+        self.env[HELD] = "1"
+        self.assertNotEqual(self.start(self.main, "--shared", "cargo", "check").wait(timeout=10), 0)
 
     def test_chosen_settings_win(self):
         self.assertEqual(settings({}, 12)["CARGO_INCREMENTAL"], "1")

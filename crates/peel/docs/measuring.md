@@ -139,12 +139,19 @@ device changes.
 python3 scripts/peel_visual.py --general --review --composer --inline
 python3 scripts/peel_perceptual.py target/peel-visual/run-EXAMPLE
 python3 scripts/peel_perceptual.py "$first" --repeat-reference "$second"
+python3 scripts/peel_perceptual.py "$first" --repeat-peel "$second"
 python3 scripts/peel_ios_visual.py
 python3 scripts/peel_perceptual.py --ios target/peel-ios-launch-EXAMPLE
 ```
 
 The scripts need Pillow, NumPy, SciPy and scikit-image. A repeat check
 captures twice and compares the two directories before normal grading.
+For a Mac repeat, use the same capture flags above and add
+`--planning-ms "$(cat "$first/planning-ms.txt")"` on the second run to
+keep the planning clock fixed. Keep the host, theme and time zone unchanged.
+`--repeat-peel` checks the complete Peel suite with the same perceptual
+limits and writes `peel-stability.json`. It rejects mismatched inputs,
+missing scenes and reused image files. Grade against GPUI separately.
 
 ## Developer experience
 
