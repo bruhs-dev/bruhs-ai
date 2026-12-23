@@ -259,3 +259,16 @@ fn settings_search_finds_roles_and_opens_the_editor_on_providers() {
     assert_eq!(ui.node("dock-title").unwrap().control.name(), "Providers");
     assert_eq!(ui.take_focus(), Some(role::NEW));
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn compact_roles_put_new_role_below_the_title_with_its_whole_label() {
+    let mut ui = providers(RoleBook::default());
+    ui.resize(650., 820.);
+    let title = ui.node("settings-row-roles").unwrap().bounds;
+    let new = ui.node(role::NEW).unwrap().bounds;
+    assert!(new.y >= title.y + title.height);
+    assert!(new.x + new.width <= 650.);
+    let needed = bruhs_ui::controls::Controls::small_width("New role", false);
+    assert!(new.width >= f64::from(needed));
+}

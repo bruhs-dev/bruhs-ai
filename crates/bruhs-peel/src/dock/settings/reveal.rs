@@ -95,7 +95,7 @@ impl Sidebar {
                 let provider = providers::RUNTIMES[index];
                 self.open_providers(origin, cx);
                 self.runtime_event(providers::Change::Select(provider), cx);
-                cx.focus(providers::select_key(provider));
+                self.dock.runtimes.focus_selected(cx);
             }
             ROLES | INTERVAL => {
                 self.open_providers(origin, cx);

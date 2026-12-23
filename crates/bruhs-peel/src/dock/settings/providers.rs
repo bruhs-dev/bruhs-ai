@@ -6,6 +6,7 @@ use std::{collections::HashSet, time::Duration};
 pub(super) const LINK: Key = "settings-providers";
 pub(super) const TITLE: &str = "Providers";
 pub(super) mod acp;
+mod picker;
 mod setup;
 pub use acp::{CustomRuntime, RegistryAgent, RegistryCatalog, RuntimeInventory};
 use bruhs_models::agent_extensions::AcpInstance;
@@ -21,6 +22,7 @@ pub(super) const INTERVAL_LABEL: &str = "Provider health check interval (seconds
 const CARD_RADIUS: u16 = 14;
 const LIST_WIDTH: u16 = 220;
 const LIST_HEIGHT: u16 = 270;
+const DETAIL_HEIGHT: u16 = 89;
 const ITEM_HEIGHT: u16 = 38;
 const ITEM_GAP: u16 = 5;
 const INSET: u16 = 8;
@@ -176,6 +178,7 @@ pub(crate) enum Change {
     Check,
     Tick,
     Checked(Arc<Checked>),
+    Pick,
     Select(AgentProvider),
     Toggle(Option<bool>),
     Saved(AgentProvider, bool, Result<(), String>),
@@ -201,6 +204,7 @@ pub(crate) struct Runtimes {
     read_error: Option<String>,
     write_error: Option<String>,
     selected: AgentProvider,
+    picking: bool,
     advanced: bool,
     draft: String,
 }
@@ -220,6 +224,7 @@ impl Default for Runtimes {
             read_error: None,
             write_error: None,
             selected: AgentProvider::Claude,
+            picking: false,
             advanced: false,
             draft: DEFAULT_INTERVAL.to_string(),
         }
@@ -349,7 +354,7 @@ impl Runtimes {
                 _ => None,
             };
             facts.push((state.label().to_owned(), tone.map(Rgb::from_hex)));
-        } else if !self.checked {
+        } else if !self.checked && !self.checking {
             facts.push(("Not checked".to_owned(), None));
         }
         let row = self.checks.iter().find(|row| row.provider == provider);
@@ -395,14 +400,24 @@ impl Runtimes {
             },
             ..Default::default()
         });
-        let mut actions = vec![
-            column([spacer().height(8), scope]).gap(0).padding_xy(9, 0),
-            refresh,
-        ];
+        let compact = voice::stacked_width(width).is_some();
+        let scope = column([spacer().height(8), scope]).gap(0).padding_xy(9, 0);
+        let mut actions = vec![refresh];
         if custom_editable {
             self.custom.add_button(&mut actions, self);
         }
-        let toolbar = row(actions).center_items().gap(8).height(TOOLBAR);
+        let toolbar = if compact {
+            actions.push(spacer());
+            column([
+                scope.height(TOOLBAR),
+                row(actions).gap(8).height(TOOLBAR - 4),
+            ])
+            .gap(8)
+            .height(2 * TOOLBAR + 4)
+        } else {
+            actions.insert(0, scope);
+            row(actions).center_items().gap(8).height(TOOLBAR)
+        };
         let fill = Rgb::from_hex(palette.surface[1]);
         let white = if theme.dark {
             Rgb(255, 255, 255)
@@ -443,10 +458,6 @@ impl Runtimes {
                 item
             }
         });
-        let list = column(items)
-            .gap(ITEM_GAP)
-            .padding(INSET)
-            .width(LIST_WIDTH - 1);
         let provider = self.selected;
         let enabled = self.enabled(provider);
         let heading = label("provider-title", provider.label())
@@ -461,7 +472,11 @@ impl Runtimes {
                 ..Default::default()
             });
         let facts = self.facts(provider);
-        let mut detail = vec![spacer().height(DETAIL_INSET + 3), heading];
+        let mut detail = if compact {
+            vec![spacer().height(DETAIL_INSET)]
+        } else {
+            vec![spacer().height(DETAIL_INSET + 3), heading]
+        };
         if !facts.is_empty() {
             let small = TextStyle {
                 size: 14,
@@ -505,7 +520,6 @@ impl Runtimes {
         self.setup_controls(&mut detail, width, terminal);
         detail.push(spacer());
         let detail = column(detail).gap(0).padding_xy(DETAIL_INSET - 2, 0);
-        let divider = spacer().width(1).background(rule);
         let chevron = if self.advanced {
             icons::CHEVRON_DOWN
         } else {
@@ -534,12 +548,22 @@ impl Runtimes {
                 ),
                 ..Default::default()
             });
+        let (body, body_height) = if compact {
+            self.compact_body(items, detail, (fill, rule))
+        } else {
+            let list = column(items)
+                .gap(ITEM_GAP)
+                .padding(INSET)
+                .width(LIST_WIDTH - 1);
+            let divider = spacer().width(1).background(rule);
+            (row([list, divider, detail]).gap(0), LIST_HEIGHT)
+        };
         let mut card = vec![
-            row([list, divider, detail]).gap(0).height(LIST_HEIGHT),
+            body.height(body_height),
             spacer().height(1).background(rule),
             advanced,
         ];
-        let mut height = LIST_HEIGHT + 1 + ADVANCED_ROW;
+        let mut height = body_height + 1 + ADVANCED_ROW;
         if self.advanced {
             let field = input(INTERVAL, INTERVAL_LABEL, &self.draft, |text| {
                 change(Change::Draft(text))
@@ -683,6 +707,7 @@ impl Sidebar {
         self.dock.overlay = Overlay::Settings(origin);
         self.dock.roles.reopen();
         self.dock.runtimes.setup.leave();
+        self.dock.runtimes.picking = false;
         self.dock.runtimes.check(cx);
         cx.focus(LINK);
     }
@@ -758,7 +783,18 @@ impl Sidebar {
                     }
                 }
             }
+            Change::Pick => {
+                runtimes.picking = !runtimes.picking;
+                if runtimes.picking {
+                    runtimes.focus_selected(cx);
+                } else {
+                    cx.focus(picker::KEY);
+                }
+            }
             Change::Select(provider) => {
+                if std::mem::take(&mut runtimes.picking) {
+                    cx.focus(picker::KEY);
+                }
                 if RUNTIMES.contains(&provider) && runtimes.selected != provider {
                     runtimes.setup.leave();
                     runtimes.selected = provider;

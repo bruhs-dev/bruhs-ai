@@ -209,7 +209,7 @@ impl Sidebar {
                         self.recheck_account(p, cx);
                         if active {
                             cx.announce(&format!("Signed in to {}.", p.label()));
-                            cx.focus(select_key(p));
+                            self.dock.runtimes.focus_selected(cx);
                         }
                     }
                     Err(message) if active => {
@@ -218,7 +218,7 @@ impl Sidebar {
                         }
                         r.setup.notice = Some(message);
                         cx.announce(message);
-                        cx.focus(select_key(p));
+                        r.focus_selected(cx);
                     }
                     _ => {}
                 }
