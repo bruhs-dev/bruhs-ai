@@ -588,6 +588,28 @@ Two one-job builds side by side took 60.4 s and peaked at 5.2 GiB. One build wit
 the new settings peaked at 2.8 GiB. Eight jobs without incremental took 28.7 s.
 A real `bruhs-peel` proof took 214 s with `--cold` and 63 to 67 s in the warm folder.
 
+### Share dependency builds across short-lived worktrees
+
+From the root of a worktree, opt in for a development check or test.
+
+```sh
+python3 scripts/build_slot.py --shared cargo check --offline --locked -p bruhs-peel
+python3 scripts/build_slot.py --shared cargo test --offline --locked -p bruhs-peel --lib sidebar
+```
+
+All participating worktrees reuse one Cargo target under the Git common
+directory, behind the same build lock. Cargo decides which dependencies
+are fresh. The path of each checkout's `scripts/workspace-rustc` gives
+workspace artifacts a distinct hash. Run these commands only in trusted
+checkouts. Use the normal focused checks and full gate for verification.
+Custom target directories and workspace wrappers conflict with this mode.
+
+The shared cache is disposable. The wrapper clears its target if it exceeds
+`BRUHS_SHARED_CACHE_GIB` (32 GiB by default) before or after a shared run.
+After seven days of inactivity the next build slot invocation removes the
+managed cache. Other worktrees' private targets and verification records
+are left alone. Existing commands continue to use private targets.
+
 ### Prove a Rust fix
 
 Use `python3 scripts/engineering.py prove` with an exact libtest name and a
@@ -700,7 +722,11 @@ matches makes a repeat invalid. All three nonpassing outcomes exit nonzero.
 The report records the commands and individual outcomes. The first
 failing test log is copied to `first-failure.log` beside it. Local
 history includes focused `engineering.py check` runs, their feature
-variants, `repeat` runs and the gate's workspace test step. A diagnostic
+variants, `repeat` runs and the gate's workspace and feature tests.
+Each gate stores the feature commands and exit codes in `variants.json`
+alongside individual `variant-N.log` files. An intermittent result adds
+an isolated reproduction command to the history summary. Cargo examples
+lack a repeat selector, so inspect their logs directly. A diagnostic
 rerun never replaces the gate's original evidence or authorizes a release.
 
 Mutation checks flip supported operators on changed Rust lines in an
@@ -871,6 +897,25 @@ Python 3.11+, Node 22.23.4+ and npm. Run `npm ci` in both `site` and
 `mobile-expo`. Both modes need cargo-hakari; the full run also needs ShellCheck,
 actionlint and cargo-deny.
 Missing required checks fail the gate.
+
+Both modes first check the installed Node packages, Rust tools and Wasm
+target, and import the visual dependencies with the active Python.
+Install Pillow, NumPy, SciPy and scikit-image into that interpreter.
+Run the prerequisite check alone before reserving a build slot.
+
+```sh
+scripts/gate.sh --preflight
+scripts/gate.sh --quick --preflight
+```
+
+For a diagnostic retry after a failed or interrupted run, use
+`scripts/gate.sh --retry` with the same `--quick` and `--base` options.
+It reads the latest original run of that mode in this checkout, checks the
+source, resolved base, Rust and Node tool versions, reruns prerequisites,
+and runs only failed or unfinished steps. At least one step must have
+finished. Run a fresh gate after editing source. Each retry has its own
+report with `mode: retry` and the original directory name. It leaves the
+original evidence intact. Only a successful full gate can authorize release.
 
 | Both modes | Coverage |
 |---|---|

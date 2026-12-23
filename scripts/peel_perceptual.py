@@ -75,14 +75,29 @@ def scenes(run, ios=False):
                run / "inline-peel" / f"{name}.png", 2)
 
 
-def evaluate(run, ios=False):
+def evaluate(run, ios=False, repeat=None):
     # Incomplete runs and missing scenes must never pass.
     report = json.loads((run / "report.json").read_text())
     expected = list(scenes(run, ios))
     if set(report) != {scene[0] for scene in expected}:
         raise ValueError("Expected the complete capture suite")
+    if repeat is not None:
+        if ios or run.samefile(repeat):
+            raise ValueError("Expected two independent Mac captures")
+        for fixture in ("input.json", "inline-input.json", "planning-ms.txt"):
+            if (run / fixture).read_bytes() != (repeat / fixture).read_bytes():
+                raise ValueError(f"Peel inputs differ: {fixture}")
+        other = json.loads((repeat / "report.json").read_text())
+        if set(other) != set(report):
+            raise ValueError("Expected the complete second capture suite")
     results = {}
     for name, left, right, scale in expected:
+        if repeat is not None:
+            left, right = right, repeat / right.relative_to(run)
+            if left.samefile(right):
+                raise ValueError(f"Reused Peel image for {name}")
+            if other[name]["size"] != report[name]["size"]:
+                raise ValueError(f"Capture geometry changed for {name}")
         previous = report[name]
         if ios and previous["device"].split(".")[-1] != (
                 "iPhone-17" if scale == 3 else "iPad-Pro-11-inch-M5-12GB"):
@@ -96,7 +111,7 @@ def evaluate(run, ios=False):
                     raise ValueError("Unexpected review size")
                 a, b = (im.crop((1280, 0, 2560, 1800)) for im in (a, b))
             elif name == "composer":
-                a, b = composer_region(a, 857), composer_region(b, 811)
+                a, b = composer_region(a, 811 if repeat is not None else 857), composer_region(b, 811)
             if list(a.size) != previous["size"] or any(im.getcolors(16) for im in (a, b)):
                 raise ValueError(f"Unexpected or empty capture for {name}")
             metrics = measure(a, b, scale)
@@ -132,11 +147,16 @@ def main():
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--repeat-reference", type=Path, metavar="SECOND_RUN",
                       help="check two independent 1280 × 900 GPUI reference runs")
+    mode.add_argument("--repeat-peel", type=Path, metavar="SECOND_RUN",
+                      help="check stability across two complete Mac Peel captures")
     mode.add_argument("--ios", action="store_true", help="iPhone 17 and iPad Pro 11 launch suite")
     args = parser.parse_args()
     if args.repeat_reference:
         results = repeat_reference(args.run, args.repeat_reference)
         output = args.run / "reference-stability.json"
+    elif args.repeat_peel:
+        results = evaluate(args.run, repeat=args.repeat_peel)
+        output = args.run / "peel-stability.json"
     else:
         results = evaluate(args.run, args.ios)
         output = args.run / "perceptual.json"

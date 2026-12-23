@@ -17,6 +17,8 @@ import subprocess
 import sys
 import time
 
+import build_cache
+from check_coordinator import enforce_budget
 from target_budget import GIB, _env_gib, prune_incremental
 
 HELD = "BRUHS_BUILD_SLOT"
@@ -32,19 +34,35 @@ def git_path(option):
 
 
 def main(command):
+    use_cache = command[:1] == ["--shared"]
+    if use_cache:
+        command = command[1:]
     if not command:
-        sys.exit("usage: scripts/build_slot.py COMMAND [ARG ...]")
+        sys.exit("usage: scripts/build_slot.py [--shared] COMMAND [ARG ...]")
     if HELD in os.environ:
+        if use_cache:
+            sys.exit("Choose --shared on the outer build slot only.")
         return subprocess.call(command)
-    shared, target = git_path("--git-common-dir"), git_path("--show-toplevel") / "target"
+    shared, workspace = git_path("--git-common-dir"), git_path("--show-toplevel")
     start = time.monotonic()
     with (shared / "bruhs-build.lock").open("a") as gate:
         fcntl.flock(gate, fcntl.LOCK_EX)
         print(f"Build slot acquired after {time.monotonic() - start:.1f}s", file=sys.stderr, flush=True)
+        env = settings(os.environ, os.cpu_count() or 1)
+        target = Path(env.get("CARGO_TARGET_DIR", workspace / "target"))
+        if build_cache.expire(shared):
+            print("Removed idle shared build cache.", file=sys.stderr)
+        if use_cache:
+            try:
+                target, budget = build_cache.prepare(shared, workspace, command, env)
+            except ValueError as error:
+                sys.exit(str(error))
         # The build inherits the lock, so killing only this wrapper doesn't admit a second build.
-        code = subprocess.call(command, env=settings(os.environ, os.cpu_count() or 1), pass_fds=(gate.fileno(),))
+        code = subprocess.call(command, env=env, pass_fds=(gate.fileno(),))
         limit = int(_env_gib("BRUHS_TARGET_INCREMENTAL_GIB", 8) * GIB)
-        prune_incremental(Path(os.environ.get("CARGO_TARGET_DIR", target)), max_bytes=limit)
+        prune_incremental(target, max_bytes=limit)
+        if use_cache and enforce_budget(target, budget):
+            print("Removed oversized shared build cache.", file=sys.stderr)
         return code
 
 

@@ -418,6 +418,7 @@ def conversation_capture(run):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--planning-ms", type=int, help="replay the first capture's planning-ms.txt timestamp")
     parser.add_argument("--require-match", action="store_true",
                         help="return nonzero if any captured pixel differs")
     parser.add_argument("--composer", action="store_true",
@@ -443,7 +444,7 @@ def main():
     peel.mkdir()
     snapshot = run / "input.json"
     clock = datetime.now().replace(hour=10, minute=15, second=0, microsecond=0)
-    os.environ["BRUHS_VISUAL_PLAN_MS"] = str(int(clock.timestamp()) * 1000)
+    os.environ["BRUHS_VISUAL_PLAN_MS"] = str(args.planning_ms if args.planning_ms is not None else int(clock.timestamp()) * 1000)
     (run / "planning-ms.txt").write_text(os.environ["BRUHS_VISUAL_PLAN_MS"] + "\n")
     height = capture([
         "cargo", "run", "--locked", "-p", "bruhs-desktop", "--bin",

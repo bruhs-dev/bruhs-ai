@@ -215,6 +215,45 @@ class EvidenceTests(unittest.TestCase):
             gate.verify_release()
         self.assertEqual(json.loads((self.directory / "report.json").read_text())["status"], "failed")
 
+    def test_feature_gate_retains_exact_failure_and_detects_mixed_results(self):
+        command = ["cargo", "test", "--locked", "-p", "sample", "--no-default-features",
+                   "--bin", "sample", "--features", "gpui", "--no-fail-fast"]
+        for failure in (True, False):
+            self.prepare()
+            steps = self.directory / "steps"
+            if failure:
+                steps.write_text(steps.read_text().replace("feature-tests 0", "feature-tests 1"))
+            log = self.directory / "variant-0.log"
+            log.write_text("     Running unittests src/main.rs (target/debug/deps/sample-0123456789abcdef)\n"
+                           "running 1 test\n" + ("test visual ... FAILED\n"
+                           "test result: FAILED. 0 passed; 1 failed; 0 ignored;\n" if failure else
+                           "test visual ... ok\ntest result: ok. 1 passed; 0 failed; 0 ignored;\n"))
+            (self.directory / "variants.json").write_text(json.dumps([[command, 101 if failure else 0]]))
+            (self.directory / "feature-tests.log").write_bytes(log.read_bytes())
+            if failure:
+                with self.assertRaises(ValueError):
+                    gate.finish(self.directory)
+                failed = next(history.previous("gate"))
+                self.assertIn("--features gpui --bin sample --test visual", failed["summary"])
+                self.assertEqual(Path(failed["first_failure"]).read_bytes(), log.read_bytes())
+            else:
+                gate.finish(self.directory)
+                entry = next(history.previous("gate"))
+                self.assertIn("visual · flaky", entry["summary"])
+                self.assertEqual(entry["status"], "passed")
+
+    def test_interrupted_retry_keeps_failed_and_unfinished_steps(self):
+        self.prepare()
+        path = self.directory / "report.json"
+        report = json.loads(path.read_text())
+        steps = self.directory / "steps"
+        steps.write_text("architecture 0 1\nhakari 1 1\nfmt 0 2\n")
+        self.assertEqual(gate.retry_steps(self.directory, report),
+                         ["hakari", *gate.COMMON[3:], *gate.EXTRA])
+        steps.write_text("fmt 0 1\n")
+        with self.assertRaisesRegex(ValueError, "order"):
+            gate.retry_steps(self.directory, report)
+
     def test_staged_unstaged_and_untracked_changes_are_bound_to_their_bytes(self):
         self.source.write_text("staged")
         self.git("add", "a b")

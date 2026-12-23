@@ -100,3 +100,29 @@ class PerceptualTests(unittest.TestCase):
                 (directory / "report.json").write_text(json.dumps(cases))
                 with self.assertRaisesRegex(ValueError, "complete capture"):
                     evaluate(directory, ios)
+
+    def test_peel_repeat_requires_independent_images_and_identical_inputs(self):
+        from unittest.mock import patch
+        with tempfile.TemporaryDirectory() as tmp:
+            first, second = Path(tmp) / "a", Path(tmp) / "b"
+            frame = self.fixture(2, 20, 225)
+            for root in (first, second):
+                (root / "peel").mkdir(parents=True)
+                (root / "report.json").write_text(json.dumps({"chat": {"size": list(frame.size)}}))
+                for fixture in ("input.json", "inline-input.json", "planning-ms.txt"):
+                    (root / fixture).write_text("1")
+                frame.save(root / "peel/chat.png")
+            with patch("peel_perceptual.scenes", return_value=[
+                    ("chat", first / "missing-reference.png", first / "peel/chat.png", 2)]):
+                self.assertFalse(evaluate(first, repeat=second)["chat"]["failed"])
+                changed = second / "peel/chat.png"
+                ImageDraw.Draw(frame).rectangle((15, 15, 90, 70), fill=(225, 225, 225))
+                frame.save(changed)
+                self.assertTrue(evaluate(first, repeat=second)["chat"]["failed"])
+                changed.unlink()
+                changed.hardlink_to(first / "peel/chat.png")
+                with self.assertRaisesRegex(ValueError, "Reused Peel"):
+                    evaluate(first, repeat=second)
+                (second / "planning-ms.txt").write_text("2")
+                with self.assertRaisesRegex(ValueError, "inputs differ"):
+                    evaluate(first, repeat=second)

@@ -67,6 +67,7 @@ def main():
 
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--plan", action="store_true")
+    parser.add_argument("--evidence", type=Path, help="retain separate variant logs for gate history")
     parser.add_argument("--ios", action="store_true", help="lint mobile variants on the iOS simulator target")
     args = parser.parse_args()
     metadata = json.loads(subprocess.check_output([
@@ -86,11 +87,15 @@ def main():
     if not plan:
         print("No matching non-default test configurations in this workspace.")
     with tempfile.TemporaryDirectory() as logs:
-        for name, command in plan.items():
+        results = []
+        for index, (name, command) in enumerate(plan.items()):
             print(" ".join(command), flush=True)
-            log = Path(logs) / "run.log"
+            log = args.evidence / f"variant-{index}.log" if args.evidence else Path(logs) / "run.log"
             with log.open("wb") as output:
                 code = subprocess.run(command, env=env, stdout=output, stderr=subprocess.STDOUT).returncode
+            if args.evidence:
+                results.append((command, code))
+                (args.evidence / "variants.json").write_text(json.dumps(results) + "\n")
             print(log.read_text(errors="replace"), flush=True)
             if code or (not args.ios and not passed_tests(log)):
                 sys.exit(f"{name} failed or ran no passing tests")
