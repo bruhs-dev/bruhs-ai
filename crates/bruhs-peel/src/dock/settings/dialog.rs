@@ -72,7 +72,7 @@ impl Sidebar {
                 ]
                 .map(themes::sized),
             )
-            .gap(24);
+            .gap(20);
         }
         sections.extend([
             label("width-heading", "Chat width").height(28),
