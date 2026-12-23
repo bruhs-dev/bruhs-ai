@@ -119,7 +119,7 @@ impl Folders {
         }
     }
 
-    pub(super) fn view(&self) -> (View<Action>, u16) {
+    pub(super) fn view(&self) -> (View<Action>, f64) {
         let s = style();
         let controls = appearance::controls();
         let refresh = if self.busy {
@@ -269,9 +269,9 @@ impl Sidebar {
             .available()
             .then(|| self.dock.trusted.view());
         if !phone.available {
-            let (card, card_height) = folders.unwrap_or((spacer(), 0));
+            let (card, card_height) = folders.unwrap_or((spacer(), 0.));
             return (
-                column([spacer().height(1), card.height(card_height)]).gap(0),
+                column([spacer().height(1), card.exact_height(card_height)]).gap(0),
                 Some(SCROLL),
             );
         }
@@ -283,7 +283,7 @@ impl Sidebar {
         let content = column([
             shared.height(shared_height),
             spacer().height(SECTION_GAP),
-            card.height(card_height),
+            card.exact_height(card_height),
         ])
         .gap(0);
         (content, Some(SCROLL))

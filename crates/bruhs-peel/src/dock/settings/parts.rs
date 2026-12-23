@@ -1,20 +1,19 @@
 use super::*;
 pub(super) use code::view::{
-    even_page, icon_button, page, switch_with, text, Setting, CONTENT, CONTROL_WIDTH, DISCLOSURE,
-    LINE, OPTION_HEIGHT, ROW_INSET, ROW_PADDING, SELECT_HEIGHT, SMALL,
+    icon_button, page, switch_with, text, Setting, CONTENT, CONTROL_WIDTH, DISCLOSURE, LINE,
+    OPTION_HEIGHT, ROW_INSET, ROW_PADDING, SELECT_HEIGHT, SMALL,
 };
 use peel::{Rows, TextStyle};
-pub(super) use voice::{card, section, style, tinted, Style};
+pub(super) use voice::{card, section, style, tinted, unnamed, Style};
 
 use bruhs_models::num::ToIntSaturating;
 use bruhs_ui::controls::{ButtonStyle, Controls};
+use voice::{heading, TITLE_GAP, TITLE_LINE};
 
 pub(super) const FIELD_HEIGHT: u16 = 32;
 const GAP: u16 = 8;
 const NARROW: f64 = 485.;
-const HEADING: u16 = 20;
 const DETAIL_GAP: u16 = 2;
-const CARD_GAP: u16 = 7;
 const MARK: u16 = 16;
 const MARK_GAP: u16 = 6;
 
@@ -207,24 +206,27 @@ pub(super) fn described(
     (title, detail): (&str, &str),
     (card, height): (View<Action>, u16),
     s: &Style,
-) -> (View<Action>, u16) {
+) -> (View<Action>, f64) {
     let lines = lines(detail, s);
-    let heading = |view: View<Action>, height| {
+    let inset = |view: View<Action>, height| {
         row([spacer().width(ROW_INSET - 1), view])
             .gap(0)
-            .height(height)
+            .exact_height(height)
     };
-    let total = HEADING + DETAIL_GAP + LINE * lines + CARD_GAP + height;
+    let total = TITLE_LINE + f64::from(DETAIL_GAP + LINE * lines + TITLE_GAP + height);
     (
         column([
-            heading(text(key, title, s.text, 1), HEADING),
+            inset(heading(key, title, s.text), TITLE_LINE),
             spacer().height(DETAIL_GAP),
-            heading(text(detail_key, detail, s.muted, lines), LINE * lines),
-            spacer().height(CARD_GAP),
+            inset(
+                text(detail_key, detail, s.muted, lines),
+                f64::from(LINE * lines),
+            ),
+            spacer().height(TITLE_GAP),
             card.height(height),
         ])
         .gap(0)
-        .height(total),
+        .exact_height(total),
         total,
     )
 }
@@ -276,6 +278,7 @@ pub(super) fn disclosure(
         svg_size: Some(14),
         svg_spacing: 7,
         text_padding: Some((ROW_INSET + 2, 0)),
+        line_height: Some(f64::from(LINE)),
         accessibility_label: Some(name.to_owned()),
         ..Default::default()
     });

@@ -368,14 +368,17 @@ fn scrolling(width: f64, height: f64) -> Session<Sidebar> {
 #[cfg(target_os = "macos")]
 fn voice_page_scrolls_instead_of_squeezing_its_rows() {
     let ui = scrolling(800., 700.);
-    for key in [
-        "voice-microphone-title",
-        "voice-row-shortcut",
-        "voice-row-destination",
-        "voice-row-language",
+    for (key, line) in [
+        ("voice-microphone-title", 19.5),
+        ("voice-row-shortcut", 20.),
+        ("voice-row-destination", 20.),
+        ("voice-row-language", 20.),
     ] {
         let height = ui.node(key).unwrap().bounds.height;
-        assert!((height - 20.).abs() < 0.01, "{key} is {height} points tall");
+        assert!(
+            (height - line).abs() < 0.01,
+            "{key} is {height} points tall"
+        );
     }
     let area = ui
         .scroll_areas()

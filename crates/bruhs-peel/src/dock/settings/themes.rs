@@ -5,9 +5,8 @@ mod cards;
 pub(super) mod contrast;
 
 pub(super) fn sized(view: View<Action>) -> View<Action> {
-    use bruhs_models::num::ToIntSaturating;
-    let height = view.natural_height().to_u16_saturating();
-    view.height(height)
+    let height = view.natural_height();
+    view.exact_height(height)
 }
 
 pub(super) mod palette;

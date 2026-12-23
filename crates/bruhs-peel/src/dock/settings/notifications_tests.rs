@@ -164,3 +164,17 @@ fn narrow_notifications_keep_full_controls_below_their_text() {
         assert!((control.x - text.x).abs() <= 3., "{text:?} {control:?}");
     }
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn notification_headings_keep_their_half_point_lines_above_the_cards() {
+    let ui = page();
+    let bounds = |key| ui.node(key).unwrap().bounds;
+    let title = bounds("settings-thread-notifications-title");
+    let detail = bounds("settings-thread-notifications-detail");
+    let row = bounds("settings-desktop-alerts");
+    assert_eq!(title.height, 19.5);
+    assert_eq!((detail.y, detail.height), (title.y + 21.5, 20.));
+    assert_eq!(row.y, detail.y + 20. + 8. + 1. + 18.);
+    assert_eq!(bounds("agent-notifications-title").height, 19.5);
+}

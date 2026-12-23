@@ -1,4 +1,7 @@
 use super::*;
+use crate::dock::settings::voice::{heading, TITLE_GAP, TITLE_LINE};
+
+const GAP: u16 = 6;
 
 fn note(key: Key, text: &str) -> View<Action> {
     label(key, text.to_owned())
@@ -49,15 +52,20 @@ impl State {
         let control = overlay(fill, ink, 5);
         let mut body = vec![row([
             spacer().width(ROW_INSET - 1),
-            label("agent-notifications-title", "Agent notifications").control_style(ControlStyle {
-                text: TextStyle {
-                    foreground: Some(Rgb::from_hex(appearance::prose().palette.text[0])),
-                    ..theme.body
-                },
-                ..Default::default()
-            }),
+            column([
+                heading(
+                    "agent-notifications-title",
+                    "Agent notifications",
+                    TextStyle {
+                        foreground: Some(Rgb::from_hex(appearance::prose().palette.text[0])),
+                        ..theme.body
+                    },
+                ),
+                spacer(),
+            ])
+            .gap(0),
         ])
-        .height(22)
+        .exact_height(TITLE_LINE + f64::from(TITLE_GAP - GAP))
         .gap(0)];
         let card = |rows: Vec<View<Action>>| {
             column([column(rows)
@@ -192,6 +200,6 @@ impl State {
                 (false, false) => 52,
             }));
         }
-        column(body).gap(6)
+        column(body).gap(GAP)
     }
 }
