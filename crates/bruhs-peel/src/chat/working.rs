@@ -13,6 +13,7 @@ pub(crate) fn work<M: peel::App>(ui: &mut peel::Session<M>) -> Vec<peel::Request
         .collect()
 }
 const ROW_HEIGHT: u16 = 24;
+const LINE_RATIO: f64 = 1.5;
 const TOP: u16 = 2;
 const BOTTOM: u16 = 8;
 const DOT: u16 = 6;
@@ -29,6 +30,13 @@ pub(crate) fn working_label(elapsed_ms: i64) -> String {
     } else {
         format!("Working for {}", fold_duration_label(ms))
     }
+}
+
+fn whole_points_above(line: f64) -> u16 {
+    use bruhs_models::num::ToIntSaturating;
+    ((f64::from(ROW_HEIGHT) - line) / 2.)
+        .floor()
+        .to_u16_saturating()
 }
 
 impl Live {
@@ -78,17 +86,24 @@ impl Live {
             )
         };
         let prose = appearance::transcript();
+        let line = if cfg!(target_os = "macos") {
+            f64::from(prose.body.size) * LINE_RATIO
+        } else {
+            f64::from(ROW_HEIGHT)
+        };
         let text = |key, caption: &str, ink: u32| {
-            label(key, caption)
-                .height(ROW_HEIGHT)
+            let label = label(key, caption)
+                .exact_height(line)
                 .control_style(ControlStyle {
                     text: TextStyle {
                         foreground: Some(Rgb::from_hex(ink)),
                         ..prose.body
                     },
-                    line_height: Some(f64::from(ROW_HEIGHT)),
+                    line_height: Some(line),
                     ..ControlStyle::default()
-                })
+                });
+            let above = whole_points_above(line);
+            column([spacer().height(above), label]).gap(0)
         };
         let dot = if awaiting {
             appearance::fruit(bruhs_ui::tokens::DURIAN_400_DARK, 0x7f5707)

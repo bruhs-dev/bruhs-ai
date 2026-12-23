@@ -171,3 +171,20 @@ fn an_opened_question_boxes_only_its_answer() {
     assert!(line("Which fruit?").decoration.is_none() && line("Pear").decoration.is_none());
     assert!(line("Answer\nPlum").decoration.is_some());
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn working_labels_keep_the_desktops_own_line_inside_their_row() {
+    let (mut ui, _log) = window();
+    send(&mut ui, "Question");
+    let bounds = |key| ui.node(key).unwrap().bounds;
+    let (thinking, status) = (bounds("working-thinking"), bounds("working-status"));
+    assert_eq!(
+        (thinking.height, status.height),
+        (19.5, 19.5),
+        "a taller line rounds the text one pixel lower"
+    );
+    assert_eq!(status.y - thinking.y, 24.);
+    let fraction = |y: f64| (y * 2.).fract();
+    assert_eq!((fraction(thinking.y), fraction(status.y)), (0., 0.));
+}
