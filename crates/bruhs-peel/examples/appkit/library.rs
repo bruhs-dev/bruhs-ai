@@ -626,7 +626,13 @@ fn enter_life_field(key: &str, value: &str) {
             .to_string(),
         expected.label,
     );
-    assert!(field.isBezeled());
+    // SAFETY: The framed field stays in the fixture window during this check.
+    let frame = unsafe { field.superview() }.expect("Life field frame");
+    let layer = frame.layer().expect("Life field layer");
+    assert!(
+        layer.borderWidth() >= 1. && layer.cornerRadius() > 0.,
+        "{key} lost its frame"
+    );
     let editor = field
         .currentEditor()
         .expect("active Life field")

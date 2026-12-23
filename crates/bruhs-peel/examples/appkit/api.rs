@@ -224,9 +224,9 @@ fn advance(step: Step, directory: &Path) -> Option<Step> {
             esc();
             assert_eq!(text("api-content").string().to_string(), BODY);
             let parts = ["api-headers", "api-body", "api-values", "api-secrets"];
-            super::semantics::check_selected(window, &parts, "api-body");
+            super::limits::semantics::check_selected(window, &parts, "api-body");
             let pages = ["api-request", "api-collection", "api-approvals"];
-            super::semantics::check_selected(window, &pages, "api-request");
+            super::limits::semantics::check_selected(window, &pages, "api-request");
             press(window, "api-send");
             press(window, "api-confirm");
             Some(Step::Response)

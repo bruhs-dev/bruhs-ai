@@ -137,7 +137,7 @@ fn advance(dir: &Path, step: u8) -> Option<u8> {
                     .currentEditor()
                     .is_some());
                 let filters = ["search-filter-all", "search-filter-chat"];
-                super::semantics::check_selected(w, &filters, filters[0]);
+                super::limits::semantics::check_selected(w, &filters, filters[0]);
                 capture(w, dir, "search");
                 w.setContentSize(NSSize::new(480., 540.));
                 query("Harvest fund");
