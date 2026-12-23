@@ -57,6 +57,10 @@ fn settings_environment_icon_changes_only_the_saved_icon() {
         assert!(ui.complete(write.run().unwrap()));
     }
     drop(ui);
+    assert!(
+        bruhs_models::logic::desktop_store::keys::PEEL_ROOT_WRITES.contains(&"access_preferences"),
+        "the shared-store contract omits a key Peel writes"
+    );
     data["access_preferences"]["environment_icon"] = json!("cloud");
     assert_eq!(
         read(&path)["access_preferences"],

@@ -57,6 +57,8 @@
 //!   typefaces, automatic pulls, sleep prevention and log retention.
 //! - Labs merges `guest_links` and `simlock_hosts` in `labs_flags` and
 //!   `prompt_suggestions` in `task_models`, preserving unrecognized fields.
+//! - The environment icon merges `environment_icon` in `access_preferences`,
+//!   preserving the approval and relay choices beside it.
 //! - A project edit merges its `placement` into `project_defaults` and preserves other
 //!   keys. A shortcut edit writes `keybindings` and `keybinding_schema`
 //!   together and retires the legacy `peel.shortcuts` override. Other saves
@@ -242,6 +244,7 @@ pub mod keys {
         "labs_flags",
         "task_models",
         "maintenance",
+        "access_preferences",
         "sidebar_project_filter",
         "sidebar_settled_open",
         "sidebar_working_open",
