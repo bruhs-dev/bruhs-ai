@@ -1,6 +1,11 @@
 use super::*;
 use peel::{document, editor, input};
 
+mod cards;
+mod dashboard;
+mod header;
+mod overview;
+
 const FINANCE: [(Key, Kind); 6] = [
     ("life-spend", Kind::Spend),
     ("life-account", Kind::Account),
@@ -15,6 +20,21 @@ const HEALTH: [(Key, Kind); 4] = [
     ("life-recovery", Kind::Recovery),
     ("life-habit", Kind::Habit),
 ];
+
+fn content_width(bounds: Rect, sidebar: bool) -> f64 {
+    bounds.width
+        - 32.
+        - if sidebar {
+            f64::from(bruhs_ui::tokens::SIDEBAR_WIDTH)
+        } else {
+            0.
+        }
+}
+
+fn single_line(text: &str, width: f64) -> bool {
+    let style = appearance::theme().body;
+    style.size <= 15 && style.wrapped_lines(text, width, 2) == Some(1)
+}
 
 fn tab(key: Key, title: &str, selected: bool, command: Command) -> View<Action> {
     let theme = appearance::theme();
@@ -53,6 +73,9 @@ impl Life {
         .height(34)
     }
     pub(crate) fn sidebar(&self) -> View<Action> {
+        if cfg!(target_os = "macos") {
+            return self.domain_sidebar();
+        }
         let mut parts = vec![heading(
             "life-side-title",
             if self.kind.finance() {
@@ -86,16 +109,23 @@ impl Life {
             |v| edit(Command::Field(1, v)),
             |v| edit(Command::Field(2, v)),
         ];
+        let csv_height = if short { 74 } else { 96 };
         let labels = ["life-label-first", "life-label-second", "life-label-third"];
         for (i, field) in form.fields.iter().enumerate() {
             let value = data.and_then(|v| v.get(i)).map_or("", String::as_str);
             let control = if self.kind == Kind::Csv {
-                editor(FIRST, field.label, self.first, value, handlers[i]).height(96)
+                editor(FIRST, field.placeholder, self.first, value, handlers[i])
+                    .control_style(ControlStyle {
+                        accessibility_label: Some(field.label.into()),
+                        editor_reveal_below: 54,
+                        ..appearance::field_style(true, None)
+                    })
+                    .height(csv_height)
             } else {
                 let submit = if i + 1 < form.fields.len() {
                     Command::Focus(INPUTS[i + 1])
                 } else {
-                    Command::Save(self.binding.clone(), Change::Add)
+                    Command::Save(self.binding.clone(), Change::Add(self.kind))
                 };
                 input(INPUTS[i], field.placeholder, value, handlers[i])
                     .control_style(ControlStyle {
@@ -122,16 +152,20 @@ impl Life {
                 parts.push(
                     column([caption, control])
                         .gap(4)
-                        .height(if self.kind == Kind::Csv { 118 } else { 56 }),
+                        .height(if self.kind == Kind::Csv {
+                            csv_height + 22
+                        } else {
+                            56
+                        }),
                 );
             }
         }
         let submit = self
-            .save_button("life-save", form.submit, Change::Add)
+            .save_button("life-save", form.submit, Change::Add(self.kind))
             .height(34);
         if self.kind == Kind::Csv {
             parts.push(submit);
-            return column(parts).height(158).gap(6);
+            return column(parts).height(csv_height + 62).gap(6);
         }
         if narrow {
             let count = u16::try_from(parts.len()).expect("bounded fields");
@@ -189,6 +223,7 @@ impl Life {
                     },
                     Change::Access,
                 )
+                .toggled(enabled)
                 .height(36),
             );
             if finance {
@@ -202,6 +237,7 @@ impl Life {
                         },
                         Change::Amounts,
                     )
+                    .toggled(enabled && data.finance.privacy.reveal_exact_amounts_to_agent)
                     .enabled(enabled)
                     .height(36),
                 );
@@ -225,6 +261,11 @@ impl Life {
             edit(Command::Select(id))
         })
         .without_default_selection();
+        if writable && self.ledger() {
+            let binding = self.binding.clone();
+            list =
+                list.on_context_menu(move |id, key| edit(Command::Row(binding.clone(), id, key)));
+        }
         if let Some(selected) = self.selected {
             list =
                 list.initial_selection(self.first + u64::try_from(selected).expect("record index"));
@@ -256,47 +297,48 @@ impl Life {
 }
 
 impl Sidebar {
+    pub(super) fn has_finance_dashboard(&self, bounds: Rect) -> bool {
+        let life = &self.dock.life;
+        life.ledger()
+            && life.ready()
+            && life.metrics.is_some()
+            && self.dock.library.writable
+            && bounds.height >= 740.
+            && content_width(bounds, self.visible) >= 860.
+    }
+
     pub(crate) fn life_view(&self, compact: bool, bounds: Rect) -> View<Action> {
         let life = &self.dock.life;
         let writable = self.dock.library.writable;
         let sidebar = self.visible && !compact;
-        let width = bounds.width
-            - 32.
-            - if sidebar {
-                f64::from(bruhs_ui::tokens::SIDEBAR_WIDTH)
-            } else {
-                0.
-            };
+        let width = content_width(bounds, sidebar);
         let narrow = width < 520.;
         let short = bounds.height < if narrow { 740. } else { 520. };
-        let mut parts = vec![row([
-            self.dock_back(compact),
-            heading("life-title", "Life"),
-            button("life-refresh", "Refresh", edit(Command::Refresh))
-                .enabled(life.pending == Pending::Idle)
-                .width(76),
-            button("life-chat", "Chat", action(Event::Chat)).width(52),
-        ])
-        .height(if compact { 44 } else { 32 })
-        .center_items()];
+        let mac = cfg!(target_os = "macos");
+        let overview = mac && width >= 740. && bounds.height >= 740. && life.metrics.is_some();
+        let dashboard = self.has_finance_dashboard(bounds);
+        let has_notice = life.ready() && !life.notice.is_empty();
+        let inline = dashboard && sidebar && has_notice && single_line(&life.notice, 270.);
+        let mut parts = if mac {
+            self.life_header(
+                compact,
+                width,
+                dashboard,
+                inline.then(|| life.result_bar(true, 32)),
+            )
+        } else {
+            vec![row([
+                self.dock_back(compact),
+                heading("life-title", "Life"),
+                button("life-refresh", "Refresh", edit(Command::Refresh))
+                    .enabled(life.pending == Pending::Idle)
+                    .width(76),
+                button("life-chat", "Chat", action(Event::Chat)).width(52),
+            ])
+            .height(if compact { 44 } else { 32 })
+            .center_items()]
+        };
         if let Some(data) = life.data.as_ref().filter(|_| life.ready()) {
-            let finance = life.kind.finance();
-            let tabs = [
-                tab(
-                    "life-finance",
-                    "Finance",
-                    finance,
-                    Command::Section(Kind::Spend),
-                ),
-                tab(
-                    "life-health",
-                    "Health",
-                    !finance,
-                    Command::Section(Kind::Workout),
-                ),
-                button("life-ask", "Ask agent", edit(Command::Ask))
-                    .enabled(self.can_append_workspace_prompt()),
-            ];
             let pages = [
                 tab(
                     "life-entries",
@@ -323,39 +365,82 @@ impl Sidebar {
                     Command::Panel(Panel::Providers),
                 ),
             ];
-            if width < 740. {
-                parts.push(row(tabs).height(34));
-                parts.push(row(pages).height(34));
+            let mut navigation = None;
+            if dashboard {
+                navigation = Some(life.dashboard_navigation(pages));
+            } else if mac {
+                parts.push(self.life_sections(pages, width, sidebar));
             } else {
-                parts.push(row([row(tabs).width(300), spacer(), row(pages).width(406)]).height(34));
+                let finance = life.kind.finance();
+                let tabs = [
+                    tab(
+                        "life-finance",
+                        "Finance",
+                        finance,
+                        Command::Section(Kind::Spend),
+                    ),
+                    tab(
+                        "life-health",
+                        "Health",
+                        !finance,
+                        Command::Section(Kind::Workout),
+                    ),
+                    button("life-ask", "Ask agent", edit(Command::Ask))
+                        .enabled(self.can_append_workspace_prompt()),
+                ];
+                if width < 740. {
+                    parts.push(row(tabs).height(34));
+                    parts.push(row(pages).height(34));
+                } else {
+                    parts.push(
+                        row([row(tabs).width(300), spacer(), row(pages).width(406)]).height(34),
+                    );
+                }
             }
-            if !sidebar && life.panel == Panel::Entries {
+            if !dashboard && (!sidebar || mac) && life.panel == Panel::Entries {
                 for group in life.sections().chunks(if narrow { 3 } else { 6 }) {
                     parts.push(row(group.iter().map(|entry| life.section(entry))).height(34));
                 }
             }
-            if !life.notice.is_empty() {
-                let mut text = TextBuffer::default();
-                text.push(&life.notice);
-                parts.push(
-                    document(
-                        "life-notice",
-                        "Life notice",
-                        text.snapshot().start_at_top(true),
-                    )
-                    .height(46),
-                );
+            if has_notice && !inline {
+                let single = mac && single_line(&life.notice, width - 102.);
+                parts.push(life.result_bar(single, 46).height(46));
             }
             if !writable {
                 parts.push(label("life-read-only", "Saved workspace (read only)").height(22));
             }
-            if life.panel == Panel::Privacy {
-                parts.push(life.privacy(data, writable));
+            if overview && !dashboard {
+                parts.push(life.overview(data, writable));
+            }
+            if let Some(navigation) = navigation {
+                parts.push(life.dashboard(data, navigation, width));
+            } else if life.panel == Panel::Privacy {
+                let privacy = life.privacy(data, writable && !overview);
+                parts.push(if overview {
+                    privacy.height(108)
+                } else {
+                    privacy
+                });
+                if overview {
+                    parts.push(spacer());
+                }
+            } else if overview
+                && width >= 860.
+                && life.kind != Kind::Csv
+                && life.peer_kind().is_some()
+            {
+                parts.push(life.finance_cards(writable));
             } else {
                 if life.panel == Panel::Entries {
-                    if let Some(summary) = &life.summary {
+                    if let Some(summary) = life
+                        .summary
+                        .as_ref()
+                        .filter(|_| !overview || life.kind == Kind::Csv)
+                    {
                         parts.push(document("life-summary", "Summary", summary.clone()).height(
-                            if short {
+                            if short && life.kind == Kind::Csv {
+                                58
+                            } else if short {
                                 36
                             } else if narrow {
                                 76

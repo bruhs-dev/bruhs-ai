@@ -4,6 +4,8 @@ mod api_tests;
 mod database_tests;
 #[cfg(test)]
 mod folder_tests;
+#[cfg(target_os = "macos")]
+mod reader;
 #[cfg(test)]
 mod script_tests;
 #[cfg(test)]
@@ -234,13 +236,13 @@ impl Sidebar {
         {
             return;
         }
-        self.panel.file = Some(OpenFile::Attachment(link));
+        self.panel.select_file(Some(OpenFile::Attachment(link)));
         self.show_tool(Tool::File, cx);
     }
 
     pub(crate) fn discard_stale_attachment(&mut self, cx: &mut Context<Action>) {
         if matches!(&self.panel.file, Some(OpenFile::Attachment(link)) if !link.current(self)) {
-            self.panel.file = None;
+            self.panel.select_file(None);
             self.panel.tabs.retain(|tool| *tool != Tool::File);
             if self.panel.active == Tool::File {
                 self.close_panel(cx);
@@ -393,10 +395,12 @@ pub struct Image {
 impl Image {
     pub(super) fn view(&self, panel: &Panel) -> peel::View<Action> {
         use bruhs_models::num::ToIntSaturating;
-        let available = f64::from(panel.width.saturating_sub(17).max(1));
+        let inset = if cfg!(target_os = "macos") { 1 } else { 17 };
+        let available = f64::from(panel.width.saturating_sub(inset).max(1));
         let scale = (available / f64::from(self.width))
-            .min((panel.bounds.height - 112.).max(1.) / f64::from(self.height))
-            .min(1.);
+            .min((panel.bounds.height - 112.).max(1.) / f64::from(self.height));
+        #[cfg(not(target_os = "macos"))]
+        let scale = scale.min(1.);
         let width = (f64::from(self.width) * scale).max(1.);
         let height = (f64::from(self.height) * scale).max(1.);
         let peel::Rgb(r, g, b) = crate::appearance::theme().window;
@@ -455,6 +459,14 @@ pub(super) fn data_rows(rows: peel::Rows) -> peel::Rows {
 }
 
 impl Panel {
+    pub(super) fn select_file(&mut self, file: Option<OpenFile>) {
+        #[cfg(target_os = "macos")]
+        {
+            self.reading = None;
+        }
+        self.file = file;
+    }
+
     pub(super) fn folder_rows(&mut self, entries: &[super::Entry]) {
         use crate::{appearance, icons};
         use std::sync::LazyLock;
@@ -514,4 +526,37 @@ fn file_cell(item: &peel::Item, theme: peel::Theme) -> peel::View<()> {
     .padding_xy(6, 0)
     .gap(8)
     .center_items()
+}
+
+pub(super) fn source_extent(
+    body: &str,
+    first: u32,
+    last: u32,
+) -> (Option<std::ops::Range<usize>>, Option<u32>) {
+    if first == 0 || first > last {
+        return (None, Some(first));
+    }
+    let mut lines = body.split_inclusive('\n');
+    let mut start = 0;
+    for _ in 1..first {
+        let Some(line) = lines.next() else {
+            return (None, Some(first));
+        };
+        start += line.chars().count();
+    }
+    let mut end = start;
+    for number in first..=last {
+        let Some(line) = lines.next() else {
+            return ((start < end).then_some(start..end), Some(number));
+        };
+        let content = line.trim_end_matches(['\r', '\n']);
+        end += if number == last && !content.is_empty() {
+            content
+        } else {
+            line
+        }
+        .chars()
+        .count();
+    }
+    ((start < end).then_some(start..end), None)
 }

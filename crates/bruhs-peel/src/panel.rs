@@ -23,6 +23,7 @@ mod repositories;
 pub use repositories::Repository;
 mod review;
 mod tasks;
+pub use tasks::{TaskDetails, TaskListing};
 mod view;
 use super::{appearance, terminal, Action, Sidebar};
 pub(crate) use file::Attachment;
@@ -49,6 +50,9 @@ pub struct Entry {
 pub enum Page {
     Folder(Vec<Entry>),
     Image(Image),
+    /// A binary file with no text preview. The path remains selectable.
+    #[cfg(target_os = "macos")]
+    FilePath(String),
     Source {
         body: String,
         note: String,
@@ -161,6 +165,11 @@ pub trait Backend: Send + Sync + 'static {
     }
     fn read(&self, root: &str, request: Read) -> Result<Page, String>;
     fn tasks(&self, after: Option<u64>) -> Pin<Box<dyn Future<Output = Snapshot>>>;
+    /// Wait for the same registry change as tasks, with optional display metadata.
+    fn task_listing(&self, after: Option<u64>) -> Pin<Box<dyn Future<Output = TaskListing>>> {
+        let snapshot = self.tasks(after);
+        Box::pin(async move { snapshot.await.into() })
+    }
     fn stop(&self, id: &str) -> Result<(), String>;
     fn dismiss(&self, id: &str) -> Result<(), String>;
 }
@@ -192,7 +201,9 @@ pub(super) enum Event {
     ProjectIcons(repositories::Icons),
     CheckPulls,
     PullsChecked(Arc<[lifecycle::Lookup]>),
-    CopyPull { link: bool },
+    CopyPull {
+        link: bool,
+    },
     Close,
     Open(Tool),
     Add,
@@ -219,6 +230,11 @@ pub(super) enum Event {
     Attachment(Arc<Attachment>),
     Loaded(Arc<Result<Page, String>>),
     Changed(Arc<Snapshot>),
+    #[cfg(target_os = "macos")]
+    Listed(
+        Arc<Snapshot>,
+        Arc<std::collections::HashMap<String, TaskDetails>>,
+    ),
     Expand(u64),
     TaskCommand(u64, peel::Key),
     Stop(String),
@@ -257,6 +273,10 @@ pub(super) struct Panel {
     checkout: String,
     directory: String,
     file: Option<OpenFile>,
+    #[cfg(target_os = "macos")]
+    reading: Option<peel::ReadingPosition>,
+    #[cfg(target_os = "macos")]
+    path_only: bool,
     image: Option<Image>,
     file_match: Option<std::ops::Range<usize>>,
     review: diff::Review,
@@ -280,6 +300,8 @@ pub(super) struct Panel {
     document: Option<TextSnapshot>,
     note: String,
     tasks: Option<Arc<Snapshot>>,
+    #[cfg(target_os = "macos")]
+    presentation: tasks::Presentation,
     expanded: Option<String>,
     log: Option<TextBuffer>,
     pub(super) bounds: peel::Rect,
@@ -378,31 +400,49 @@ impl Panel {
         self.document = None;
         self.image = None;
         self.file_match = None;
+        #[cfg(target_os = "macos")]
+        {
+            self.path_only = false;
+        }
         self.tasks = None;
+        #[cfg(target_os = "macos")]
+        {
+            self.presentation = Default::default();
+        }
         self.log = None;
         self.note.clear();
         self.busy = false;
         self.error = None;
     }
 
-    fn listen(&self, after: Option<u64>, cx: &mut Context<Action>) {
-        let changes = self.service.as_ref().expect("live panel").tasks(after);
-        cx.local_for(WATCH, 0, async move {
-            Action::Panel(Event::Changed(Arc::new(changes.await)))
-        });
-    }
-
     fn loaded(&mut self, result: &Result<Page, String>) {
         self.busy = false;
         match result {
-            Err(reason) => self.error = Some(reason.clone()),
+            Err(reason) => {
+                #[cfg(target_os = "macos")]
+                if self.active == Tool::File {
+                    self.reading = None;
+                }
+                self.error = Some(reason.clone());
+            }
             Ok(Page::Folder(entries)) => {
                 self.folder_rows(entries);
                 if self.entries.is_empty() {
                     self.note = "This folder is empty.".into();
                 }
             }
-            Ok(Page::Image(image)) => self.image = Some(image.clone()),
+            Ok(Page::Image(image)) => {
+                #[cfg(target_os = "macos")]
+                {
+                    self.reading = None;
+                }
+                self.image = Some(image.clone());
+            }
+            #[cfg(target_os = "macos")]
+            Ok(Page::FilePath(path)) => self.file_path(path),
+            #[cfg(target_os = "macos")]
+            Ok(Page::Source { body, note }) => self.file_source(body, note),
+            #[cfg(not(target_os = "macos"))]
             Ok(Page::Source { body, note }) => {
                 self.note = note.clone();
                 if let Some((first, last)) = self.file.as_ref().and_then(OpenFile::lines) {
@@ -415,54 +455,6 @@ impl Panel {
                 self.document = Some(code(body));
             }
             Ok(Page::Diff { .. }) => unreachable!("worker prepares diffs"),
-        }
-    }
-
-    fn show_log(&mut self, previous: Option<&Snapshot>) {
-        let Some(id) = &self.expanded else {
-            self.log = None;
-            return;
-        };
-        let Some(task) = self
-            .tasks
-            .as_ref()
-            .and_then(|s| s.tasks.iter().find(|t| &t.id == id))
-        else {
-            self.expanded = None;
-            self.log = None;
-            return;
-        };
-        let text = task.output();
-        let suffix = previous
-            .and_then(|s| s.tasks.iter().find(|t| &t.id == id))
-            .and_then(|old| text.strip_prefix(old.output()));
-        if let (Some(log), Some(added)) = (&mut self.log, suffix) {
-            if !added.is_empty() {
-                log.push_styled(added, code_style());
-            }
-        } else {
-            let mut log = TextBuffer::default();
-            log.push_styled(text, code_style());
-            self.log = Some(log);
-        }
-    }
-
-    fn changed(&mut self, snapshot: Arc<Snapshot>, cx: &mut Context<Action>) {
-        self.task_rows_changed(&snapshot);
-        self.listen(Some(snapshot.version), cx);
-        let previous = self.tasks.replace(snapshot);
-        self.show_log(previous.as_deref());
-    }
-}
-
-impl Task {
-    fn output(&self) -> &str {
-        if !self.log.is_empty() {
-            &self.log
-        } else if self.running {
-            "No output yet..."
-        } else {
-            "No output."
         }
     }
 }
@@ -575,28 +567,9 @@ fn patch_code(
     (doc, actions.into())
 }
 
+#[cfg(any(test, not(target_os = "macos")))]
 fn source_range(body: &str, first: u32, last: u32) -> Option<std::ops::Range<usize>> {
-    if first == 0 || first > last {
-        return None;
-    }
-    let mut lines = body.split_inclusive('\n');
-    let mut start = 0;
-    for _ in 1..first {
-        start += lines.next()?.chars().count();
-    }
-    let mut end = start;
-    for number in first..=last {
-        let Some(line) = lines.next() else { break };
-        let content = line.trim_end_matches(['\r', '\n']);
-        end += if number == last && !content.is_empty() {
-            content
-        } else {
-            line
-        }
-        .chars()
-        .count();
-    }
-    (start < end).then_some(start..end)
+    file::source_extent(body, first, last).0
 }
 
 impl Sidebar {
@@ -608,7 +581,8 @@ impl Sidebar {
         cx: &mut Context<Action>,
     ) {
         self.panel_project_changed(cx);
-        self.panel.file = Some(OpenFile::Project(path.into(), Some((first, last))));
+        self.panel
+            .select_file(Some(OpenFile::Project(path.into(), Some((first, last)))));
         self.show_tool(Tool::File, cx);
     }
 
@@ -649,7 +623,7 @@ impl Sidebar {
         p.root = root;
         checkout.clone_into(&mut p.checkout);
         p.directory.clear();
-        p.file = None;
+        p.select_file(None);
         p.tabs.retain(|tool| *tool != Tool::File);
         if p.active == Tool::File {
             p.active = Tool::Files;
@@ -861,7 +835,7 @@ impl Sidebar {
                     self.panel.forget_pull(cx);
                 }
                 if tool == Tool::File {
-                    self.panel.file = None;
+                    self.panel.select_file(None);
                 }
                 if self.panel.active == tool {
                     self.show_tool(self.panel.tabs.last().copied().unwrap_or_default(), cx);
@@ -907,7 +881,18 @@ impl Sidebar {
             }
             Event::Attachment(link) => self.open_attachment(link, cx),
             Event::Loaded(result) => self.panel.loaded(&result),
-            Event::Changed(tasks) => self.panel.changed(tasks, cx),
+            Event::Changed(tasks) => {
+                #[cfg(target_os = "macos")]
+                {
+                    self.panel.presentation = Default::default();
+                }
+                self.panel.changed(tasks, cx);
+            }
+            #[cfg(target_os = "macos")]
+            Event::Listed(tasks, details) => {
+                self.panel.presentation.details = details;
+                self.panel.changed(tasks, cx);
+            }
             Event::Reload => self.read_panel(cx),
             Event::Find(action) => self.panel.find(action, cx),
             Event::ToggleWrap => self.panel.unwrapped = !self.panel.unwrapped,
@@ -932,7 +917,8 @@ impl Sidebar {
                     self.panel.directory = path.clone();
                     self.read_panel(cx);
                 } else {
-                    self.panel.file = Some(OpenFile::Project(path.clone(), None));
+                    self.panel
+                        .select_file(Some(OpenFile::Project(path.clone(), None)));
                     self.show_tool(Tool::File, cx);
                 }
             }

@@ -113,6 +113,11 @@ pub(crate) fn check(root: &UIView) -> Option<&'static str> {
             );
         }
         2 => {
+            if UIApplication::sharedApplication(root.mtm()).applicationState()
+                != UIApplicationState::Active
+            {
+                return None;
+            }
             let list = table(root);
             if hold_at("initial") {
                 return None;

@@ -56,7 +56,8 @@ impl Sidebar {
                 bounds.height < 560.
             };
         board.handoff_room = fit.handoff;
-        board.inline_planning = fit.inline_planning;
+        board.inline_planning =
+            fit.inline_planning || (cfg!(target_os = "macos") && board.detail_only);
     }
 
     pub(crate) fn tasks_view(&self, compact: bool, bounds: Rect) -> View<Action> {
@@ -156,7 +157,22 @@ impl Sidebar {
             .gap(0)
             .padding_xy(if narrow { 1 } else { 0 }, 0),
         ];
-        let hide = if mac_bar && width - f64::from(self.title_inset) < 300. {
+        let inline_project = !self.visible || compact;
+        let new_icon = mac_bar && width < 600.;
+        let available = if mac_bar && inline_project {
+            let back = self.title_inset + if compact { 28 } else { 32 };
+            let margins = if split { 28 } else { 32 };
+            let heading = 92 + 2;
+            let mode = if icons_only { 72 } else { MODES_WIDTH };
+            let create = if new_icon { 28 } else { tasks.new_width };
+            let gaps = 5 * 4;
+            width - f64::from(back + margins + heading + mode + create + gaps)
+        } else {
+            f64::INFINITY
+        };
+        let project_below = available < 28. + 28.;
+        let mode_below = available < 28. - 4.;
+        let hide = if available < 79. + 28. {
             hide.icon(appearance::icon(icons::EYE, "").bytes).width(28)
         } else if mac_bar {
             hide.width(79)
@@ -173,7 +189,8 @@ impl Sidebar {
         } else {
             vec![modes, hide]
         };
-        if !self.visible || compact {
+        let mut filters = Vec::new();
+        if inline_project {
             let project = button(
                 "task-project-menu",
                 "Projects",
@@ -181,7 +198,12 @@ impl Sidebar {
             )
             .width(78);
             if mac_bar {
-                bar.push(if icons_only {
+                let target = if project_below {
+                    &mut filters
+                } else {
+                    &mut bar
+                };
+                target.push(if icons_only || available < 79. + 78. {
                     project
                         .icon(appearance::icon(icons::FOLDER, "").bytes)
                         .width(28)
@@ -210,6 +232,9 @@ impl Sidebar {
         let inline_search = !narrow;
         if inline_search && !board.items.is_empty() {
             bar.push(search().width(148).height(28));
+        }
+        if mode_below {
+            filters.push(controls.remove(0));
         }
         if wide_controls || mac_bar {
             bar.append(&mut controls);
@@ -242,7 +267,7 @@ impl Sidebar {
         })
         .width(tasks.new_width)
         .height(28);
-        bar.push(if mac_bar && width < 600. {
+        bar.push(if new_icon {
             new.icon(appearance::icon(icons::PLUS, "").bytes).width(28)
         } else {
             new
@@ -261,17 +286,22 @@ impl Sidebar {
                 controls
             });
         }
-        if mac_bar && (!self.visible || compact) {
-            let row = row([
-                if board.items.is_empty() {
-                    spacer()
-                } else {
-                    search()
-                },
-                button("tasks-chat", "Chat", action(Event::Chat)).width(52),
-            ])
-            .center_items()
-            .gap(6);
+        if mac_bar && inline_project {
+            let field = if board.items.is_empty() {
+                spacer()
+            } else {
+                search()
+            };
+            let chat = button("tasks-chat", "Chat", action(Event::Chat));
+            let chat = if mode_below && width < 350. {
+                chat.icon(appearance::icon(icons::MESSAGE_SQUARE, "").bytes)
+                    .width(28)
+            } else {
+                chat.width(52)
+            };
+            let row = row([field].into_iter().chain(filters).chain([chat]))
+                .center_items()
+                .gap(6);
             body.push(if split {
                 column([row]).padding_xy(8, 0).height(30)
             } else {

@@ -653,3 +653,110 @@ fn task_handoff_keeps_the_selected_title_visible_beside_the_compact_panel() {
         }
     }
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn returning_from_a_task_run_restores_the_owner_page_revision_and_route() {
+    let host = Arc::new(Fake {
+        run: Some((run_id(), "Running in /repo".into())),
+        ..Fake::default()
+    });
+    let mut ui = window(Some(host.clone()));
+    let page = |ui: &Session<Sidebar>| {
+        let Control::WebView { url, revision, .. } = &ui.node("workbench-page").unwrap().control
+        else {
+            panic!("Expected embedded Workbench")
+        };
+        (url.clone(), *revision)
+    };
+    assert!(ui.input("apps", Input::Activate));
+    assert!(ui.input("apps-list", Input::Open(12)));
+    assert!(ui.input("workbench-refresh", Input::Activate));
+    let original = page(&ui);
+    assert!(ui.input("workbench-chat", Input::Activate));
+    open_task(&mut ui);
+    assert!(ui.input(STATUS, Input::Activate));
+    settle(&mut ui);
+    assert!(ui.input(RESULT, Input::Activate));
+    settle(&mut ui);
+    assert!(page(&ui).0.ends_with("#handoff=run-7"));
+    assert!(ui.input("workbench-refresh", Input::Activate));
+    assert!(ui.input("workbench-task", Input::Activate));
+    settle(&mut ui);
+    assert_eq!(ui.take_focus(), Some(STATUS));
+    assert!(ui.shortcut(peel::Shortcut::character('k', false, false), Some(STATUS)));
+    assert!(ui.input(
+        "command-query",
+        Input::Edit("agents, delivery, verification".into())
+    ));
+    assert!(ui.input("command-query", Input::Activate));
+    assert_eq!(
+        page(&ui),
+        original,
+        "Reviewing a task run replaced the owner Workbench page"
+    );
+    assert!(ui.node("workbench-task").is_none());
+    assert!(host.opened.lock().unwrap().is_empty());
+    assert!(host.prepared.lock().unwrap().is_empty());
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn compact_task_filters_leave_room_for_the_full_heading_beside_window_buttons() {
+    let mut model = Sidebar::fixture();
+    model.title_inset = 88;
+    model.dock.board.handoff.host = Some(Arc::new(Fake::default()));
+    let mut ui = Session::with_scroll_areas(model, 1280., 900.);
+    open_task(&mut ui);
+    for width in [
+        610., 420., 320., 354., 390., 479., 480., 520., 599., 600., 639.,
+    ] {
+        ui.resize(width, 570.);
+        let heading = ui.node("tasks-heading").unwrap();
+        assert_eq!(heading.control.name(), "All tasks");
+        assert!(
+            heading.bounds.width >= 90.,
+            "The compact Tasks heading clips beside window controls at {width}: {:?}",
+            heading.bounds
+        );
+        for key in ["task-search", "task-project-menu", "task-hide", "task-new"] {
+            let r = ui.node(key).unwrap().bounds;
+            assert!(
+                r.x >= 0. && r.width >= 28. && r.x + r.width <= width,
+                "{width}: {key} {r:?}"
+            );
+        }
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn compact_task_search_preserves_its_hint_and_chat_action() {
+    let mut model = Sidebar::fixture();
+    model.title_inset = 88;
+    model.dock.board.handoff.host = Some(Arc::new(Fake::default()));
+    let mut ui = Session::with_scroll_areas(model, 1280., 900.);
+    open_task(&mut ui);
+    for width in [320., 328., 340., 354., 390., 420.] {
+        ui.resize(width, 570.);
+        let search = ui.node("task-search").unwrap();
+        assert_eq!(search.control.name(), "Search tasks");
+        assert!(
+            search.bounds.width >= 136.,
+            "The compact search hint is cut short at {width}"
+        );
+        let chat = ui.node("tasks-chat").unwrap();
+        assert_eq!(chat.control.name(), "Chat");
+        assert!(chat.bounds.width >= 28. && chat.bounds.x + chat.bounds.width <= width);
+    }
+    ui.resize(320., 570.);
+    assert!(ui.input("task-search", Input::Edit("Review".into())));
+    ui.resize(420., 570.);
+    let Control::Field { value, .. } = &ui.node("task-search").unwrap().control else {
+        panic!("expected a search field")
+    };
+    assert_eq!(value, "Review");
+    ui.resize(320., 570.);
+    assert!(ui.input("tasks-chat", Input::Activate));
+    assert!(ui.node("draft").is_some());
+}

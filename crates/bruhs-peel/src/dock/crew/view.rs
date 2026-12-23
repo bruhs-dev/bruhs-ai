@@ -1,5 +1,8 @@
 use super::*;
 use record::Request;
+#[cfg(target_os = "macos")]
+mod room;
+
 fn note(key: Key, text: impl Into<String>) -> View<Action> {
     label(key, text.into()).control_style(ControlStyle {
         text: appearance::theme().secondary,
@@ -540,11 +543,37 @@ impl Crew {
         }
     }
 
+    fn room_members(&self, f: &Form) -> View<Action> {
+        let members = Rows::new(self.snapshot.bruhs.iter().enumerate().map(|(i, b)| {
+            let selected = f.fields.members.contains(&b.agent_id);
+            let member = Item::new(i as u64, b.name.as_str());
+            if cfg!(target_os = "macos") {
+                member.checked(selected).indent(4)
+            } else {
+                member.trailing(if selected { "Included" } else { "Add" })
+            }
+        }))
+        .expect("distinct Crew members");
+        #[cfg(target_os = "macos")]
+        let members = room::members(members, self.snapshot.clone());
+        let list = list_box("crew-members", "Room members", members, |i| {
+            edit(Edit::Member(i, None))
+        });
+        if cfg!(target_os = "macos") {
+            list.on_check(|id, checked| edit(Edit::Member(id, Some(checked))))
+        } else {
+            list
+        }
+    }
+
     pub(in crate::dock) fn dialog(&self, bounds: Rect) -> Option<Dialog<Action>> {
         let theme = appearance::theme();
         #[cfg(target_os = "macos")]
         if self.review.is_none() {
             if let Some(form) = self.form.as_ref().filter(|f| !f.discarding) {
+                if form.room {
+                    return Some(self.room_dialog(form, bounds));
+                }
                 if let Some(create) = &form.profile {
                     return form.new.then(|| create.dialog(self, form, bounds));
                 }
@@ -605,26 +634,14 @@ impl Crew {
                         )
                         .height(24),
                     );
-                    let members =
-                        Rows::new(self.snapshot.bruhs.iter().enumerate().map(|(i, b)| {
-                            let selected = f.fields.members.contains(&b.agent_id);
-                            Item::new(i as u64, b.name.as_str()).trailing(if selected {
-                                "Included"
-                            } else {
-                                "Add"
-                            })
-                        }))
-                        .expect("distinct Crew members");
-                    parts.push(list_box("crew-members", "Room members", members, |i| {
-                        edit(Edit::Member(i))
-                    }));
+                    parts.push(self.room_members(f));
                     let lead = f.fields.lead.as_ref().map_or_else(
                         || NO_LEAD.to_string(),
                         |id| author_name(id, &self.snapshot.bruhs),
                     );
-                    parts.push(
-                        button("crew-lead", format!("Lead · {lead}"), edit(Edit::Lead)).height(34),
-                    );
+                    let toggle =
+                        button("crew-lead", format!("Lead · {lead}"), edit(Edit::Lead)).height(34);
+                    parts.push(toggle);
                     if !f.new {
                         parts.push(
                             button(

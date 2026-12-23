@@ -696,6 +696,7 @@ impl<M: App> Session<M> {
                     rows,
                     activate,
                     extend,
+                    viewport,
                     wrap,
                     ..
                 },
@@ -707,6 +708,12 @@ impl<M: App> Session<M> {
                 let Some(index) = rows.position(selected) else {
                     return false;
                 };
+                if matches!(event, Input::Activate) {
+                    if let Some(action) = viewport.as_ref().and_then(|v| v.submit.as_deref()) {
+                        self.dispatch(action.clone());
+                        return true;
+                    }
+                }
                 let id = match event {
                     Input::Activate | Input::Extend => selected,
                     Input::Select(id) | Input::Open(id) | Input::ExtendOpen(id)

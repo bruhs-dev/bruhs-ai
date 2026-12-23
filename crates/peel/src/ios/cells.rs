@@ -1,9 +1,49 @@
 use super::style;
 use crate::{Control, Item, Rect, Theme, View};
-use objc2::{rc::Retained, sel, MainThreadOnly};
+use objc2::{define_class, msg_send, rc::Retained, sel, MainThreadOnly};
 use objc2_core_foundation::{CGPoint, CGRect, CGSize};
 use objc2_foundation::{NSObjectProtocol, NSString};
 use objc2_ui_kit::*;
+
+define_class!(
+    // SAFETY: Stateless UIKit cell queried on the main thread.
+    #[unsafe(super=UITableViewCell)]
+    #[name="PeelTemplateCell"]
+    struct TemplateCell;
+
+    impl TemplateCell {
+        #[unsafe(method(accessibilityTraits))]
+        fn traits(&self) -> UIAccessibilityTraits {
+            // SAFETY: UIKit returns the base traits and owns the selected bit.
+            let (traits, selected): (UIAccessibilityTraits, _) = unsafe {
+                (msg_send![super(self), accessibilityTraits], UIAccessibilityTraitSelected)
+            };
+            if self.current_selection() {
+                traits | selected
+            } else {
+                traits & !selected
+            }
+        }
+    }
+);
+
+impl TemplateCell {
+    fn current_selection(&self) -> bool {
+        if !self.isSelected() || self.selectionStyle() == UITableViewCellSelectionStyle::None {
+            return false;
+        }
+        let mut parent = self.superview();
+        while let Some(view) = parent {
+            if let Some(table) = view.downcast_ref::<UITableView>() {
+                return table.indexPathForSelectedRow().is_some_and(|selected| {
+                    table.indexPathForCell(self).as_ref() == Some(&selected)
+                });
+            }
+            parent = view.superview();
+        }
+        false
+    }
+}
 
 pub(super) fn set_expansion(view: &UIView, open: Option<bool>) {
     if view.respondsToSelector(sel!(setAccessibilityExpandedStatus:)) {
@@ -59,11 +99,11 @@ pub(super) fn render(
     let cell = table
         .dequeueReusableCellWithIdentifier(&key)
         .unwrap_or_else(|| {
-            UITableViewCell::initWithStyle_reuseIdentifier(
-                UITableViewCell::alloc(mtm),
-                UITableViewCellStyle::Default,
-                Some(&key),
-            )
+            // SAFETY: TemplateCell inherits UITableViewCell’s designated initializer.
+            let cell: Retained<TemplateCell> = unsafe {
+                msg_send![TemplateCell::alloc(mtm), initWithStyle: UITableViewCellStyle::Default, reuseIdentifier: &*key]
+            };
+            cell.into_super()
         });
     if shows_selection && !item.is_header() {
         const SELECTION: isize = 105;

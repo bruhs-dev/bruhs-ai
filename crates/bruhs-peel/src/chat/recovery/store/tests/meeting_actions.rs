@@ -725,3 +725,121 @@ fn meeting_owner_delete_refuses_replacement_before_dispatch_or_during_commit() {
         );
     }
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn meeting_history_distinguishes_same_title_recordings_without_opening_them() {
+    let dir = bruhs_os::temp::tempdir().unwrap();
+    let path = fixture(dir.path());
+    setup_recordings(&path);
+    let mut data = read(&path);
+    let april = &mut data["meeting_cache"]["records"]["april"];
+    april["thread_id"] = json!("private-id");
+    april["ended_at_ms"] = json!(1800001);
+    april["summary"] = json!({"tldr":"Water the orchard. Hidden sentence.","topics":[],"decisions":[],"action_items":[{"text":"Buy seeds"}]});
+    data["meeting_cache"]["records"]["may"]["status"] = json!("failed");
+    fs::write(&path, data.to_string()).unwrap();
+    let mut ui = saved_meetings(dir.path(), &path, false);
+    press(&mut ui, "meeting-summary-close");
+    let list = ui.node("meeting-history").unwrap();
+    let Control::List { rows, .. } = &list.control else {
+        panic!()
+    };
+    let a = rows.items()[1].display_text(" ");
+    let other = rows.items()[0].display_text(" ");
+    assert!(
+        a.contains("Water the orchard.") && !a.contains("Hidden sentence."),
+        "The meeting list omits the summary preview"
+    );
+    assert!(
+        a.contains("Ended")
+            && a.contains("30m 0s")
+            && a.contains("1 action item")
+            && a.contains("has a chat"),
+        "{a}"
+    );
+    assert!(!a.contains("private-id"));
+    assert!(other.contains("Failed") && !other.contains("orchard"));
+    assert_eq!(rows.items()[0].label, rows.items()[1].label);
+    assert_eq!(list.selected, Some(rows.items()[1].id));
+    assert_eq!(read(&path), data);
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn meeting_history_updates_the_original_row_after_generating_a_summary() {
+    let dir = bruhs_os::temp::tempdir().unwrap();
+    let owner = Arc::new(setup(dir.path()));
+    let mut ui = open_detail(dir.path(), &owner, &Sent::default());
+    press(&mut ui, "meeting-generate");
+    step(&mut ui);
+    assert_eq!(owner.calls(), ["focus", "generate"]);
+    press(&mut ui, "meeting-summary-close");
+    let list = ui.node("meeting-history").unwrap();
+    let Control::List { rows, .. } = &list.control else {
+        panic!()
+    };
+    assert!(
+        rows.items()[1]
+            .display_text(" ")
+            .contains("Water the orchard"),
+        "Returning to the meeting list lost the newly saved summary"
+    );
+    assert!(!rows.items()[0]
+        .display_text(" ")
+        .contains("Water the orchard"));
+    assert_eq!(list.selected, Some(rows.items()[1].id));
+    assert_eq!(ui.take_focus(), Some("meeting-history"));
+    assert_eq!(owner.calls(), ["focus", "generate"]);
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn compact_meeting_header_keeps_threads_clear_of_window_buttons_and_returns_to_the_draft() {
+    let dir = bruhs_os::temp::tempdir().unwrap();
+    let path = fixture(dir.path());
+    setup_recordings(&path);
+    let mut ui = saved_meetings(dir.path(), &path, true);
+    let current = ui.model().current.clone();
+    let key = ui.model().threads[&current].key;
+    let draft = ui.model().threads[&current].draft.clone();
+    press(&mut ui, "meeting-summary-close");
+    for (width, full) in [
+        (390., false),
+        (354., false),
+        (320., false),
+        (540., false),
+        (390., true),
+        (390., false),
+    ] {
+        ui.resize_window(width, 570., full);
+        let back = ui.node("back").unwrap();
+        let Control::Button { icon, .. } = &back.control else {
+            panic!()
+        };
+        let rect = back.bounds;
+        assert!(
+            icon.is_some() || rect.width >= 82.,
+            "Threads is drawn in a clipped compact button at {width} points: {rect:?}"
+        );
+        assert!(
+            full || rect.x >= 88.,
+            "Threads crosses the window controls: {rect:?}"
+        );
+        assert!(rect.width >= 28. && rect.height >= 24.);
+        assert_eq!(back.control.name(), "Threads");
+        if width >= 540. || full {
+            assert!(icon.is_none());
+        }
+        let heading = ui.node("agenda-heading-page").unwrap().bounds;
+        let new = ui.node("agenda-new").unwrap().bounds;
+        assert!(heading.x >= rect.x + rect.width && heading.width >= 60.);
+        assert!(new.x >= heading.x + heading.width && new.x + new.width <= width);
+        assert!(new.width >= 78., "New note clipped: {new:?}");
+    }
+    assert!(ui.input("back", Input::Activate));
+    assert_eq!(ui.node("threads").unwrap().selected, Some(key));
+    assert!(ui.input("threads", Input::Open(key)));
+    assert_eq!(ui.model().current, current);
+    assert_eq!(ui.model().threads[&current].draft, draft);
+}

@@ -70,7 +70,7 @@ impl Transcript {
     ) -> Self {
         let mut menu = Menu::new(phone, quote);
         let document = DocumentId::default();
-        let text = render(&page, mode, &mut menu, &document);
+        let text = render(&page, mode, &mut menu, &document, false);
         Self {
             form: super::question::Form::new(&page).map(Box::new),
             review: super::approval::Review::new(&page, mode),
@@ -92,7 +92,7 @@ impl Transcript {
                 form.reset_text();
             }
             self.review = super::approval::Review::new(&self.page, mode);
-            self.text = render(&self.page, mode, &mut self.menu, &self.document);
+            self.text = render(&self.page, mode, &mut self.menu, &self.document, false);
         }
     }
 
@@ -111,7 +111,7 @@ impl Transcript {
         if !self.menu.phone {
             self.document = DocumentId::default();
         }
-        self.text = render(&self.page, self.mode, &mut self.menu, &self.document);
+        self.text = render(&self.page, self.mode, &mut self.menu, &self.document, false);
         self.from_start = true;
         true
     }
@@ -141,7 +141,8 @@ impl Transcript {
             self.document = DocumentId::default();
         }
         let suffix = streaming_suffix(&self.page, &page);
-        self.menu.reconcile(&self.page, &page, suffix.is_some());
+        let continued = suffix.is_some();
+        self.menu.reconcile(&self.page, &page, continued);
         if let Some(suffix) = suffix.filter(|_| page.messages.last().is_some_and(|m| m.streaming)) {
             self.text.push_styled(suffix, body_style(self.mode));
             self.page = page;
@@ -149,7 +150,13 @@ impl Transcript {
                 .append(&self.page, self.text.snapshot().utf16_len(), self.mode);
         } else {
             self.page = page;
-            self.text = render(&self.page, self.mode, &mut self.menu, &self.document);
+            self.text = render(
+                &self.page,
+                self.mode,
+                &mut self.menu,
+                &self.document,
+                continued,
+            );
         }
     }
 }
@@ -239,6 +246,7 @@ fn render(
     mode: ThemeMode,
     menu: &mut Menu,
     document: &DocumentId,
+    continued: bool,
 ) -> TextBuffer {
     let phone = menu.phone;
     menu.anchors.clear();
@@ -480,6 +488,6 @@ fn render(
     if snapshot.messages.is_empty() {
         out.push_styled("No messages yet.", theme.secondary);
     }
-    menu.rebuild(snapshot, mode);
+    menu.rebuild(snapshot, mode, continued);
     out
 }

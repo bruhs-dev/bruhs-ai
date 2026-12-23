@@ -81,6 +81,13 @@ impl History {
             line_height,
             ..Paragraph::default()
         };
+        let heading = |mut layout: Paragraph, after| {
+            if ICONS_DRAWN {
+                layout.before = 3;
+                layout.after = after;
+            }
+            layout
+        };
         let window = Rgb::from_hex(prose.palette.surface[0]);
         let muted = Rgb::from_hex(prose.palette.text[4]);
         let iconic = |layout: Paragraph, path: &'static str, ink: Rgb, expands: bool| {
@@ -162,7 +169,12 @@ impl History {
                 actions,
                 title,
                 row,
-                iconic(rows(ROW_HEIGHT), icons::BRAIN, muted, true),
+                iconic(
+                    heading(rows(ROW_HEIGHT), if open { 3 } else { 7 }),
+                    icons::BRAIN,
+                    muted,
+                    true,
+                ),
                 Some((toggle(title, open), RowKey::Thinking(index), open)),
             );
             if open {
@@ -206,7 +218,12 @@ impl History {
                 actions,
                 &summary,
                 row,
-                iconic(rows(ROW_HEIGHT), icon, muted, true),
+                iconic(
+                    heading(rows(ROW_HEIGHT), if open { 5 } else { 11 }),
+                    icon,
+                    muted,
+                    true,
+                ),
                 Some((toggle(&summary, open), key, open)),
             );
             if !open {
@@ -245,7 +262,12 @@ impl History {
                 actions,
                 &title,
                 tone,
-                iconic(member(ROW_HEIGHT), kind_icon(kind), ink, expandable),
+                iconic(
+                    heading(member(ROW_HEIGHT), if grouped || open { 4 } else { 11 }),
+                    kind_icon(kind),
+                    ink,
+                    expandable,
+                ),
                 expandable.then(|| (toggle(&title, open), key, open)),
             );
             if open {

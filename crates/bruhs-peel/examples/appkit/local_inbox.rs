@@ -87,6 +87,120 @@ fn resize_composing_reply(window: &NSWindow, editor: &NSTextView, capture: impl 
     println!("AppKit preserved composition, reply controls and manual scrolling during resize");
 }
 
+fn conversation_menu(w: &NSWindow, capture: impl Fn(&str)) {
+    use objc2_app_kit::{NSAccessibility, NSButton, NSEventModifierFlags as Mod};
+    let focus = |key: &str| {
+        let item = control(w, key);
+        assert!(
+            w.firstResponder().as_deref() == Some(&*item),
+            "Expected focus on {key}"
+        );
+        assert!(
+            item.visibleRect().size.height >= 24.,
+            "Clipped action {key}"
+        );
+    };
+    let name = |key: &str, expected: &str| {
+        let button = control(w, key)
+            .downcast::<NSButton>()
+            .expect("conversation button");
+        assert_eq!(
+            button
+                .accessibilityLabel()
+                .expect("named action")
+                .to_string(),
+            expected
+        );
+    };
+    for short in [false, true] {
+        if short {
+            w.setContentSize(NSSize::new(760., 380.));
+            let transcript = control(w, "local-transcript");
+            transcript.scrollRectToVisible(transcript.bounds());
+            let title = control(w, "local-subject-title");
+            title.scrollRectToVisible(title.bounds());
+        }
+        let opener = control(w, "local-more");
+        opener.scrollRectToVisible(opener.bounds());
+        name("local-more", "More conversation actions");
+        assert!(w.makeFirstResponder(Some(&opener)));
+        if short {
+            for key in [
+                "local-inbox",
+                "local-unread",
+                "local-snoozed",
+                "local-archived",
+                "local-all",
+                "local-accounts",
+            ] {
+                let view = control(w, key);
+                assert!(
+                    view.visibleRect().size.height >= 24.,
+                    "clipped folder or account list {key}"
+                );
+            }
+            let reply = control(w, "local-reply");
+            let visible = reply.visibleRect();
+            assert!(
+                visible.origin.y <= 1. && visible.origin.y + visible.size.height >= 40.,
+                "The compact conversation hides the reply field before scrolling: {visible:?}"
+            );
+            capture("logged-short");
+        }
+        send_key(w, "\t", 48, Mod::Shift);
+        focus("local-archive");
+        send_key(w, "\t", 48, Mod::empty());
+        focus("local-more");
+        enter(w);
+        focus("local-read");
+        name("local-read", "Mark unread");
+        name("local-snooze", "Snooze for 24 hours");
+        name("local-important", "Mark important");
+        name("local-delete", "Delete");
+        send_key(w, "\u{f701}", 125, Mod::Function);
+        focus("local-snooze");
+        capture(if short { "actions-short" } else { "actions" });
+        send_key(w, "\u{f72b}", 119, Mod::Function);
+        focus("local-delete");
+        send_key(w, "\u{f729}", 115, Mod::Function);
+        focus("local-read");
+        send_key(w, "\u{f72b}", 119, Mod::Function);
+        enter(w);
+        focus("local-keep");
+        name("local-keep", "Cancel deletion");
+        name("local-confirm", "Delete conversation");
+        name("local-delete-close", "Close dialog");
+        let warning = control(w, "local-delete-text")
+            .downcast::<NSTextField>()
+            .expect("deletion warning");
+        assert_eq!(
+            warning.stringValue().to_string(),
+            bruhs_models::DELETE_CONVERSATION_DETAIL
+        );
+        assert!(warning.visibleRect().size.height >= 40.);
+        assert!(warning.visibleRect().size.height >= warning.fittingSize().height);
+        capture(if short { "delete-short" } else { "delete" });
+        send_key(w, "\t", 48, Mod::empty());
+        focus("local-confirm");
+        send_key(w, "\t", 48, Mod::empty());
+        focus("local-delete-close");
+        send_key(w, "\t", 48, Mod::empty());
+        focus("local-keep");
+        send_key(w, "\t", 48, Mod::Shift);
+        focus("local-delete-close");
+        send_key(w, "\u{1b}", 53, Mod::empty());
+        focus("local-more");
+    }
+    w.setContentSize(NSSize::new(1280., 900.));
+    let opener = control(w, "local-more");
+    assert!(w.makeFirstResponder(Some(&opener)));
+    send_key(w, " ", 49, Mod::empty());
+    send_key(w, "\u{f701}", 125, Mod::Function);
+    send_key(w, "\u{f701}", 125, Mod::Function);
+    focus("local-important");
+    send_key(w, " ", 49, Mod::empty());
+}
+
 fn advance(step: usize, dir: &Path, path: &Path) -> Option<usize> {
     let window = test_window();
     let w = &*window;
@@ -109,6 +223,7 @@ fn advance(step: usize, dir: &Path, path: &Path) -> Option<usize> {
         "search-results",
         "local-reply",
         "local-reply",
+        "local-message-state",
         "local-threads",
     ];
     if find_control(w, ready[step]).is_none() {
@@ -354,7 +469,7 @@ fn advance(step: usize, dir: &Path, path: &Path) -> Option<usize> {
             };
             let doc = transcript();
             let messages = doc.string();
-            assert!(messages.to_string().contains("Logged locally"));
+            assert!(messages.to_string().contains("Logged here, not sent"));
             assert!(messages.to_string().contains(REPLY));
             assert!(messages.to_string().contains(BODY));
             assert_eq!(
@@ -371,10 +486,27 @@ fn advance(step: usize, dir: &Path, path: &Path) -> Option<usize> {
             w.setContentSize(NSSize::new(1280., 900.));
             assert_eq!(transcript().selectedRange(), selected);
             capture("selection");
+            transcript().setSelectedRange(NSRange::new(0, 0));
             println!("AppKit retained the focused draft in a short window and native message selection through resize");
-            press(w, "local-back");
+            conversation_menu(w, capture);
         }
         12 => {
+            let saved = disk();
+            let conversation = &saved["inbox_conversations"][0];
+            assert_eq!(conversation["labels"], serde_json::json!(["important"]));
+            assert_eq!(
+                conversation["messages"]
+                    .as_array()
+                    .expect("local messages")
+                    .len(),
+                2
+            );
+            assert!(w.firstResponder().as_deref() == Some(&*control(w, "local-more")));
+            capture("important");
+            println!("AppKit conversation menu passed arrows, Home, End, Tab, Shift-Tab, Escape, accessibility and focus after save");
+            press(w, "local-back");
+        }
+        13 => {
             press(w, "local-chat");
             assert_eq!(draft(w).string().to_string(), "Keep this chat draft");
             return None;

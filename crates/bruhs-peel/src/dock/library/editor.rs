@@ -316,6 +316,7 @@ impl Editor {
             Err((field, message)) => {
                 self.error = Some(message);
                 cx.focus(field);
+                cx.announce(message);
                 return;
             }
         };
@@ -809,6 +810,7 @@ impl Library {
                 editor.stage = Stage::Editing;
                 editor.error = Some(message);
                 cx.focus(editor.form.first());
+                cx.announce(message);
             }
             (Stage::Saving(target), Command::Saved(Ok(content))) => {
                 if let Some(data) = content {

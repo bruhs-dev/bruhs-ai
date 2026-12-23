@@ -29,6 +29,8 @@ use std::{
 };
 use url::Url;
 
+#[path = "embedded/owner.rs"]
+mod owner;
 #[path = "embedded/task.rs"]
 mod task;
 
@@ -41,6 +43,7 @@ struct Host {
     url: Url,
     starts: Arc<AtomicUsize>,
     handoff: Arc<task::Fixture>,
+    owner: Arc<owner::Fixture>,
 }
 
 impl WorkbenchHost for Host {
@@ -55,6 +58,7 @@ impl WorkbenchHost for Host {
         assert!(task.prompt.contains(PROMPT));
         assert!(!task.prompt.contains(DRAFT));
         assert_eq!(self.starts.fetch_add(1, Ordering::SeqCst), 0);
+        self.owner.started(task);
         Ok(())
     }
     fn open(&self, _: &ThreadId) -> Result<(), String> {
@@ -75,7 +79,7 @@ impl Turn for Reply {
     }
 }
 
-fn respond(mut stream: TcpStream, host: &Host) -> io::Result<()> {
+fn respond(stream: TcpStream, host: &Host) -> io::Result<()> {
     stream.set_read_timeout(Some(Duration::from_secs(2)))?;
     stream.set_write_timeout(Some(Duration::from_secs(2)))?;
     let mut reader = BufReader::new(&stream).take(131072);
@@ -99,14 +103,7 @@ fn respond(mut stream: TcpStream, host: &Host) -> io::Result<()> {
     if host.handoff.prepared() {
         return host.handoff.respond(stream, &request, &payload);
     }
-    let start = host.starts.load(Ordering::SeqCst);
-    if !request.starts_with("GET /api/workbench/ui HTTP/") {
-        return stream.write_all(
-            b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
-        );
-    }
-    let body=format!("<!doctype html><title>Workbench-{start}</title><main><h1>Workbench test</h1><p>{start} local tasks</p></main>");
-    write!(stream,"HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nCache-Control: no-store\r\nContent-Security-Policy: default-src 'none'\r\nConnection: close\r\n\r\n{body}",body.len())
+    host.owner.respond(stream, &request)
 }
 
 fn ready(window: &NSWindow, expected: &str) -> bool {
@@ -137,7 +134,12 @@ fn command(window: &NSWindow, name: &str) {
 enum Step {
     Chat,
     Reply,
+    Pending,
+    Review,
     Started,
+    Updated,
+    Returned,
+    Checked,
     Reopen,
     Task(task::Phase),
     Saved,
@@ -164,6 +166,22 @@ fn advance(step: Step, directory: &Path, host: &Host) -> Option<Step> {
             let chat = draft(window);
             assert!(window.makeFirstResponder(Some(&chat)));
             replace(&chat, DRAFT);
+            command(window, "Workbench");
+            Some(Step::Pending)
+        }
+        Step::Pending => {
+            if !host.owner.check(window, &host.url, "Pending") {
+                return Some(step);
+            }
+            task::snapshot(window, directory.join("owner-pending.png"));
+            Some(Step::Review)
+        }
+        Step::Review => {
+            if !directory.join("owner-pending.png").exists() {
+                return Some(step);
+            }
+            press(window, "workbench-chat");
+            assert_eq!(draft(window).string().to_string(), DRAFT);
             command(window, "Continue in workbench");
             let review = control(window, "workbench-review")
                 .downcast::<NSTextView>()
@@ -179,7 +197,14 @@ fn advance(step: Step, directory: &Path, host: &Host) -> Option<Step> {
             Some(Step::Started)
         }
         Step::Started => {
-            if !ready(window, "Workbench-1") {
+            if !host.owner.check(window, &host.url, "Updated") {
+                return Some(step);
+            }
+            task::snapshot(window, directory.join("owner-updated.png"));
+            Some(Step::Updated)
+        }
+        Step::Updated => {
+            if !directory.join("owner-updated.png").exists() {
                 return Some(step);
             }
             assert_eq!(host.starts.load(Ordering::SeqCst), 1);
@@ -189,7 +214,7 @@ fn advance(step: Step, directory: &Path, host: &Host) -> Option<Step> {
             Some(Step::Reopen)
         }
         Step::Reopen => {
-            if !ready(window, "Workbench-1") {
+            if !host.owner.check(window, &host.url, "Reopened") {
                 return Some(step);
             }
             command(window, "New task");
@@ -198,6 +223,21 @@ fn advance(step: Step, directory: &Path, host: &Host) -> Option<Step> {
         Step::Task(phase) => {
             if let Some(next) = host.handoff.drive(phase, window, directory, &host.url) {
                 return Some(Step::Task(next));
+            }
+            command(window, "Workbench");
+            Some(Step::Returned)
+        }
+        Step::Returned => {
+            if !host.owner.check(window, &host.url, "Returned") {
+                return Some(step);
+            }
+            assert!(find_control(window, "workbench-task").is_none());
+            task::snapshot(window, directory.join("owner-returned.png"));
+            Some(Step::Checked)
+        }
+        Step::Checked => {
+            if !directory.join("owner-returned.png").exists() {
+                return Some(step);
             }
             command(window, "Smart scheduling");
             assert!(find_control(window, "toggle-focus-protection").is_some());
@@ -254,6 +294,9 @@ pub(super) fn run(directory: PathBuf) -> io::Result<()> {
     fs::create_dir(&project)?;
     fs::create_dir_all(&directory)?;
     for image in [
+        "owner-pending.png",
+        "owner-updated.png",
+        "owner-returned.png",
         "task-review-web.png",
         "task-run-web.png",
         "task-existing-web.png",
@@ -274,6 +317,7 @@ pub(super) fn run(directory: PathBuf) -> io::Result<()> {
         url,
         starts,
         handoff: Arc::default(),
+        owner: Arc::default(),
     };
     let server = host.clone();
     std::thread::spawn(move || {

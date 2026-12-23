@@ -110,6 +110,7 @@ impl Header {
         copy.setAccessibilityIdentifier(Some(&NSString::from_str(&format!(
             "copy-snippet-{index}"
         ))));
+        super::transcript_button(&copy);
         copy.label();
         let language = UILabel::new(mtm);
         language.setIsAccessibilityElement(false, mtm);

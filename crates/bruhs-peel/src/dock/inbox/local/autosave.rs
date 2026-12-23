@@ -63,8 +63,8 @@ impl Local {
             | Command::Save
             | Command::Back
             | Command::Log
-            | Command::Archive
-            | Command::More
+            | Command::Archive(_)
+            | Command::More(_)
             | Command::OpenPerson(_)
             | Command::Person
             | Command::Ask

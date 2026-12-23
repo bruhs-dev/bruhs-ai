@@ -28,6 +28,7 @@ struct State {
     expired: bool,
     no_read: bool,
     reject: bool,
+    unauthorized: bool,
 }
 
 #[derive(Default, Clone)]
@@ -91,6 +92,12 @@ impl Transport for Local {
                 body: serde_json::to_vec(&serde_json::json!({
                     "error": format!("{} {}", body.secret, state.relay_token.as_deref().unwrap_or_default())
                 })).unwrap(),
+            });
+        }
+        if state.unauthorized {
+            return Ok(WireResponse {
+                status: 401u16.try_into().unwrap(),
+                body: serde_json::to_vec(&serde_json::json!({"error":link()})).unwrap(),
             });
         }
         if state.reject {
@@ -617,4 +624,38 @@ fn thread_link_write_preserves_an_edit_made_during_review_and_rejects_a_host_swi
     save_link(&mut vault, &first, "target", "newer", "newer\nAdded").unwrap();
     drafts.insert("target".into(), "newer\nAdded".into());
     assert_eq!(vault.drafts(&first).unwrap(), drafts);
+}
+
+#[test]
+fn pairing_unauthorized_offer_shows_conditional_recovery_without_replay() {
+    let local = Local::default();
+    let mut ui = session(&local, link());
+    local.0.lock().unwrap().unauthorized = true;
+    assert!(ui.open_url(&incoming()));
+    assert!(ui.input("pair", Input::Activate));
+    finish(&mut ui);
+    let reason = details(&ui, "reason");
+    assert!(
+        reason.contains("may have expired") && reason.contains("new link"),
+        "missing conditional expiry guidance"
+    );
+    assert!(ui.node("pair").is_none());
+    ui.set_active(false);
+    ui.set_active(true);
+    assert!(ui.input("back", Input::Activate));
+    assert!(ui.take_requests().is_empty());
+    assert_eq!(local.0.lock().unwrap().calls, 1);
+    assert!(Vault::new(local.clone(), DEVELOPMENT)
+        .hosts()
+        .unwrap()
+        .is_empty());
+    local.0.lock().unwrap().unauthorized = false;
+    assert!(ui.open_url(&incoming().replace(&"s".repeat(43), &"t".repeat(43))));
+    assert_eq!(local.0.lock().unwrap().calls, 1);
+    local.0.lock().unwrap().expected_secret = Some('t');
+    assert!(ui.input("pair", Input::Activate));
+    finish(&mut ui);
+    assert!(ui.node("pair-saved").is_some());
+    assert_eq!(local.0.lock().unwrap().calls, 2);
+    assert_eq!(Vault::new(local, DEVELOPMENT).hosts().unwrap().len(), 1);
 }

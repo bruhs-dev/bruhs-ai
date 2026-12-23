@@ -375,7 +375,34 @@ impl Scene {
                         .to_string(),
                     REVISED
                 );
+                assert_eq!(
+                    field("knowledge-save-line"),
+                    "Not saved. Your changes are kept."
+                );
                 capture("retry");
+                w.setContentSize(NSSize::new(354., 390.));
+                let text = control(w, "knowledge-body");
+                assert!(
+                    text.visibleRect().size.height >= 48.,
+                    "The recovery notice clips the draft"
+                );
+                for key in ["knowledge-save-line", "knowledge-edit-error"] {
+                    let notice = control(w, key).downcast::<NSTextField>().expect("notice");
+                    let shown = notice.visibleRect();
+                    let bounds = notice.bounds();
+                    assert!(
+                        shown.origin.y <= bounds.origin.y + 1.
+                            && shown.origin.y + shown.size.height
+                                >= bounds.origin.y + bounds.size.height - 1.,
+                        "{key} is clipped in the short reader"
+                    );
+                    assert!(
+                        notice.fittingSize().height <= bounds.size.height + 1.,
+                        "{key} needs more space for the recovery notice"
+                    );
+                }
+                capture("retry-short");
+                w.setContentSize(NSSize::new(1140., 730.));
                 assert!(shortcut(w, "s", 1, false));
             }
             7 => {

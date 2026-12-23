@@ -104,11 +104,34 @@ impl Menu {
     pub fn append(&mut self, page: &MobileThreadSnapshot, end: usize, mode: ThemeMode) {
         if let Some(last) = self.anchors.last_mut() {
             last.body.end = end;
-            self.rebuild(page, mode);
+            self.rebuild(page, mode, true);
         }
     }
 
-    pub fn rebuild(&mut self, page: &MobileThreadSnapshot, mode: ThemeMode) {
+    fn earlier_actions(
+        &self,
+        start: usize,
+        anchor: &Anchor,
+        expanded: bool,
+        time: &str,
+    ) -> Option<&[TextAction<Action>]> {
+        let end = anchor
+            .full_line
+            .as_ref()
+            .or(anchor.meta.as_ref())
+            .unwrap_or(&anchor.body)
+            .end;
+        let previous = self.targets.get(start..)?;
+        let count = previous.iter().take_while(|a| a.utf16.end <= end).count();
+        let previous = &previous[..count];
+        let first = previous.first()?;
+        (first.utf16 == anchor.body
+            && first.expanded == Some(expanded)
+            && (time.is_empty() || previous.last()?.name == time))
+            .then_some(previous)
+    }
+
+    pub fn rebuild(&mut self, page: &MobileThreadSnapshot, mode: ThemeMode, continued: bool) {
         if !self.phone {
             return;
         }
@@ -119,9 +142,28 @@ impl Menu {
         for anchor in &self.anchors {
             let m = &page.messages[anchor.ordinal];
             let id = Identity::from(m);
+            let expanded = self.expanded.as_ref() == Some(&id);
+            let copied = self.copied.as_ref() == Some(&id);
+            let time = if expanded || anchor.meta.is_none() {
+                String::new()
+            } else if copied {
+                "Copied".into()
+            } else {
+                let mut time = m.at_ms.map(|at| thread_age(at, now)).unwrap_or_default();
+                if !time.is_empty() && time != "Now" {
+                    time.push_str(" ago");
+                }
+                time
+            };
+            if continued && anchor.ordinal + 1 < page.messages.len() {
+                if let Some(previous) = self.earlier_actions(targets.len(), anchor, expanded, &time)
+                {
+                    targets.extend_from_slice(previous);
+                    continue;
+                }
+            }
             let status = if m.streaming { ", streaming" } else { "" };
             let label = format!("{}{status}, {}. Message actions", anchor.author, m.text);
-            let expanded = self.expanded.as_ref() == Some(&id);
             let mut body = TextAction::new(anchor.body.clone(), label, event(&id, Kind::Toggle));
             body.expanded = Some(expanded);
             targets.push(body);
@@ -169,16 +211,7 @@ impl Menu {
                         if trailing { 0 } else { 44 },
                     );
                 }
-            } else {
-                let copied = self.copied.as_ref() == Some(&id);
-                let mut time = m.at_ms.map(|at| thread_age(at, now)).unwrap_or_default();
-                if copied {
-                    time = "Copied".into();
-                } else if time.is_empty() {
-                    continue;
-                } else if time != "Now" {
-                    time.push_str(" ago");
-                }
+            } else if !time.is_empty() {
                 let label = format!("{time}, message options");
                 let width = u16::try_from(time.len()).unwrap_or(12) * 8 + 32;
                 targets.push(
@@ -393,7 +426,7 @@ impl Inbox {
             }
             _ => return,
         }
-        menu.rebuild(&page.page, page.mode);
+        menu.rebuild(&page.page, page.mode, false);
     }
 }
 

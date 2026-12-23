@@ -83,6 +83,7 @@ pub(super) fn check(w: &NSWindow, dir: &std::path::Path) {
         .downcast::<NSTextField>()
         .expect("due in short editor");
     assert_eq!(due.stringValue().to_string(), "2026-12-18");
+    super::fit::check(w, dir);
     press(w, "task-detail-close");
     let restored = control(w, "board-done");
     assert!(w.firstResponder().as_deref() == Some(&*restored));

@@ -373,6 +373,18 @@ pub(super) fn fit_buttons<A>(
     true
 }
 
+pub(super) fn bubble_scale(p: crate::Paragraph, width: f64) -> f64 {
+    let Some(crate::TextDecoration::Background { padding_x, .. }) = p.decoration else {
+        return 1.;
+    };
+    if !p.right_aligned || padding_x == 0 {
+        return 1.;
+    }
+    let room = width - crate::text::least_inset(width, p) - f64::from(p.end_inset) - 44.;
+    let limit = 1. + room.max(0.) / (2. * f64::from(padding_x));
+    super::text_scale().clamp(1., limit.min(2.2))
+}
+
 fn hug(storage: &NSTextStorage, range: NSRange, width: f64, p: crate::Paragraph) {
     if range.length == 0 {
         return;
@@ -383,7 +395,16 @@ fn hug(storage: &NSTextStorage, range: NSRange, width: f64, p: crate::Paragraph)
     // SAFETY: The range covers the copy just made; the key is UIKit's own.
     unsafe { plain.removeAttribute_range(NSParagraphStyleAttributeName, all) };
     let natural = plain.size().width.ceil();
-    let head = crate::text::hug_inset(width, p, natural);
+    let growth = bubble_scale(p, width) - 1.;
+    let (dx, dy) = match p.decoration {
+        Some(crate::TextDecoration::Background {
+            padding_x,
+            padding_y,
+            ..
+        }) => (f64::from(padding_x) * growth, f64::from(padding_y) * growth),
+        _ => (0., 0.),
+    };
+    let head = crate::text::hug_inset(width - 2. * dx, p, natural) + dx;
     // SAFETY: Read the paragraph style attribute at an index inside the storage.
     let current = unsafe {
         storage.attribute_atIndex_effectiveRange(
@@ -398,6 +419,9 @@ fn hug(storage: &NSTextStorage, range: NSRange, width: f64, p: crate::Paragraph)
     next.setAlignment(NSTextAlignment::Left);
     next.setHeadIndent(head);
     next.setFirstLineHeadIndent(head);
+    next.setTailIndent(-f64::from(p.end_inset) - dx);
+    next.setParagraphSpacingBefore(f64::from(p.before) + dy);
+    next.setParagraphSpacing(f64::from(p.after) + dy);
     // SAFETY: The attribute has its declared paragraph style type.
     unsafe { storage.addAttribute_value_range(NSParagraphStyleAttributeName, &next, range) };
 }

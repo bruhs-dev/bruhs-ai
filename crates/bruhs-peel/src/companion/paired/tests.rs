@@ -137,6 +137,59 @@ fn complete_read(ui: &mut Session<Paired>) {
     assert!(ui.complete(result));
 }
 
+#[test]
+fn computer_selector_is_bound_to_the_open_catalog() {
+    let app = Paired::new(|| {
+        Ok(["Studio", "Office"]
+            .map(|name| {
+                Computer::new(name.into(), || {
+                    Ok(Catalog::new(
+                        vec![],
+                        Default::default(),
+                        |_, _| unreachable!(),
+                    ))
+                })
+            })
+            .into())
+    });
+    let mut ui = Session::with_scroll_areas(app, 390., 844.);
+    let mut previous = None;
+    for index in 0..2 {
+        assert!(ui.input("computers", Input::Activate));
+        complete_read(&mut ui);
+        let back = ui
+            .node("disconnect")
+            .unwrap()
+            .control
+            .button_binding()
+            .cloned();
+        let Control::List { rows, .. } = &ui.node("hosts").unwrap().control else {
+            panic!("expected a saved computer list")
+        };
+        let id = rows.items()[index].id;
+        assert!(ui.input("hosts", Input::Open(id)));
+        complete_read(&mut ui);
+        let selector = ui
+            .node("disconnect")
+            .unwrap()
+            .control
+            .button_binding()
+            .cloned();
+        assert!(
+            selector != back,
+            "the computer selector reused the chooser Back button"
+        );
+        assert!(
+            selector != previous,
+            "the selector kept the previous catalog"
+        );
+        ui.resize(430., 900.);
+        assert!(ui.node("disconnect").unwrap().control.button_binding() == selector.as_ref());
+        previous = selector;
+        assert!(ui.input("disconnect", Input::Activate));
+    }
+}
+
 fn resumed(host: Computer) -> Session<Paired> {
     let mut ui = Session::with_scroll_areas(
         Paired::new(|| panic!("unexpected list")).with_restore(move || Ok(Launch::Resume(host))),
@@ -669,4 +722,92 @@ fn phone_recovery_keeps_the_pairing_instructions_readable_on_a_narrow_screen() {
     assert!(ui.take_requests().is_empty());
     assert!(ui.input("disconnect", Input::Activate));
     assert!(ui.node("error").is_none());
+}
+
+#[test]
+fn pairing_ignores_inactive_input_requests() {
+    for key in ["scan", "paste", "manual"] {
+        let app = Paired::new(|| panic!("unexpected list"))
+            .with_pairing(|_| panic!("pairing input opened while inactive"));
+        let mut ui = Session::new(app, 390., 844.);
+        if key == "manual" {
+            assert!(ui.input("advanced", Input::Activate));
+        }
+        ui.set_active(false);
+        let _ = ui.input(key, Input::Activate);
+        assert!(ui.take_requests().is_empty());
+        ui.set_active(true);
+        assert!(ui.node(key).is_some());
+        assert!(ui.take_requests().is_empty());
+    }
+}
+
+#[test]
+fn pairing_task_sheet_cancellation_restores_the_address() {
+    let address = "https://tasks.invalid";
+    let app = Paired::new(|| panic!("unexpected list"))
+        .with_pairing(|_| panic!("unexpected link"))
+        .with_task_host(move |value| {
+            assert_eq!(value, address);
+            Ok(Box::new(|| Ok(None)))
+        });
+    let mut ui = Session::with_scroll_areas(app, 320., 300.);
+    assert!(ui.input("advanced", Input::Activate));
+    assert!(ui.input("task-host", Input::Activate));
+    assert!(ui.input("task-address", Input::Edit(address.into())));
+    assert!(ui.input("task-enter-token", Input::Activate));
+    complete_read(&mut ui);
+    for keyboard in [false, true] {
+        let field = ui
+            .node("task-address")
+            .expect("cancelled token entry discarded the task host address");
+        assert!(matches!(&field.control, Control::Field { value, .. } if value == address));
+        assert!(ui.take_requests().is_empty());
+        if keyboard {
+            assert!(ui.input("task-address", Input::Cancel));
+            assert!(ui.node("task-host").is_some());
+        } else {
+            assert!(ui.input("task-address", Input::Activate));
+            let late = ui.take_requests().pop().unwrap().run().unwrap();
+            assert!(ui.input("back", Input::Activate));
+            assert!(!ui.complete(late));
+        }
+    }
+}
+
+#[test]
+fn pairing_review_scales_while_leaving_room_for_the_address() {
+    struct Review(Paired, setup::Page);
+    impl App for Review {
+        type Action = Action;
+        fn view(&self) -> View<Action> {
+            self.0.view()
+        }
+        fn view_for(&self, bounds: peel::Rect) -> View<Action> {
+            self.0.setup_view_at_scale(&self.1, bounds, 2.2)
+        }
+        fn update(&mut self, _: Action, _: &mut Context<Action>) {}
+    }
+    for (width, height) in [(390., 844.), (1024., 1300.), (320., 260.)] {
+        let app = Review(
+            warm(),
+            setup::Page::Incoming(Arc::new(Offer::new(
+                "https://computer.invalid".into(),
+                true,
+                Route::Remote,
+                || panic!("unexpected pairing"),
+            ))),
+        );
+        let ui = Session::with_scroll_areas(app, width, height);
+        let title = ui.node("setup-title").unwrap();
+        assert!(
+            matches!(&title.control,Control::Label{style:Some(style),..} if style.text.size >= 32),
+            "pairing review heading ignored accessibility text"
+        );
+        let details = ui.node("pair-origin").unwrap().bounds;
+        let pair = ui.node("pair").unwrap().bounds;
+        assert!(details.height >= 72. && details.y >= title.bounds.y + title.bounds.height);
+        assert!(details.y + details.height <= pair.y && pair.height >= 44.);
+        assert!(ui.node("back").unwrap().bounds.height >= 44.);
+    }
 }

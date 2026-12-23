@@ -211,6 +211,7 @@ impl Inbox {
                     title,
                     Action::Connection(paired::Event::Disconnect),
                 )
+                .button_binding(&self.pages.computer_selector)
                 .height(selector_height)
                 .enabled(!self.commands.busy())
                 .control_style(ControlStyle {

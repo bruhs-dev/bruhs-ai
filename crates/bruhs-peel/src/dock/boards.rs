@@ -85,6 +85,11 @@ enum Command {
     Folder(folders::Change),
     Links,
     Selection(Arc<controls::Selection>, Op),
+    Recover {
+        fault: Arc<str>,
+        revision: u64,
+        op: Op,
+    },
     Follow(board::BoardLink),
     WebOpened(bool),
     Run(board::BoardCommand),
@@ -120,7 +125,7 @@ pub(crate) struct Boards {
     prompt: Option<prompt::Prompt>,
     inline_files: bool,
     pending_import: Option<PortableBoard>,
-    fault: Option<String>,
+    fault: Option<Arc<str>>,
 }
 struct PointerLayout {
     selected: bool,
@@ -322,6 +327,9 @@ impl Sidebar {
 
     pub(super) fn board_event(&mut self, Edit(command): Edit, cx: &mut Context<Action>) {
         let visible = self.dock.page == Page::Boards && !self.dock.boards.blocked;
+        if matches!(command, Command::Recover { .. }) && self.dock.open() {
+            return;
+        }
         let focus = visible && (!self.dock.open() || self.dock.boards.editing());
         #[cfg(target_os = "macos")]
         if let Command::Agent(event) = command {

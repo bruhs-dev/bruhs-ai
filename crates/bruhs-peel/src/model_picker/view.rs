@@ -10,9 +10,9 @@ impl Sidebar {
         reserved: u16,
     ) {
         let selection = &self.threads[&self.current].model;
-        let budget = pane_width - f64::from(reserved + 22 + 26);
-        let compact_chips =
-            cfg!(target_os = "macos") && height == 32 && (146.0..210.).contains(&budget);
+        let desktop = cfg!(target_os = "macos") && height == 32;
+        let budget = pane_width - f64::from(reserved + Self::FOOTER_INSETS);
+        let compact_chips = desktop && (f64::from(Self::MODEL_AND_EFFORT)..210.).contains(&budget);
         let effort = self
             .live
             .as_ref()

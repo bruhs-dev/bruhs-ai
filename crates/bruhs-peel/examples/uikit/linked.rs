@@ -19,6 +19,8 @@ use std::{
     time::{Duration, Instant},
 };
 
+#[path = "linked/pairing.rs"]
+mod pairing;
 #[path = "linked/prepare.rs"]
 mod prepare;
 
@@ -37,6 +39,8 @@ static WRITES: AtomicUsize = AtomicUsize::new(0);
 
 pub(super) fn mode() -> Option<&'static str> {
     [
+        "pair-review",
+        "pair-address",
         "thread-link",
         "append-link",
         "denied-link",
@@ -63,6 +67,9 @@ fn expected(mode: &str) -> String {
 }
 
 pub(super) fn app(mode: &'static str) -> Paired {
+    if matches!(mode, "pair-review" | "pair-address") {
+        return pairing::app(mode);
+    }
     if matches!(
         mode,
         "repo-link"
@@ -135,6 +142,9 @@ pub(super) fn app(mode: &'static str) -> Paired {
 }
 
 pub(super) fn check(root: &UIView, mode: &'static str) -> Option<&'static str> {
+    if matches!(mode, "pair-review" | "pair-address") {
+        return pairing::check(root, mode);
+    }
     if matches!(
         mode,
         "repo-link"

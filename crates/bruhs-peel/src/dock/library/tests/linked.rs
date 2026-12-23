@@ -251,3 +251,74 @@ fn meeting_follow_up_reopens_the_surviving_contact_after_chained_merges() {
     };
     assert_eq!(value, "Orchard");
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn linked_document_conflict_announces_failure_and_reloads_only_after_discard() {
+    let root = bruhs_os::temp::tempdir().unwrap();
+    let path = root.path().join("workspace.json");
+    let mut index = KnowledgeDocument::new("Orchard", "Planning", 3);
+    index.tags = vec!["spring".into()];
+    let mut note = KnowledgeDocument::new("Citrus", "Grafting", 1);
+    note.links.push(bruhs_models::KnowledgeLink {
+        kind: bruhs_models::KnowledgeLinkKind::Document,
+        target_id: index.id.clone(),
+        label: index.title.clone(),
+    });
+    let mut state = serde_json::json!({"knowledge_documents":[index,note]});
+    fs::write(&path, serde_json::to_vec(&state).unwrap()).unwrap();
+    let mut ui = editable(&path);
+    assert!(ui.input("knowledge-search", Input::Edit("#spring".into())));
+    let open_link = |ui: &mut Session<Sidebar>| {
+        assert_eq!(value(ui, "knowledge-search"), "#spring");
+        assert!(ui.input("knowledge-search", Input::Activate));
+        assert!(ui.input("knowledge-backlinks", Input::Activate));
+        assert!(ui.input("knowledge-related-search", Input::Activate));
+    };
+    open_link(&mut ui);
+    assert_eq!(value(&ui, "knowledge-body"), "Grafting");
+    assert!(ui.input("knowledge-body", Input::Edit("My edit 🍊".into())));
+    state["knowledge_documents"][1]["body_markdown"] = "Other edit".into();
+    let changed = serde_json::to_vec(&state).unwrap();
+    fs::write(&path, &changed).unwrap();
+    ui.take_announcements();
+    assert!(ui.input("knowledge-save", Input::Activate));
+    finish(&mut ui);
+    let error = ui
+        .node("knowledge-edit-error")
+        .unwrap()
+        .control
+        .name()
+        .to_owned();
+    assert!(error.contains("Changed on disk"));
+    assert_eq!(
+        ui.take_announcements(),
+        [error],
+        "Knowledge lost the save conflict announcement"
+    );
+    ui.resize(354., 390.);
+    assert!(
+        ui.node("knowledge-body").unwrap().bounds.height >= 48.,
+        "The recovery notice squeezes the draft below a readable line"
+    );
+    assert_eq!(
+        ui.node("knowledge-save-line").unwrap().control.name(),
+        "Not saved. Your changes are kept."
+    );
+    ui.resize(1240., 780.);
+    assert_eq!(value(&ui, "knowledge-body"), "My edit 🍊");
+    assert!(ui.input(CLOSE, Input::Activate));
+    assert!(ui.input("knowledge-resume", Input::Activate));
+    assert_eq!(value(&ui, "knowledge-body"), "My edit 🍊");
+    assert!(ui.take_announcements().is_empty());
+    assert!(ui.input(CLOSE, Input::Activate));
+    assert!(ui.input("knowledge-discard", Input::Activate));
+    assert_eq!(value(&ui, "knowledge-title"), "Orchard");
+    assert!(ui.input(CLOSE, Input::Activate));
+    assert_eq!(value(&ui, "knowledge-search"), "#spring");
+    assert!(ui.input("library-reload", Input::Activate));
+    finish(&mut ui);
+    open_link(&mut ui);
+    assert_eq!(value(&ui, "knowledge-body"), "Other edit");
+    assert_eq!(fs::read(path).unwrap(), changed);
+}

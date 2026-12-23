@@ -879,7 +879,7 @@ impl Paired {
                 views.push(leave("Cancel"));
             }
             Screen::Error(error) => return self.connection_error(*error, bounds),
-            Screen::Relay(page) => return page.view(self.mode),
+            Screen::Relay(page) => return page.view(self.mode, bounds),
             Screen::Management(page) => return page.view(self.mode, bounds),
             Screen::Choose(hosts, rows)
                 if (cfg!(target_os = "ios") || self.link.is_some()) && !hosts.is_empty() =>

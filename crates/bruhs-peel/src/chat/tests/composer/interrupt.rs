@@ -18,6 +18,10 @@ fn interrupt_insets_the_stop_glyph_and_keeps_the_footer_still_while_typing() {
     assert!(!style.icon_only);
     assert_eq!(style.svg_spacing + 2, 6);
     let glyph = style.svg.expect("stop glyph");
+    assert!(
+        glyph == crate::appearance::icon(crate::icons::SQUARE, "").bytes,
+        "Interrupt should use the shared outline square"
+    );
     let bounds = interrupt.bounds;
     assert!(ui.hover_at(Some((bounds.x + 12., bounds.y + 12.))));
     assert!(ui.hover_at(None));
@@ -79,6 +83,34 @@ fn interrupt_has_readable_text_at_rest_and_on_hover_in_every_preset() {
                     "{family:?} {scheme} interrupt contrast, hover={hover}"
                 );
             }
+        }
+    }
+}
+
+#[test]
+fn interrupt_and_stop_keep_a_solid_destructive_fill_when_the_draft_changes() {
+    for (scheme, fill) in [("dark", 0xbf2a23), ("light", 0xa92e37)] {
+        let (mut model, _) = test_model(None);
+        model.appearance = crate::appearance::Desktop::from_saved(&serde_json::json!({
+            "scheme": scheme
+        }));
+        let mut ui = Session::new(model, 1280., 740.);
+        send(&mut ui, "first");
+        for key in ["send", "stop"] {
+            if key == "stop" {
+                assert!(ui.input("draft", Input::Edit("follow up".into())));
+            }
+            let bounds = ui.node(key).unwrap().bounds;
+            let background = ui
+                .backgrounds()
+                .iter()
+                .find(|b| b.bounds == bounds)
+                .unwrap();
+            assert_eq!(
+                background.color,
+                peel::Rgb::from_hex(fill),
+                "Running action lost its solid destructive fill in {scheme} mode"
+            );
         }
     }
 }

@@ -152,6 +152,7 @@ struct Surface {
     bar: Option<crate::TitleBar>,
     fills: RefCell<Vec<crate::Background>>,
     dialog: std::cell::Cell<Option<crate::Rect>>,
+    modal: RefCell<Option<Retained<Content>>>,
     covered_background: std::cell::Cell<Option<crate::Rgb>>,
     backdrop: std::cell::Cell<Option<(crate::Rgb, u8)>>,
     reading: RefCell<Reading>,
@@ -332,11 +333,31 @@ define_class!(
         fn drag_leave(&self, _: Option<&ProtocolObject<dyn NSDraggingInfo>>) { transfer::leave() }
         #[unsafe(method(performDragOperation:))]
         fn drop_files(&self, info: &ProtocolObject<dyn NSDraggingInfo>) -> bool { transfer::drop(self, info) }
+        #[unsafe(method_id(accessibilityChildrenInNavigationOrder))]
+        fn accessibility_navigation(&self) -> Option<Retained<NSArray>> {
+            if self.ivars().modal.borrow().is_some() {
+                self.accessibilityChildren()
+            } else {
+                // SAFETY: NSView supplies its normal navigation order outside a modal presentation.
+                unsafe { msg_send![super(self), accessibilityChildrenInNavigationOrder] }
+            }
+        }
+
         #[unsafe(method_id(accessibilityChildren))]
         fn accessibility_children(&self) -> Option<Retained<NSArray>> {
-            // SAFETY: NSView supplies its accessible subviews on the main thread.
-            let children: Option<Retained<NSArray>> = unsafe { msg_send![super(self), accessibilityChildren] };
-            in_reading_order(&self.ivars().reading.borrow(), children).map(group::collapse)
+            let modal = self.ivars().modal.borrow().clone();
+            if let Some(layer) = modal {
+                if layer.isAccessibilityElement() {
+                    let view: Retained<NSView> = Retained::into_super(layer);
+                    Some(NSArray::from_retained_slice(&[view.into()]))
+                } else {
+                    layer.accessibilityChildren()
+                }
+            } else {
+                // SAFETY: NSView supplies its accessible subviews on the main thread.
+                let children: Option<Retained<NSArray>> = unsafe { msg_send![super(self), accessibilityChildren] };
+                in_reading_order(&self.ivars().reading.borrow(), children).map(group::collapse)
+            }
         }
 
         #[unsafe(method(drawRect:))]

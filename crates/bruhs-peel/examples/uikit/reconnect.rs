@@ -387,6 +387,11 @@ fn check_access(root: &UIView, host: &str, status: &str) {
     if status == "Read only" {
         assert!(!title.contains(host));
         let caption = selector.titleLabel().expect("selector caption");
+        assert_eq!(
+            caption.text().expect("displayed access mode").to_string(),
+            title,
+            "the computer selector still shows a previous title"
+        );
         let mut proposed = caption.bounds().size;
         proposed.width = f64::MAX;
         let needed = caption.sizeThatFits(proposed);

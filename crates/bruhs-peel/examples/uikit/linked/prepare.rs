@@ -320,6 +320,9 @@ pub(super) fn check(root: &UIView, mode: &'static str) -> Option<&'static str> {
                 if pair {
                     assert_eq!(spoken(root, "pair-link-host"), "Connect a computer");
                     activate(root, "pair-link-host");
+                    if peel::ios_text_scale() > 1. && control(root, "scan").is_some() {
+                        check_setup_actions(root);
+                    }
                     STAGE.set(8);
                 } else {
                     activate(root, "dismiss-link");
@@ -358,14 +361,7 @@ pub(super) fn check(root: &UIView, mode: &'static str) -> Option<&'static str> {
                         "clipped setup {key}, need {needed} have {height}"
                     );
                 }
-                for key in ["scan", "paste", "dismiss-link"] {
-                    let control = button(root, key);
-                    let title = control.titleLabel().expect("pairing action title");
-                    assert!(
-                        title.intrinsicContentSize().width <= title.bounds().size.width + 1.,
-                        "clipped setup action {key}"
-                    );
-                }
+                check_setup_actions(root);
                 let container = button(root, "scan")
                     .superview()?
                     .downcast::<objc2_ui_kit::UIScrollView>()
@@ -526,6 +522,23 @@ pub(super) fn check(root: &UIView, mode: &'static str) -> Option<&'static str> {
     }
     STAGE.set(step + 1);
     None
+}
+
+fn check_setup_actions(root: &UIView) {
+    for key in ["scan", "paste", "dismiss-link"] {
+        let control = button(root, key);
+        let title = control.titleLabel().expect("pairing action title");
+        let needed = title.intrinsicContentSize().width;
+        let width = title.bounds().size.width;
+        println!(
+            "SETUP_ACTION {key} width={width} needed={needed} button={}",
+            control.bounds().size.width
+        );
+        assert!(
+            needed <= width + 1.,
+            "clipped setup action {key}, need {needed} have {width}"
+        );
+    }
 }
 
 fn invalid(root: &UIView) -> Option<&'static str> {

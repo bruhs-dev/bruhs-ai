@@ -1462,3 +1462,36 @@ fn meeting_note_copy_distinguishes_an_absent_link_from_a_removed_link() {
     assert!(notes[1]["recording_id"].is_null());
     assert!(notes[2].get("recording_id").is_none());
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn task_copy_footer_fits_the_compact_editor_after_saving() {
+    let root = bruhs_os::temp::tempdir().unwrap();
+    let source = root.path().join("source");
+    let data = json!({
+        "threads":[{"id":"a","title":"A","project_name":"","messages":[]}],
+        "work_items":[{"id":"t","title":"Review","status":"todo","priority":"low","updated_at":1}]
+    });
+    fs::write(&source, data.to_string()).unwrap();
+    let app = create_copy(&source, &root.path().join("copy")).unwrap();
+    let mut ui = Session::new(app, 1280., 900.);
+    assert!(ui.input("apps", Input::Activate));
+    assert!(ui.input("apps-list", Input::Open(1)));
+    assert!(ui.input("task-list", Input::Open(0)));
+    ui.resize(420., 510.);
+    assert!(ui.input("task-body", Input::Edit("Edited".into())));
+    assert_eq!(ui.node("notice").unwrap().control.name(), "Saving changes…");
+    finish(&mut ui);
+    let footer = ui.node("notice").unwrap();
+    let text = footer.control.name();
+    let font = crate::appearance::theme().body;
+    assert_eq!(
+        font.wrapped_lines(text, footer.bounds.width - 6., 2),
+        Some(1),
+        "Offline copy footer clips below the compact task editor"
+    );
+    assert!(text.contains("Offline") && text.contains("copy"));
+    let hint = footer.control.accessibility_label().unwrap();
+    assert!(hint.contains("saved") && hint.contains("drafts stay in memory"));
+    assert_eq!(fs::read_to_string(&source).unwrap(), data.to_string());
+}

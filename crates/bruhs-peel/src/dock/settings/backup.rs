@@ -53,6 +53,7 @@ enum Ask {
 #[derive(Default)]
 pub(super) struct Page {
     unavailable: bool,
+    refresh_after_request: bool,
     version: &'static str,
     overview: Option<Box<BackupOverview>>,
     job: Option<model::BackupJob>,
@@ -62,6 +63,8 @@ pub(super) struct Page {
     password: SecretText,
     again: SecretText,
     open_password: SecretText,
+    opening: bool,
+    open_error: Option<String>,
     clear: u64,
     source: Option<PathBuf>,
     picker: Option<(u64, bool)>,
@@ -105,6 +108,7 @@ impl Sidebar {
         self.dock.settings = Settings {
             backup: Some(Box::new(Page {
                 unavailable,
+                refresh_after_request: state.busy,
                 version: self
                     .dock
                     .about
@@ -148,7 +152,11 @@ impl Sidebar {
                     }
                     result => {
                         if let Some(page) = page {
-                            page.finish(result, state, cx);
+                            if std::mem::take(&mut page.refresh_after_request) {
+                                state.request(Request::Overview, cx);
+                            } else {
+                                page.finish(result, state, cx);
+                            }
                         }
                     }
                 }
@@ -173,6 +181,8 @@ impl Page {
         self.wipe();
     }
     fn wipe(&mut self) {
+        self.opening = false;
+        self.open_error = None;
         self.clear = self.clear.wrapping_add(1);
         self.password = SecretText::default();
         self.again = SecretText::default();
@@ -200,6 +210,7 @@ impl Page {
         cx: &mut Context<Action>,
     ) {
         let kept = self.applying_kept.take();
+        let was_opening = std::mem::take(&mut self.opening);
         self.job = None;
         match result {
             Err(error) => {
@@ -265,6 +276,16 @@ impl Page {
             }
             Ok(Reply::Accepted) => self.notice = Some(model::UNREADABLE_REPLY.into()),
         }
+        if was_opening {
+            if self.job.is_some() {
+                self.opening = true;
+            } else if let Some(error) = self.notice.take() {
+                cx.announce(&error);
+                self.open_error = Some(error);
+                cx.focus("backup-unlock");
+                return;
+            }
+        }
         cx.focus_first_available(vec![
             "backup-cancel-job",
             "backup-discard",
@@ -313,6 +334,7 @@ impl Page {
             match change {
                 Change::Poll(id) if id == job.id => state.request(Request::Job(id), cx),
                 Change::Cancel(id) if id == job.id => {
+                    self.opening = false;
                     cx.cancel(POLL);
                     state.request(Request::Cancel(id), cx);
                 }
@@ -356,9 +378,13 @@ impl Page {
             }
             Change::Password(value) => self.password = value,
             Change::Again(value) => self.again = value,
-            Change::Unlock(value) if self.source.is_some() => self.open_password = value,
+            Change::Unlock(value) if self.source.is_some() => {
+                self.open_error = None;
+                self.open_password = value;
+            }
             Change::Choose(save) if !save || self.error().is_none() => {
                 self.notice = None;
+                self.open_error = None;
                 let nonce = state.nonce();
                 let callback =
                     move |r: peel::FileSelection| act(Change::Picked(nonce, r.map_err(|_| ())));
@@ -380,6 +406,7 @@ impl Page {
                     let password = std::mem::take(&mut self.open_password);
                     self.wipe();
                     state.request(Request::Open { file, password }, cx);
+                    self.opening = state.busy;
                 }
             }
             Change::Select(index) if index < data.pre_restores.len() => self.index = index,

@@ -1,5 +1,7 @@
+use super::super::setup::layout::Style;
 use super::*;
-use peel::{document, input, Key, TextBuffer, TextStyle};
+use bruhs_models::num::ToIntSaturating;
+use peel::{document, input, row, spacer, ControlStyle, Key, Rect, TextBuffer, TextStyle};
 use std::sync::Mutex;
 
 #[cfg(test)]
@@ -8,6 +10,7 @@ mod tests;
 const INPUT: Key = "relay-input";
 const ADDRESS: Key = "relay-address";
 const REMOVE_NOTE: &str = "This removes the saved relay and its token from this phone. Private connections may stop working away from home. Remote pairings keep their own settings.";
+const HELP: &str = "Use the same relay as your computers. It can see connection addresses and timing for all paired computers using Bruhs Connect. Your relay token stays in Keychain.";
 const DISCLOSURE: &str = "Use the same private relay as your computer. This phone saves its token in Keychain and uses it to sign in to the relay. The relay can see network addresses and timing. Remote pairings keep their own settings.";
 
 type Prepared = Arc<Mutex<Option<Save>>>;
@@ -56,7 +59,7 @@ fn action(message: Message) -> Action {
     Action::Connection(Event::Relay(Edit(message)))
 }
 
-fn origin(text: &str) -> Result<&str, Error> {
+fn origin(text: &str) -> Result<String, Error> {
     let value = text.trim();
     let address = value.strip_prefix("https://").ok_or(Error::Address)?;
     let address = address.strip_suffix('/').unwrap_or(address);
@@ -68,7 +71,8 @@ fn origin(text: &str) -> Result<&str, Error> {
     {
         return Err(Error::Address);
     }
-    Ok(value)
+    let url = url::Url::parse(value).map_err(|_| Error::Address)?;
+    Ok(url.origin().ascii_serialization())
 }
 
 fn issue(error: Error) -> &'static str {
@@ -76,7 +80,7 @@ fn issue(error: Error) -> &'static str {
         Error::Storage => "Couldn’t verify the saved relay. Unlock this phone and reload settings.",
         Error::Changed => "Relay settings changed. Reload before making changes.",
         Error::Unavailable => "Relay settings are unavailable. Try again later.",
-        Error::Address => "Enter an HTTPS address without a path, credentials or query.",
+        Error::Address => "Use HTTPS without a path, login or query.",
         Error::Token => "Invalid relay token. Check it and try again.",
     }
 }
@@ -137,16 +141,24 @@ impl Page {
         action(Message::Press(self.generation.clone(), button))
     }
 
-    fn button(&self, key: Key, name: &str, choice: Button) -> View<Action> {
-        button(key, name, self.press(choice)).height(44)
-    }
-
-    pub(in crate::companion::paired) fn view(&self, mode: ThemeMode) -> View<Action> {
-        let back = || self.button("relay-back", "Back", Button::Back);
-        let cancel = || self.button("relay-cancel", "Cancel", Button::Cancel);
-        let title = heading("relay", "Private relay");
+    pub(in crate::companion::paired) fn view(&self, mode: ThemeMode, bounds: Rect) -> View<Action> {
+        let scale = crate::companion::phone::text_scale();
+        let pane_width = (488. * scale).round().to_u16_saturating().clamp(488, 704);
+        let style = Style::for_pane(mode, bounds, scale, pane_width);
+        let back = || style.back("relay-back", self.press(Button::Back));
+        let button = |key, name, choice| {
+            style.choice(
+                key,
+                name,
+                self.press(choice),
+                matches!(choice, Button::Enter | Button::Retry | Button::Confirm),
+            )
+        };
+        let cancel = || button("relay-cancel", "Cancel", Button::Cancel);
+        let heading = |title| style.title("relay", title, false);
+        let title = heading("Private relay");
         let p = crate::appearance::prose_for(mode);
-        let details = |key, origin: Option<&str>, note: &str| {
+        let details = |key, origin: Option<&str>, note: &str, warning: Option<View<Action>>| {
             let mut text = TextBuffer::default();
             if let Some(origin) = origin {
                 text.push_styled(
@@ -160,72 +172,146 @@ impl Page {
                 text.push("\n\n");
             }
             text.push_styled(note, TextStyle { size: 15, ..p.body });
-            document(key, "Relay details", text.snapshot().start_at_top(true))
+            let text = text.snapshot().start_at_top(true);
+            let help = key == "relay-help";
+            let height = if help && bounds.height >= 540. && style.scaled(15) == 15 {
+                let width = (bounds.width.min(f64::from(pane_width)) - 48.).max(1.);
+                let lines =
+                    crate::companion::conversation::review_lines(&text.text(), width, 16, 12);
+                Some(20 * lines + 52)
+            } else {
+                None
+            };
+            let details = document(key, "Relay details", text);
+            if !help {
+                return details.flex_basis(110);
+            }
+            let details = details.control_style(ControlStyle {
+                fill: Some(crate::appearance::theme_for(mode).window),
+                ..Default::default()
+            });
+            let details = match warning {
+                Some(message) => column([details.flex_basis(54), message]).gap(8),
+                None => details,
+            };
+            match height {
+                Some(height) if f64::from(height) + 350. <= bounds.height => details.height(height),
+                _ => details.flex_basis(110),
+            }
         };
         let views = match self.stage {
             Stage::Reading => vec![
                 back(),
                 title,
-                label("relay-loading", "Loading relay settings…"),
+                style.note("relay-loading", "Loading relay settings…"),
             ],
             Stage::Failed(error) => vec![
                 back(),
                 title,
-                label("relay-error", issue(error)).height(96),
-                self.button("relay-retry", "Reload settings", Button::Retry),
+                style.note("relay-error", issue(error)),
+                button("relay-retry", "Reload settings", Button::Retry),
             ],
             Stage::Edit(error) => {
-                let mut views = vec![
-                    back(),
-                    title,
-                    details("relay-help", self.saved(), DISCLOSURE),
-                    label("relay-address-label", "HTTPS relay address"),
-                    input(ADDRESS, "https://relay.example", &self.address, |value| {
-                        action(Message::Address(value))
-                    })
-                    .height(44)
-                    .on_cancel(self.press(Button::Back)),
-                ];
-                if let Some(error) = error {
-                    views.push(label("relay-error", issue(error)).height(70));
+                let ready = !self.address.trim().is_empty();
+                let size = style.scaled(16).min(25);
+                let mut field = input(ADDRESS, "HTTPS relay address", &self.address, |value| {
+                    action(Message::Address(value))
+                })
+                .height((size * 2 + 8).max(44))
+                .control_style(ControlStyle {
+                    text: style.text(0, size),
+                    accessibility_label: Some("HTTPS relay address".into()),
+                    ..Default::default()
+                })
+                .on_cancel(self.press(Button::Back));
+                if ready {
+                    field = field.on_submit(self.press(Button::Enter));
                 }
-                views.push(
-                    self.button("relay-enter-token", "Enter relay token", Button::Enter)
-                        .enabled(!self.address.trim().is_empty()),
+                let mut views = vec![back(), title];
+                let label = (bounds.height >= 540.)
+                    .then(|| style.note("relay-address-label", "Relay address"));
+                let mut actions = Vec::new();
+                let theme = crate::appearance::theme_for(mode);
+                let outline = if error.is_some() {
+                    peel::Rgb::from_hex(p.palette.accent[4])
+                } else {
+                    crate::appearance::card_ring(theme.window)
+                };
+                actions.push(
+                    column([row([field])
+                        .padding_xy(12, 0)
+                        .background(theme.surface)
+                        .corner_radius(7)])
+                    .height((size * 2 + 8).max(44) + 2)
+                    .padding(1)
+                    .background(outline)
+                    .corner_radius(8),
+                );
+                actions.push(
+                    button("relay-enter-token", "Enter relay token", Button::Enter).enabled(ready),
                 );
                 if self.saved().is_some() {
-                    views.push(self.button("relay-remove", "Remove relay", Button::Remove));
+                    actions.push(button("relay-remove", "Remove relay", Button::Remove));
                 }
+                let warning = error.map(|e| style.note("relay-error", issue(e)));
+                let fixed = views.iter().chain(&label).chain(&actions);
+                let occupied: f64 = fixed.map(|v| v.natural_height() + 8.).sum();
+                let room = (bounds.height - 32. - occupied).max(110.);
+                match warning {
+                    Some(message) if room < message.natural_height() + 8. + 54. => {
+                        let height = room
+                            .max(message.natural_height())
+                            .round()
+                            .to_u16_saturating();
+                        views.push(column([message]).height(height));
+                        actions.push(details("relay-help", None, HELP, None));
+                    }
+                    warning => views.push(details("relay-help", None, HELP, warning)),
+                }
+                views.extend(label);
+                views.extend(actions);
                 views
             }
             Stage::Entering => vec![
                 title,
-                label("relay-loading", "Waiting for secure entry…"),
+                style.note("relay-loading", "Waiting for secure entry…"),
                 cancel(),
             ],
             Stage::Review(_) => vec![
-                heading("relay", "Save private relay?"),
-                details("relay-review", Some(&self.address), DISCLOSURE),
+                heading("Save private relay?"),
+                details("relay-review", Some(&self.address), DISCLOSURE, None),
                 cancel(),
-                self.button("relay-save", "Save relay", Button::Confirm),
+                button("relay-save", "Save relay", Button::Confirm),
             ],
             Stage::Remove => vec![
-                heading("relay", "Remove private relay?"),
-                details("relay-review", self.saved(), REMOVE_NOTE),
+                heading("Remove private relay?"),
+                details("relay-review", self.saved(), REMOVE_NOTE, None),
                 cancel(),
-                self.button("relay-confirm-remove", "Remove relay", Button::Confirm),
+                button("relay-confirm-remove", "Remove relay", Button::Confirm),
             ],
-            Stage::Writing => vec![title, label("relay-busy", "Updating relay settings…")],
+            Stage::Writing => vec![title, style.note("relay-busy", "Updating relay settings…")],
         };
-        column(views).padding(16)
+        let form = column(views)
+            .gap(8)
+            .scroll_y_fit("relay-form")
+            .scroll_label("Private relay");
+        row([
+            spacer(),
+            column([form]).padding(16).width(pane_width),
+            spacer(),
+        ])
+        .gap(0)
     }
 
     fn enter(&mut self, cx: &mut Context<Action>) {
         let Some(profile) = &self.profile else { return };
-        let pending = origin(&self.address).and_then(|address| (profile.present)(address));
+        let pending = origin(&self.address).and_then(|address| {
+            let wait = (profile.present)(&address)?;
+            Ok((address, wait))
+        });
         match pending {
-            Ok(wait) => {
-                self.address = self.address.trim().to_owned();
+            Ok((address, wait)) => {
+                self.address = address;
                 self.change(Stage::Entering);
                 let key = self.generation.clone();
                 cx.latest(INPUT, move || {
@@ -240,6 +326,7 @@ impl Page {
     }
 
     fn entry_failure(&mut self, error: Error, cx: &mut Context<Action>) {
+        cx.announce(issue(error));
         match error {
             Error::Address | Error::Token | Error::Unavailable => self.edit(Some(error), cx),
             Error::Changed | Error::Storage => self.fail(error, cx),

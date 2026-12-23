@@ -237,17 +237,30 @@ impl History {
         let mut rows = data.rows.items().to_vec();
         rows.remove(i);
         data.links.remove(i);
-        data.rows = Rows::new(rows).expect("removing preserves unique keys");
+        let rows = Rows::new(rows).expect("removing preserves unique keys");
+        #[cfg(target_os = "macos")]
+        let rows = cards::decorate(rows, Section::All);
+        data.rows = rows;
     }
 
-    pub(super) fn close_row(&self, id: u64, compact: bool, cx: &mut Context<Action>) {
+    pub(super) fn close_row(
+        &self,
+        detail: &detail::Detail,
+        compact: bool,
+        cx: &mut Context<Action>,
+    ) {
         let Some(Ok(data)) = &self.result else { return };
+        let id = detail.row;
+        #[cfg(target_os = "macos")]
+        let id = cards::return_row(data, id, &detail.record);
         if data.rows.position(id).is_some() {
             cx.select(LIST, id);
         } else if let Some(first) = data.rows.items().first() {
             cx.select(LIST, first.id);
         } else {
-            cx.focus(if compact {
+            cx.focus(if !self.in_folder {
+                RELOAD
+            } else if compact {
                 "meeting-folder-choose"
             } else {
                 "meeting-folders"

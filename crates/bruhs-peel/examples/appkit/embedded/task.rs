@@ -16,8 +16,8 @@ const RUN: &str = "Review the orchard summary";
 const HANDOFF: &str = "fixture-handoff";
 const TASK: &str = "fixture-run";
 const STAGE: &str = "Working · Orchard";
-const UI: &str = include_str!("../../../../bruhs-server/src/routes/workbench.html");
-const COORDINATION: &str =
+pub(super) const UI: &str = include_str!("../../../../bruhs-server/src/routes/workbench.html");
+pub(super) const COORDINATION: &str =
     include_str!("../../../../bruhs-server/src/routes/coordination/remote.html");
 
 #[derive(Default)]
@@ -200,7 +200,7 @@ pub(super) enum Phase {
     Finish,
 }
 
-fn page(w: &NSWindow) -> Retained<WKWebView> {
+pub(super) fn page(w: &NSWindow) -> Retained<WKWebView> {
     control(w, "workbench-page")
         .downcast()
         .expect("embedded Workbench")
@@ -214,7 +214,7 @@ fn inspect(w: &NSWindow, base: &Url, action: &str) {
     }
 }
 
-fn snapshot(w: &NSWindow, path: PathBuf) {
+pub(super) fn snapshot(w: &NSWindow, path: PathBuf) {
     let done = block2::RcBlock::new(move |image: *mut NSImage, _: *mut NSError| {
         // SAFETY: The snapshot stays alive throughout this WebKit completion.
         let Some(rep) = unsafe { image.as_ref() }
@@ -378,7 +378,49 @@ impl Fixture {
                         "Focus after returning to the saved task"
                     );
                     capture(w, dir, "task-run");
-                    w.setContentSize(NSSize::new(610., 570.));
+                    for width in [320., 354., 390., 420., 479., 480., 600., 610.] {
+                        w.setContentSize(NSSize::new(width, 570.));
+                        let title = control(w, "tasks-heading")
+                            .downcast::<NSTextField>()
+                            .expect("task heading");
+                        let available = title.visibleRect().size.width;
+                        let needed = title.intrinsicContentSize().width;
+                        println!("Tasks heading at {width}: {needed} in {available}");
+                        assert_eq!(title.stringValue().to_string(), "All tasks");
+                        assert!(needed > 0. && available >= needed - 1.);
+                        let search = control(w, "task-search")
+                            .downcast::<NSTextField>()
+                            .expect("task search");
+                        let hint = search
+                            .placeholderAttributedString()
+                            .map(|text| text.string())
+                            .or_else(|| search.placeholderString())
+                            .expect("search hint");
+                        assert_eq!(hint.to_string(), "Search tasks");
+                        let measure = NSTextField::labelWithString(
+                            &hint,
+                            objc2_foundation::MainThreadMarker::new().expect("AppKit thread"),
+                        );
+                        measure.setFont(search.font().as_deref());
+                        let needed = measure.cell().expect("search measurement").cellSize().width;
+                        let available = search
+                            .bounds()
+                            .size
+                            .width
+                            .min(search.visibleRect().size.width);
+                        println!("Tasks search at {width}: {needed} in {available}");
+                        assert!(needed > 0. && available >= needed + 10.);
+                        let chat = control(w, "tasks-chat")
+                            .downcast::<NSButton>()
+                            .expect("return to chat");
+                        assert_eq!(
+                            chat.accessibilityLabel().expect("Chat label").to_string(),
+                            "Chat"
+                        );
+                        if width == 320. || width == 420. {
+                            capture(w, dir, &format!("task-run-{width}"));
+                        }
+                    }
                     assert!(w.makeFirstResponder(Some(&control(w, "task-agent-result"))));
                     assert!(key("task-agent-result"));
                     let list = control(w, "task-list")

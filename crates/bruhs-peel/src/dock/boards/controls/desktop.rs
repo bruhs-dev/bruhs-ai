@@ -21,15 +21,50 @@ fn badge(key: Key, title: &str) -> View<Action> {
         .width(appearance::small_action_width(title, 12).saturating_add(12))
 }
 
-pub(super) fn status(seat: &Seat, state: &str) -> View<Action> {
+pub(super) fn status(
+    boards: &Boards,
+    seat: &Seat,
+    state: Option<&str>,
+    width: f64,
+) -> View<Action> {
     let editor = &seat.input.editor;
-    let doc = editor.document();
-    let revision = format!("Revision {}", doc.revision);
-    let mut items = vec![
-        badge("board-status", state),
-        caption("board-revision", &revision).height(20),
-    ];
-    if seat.writer.is_some() && editor.can_redo() {
+    let revision = editor.document().revision;
+    let mut items = Vec::new();
+    if let Some(state) = state {
+        items.push(badge("board-status", state));
+    }
+    if seat.writer.is_none() {
+        items.push(caption("board-revision", "Another window owns this board").height(20));
+    } else if let Some(fault) = &boards.fault {
+        if width >= 330. {
+            items.push(caption("board-revision", "Save failed").height(20));
+        } else {
+            items.push(spacer());
+        }
+        let action = |key, op: Op| {
+            appearance::controls()
+                .small_button(
+                    key,
+                    op.label(),
+                    None,
+                    edit(Command::Recover {
+                        fault: fault.clone(),
+                        revision,
+                        op,
+                    }),
+                    Outline,
+                    appearance::theme().window,
+                )
+                .enabled(!boards.busy && !boards.editing() && !seat.saving)
+        };
+        items.push(action("board-retry-save", Op::Save));
+        items.push(
+            action("board-save-copy", Op::SaveCopy).accessibility("Save a copy as a private board"),
+        );
+    } else {
+        items.push(caption("board-revision", &format!("Revision {revision}")).height(20));
+    }
+    if state.is_some() && seat.writer.is_some() && editor.can_redo() {
         items.push(appearance::controls().small_button(
             "board-redo",
             "Redo",

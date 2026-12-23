@@ -27,6 +27,10 @@ pub(crate) mod details;
 mod drafts;
 #[path = "history.rs"]
 mod history;
+#[path = "live_controls.rs"]
+mod live_controls;
+#[path = "message_options.rs"]
+mod message_options;
 #[path = "recovery.rs"]
 mod recovery;
 #[path = "rendering.rs"]
@@ -60,6 +64,7 @@ pub(super) fn expect_revoked() -> bool {
 
 pub(super) fn enabled() -> bool {
     details::enabled()
+        || message_options::enabled()
         || std::env::args().any(|arg| {
             matches!(
                 arg.as_str(),
@@ -79,6 +84,9 @@ pub(super) fn enabled() -> bool {
 }
 
 pub(super) fn catalog() -> Catalog {
+    if message_options::enabled() {
+        return message_options::catalog();
+    }
     if rendering::enabled() {
         return rendering::catalog();
     }
@@ -138,6 +146,7 @@ pub(super) fn catalog() -> Catalog {
                 reply.text.push_str(&format!("\nRun {i} · {check} passed"));
             }
             reply.full_bytes = reply.text.len();
+            live_controls::extend(&mut page);
             if arrivals::polling() {
                 arrivals::poll(&mut page, read);
             }
@@ -180,6 +189,7 @@ struct Probe {
     page: Option<MobileThreadSnapshot>,
     frame: usize,
     previous_action: Option<Retained<UIButton>>,
+    controls: live_controls::Controls,
     sent: Option<Instant>,
     observed: Option<Instant>,
     selected: Option<(NSRange, f64)>,
@@ -188,6 +198,9 @@ struct Probe {
 }
 
 pub(super) fn check(root: &UIView) -> Option<&'static str> {
+    if message_options::enabled() {
+        return message_options::check(root);
+    }
     if details::enabled() {
         return details::check(root);
     }
@@ -230,6 +243,17 @@ pub(super) fn check(root: &UIView) -> Option<&'static str> {
     None
 }
 
+fn check_transcript_button(button: &UIView) {
+    let mtm = button.mtm();
+    assert!(button.isAccessibilityElement(mtm));
+    // SAFETY: UIKit's button trait lives for the process.
+    let role = unsafe { UIAccessibilityTraitButton };
+    assert_ne!(button.accessibilityTraits(mtm) & role, 0);
+    assert!(button
+        .accessibilityLabel(mtm)
+        .is_some_and(|name| name.length() > 0));
+}
+
 fn reply_action(history: &UITextView, expanded: bool) -> Retained<UIButton> {
     message_action(history, "Preview checks", expanded)
 }
@@ -247,7 +271,7 @@ fn message_action(history: &UITextView, name: &str, expanded: bool) -> Retained<
         .expect("reply action")
         .downcast::<UIButton>()
         .expect("button");
-    assert!(button.isAccessibilityElement(mtm));
+    check_transcript_button(&button);
     if button.respondsToSelector(sel!(accessibilityExpandedStatus)) {
         assert_eq!(
             button.accessibilityExpandedStatus(mtm),
@@ -330,6 +354,7 @@ impl Probe {
                     sent.elapsed().as_micros(),
                     READS.load(Ordering::SeqCst)
                 );
+                self.controls.observe(history, self.frame);
                 let old = self.previous_action.take().expect("earlier action");
                 assert!(old.superview().is_none());
                 old.sendActionsForControlEvents(UIControlEvents::TouchUpInside);
@@ -392,6 +417,7 @@ impl Probe {
                 println!("PEEL_LIVE selected_y={line}");
                 assert!((line - 60.).abs() <= 2., "selected line moved to {line}");
                 assert!(!jump.isHidden());
+                check_transcript_button(&jump);
             } else {
                 assert!(
                     (y - bottom).abs() <= 2.,
@@ -450,6 +476,7 @@ impl Probe {
                 println!(
                     "PEEL_LIVE actions=expanded,stale_ignored,collapsed copied=preloaded,final"
                 );
+                self.controls.finish();
                 self.frame += 1;
                 press(root, "back");
                 return;
@@ -491,6 +518,7 @@ impl Probe {
             history::copy(history, "copy-snippet-0", PRELOADED);
             arrivals::caption(history, "copy-snippet-0");
         }
+        self.controls.capture(history);
         self.sent = Some(Instant::now());
         if arrivals::polling() {
             arrivals::release(self.frame);

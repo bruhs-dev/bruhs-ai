@@ -70,3 +70,34 @@ impl Commands {
         false
     }
 }
+
+pub(super) fn reveal_caret_after_resize(view: &UITextView, resized: bool) {
+    if !resized
+        || !view.isFirstResponder()
+        || view.isTracking()
+        || view.isDecelerating()
+        || view.markedTextRange().is_some()
+    {
+        return;
+    }
+    let Some(selection) = view.selectedTextRange().filter(|range| range.isEmpty()) else {
+        return;
+    };
+    view.layoutIfNeeded();
+    let caret = view.caretRectForPosition(&selection.end());
+    let height = view.bounds().size.height;
+    let mut offset = view.contentOffset();
+    let top = caret.origin.y;
+    let bottom = top + caret.size.height;
+    if top < offset.y {
+        offset.y = top;
+    } else if bottom > offset.y + height {
+        offset.y = (bottom - height).min(top);
+    } else {
+        return;
+    }
+    offset.y = offset
+        .y
+        .clamp(0., (view.contentSize().height - height).max(0.));
+    view.setContentOffset(offset);
+}

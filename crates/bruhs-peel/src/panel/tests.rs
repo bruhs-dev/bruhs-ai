@@ -414,3 +414,73 @@ fn panel_task_sections_skip_headers_and_hide_empty_groups() {
     assert!(ui.model().panel.rows.items().is_empty());
     assert!(ui.node("panel-log").is_none());
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn panel_task_compact_rows_keep_the_title_and_command_visible() {
+    let mut ui = window();
+    ui.dispatch(Action::Panel(Event::Open(Tool::Tasks)));
+    ui.dispatch(Action::Panel(Event::Changed(Arc::new(Snapshot {
+        version: 1,
+        tasks: vec![Task {
+            id: "check".into(),
+            label: "Verify the build".into(),
+            status: "Shell · Running".into(),
+            running: true,
+            log: "Test only".into(),
+        }],
+    }))));
+    let height = |ui: &Session<Sidebar>| {
+        let peel::Control::List { rows, .. } = &ui.node("panel-task-list").unwrap().control else {
+            panic!("task list")
+        };
+        rows.cell_height_at(1).unwrap_or_default()
+    };
+    let wide = height(&ui);
+    let id = task_row(&ui, 0);
+    ui.resize(768., 740.);
+    assert!(
+        height(&ui) > wide,
+        "Narrow tasks must reflow the title above the status and command"
+    );
+    assert_eq!(task_row(&ui, 0), id);
+    assert!(ui.input("panel-task-list", Input::Open(id)));
+    assert!(ui.node("panel-stop").is_some());
+    assert!(ui.node("panel-dismiss").is_none());
+    ui.resize(1280., 740.);
+    assert_eq!(height(&ui), wide);
+    assert!(ui.node("panel-log").is_some());
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn panel_task_rows_keep_kind_and_terminal_status_distinct() {
+    let mut ui = window();
+    ui.dispatch(Action::Panel(Event::Open(Tool::Tasks)));
+    let tasks = ["Teamwork · Done", "Agent · Failed", "Subagent · Stopped"]
+        .into_iter()
+        .map(|status| Task {
+            id: status.into(),
+            label: "Inspect fruit".into(),
+            status: status.into(),
+            running: false,
+            log: "Unrelated output".into(),
+        })
+        .collect();
+    ui.dispatch(Action::Panel(Event::Changed(Arc::new(Snapshot {
+        version: 1,
+        tasks,
+    }))));
+    let rows = ui.model().panel.rows.items();
+    assert_eq!(
+        rows[1].leading.as_deref(),
+        Some("Teamwork"),
+        "Task kind must have its own badge"
+    );
+    for (row, status) in rows[1..].iter().zip(["Done", "Failed", "Stopped"]) {
+        assert_eq!(row.detail.as_deref(), Some(status));
+        let text = row.display_text(", ");
+        assert!(text.contains(status) && text.contains("Inspect fruit"));
+        assert!(!text.contains("Unrelated output"));
+    }
+}

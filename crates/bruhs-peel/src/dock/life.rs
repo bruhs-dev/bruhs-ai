@@ -4,6 +4,8 @@ use bruhs_models::LifeContext;
 mod finance;
 mod health;
 mod inspected;
+mod ledger;
+mod observations;
 mod storage;
 pub(super) use storage::validate as validate_records;
 
@@ -22,7 +24,13 @@ enum Kind {
     Habit,
 }
 
+struct Summary {
+    line: String,
+    values: [String; 3],
+}
+
 struct Field {
+    caption: Option<&'static str>,
     label: &'static str,
     placeholder: &'static str,
 }
@@ -55,6 +63,8 @@ mod update;
 mod view;
 
 const READ: Key = "life-read";
+const CSV_HELP: &str =
+    "Paste local rows as merchant, category, signed amount, optional note. Nothing is uploaded.";
 const FIRST: Key = "life-first";
 const INPUTS: [Key; 3] = [FIRST, "life-second", "life-third"];
 const LIST: Key = "life-records";
@@ -137,10 +147,18 @@ pub(crate) struct Edit(Command);
 #[derive(Clone)]
 enum Command {
     Refresh,
+    DismissNotice(ButtonBinding),
+    ReviewObservation(u64),
     Loaded(Option<Arc<LifeContext>>),
     Section(Kind),
+    Primary(ButtonBinding),
+    Row(ButtonBinding, u64, Key),
     Panel(Panel),
     Field(usize, String),
+    PeerField(usize, String),
+    CardField(Kind, usize, String),
+    PeerSave(ButtonBinding),
+    PeerSelect(u64),
     Focus(Key),
     Select(u64),
     Save(ButtonBinding, Change),
@@ -151,8 +169,10 @@ enum Command {
 
 #[derive(Clone, Copy)]
 enum Change {
-    Add,
+    Add(Kind),
     Selected,
+    Delete(u64),
+    DismissObservation(u64),
     Access,
     Amounts,
 }
@@ -178,12 +198,18 @@ pub(crate) struct Life {
     drafts: HashMap<Kind, Vec<String>>,
     pending: Pending,
     notice: String,
+    notice_binding: ButtonBinding,
+    notice_origin: Key,
+    observations: Option<Box<observations::Observations>>,
     binding: ButtonBinding,
     records: Vec<Record>,
     rows: Rows,
+    peer: ledger::Peer,
+    holdings: Option<TextSnapshot>,
     first: u64,
     selected: Option<usize>,
     summary: Option<TextSnapshot>,
+    metrics: Option<[String; 3]>,
     detail: Option<TextSnapshot>,
 }
 
@@ -201,7 +227,10 @@ impl Life {
     }
 
     fn advance_rows(&mut self) {
-        self.first += u64::try_from(self.records.len()).expect("Life record count") + 1;
+        let extra = self.observations.take().map_or(0, |o| o.rows.items().len());
+        self.first += u64::try_from(self.records.len() + self.peer.records.len() + extra)
+            .expect("Life record count")
+            + 1;
     }
 
     fn discard_view(&mut self) {
@@ -209,7 +238,10 @@ impl Life {
         self.data = None;
         self.records = Vec::new();
         self.rows = Rows::default();
+        self.peer = ledger::Peer::default();
+        self.holdings = None;
         self.summary = None;
+        self.metrics = None;
         self.detail = None;
         self.selected = None;
         self.binding = ButtonBinding::default();
@@ -231,10 +263,19 @@ impl Life {
             return;
         };
         let mutation = match (change, self.panel) {
-            (Change::Add, Panel::Entries) => Mutation::Add(
-                self.kind,
-                self.drafts.get(&self.kind).cloned().unwrap_or_default(),
-            ),
+            (Change::Add(kind), Panel::Entries) if self.accepts_entry(kind) => {
+                Mutation::Add(kind, self.drafts.get(&kind).cloned().unwrap_or_default())
+            }
+            (Change::Delete(id), Panel::Entries) if self.ledger() => {
+                let Some(op) = self.deletion(id) else { return };
+                Mutation::Apply(op)
+            }
+            (Change::DismissObservation(id), Panel::Entries) if self.ledger() => {
+                let Some(item) = self.observations.as_ref().and_then(|rows| rows.get(id)) else {
+                    return;
+                };
+                Mutation::Apply(Operation::Dismiss(item.id.clone()))
+            }
             (Change::Selected, _) => {
                 let Some(op) = self
                     .selected
@@ -244,10 +285,17 @@ impl Life {
                 };
                 Mutation::Apply(op)
             }
-            (Change::Access, Panel::Privacy) => Mutation::Access {
-                finance: self.kind.finance(),
-            },
-            (Change::Amounts, Panel::Privacy) if self.kind.finance() => Mutation::Amounts,
+            (Change::Access, panel) if panel == Panel::Privacy || cfg!(target_os = "macos") => {
+                Mutation::Access {
+                    finance: self.kind.finance(),
+                }
+            }
+            (Change::Amounts, panel)
+                if self.kind.finance()
+                    && (panel == Panel::Privacy || cfg!(target_os = "macos")) =>
+            {
+                Mutation::Amounts
+            }
             _ => return,
         };
         let path = path.to_owned();
@@ -270,7 +318,9 @@ impl Life {
             edit(Command::Saved(change, result))
         }) {
             self.pending = Pending::Saving;
-            self.notice.clear();
+            if !matches!(change, Change::DismissObservation(_)) {
+                self.notice.clear();
+            }
             self.binding = ButtonBinding::default();
         }
     }
@@ -366,32 +416,79 @@ impl Sidebar {
             }
             Panel::Privacy => Vec::new(),
         };
+        let observations = if life.ledger() && self.dock.library.writable {
+            data.insights(&self.life_tasks(), now)
+        } else {
+            Vec::new()
+        };
         let life = &mut self.dock.life;
         life.advance_rows();
-        life.rows = Rows::new((life.first..).zip(&records).map(|(id, item)| {
+        let ledger = life.ledger();
+        let writable = self.dock.library.writable;
+        let rows = Rows::new((life.first..).zip(&records).map(|(id, item)| {
             let row = Item::new(id, item.title.as_str());
-            if item.detail.is_empty() {
+            if ledger {
+                ledger::item(row, item, writable)
+            } else if item.detail.is_empty() {
                 row
             } else {
                 row.detail(item.detail.lines().next().unwrap_or_default())
             }
         }))
         .expect("unique Life rows");
+        life.rows = if ledger {
+            rows.with_cells(52, ledger::cell)
+        } else {
+            rows
+        };
         life.selected = None;
         life.binding = ButtonBinding::default();
         life.detail = None;
         life.records = records;
+        life.peer = life.peer_ledger(&data, now, writable);
+        if !observations.is_empty() {
+            let offset =
+                u64::try_from(life.records.len() + life.peer.records.len()).expect("record count");
+            life.observations = Some(Box::new(observations::Observations::new(
+                life.first + offset,
+                observations,
+            )));
+        }
+        life.holdings = (writable
+            && life.peer_kind().is_some()
+            && !data.finance.holdings.is_empty())
+        .then(|| {
+            let mut labels = TextBuffer::default();
+            for (index, holding) in data.finance.holdings.iter().enumerate() {
+                if index != 0 {
+                    labels.push("   ");
+                }
+                labels.push(&holding.label());
+            }
+            labels.snapshot().start_at_top(true)
+        });
+        life.metrics = None;
+        if !cfg!(target_os = "macos") && !matches!(life.panel, Panel::Entries | Panel::Privacy) {
+            life.summary = None;
+            return;
+        }
+        let totals = if finance {
+            finance::summary_at(&data, now)
+        } else {
+            health::summary(&data)
+        };
+        life.metrics = Some(totals.values);
         if life.panel != Panel::Entries {
             life.summary = None;
             return;
         }
         let mut summary = TextBuffer::default();
-        let totals = if finance {
-            finance::summary(&data)
-        } else {
-            health::summary(&data)
-        };
-        summary.push(&totals);
+        if life.kind == Kind::Csv {
+            summary.push(CSV_HELP);
+            life.summary = Some(summary.snapshot().start_at_top(true));
+            return;
+        }
+        summary.push(&totals.line);
         if finance {
             summary.push("\n");
             summary.push(bruhs_models::finance_copy::USD_NOTE);

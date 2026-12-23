@@ -284,3 +284,201 @@ fn relay_changed_profile_blocks_replay_until_fresh_read() {
     assert_eq!(field(&ui), OLD);
     assert!(rx.try_recv().is_err());
 }
+
+#[test]
+fn relay_return_uses_current_foreground_address_and_needs_confirmation() {
+    let (mut ui, rx) = setup(Some(OLD), Ok(()));
+    let stale = press(&ui, "relay-enter-token");
+    assert!(ui.input(ADDRESS, Input::Edit(NEW.into())));
+    ui.dispatch(stale);
+    ui.set_active(false);
+    let _ = ui.input(ADDRESS, Input::Activate);
+    ui.set_active(true);
+    assert!(rx.try_recv().is_err());
+    assert!(
+        ui.input(ADDRESS, Input::Activate),
+        "Return did not request relay token entry"
+    );
+    assert_eq!(rx.try_recv().unwrap(), "present");
+    finish(&mut ui);
+    assert_eq!(rx.try_recv().unwrap(), "entered");
+    assert!(review(&ui).contains(NEW));
+    assert!(ui.input("relay-cancel", Input::Activate));
+    assert_eq!(field(&ui), NEW);
+    assert!(ui.input(ADDRESS, Input::Cancel));
+    assert!(ui.node("private-relay").is_some());
+    assert!(ui.take_requests().is_empty());
+    assert!(rx.try_recv().is_err());
+}
+
+#[test]
+fn relay_review_uses_the_canonical_origin_before_secure_entry() {
+    let profile = Profile {
+        origin: None,
+        present: Arc::new(|address| {
+            assert_eq!(address, NEW, "relay review used an unnormalized address");
+            let save: Save = Box::new(|| panic!("unexpected save"));
+            Ok(Box::new(move || Ok(Some(save))))
+        }),
+        clear: Arc::new(|| panic!("no saved profile")),
+    };
+    let mut ui = open(Arc::new(move || Ok(profile.clone())));
+    finish(&mut ui);
+    assert!(ui.input(ADDRESS, Input::Edit(" https://NEW.invalid:443/ ".into())));
+    assert!(ui.input("relay-enter-token", Input::Activate));
+    finish(&mut ui);
+    let text = review(&ui);
+    assert!(text.starts_with(&format!("{NEW}\n")));
+    assert!(!text.contains(":443"));
+    assert!(ui.input("relay-cancel", Input::Activate));
+    assert!(ui.take_requests().is_empty());
+}
+
+#[test]
+fn relay_compact_entry_preserves_named_field_errors_and_reachable_actions() {
+    let profile = Profile {
+        origin: Some(OLD.into()),
+        present: Arc::new(|_| panic!("invalid address presented a token sheet")),
+        clear: Arc::new(|| panic!("unexpected removal")),
+    };
+    let app = Paired::new(|| panic!("unexpected lookup"))
+        .with_pairing(|_| panic!("unexpected pairing"))
+        .with_relay(Arc::new(move || Ok(profile.clone())));
+    let mut ui = Session::with_scroll_areas(app, 320., 260.);
+    assert!(ui.input("advanced", Input::Activate));
+    assert!(ui.input("private-relay", Input::Activate));
+    finish(&mut ui);
+    let name = ui.node(ADDRESS).unwrap().control.accessibility_label();
+    assert_eq!(
+        name,
+        Some("HTTPS relay address"),
+        "relay field announced a placeholder instead of its purpose"
+    );
+    assert!(ui.input(ADDRESS, Input::Edit("https://bad.invalid/path".into())));
+    assert!(ui.input("relay-enter-token", Input::Activate));
+    let error = ui.node("relay-error").unwrap();
+    assert!(matches!(&error.control,Control::Label{style:Some(style),..} if style.wrap_label));
+    let form = ui
+        .scroll_areas()
+        .iter()
+        .find(|s| Some(s.key) == error.scroll)
+        .expect("scrollable relay form");
+    assert!(form.content_height > form.viewport.height);
+    for id in [ADDRESS, "relay-enter-token", "relay-remove"] {
+        let node = ui.node(id).unwrap();
+        assert_eq!(node.scroll, Some(form.key));
+        assert!(node.bounds.height >= 44.);
+        assert!(node.bounds.y + node.bounds.height <= form.content_height + 1.);
+    }
+    assert!(ui.take_requests().is_empty());
+}
+
+#[test]
+fn relay_regular_tablet_keeps_the_address_next_to_the_instructions() {
+    let (mut ui, rx) = setup(Some(OLD), Ok(()));
+    ui.resize(834., 810.);
+    let help = ui.node("relay-help").unwrap();
+    let field = ui.node(ADDRESS).unwrap();
+    assert!(
+        help.bounds.height <= 220.,
+        "The relay help pushes the address down to the keyboard"
+    );
+    assert!(field.bounds.y >= help.bounds.y + help.bounds.height);
+    assert!(field.bounds.y - help.bounds.y - help.bounds.height <= 48.);
+    assert!(field.bounds.height >= 44.);
+    assert!(ui.node("relay-remove").unwrap().bounds.y < 540.);
+    assert!(rx.try_recv().is_err());
+}
+
+#[test]
+fn relay_address_and_actions_stay_in_place_while_correcting_an_invalid_origin() {
+    for (width, height) in [(402., 480.), (834., 810.)] {
+        let (mut ui, rx) = setup(Some(OLD), Ok(()));
+        ui.resize(width, height);
+        let frames = |ui: &Session<Paired>| {
+            [ADDRESS, "relay-enter-token", "relay-remove"].map(|k| ui.node(k).unwrap().bounds)
+        };
+        let initial = frames(&ui);
+        assert!(ui.input(ADDRESS, Input::Edit("https://bad.invalid/path".into())));
+        assert!(ui.input("relay-enter-token", Input::Activate));
+        let error = ui.node("relay-error").unwrap().bounds;
+        assert_eq!(ui.take_focus(), Some(ADDRESS));
+        assert_eq!(
+            frames(&ui),
+            initial,
+            "Relay validation moved the focused address"
+        );
+        assert!(error.height > 0. && error.y + error.height <= initial[0].y);
+        assert!(ui.input(ADDRESS, Input::Edit(NEW.into())));
+        assert!(ui.node("relay-error").is_none());
+        assert_eq!(frames(&ui), initial);
+        assert!(rx.try_recv().is_err());
+    }
+}
+
+#[test]
+fn relay_rejected_submission_announces_a_safe_correction_once() {
+    let (mut ui, rx) = setup(Some(OLD), Ok(()));
+    ui.take_announcements();
+    assert!(ui.input(ADDRESS, Input::Edit("https://bad.invalid/path".into())));
+    assert!(ui.take_announcements().is_empty());
+    assert!(ui.input("relay-enter-token", Input::Activate));
+    assert_eq!(
+        ui.take_announcements(),
+        [issue(Error::Address)],
+        "The relay error was silent"
+    );
+    assert!(ui.input(ADDRESS, Input::Edit(NEW.into())));
+    assert!(ui.take_announcements().is_empty());
+    assert!(rx.try_recv().is_err());
+}
+
+#[test]
+fn relay_validation_preserves_the_address_when_the_keyboard_leaves_little_space() {
+    for (width, height) in [(402., 440.), (350., 420.), (320., 350.)] {
+        let (mut ui, rx) = setup(Some(OLD), Ok(()));
+        ui.resize(width, height);
+        let original = ui.node(ADDRESS).unwrap().bounds;
+        assert!(ui.input(ADDRESS, Input::Edit("https://bad.invalid/path".into())));
+        assert!(ui.input("relay-enter-token", Input::Activate));
+        let field = ui.node(ADDRESS).unwrap().bounds;
+        assert!(
+            (field.y - original.y).abs() <= 1.,
+            "Relay validation displaced the address in the compact form at {width}x{height}"
+        );
+        let warning = ui.node("relay-error").unwrap().bounds;
+        assert!(warning.height > 0. && warning.y + warning.height <= field.y);
+        assert!(ui.node("relay-help").unwrap().bounds.height >= 44.);
+        assert!(rx.try_recv().is_err());
+    }
+}
+
+#[test]
+fn relay_edit_explains_the_scope_once_without_repeating_the_saved_address() {
+    let (mut ui, rx) = setup(Some(OLD), Ok(()));
+    ui.resize(834., 810.);
+    let help = |ui: &Session<Paired>| {
+        let Control::Document { text, .. } = &ui.node("relay-help").unwrap().control else {
+            panic!("expected selectable relay explanation")
+        };
+        let copy = text.text();
+        assert!(
+            !copy.contains(OLD),
+            "Saved relay address displaced the privacy explanation"
+        );
+        for part in [
+            "connection addresses",
+            "timing",
+            "all paired computers",
+            "Keychain",
+        ] {
+            assert!(copy.contains(part), "missing disclosure about {part}");
+        }
+    };
+    help(&ui);
+    assert_eq!(field(&ui), OLD);
+    assert!(ui.input(ADDRESS, Input::Edit("https://bad.invalid/path".into())));
+    assert!(ui.input("relay-enter-token", Input::Activate));
+    help(&ui);
+    assert!(rx.try_recv().is_err());
+}

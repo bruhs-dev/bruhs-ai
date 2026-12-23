@@ -1461,23 +1461,22 @@ fn project_panel(home: &Path, runtime: &tokio::runtime::Runtime, app: Arc<AppSta
     assert!(ui.input("panel-files-list", Input::Open(src)));
     complete_folder_read(&mut ui);
     assert!(!ui.input("panel-files-list", Input::Open(outside)));
-    assert_eq!(
-        ui.node("panel-path").expect("panel-path").control.name(),
-        "src"
-    );
+    let path = ui.node("panel-path").expect("panel-path");
+    assert_eq!(path.control.name(), "src");
     let file = item(&ui, "panel-files-list", "demo.rs");
     assert!(ui.input("panel-files-list", Input::Open(file)));
     complete_folder_read(&mut ui);
     assert_eq!(text(&ui, "panel-content"), "fn changed() { /* 🍊 */ }\n");
     let draft = ui.node("draft").expect("draft").bounds;
-    let content = ui.node("panel-content").expect("panel-content").bounds;
-    assert!(draft.x + draft.width <= content.x);
-    assert_eq!(content.x, 749.);
-    ui.resize(800., 740.);
-    assert_eq!(
-        ui.node("panel-content").expect("panel-content").bounds.x,
-        617.
-    );
+    let inset = if cfg!(target_os = "macos") { 0. } else { 8. };
+    for (width, left) in [(1280., 741.), (800., 609.)] {
+        ui.resize(width, 740.);
+        let content = ui.node("panel-content").expect("panel-content").bounds;
+        let input = ui.node("draft").expect("draft").bounds;
+        assert!(input.x + input.width <= content.x);
+        assert_eq!(content.x, left + inset);
+        assert_eq!(content.x + content.width, width - inset);
+    }
     ui.resize(767., 740.);
     let drawer = ui.dialog_bounds().expect("narrow panel overlays chat");
     assert_eq!((drawer.x, drawer.width), (383., 384.));

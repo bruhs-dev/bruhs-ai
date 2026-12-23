@@ -879,15 +879,15 @@ impl CopyWriter {
     }
 
     pub fn notice(&self) -> View<Action> {
-        if self.failure.is_some() {
-            button("retry-copy", "Save failed, retry", Action::RetryCopy)
-        } else if self.pending.is_some() {
-            label("notice", "Saving changes…")
-        } else {
-            label(
-                "notice",
-                "Offline. Prompts, models and sidebar changes saved to copy",
-            )
+        let help = "Offline workspace copy. Task edits, saved prompts, model choices and sidebar changes are saved here. Unsent chat drafts stay in memory.";
+        match (self.failed(), self.saving()) {
+            (true, _) => button("retry-copy", "Save failed, retry", Action::RetryCopy),
+            (_, true) => label("notice", "Saving changes…"),
+            _ => label("notice", "Offline workspace copy").control_style(peel::ControlStyle {
+                text: crate::appearance::theme().body,
+                accessibility_label: Some(help.into()),
+                ..Default::default()
+            }),
         }
     }
 

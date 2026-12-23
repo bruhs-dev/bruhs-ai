@@ -154,9 +154,10 @@ fn glyph_metrics(status: Status) -> (u16, u16, f64) {
     }
 }
 
-fn chip_width(status: Status) -> u16 {
+fn chip_width(status: Status, inset: u16) -> u16 {
     let chars = u32::try_from(status.label().chars().count()).unwrap_or(u32::MAX);
-    let width = 22. + glyph_metrics(status).2 + SMALL_CHAR_WIDTH * f64::from(chars);
+    let width =
+        2. * f64::from(inset) + glyph_metrics(status).2 + SMALL_CHAR_WIDTH * f64::from(chars);
     width.ceil().to_u16_saturating()
 }
 
@@ -299,11 +300,11 @@ fn edit_detail(change: details::Change) -> Action {
 }
 
 impl Board {
-    fn chips(&self, key: u64, current: Status, width: u16) -> View<Action> {
+    fn chips(&self, key: u64, current: Status, width: u16, padding: u16) -> View<Action> {
         let tones = tones();
         let prose = appearance::prose();
         let accent = Rgb::from_hex(prose.palette.accent[3]);
-        let chip = |status: Status| {
+        let chip = |status: Status, width| {
             let active = status == current;
             let fill = if active {
                 overlay(tones.surface, Rgb::from_hex(prose.palette.accent[4]), 24)
@@ -315,7 +316,7 @@ impl Board {
             button(status_key(status), name, edit(Edit::Set(key, status)))
                 .background(fill)
                 .corner_radius(8)
-                .width(chip_width(status))
+                .width(width)
                 .control_style(ControlStyle {
                     text: TextStyle {
                         foreground: Some(Rgb::from_hex(prose.palette.text[1])),
@@ -324,7 +325,7 @@ impl Board {
                     svg: Some(glyph(status, glyph_color(status))),
                     preserve_svg_color: true,
                     leading: true,
-                    text_padding: Some((CHIP_INSET, 0)),
+                    text_padding: Some((padding, 0)),
                     svg_size: Some(side),
                     svg_spacing: spacing,
                     border: Some(if active {
@@ -343,9 +344,10 @@ impl Board {
         };
         let rows = chip_rows(
             width,
-            Status::all()
-                .iter()
-                .map(|&status| (chip_width(status), chip(status))),
+            Status::all().iter().map(|&status| {
+                let width = chip_width(status, padding);
+                (width, chip(status, width))
+            }),
         );
         let count = u16::try_from(rows.len()).unwrap_or(u16::MAX);
         let height = count * (CHIP_HEIGHT + CHIP_GAP) - CHIP_GAP;
@@ -362,7 +364,12 @@ impl Board {
         let theme = appearance::theme();
         let prose = appearance::prose();
         let tones = tones();
-        let content = width.saturating_sub(WIDTH - CONTENT);
+        let (padding, chip_inset) = if cfg!(target_os = "macos") && !self.docked && width < 336 {
+            (6, 5)
+        } else {
+            (PAD, CHIP_INSET)
+        };
+        let content = width.saturating_sub(2 + 2 * padding);
         let status = task.status();
         let priority = task.priority.parse().unwrap_or(Priority::None);
         let input_style = |multiline| {
@@ -410,9 +417,9 @@ impl Board {
             spacer().width(TEXT_INSET),
         ])
         .gap(0)
-        .padding_xy(PAD - TEXT_INSET, 12)
+        .padding_xy(padding - TEXT_INSET, 12)
         .height(52);
-        let mut body = vec![self.chips(key, status, content)];
+        let mut body = vec![self.chips(key, status, content, chip_inset)];
         body.push(field(
             field_label("task-detail-title-label", "Title", &tones),
             input("task-detail-title", "Task title", &task.title, |s| {
@@ -493,10 +500,8 @@ impl Board {
             LABEL_HEIGHT + FIELD_GAP + CONTROL,
         ));
         if self.inline_planning {
-            body.push(planning(key, &task.planning, &tones));
-            if let Some((links, height)) = self.planning_links(key, task, content) {
-                body.push(inset(links).height(height));
-            }
+            let links = self.planning_links(key, task, content, PLANNING_GAP);
+            body.push(planning(key, &task.planning, &tones, links));
         } else {
             body.push(
                 inset(
@@ -518,11 +523,11 @@ impl Board {
             line(tones.ring),
             column(body)
                 .gap(SECTION_GAP)
-                .padding_xy(PAD - TEXT_INSET, PAD)
+                .padding_xy(padding - TEXT_INSET, PAD)
                 .scroll_y_fit(SCROLL)
                 .scroll_label("Task details"),
             line(tones.ring),
-            column([delete]).padding_xy(PAD, 12).height(52),
+            column([delete]).padding_xy(padding, 12).height(52),
         ])
         .gap(0)
         .background(tones.surface);
@@ -661,7 +666,12 @@ fn status_key(status: Status) -> Key {
     }
 }
 
-fn planning(owner: u64, plan: &WorkItemPlanning, tones: &Tones) -> View<Action> {
+fn planning(
+    owner: u64,
+    plan: &WorkItemPlanning,
+    tones: &Tones,
+    links: Option<(View<Action>, u16)>,
+) -> View<Action> {
     let prose = appearance::prose();
     let estimate = plan.estimate_minutes.map_or_else(
         || "No estimate".into(),
@@ -713,6 +723,27 @@ fn planning(owner: u64, plan: &WorkItemPlanning, tones: &Tones) -> View<Action> 
         edit_detail(details::Change::Plan(planning::Command::Dependencies)),
         tones,
     );
+    let dependencies = field(
+        field_label("task-dependencies-label", "Dependencies", tones),
+        dependencies,
+        CONTROL,
+    );
+    let (dependencies, dependency_height) = if let Some((links, height)) = links {
+        let gap = if plan.dependency_ids.is_empty() {
+            PLANNING_GAP
+        } else {
+            FIELD_GAP
+        };
+        let total = pair + gap + height;
+        (
+            column([dependencies, inset(links).height(height)])
+                .gap(gap)
+                .height(total),
+            total,
+        )
+    } else {
+        (dependencies, pair)
+    };
     column([
         inset(line(tones.ring)).height(1),
         column([
@@ -761,14 +792,10 @@ fn planning(owner: u64, plan: &WorkItemPlanning, tones: &Tones) -> View<Action> 
             ),
             pair,
         ),
-        field(
-            field_label("task-dependencies-label", "Dependencies", tones),
-            dependencies,
-            CONTROL,
-        ),
+        dependencies,
     ])
     .gap(PLANNING_GAP)
-    .height(1 + 18 + 28 + 2 * pair + 5 * PLANNING_GAP)
+    .height(1 + 18 + 28 + pair + dependency_height + 4 * PLANNING_GAP)
 }
 
 pub(super) fn chip_rows(

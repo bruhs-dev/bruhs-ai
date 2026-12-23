@@ -1,3 +1,5 @@
+#[path = "relay.rs"]
+mod relay;
 use super::{
     control,
     preferences::{activate, button, spoken},
@@ -16,6 +18,7 @@ use std::{
 
 pub(crate) fn enabled() -> bool {
     std::env::args().any(|v| v == "--connections")
+        || relay::enabled()
         || super::tasks::mode().is_some()
         || super::answers::mode().is_some()
         || super::terminal::mode().is_some()
@@ -54,6 +57,9 @@ fn hosts() -> Vec<Computer> {
 }
 
 pub(crate) fn app() -> Paired {
+    if relay::enabled() {
+        return relay::app();
+    }
     if let Some(mode) = super::answers::mode() {
         return super::answers::app(mode);
     }
@@ -134,6 +140,9 @@ pub(super) fn reveal(root: &UIView, key: &str) {
 }
 
 pub(crate) fn check(root: &UIView) -> Option<&'static str> {
+    if relay::enabled() {
+        return relay::check(root);
+    }
     if let Some(mode) = super::answers::mode() {
         return super::answers::check(root, mode);
     }

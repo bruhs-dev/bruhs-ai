@@ -212,3 +212,27 @@ fn apple_canvas_font_and_sharing_follow_the_current_board() {
         }
     }
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn occupied_board_explains_why_the_canvas_is_read_only_and_offers_no_retry() {
+    for width in [1200., 610., 392.] {
+        let ui = Session::new(board(false), width, 570.);
+        assert_eq!(ui.node("board-status").unwrap().control.name(), "Read only");
+        assert!(
+            ui.node(SURFACE)
+                .unwrap()
+                .control
+                .name()
+                .contains("Another window owns this board"),
+            "The canvas hides why the board is read only"
+        );
+        if width >= 582. {
+            assert_eq!(
+                ui.node("board-revision").unwrap().control.name(),
+                "Another window owns this board"
+            );
+        }
+        assert!(ui.node("board-retry-save").is_none());
+    }
+}

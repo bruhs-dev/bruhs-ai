@@ -85,6 +85,26 @@ impl Boards {
             Command::New => self.run(Tool::Action(Op::NewBoard), cx),
             Command::Back => self.run(Tool::Action(Op::AllBoards), cx),
             Command::Draw(event) => self.draw(event, cx),
+            Command::Recover {
+                fault,
+                revision,
+                op,
+            } => {
+                if !matches!(op, Op::Save | Op::SaveCopy)
+                    || !self
+                        .fault
+                        .as_ref()
+                        .is_some_and(|current| Arc::ptr_eq(current, &fault))
+                    || !self.seat.as_ref().is_some_and(|seat| {
+                        seat.writer.is_some()
+                            && !seat.saving
+                            && seat.input.editor.document().revision == revision
+                    })
+                {
+                    return;
+                }
+                self.run(Tool::Action(op), cx)
+            }
             Command::Selection(selected, op) => {
                 if !self
                     .seat
@@ -180,7 +200,7 @@ impl Boards {
         if !prompt::available(command, frozen) {
             return Err("This command is unavailable on this board.".into());
         }
-        self.notice = self.fault.clone().unwrap_or_default();
+        self.notice = self.fault.as_deref().unwrap_or_default().to_owned();
         if !self.can_replace()
             && matches!(
                 command,

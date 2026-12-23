@@ -165,10 +165,13 @@ fn csv_import_preserves_sign_and_order_and_only_projects_eight_recent_rows() {
     let listed = records(&data, Kind::Spend, 19);
     assert_eq!(listed.len(), 8);
     assert_eq!(listed[0].detail, "Category: −$1.50 USD");
-    assert_eq!(
-        records(&data, Kind::Csv, 19)[0].detail,
-        "Nothing is uploaded."
-    );
+    let imported = records(&data, Kind::Csv, 19);
+    assert_eq!(imported.len(), listed.len());
+    for (row, original) in imported.iter().zip(listed) {
+        assert_eq!(row.title, original.title);
+        assert_eq!(row.detail, original.detail);
+        assert_eq!(row.operation, original.operation);
+    }
 }
 
 #[test]
@@ -194,7 +197,7 @@ fn finance_summary_respects_currency_boundaries_time_window_and_linked_holdings(
     ledger
         .income_streams
         .extend([inactive, IncomeStream::monthly("New", 700)]);
-    assert_eq!(summary_at(&data,now), "Manual net worth JPY 123 minor units, $0.25 USD; spend, trailing 30 days $0.05 USD; expected monthly income $7.00 USD; 0 budgets, 2 income streams");
+    assert_eq!(summary_at(&data,now).line, "Manual net worth JPY 123 minor units, $0.25 USD; spend, trailing 30 days $0.05 USD; expected monthly income $7.00 USD; 0 budgets, 2 income streams");
 }
 
 #[test]

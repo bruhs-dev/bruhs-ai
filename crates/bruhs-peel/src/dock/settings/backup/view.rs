@@ -1,5 +1,8 @@
 use super::*;
+use bruhs_ui::controls::{ButtonStyle, Controls};
 use peel::{document, secure_input, TextBuffer};
+
+const CARD_INSET: u16 = 14;
 
 fn note(key: Key, text: impl Into<String>, height: u16) -> View<Action> {
     label(key, text.into())
@@ -20,6 +23,30 @@ fn message(key: Key, title: Key, text: &str) -> View<Action> {
     document(key, title, body.snapshot()).height(112)
 }
 
+fn retry_notice(error: &str, width: f64) -> View<Action> {
+    if error.len() >= 110 || error.contains('\n') {
+        return message("backup-notice", "Open backup", error);
+    }
+    let text = TextStyle {
+        foreground: Some(appearance::danger_text()),
+        ..appearance::theme().body
+    };
+    let available = (width - f64::from(2 * CARD_INSET) - 6.).max(1.);
+    let lines = text
+        .wrapped_lines(error, available, error.len())
+        .and_then(|n| u16::try_from(n).ok())
+        .unwrap_or_else(|| {
+            appearance::wrapped_lines(error, available, f64::from(text.size) * 0.65)
+        });
+    label("backup-notice", error)
+        .control_style(ControlStyle {
+            wrap_label: true,
+            text,
+            ..Default::default()
+        })
+        .height(22 * lines.max(1) + 2)
+}
+
 fn preview(data: &RestorePreview, version: &str) -> View<Action> {
     let mut text = TextBuffer::default();
     for (name, value) in model::preview_facts(data, version) {
@@ -29,11 +56,75 @@ fn preview(data: &RestorePreview, version: &str) -> View<Action> {
     document("backup-preview", "Backup contents", text.snapshot()).height(226)
 }
 
+fn caption(key: Key, title: &str) -> View<Action> {
+    label(key, title)
+        .control_style(ControlStyle {
+            text: TextStyle {
+                font: appearance::medium(),
+                ..appearance::theme().body
+            },
+            ..Default::default()
+        })
+        .height(20)
+}
+
+fn password(
+    key: Key,
+    title: Key,
+    name: Key,
+    clear: u64,
+    change: fn(SecretText) -> Action,
+) -> View<Action> {
+    column([
+        caption(title, name),
+        secure_input(key, name, clear, change).height(32),
+    ])
+    .gap(4)
+    .height(56)
+}
+
+fn action(
+    key: Key,
+    title: Key,
+    change: Change,
+    variant: ButtonStyle,
+    enabled: bool,
+) -> View<Action> {
+    let controls = appearance::controls();
+    let surface = appearance::theme().surface;
+    let button = if enabled {
+        controls.button(key, title, act(change), variant, surface)
+    } else {
+        controls.small_button_disabled(key, title, act(change), variant, surface)
+    };
+    button
+        .width(Controls::small_width(title, false) + 16)
+        .height(32)
+}
+
+fn card(rows: impl IntoIterator<Item = View<Action>>) -> View<Action> {
+    use bruhs_models::num::ToIntSaturating;
+    let content = column(rows).padding_xy(CARD_INSET, 12).gap(8);
+    let height = content.natural_height().to_u16_saturating();
+    content
+        .height(height)
+        .background(appearance::theme().surface)
+        .corner_radius(12)
+}
+
 fn option(kind: OptionKind, amount: u64, checked: bool) -> View<Action> {
-    let (key, caption) = match kind {
-        OptionKind::Keychain => ("backup-keychain", "backup-keychain-label"),
-        OptionKind::Audio => ("backup-audio", "backup-audio-label"),
-        OptionKind::Browsers => ("backup-browsers", "backup-browsers-label"),
+    let (key, name, value) = match kind {
+        OptionKind::Keychain => (
+            "backup-keychain",
+            "backup-keychain-label",
+            "backup-keychain-amount",
+        ),
+        OptionKind::Audio => ("backup-audio", "backup-audio-label", "backup-audio-amount"),
+        OptionKind::Browsers => (
+            "backup-browsers",
+            "backup-browsers-label",
+            "backup-browsers-amount",
+        ),
     };
     let text = format!(
         "{}  ·  {}",
@@ -42,10 +133,12 @@ fn option(kind: OptionKind, amount: u64, checked: bool) -> View<Action> {
     );
     let theme = appearance::theme();
     row([
-        label(caption, &text).control_style(ControlStyle {
-            wrap_label: true,
-            ..Default::default()
-        }),
+        column([
+            caption(name, model::option_label(kind)),
+            note(value, model::option_amount_line(kind, amount), 20),
+        ])
+        .height(42)
+        .gap(2),
         appearance::controls()
             .switch(
                 key,
@@ -59,7 +152,7 @@ fn option(kind: OptionKind, amount: u64, checked: bool) -> View<Action> {
     ])
     .gap(6)
     .center_items()
-    .height(40)
+    .height(64)
 }
 
 impl Ask {
@@ -174,12 +267,27 @@ impl Page {
                 body.push(message(key, title, value));
             }
         }
+        let creating = self
+            .overview
+            .as_ref()
+            .is_some_and(|data| data.supported && data.staged.is_none());
+        let title = if creating {
+            caption("backup-make-title", model::MAKE_GROUP)
+        } else {
+            heading("backup-title", model::BACKUP_TITLE)
+        };
         body.push(
             row([
-                heading("backup-title", model::BACKUP_TITLE),
-                button("backup-refresh", "Refresh", act(Change::Refresh)).width(96),
+                title,
+                action(
+                    "backup-refresh",
+                    "Refresh",
+                    Change::Refresh,
+                    ButtonStyle::Outline,
+                    true,
+                ),
             ])
-            .height(30)
+            .height(32)
             .center_items(),
         );
         match &self.overview {
@@ -218,7 +326,13 @@ impl Page {
         body.push(note(
             "backup-description",
             model::BACKUP_DESCRIPTION,
-            if width < 410. { 80 } else { 42 },
+            if width < 410. {
+                60
+            } else if width < 570. {
+                42
+            } else {
+                22
+            },
         ));
         if let Some(last) = data.last {
             body.push(note("backup-last", model::last_backup_line(&last), 42));
@@ -226,90 +340,139 @@ impl Page {
         if let Some(line) = model::outside_roots_line(&data.outside_roots) {
             body.push(message("backup-outside", "Excluded folders", &line));
         }
-        body.push(heading("backup-make-title", model::MAKE_GROUP).height(26));
-        body.push(
-            column([
-                option(
-                    OptionKind::Keychain,
-                    u64::from(data.keychain_items),
-                    self.options.keychain,
-                ),
-                option(
-                    OptionKind::Audio,
-                    data.sizes.audio_bytes,
-                    self.options.audio,
-                ),
-                option(
-                    OptionKind::Browsers,
-                    data.sizes.browser_bytes,
-                    self.options.browser_profiles,
-                ),
-            ])
-            .height(136)
-            .padding_xy(12, 8)
-            .gap(0)
-            .background(appearance::theme().surface)
-            .corner_radius(12),
-        );
         let fields = [
-            secure_input("backup-password", model::PASSWORD, self.clear, |value| {
-                act(Change::Password(value))
-            })
-            .height(34),
-            secure_input("backup-again", model::PASSWORD_AGAIN, self.clear, |value| {
-                act(Change::Again(value))
-            })
-            .height(34),
+            password(
+                "backup-password",
+                "backup-password-label",
+                model::PASSWORD,
+                self.clear,
+                |value| act(Change::Password(value)),
+            ),
+            password(
+                "backup-again",
+                "backup-again-label",
+                "Confirm password",
+                self.clear,
+                |value| act(Change::Again(value)),
+            ),
         ];
-        if width < 410. {
-            body.extend(fields);
+        let compact = width < 410.;
+        let fields = if compact {
+            column(fields).gap(8).height(120)
         } else {
-            body.push(row(fields).gap(8).height(34));
-        }
+            row(fields).gap(12).height(56)
+        };
         let hint = if self.password.is_empty() || self.again.is_empty() {
             model::PASSWORD_HINT
         } else {
             self.error().unwrap_or(model::PASSWORD_HINT)
         };
-        body.extend([
-            note("backup-hint", hint, 40),
-            button("backup-make", model::MAKE_BACKUP, act(Change::Choose(true)))
-                .enabled(self.error().is_none())
-                .height(34),
-            heading("backup-restore-title", model::RESTORE_GROUP).height(26),
-            button(
-                "backup-choose",
-                model::CHOOSE_FILE,
-                act(Change::Choose(false)),
-            )
-            .height(34),
-        ]);
+        let hint_height = if compact {
+            60
+        } else if width < 575. {
+            42
+        } else {
+            22
+        };
+        let options = column([
+            option(
+                OptionKind::Keychain,
+                u64::from(data.keychain_items),
+                self.options.keychain,
+            ),
+            option(
+                OptionKind::Audio,
+                data.sizes.audio_bytes,
+                self.options.audio,
+            ),
+            option(
+                OptionKind::Browsers,
+                data.sizes.browser_bytes,
+                self.options.browser_profiles,
+            ),
+        ])
+        .gap(0);
+        let make = action(
+            "backup-make",
+            model::MAKE_BACKUP,
+            Change::Choose(true),
+            ButtonStyle::Primary,
+            self.error().is_none(),
+        );
+        body.push(card([
+            options,
+            fields,
+            note("backup-hint", hint, hint_height),
+            make,
+        ]));
+        body.push(caption("backup-restore-title", model::RESTORE_GROUP).padding_xy(CARD_INSET, 0));
+        let mut restore = Vec::new();
         if let Some(file) = &self.source {
-            body.push(message(
-                "backup-file",
-                "Selected backup",
-                &file.display().to_string(),
-            ));
-            body.push(
-                secure_input("backup-unlock", "Backup password", self.clear, |value| {
-                    act(Change::Unlock(value))
-                })
-                .height(34),
+            let name = file
+                .file_name()
+                .unwrap_or(file.as_os_str())
+                .to_string_lossy();
+            let choose = action(
+                "backup-choose",
+                "Change file",
+                Change::Choose(false),
+                ButtonStyle::Outline,
+                true,
+            );
+            let selected = label("backup-file", name.into_owned()).control_style(ControlStyle {
+                truncate_tail: true,
+                text: appearance::theme().secondary,
+                ..Default::default()
+            });
+            if width < 348. {
+                restore.extend([choose.height(34), selected.height(22)]);
+            } else {
+                restore.push(
+                    row([choose.width(116), selected])
+                        .gap(8)
+                        .center_items()
+                        .height(34),
+                );
+            }
+            restore.push(
+                password(
+                    "backup-unlock",
+                    "backup-unlock-label",
+                    model::PASSWORD,
+                    self.clear,
+                    |value| act(Change::Unlock(value)),
+                )
+                .width(320),
             );
             let valid = model::validate_password(self.open_password.expose());
             if let Err(message) = valid {
                 if !self.open_password.is_empty() {
-                    body.push(note("backup-unlock-error", message, 40));
+                    restore.push(note("backup-unlock-error", message, 40));
                 }
             }
-            body.push(
-                button("backup-open", model::OPEN_BACKUP, act(Change::Open))
-                    .enabled(valid.is_ok())
-                    .height(34),
+            restore.push(action(
+                "backup-open",
+                "Preview backup",
+                Change::Open,
+                ButtonStyle::Primary,
+                valid.is_ok(),
+            ));
+            if let Some(error) = &self.open_error {
+                restore.push(retry_notice(error, width));
+            }
+        } else {
+            let choose = action(
+                "backup-choose",
+                model::CHOOSE_FILE,
+                Change::Choose(false),
+                ButtonStyle::Outline,
+                true,
             );
+            restore.push(choose);
         }
+        body.push(card(restore));
         if let Some(set) = data.pre_restores.get(self.index) {
-            body.push(heading("backup-kept", model::KEPT_GROUP).height(26));
+            body.push(caption("backup-kept", model::KEPT_GROUP));
             let total = data.pre_restores.len();
             if total > 1 {
                 body.push(
@@ -328,24 +491,46 @@ impl Page {
                     .height(32),
                 );
             }
-            body.push(note("backup-kept-info", model::pre_restore_line(set), 44));
             let stamp = &set.stamp;
+            let put_back = action(
+                "backup-put-back",
+                model::PUT_BACK,
+                Change::Kept(stamp.clone(), false),
+                ButtonStyle::Outline,
+                !self.blocked.contains(stamp),
+            );
+            let delete = action(
+                "backup-delete",
+                model::DELETE,
+                Change::Kept(stamp.clone(), true),
+                ButtonStyle::Outline,
+                true,
+            );
+            let stacked = width < 590.;
+            let info_height = if width < 410. { 68 } else { 44 };
+            let info = column([
+                note(
+                    "backup-kept-info",
+                    model::pre_restore_title(set),
+                    info_height - 22,
+                ),
+                note("backup-kept-size", model::format_bytes(set.bytes), 22),
+            ])
+            .gap(0)
+            .height(info_height);
+            let actions = row([put_back, delete]).gap(8).height(32);
+            let card = if stacked {
+                column([info, actions]).gap(8).height(info_height + 64)
+            } else {
+                row([info, actions.width(196)])
+                    .gap(8)
+                    .height(info_height + 24)
+                    .center_items()
+            };
             body.push(
-                row([
-                    button(
-                        "backup-put-back",
-                        model::PUT_BACK,
-                        act(Change::Kept(stamp.clone(), false)),
-                    )
-                    .enabled(!self.blocked.contains(stamp)),
-                    button(
-                        "backup-delete",
-                        model::DELETE,
-                        act(Change::Kept(stamp.clone(), true)),
-                    ),
-                ])
-                .gap(8)
-                .height(34),
+                card.padding_xy(CARD_INSET, 12)
+                    .background(appearance::theme().surface)
+                    .corner_radius(12),
             );
         }
     }

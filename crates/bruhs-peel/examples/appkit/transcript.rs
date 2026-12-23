@@ -16,6 +16,31 @@ use std::{
     time::{Duration, Instant},
 };
 
+fn click_disclosure(window: &objc2_app_kit::NSWindow, button: &NSButton) {
+    use objc2_app_kit::{NSEvent, NSEventModifierFlags, NSEventType};
+    let frame = button.bounds();
+    let point = button.convertPoint_toView(
+        NSPoint::new(frame.size.width - 6., frame.size.height / 2.),
+        None,
+    );
+    let hit = window
+        .contentView()
+        .expect("content")
+        .hitTest(point)
+        .expect("activity hit");
+    assert!(
+        hit.isDescendantOf(button),
+        "the chevron at {point:?} must hit the disclosure"
+    );
+    let mouse = |kind| {
+        NSEvent::mouseEventWithType_location_modifierFlags_timestamp_windowNumber_context_eventNumber_clickCount_pressure(
+            kind, point, NSEventModifierFlags::empty(), 0., window.windowNumber(), None, 1, 1, 1.,
+        ).expect("disclosure click")
+    };
+    window.postEvent_atStart(&mouse(NSEventType::LeftMouseUp), true);
+    window.sendEvent(&mouse(NSEventType::LeftMouseDown));
+}
+
 #[derive(Default)]
 struct Stream {
     events: VecDeque<Event>,
@@ -77,6 +102,7 @@ struct Driver {
     root: bruhs_os::temp::TempDir,
     output: PathBuf,
     scene: String,
+    thinking_y: std::sync::OnceLock<f64>,
     deadline: Instant,
 }
 
@@ -103,7 +129,11 @@ impl Driver {
         assert!(Instant::now() < self.deadline, "stalled at {i}");
         let window = test_window();
         let w = &*window;
-        let width = self.scene.trim_end_matches("-tail");
+        let automatic = self.scene.ends_with("-auto");
+        let width = self
+            .scene
+            .trim_end_matches("-tail")
+            .trim_end_matches("-auto");
         let save = |name: &str| capture(w, &self.output, &format!("general-{width}-{name}"));
         if i == 0 {
             replace(&draft(w), "Review the fruit counter.");
@@ -154,6 +184,11 @@ impl Driver {
             1 => {
                 assert!(jump.isHidden());
                 if !long {
+                    let pending = control(w, "working-thinking");
+                    let frame = pending.convertRect_toView(pending.bounds(), Some(&view));
+                    self.thinking_y
+                        .set(frame.origin.y)
+                        .expect("one pending turn");
                     save("pending");
                 }
                 emit([
@@ -177,6 +212,14 @@ impl Driver {
                 );
                 if !long {
                     save("progress");
+                    let thought = action("Thought process, expand activity");
+                    let frame = thought.convertRect_toView(thought.bounds(), Some(&view));
+                    let previous = self.thinking_y.get().expect("pending row");
+                    println!("First response {frame:?}, pending y={previous}");
+                    assert!(
+                        (frame.origin.y - previous).abs() <= 6.,
+                        "Thinking jumped when the reply began"
+                    );
                 }
                 emit([
                     Event::Output {
@@ -206,11 +249,13 @@ impl Driver {
                     return Some(6);
                 }
                 save("activity");
-                let wrap = label("wrap-snippet-0");
-                press(w, "wrap-snippet-0");
-                assert_ne!(label("wrap-snippet-0"), wrap);
-                press(w, "wrap-snippet-0");
-                assert_eq!(label("wrap-snippet-0"), wrap);
+                if !automatic {
+                    let wrap = label("wrap-snippet-0");
+                    press(w, "wrap-snippet-0");
+                    assert_ne!(label("wrap-snippet-0"), wrap);
+                    press(w, "wrap-snippet-0");
+                    assert_eq!(label("wrap-snippet-0"), wrap);
+                }
                 emit([
                     Event::Output {
                         id: "check".into(),
@@ -230,18 +275,27 @@ impl Driver {
                 assert!(text.contains(title));
                 let result = action("Used Tool result (failed), expand activity");
                 assert!(!result.isAccessibilityExpanded());
-                let right = result.frame().origin.x + result.frame().size.width;
+                let frame = result.frame();
+                let right = frame.origin.x + frame.size.width;
+                let inset = view.textContainerInset().width;
+                let edge = view.bounds().size.width - inset;
+                println!("Activity target {frame:?}, reading edge {edge}, inset {inset}");
                 assert!(
-                    (view.bounds().size.width - right).abs() < 56.,
-                    "narrow disclosure target {:?} in {:?}",
-                    result.frame(),
-                    view.bounds()
+                    (edge - right).abs() < 16.,
+                    "disclosure does not reach the reading edge"
                 );
+                assert!(frame.size.width > (edge - inset) * 0.7);
                 assert!(view
                     .accessibilityChildren()
                     .is_some_and(|children| children.iter().any(|child| child
                         .downcast_ref::<NSButton>()
                         .is_some_and(|b| std::ptr::eq(b, &*result)))));
+                if automatic {
+                    assert!(w.makeFirstResponder(Some(&view)));
+                    view.setSelectedRange(select());
+                    emit([Event::Done]);
+                    return Some(5);
+                }
                 assert!(result.accessibilityPerformPress());
                 let expanded = action("Used Tool result (failed), collapse activity");
                 assert!(expanded.isAccessibilityExpanded());
@@ -255,8 +309,25 @@ impl Driver {
                     .string()
                     .to_string()
                     .contains("A follow-up check failed."));
+                let closed = action("Used Tool result (failed), expand activity");
+                click_disclosure(w, &closed);
+                assert!(view
+                    .string()
+                    .to_string()
+                    .contains("A follow-up check failed."));
+                let opened = action("Used Tool result (failed), collapse activity");
+                assert!(opened.isAccessibilityExpanded() && opened.accessibilityPerformPress());
+                assert!(!view
+                    .string()
+                    .to_string()
+                    .contains("A follow-up check failed."));
                 let group = action("Read 1 file, ran 1 command and used 1 tool, collapse activity");
                 assert!(group.isAccessibilityExpanded());
+                println!(
+                    "Work summary {width} {:?}, text inset {inset}",
+                    group.frame()
+                );
+                assert!(group.frame().size.height <= 28., "work summary wrapped");
                 assert!(group.accessibilityPerformPress());
                 assert!(!view.string().to_string().contains(title));
                 save("collapsed");
@@ -292,6 +363,25 @@ impl Driver {
                 assert_eq!(label("title"), hint);
                 assert_eq!(title.toolTip().expect("title tooltip").to_string(), hint);
                 save("done");
+                let summary = if automatic {
+                    "Read 1 file, ran 1 command and used 1 tool, expand activity"
+                } else {
+                    "Read 1 file, ran 1 command and used 1 tool, collapse activity"
+                };
+                assert_eq!(action(summary).isAccessibilityExpanded(), !automatic);
+                let thought = action("Thought process, expand activity").frame();
+                let work = action(summary).frame();
+                let separation = work.origin.y - thought.origin.y;
+                println!("Completed heading separation {separation} pt");
+                assert!(
+                    (32. ..=36.).contains(&separation),
+                    "activity row spacing {separation}"
+                );
+                let threads = control(w, "threads")
+                    .downcast::<objc2_app_kit::NSTableView>()
+                    .expect("threads");
+                assert_eq!(threads.selectedRow(), 0, "the latest turn must be first");
+                assert_eq!(text.contains("Used Tool result (failed)"), !automatic);
                 super::turns::hover_reply(w, "The total is seven");
                 for name in ["Copy response", "Export reply", "Fork from this response"] {
                     let button = action(name);
@@ -374,6 +464,9 @@ pub(super) fn run(output: PathBuf, scene: String) -> std::io::Result<()> {
     let root = bruhs_os::temp::tempdir()?;
     let path = root.path().join("desktop-state.json");
     let mut threads = vec![];
+    let updated = bruhs_models::EpochMs::now()
+        .as_millis()
+        .saturating_sub(1_000);
     for (i, name) in ["", "Orchard", "Harbor"].into_iter().enumerate() {
         let folder = root
             .path()
@@ -382,7 +475,7 @@ pub(super) fn run(output: PathBuf, scene: String) -> std::io::Result<()> {
         threads.push(serde_json::json!({"id":format!("native-thread-{i:06}"),
             "title":(["New thread","Review release","Check logs"][i]),
             "project_name":name,"project_path":folder.canonicalize()?,"model_id":DEFAULT_AGENT_MODEL,
-            "permission_mode":"default","updated_at_ms":4_102_444_800_000_i64,"pinned":false,"messages":[]}));
+            "permission_mode":"default","updated_at_ms":updated,"pinned":false,"messages":[]}));
     }
     fs::write(&path,serde_json::json!({"threads":threads,"permission_mode":"default","current_model":DEFAULT_AGENT_MODEL}).to_string())?;
     let files = FileStore::new(|_, _| unreachable!(), |_| false)
@@ -410,6 +503,7 @@ pub(super) fn run(output: PathBuf, scene: String) -> std::io::Result<()> {
         root,
         output,
         scene,
+        thinking_y: std::sync::OnceLock::new(),
         deadline: Instant::now() + Duration::from_secs(19),
     };
     peel::assume_key_window(true);

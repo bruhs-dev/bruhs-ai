@@ -21,8 +21,14 @@ mod dates;
 #[path = "task_planning/columns.rs"]
 mod columns;
 
+#[path = "task_planning/fit.rs"]
+mod fit;
+
 #[path = "task_planning/recurrence.rs"]
 mod recurrence;
+
+#[path = "task_planning/returning.rs"]
+pub(crate) mod returning;
 
 struct Scene {
     root: bruhs_os::temp::TempDir,

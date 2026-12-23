@@ -159,7 +159,7 @@ impl Board {
                 body.push(heading("task-planning-heading", "Planning"));
                 body.push(fields(self.selected?, &task.planning));
                 if let Some((links, height)) =
-                    self.planning_links(self.selected?, task, (width - 28.).to_u16_saturating())
+                    self.planning_links(self.selected?, task, (width - 28.).to_u16_saturating(), 6)
                 {
                     body.push(links);
                     body = vec![column(body)
@@ -402,6 +402,7 @@ impl Board {
         key: u64,
         task: &Task,
         width: u16,
+        summary_gap: u16,
     ) -> Option<(View<Action>, u16)> {
         let plan = &task.planning;
         if !cfg!(target_os = "macos")
@@ -466,10 +467,20 @@ impl Board {
                 .height(28),
             );
         }
+        let rows = u16::try_from(body.len()).expect("bounded dependency rows");
+        let mut height = rows * 28 + rows.saturating_sub(1) * 6;
+        let mut groups = Vec::new();
+        if rows > 0 {
+            groups.push(column(body).gap(6).height(height));
+        }
         let count = plan.time_block_event_ids.len();
         if count > 0 {
+            height += 34;
+            if rows > 0 {
+                height += summary_gap;
+            }
             let accent = peel::Rgb::from_hex(palette.accent[3]);
-            body.push(
+            groups.push(
                 column([label(
                     "task-focus-blocks",
                     format!("Scheduled in {count} focus block(s)"),
@@ -490,8 +501,6 @@ impl Board {
                 .height(34),
             );
         }
-        let lines = u16::try_from(body.len()).expect("bounded planning controls");
-        let height = lines * 28 + (lines - 1) * 6 + if count > 0 { 6 } else { 0 };
-        Some((column(body).gap(6).height(height), height))
+        Some((column(groups).gap(summary_gap).height(height), height))
     }
 }

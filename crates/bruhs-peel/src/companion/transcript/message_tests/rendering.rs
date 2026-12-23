@@ -391,3 +391,75 @@ fn phone_read_only_details_suspend_only_the_foreground_transcript() {
         assert!(ui.model().suspended_document().is_none());
     }
 }
+
+#[test]
+fn streaming_appends_keep_earlier_actions_and_retire_changed_recipients() {
+    let mut ui = phone(true, "Draft");
+    let mut next = streaming_reply(&mut ui);
+    let original = target(&ui, "You,").unwrap();
+    let mut tail = target(&ui, "Bruhs, streaming,").unwrap();
+    for (reference, more) in [("b", " 京都"), ("revised", " 🍊")] {
+        let reply = &mut next.messages[1];
+        reply.reference = reference.into();
+        reply.text.push_str(more);
+        reply.full_bytes = reply.text.len();
+        ui.dispatch(Action::Read(0, None, Some(Arc::new(next.clone()))));
+        assert_eq!(
+            target(&ui, "You,"),
+            Some(original),
+            "append replaced an unchanged earlier action"
+        );
+        assert!(!ui.input("history", Input::Open(tail)));
+        tail = target(&ui, "Bruhs, streaming,").unwrap();
+    }
+    assert!(ui.input("history", Input::Open(original)));
+    let quote = target(&ui, "Quote message").unwrap();
+    next.messages[1].text.push('!');
+    next.messages[1].full_bytes += 1;
+    ui.dispatch(Action::Read(0, None, Some(Arc::new(next.clone()))));
+    assert_eq!(target(&ui, "Quote message"), Some(quote));
+    next.messages[0].reference = "other".into();
+    next.messages[1].text.push('?');
+    next.messages[1].full_bytes += 1;
+    ui.dispatch(Action::Read(0, None, Some(Arc::new(next))));
+    assert!(!ui.input("history", Input::Open(quote)));
+    assert_eq!(target(&ui, "Quote message"), None);
+    let Control::Editor { value, .. } = &ui.node("message").unwrap().control else {
+        panic!("composer");
+    };
+    assert_eq!(value, "Draft");
+    assert!(ui.take_requests().is_empty());
+}
+
+#[test]
+fn completing_a_stream_keeps_prior_controls_but_refreshes_old_timestamps() {
+    let mut ui = phone(false, "");
+    let mut page = streaming_reply(&mut ui);
+    let mut transcript = Transcript::new(Arc::new(page.clone()), ThemeMode::Light, true, false);
+    let previous = transcript.menu.targets.clone();
+    let prefix = previous[0].id();
+    let stamp = previous[1].id();
+    assert!(previous[1].name.ends_with(" ago"));
+    let mut outdated = Transcript::new(Arc::new(page.clone()), ThemeMode::Light, true, false);
+    let old_stamp = Rc::make_mut(&mut outdated.menu.targets).get_mut(1).unwrap();
+    old_stamp.name = "Now".into();
+    let expired = old_stamp.id();
+    let reply = &mut page.messages[1];
+    reply.streaming = false;
+    reply.text.push_str("\n```");
+    reply.full_bytes = reply.text.len();
+    let next = Arc::new(page);
+    transcript.update(next.clone());
+    outdated.update(next);
+    let after = &transcript.menu.targets;
+    assert_eq!(
+        after[0].id(),
+        prefix,
+        "completion replaced an earlier control"
+    );
+    assert_eq!(after[1].id(), stamp);
+    assert_ne!(after[2].id(), previous[2].id());
+    assert!(!after[2].name.contains("streaming"));
+    assert_ne!(outdated.menu.targets[1].id(), expired);
+    assert_eq!(outdated.menu.targets[1].name, previous[1].name);
+}

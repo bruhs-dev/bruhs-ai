@@ -473,7 +473,8 @@ impl Inbox {
         let inline = inline_composer(bounds);
         let (editor, height) = if inline {
             let room = bounds.height.to_u16_saturating().saturating_sub(101);
-            (editor, (14 + (font_size * 6).div_ceil(5)).min(room).max(58))
+            let line = (font_size * 11).div_ceil(8);
+            (editor, (14 + line).min(room).max(58))
         } else {
             let creation = self.pages.tab == pages::Tab::Create;
             let expanded = bounds.height >= 480. || (creation && bounds.height >= 360.);

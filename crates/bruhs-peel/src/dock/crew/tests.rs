@@ -1,4 +1,5 @@
 use super::*;
+mod room;
 use bruhs_models::delivery::writer_catalog::WriterCatalog;
 use peel::{Control, Input, Session, Shortcut};
 use std::sync::{
@@ -316,20 +317,17 @@ fn room_membership_lead_and_mentions_are_reviewed_at_compact_width() {
     ui.resize(390., 720.);
     press(&mut ui, "crew-new-room");
     write(&mut ui, "crew-name", "Harvest");
-    press(&mut ui, "crew-review");
+    press(&mut ui, room::PRIMARY);
     assert!(ui.node("crew-dialog-error").is_some());
     for i in [0, 1] {
         assert!(ui.input("crew-members", Input::Open(i)));
     }
-    press(&mut ui, "crew-lead");
-    press(&mut ui, "crew-review");
-    assert!(doc(&ui, "crew-review-text").contains("Lead\nAda"));
-    confirm(&mut ui);
+    room::choose(&mut ui, 1);
+    room::submit(&mut ui, "Ada");
     assert_eq!(ui.model().dock.crew.room().unwrap().name, "Harvest");
     press(&mut ui, "crew-edit");
-    press(&mut ui, "crew-lead");
-    press(&mut ui, "crew-review");
-    confirm(&mut ui);
+    room::choose(&mut ui, 2);
+    room::submit(&mut ui, "Sol");
     assert_eq!(
         ui.model().dock.crew.room().unwrap().lead.as_deref(),
         Some("sol")
@@ -1465,3 +1463,33 @@ fn crew_creation_keeps_the_current_project_private_until_a_folder_is_chosen() {
 
 #[cfg(target_os = "macos")]
 mod creation;
+
+#[cfg(target_os = "macos")]
+#[test]
+fn room_members_expose_checks_and_the_lead_can_be_chosen_directly() {
+    let (mut ui, host) = open(data(), false);
+    press(&mut ui, "crew-new-room");
+    assert!(
+        ui.input("crew-members", Input::Check(1, true)),
+        "Room membership has no checkbox"
+    );
+    assert!(!ui.input("crew-members", Input::Check(1, true)));
+    press(&mut ui, "crew-lead");
+    let Control::List { rows, .. } = &ui.node("crew-leads").expect("Lead picker").control else {
+        panic!("expected eligible leads")
+    };
+    assert_eq!(rows.items().len(), 2);
+    assert_eq!(&*rows.items()[1].label, "Sol");
+    let id = rows.items()[1].id;
+    assert!(ui.input("crew-leads", Input::Open(id)));
+    assert_eq!(ui.take_focus(), Some("crew-lead"));
+    assert!(ui.node("crew-lead").unwrap().control.name().contains("Sol"));
+    assert!(ui.input("crew-members", Input::Check(1, false)));
+    assert!(ui
+        .node("crew-lead")
+        .unwrap()
+        .control
+        .name()
+        .contains(NO_LEAD));
+    assert!(host.writes.lock().unwrap().is_empty());
+}

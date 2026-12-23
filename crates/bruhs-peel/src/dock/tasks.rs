@@ -628,7 +628,10 @@ impl Sidebar {
             return;
         }
         let start = board.items.len();
-        let dragged = matches!(event, Edit::Drop(..));
+        let dragged = match &event {
+            Edit::Drop(key, _) => Some(*key),
+            _ => None,
+        };
         let from = match event {
             Edit::Midnight => return self.arm_task_dates(cx),
             Edit::Handoff(change) => return self.handoff(change, cx),
@@ -810,7 +813,9 @@ impl Sidebar {
                 start
             }
             Edit::Set(key, status) | Edit::Drop(key, status) => {
-                if board.visible_in(key).is_none() && (dragged || board.selected != Some(key)) {
+                if board.visible_in(key).is_none()
+                    && (dragged.is_some() || board.selected != Some(key))
+                {
                     return;
                 }
                 let i = board.keys.index(key).expect("visible or selected task");
@@ -821,7 +826,7 @@ impl Sidebar {
                 let task = Arc::make_mut(&mut items[i]);
                 task.updated_at = EpochMs::now();
                 task.status = status.as_str().into();
-                if !dragged && status == Status::Done {
+                if dragged.is_none() && status == Status::Done {
                     if let Some(next) = task.next() {
                         items.push(Arc::new(next));
                     }
@@ -835,6 +840,9 @@ impl Sidebar {
         if let Some(key) = board.selected {
             if let Some(target) = board.visible_in(key) {
                 cx.select(target, key);
+                if cfg!(target_os = "macos") && dragged == Some(key) {
+                    cx.focus(target);
+                }
             }
         }
         if let Some(copy) = &mut self.workspace_copy {

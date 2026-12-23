@@ -197,3 +197,102 @@ fn dispatch_custom_workbench_key_preserves_review_and_cancellation() {
     assert_eq!(ui.take_focus(), Some("draft"));
     assert!(host.tasks.lock().unwrap().is_empty());
 }
+
+#[test]
+fn continuing_chat_reveals_the_existing_owner_page_without_reloading_its_draft() {
+    let (host, app) = fixture(BASE);
+    let mut ui = Session::new(app, 1280., 780.);
+    ui.take_requests();
+    assert!(ui.input("draft", Input::Edit("Still editing this".into())));
+    let page = |ui: &Session<Sidebar>| {
+        let Control::WebView { url, revision, .. } = &ui.node("workbench-page").unwrap().control
+        else {
+            panic!("Expected embedded Workbench")
+        };
+        (url.clone(), *revision)
+    };
+    assert!(request(&mut ui, "Workbench"));
+    assert!(ui.input("workbench-refresh", Input::Activate));
+    let original = page(&ui);
+    assert!(ui.input("workbench-chat", Input::Activate));
+    assert!(request(&mut ui, "Continue in workbench"));
+    assert!(ui.dismiss_dialog());
+    assert!(host.tasks.lock().unwrap().is_empty());
+    assert!(request(&mut ui, "Continue in workbench"));
+    submit(&mut ui);
+    assert_eq!(
+        page(&ui),
+        original,
+        "Chat handoff reloaded the owner page and discarded pending Workbench edits"
+    );
+    assert_eq!(ui.take_focus(), Some("workbench-refresh"));
+    assert!(ui.input("workbench-chat", Input::Activate));
+    assert_eq!(ui.take_focus(), Some("draft"));
+    assert_eq!(
+        ui.model().threads[&ui.model().current].draft,
+        "Still editing this"
+    );
+    assert!(request(&mut ui, "Workbench"));
+    assert_eq!(page(&ui), original);
+    assert!(ui.input("workbench-refresh", Input::Activate));
+    assert_eq!(page(&ui).1, original.1 + 1);
+    let tasks = host.tasks.lock().unwrap();
+    assert_eq!(tasks.len(), 1);
+    assert!(!tasks[0].prompt.contains("Still editing this"));
+    drop(tasks);
+}
+
+#[test]
+fn stale_refresh_cannot_discard_edits_after_workbench_is_reopened() {
+    let (host, app) = fixture(BASE);
+    let mut ui = Session::new(app, 1280., 780.);
+    assert!(request(&mut ui, "Workbench"));
+    let Control::Button { action, .. } = &ui.node("workbench-refresh").unwrap().control else {
+        panic!("Expected Refresh")
+    };
+    let queued = action.clone();
+    assert!(ui.input("workbench-chat", Input::Activate));
+    assert!(request(&mut ui, "Workbench"));
+    let revision = |ui: &Session<Sidebar>| {
+        let Control::WebView { revision, .. } = &ui.node("workbench-page").unwrap().control else {
+            panic!("Expected Workbench")
+        };
+        *revision
+    };
+    let current = revision(&ui);
+    ui.dispatch(queued);
+    assert_eq!(
+        revision(&ui),
+        current,
+        "A stale Refresh command discarded current Workbench edits"
+    );
+    assert!(ui.input("workbench-refresh", Input::Activate));
+    assert_eq!(revision(&ui), current + 1);
+    assert!(host.tasks.lock().unwrap().is_empty());
+}
+
+#[test]
+fn only_the_current_owner_and_route_can_reveal_the_preserved_form() {
+    let mut room = Workbench::default();
+    let owner = format!("{BASE}#project=%2Ffixture%2FOrchard");
+    room.show(owner.clone(), None);
+    room.owner.revision += 1;
+    let refreshed = room.owner.revision;
+    room.show(format!("{BASE}#handoff=run-1"), Some((1, "saved".into())));
+    assert_eq!(room.owner.address, owner);
+    assert_eq!(room.owner.revision, refreshed);
+    room.show(owner.clone(), None);
+    assert!(room.task.is_none());
+    assert_eq!(room.owner.revision, refreshed);
+    let other = format!("{BASE}#project=%2Ffixture%2FMarket");
+    room.show(other.clone(), None);
+    assert_eq!(room.owner.address, other);
+    assert_eq!(room.owner.revision, refreshed + 1);
+    room.show(
+        "http://127.0.0.1:39811/api/workbench/ui#handoff=other".into(),
+        Some((7, "other".into())),
+    );
+    assert!(room.owner.address.is_empty());
+    room.show(owner, None);
+    assert_eq!(room.owner.revision, 1);
+}

@@ -389,3 +389,273 @@ fn settings_backup_does_not_offer_mutations_while_a_restart_is_pending() {
     assert!(ui.node("backup-choose").is_none());
     assert!(host.calls().is_empty());
 }
+
+#[test]
+fn backup_failed_open_announces_the_error_and_retries_only_after_a_new_password() {
+    struct FailedOpen {
+        follow_progress: bool,
+        host: Fixture,
+    }
+    impl BackupHost for FailedOpen {
+        fn call(&self, request: Request) -> Result<Reply, String> {
+            match request {
+                Request::Open { password, .. }
+                    if password.expose() == "incorrect sample phrase" =>
+                {
+                    self.host.record("refused");
+                    if self.follow_progress {
+                        return Ok(Reply::Job(running()));
+                    }
+                    Ok(Reply::Job(model::BackupJob {
+                        id: ID.into(),
+                        state: JobState::Failed {
+                            message: model::WRONG_PASSWORD.into(),
+                        },
+                    }))
+                }
+                Request::Job(id) if id == ID => Err(model::WRONG_PASSWORD.into()),
+                other => self.host.call(other),
+            }
+        }
+        fn relaunch(&self) -> Result<(), String> {
+            unreachable!()
+        }
+    }
+    let root = bruhs_os::temp::tempdir().unwrap();
+    for follow_progress in [false, true] {
+        let mut model = Sidebar::fixture();
+        let host = Arc::new(FailedOpen {
+            follow_progress,
+            host: Fixture {
+                overview: Mutex::new(supported()),
+                ..Default::default()
+            },
+        });
+        model.dock.backup.host = Some(host.clone());
+        let mut ui = Session::new(model, 690., 710.);
+        ui.take_requests();
+        open(&mut ui);
+        press(&mut ui, "backup-choose");
+        pick(&mut ui, vec![root.path().join("Orchard.bruhsbak")]);
+        ui.take_focus();
+        ui.take_announcements();
+        secret(&mut ui, "backup-unlock", "incorrect sample phrase");
+        press(&mut ui, "backup-open");
+        run(&mut ui, "backup-request");
+        if follow_progress {
+            assert_eq!(ui.take_focus(), Some("backup-cancel-job"));
+            assert!(ui.take_announcements().is_empty());
+            run(&mut ui, POLL);
+            run(&mut ui, "backup-request");
+        }
+        assert_eq!(
+            ui.take_announcements(),
+            [model::WRONG_PASSWORD],
+            "The failed backup open was silent"
+        );
+        assert_eq!(ui.take_focus(), Some("backup-unlock"));
+        assert!(ui.node("backup-preview").is_none());
+        assert!(ui.node("backup-confirm").is_none());
+        assert!(ui
+            .node("backup-file")
+            .unwrap()
+            .control
+            .name()
+            .contains("Orchard.bruhsbak"));
+        assert!(
+            ui.node("backup-unlock").unwrap().bounds.y < ui.node("backup-notice").unwrap().bounds.y
+        );
+        assert!(!ui.input("backup-open", Input::Activate));
+        assert!(ui.take_requests().is_empty());
+        assert_eq!(host.host.calls(), ["refused"]);
+        if follow_progress {
+            press(&mut ui, "backup-choose");
+            pick(&mut ui, vec![root.path().join("Other.bruhsbak")]);
+            assert!(ui.node("backup-notice").is_none());
+            assert!(!ui.input("backup-open", Input::Activate));
+            assert!(ui.take_announcements().is_empty());
+            continue;
+        }
+        secret(&mut ui, "backup-unlock", PASSWORD);
+        press(&mut ui, "backup-open");
+        run(&mut ui, "backup-request");
+        assert_eq!(host.host.calls(), ["refused", "open"]);
+        assert!(ui.node("backup-preview").is_some());
+        assert!(ui.node("backup-notice").is_none());
+        assert!(ui.take_announcements().is_empty());
+        assert_eq!(ui.take_focus(), Some("backup-discard"));
+    }
+}
+
+#[test]
+fn backup_review_only_displays_the_selected_name_and_identifies_preview() {
+    let root = bruhs_os::temp::tempdir().unwrap();
+    let (mut ui, host) = window(supported());
+    press(&mut ui, "backup-choose");
+    pick(
+        &mut ui,
+        vec![root.path().join("Private").join("Orchard 🍊.bruhsbak")],
+    );
+    assert_eq!(
+        ui.node("backup-file").unwrap().control.name(),
+        "Orchard 🍊.bruhsbak",
+        "Backup review exposed parent folders"
+    );
+    assert_eq!(
+        ui.node("backup-choose").unwrap().control.name(),
+        "Change file"
+    );
+    assert_eq!(
+        ui.node("backup-open").unwrap().control.name(),
+        "Preview backup"
+    );
+    assert!(host.calls().is_empty());
+}
+
+#[test]
+fn backup_keeps_password_labels_visible_and_actions_aligned() {
+    let root = bruhs_os::temp::tempdir().unwrap();
+    let (mut ui, host) = window(supported());
+    press(&mut ui, "backup-choose");
+    pick(&mut ui, vec![root.path().join("Orchard.bruhsbak")]);
+    for (width, height) in [(1152., 814.), (690., 710.), (395., 460.)] {
+        ui.resize(width, height);
+        for (key, caption) in [
+            ("backup-password", "backup-password-label"),
+            ("backup-again", "backup-again-label"),
+            ("backup-unlock", "backup-unlock-label"),
+        ] {
+            secret(&mut ui, key, PASSWORD);
+            let input = ui.node(key).unwrap().bounds;
+            let title = ui
+                .node(caption)
+                .expect("A masked field lost its visible label")
+                .bounds;
+            assert!(title.y + title.height <= input.y + 1.);
+            assert!((title.x - input.x).abs() < 1.);
+            assert!(input.width >= 100. && input.x + input.width <= width);
+        }
+        for key in ["backup-open", "backup-make"] {
+            let action = ui.node(key).unwrap();
+            assert!(action.control.is_enabled());
+            assert!(
+                (94.0..=160.0).contains(&action.bounds.width),
+                "{key}: {:?}",
+                action.bounds
+            );
+        }
+    }
+    assert!(host.calls().is_empty());
+}
+
+#[test]
+fn backup_reopens_during_an_inflight_preview_with_the_current_staged_copy() {
+    let root = bruhs_os::temp::tempdir().unwrap();
+    let (mut ui, host) = window(supported());
+    press(&mut ui, "backup-choose");
+    pick(&mut ui, vec![root.path().join("Orchard.bruhsbak")]);
+    secret(&mut ui, "backup-unlock", PASSWORD);
+    press(&mut ui, "backup-open");
+    let pending = ui
+        .take_requests()
+        .into_iter()
+        .find(|r| r.key() == Some("backup-request"))
+        .unwrap();
+    press(&mut ui, "settings-close");
+    assert!(ui.shortcut(Shortcut::character(',', false, false), Some("draft")));
+    press(&mut ui, "settings-backup");
+    assert!(ui.node("backup-loading").is_some());
+    assert!(ui
+        .take_requests()
+        .iter()
+        .all(|r| r.key() != Some("backup-request")));
+    let result = pending.run().expect("the original open request");
+    let mut current = preview();
+    current.id = "b".repeat(ID.len());
+    assert_ne!(current.id, ID);
+    host.overview.lock().unwrap().staged = Some(model::StagedRestore { preview: current });
+    assert!(ui.complete(result));
+    let refresh = ui
+        .take_requests()
+        .into_iter()
+        .find(|r| r.key() == Some("backup-request"))
+        .expect("Reopened Backup did not reload the active preview");
+    assert!(ui.complete(refresh.run().unwrap()));
+    assert!(ui.node("backup-preview").is_some());
+    assert!(ui.node("backup-unlock").is_none());
+    ui.dispatch(act(Change::Replace(ID.into())));
+    assert!(ui.node("backup-confirm").is_none());
+    press(&mut ui, "backup-replace");
+    assert!(ui.node("backup-confirm").is_some());
+    press(&mut ui, "backup-keep");
+    assert_eq!(host.calls(), ["open"]);
+}
+
+#[test]
+fn backup_restore_uses_the_same_content_edge_before_and_after_the_file_picker() {
+    let root = bruhs_os::temp::tempdir().unwrap();
+    let (mut ui, host) = window(supported());
+    press(&mut ui, "backup-choose");
+    pick(&mut ui, vec![root.path().join("Archive.bruhsbak")]);
+    for (width, height) in [(1152., 814.), (690., 710.), (395., 460.)] {
+        ui.resize(width, height);
+        let x = ui.node("backup-password").unwrap().bounds.x;
+        for key in ["backup-choose", "backup-unlock", "backup-open"] {
+            let field = ui.node(key).unwrap().bounds;
+            assert!(
+                (field.x - x).abs() <= 1.,
+                "Restore controls shifted after file selection at {width}: {key}"
+            );
+            assert!(field.width >= 94. && field.x + field.width <= width);
+        }
+        let preview = ui.node("backup-open").unwrap().bounds;
+        let input = ui.node("backup-unlock").unwrap().bounds;
+        assert!(preview.y >= input.y + input.height);
+    }
+    assert!(host.calls().is_empty());
+}
+
+#[test]
+fn backup_password_retry_fits_the_restore_card_and_wraps_on_narrow_windows() {
+    let mut model = Sidebar::fixture();
+    model.dock.overlay = Overlay::Settings("draft");
+    model.dock.settings.backup = Some(Box::new(Page {
+        overview: Some(Box::new(BackupOverview {
+            pre_restores: vec![PreRestoreInfo {
+                stamp: STAMP.into(),
+                ..Default::default()
+            }],
+            ..supported()
+        })),
+        source: Some(PathBuf::from("Archive.bruhsbak")),
+        open_error: Some(model::WRONG_PASSWORD.into()),
+        ..Default::default()
+    }));
+    let mut ui = Session::with_scroll_areas(model, 1152., 814.);
+    let height = ui
+        .scroll_areas()
+        .iter()
+        .find(|area| area.key == "settings-backup-scroll")
+        .unwrap()
+        .viewport
+        .height;
+    for key in [
+        "backup-file",
+        "backup-unlock",
+        "backup-open",
+        "backup-notice",
+    ] {
+        let bounds = ui.node(key).unwrap().bounds;
+        assert!(
+            bounds.y >= 0. && bounds.y + bounds.height <= height,
+            "Backup retry clipped {key} at {height}: {bounds:?}"
+        );
+    }
+    let wide = ui.node("backup-notice").unwrap().bounds;
+    assert!(wide.y >= ui.node("backup-open").unwrap().bounds.y + 32.);
+    ui.resize(395., 460.);
+    let wrapped = ui.node("backup-notice").unwrap();
+    assert_eq!(wrapped.control.name(), model::WRONG_PASSWORD);
+    assert!(wrapped.bounds.height > wide.height);
+    assert!(wrapped.bounds.y + wrapped.bounds.height <= ui.node("backup-kept").unwrap().bounds.y);
+}

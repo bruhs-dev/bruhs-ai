@@ -58,6 +58,7 @@ impl Target {
                 old.button.removeFromSuperview();
             }
             let button = UIButton::buttonWithType(UIButtonType::Custom, self.mtm());
+            super::transcript_button(&button);
             button.setAccessibilityIdentifier(Some(&NSString::from_str("scroll-to-end")));
             button.setAccessibilityLabel(Some(&NSString::from_str(spec.name)), self.mtm());
             let theme = self.ivars().theme.get();

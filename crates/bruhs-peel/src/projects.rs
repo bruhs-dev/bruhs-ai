@@ -267,13 +267,11 @@ impl Sidebar {
         self.close_picker(cx);
     }
 
+    pub(super) fn project_icon_only(pane_width: f64) -> bool {
+        cfg!(target_os = "macos") && pane_width < 480.
+    }
+
     pub(super) fn project_crumb(&self, current: &Thread, pane_width: f64) -> View<Action> {
-        let narrow = pane_width
-            < if cfg!(target_os = "macos") {
-                480.
-            } else {
-                620.
-            };
         let project = self.project_label(current);
         let title = if project.is_empty() {
             "Add project"
@@ -292,7 +290,7 @@ impl Sidebar {
         } else {
             format!("{title} (project locked)")
         };
-        if narrow && cfg!(target_os = "macos") {
+        if Self::project_icon_only(pane_width) {
             return button("project-crumb", enabled_name, Action::Projects)
                 .enabled(can_choose)
                 .height(32)
@@ -300,7 +298,7 @@ impl Sidebar {
         }
         let width = if cfg!(target_os = "macos") {
             26 + 8 * u16::try_from(title.width().min(20)).expect("bounded")
-        } else if narrow {
+        } else if pane_width < 620. {
             104
         } else {
             138

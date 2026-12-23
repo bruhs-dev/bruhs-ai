@@ -2,6 +2,9 @@
 mod api;
 #[path = "panel/database.rs"]
 mod database;
+#[cfg(all(test, target_os = "macos"))]
+#[path = "panel/reader_tests.rs"]
+mod reader_tests;
 use super::{AppState, Arc, Handle, Path};
 use bruhs_peel::panel::{Backend, Entry, Image, Page, Read, Snapshot, Task};
 use std::{future::Future, pin::Pin};
@@ -55,6 +58,10 @@ fn preview(actual: &Path) -> Result<Page, String> {
             height: image.height,
         }));
     }
+    #[cfg(target_os = "macos")]
+    if file.text.is_none() {
+        return Ok(Page::FilePath(file.path));
+    }
     let mut notes = Vec::new();
     if file.kind == FileKind::Html {
         notes.push("Scripts and neighboring files are not loaded.");
@@ -90,6 +97,68 @@ fn review(pull: bruhs_core::PullRef) -> bruhs_peel::chat::PullRequest {
         title: pull.title,
         url: pull.url,
         state: pull.state,
+    }
+}
+
+impl Tools {
+    fn task_updates(
+        &self,
+        after: Option<u64>,
+    ) -> impl Future<Output = (u64, Vec<bruhs_core::BackgroundTask>)> + 'static {
+        let app = self.1.clone();
+        let mut changes = app.registry().watch_changes();
+        async move {
+            let current = *changes.borrow_and_update();
+            if after == Some(current) {
+                let _ = changes.changed().await;
+            }
+            let version = *changes.borrow_and_update();
+            (version, app.registry().get_all())
+        }
+    }
+}
+
+fn panel_task(task: bruhs_core::BackgroundTask) -> Task {
+    let running = task.status == bruhs_core::TaskStatus::Running;
+    let status = if running {
+        "Running"
+    } else if task.status.succeeded(task.exit_code) {
+        "Done"
+    } else if task.status == bruhs_core::TaskStatus::Killed {
+        "Stopped"
+    } else {
+        "Failed"
+    };
+    Task {
+        id: task.id,
+        label: task.label,
+        running,
+        log: task.log_tail,
+        status: format!("{} · {status}", task.kind.badge_label()),
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn listing(version: u64, tasks: Vec<bruhs_core::BackgroundTask>) -> bruhs_peel::panel::TaskListing {
+    use bruhs_desktop::background_tasks::{subtitle, timestamp_ms};
+    use bruhs_peel::panel::{TaskDetails, TaskListing};
+    let details = tasks
+        .iter()
+        .map(|task| {
+            (
+                task.id.clone(),
+                TaskDetails {
+                    timestamp: timestamp_ms(task)
+                        .and_then(|ms| bruhs_models::EpochMs::new(ms).ok()),
+                    subtitle: subtitle(task),
+                },
+            )
+        })
+        .collect();
+    let tasks = tasks.into_iter().map(panel_task).collect();
+    TaskListing {
+        snapshot: Snapshot { version, tasks },
+        details,
     }
 }
 
@@ -289,39 +358,24 @@ impl Backend for Tools {
     }
 
     fn tasks(&self, after: Option<u64>) -> Pin<Box<dyn Future<Output = Snapshot>>> {
-        let app = self.1.clone();
-        let mut changes = app.registry().watch_changes();
+        let pending = self.task_updates(after);
         Box::pin(async move {
-            let current = *changes.borrow_and_update();
-            if after == Some(current) {
-                let _ = changes.changed().await;
+            let (version, tasks) = pending.await;
+            Snapshot {
+                version,
+                tasks: tasks.into_iter().map(panel_task).collect(),
             }
-            let version = *changes.borrow_and_update();
-            let tasks = app
-                .registry()
-                .get_all()
-                .into_iter()
-                .map(|task| {
-                    let running = task.status == bruhs_core::TaskStatus::Running;
-                    let status = if running {
-                        "Running"
-                    } else if task.status.succeeded(task.exit_code) {
-                        "Done"
-                    } else if task.status == bruhs_core::TaskStatus::Killed {
-                        "Stopped"
-                    } else {
-                        "Failed"
-                    };
-                    Task {
-                        id: task.id,
-                        label: task.label,
-                        running,
-                        log: task.log_tail,
-                        status: format!("{} · {status}", task.kind.badge_label()),
-                    }
-                })
-                .collect();
-            Snapshot { version, tasks }
+        })
+    }
+    #[cfg(target_os = "macos")]
+    fn task_listing(
+        &self,
+        after: Option<u64>,
+    ) -> Pin<Box<dyn Future<Output = bruhs_peel::panel::TaskListing>>> {
+        let pending = self.task_updates(after);
+        Box::pin(async move {
+            let (version, tasks) = pending.await;
+            listing(version, tasks)
         })
     }
     fn stop(&self, id: &str) -> Result<(), String> {
@@ -335,6 +389,10 @@ impl Backend for Tools {
         self.1.registry().remove(id).map_err(|e| e.to_string())
     }
 }
+
+#[cfg(all(test, target_os = "macos"))]
+#[path = "panel/task_tests.rs"]
+mod task_tests;
 
 #[cfg(test)]
 mod tests {

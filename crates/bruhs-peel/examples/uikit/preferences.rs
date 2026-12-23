@@ -120,6 +120,7 @@ pub(crate) fn button(root: &UIView, key: &str) -> Retained<UIButton> {
         .unwrap_or_else(|| panic!("missing {key}"))
         .downcast::<UIButton>()
         .expect("button");
+    view.layoutIfNeeded();
     let mtm = root.mtm();
     let size = view.bounds().size;
     assert!(

@@ -21,11 +21,11 @@ fn shortcut(field: &UITextField, input: &NSString) -> Option<Retained<UIKeyComma
         })
 }
 
-fn command(field: &UITextField, input: &NSString) -> Retained<UIKeyCommand> {
+pub(super) fn command(field: &UITextField, input: &NSString) -> Retained<UIKeyCommand> {
     shortcut(field, input).expect("missing unmodified search key command")
 }
 
-fn route(field: &UITextField, command: &UIKeyCommand, marked: bool) {
+pub(super) fn route(field: &UITextField, command: &UIKeyCommand, marked: bool) {
     let app = UIApplication::sharedApplication(field.mtm());
     // SAFETY: The text field supplied this command and its one-argument action.
     unsafe {
@@ -190,6 +190,14 @@ fn expect_visible(list: &UITableView, expected: isize) {
     // SAFETY: UIKit owns the process-lifetime selected trait.
     let selected = unsafe { UIAccessibilityTraitSelected };
     assert_ne!(cell.accessibilityTraits(list.mtm()) & selected, 0);
+    assert_eq!(
+        list.visibleCells()
+            .iter()
+            .filter(|row| row.accessibilityTraits(list.mtm()) & selected != 0)
+            .count(),
+        1,
+        "only the current result should announce selection"
+    );
     println!(
         "RESULT_ACCESS selected=true name={}",
         *cell.accessibilityLabel(list.mtm()).expect("result name")

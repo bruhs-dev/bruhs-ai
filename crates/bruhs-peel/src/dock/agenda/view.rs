@@ -630,6 +630,16 @@ impl Sidebar {
             a.range_title()
         };
         let review = !meetings && !self.calendar_reviews().is_empty();
+        let new_note = || {
+            style::small_button(
+                "agenda-new",
+                &actions.create,
+                edit(Edit::New),
+                style::Kind::Soft,
+                true,
+            )
+            .height(28)
+        };
         let bar = if wide && meetings {
             let palette = appearance::prose().palette;
             row([
@@ -637,20 +647,9 @@ impl Sidebar {
                 spacer().width(4),
                 page_title("agenda-heading-page", &title, palette.text[0], None),
                 spacer(),
-                column([
-                    spacer().height(2),
-                    style::small_button(
-                        "agenda-new",
-                        &actions.create,
-                        edit(Edit::New),
-                        style::Kind::Soft,
-                        true,
-                    )
-                    .height(28),
-                    spacer().height(2),
-                ])
-                .gap(0)
-                .width(style::small_width(&actions.create)),
+                column([spacer().height(2), new_note(), spacer().height(2)])
+                    .gap(0)
+                    .width(style::small_width(&actions.create)),
             ])
             .gap(0)
         } else if wide {
@@ -663,7 +662,7 @@ impl Sidebar {
                 actions,
             )
         } else {
-            let flexible = cfg!(target_os = "macos") && !meetings;
+            let flexible = cfg!(target_os = "macos") && (compact || !meetings);
             let page_title = label("agenda-heading-page", title).control_style(ControlStyle {
                 text: appearance::theme().body,
                 truncate_tail: flexible,
@@ -685,7 +684,9 @@ impl Sidebar {
                     .width(if cfg!(target_os = "macos") { 34 } else { 64 }),
                 );
             }
-            header.push(conflicts::navigation(
+            let create = if meetings && flexible {
+                new_note().width(style::small_width(&actions.create))
+            } else {
                 appearance::controls()
                     .button(
                         "agenda-new",
@@ -695,9 +696,9 @@ impl Sidebar {
                         appearance::theme().window,
                     )
                     .width(actions.create_width)
-                    .height(28),
-                review,
-            ));
+                    .height(28)
+            };
+            header.push(conflicts::navigation(create, review));
             row(header).gap(6).center_items()
         };
         let day_list = !meetings && a.mode == Mode::Day && a.narrow;
