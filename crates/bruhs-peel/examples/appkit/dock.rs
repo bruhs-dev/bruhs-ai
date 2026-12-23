@@ -505,10 +505,9 @@ fn check(folder: Option<&std::path::Path>) {
                 std::ptr::null_mut(),
             )
         };
-        assert_eq!(
-            struck.is_some(),
-            state == objc2_app_kit::NSControlStateValueOn,
-            "task title must reflect completion"
+        assert!(
+            struck.is_none(),
+            "the checkbox shows completion and the title stays plain"
         );
         if toggle {
             // SAFETY: The live row retains this native checkbox and its mounted table target.
