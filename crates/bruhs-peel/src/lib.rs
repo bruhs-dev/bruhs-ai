@@ -11,7 +11,7 @@ mod workspace_components;
 mod workspace_copy;
 mod workspace_parts;
 mod workspace_views;
-pub use dock::library::KnowledgeStorage;
+pub use dock::library::{KnowledgeStorage, PeopleHost, PersonChange};
 #[cfg(feature = "test-support")]
 pub use snapshot::open_snapshot_with_runtimes;
 pub use snapshot::{open_snapshot, open_snapshot_with_voice};

@@ -23,13 +23,24 @@ struct Knowledge {
 #[serde(default)]
 struct People {
     people_cache: Object<Cache>,
-    relationships: Vec<Object<Arc<bruhs_models::RelationshipProfile>>>,
+    relationships: Vec<Object<bruhs_models::RelationshipProfile>>,
+    #[serde(deserialize_with = "saved_conversations")]
+    inbox_conversations: Vec<bruhs_models::InboxConversation>,
 }
 
 #[derive(Default, Deserialize)]
 #[serde(default)]
 struct Cache {
     records: Vec<Object<Arc<PersonProfile>>>,
+    pending_creates: HashSet<String>,
+    #[serde(deserialize_with = "redirects")]
+    merge_archives: std::collections::HashMap<String, Redirect>,
+}
+
+#[derive(Deserialize)]
+struct Redirect {
+    #[serde(default)]
+    target_id: String,
 }
 
 #[derive(Default)]
@@ -53,6 +64,32 @@ impl<'de, T: Deserialize<'de>> Deserialize<'de> for Object<T> {
 
         deserializer.deserialize_map(Fields(PhantomData))
     }
+}
+
+fn redirects<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<std::collections::HashMap<String, Redirect>, D::Error> {
+    use serde::de::Error;
+    let raw = Box::<serde_json::value::RawValue>::deserialize(deserializer)?;
+    let archives = crate::dock::workspace_edit::object(raw.get())
+        .map_err(|_| D::Error::custom("Ambiguous contact merge archive."))?;
+    archives
+        .into_iter()
+        .map(|(id, record)| {
+            let value = serde_json::from_str(record.get()).map_err(D::Error::custom)?;
+            Ok((id, value))
+        })
+        .collect()
+}
+
+fn saved_conversations<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Vec<bruhs_models::InboxConversation>, D::Error> {
+    let raw = Box::<serde_json::value::RawValue>::deserialize(deserializer)?;
+    Ok(serde_json::from_str(raw.get())
+        .ok()
+        .and_then(|values| records(values, |item: &bruhs_models::InboxConversation| &item.id).ok())
+        .unwrap_or_default())
 }
 
 pub(in crate::dock) fn workspace<T: Default + DeserializeOwned>(source: &Path) -> Result<T, ()> {
@@ -96,13 +133,45 @@ pub(super) fn read(source: &Path, page: Page) -> Result<Content, ()> {
         }
         Page::People => {
             let data: People = workspace(source)?;
-            let people = records(data.people_cache.0.records, |person| &person.id)?;
+            let cache = data.people_cache.0;
+            let people = records(cache.records, |person| &person.id)?;
             let profiles = records(data.relationships, |profile| &profile.person_id)?;
+            let mut suggestions = std::collections::HashMap::<String, Vec<String>>::new();
+            for suggestion in bruhs_models::suggested_follow_ups(
+                &profiles,
+                &data.inbox_conversations,
+                bruhs_models::EpochMs::now().as_millis(),
+            ) {
+                suggestions
+                    .entry(suggestion.person_id)
+                    .or_default()
+                    .push(suggestion.reason);
+            }
             let profiles = profiles
                 .into_iter()
+                .map(Arc::new)
                 .map(|profile| (profile.person_id.clone(), profile))
                 .collect();
-            Ok(Content::People(people, Arc::new(profiles)))
+            let metadata = people::Metadata {
+                suggestions,
+                pending: cache.pending_creates,
+                redirects: cache
+                    .merge_archives
+                    .into_iter()
+                    .map(|(id, link)| (id, link.target_id))
+                    .collect(),
+            };
+            if people
+                .iter()
+                .any(|person| metadata.redirects.contains_key(&person.id))
+            {
+                return Err(());
+            }
+            Ok(Content::People(
+                people,
+                Arc::new(profiles),
+                Arc::new(metadata),
+            ))
         }
         _ => Err(()),
     }
@@ -156,6 +225,57 @@ pub(in crate::dock) fn meeting_records<'de, D: Deserializer<'de>>(
     deserializer.deserialize_map(Meetings)
 }
 
+pub(super) fn related(path: &Path, person: &PersonProfile) -> Result<Vec<related::Record>, ()> {
+    #[derive(Default, Deserialize)]
+    #[serde(default)]
+    struct Saved {
+        people_cache: Object<Cache>,
+        meeting_cache: Object<MeetingCache>,
+        inbox_conversations: Vec<Object<bruhs_models::InboxConversation>>,
+    }
+    let data: Saved = workspace(path)?;
+    let cache = data.people_cache.0;
+    let people = records(cache.records, |person| &person.id)?;
+    if !people.iter().any(|current| current.as_ref() == person)
+        || cache.merge_archives.contains_key(&person.id)
+    {
+        return Err(());
+    }
+    let mut meetings = data.meeting_cache.0.records;
+    let metadata = people::Metadata {
+        redirects: cache
+            .merge_archives
+            .into_iter()
+            .map(|(key, r)| (key, r.target_id))
+            .collect(),
+        ..Default::default()
+    };
+    if people
+        .iter()
+        .any(|p| metadata.redirects.contains_key(&p.id))
+    {
+        return Err(());
+    }
+    for meeting in &mut meetings {
+        let speakers = meeting
+            .speakers
+            .iter_mut()
+            .map(|speaker| &mut speaker.person_id);
+        let owners = meeting
+            .summary
+            .iter_mut()
+            .flat_map(|summary| &mut summary.action_items)
+            .map(|item| &mut item.assignee_person_id);
+        for id in speakers.chain(owners).flatten() {
+            if metadata.resolve(id) == Some(person.id.as_str()) {
+                id.clone_from(&person.id);
+            }
+        }
+    }
+    let conversations = records(data.inbox_conversations, |item| &item.id)?;
+    Ok(related::collect(person, &meetings, &conversations))
+}
+
 pub(in crate::dock) fn meetings(path: &Path) -> Result<Vec<bruhs_models::Meeting>, ()> {
     let history: History = workspace(path)?;
     Ok(history.meeting_cache.0.records)
@@ -165,8 +285,14 @@ pub(in crate::dock) fn follow_ups(
     path: &Path,
     now: f64,
 ) -> Result<Vec<bruhs_models::FollowUp>, ()> {
-    let data: People = workspace(path)?;
-    let people = records(data.people_cache.0.records, |person| &person.id)?;
+    #[derive(Default, Deserialize)]
+    #[serde(default)]
+    struct Directory {
+        people_cache: Object<Cache>,
+    }
+    let data: Directory = workspace(path)?;
+    let cache = data.people_cache.0;
+    let people = records(cache.records, |person| &person.id)?;
     Ok(bruhs_models::recent_follow_ups(
         people.iter().map(Arc::as_ref),
         now,

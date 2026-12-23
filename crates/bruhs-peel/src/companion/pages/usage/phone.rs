@@ -189,8 +189,9 @@ impl Inbox {
                 .height(44),
             );
         }
+        let mut content = Vec::new();
         if !limits {
-            views.push(
+            content.push(
                 row([
                     ("Past 24h", "24h", 0),
                     ("7d", "7d", 7),
@@ -198,18 +199,27 @@ impl Inbox {
                     ("90d", "90d", 90),
                 ]
                 .map(|(key, name, days)| {
-                    tab(
-                        key,
-                        name,
-                        Edit::Period(days),
-                        report.applied.query.days == days,
-                    )
+                    let selected = report.applied.query.days == days;
+                    command(key, name, Edit::Period(days))
+                        .toggled(selected)
+                        .enabled(!selected)
+                        .control_style(ControlStyle {
+                            text: TextStyle {
+                                foreground: Some(if selected { ink } else { muted }),
+                                ..body
+                            },
+                            fill: selected.then_some(Rgb::from_hex(p.palette.surface[2])),
+                            radius: display(24).max(46) / 2,
+                            accessibility_label: Some(key.to_owned()),
+                            ..Default::default()
+                        })
                 }))
                 .gap(0)
                 .height(display(24).max(46)),
             );
         }
         if page.failed || page.loading {
+            views.append(&mut content);
             let (id, message) = match (page.failed, limits) {
                 (true, true) => ("page-error", "Couldn’t read limits. Refresh to try again."),
                 (true, false) => (
@@ -228,7 +238,18 @@ impl Inbox {
                     }),
             );
         }
-        report.report(&mut views, Some(width));
+        if let Some(Data::History(data)) = &report.data {
+            report.history_page(&mut content, data, width, self.mode);
+            views.push(
+                column(content)
+                    .gap(display(12))
+                    .scroll_y_fit("usage-history")
+                    .scroll_label("Usage history"),
+            );
+        } else {
+            views.extend(content);
+            report.report(&mut views, Some(width));
+        }
         column(views).gap(0)
     }
 }

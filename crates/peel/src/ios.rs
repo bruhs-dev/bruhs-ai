@@ -2,6 +2,7 @@
 mod apple_text;
 mod cells;
 mod controls;
+mod drawing;
 mod editor;
 mod groups;
 mod style;
@@ -31,6 +32,7 @@ pub(super) fn text_scale() -> f64 {
 enum Event {
     Layout,
     Input(Key, Input),
+    Drawing(Key, crate::DrawEvent),
     Local,
     Ready(Box<dyn Any>),
     Active(bool),
@@ -258,6 +260,11 @@ impl<M: App> Host<M> {
                             .is_some_and(|control| control.view().isFirstResponder())
                     })
                 }) {
+                    return false;
+                }
+            }
+            Event::Drawing(key, event) => {
+                if !self.ui.draw_input(key, event) {
                     return false;
                 }
             }

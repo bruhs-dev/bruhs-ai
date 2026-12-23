@@ -5,10 +5,11 @@ use bruhs_models::{
     logic::{
         context_meter::format_tokens,
         mobile_usage::{toggle_environment, toggle_provider, UsageFilters},
-        usage_dashboard::{processed, row_cost, Metric},
+        usage_dashboard::{processed, row_cost, Breakdown, Metric},
     },
 };
 use std::collections::BTreeSet;
+mod history;
 mod limits;
 mod phone;
 
@@ -16,6 +17,9 @@ mod phone;
 pub enum Edit {
     Metric(Metric),
     Period(u16),
+    Breakdown(Breakdown),
+    Point(f64),
+    Step(bool),
     Refresh,
     Limit(u64),
     Filters,
@@ -29,6 +33,9 @@ pub enum Edit {
 #[derive(Default)]
 pub(super) struct Report {
     metric: Metric,
+    breakdown: Breakdown,
+    interval: Option<usize>,
+    plot_width: std::cell::Cell<u16>,
     applied: UsageFilters,
     pending: Option<UsageFilters>,
     data: Option<Data>,
@@ -68,6 +75,8 @@ impl Report {
                     || (metric == Metric::Limits) != (self.metric == Metric::Limits);
                 self.metric = metric;
             }
+            Edit::Breakdown(value) => self.breakdown = value,
+            Edit::Step(_) | Edit::Point(_) => self.select_interval(edit),
             Edit::Refresh => reload = true,
             Edit::Limit(id) => {
                 let index = usize::try_from(id).ok();
@@ -127,6 +136,7 @@ impl Report {
             }
         }
         if reload {
+            self.interval = None;
             self.data = None;
         }
         reload

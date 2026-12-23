@@ -2,7 +2,8 @@ use bruhs_core::agent::health::{self, ProviderHealth, Status};
 use bruhs_core::agent_extensions::availability::ProviderAvailability;
 use bruhs_desktop::auth::{self, DesktopAuthStatus};
 use bruhs_models::agent::AgentProvider;
-use bruhs_peel::chat::{RuntimeCheck, RuntimeHost, RuntimeState};
+use bruhs_models::agent_extensions::AcpInstance;
+use bruhs_peel::chat::{CustomRuntime, RuntimeCheck, RuntimeHost, RuntimeInventory, RuntimeState};
 use std::{collections::HashSet, io, path::Path};
 use tokio::runtime::Handle;
 
@@ -57,11 +58,43 @@ impl RuntimeHost for Host {
     }
 
     fn check(&self) -> Vec<RuntimeCheck> {
+        self.inventory().builtin
+    }
+
+    fn edit_instance(
+        &self,
+        before: Option<&AcpInstance>,
+        after: Option<&AcpInstance>,
+    ) -> io::Result<()> {
+        bruhs_core::agent_extensions::instances::edit(before, after)
+    }
+
+    fn inventory(&self) -> RuntimeInventory {
         let Ok(prefs) = ProviderAvailability::load() else {
-            return Vec::new();
+            return RuntimeInventory::default();
         };
-        self.0
-            .block_on(checks(prefs))
+        let rows = self.0.block_on(checks(prefs));
+        let custom = cfg!(target_os = "macos").then(|| {
+            let config = bruhs_core::agent_extensions::load_config().map_err(|_| {
+                "Could not read custom providers. Check the configuration and refresh."
+            })?;
+            Ok(config
+                .acp
+                .into_iter()
+                .map(|instance| {
+                    let status = rows
+                        .iter()
+                        .find(|row| {
+                            row.provider == AgentProvider::Acp
+                                && row.id.strip_prefix("acp/") == Some(instance.id.as_str())
+                                && row.environment_enabled == instance.enabled
+                        })
+                        .map(state);
+                    CustomRuntime { instance, status }
+                })
+                .collect())
+        });
+        let builtin = rows
             .iter()
             .filter(|row| row.provider != AgentProvider::Acp)
             .map(|row| RuntimeCheck {
@@ -70,7 +103,8 @@ impl RuntimeHost for Host {
                 version: row.version.clone(),
                 models: row.model_count,
             })
-            .collect()
+            .collect();
+        RuntimeInventory { builtin, custom }
     }
 }
 
@@ -187,5 +221,30 @@ mod tests {
             bruhs_core::agent_extensions::availability::require_enabled(AgentProvider::Codex)
                 .is_ok()
         );
+        #[cfg(target_os = "macos")]
+        {
+            let mut initial = AcpInstance::kiro(
+                "test-agent".into(),
+                "Fixture agent".into(),
+                "/fixtures/not-installed",
+            );
+            initial.enabled = false;
+            reopened.edit_instance(None, Some(&initial)).unwrap();
+            let custom = reopened.inventory().custom.unwrap().unwrap();
+            assert_eq!(custom.len(), 1);
+            assert_eq!(custom[0].instance, initial);
+            assert_eq!(custom[0].status, Some(RuntimeState::Disabled));
+            let mut newer = initial.clone();
+            newer.name = "New name".into();
+            reopened
+                .edit_instance(Some(&initial), Some(&newer))
+                .unwrap();
+            assert!(reopened.edit_instance(Some(&initial), None).is_err());
+            reopened.edit_instance(Some(&newer), None).unwrap();
+            assert!(bruhs_core::agent_extensions::load_config()
+                .unwrap()
+                .acp
+                .is_empty());
+        }
     }
 }

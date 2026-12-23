@@ -137,6 +137,8 @@ impl Sidebar {
             detail.back()
         } else if settings.code.is_some() && self.dock.code.choosing() {
             code::change(code::Change::Dismiss)
+        } else if let Some(editor) = &settings.custom_provider {
+            editor.back()
         } else if settings.providers && self.dock.roles.choosing.is_some() {
             roles::change(roles::Change::Dismiss)
         } else if let Some(back) = self.dock.voice.back().filter(|_| voice_page) {

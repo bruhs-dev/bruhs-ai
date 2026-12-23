@@ -23,6 +23,17 @@ pub enum Probe {
     Licenses,
 }
 
+pub(super) fn navigate(window: &objc2_app_kit::NSWindow, destination: &str) {
+    assert!(super::mac::shortcut(window, "k", 40, false));
+    super::creation::type_field(
+        window,
+        "command-query",
+        "Search commands and threads",
+        destination,
+    );
+    enter(window);
+}
+
 pub fn run(probe: Probe) -> std::io::Result<()> {
     let root = bruhs_os::temp::tempdir()?;
     let source = root.path().join("saved.json");
@@ -103,17 +114,16 @@ pub fn run(probe: Probe) -> std::io::Result<()> {
                 press(&window, "about-open-licenses");
                 return;
             }
-            press(&window, "apps");
-            let steps = match probe {
-                Probe::Meetings => 4,
-                Probe::Life => 3,
-                Probe::People => 1,
-                _ => 2,
-            };
-            for _ in 0..steps {
-                send_key(&window, "\u{f700}", 126, Mod::Function);
-            }
-            enter(&window);
+            navigate(
+                &window,
+                match probe {
+                    Probe::Meetings => "Meetings",
+                    Probe::Life => "Life",
+                    Probe::People => "People",
+                    Probe::Read | Probe::Write => "Knowledge",
+                    Probe::Licenses => unreachable!(),
+                },
+            );
         })
         .is_ok();
         if !ok {
@@ -323,9 +333,7 @@ fn check(people: bool, key: &str) {
         assert!(window.firstResponder().as_deref() == Some(&*restored));
         assert_eq!(restored.string().to_string(), "untouched draft");
     } else {
-        press(&window, "apps");
-        send_key(&window, "\u{f701}", 125, Mod::Function);
-        enter(&window);
+        navigate(&window, "People");
     }
 }
 

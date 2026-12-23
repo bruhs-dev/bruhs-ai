@@ -1,0 +1,547 @@
+use super::*;
+use bruhs_ui::controls::ButtonStyle;
+
+/// The settings and most recent local check for one configured ACP instance.
+#[derive(Clone)]
+pub struct CustomRuntime {
+    pub instance: AcpInstance,
+    pub status: Option<RuntimeState>,
+}
+
+/// One provider probe. A host without an instance editor omits custom runtimes.
+#[derive(Default)]
+pub struct RuntimeInventory {
+    pub builtin: Vec<RuntimeCheck>,
+    pub custom: Option<Result<Vec<CustomRuntime>, &'static str>>,
+}
+
+const ADD: Key = "acp-add-provider";
+const LIST: Key = "acp-providers";
+const COMMAND: Key = "acp-command";
+const ERROR: Key = "acp-error";
+
+#[derive(Default)]
+pub(super) struct Catalog {
+    entries: Vec<(u64, CustomRuntime)>,
+    available: bool,
+    error: Option<&'static str>,
+    serial: u64,
+    pub(super) saving: Option<u64>,
+}
+
+fn action(event: Event) -> Action {
+    change(Change::Custom(event))
+}
+
+#[derive(Clone)]
+pub(crate) enum Event {
+    New,
+    Edit(u64),
+    Toggle(u64, bool),
+    Command(String),
+    Args(String),
+    Name(String),
+    Id(String),
+    Color(String),
+    Models(String),
+    Next,
+    Back,
+    Cancel,
+    Remove,
+    Submit(u64, bool),
+    Done(u64, Result<(), &'static str>),
+}
+
+fn small(key: Key, text: &str, event: Event, style: ButtonStyle) -> View<Action> {
+    appearance::controls().small_button(
+        key,
+        text,
+        None,
+        action(event),
+        style,
+        appearance::theme().window,
+    )
+}
+
+impl Catalog {
+    fn ticket(&mut self) -> u64 {
+        self.serial += 1;
+        self.serial
+    }
+    pub(super) fn update(&mut self, result: &Option<Result<Vec<CustomRuntime>, &'static str>>) {
+        self.available = matches!(result, Some(Ok(_)));
+        self.error = result.as_ref().and_then(|r| r.as_ref().err().copied());
+        let old = std::mem::take(&mut self.entries);
+        if let Some(Ok(rows)) = result {
+            for row in rows {
+                let key = old
+                    .iter()
+                    .find(|(_, r)| r.instance == row.instance)
+                    .map_or_else(|| self.ticket(), |(id, _)| *id);
+                self.entries.push((key, row.clone()));
+            }
+        }
+    }
+    pub(super) fn add_button(&self, actions: &mut Vec<View<Action>>, r: &Runtimes) {
+        if self.available {
+            actions.push(
+                small(ADD, "Add provider", Event::New, ButtonStyle::Outline)
+                    .enabled(!r.saving && self.saving.is_none()),
+            );
+        }
+    }
+    pub(super) fn append(&self, page: &mut Vec<View<Action>>) {
+        if let Some(message) = self.error {
+            page.push(
+                label("acp-catalog-error", message)
+                    .height(40)
+                    .control_style(ControlStyle {
+                        wrap_label: true,
+                        ..Default::default()
+                    }),
+            );
+        }
+        if self.entries.is_empty() {
+            return;
+        }
+        let rows = Rows::new(self.entries.iter().map(|(key, row)| {
+            let config = &row.instance;
+            let state = row.status.map_or("Not checked", RuntimeState::label);
+            Item::new(*key, config.name.as_str())
+                .detail(format!("{}  ·  {state}", config.id))
+                .switch(config.enabled)
+                .check_label(format!("Enable {} ({})", config.name, config.id))
+        }))
+        .expect("distinct provider row keys");
+        page.push(label("acp-heading", "Custom providers").height(26));
+        let height = u16::try_from(self.entries.len().min(5)).unwrap_or(5) * 56;
+        page.push(
+            list_box(
+                LIST,
+                "Custom providers. Open a provider to edit it.",
+                rows,
+                |key| action(Event::Edit(key)),
+            )
+            .on_check(|key, on| action(Event::Toggle(key, on)))
+            .without_default_selection()
+            .height(height),
+        );
+    }
+}
+
+#[derive(PartialEq, Eq)]
+enum Step {
+    Command,
+    Details,
+    Remove,
+}
+pub(in crate::dock::settings) struct Editor {
+    session: u64,
+    original: Option<AcpInstance>,
+    step: Step,
+    draft: AcpInstance,
+    args: String,
+    models: String,
+    color: String,
+    error: Option<String>,
+    busy: bool,
+}
+
+impl Editor {
+    fn new(session: u64, original: Option<AcpInstance>) -> Self {
+        let draft = original.clone().unwrap_or_else(|| AcpInstance {
+            driver: None,
+            id: String::new(),
+            name: String::new(),
+            registry: None,
+            accent_color: None,
+            command: String::new(),
+            args: vec![],
+            environment: Default::default(),
+            models: vec![],
+            modes: Default::default(),
+            mode_config_id: None,
+            model_config_id: None,
+            enabled: true,
+        });
+        Self {
+            session,
+            original,
+            step: Step::Command,
+            args: draft.args.join("\n"),
+            models: draft.models.join("\n"),
+            color: draft.accent_color.clone().unwrap_or_default(),
+            draft,
+            error: None,
+            busy: false,
+        }
+    }
+    pub(in crate::dock::settings) fn back(&self) -> Action {
+        action(if self.step == Step::Command {
+            Event::Cancel
+        } else {
+            Event::Back
+        })
+    }
+    fn details(&mut self) -> Result<(), String> {
+        let path = self.draft.command.trim();
+        if path.is_empty() || path.starts_with('-') || path.chars().any(char::is_control) {
+            return Err("Enter an executable name or path.".into());
+        }
+        if self.draft.name.trim().is_empty() {
+            self.draft.name = std::path::Path::new(path)
+                .file_name()
+                .and_then(|s| s.to_str())
+                .unwrap_or(path)
+                .to_owned();
+        }
+        if self.original.is_none() && self.draft.id.is_empty() {
+            self.draft.id = self
+                .draft
+                .name
+                .split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+                .filter(|s| !s.is_empty())
+                .collect::<Vec<_>>()
+                .join("-")
+                .to_ascii_lowercase();
+        }
+        self.step = Step::Details;
+        Ok(())
+    }
+    fn value(&self) -> Result<AcpInstance, String> {
+        let mut next = self.draft.clone();
+        next.name = next.name.trim().to_owned();
+        next.id = next.id.trim().to_owned();
+        next.command = next.command.trim().to_owned();
+        next.accent_color = (!self.color.trim().is_empty()).then(|| self.color.trim().to_owned());
+        if self.args != next.args.join("\n") {
+            next.args = self.args.lines().map(String::from).collect();
+        }
+        if self.models != next.models.join("\n") {
+            next.models = self.models.lines().map(|s| s.trim().to_owned()).collect();
+        }
+        if next.models.iter().any(String::is_empty) {
+            return Err("Enter a model ID or remove its row.".into());
+        }
+        if self
+            .original
+            .as_ref()
+            .is_some_and(|old| old.command != next.command)
+        {
+            next.registry = None;
+        }
+        next.validate()?;
+        Ok(next)
+    }
+    fn field(
+        &self,
+        key: Key,
+        name: &str,
+        text: &str,
+        edit: fn(String) -> Action,
+        wide: bool,
+    ) -> View<Action> {
+        let area = if wide {
+            peel::editor(key, name, self.session, text, edit).height(84)
+        } else {
+            input(key, name, text, edit).height(34)
+        };
+        let area = area.control_style(ControlStyle {
+            fill: Some(appearance::theme().surface),
+            text: appearance::theme().body,
+            radius: 7,
+            text_padding: Some((10, 6)),
+            accessibility_label: Some(name.to_owned()),
+            ..Default::default()
+        });
+        column([
+            label(
+                match key {
+                    COMMAND => "acp-command-label",
+                    "acp-args" => "acp-args-label",
+                    "acp-name" => "acp-name-label",
+                    "acp-color" => "acp-color-label",
+                    "acp-id" => "acp-id-label",
+                    _ => "acp-models-label",
+                },
+                name,
+            )
+            .height(20),
+            area,
+        ])
+        .gap(4)
+        .height(if wide { 108 } else { 58 })
+    }
+    pub(in crate::dock::settings) fn view(&self) -> View<Action> {
+        let mut items = vec![label(
+            "acp-title",
+            match self.step {
+                Step::Remove => "Remove provider?",
+                _ if self.original.is_some() => "Edit provider",
+                _ => "Add provider",
+            },
+        )
+        .height(30)];
+        let mut buttons = vec![
+            small("acp-cancel", "Cancel", Event::Cancel, ButtonStyle::Ghost).enabled(!self.busy),
+        ];
+        if self.step != Step::Command {
+            buttons.push(
+                small("acp-back", "Back", Event::Back, ButtonStyle::Outline).enabled(!self.busy),
+            );
+        }
+        match self.step {
+            Step::Command => {
+                items.push(self.field(
+                    COMMAND,
+                    "Executable",
+                    &self.draft.command,
+                    |v| action(Event::Command(v)),
+                    false,
+                ));
+                if self.draft.driver.is_none() {
+                    items.push(self.field(
+                        "acp-args",
+                        "Arguments, one per line",
+                        &self.args,
+                        |v| action(Event::Args(v)),
+                        true,
+                    ));
+                }
+                items.push(label("acp-trust","Only use a program you trust. Enabled providers can run during status checks.").height(46).control_style(ControlStyle{wrap_label:true,..Default::default()}));
+                buttons.push(small("acp-next", "Next", Event::Next, ButtonStyle::Outline));
+            }
+            Step::Details => {
+                items.push(self.field(
+                    "acp-name",
+                    "Display name",
+                    &self.draft.name,
+                    |v| action(Event::Name(v)),
+                    false,
+                ));
+                if self.original.is_none() {
+                    items.push(self.field(
+                        "acp-id",
+                        "Provider ID",
+                        &self.draft.id,
+                        |v| action(Event::Id(v)),
+                        false,
+                    ));
+                } else {
+                    items.push(
+                        label("acp-identity", format!("Provider ID  {}", self.draft.id)).height(24),
+                    );
+                }
+                items.push(self.field(
+                    "acp-models",
+                    "Model IDs, one per line",
+                    &self.models,
+                    |v| action(Event::Models(v)),
+                    true,
+                ));
+                items.push(self.field(
+                    "acp-color",
+                    "Accent color (optional #RRGGBB)",
+                    &self.color,
+                    |v| action(Event::Color(v)),
+                    false,
+                ));
+                if self.original.is_some() {
+                    buttons.push(
+                        small("acp-remove", "Remove…", Event::Remove, ButtonStyle::Ghost)
+                            .enabled(!self.busy),
+                    );
+                }
+                buttons.push(
+                    small(
+                        "acp-save",
+                        if self.busy { "Saving…" } else { "Save" },
+                        Event::Submit(self.session, false),
+                        ButtonStyle::Outline,
+                    )
+                    .enabled(!self.busy),
+                );
+            }
+            Step::Remove => {
+                items.push(
+                    label(
+                        "acp-confirm",
+                        format!(
+                            "Remove {} ({}) from this environment?",
+                            self.draft.name, self.draft.id
+                        ),
+                    )
+                    .height(58)
+                    .control_style(ControlStyle {
+                        wrap_label: true,
+                        ..Default::default()
+                    }),
+                );
+                buttons.push(
+                    small(
+                        "acp-confirm-remove",
+                        "Remove",
+                        Event::Submit(self.session, true),
+                        ButtonStyle::Outline,
+                    )
+                    .enabled(!self.busy),
+                );
+            }
+        }
+        if let Some(message) = &self.error {
+            items.push(
+                label(ERROR, message.as_str())
+                    .height(48)
+                    .control_style(ControlStyle {
+                        wrap_label: true,
+                        ..Default::default()
+                    }),
+            );
+        }
+        items.push(row(buttons).gap(8).height(32));
+        column(items).gap(12).padding(10)
+    }
+}
+
+impl Sidebar {
+    pub(super) fn custom_provider(&mut self, event: Event, cx: &mut Context<Action>) {
+        let visible = matches!(self.dock.overlay, Overlay::Settings(_))
+            && self.dock.settings.providers
+            && self.dock.roles.choosing.is_none();
+        let editor = &mut self.dock.settings.custom_provider;
+        let r = &mut self.dock.runtimes;
+        let Some(host) = r.host.clone() else { return };
+        let catalog = &mut r.custom;
+        if let Event::Done(session, result) = event {
+            if catalog.saving != Some(session) {
+                return;
+            }
+            catalog.saving = None;
+            let current = editor.as_mut().filter(|e| e.session == session && e.busy);
+            if let Err(message) = result {
+                if let Some(e) = current {
+                    e.busy = false;
+                    e.error = Some(message.into());
+                } else {
+                    catalog.error = Some(message);
+                }
+                if visible {
+                    cx.announce(message);
+                }
+                return;
+            }
+            let edited = current.is_some();
+            if edited {
+                *editor = None;
+            }
+            if visible && (edited || editor.is_none()) {
+                cx.announce("Provider settings saved.");
+                cx.focus(ADD);
+            }
+            r.check(cx);
+            self.recheck_account(AgentProvider::Acp, cx);
+            return;
+        }
+        if !visible || catalog.saving.is_some() {
+            return;
+        }
+        let (ticket, before, after) = if let Some(e) = editor {
+            if e.busy {
+                return;
+            }
+            e.error = None;
+            let mut write = None;
+            match event {
+                Event::Command(v) if e.step == Step::Command => e.draft.command = v,
+                Event::Args(v) if e.step == Step::Command && e.draft.driver.is_none() => e.args = v,
+                Event::Id(v) if e.step == Step::Details && e.original.is_none() => e.draft.id = v,
+                Event::Name(v) if e.step == Step::Details => e.draft.name = v,
+                Event::Models(v) if e.step == Step::Details => e.models = v,
+                Event::Color(v) if e.step == Step::Details => e.color = v,
+                Event::Next if e.step == Step::Command => match e.details() {
+                    Ok(()) => cx.focus("acp-name"),
+                    Err(error) => {
+                        cx.announce(&error);
+                        e.error = Some(error);
+                        cx.focus(COMMAND);
+                    }
+                },
+                Event::Back if e.step == Step::Remove => {
+                    e.step = Step::Details;
+                    cx.focus("acp-remove");
+                }
+                Event::Back => {
+                    e.step = Step::Command;
+                    cx.focus(COMMAND);
+                }
+                Event::Cancel => {
+                    cx.focus(if e.original.is_some() { LIST } else { ADD });
+                    *editor = None;
+                    return;
+                }
+                Event::Remove if e.step == Step::Details && e.original.is_some() => {
+                    e.step = Step::Remove;
+                    cx.focus("acp-back");
+                }
+                Event::Submit(session, remove) if session == e.session => {
+                    if remove && e.step == Step::Remove && e.original.is_some() {
+                        write = Some(None);
+                    } else if !remove && e.step == Step::Details {
+                        match e.value() {
+                            Ok(next) => write = Some(Some(next)),
+                            Err(error) => {
+                                cx.announce(&error);
+                                e.error = Some(error);
+                            }
+                        }
+                    }
+                }
+                _ => return,
+            }
+            let Some(after) = write else { return };
+            e.busy = true;
+            (e.session, e.original.clone(), after)
+        } else {
+            if !catalog.available || r.saving {
+                return;
+            }
+            let original = match event {
+                Event::New => None,
+                Event::Edit(id) | Event::Toggle(id, _) => {
+                    let Some((_, row)) = catalog.entries.iter().find(|(key, _)| *key == id) else {
+                        return;
+                    };
+                    Some(row.instance.clone())
+                }
+                _ => return,
+            };
+            let session = catalog.ticket();
+            if let (Some(before), Event::Toggle(_, enabled)) = (&original, event) {
+                if before.enabled == enabled {
+                    return;
+                }
+                let mut next = before.clone();
+                next.enabled = enabled;
+                (session, original, Some(next))
+            } else {
+                *editor = Some(Box::new(Editor::new(session, original)));
+                cx.focus(COMMAND);
+                return;
+            }
+        };
+        if r.checking {
+            cx.cancel(CHECK);
+            r.checking = false;
+        }
+        catalog.saving = Some(ticket);
+        catalog.error = None;
+        cx.latest("acp-save-instance", move || {
+            let result = host
+                .edit_instance(before.as_ref(), after.as_ref())
+                .map_err(|_| {
+                    "Could not save this provider. Check the ID and refresh before retrying."
+                });
+            action(Event::Done(ticket, result))
+        });
+    }
+}

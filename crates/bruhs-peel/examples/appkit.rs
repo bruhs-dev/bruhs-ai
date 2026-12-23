@@ -61,6 +61,9 @@ mod fields;
 #[path = "appkit/folders.rs"]
 mod folders;
 #[cfg(target_os = "macos")]
+#[path = "appkit/knowledge.rs"]
+mod knowledge;
+#[cfg(target_os = "macos")]
 #[path = "appkit/library.rs"]
 mod library;
 #[cfg(target_os = "macos")]
@@ -87,6 +90,9 @@ mod native;
 #[cfg(target_os = "macos")]
 #[path = "appkit/notifications.rs"]
 mod notifications;
+#[cfg(target_os = "macos")]
+#[path = "appkit/people.rs"]
+mod people;
 #[path = "appkit/picker.rs"]
 mod picker;
 #[cfg(target_os = "macos")]
@@ -258,6 +264,7 @@ fn main() -> std::io::Result<()> {
                 return embedded::run(args.next().expect("capture directory").into())
             }
             Some("--api") => return api::run(args.next().expect("capture directory").into()),
+            Some("--people") => return people::run(args.next().expect("capture directory").into()),
             Some("--plugins") => {
                 return plugins::run(args.next().expect("capture directory").into())
             }
@@ -288,6 +295,9 @@ fn main() -> std::io::Result<()> {
             Some("--preview") => return preview::run(true),
             Some("--preview-window") => return preview::run(false),
             Some("--meeting-history") => return library::run(library::Probe::Meetings),
+            Some("--knowledge") => {
+                return knowledge::run(args.next().expect("capture directory").into())
+            }
             Some("--library") => return library::run(library::Probe::Read),
             Some("--library-write") => return library::run(library::Probe::Write),
             Some("--licenses") => return library::run(library::Probe::Licenses),

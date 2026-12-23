@@ -6,6 +6,29 @@ use bruhs_models::{
 use peel::{document, input, TextBuffer, TextSnapshot};
 use std::cmp::Reverse;
 
+mod service;
+pub use service::{PeopleHost, PersonChange};
+
+#[derive(Default)]
+pub(crate) struct Metadata {
+    pub(super) suggestions: std::collections::HashMap<String, Vec<String>>,
+    pub(super) redirects: std::collections::HashMap<String, String>,
+    pub(super) pending: std::collections::HashSet<String>,
+}
+
+impl Metadata {
+    pub(super) fn resolve<'a>(&'a self, mut id: &'a str) -> Option<&'a str> {
+        for _ in 0..=self.redirects.len() {
+            match self.redirects.get(id) {
+                Some(target) if !target.trim().is_empty() => id = target,
+                Some(_) => return None,
+                None => return Some(id),
+            }
+        }
+        None
+    }
+}
+
 const SEARCH: Key = "people-search";
 const LIST: Key = "people-list";
 const BACK: Key = "people-back";
@@ -52,7 +75,48 @@ fn observation_label(kind: ObservationKind) -> &'static str {
     }
 }
 
-fn profile_text(person: &PersonProfile, profiles: &Relationships) -> TextSnapshot {
+pub(super) fn person_detail<'a>(
+    person: &'a PersonProfile,
+    profiles: &'a Relationships,
+) -> Option<&'a str> {
+    profiles
+        .get(&person.id)
+        .and_then(|profile| {
+            [&profile.company, &profile.email, &profile.role]
+                .into_iter()
+                .find(|v| !v.trim().is_empty())
+        })
+        .or_else(|| person.aliases.first())
+        .map(String::as_str)
+}
+
+pub(super) fn contact_rows(items: impl IntoIterator<Item = Item>) -> Rows {
+    Rows::new(items)
+        .expect("unique people row keys")
+        .with_cells(52, |item, theme| {
+            column([
+                label("person-name", item.label.as_ref())
+                    .control_style(ControlStyle {
+                        text: theme.body,
+                        ..Default::default()
+                    })
+                    .height(21),
+                label("person-summary", item.detail.as_deref().unwrap_or_default())
+                    .control_style(ControlStyle {
+                        text: theme.secondary,
+                        ..Default::default()
+                    })
+                    .height(19),
+            ])
+            .padding(6)
+        })
+}
+
+fn profile_text(
+    person: &PersonProfile,
+    profiles: &Relationships,
+    metadata: &Metadata,
+) -> TextSnapshot {
     let theme = appearance::theme();
     let mut text = TextBuffer::default();
     text.push_styled(&person.display_name, theme.heading);
@@ -65,6 +129,14 @@ fn profile_text(person: &PersonProfile, profiles: &Relationships) -> TextSnapsho
         text.push(", voice enrolled");
     }
     text.push("\n\n");
+    if let Some(suggestions) = metadata.suggestions.get(&person.id) {
+        text.push_styled(copy::FOLLOW_UPS_HEADING, theme.heading);
+        for suggestion in suggestions {
+            text.push("\n• ");
+            text.push(suggestion);
+        }
+        text.push("\n\n");
+    }
     if let Some(profile) = profiles.get(&person.id) {
         for (name, value) in [
             ("Company", &profile.company),
@@ -120,27 +192,31 @@ fn profile_text(person: &PersonProfile, profiles: &Relationships) -> TextSnapsho
 
 #[derive(Default)]
 pub(super) struct State {
-    people: Vec<Arc<PersonProfile>>,
+    pub(super) people: Vec<Arc<PersonProfile>>,
+    pub(super) metadata: Arc<Metadata>,
     filter: usize,
     labels: [String; 4],
     query: String,
     matches: Vec<usize>,
     page: usize,
     rows: Rows,
-    next_key: u64,
+    pub(super) next_key: u64,
+    pub(super) related: Option<related::Detail>,
     selected_row: Option<usize>,
     profile: Option<TextSnapshot>,
-    profiles: Relationships,
+    pub(super) profiles: Relationships,
 }
 
 impl State {
     pub(super) fn load(&mut self, content: Arc<Content>, cx: &mut Context<Action>) {
-        let Content::People(people, profiles) = content.as_ref() else {
+        let Content::People(people, profiles, metadata) = content.as_ref() else {
             return;
         };
         let previous = self
             .selected_row
             .map(|slot| self.people[self.visible()[slot]].id.clone());
+        self.related = None;
+        self.metadata = metadata.clone();
         self.profiles = profiles.clone();
         self.people.clone_from(people);
         self.people.sort_by(|a, b| {
@@ -167,18 +243,26 @@ impl State {
             Some(position % PEOPLE_PAGE_SIZE)
         });
         if self.profile.is_some() {
-            self.profile = self
-                .selected_row
-                .map(|slot| profile_text(&self.people[self.visible()[slot]], &self.profiles));
+            self.profile = self.selected_row.map(|slot| {
+                profile_text(
+                    &self.people[self.visible()[slot]],
+                    &self.profiles,
+                    &self.metadata,
+                )
+            });
         }
         self.refresh_rows(cx);
         cx.focus(if self.profile.is_some() { BACK } else { SEARCH });
     }
 
     pub(super) fn open_person(&mut self, id: &str, cx: &mut Context<Action>) -> bool {
+        let Some(id) = self.metadata.resolve(id) else {
+            return false;
+        };
         let Some(index) = self.people.iter().position(|person| person.id == id) else {
             return false;
         };
+        self.related = None;
         let position = match self.matches.iter().position(|&i| i == index) {
             Some(position) => position,
             None => {
@@ -190,7 +274,11 @@ impl State {
         };
         self.page = people_page_of(position);
         self.selected_row = Some(position % PEOPLE_PAGE_SIZE);
-        self.profile = Some(profile_text(&self.people[index], &self.profiles));
+        self.profile = Some(profile_text(
+            &self.people[index],
+            &self.profiles,
+            &self.metadata,
+        ));
         self.refresh_rows(cx);
         cx.focus(PROFILE);
         true
@@ -223,7 +311,7 @@ impl State {
         people_page(&self.matches, self.page)
     }
 
-    fn selected_key(&self) -> Option<u64> {
+    pub(super) fn selected_key(&self) -> Option<u64> {
         self.rows
             .items()
             .get(self.selected_row?)
@@ -233,7 +321,7 @@ impl State {
     fn refresh_rows(&mut self, cx: &mut Context<Action>) {
         self.page = self.page.min(people_page_count(self.matches.len()) - 1);
         let mut key = self.next_key;
-        self.rows = Rows::new(self.visible().iter().map(|&index| {
+        self.rows = contact_rows(self.visible().iter().map(|&index| {
             key += 1;
             let person = &self.people[index];
             let mut detail = if person.tracked {
@@ -251,9 +339,11 @@ impl State {
             } else if count > 1 {
                 detail.push_str(&format!(", {count} observations"));
             }
+            if let Some(detail_name) = person_detail(person, &self.profiles) {
+                detail = format!("{detail_name} · {detail}");
+            }
             Item::new(key, person.display_name.as_str()).detail(detail)
-        }))
-        .expect("unique people row keys");
+        }));
         self.next_key = key;
         if let Some(id) = self
             .selected_key()
@@ -264,7 +354,9 @@ impl State {
     }
 
     pub(super) fn cancel(&self) -> Option<Action> {
-        if self.profile.is_some() {
+        if self.related.is_some() {
+            Some(related::back())
+        } else if self.profile.is_some() {
             Some(change(Edit::Back))
         } else {
             (!self.query.is_empty()).then(|| change(Edit::Clear))
@@ -281,6 +373,7 @@ impl State {
     }
 
     pub(super) fn update(&mut self, edit: Edit, cx: &mut Context<Action>) {
+        self.related = None;
         match edit {
             Edit::Open(key) => {
                 let Some(position) = self.rows.position(key) else {
@@ -294,6 +387,7 @@ impl State {
                 self.profile = Some(profile_text(
                     &self.people[self.visible()[position]],
                     &self.profiles,
+                    &self.metadata,
                 ));
                 cx.select(LIST, key);
                 cx.focus(BACK);
@@ -438,10 +532,19 @@ impl State {
         column(parts).gap(8)
     }
 
-    pub(super) fn view(&self, width: f64, with_sidebar: bool, writable: bool) -> View<Action> {
+    pub(super) fn view(
+        &self,
+        width: f64,
+        with_sidebar: bool,
+        writable: bool,
+        host: bool,
+    ) -> View<Action> {
         let Some(profile) = &self.profile else {
             return self.directory(width, with_sidebar);
         };
+        if let (Some(related), Some(person)) = (&self.related, self.selected_person()) {
+            return related.view(&person.display_name);
+        }
         let tools = writable.then(|| {
             row([
                 button(
@@ -458,10 +561,45 @@ impl State {
             .gap(8)
             .height(34)
         });
+        let identity = self
+            .selected_person()
+            .filter(|person| writable && host && !self.metadata.pending.contains(&person.id))
+            .and_then(|_| self.selected_key())
+            .map(|key| {
+                row([
+                    button(
+                        "people-identity",
+                        "Edit identity",
+                        editor::command(editor::Command::ShowIdentity(key, false)),
+                    ),
+                    button(
+                        "people-merge",
+                        "Merge duplicate",
+                        editor::command(editor::Command::ShowIdentity(key, true)),
+                    )
+                    .enabled(
+                        self.people
+                            .iter()
+                            .filter(|person| !self.metadata.pending.contains(&person.id))
+                            .nth(1)
+                            .is_some(),
+                    ),
+                ])
+                .gap(8)
+                .height(34)
+            });
         let details = column(
-            std::iter::once(button(BACK, copy::BACK_TO_PEOPLE, change(Edit::Back)).height(34))
-                .chain(tools)
-                .chain([document(PROFILE, "Person profile", profile.clone())]),
+            std::iter::once(
+                row(
+                    std::iter::once(button(BACK, copy::BACK_TO_PEOPLE, change(Edit::Back)))
+                        .chain(self.selected_key().map(related::button_for)),
+                )
+                .gap(8)
+                .height(34),
+            )
+            .chain(tools)
+            .chain(identity)
+            .chain([document(PROFILE, "Person profile", profile.clone())]),
         )
         .gap(8);
         if width < 720. {

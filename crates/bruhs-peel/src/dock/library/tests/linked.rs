@@ -180,3 +180,44 @@ fn late_links_and_invalid_destinations_cannot_replace_a_draft() {
     };
     assert_eq!(value.as_str(), "Unsaved notes");
 }
+
+#[test]
+fn meeting_follow_up_reopens_the_surviving_contact_after_chained_merges() {
+    let dir = bruhs_os::temp::tempdir().unwrap();
+    let path = dir.path().join("workspace.json");
+    let survivor = PersonProfile {
+        id: "current".into(),
+        ..PersonProfile::new("Maya")
+    };
+    let other = PersonProfile {
+        id: "another".into(),
+        ..PersonProfile::new("Maya")
+    };
+    let mut profile = bruhs_models::RelationshipProfile::new("current", 42);
+    profile.company = "Orchard".into();
+    fs::write(
+        &path,
+        serde_json::to_vec(&serde_json::json!({
+            "people_cache":{"records":[other,survivor],"merge_archives":{
+                "target":{"target_id":"earlier","source_was_pending":false},
+                "earlier":{"target_id":"current","source_was_pending":false}}},
+            "relationships":[profile]
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    let mut ui = linked(&path);
+    ui.dispatch(action(Event::Pick(6)));
+    load(&mut ui);
+    assert!(
+        ui.node("people-profile").is_some(),
+        "follow-up lost its merged contact"
+    );
+    detail(&ui, "people-profile", "Orchard");
+    assert_eq!(ui.take_focus(), Some("people-profile"));
+    assert!(ui.input("people-contact", Input::Activate));
+    let Control::Field { value, .. } = &ui.node("contact-company").unwrap().control else {
+        panic!()
+    };
+    assert_eq!(value, "Orchard");
+}

@@ -18,6 +18,8 @@ mod knowledge;
 pub(super) mod load;
 pub(super) use load::{follow_ups, meetings};
 mod people;
+mod related;
+pub use people::{PeopleHost, PersonChange};
 
 pub(crate) struct Documents {
     documents: Vec<KnowledgeDocument>,
@@ -30,7 +32,11 @@ type Relationships = Arc<std::collections::HashMap<String, Arc<bruhs_models::Rel
 
 pub(crate) enum Content {
     Knowledge(Documents),
-    People(Vec<Arc<PersonProfile>>, Relationships),
+    People(
+        Vec<Arc<PersonProfile>>,
+        Relationships,
+        Arc<people::Metadata>,
+    ),
 }
 
 #[derive(Clone)]
@@ -39,6 +45,7 @@ pub(crate) enum Edit {
     Editor(editor::Command),
     Knowledge(knowledge::Edit),
     People(people::Edit),
+    Related(related::Command),
     Reload,
     Loaded(Result<Arc<Content>, ()>),
 }
@@ -51,6 +58,7 @@ fn edit(event: Edit) -> Action {
 pub(crate) struct Library {
     pub(crate) source: Option<PathBuf>,
     pub(crate) writable: bool,
+    pub(crate) people_host: Option<Arc<dyn PeopleHost>>,
     pub(crate) storage: Option<Arc<dyn KnowledgeStorage>>,
     editor: Option<editor::Editor>,
     editor_id: u64,
@@ -58,6 +66,7 @@ pub(crate) struct Library {
     people: people::State,
     status: Status,
     linked: Option<(Kind, String)>,
+    return_person: Option<(Page, String)>,
 }
 
 impl Library {
@@ -103,13 +112,18 @@ impl Library {
     pub(crate) fn leave(&mut self, cx: &mut Context<Action>) {
         cx.cancel(READ);
         cx.cancel(editor::TARGETS);
+        cx.cancel(related::READ);
+        let next_key = self.people.next_key;
         *self = Self {
             source: self.source.take(),
             writable: self.writable,
             storage: self.storage.take(),
+            people_host: self.people_host.take(),
             editor_id: self.editor_id,
+            return_person: self.return_person.take(),
             ..Self::default()
         };
+        self.people.next_key = next_key;
     }
 
     fn reveal(&mut self, page: Page, kind: Kind, id: &str, cx: &mut Context<Action>) -> bool {
@@ -220,7 +234,16 @@ impl Sidebar {
         self.dock.agenda.drawer = false;
         self.compact_detail = true;
         if self.dock.page != page {
+            let returning = self
+                .dock
+                .library
+                .return_person
+                .take()
+                .filter(|(origin, _)| *origin == self.dock.page && page == Page::People);
             self.dock.library.leave(cx);
+            if let Some((_, person)) = returning {
+                self.dock.library.linked = Some((Kind::Documents, person));
+            }
             self.dock.page = page;
             self.dock.library.fetch(page, cx);
         } else if let Status::Reading(pending) = &mut self.dock.library.status {
@@ -232,6 +255,14 @@ impl Sidebar {
     pub(super) fn library_event(&mut self, event: Edit, cx: &mut Context<Action>) {
         let page = self.dock.page;
         if !page.library() {
+            return;
+        }
+        if matches!(
+            event,
+            Edit::Editor(editor::Command::ShowIdentity(..) | editor::Command::SaveIdentity(..))
+        ) && !self.local_writable()
+        {
+            cx.announce("People is read only.");
             return;
         }
         let library = &mut self.dock.library;
@@ -285,6 +316,11 @@ impl Sidebar {
                 library.fetch(page, cx);
                 cx.focus("library-chat");
             }
+            Edit::Related(cmd)
+                if page == Page::People && matches!(library.status, Status::Ready) =>
+            {
+                self.related_event(cmd, cx)
+            }
             Edit::People(event)
                 if page == Page::People && matches!(library.status, Status::Ready) =>
             {
@@ -335,7 +371,12 @@ impl Sidebar {
         .height(if compact { 44 } else { 32 })
         .center_items();
         let body = match library.status {
-            Status::Ready if people => library.people.view(width, with_sidebar, library.writable),
+            Status::Ready if people => library.people.view(
+                width,
+                with_sidebar,
+                library.writable,
+                library.people_host.is_some() && self.local_writable(),
+            ),
             Status::Ready => library.knowledge.view(
                 width,
                 with_sidebar,

@@ -89,6 +89,21 @@ impl<A> Control<A> {
 }
 
 impl<A> View<A> {
+    /// Supply the current spoken value of an adjustable drawing. UIKit maps
+    /// accessibility decrement and increment to left and right key events.
+    /// The drawing's handler must respond to both and update the value.
+    pub fn adjustable_drawing(mut self, value: impl Into<String>) -> Self {
+        let Some(Control::Canvas {
+            drawing: Some(layer),
+            ..
+        }) = self.control_mut()
+        else {
+            panic!("adjustable_drawing requires an interactive drawing")
+        };
+        layer.adjustable_value = Some(value.into());
+        self
+    }
+
     /// Report the visibility of a menu or region controlled by this button.
     /// AppKit and supported UIKit versions expose the state to assistive technology.
     pub fn expanded(mut self, open: bool) -> Self {

@@ -5,7 +5,10 @@ use std::{collections::HashSet, time::Duration};
 
 pub(super) const LINK: Key = "settings-providers";
 pub(super) const TITLE: &str = "Providers";
+pub(super) mod acp;
 mod setup;
+pub use acp::{CustomRuntime, RuntimeInventory};
+use bruhs_models::agent_extensions::AcpInstance;
 const CHECK: Key = "providers-check";
 const TIMER: Key = "providers-timer";
 const SAVE: Key = "providers-save";
@@ -87,6 +90,21 @@ pub trait RuntimeHost: Send + Sync {
     fn set_enabled(&self, provider: AgentProvider, enabled: bool) -> std::io::Result<()>;
     /// Probe every built-in runtime. Runs on a worker and may block.
     fn check(&self) -> Vec<RuntimeCheck>;
+    /// Read built-in and custom providers together, without probing a CLI twice.
+    fn inventory(&self) -> RuntimeInventory {
+        RuntimeInventory {
+            builtin: self.check(),
+            custom: None,
+        }
+    }
+    /// Apply a single reviewed edit if the saved instance still matches the original.
+    fn edit_instance(
+        &self,
+        _before: Option<&AcpInstance>,
+        _after: Option<&AcpInstance>,
+    ) -> std::io::Result<()> {
+        Err(std::io::ErrorKind::Unsupported.into())
+    }
     /// Whether this host supports explicit local setup actions in Settings.
     fn offers_setup(&self) -> bool {
         false
@@ -124,12 +142,13 @@ pub(crate) fn normalize(seconds: u32) -> u32 {
 
 pub(crate) struct Checked {
     disabled: Result<HashSet<AgentProvider>, String>,
-    rows: Vec<RuntimeCheck>,
+    inventory: RuntimeInventory,
 }
 
 #[derive(Clone)]
 pub(crate) enum Change {
     Setup(setup::Event),
+    Custom(acp::Event),
     Check,
     Tick,
     Checked(Arc<Checked>),
@@ -147,6 +166,7 @@ fn change(event: Change) -> Action {
 
 pub(crate) struct Runtimes {
     setup: setup::State,
+    custom: acp::Catalog,
     pub(crate) host: Option<Arc<dyn RuntimeHost>>,
     pub(crate) disabled: HashSet<AgentProvider>,
     pub(crate) interval: u32,
@@ -166,6 +186,7 @@ impl Default for Runtimes {
         Self {
             host: None,
             setup: Default::default(),
+            custom: Default::default(),
             disabled: HashSet::new(),
             interval: DEFAULT_INTERVAL,
             checks: Vec::new(),
@@ -237,7 +258,11 @@ impl Runtimes {
         let Some(host) = self.host.clone() else {
             return;
         };
-        if self.checking || self.saving || self.setup.busy(self.selected) {
+        if self.checking
+            || self.saving
+            || self.custom.saving.is_some()
+            || self.setup.busy(self.selected)
+        {
             return;
         }
         self.checking = true;
@@ -245,7 +270,7 @@ impl Runtimes {
             let disabled = host.disabled().map_err(|error| error.to_string());
             change(Change::Checked(Arc::new(Checked {
                 disabled,
-                rows: host.check(),
+                inventory: host.inventory(),
             })))
         });
     }
@@ -328,13 +353,12 @@ impl Runtimes {
             },
             ..Default::default()
         });
-        let toolbar = row([
+        let mut actions = vec![
             column([spacer().height(8), scope]).gap(0).padding_xy(9, 0),
             refresh,
-        ])
-        .center_items()
-        .gap(8)
-        .height(TOOLBAR);
+        ];
+        self.custom.add_button(&mut actions, self);
+        let toolbar = row(actions).center_items().gap(8).height(TOOLBAR);
         let fill = Rgb::from_hex(palette.surface[1]);
         let white = if theme.dark {
             Rgb(255, 255, 255)
@@ -557,6 +581,7 @@ impl Runtimes {
             );
         }
         page.push(card);
+        self.custom.append(&mut page);
         page.push(spacer());
         column(page).gap(8)
     }
@@ -648,6 +673,7 @@ impl Sidebar {
             return;
         };
         match event {
+            Change::Custom(event) => self.custom_provider(event, cx),
             Change::Setup(event) => self.provider_setup(event, cx),
             Change::Check => runtimes.check(cx),
             Change::Tick => {
@@ -660,7 +686,8 @@ impl Sidebar {
                 }
                 runtimes.checking = false;
                 runtimes.checked = true;
-                runtimes.checks.clone_from(&result.rows);
+                runtimes.checks.clone_from(&result.inventory.builtin);
+                runtimes.custom.update(&result.inventory.custom);
                 match &result.disabled {
                     Ok(disabled) => {
                         let changed: Vec<_> = runtimes

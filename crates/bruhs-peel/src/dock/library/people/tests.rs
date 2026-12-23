@@ -9,16 +9,16 @@ impl App for Browser {
     type Action = Action;
 
     fn view(&self) -> View<Action> {
-        self.0.view(510., false, false)
+        self.0.view(510., false, false, false)
     }
 
     fn view_for(&self, bounds: Rect) -> View<Action> {
         if bounds.width < 1000. {
-            self.0.view(bounds.width, false, false)
+            self.0.view(bounds.width, false, false, false)
         } else {
             row([
                 self.0.sidebar().width(220),
-                self.0.view(bounds.width - 220., true, false),
+                self.0.view(bounds.width - 220., true, false, false),
             ])
         }
     }
@@ -39,6 +39,7 @@ impl App for Browser {
 fn load(ui: &mut Session<Browser>, people: Vec<PersonProfile>) {
     let content = Content::People(
         people.into_iter().map(Arc::new).collect(),
+        Default::default(),
         Default::default(),
     );
     ui.dispatch(super::super::edit(super::super::Edit::Loaded(Ok(

@@ -573,3 +573,74 @@ fn local_inbox_palette_import_opens_a_saved_conversation_without_a_mail_service(
     assert!(ui.node("local-threads").is_some());
     assert_eq!(ui.model().threads[&ui.model().current].draft, "keep this");
 }
+
+#[test]
+fn knowledge_document_status_and_linked_revision_survive_a_busy_retry() {
+    let dir = bruhs_os::temp::tempdir().unwrap();
+    let path = dir.path().join("workspace.json");
+    let mut index = KnowledgeDocument::new("Orchard", "Planning", 3);
+    index.tags = vec!["spring".into()];
+    let mut doc = KnowledgeDocument::new("Citrus", "Grafting", 1);
+    doc.links.push(bruhs_models::KnowledgeLink {
+        kind: bruhs_models::KnowledgeLinkKind::Document,
+        target_id: index.id.clone(),
+        label: index.title.clone(),
+    });
+    let bytes =
+        serde_json::to_vec(&serde_json::json!({"knowledge_documents":[index,doc]})).unwrap();
+    std::fs::write(&path, &bytes).unwrap();
+    let mut ui = editable(&path);
+    assert!(ui.input("knowledge-search", Input::Edit("#spring".into())));
+    assert!(ui.input("knowledge-search", Input::Activate));
+    assert!(ui.input("knowledge-edit", Input::Activate));
+    assert!(
+        ui.node("knowledge-save-line").is_some(),
+        "The Knowledge editor does not distinguish saved and unsaved changes"
+    );
+    let status = |ui: &Session<Sidebar>| {
+        ui.node("knowledge-save-line")
+            .unwrap()
+            .control
+            .name()
+            .to_owned()
+    };
+    assert_eq!(status(&ui), "Saved locally");
+    assert!(ui.input("knowledge-cancel", Input::Activate));
+    assert!(ui.input("knowledge-backlinks", Input::Activate));
+    assert!(ui.input("knowledge-related-search", Input::Activate));
+    assert!(ui.input("knowledge-edit", Input::Activate));
+    assert_eq!(value(&ui, "knowledge-body"), "Grafting");
+    assert!(ui.input("knowledge-body", Input::Edit("Cuttings 🍊".into())));
+    assert_eq!(status(&ui), "Unsaved changes");
+    let lock = bruhs_os::state_file::acquire_lock(&path).unwrap();
+    assert!(ui.input("knowledge-save", Input::Activate));
+    finish(&mut ui);
+    drop(lock);
+    assert_eq!(value(&ui, "knowledge-body"), "Cuttings 🍊");
+    assert!(ui
+        .node("knowledge-edit-error")
+        .unwrap()
+        .control
+        .name()
+        .contains("busy"));
+    assert_eq!(std::fs::read(&path).unwrap(), bytes);
+    assert!(ui.shortcut(
+        peel::Shortcut::character('s', false, false),
+        Some("knowledge-body")
+    ));
+    finish(&mut ui);
+    let saved: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    assert_eq!(
+        saved["knowledge_documents"][1]["versions"][0]["body_markdown"],
+        "Grafting"
+    );
+    assert_eq!(
+        saved["knowledge_documents"][1]["body_markdown"],
+        "Cuttings 🍊"
+    );
+    assert!(ui.input("knowledge-back", Input::Activate));
+    assert_eq!(ui.take_focus(), Some("knowledge-detail"));
+    assert_eq!(value(&ui, "knowledge-search"), "#spring");
+    assert!(ui.input("knowledge-edit", Input::Activate));
+    assert_eq!(value(&ui, "knowledge-title"), "Orchard");
+}

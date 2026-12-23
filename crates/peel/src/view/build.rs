@@ -149,6 +149,7 @@ pub fn web_view<A>(
 /// A retained display list and its local input handler.
 pub struct DrawingLayer<A> {
     pub drawing: crate::Drawing,
+    pub adjustable_value: Option<String>,
     pub change: fn(crate::DrawEvent) -> Option<A>,
 }
 
@@ -167,7 +168,11 @@ pub fn drawing<A>(
         Control::Canvas {
             name: name.into(),
             scene: Scene::new(crate::Rgb(r, g, b)),
-            drawing: Some(Box::new(DrawingLayer { drawing, change })),
+            drawing: Some(Box::new(DrawingLayer {
+                drawing,
+                change,
+                adjustable_value: None,
+            })),
         },
     ))
 }

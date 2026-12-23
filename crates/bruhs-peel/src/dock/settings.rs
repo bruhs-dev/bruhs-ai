@@ -228,6 +228,7 @@ pub(super) struct Settings {
     diagnostics: bool,
     sharing: Option<sharing::Page>,
     providers: bool,
+    custom_provider: Option<Box<providers::acp::Editor>>,
     browser: Option<browser::Page>,
     pub(super) plugins: Option<Box<plugins::Page>>,
     pub(super) devices: Option<Box<devices::Page>>,
