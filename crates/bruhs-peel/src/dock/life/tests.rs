@@ -427,11 +427,13 @@ fn life_header_keeps_domain_switches_and_actions_reachable_beside_window_buttons
                 .node(key)
                 .expect("missing Life navigation control")
                 .bounds;
+            // The title is text, not a target. It keeps its line's height.
+            let height = if key == "life-title" { 20. } else { 24. };
             assert!(
                 bounds.x >= 0.
                     && bounds.x + bounds.width <= width + 0.1
                     && bounds.width >= 28.
-                    && bounds.height >= 24.,
+                    && bounds.height >= height,
                 "Life navigation {key} inaccessible at {width}: {bounds:?}"
             );
         }
@@ -1298,4 +1300,21 @@ fn finance_fields_keep_the_app_font_and_a_full_border() {
             "{key} lost its {name} label"
         );
     }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn life_sidebar_rows_match_the_inbox_and_the_title_is_centered() {
+    let root = bruhs_os::temp::tempdir().unwrap();
+    let ui = open(&root.path().join("workspace.json"), true);
+    let rows = ["life-finance", "life-health"].map(|key| ui.node(key).unwrap().bounds);
+    assert!(
+        rows.iter().all(|r| (r.x, r.height) == (8., 30.)),
+        "sidebar rows: {rows:?}"
+    );
+    assert_eq!(rows[1].y - rows[0].y, 34.);
+    let title = ui.node("life-title").unwrap().bounds;
+    let chat = ui.node("life-chat").unwrap().bounds;
+    assert!(title.height <= 20., "title fills the bar: {title:?}");
+    assert_eq!(title.y * 2. + title.height, chat.y * 2. + chat.height);
 }

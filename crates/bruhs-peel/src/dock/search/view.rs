@@ -125,7 +125,6 @@ impl Sidebar {
                 .map(|app| self.dock.search.filter(app, true))
                 .chain([spacer()]),
         )
-        .padding(8)
         .gap(4)
     }
 
@@ -134,7 +133,7 @@ impl Sidebar {
         let sidebar = self.visible && !compact;
         let bar = row([
             self.dock_back(compact),
-            heading("search-title", "Search"),
+            heading("search-title", "Search").height(20),
             button("search-refresh", "Refresh", edit(Edit::Refresh))
                 .width(72)
                 .enabled(!search.pool.loading),

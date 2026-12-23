@@ -549,3 +549,12 @@ fn crew_refresh_keeps_focus_through_a_load() {
     assert!(matches!(ui.take_focus(), None | Some("crew-refresh")));
     assert!(enabled(&ui));
 }
+
+#[test]
+fn crew_title_is_centered_in_its_bar() {
+    let (ui, _) = open(data(), false);
+    let title = ui.node("crew-heading").unwrap().bounds;
+    let chat = ui.node("crew-chat").unwrap().bounds;
+    assert!(title.height < chat.height, "title fills the bar: {title:?}");
+    assert_eq!(title.y * 2. + title.height, chat.y * 2. + chat.height);
+}

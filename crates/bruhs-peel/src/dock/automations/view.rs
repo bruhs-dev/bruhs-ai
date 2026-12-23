@@ -110,9 +110,7 @@ impl Sidebar {
             .collect()
     }
     pub(crate) fn automation_sidebar(&self) -> View<Action> {
-        let controls = column(self.automation_tabs(true).into_iter().chain([spacer()]))
-            .gap(4)
-            .padding(8);
+        let controls = column(self.automation_tabs(true).into_iter().chain([spacer()])).gap(4);
         if let Some(tabs) = self.agents_tabs() {
             column([tabs, controls]).gap(4)
         } else {

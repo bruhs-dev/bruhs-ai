@@ -771,9 +771,7 @@ impl Sidebar {
             };
             return column([tabs, page.toolbar(enabled), body]).gap(4);
         }
-        column([page.controls(enabled), page.list(), page.stop_all(enabled)])
-            .padding(8)
-            .gap(6)
+        column([page.controls(enabled), page.list(), page.stop_all(enabled)]).gap(6)
     }
     pub(in crate::dock) fn crew_view(&self, compact: bool, bounds: Rect) -> View<Action> {
         let page = &self.dock.crew;

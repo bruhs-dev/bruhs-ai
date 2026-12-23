@@ -615,7 +615,8 @@ impl Sidebar {
             })
         } else {
             heading("local-title", "Inbox")
-        };
+        }
+        .height(20);
         let mut bar = vec![self.dock_back(compact), title];
         let chat = || button("local-chat", "Chat", action(Event::Chat)).enabled(!busy);
         if header && !split {

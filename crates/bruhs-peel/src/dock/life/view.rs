@@ -329,7 +329,7 @@ impl Sidebar {
         } else {
             vec![row([
                 self.dock_back(compact),
-                heading("life-title", "Life"),
+                heading("life-title", "Life").height(20),
                 button("life-refresh", "Refresh", edit(Command::Refresh))
                     .enabled(life.pending == Pending::Idle)
                     .width(76),

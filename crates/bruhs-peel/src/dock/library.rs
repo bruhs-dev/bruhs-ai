@@ -570,7 +570,8 @@ impl Sidebar {
             )
             .accessibility("Return to conversation in Inbox")
         });
-        let mut title = heading("library-title", if people { "People" } else { "Knowledge" });
+        let mut title =
+            heading("library-title", if people { "People" } else { "Knowledge" }).height(20);
         let mut refresh = button("library-reload", "Refresh", edit(Edit::Reload))
             .enabled(!matches!(library.status, Status::Reading(_)));
         let mut chat = button("library-chat", "Chat", action(Event::Chat));

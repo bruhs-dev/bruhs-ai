@@ -158,7 +158,7 @@ impl Sidebar {
         } else {
             controls.push(spacer());
         }
-        column(controls).gap(2).padding_xy(2, 4)
+        column(controls).gap(4)
     }
 
     pub(super) fn compact_knowledge_navigation(&self) -> Option<View<Action>> {

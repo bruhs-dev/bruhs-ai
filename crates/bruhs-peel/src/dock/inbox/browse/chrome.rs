@@ -55,7 +55,7 @@ impl Browse {
                     )
                     .height(30)
             });
-        column(rows.chain([spacer()])).padding(8).gap(4)
+        column(rows.chain([spacer()])).gap(4)
     }
 
     pub(super) fn account_switcher(&self, width: f64) -> View<Action> {

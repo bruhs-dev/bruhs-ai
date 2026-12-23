@@ -30,7 +30,7 @@ impl Life {
             let item = button(key, title, change)
                 .radio_group("life-domain", selected)
                 .enabled(self.ready())
-                .height(36)
+                .height(30)
                 .control_style(ControlStyle {
                     text: theme.body,
                     leading: true,
@@ -45,7 +45,7 @@ impl Life {
                 item
             }
         });
-        column(rows.chain([spacer()])).gap(4).padding_xy(8, 0)
+        column(rows.chain([spacer()])).gap(4)
     }
 
     pub(super) fn result_bar(&self, single: bool, height: u16) -> View<Action> {
@@ -172,7 +172,7 @@ impl Sidebar {
         } else {
             self.dock_back(false)
         };
-        let mut bar = vec![back, heading("life-title", title)];
+        let mut bar = vec![back, heading("life-title", title).height(20)];
         let domains = || controls.segmented_fit("life-domain", canvas, life.domains());
         if life.ready() {
             if !sidebar && !separate {

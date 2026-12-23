@@ -346,3 +346,25 @@ fn workflow_refresh_keeps_focus_through_a_load() {
         press(&mut ui, key);
     }
 }
+
+#[test]
+fn workflow_sidebar_rows_match_the_inbox_and_the_title_is_centered() {
+    let host = Arc::new(Host::default());
+    let ui = open(&host);
+    let rows: Vec<_> = ui
+        .nodes()
+        .iter()
+        .filter(|n| n.key.starts_with("automation-tab-"))
+        .map(|n| n.bounds)
+        .collect();
+    assert!(rows.len() > 1);
+    assert!(
+        rows.iter().all(|r| (r.x, r.height) == (8., 30.)),
+        "sidebar rows: {rows:?}"
+    );
+    assert!(rows.windows(2).all(|r| r[1].y - r[0].y == 34.));
+    let title = ui.node("automation-heading").unwrap().bounds;
+    let chat = ui.node("automation-chat").unwrap().bounds;
+    assert!(title.height < chat.height, "title fills the bar: {title:?}");
+    assert_eq!(title.y * 2. + title.height, chat.y * 2. + chat.height);
+}
