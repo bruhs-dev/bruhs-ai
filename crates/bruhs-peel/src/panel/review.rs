@@ -702,6 +702,30 @@ mod tests {
     }
 
     #[test]
+    fn panel_split_diff_keeps_each_sign_clear_of_its_line_number() {
+        let source = "diff --git a/demo.rs b/demo.rs\n--- a/demo.rs\n+++ b/demo.rs\n@@ -1 +1 @@\n-old\n+new\n";
+        let marker_gap = |split| {
+            let mut panel = Panel::default();
+            panel.patch_loaded(Arc::new(Patch::working_layout(
+                "/repo",
+                source.into(),
+                1,
+                false,
+                split,
+            )));
+            let doc = panel.document.expect("working tree");
+            let numbers = doc.line_numbers().expect("coordinates");
+            assert_eq!(numbers.lines.iter().any(|line| line.side.is_some()), split);
+            numbers.look.marker_gap
+        };
+        assert!(marker_gap(false) > 0.);
+        assert!(
+            marker_gap(true) <= 0.,
+            "a split sign moved onto its line number"
+        );
+    }
+
+    #[test]
     fn panel_turn_diff_raw_patch_is_per_file_and_resets_on_refresh() {
         let mut panel = Panel::default();
         let a = "diff --git a/a.rs b/a.rs\n@@ -1 +1 @@\n-a\n+A\n";

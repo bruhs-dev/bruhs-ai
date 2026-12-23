@@ -567,7 +567,7 @@ fn patch_code(
     if columns.iter().any(|pair| *pair != [None, None]) {
         doc = doc
             .with_paired_lines(muted, columns, gaps, pairs)
-            .with_numbered_look(view::patch::numbered_look());
+            .with_numbered_look(view::patch::numbered_look(!pairs.is_empty()));
     }
     (doc, actions.into())
 }

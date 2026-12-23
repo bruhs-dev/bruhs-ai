@@ -107,7 +107,7 @@ fn rule(percent: u8) -> View<Action> {
     ))
 }
 
-pub(in crate::panel) fn numbered_look() -> peel::NumberedLook {
+pub(in crate::panel) fn numbered_look(split: bool) -> peel::NumberedLook {
     let theme = appearance::theme();
     let rule = appearance::overlay(
         theme.window,
@@ -115,7 +115,7 @@ pub(in crate::panel) fn numbered_look() -> peel::NumberedLook {
         50,
     );
     peel::NumberedLook {
-        marker_gap: 5.5,
+        marker_gap: if split { 0. } else { 5.5 },
         fill_edges: true,
         centered: true,
         closing_rule: Some((rule, 4)),
