@@ -176,8 +176,8 @@ impl Card {
                 self.duplicate,
             ))),
         )
-        .width(26)
-        .height(26)
+        .width(30)
+        .height(30)
         .background(fill)
         .corner_radius(6)
         .control_style(ControlStyle {
