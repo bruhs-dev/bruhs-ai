@@ -677,3 +677,89 @@ fn scratch_chat_cleanup_resumes_once_after_a_saved_deletion_and_waits_for_shared
     finish_jobs(&mut reopened);
     assert_eq!(read(&store)["pending_scratch_cleanups"], json!([]));
 }
+
+fn select_project(ui: &mut Session<Sidebar>, path: &str) {
+    assert!(ui.shortcut(peel::Shortcut::character(',', false, false), Some("draft")));
+    assert!(ui.input("settings-projects", Input::Activate));
+    let index = ui
+        .model()
+        .projects
+        .iter()
+        .position(|p| p.path == path)
+        .unwrap();
+    assert!(ui.input("settings-project-list", Input::Open(index as u64)));
+}
+
+#[test]
+fn settings_projects_preserve_other_checkout_metadata_when_naming_grouping_and_editing_commands() {
+    let root = bruhs_os::temp::tempdir().unwrap();
+    let path = root.path().join("desktop-state.json");
+    let mut data = workspace();
+    data["project_list"]["future"] = json!({"read_only":true});
+    data["project_list"]["grouping"]["future"] = json!(123);
+    data["project_actions"] = json!({"":[{"name":"Environment","command":"echo global","id":"one"}],
+       "/alpha":[{"id":"test","name":"Check","command":"echo check","future":42}],
+       "/beta":[{"id":"test","name":"Other","command":"echo other"}]});
+    fs::write(&path, serde_json::to_vec(&data).unwrap()).unwrap();
+    let mut ui = window(root.path(), &path).unwrap();
+    select_project(&mut ui, "/alpha");
+    assert!(ui.input(
+        "settings-project-name",
+        Input::Edit("  Field notes  ".into())
+    ));
+    assert!(ui.input("settings-project-name-save", Input::Activate));
+    assert!(ui.input("settings-project-grouping-override", Input::Activate));
+    let current = ui.node("settings-project-rules").unwrap().selected.unwrap();
+    assert!(ui.input("settings-project-rules", Input::Open(current + 1)));
+    assert!(ui.input("settings-project-edit", Input::Activate));
+    assert!(ui.input("script-command", Input::Edit("echo updated".into())));
+    assert!(ui.input("script-shortcut", Input::Edit("bad".into())));
+    assert!(ui.input("script-save", Input::Activate));
+    assert!(ui.node("script-error").is_some());
+    assert!(ui.input("script-shortcut", Input::Edit("".into())));
+    assert!(ui.input("script-save", Input::Activate));
+    assert!(ui.node("script-error").is_none());
+    save(&mut ui);
+    drop(ui);
+    let saved = read(&path);
+    data["project_list"]["titles"]["/alpha"] = json!("Field notes");
+    data["project_list"]["grouping"]["overrides"]["/alpha"] = json!("repository");
+    assert_eq!(saved["project_list"], data["project_list"]);
+    assert_eq!(
+        saved["project_actions"]["/alpha"][0]["command"],
+        "echo updated"
+    );
+    assert_eq!(saved["project_actions"]["/alpha"][0]["future"], 42);
+    assert_eq!(
+        saved["project_actions"]["/beta"],
+        data["project_actions"]["/beta"]
+    );
+    assert_eq!(saved["project_actions"][""], data["project_actions"][""]);
+    let mut ui = window(root.path(), &path).unwrap();
+    select_project(&mut ui, "/alpha");
+    assert_eq!(
+        ui.node("settings-project-heading").unwrap().control.name(),
+        "Field notes"
+    );
+    assert!(ui.input("settings-project-name", Input::Edit("".into())));
+    assert!(ui.input("settings-project-name-save", Input::Activate));
+    assert!(ui.input("settings-project-grouping-override", Input::Activate));
+    let current = ui.node("settings-project-rules").unwrap().selected.unwrap();
+    assert!(ui.input("settings-project-rules", Input::Open(current - 1)));
+    assert!(ui.input("settings-project-edit", Input::Activate));
+    assert!(ui.input("script-delete", Input::Activate));
+    assert!(ui.dismiss_dialog());
+    assert!(ui.input("settings-project-edit", Input::Activate));
+    assert!(ui.input("script-delete", Input::Activate));
+    assert!(ui.input("script-delete", Input::Activate));
+    assert!(ui.node("settings-project-edit").is_none());
+    save(&mut ui);
+    let saved = read(&path);
+    assert!(saved["project_list"]["titles"].get("/alpha").is_none());
+    assert!(saved["project_list"]["grouping"]["overrides"]
+        .get("/alpha")
+        .is_none());
+    assert_eq!(saved["project_list"]["titles"]["/beta"], "Beta nickname");
+    assert_eq!(saved["project_actions"]["/alpha"], json!([]));
+    assert_eq!(saved["project_actions"][""], data["project_actions"][""]);
+}

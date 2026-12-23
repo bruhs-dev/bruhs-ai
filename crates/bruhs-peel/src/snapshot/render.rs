@@ -560,7 +560,7 @@ fn user_bubble(prose: &bruhs_ui::text::Prose) -> (TextStyle, Paragraph) {
             inset_percent: USER_SHARE,
             line_height: 20,
             decoration: Some(TextDecoration::Background {
-                color: Rgb::from_hex(prose.palette.surface[2]),
+                color: appearance::bubble(Rgb::from_hex(prose.palette.surface[2])),
                 radius: 14,
                 padding_x: BUBBLE_PADDING_X,
                 padding_y: 8,

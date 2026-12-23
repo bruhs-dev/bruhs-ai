@@ -1,4 +1,6 @@
 use super::*;
+#[cfg(target_os = "macos")]
+pub(in crate::dock) mod agents;
 use crate::alerts::{Mode, Preferences};
 use crate::details::ChatWidth;
 use bruhs_ui::controls::overlay;
@@ -45,6 +47,8 @@ const LINE_GAP: u16 = 4;
 
 #[derive(Clone)]
 pub(crate) enum Change {
+    #[cfg(target_os = "macos")]
+    Agents(agents::Event),
     Choose,
     Mode(u64),
     Close,
@@ -61,7 +65,12 @@ pub(super) struct Page {
 }
 
 pub(super) fn search_entry() -> (u64, &'static str, &'static str, &'static str) {
-    (NOTIFICATIONS, TITLE, TITLE, KEYWORDS)
+    let keywords = if cfg!(target_os = "macos") {
+        "thread notifications desktop alerts sound in-app system notifications updates questions quiet hours agent notifications time zone"
+    } else {
+        KEYWORDS
+    };
+    (NOTIFICATIONS, TITLE, TITLE, keywords)
 }
 
 fn mode_id(mode: Mode) -> u64 {
@@ -270,11 +279,13 @@ impl Sidebar {
                     cx.focus(CANCEL);
                 }
             }
+            #[cfg(target_os = "macos")]
+            Change::Agents(_) => {}
             Change::Confirm | Change::Cancel => {}
         }
     }
 
-    pub(super) fn notifications_page(&self, page: &Page) -> View<Action> {
+    pub(super) fn notifications_page(&self, page: &Page, width: f64) -> View<Action> {
         let theme = appearance::theme();
         let palette = appearance::prose().palette;
         let fill = Rgb::from_hex(palette.surface[1]);
@@ -299,11 +310,14 @@ impl Sidebar {
                     foreground: Some(Rgb::from_hex(palette.text[3])),
                     ..theme.body
                 },
+                wrap_label: cfg!(target_os = "macos"),
                 ..Default::default()
             })
         };
         let prefs = self.alerts.prefs;
         let control = overlay(fill, ink, 5);
+        let compact = cfg!(target_os = "macos") && width < 500.;
+        let select_width = if compact { 248 } else { SELECT_WIDTH };
         let select = button(MODE, prefs.mode.label(), change(Change::Choose))
             .control_style(ControlStyle {
                 text: TextStyle {
@@ -324,21 +338,32 @@ impl Sidebar {
             })
             .background(control)
             .corner_radius(8)
-            .width(SELECT_WIDTH);
-        let mut rows = vec![row([
-            spacer().width(TEXT_INSET),
-            dropped(
-                strong("settings-desktop-alerts", "Desktop alerts"),
-                LINE,
-                SELECT_ROW,
-                TEXT_DROP,
-            ),
-            centered(select, SELECT_HEIGHT, SELECT_ROW).width(SELECT_WIDTH),
-            spacer().width(ROW_INSET + 1),
-        ])
-        .gap(0)
-        .height(SELECT_ROW)];
-        let mut inner = SELECT_ROW + 1 + SWITCH_ROW;
+            .width(select_width);
+        let mut rows = vec![if compact {
+            column([
+                strong("settings-desktop-alerts", "Desktop alerts").height(LINE),
+                select.height(SELECT_HEIGHT),
+            ])
+            .padding_xy(ROW_INSET, 8)
+            .gap(4)
+            .height(72)
+        } else {
+            row([
+                spacer().width(TEXT_INSET),
+                dropped(
+                    strong("settings-desktop-alerts", "Desktop alerts"),
+                    LINE,
+                    SELECT_ROW,
+                    TEXT_DROP,
+                ),
+                centered(select, SELECT_HEIGHT, SELECT_ROW).width(select_width),
+                spacer().width(ROW_INSET + 1),
+            ])
+            .gap(0)
+            .height(SELECT_ROW)
+        }];
+        let switch_row = if compact { 86 } else { SWITCH_ROW };
+        let mut inner = if compact { 72 } else { SELECT_ROW } + 1 + switch_row;
         if page.choosing {
             let options = Rows::new(
                 Mode::ALL
@@ -357,7 +382,7 @@ impl Sidebar {
                     })
                     .initial_selection(mode_id(prefs.mode))
                     .wrap_navigation()
-                    .width(SELECT_WIDTH)
+                    .width(select_width)
                     .height(height),
                     spacer().width(ROW_INSET + 1),
                 ])
@@ -373,7 +398,8 @@ impl Sidebar {
             fill,
             control,
         );
-        let text_height = LINE * 2 + LINE_GAP;
+        let detail = if compact { 40 } else { LINE };
+        let text_height = LINE + detail + LINE_GAP;
         rows.push(spacer().height(1).background(overlay(
             fill,
             Rgb::from_hex(palette.surface[2]),
@@ -389,18 +415,18 @@ impl Sidebar {
                             "settings-in-app-alerts-detail",
                             "For other threads while the app is active.",
                         )
-                        .height(LINE),
+                        .height(detail),
                     ])
                     .gap(LINE_GAP),
                     text_height,
-                    SWITCH_ROW,
+                    switch_row,
                     TEXT_DROP,
                 ),
-                centered(switch, SWITCH_WIDTH, SWITCH_ROW).width(SWITCH_WIDTH),
+                centered(switch, SWITCH_WIDTH, switch_row).width(SWITCH_WIDTH),
                 spacer().width(ROW_INSET),
             ])
             .gap(0)
-            .height(SWITCH_ROW),
+            .height(switch_row),
         );
         let card = column([column(rows)
             .gap(0)
@@ -411,6 +437,7 @@ impl Sidebar {
         .background(overlay(fill, ink, 5))
         .corner_radius(CARD_RADIUS)
         .height(inner + 2);
+        let detail = if compact { 42 } else { HEADING_LINE };
         column([
             row([
                 spacer().width(TEXT_INSET + 1),
@@ -426,16 +453,23 @@ impl Sidebar {
                             "settings-thread-notifications-detail",
                             "Alerts when a thread is done, hits an error or is waiting on you.",
                         )
-                        .height(HEADING_LINE),
+                        .height(detail),
                     ])
                     .gap(HEADING_GAP),
                 ])
                 .gap(0),
             ])
             .gap(0)
-            .height(TEXT_DROP + HEADING_LINE * 2 + HEADING_GAP),
+            .height(TEXT_DROP + HEADING_LINE + detail + HEADING_GAP),
             spacer().height(CARD_GAP),
             card,
+            #[cfg(target_os = "macos")]
+            spacer().height(24),
+            #[cfg(target_os = "macos")]
+            self.dock
+                .agent_alerts
+                .view(width, self.can_change_automations()),
+            #[cfg(not(target_os = "macos"))]
             spacer(),
         ])
         .gap(0)

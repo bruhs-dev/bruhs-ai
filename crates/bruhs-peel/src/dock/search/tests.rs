@@ -97,7 +97,7 @@ fn workspace_search_opens_typed_documents_clips_people_and_read_only_captures() 
         ("laundry", "search-detail", "Laundry"),
         ("repair", "search-detail", "Repair estimate"),
         ("outing", "search-detail", "Team outing"),
-        ("escalation", "search-detail", "Escalation policy"),
+        ("workshop meeting", "meeting-summary", "Workshop"),
     ] {
         let mut ui = start(&path);
         assert!(ui.input(QUERY, Input::Edit(query.into())));
@@ -278,4 +278,96 @@ fn workspace_search_latency() {
             }
         }
     }
+}
+
+#[test]
+fn workspace_search_opens_the_matching_saved_transcript_by_id() {
+    let root = bruhs_os::temp::tempdir().unwrap();
+    let path = root.path().join("workspace.json");
+    let mut data: serde_json::Value = serde_json::from_slice(&saved(&path)).unwrap();
+    let cache = &mut data["meeting_cache"];
+    let mut other = cache["records"]["m"].clone();
+    other["id"] = json!("other");
+    other["started_at_ms"] = json!(2);
+    cache["records"]["other"] = other;
+    cache["transcripts"]["other"] = json!([{"id":"x","meeting_id":"other","start_ms":1,"end_ms":10,"text":"Wrong meeting","confidence":1.0,"partial":false}]);
+    cache["transcripts"]["m"] = json!([
+        {"id":"a","meeting_id":"m","start_ms":0,"end_ms":10,"text":"🍊 Opening remarks","confidence":1.0,"partial":false},
+        {"id":"b","meeting_id":"m","start_ms":61000,"end_ms":62000,"text":"Escalation policy","confidence":0.9,"partial":false},
+        {"id":"c","meeting_id":"m","start_ms":63000,"end_ms":64000,"text":"Provisional remarks","confidence":0.9,"partial":true},
+        {"id":"d","meeting_id":"m","start_ms":65000,"end_ms":66000,"text":"Closing remarks","confidence":0.9,"partial":false}
+    ]);
+    let bytes = serde_json::to_vec(&data).unwrap();
+    fs::write(&path, &bytes).unwrap();
+    let mut ui = start(&path);
+    assert!(ui.input(QUERY, Input::Edit("escalation".into())));
+    complete(&mut ui);
+    assert!(ui.input(QUERY, Input::Activate));
+    assert!(
+        ui.node("meeting-history-loading").is_some(),
+        "transcript result opened an isolated excerpt"
+    );
+    complete(&mut ui);
+    complete(&mut ui);
+    let Control::Document { text, style, .. } = &ui.node("meeting-transcript").unwrap().control
+    else {
+        panic!()
+    };
+    let body = text.text();
+    assert!(
+        body.contains("🍊 Opening remarks")
+            && body.contains("Escalation policy")
+            && body.contains("Closing remarks")
+    );
+    for wrong in ["Provisional remarks", "Wrong meeting", "hiddenrecording"] {
+        assert!(!body.contains(wrong));
+    }
+    let range = style.as_ref().unwrap().search_match.clone().unwrap();
+    assert_eq!(
+        body.chars()
+            .skip(range.start)
+            .take(range.len())
+            .collect::<String>(),
+        "Escalation policy"
+    );
+    assert!(ui.input("meeting-find", Input::Edit("remarks".into())));
+    assert!(ui.input("meeting-find-next", Input::Activate));
+    assert!(ui.input("meeting-summary-tab", Input::Activate));
+    assert!(ui.node("meeting-summary").is_some());
+    assert!(ui.input("meeting-summary", Input::Cancel));
+    assert_eq!(ui.take_focus(), Some("meeting-history"));
+    assert_eq!(fs::read(path).unwrap(), bytes);
+}
+
+#[test]
+fn workspace_search_drops_closed_transcripts_and_rejects_a_replaced_recording() {
+    let root = bruhs_os::temp::tempdir().unwrap();
+    let path = root.path().join("workspace.json");
+    let original = saved(&path);
+    let mut ui = start(&path);
+    assert!(ui.input(QUERY, Input::Edit("escalation".into())));
+    complete(&mut ui);
+    assert!(ui.input(QUERY, Input::Activate));
+    complete(&mut ui);
+    let stale = ui.take_requests().pop().unwrap().run().unwrap();
+    assert!(ui.input("meeting-summary-close", Input::Activate));
+    assert!(!ui.complete(stale));
+    assert!(ui.node("meeting-transcript").is_none());
+    assert!(ui.input("meeting-history", Input::Activate));
+    let mut replacement: serde_json::Value = serde_json::from_slice(&original).unwrap();
+    replacement["meeting_cache"]["records"]["m"]["started_at_ms"] = json!(300);
+    fs::write(&path, serde_json::to_vec(&replacement).unwrap()).unwrap();
+    assert!(ui.input("meeting-transcript-tab", Input::Activate));
+    complete(&mut ui);
+    assert!(ui.node("meeting-transcript-error").is_some());
+    assert!(ui.node("meeting-transcript").is_none());
+    fs::write(&path, original).unwrap();
+    assert!(ui.input("meeting-transcript-tab", Input::Activate));
+    complete(&mut ui);
+    assert!(ui.node("meeting-transcript").is_some());
+    assert!(ui.input("meeting-find", Input::Edit("Workshop".into())));
+    let Control::Document { style, .. } = &ui.node("meeting-transcript").unwrap().control else {
+        panic!()
+    };
+    assert!(style.as_ref().unwrap().search_match.is_none());
 }

@@ -131,7 +131,7 @@ impl Sidebar {
     }
 }
 
-fn editor(form: &Form) -> View<Action> {
+pub(super) fn editor(form: &Form) -> View<Action> {
     let item = &form.value;
     let life = item.lifecycle;
     let controls = appearance::controls();

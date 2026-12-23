@@ -99,6 +99,8 @@ pub(super) struct Dock {
     pub(crate) keymap: Option<std::sync::Arc<dyn keyboard::KeymapFile>>,
     keymap_sync: keyboard::KeymapSync,
     settings: settings::Settings,
+    #[cfg(target_os = "macos")]
+    agent_alerts: settings::notifications::agents::State,
     keyboard: Option<keyboard::Keyboard>,
     pub(crate) voice: settings::voice::Voice,
     pub(crate) recording: recording::Recorder,

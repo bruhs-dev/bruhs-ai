@@ -467,3 +467,85 @@ fn thread_details_scripts_a_closed_pull_triggers_one_batch_for_its_background_th
     assert_eq!(runs.borrow().len(), 2);
     assert!(ui.node("terminal").is_none());
 }
+
+fn settings_view(ui: &mut Session<Sidebar>) {
+    assert!(ui.shortcut(Shortcut::character(',', false, false), Some("draft")));
+    assert!(ui.input("settings-projects", Input::Activate));
+    assert!(ui.input("settings-project-list", Input::Open(0)));
+}
+
+#[test]
+fn settings_projects_use_the_registered_worktree_for_scripts_and_new_shells() {
+    for mode in ["terminal", "local", "environment"] {
+        let runs = Runs::default();
+        let host = Arc::new(Host::default());
+        let mut ui = window(&host, &runs, "echo local");
+        settings_view(&mut ui);
+        if mode == "environment" {
+            let id = row(&ui, "settings-project-actions") + 1;
+            assert!(ui.input("settings-project-actions", Input::Open(id)));
+            assert!(ui.node("settings-project-edit").is_none());
+        }
+        let key = if mode == "terminal" {
+            "settings-project-terminal"
+        } else {
+            "settings-project-run"
+        };
+        assert!(ui.input(key, Input::Activate));
+        assert!(runs.borrow().is_empty());
+        assert!(!ui.input(key, Input::Activate));
+        run(&mut ui, "settings-verify-checkout");
+        assert_eq!(host.verified.load(Ordering::Relaxed), 1);
+        assert_eq!(runs.borrow().len(), 1);
+        let log = runs.borrow();
+        assert_eq!(log[0].cwd.as_ref(), Some(&folder("worktree")));
+        assert_eq!(
+            log[0].script.as_deref(),
+            match mode {
+                "terminal" => None,
+                "environment" => Some("check"),
+                _ => Some("echo local"),
+            }
+        );
+        assert_eq!(ui.take_focus(), Some("terminal"));
+    }
+}
+
+#[test]
+fn settings_projects_cancel_untrusted_removed_stale_and_malformed_launches() {
+    for scenario in ["back", "leave", "untrusted", "removed", "multiline"] {
+        let runs = Runs::default();
+        let host = Arc::new(Host::default());
+        let mut ui = window(
+            &host,
+            &runs,
+            if scenario == "multiline" {
+                "echo a\necho b"
+            } else {
+                "echo local"
+            },
+        );
+        settings_view(&mut ui);
+        assert!(ui.input("settings-project-run", Input::Activate));
+        host.deny_project
+            .store(scenario == "untrusted", Ordering::Relaxed);
+        host.removed.store(scenario == "removed", Ordering::Relaxed);
+        match scenario {
+            "multiline" => assert!(!ui
+                .take_requests()
+                .iter()
+                .any(|r| r.key() == Some("settings-verify-checkout"))),
+            "back" | "leave" => {
+                let done = job(&mut ui, "settings-verify-checkout").run().unwrap();
+                if scenario == "back" {
+                    assert!(ui.dismiss_dialog());
+                } else {
+                    assert!(ui.input("settings-appearance", Input::Activate));
+                }
+                ui.complete(done);
+            }
+            _ => run(&mut ui, "settings-verify-checkout"),
+        }
+        assert!(runs.borrow().is_empty(), "{scenario}");
+    }
+}

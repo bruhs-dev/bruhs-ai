@@ -3,6 +3,8 @@ use bruhs_models::{planning_copy, Meeting, MeetingSummary};
 use peel::{document, TextBuffer, TextSnapshot};
 use std::{collections::HashMap, path::Path};
 
+mod detail;
+
 const READ: Key = "meeting-history-read";
 const LIST: Key = "meeting-history";
 const RELOAD: Key = "meeting-history-reload";
@@ -37,6 +39,11 @@ pub(crate) enum Command {
     Show(Section),
     Loaded(Result<Arc<Results>, ()>),
     Open(u64),
+    Summary,
+    ShowTranscript,
+    Transcript(Result<Arc<[bruhs_models::TranscriptSegment]>, ()>),
+    Find(String),
+    Step(bool),
     Close,
 }
 
@@ -45,6 +52,8 @@ fn command(cmd: Command) -> Action {
 }
 
 struct Record {
+    id: String,
+    started: f64,
     title: String,
     summary: Option<MeetingSummary>,
     when: String,
@@ -61,6 +70,8 @@ impl From<Meeting> for Record {
             )
         });
         Self {
+            id: m.id,
+            started: m.started_at_ms,
             title: if m.title.trim().is_empty() {
                 "Untitled meeting".into()
             } else {
@@ -179,13 +190,16 @@ pub(super) struct History {
     pub section: Option<Section>,
     result: Option<Result<Arc<Results>, ()>>,
     next: u64,
-    pub summary: Option<TextSnapshot>,
+    pub summary: Option<detail::Detail>,
+    pending: Option<(String, Option<String>)>,
 }
 
 impl History {
     pub(super) fn clear(&mut self, cx: &mut Context<Action>) {
         if self.section.take().is_some() {
             cx.cancel(READ);
+            cx.cancel(detail::LOAD);
+            self.pending = None;
             self.result = None;
             self.summary = None;
         }
@@ -280,7 +294,7 @@ impl History {
     }
 
     pub(super) fn dialog(&self, bounds: Rect) -> Option<Dialog<Action>> {
-        let summary = self.summary.clone()?;
+        let summary = self.summary.as_ref()?;
         let dismiss = command(Command::Close);
         let width = (bounds.width - 24.).clamp(0., 760.);
         let height = (bounds.height - 24.).clamp(0., 640.);
@@ -291,25 +305,27 @@ impl History {
                 width,
                 height,
             },
-            body: column([
-                row([
-                    heading("meeting-summary-heading", "Meeting summary"),
-                    spacer(),
-                    button("meeting-summary-close", "Close", dismiss.clone()).width(72),
-                ])
-                .height(32),
-                document("meeting-summary", "Saved meeting summary", summary),
-            ])
-            .padding(16)
-            .gap(8)
-            .background(appearance::theme().surface)
-            .corner_radius(12),
+            body: summary.view(width < 460.),
             dismiss,
         })
     }
 }
 
 impl Sidebar {
+    pub(in crate::dock) fn open_saved_meeting(
+        &mut self,
+        id: &str,
+        passage: Option<String>,
+        cx: &mut Context<Action>,
+    ) -> Result<(), String> {
+        if self.dock.open() || !self.dock.library.available() {
+            return Err("This meeting is no longer available.".into());
+        }
+        self.show_agenda(true, false, cx);
+        self.dock.agenda.history.pending = Some((id.to_owned(), passage));
+        Ok(())
+    }
+
     pub(in crate::dock) fn refresh_recording_history(&mut self, cx: &mut Context<Action>) {
         if self.dock.agenda.history.section == Some(Section::All) {
             self.edit_history(Command::Show(Section::All), cx);
@@ -324,8 +340,21 @@ impl Sidebar {
         let h = &mut a.history;
         match cmd {
             Command::Close if h.summary.is_some() => {
-                h.summary = None;
+                cx.cancel(detail::LOAD);
+                if let Some(detail) = h.summary.take() {
+                    cx.select(LIST, detail.row);
+                }
                 cx.focus(LIST);
+            }
+            Command::ShowTranscript if h.summary.is_some() => {
+                if let (Some(detail), Some(path)) = (&mut h.summary, &self.dock.library.source) {
+                    detail.show(path, cx);
+                }
+            }
+            cmd if h.summary.is_some() => {
+                if let Some(detail) = &mut h.summary {
+                    detail.update(cmd, cx);
+                }
             }
             Command::Show(section) if !modal => {
                 let Some(path) = self.dock.library.source.clone() else {
@@ -348,6 +377,35 @@ impl Sidebar {
                 let count = result.as_ref().map_or(0, |r| r.links.len());
                 h.next += count as u64;
                 h.result = Some(result);
+                if let Some((id, passage)) = h.pending.take().filter(|_| !modal) {
+                    let entry = h
+                        .result
+                        .as_ref()
+                        .and_then(|r| r.as_ref().ok())
+                        .and_then(|data| {
+                            data.links
+                                .iter()
+                                .enumerate()
+                                .find_map(|(i, link)| match link {
+                                    Link::Meeting(m) if m.id == id => {
+                                        Some((data.rows.items()[i].id, Arc::clone(m)))
+                                    }
+                                    _ => None,
+                                })
+                        });
+                    if let Some((row, record)) = entry {
+                        let mut detail = detail::Detail::new(record, row);
+                        if let (Some(passage), Some(path)) = (passage, &self.dock.library.source) {
+                            detail.query = passage;
+                            detail.show(path, cx);
+                        } else {
+                            cx.focus("meeting-summary");
+                        }
+                        h.summary = Some(detail);
+                        return;
+                    }
+                    cx.announce("This meeting is no longer available.");
+                }
                 if !modal {
                     cx.focus(if count > 0 { LIST } else { RELOAD });
                 }
@@ -365,7 +423,7 @@ impl Sidebar {
                         }
                     }
                     Link::Meeting(record) => {
-                        h.summary = Some(record.document());
+                        h.summary = Some(detail::Detail::new(Arc::clone(record), id));
                         cx.focus("meeting-summary");
                     }
                 }

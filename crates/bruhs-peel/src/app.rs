@@ -313,7 +313,7 @@ impl App for Sidebar {
     }
 
     fn dialog(&self, bounds: Rect) -> Option<Dialog<Action>> {
-        let _appearance = self.appearance.enter();
+        let _appearance = self.render_appearance().enter();
         if self.picker.is_some() && self.dock.page == dock::Page::Tasks {
             return self.project_dialog(bounds);
         }
@@ -354,7 +354,7 @@ impl App for Sidebar {
     }
 
     fn dialog_backdrop(&self) -> Option<(peel::Rgb, u8)> {
-        let _appearance = self.appearance.enter();
+        let _appearance = self.render_appearance().enter();
         if self.dock.apps()
             || self.languages.is_open()
             || self.dock.agenda.drawer
@@ -371,12 +371,12 @@ impl App for Sidebar {
     }
 
     fn input_style(&self, multiline: bool, background: Option<peel::Rgb>) -> Option<ControlStyle> {
-        let _appearance = self.appearance.enter();
+        let _appearance = self.render_appearance().enter();
         Some(appearance::field_style(multiline, background))
     }
 
     fn scrollbar_style(&self) -> Option<peel::ScrollbarStyle> {
-        let _appearance = self.appearance.enter();
+        let _appearance = self.render_appearance().enter();
         let palette = appearance::prose().palette;
         Some(peel::ScrollbarStyle {
             thumb: peel::Rgb::from_hex(palette.text[4]),
@@ -385,7 +385,7 @@ impl App for Sidebar {
     }
 
     fn theme(&self) -> Option<peel::Theme> {
-        let _appearance = self.appearance.enter();
+        let _appearance = self.render_appearance().enter();
         let mut theme = appearance::theme();
         theme.heading.size = tokens::CHAT_HERO_SIZE;
         theme.secondary = appearance::small_label();
@@ -401,7 +401,7 @@ impl App for Sidebar {
     }
 
     fn view_for(&self, bounds: Rect) -> View<Action> {
-        let _appearance = self.appearance.enter();
+        let _appearance = self.render_appearance().enter();
         let compact = bounds.width < bruhs_models::logic::layout::SM_BREAKPOINT;
         if compact && !self.compact_detail {
             return self.recording_wrap(self.sidebar(true).padding(12));

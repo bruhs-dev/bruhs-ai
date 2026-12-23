@@ -11,7 +11,7 @@ mod licenses;
 pub(crate) mod maintenance;
 pub(crate) mod meetings;
 mod navigation;
-mod notifications;
+pub(super) mod notifications;
 pub mod plugins;
 pub(crate) mod providers;
 mod restore;
@@ -220,6 +220,7 @@ impl Offered {
 #[derive(Default)]
 pub(super) struct Settings {
     pub(super) expanded: bool,
+    palette: Option<Box<themes::palette::Editor>>,
     choosing_theme: Option<crate::appearance::choices::Field>,
     query: String,
     results: Rows,
@@ -240,6 +241,7 @@ pub(super) struct Settings {
     notifications: Option<notifications::Page>,
     pub(super) voice: bool,
     code: Option<code::Page>,
+    project: Option<Box<code::projects::Detail>>,
 }
 
 impl AboutPage {
@@ -363,7 +365,7 @@ impl Settings {
             ),
             (APPEARANCE, "Appearance", "Appearance", "display"),
             (TYPEFACES,"Interface font","Appearance","font fonts separate shared code prompt terminal typeface typography"),
-            (THEME,"Color scheme","Appearance","system light dark theme themes pandan blueberry persimmon mangosteen"),
+            (THEME,"Color scheme","Appearance","system light dark theme themes custom palette editor background accent pandan blueberry persimmon mangosteen"),
             (WORD_WRAP, "Word wrap", "Appearance", "code diffs previews line wrapping"),
             (
                 PROVIDERS,
@@ -468,6 +470,7 @@ fn search_box(field: View<Action>, empty: bool) -> View<Action> {
 impl Dock {
     pub(crate) fn settings_find(&self, requested: bool) -> Option<Action> {
         (requested
+            && self.settings.palette.is_none()
             && !self.settings.restoring
             && !self
                 .settings
@@ -527,6 +530,10 @@ impl Sidebar {
         }
         if let Edit::Roles(event) = change {
             return self.roles_edit(event, cx);
+        }
+        #[cfg(target_os = "macos")]
+        if let Edit::Notifications(notifications::Change::Agents(event)) = change {
+            return self.agent_notifications(event, cx);
         }
         let (origin, inbox) = match self.dock.overlay {
             Overlay::Settings(key) | Overlay::Archived(key) | Overlay::Keyboard(key) => {
@@ -746,12 +753,17 @@ impl Sidebar {
                         if inbox {
                             self.dock.inbox.back(cx);
                         }
-                        *settings = Settings {
-                            notifications: Some(notifications::Page::default()),
-                            ..Default::default()
-                        };
-                        self.dock.overlay = Overlay::Settings(origin);
-                        cx.focus(notifications::LINK);
+                        #[cfg(target_os = "macos")]
+                        self.open_notifications(origin, cx);
+                        #[cfg(not(target_os = "macos"))]
+                        {
+                            *settings = Settings {
+                                notifications: Some(notifications::Page::default()),
+                                ..Default::default()
+                            };
+                            self.dock.overlay = Overlay::Settings(origin);
+                            cx.focus(notifications::LINK);
+                        }
                     }
                     VOICE => {
                         if inbox {

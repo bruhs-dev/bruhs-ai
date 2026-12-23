@@ -47,3 +47,58 @@ fn crew_changes_accept_permission_and_room_commands_but_reject_vault_or_resume_a
     }));
     assert!(!supported(&ReactiveCommand::ResumeAll));
 }
+
+#[cfg(target_os = "macos")]
+#[tokio::test]
+async fn agent_notifications_use_only_the_reactive_snapshot_and_selected_settings_command() {
+    use super::{notification_preferences, ReactiveCommand, ReactiveSnapshot, ServerClient};
+    use bruhs_mock_http::{
+        matchers::{body_json, method, path},
+        Mock, MockServer, ResponseTemplate,
+    };
+    use bruhs_models::reactive::{NotificationSettings, QuietHours};
+    let server = MockServer::start().await;
+    let client = ServerClient::new(server.uri(), server.uri())
+        .unwrap()
+        .local_owner_client()
+        .unwrap();
+    let original = ReactiveSnapshot::default();
+    let settings = NotificationSettings {
+        system_notify: false,
+        system_ask: true,
+        quiet_hours: Some(QuietHours {
+            start: "21:30".into(),
+            end: "08:00".into(),
+            time_zone: "UTC".into(),
+        }),
+    };
+    Mock::given(method("GET"))
+        .and(path("/api/reactive"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(&original))
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/api/reactive/commands"))
+        .and(body_json(ReactiveCommand::SetNotificationSettings {
+            settings: settings.clone(),
+        }))
+        .respond_with(ResponseTemplate::new(200).set_body_json(ReactiveSnapshot {
+            notification_settings: settings.clone(),
+            ..Default::default()
+        }))
+        .expect(1)
+        .mount(&server)
+        .await;
+    assert_eq!(
+        notification_preferences(&client, None).await.unwrap(),
+        original.notification_settings
+    );
+    assert_eq!(
+        notification_preferences(&client, Some(settings.clone()))
+            .await
+            .unwrap(),
+        settings
+    );
+    assert_eq!(server.received_requests().await.unwrap().len(), 2);
+}

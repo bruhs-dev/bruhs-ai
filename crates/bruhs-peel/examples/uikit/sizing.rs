@@ -211,21 +211,25 @@ pub(super) fn check(root: &UIView) -> Option<&'static str> {
         } else {
             assert_eq!(table.rowHeight(), 73.);
         }
-        order(
-            root,
-            &[
-                "directory",
-                "search-inbox",
-                "disconnect",
-                "filter",
-                "results",
-                "working-toggle",
-                "working",
-                "threads",
-                "usage",
-                "settings",
-            ],
-        );
+        let mut directory = vec![
+            "directory",
+            "search-inbox",
+            "disconnect",
+            "filter",
+            "results",
+        ];
+        if enlarged {
+            assert_eq!(
+                table.numberOfRowsInSection(0),
+                6,
+                "three recent threads, Working and two active threads"
+            );
+        } else {
+            assert_eq!(table.numberOfRowsInSection(0), 3);
+            directory.extend(["working-toggle", "working"]);
+        }
+        directory.extend(["threads", "usage", "settings"]);
+        order(root, &directory);
         button(root, "search-inbox", "Search threads");
         advance(Stage::Thread);
         select_first(&table);

@@ -8,6 +8,7 @@ use peel::{Item, Rows, Shortcut};
 use std::{collections::BTreeMap, sync::Arc};
 
 mod hooks;
+mod settings;
 mod view;
 
 const JOB: &str = "project-script";
@@ -50,7 +51,7 @@ fn action(c: Command) -> Action {
     Action::Panel(Event::Script(c))
 }
 
-struct Form {
+pub(crate) struct Form {
     value: ProjectAction,
     error: Option<&'static str>,
     deleting: bool,
@@ -95,13 +96,13 @@ fn chord(raw: &str) -> Option<Chord> {
     })
 }
 
-fn valid_url(raw: &str) -> bool {
+pub(crate) fn valid_url(raw: &str) -> bool {
     super::valid_preview_url(raw)
         && url::Url::parse(raw)
             .is_ok_and(|url| matches!(url.scheme(), "http" | "https") && url.host().is_some())
 }
 
-fn single_line(raw: &str) -> bool {
+pub(crate) fn single_line(raw: &str) -> bool {
     !raw.trim().is_empty() && !raw.chars().any(char::is_control)
 }
 
@@ -139,7 +140,7 @@ impl State {
         self.generation += 1;
     }
 
-    fn local(&self, scope: &str) -> &[ProjectAction] {
+    pub(crate) fn local(&self, scope: &str) -> &[ProjectAction] {
         self.book
             .as_ref()
             .and_then(|b| b.get(scope))
@@ -249,22 +250,7 @@ impl Sidebar {
         if !self.layout.inline {
             self.details = None;
         }
-        let existing = value.is_some();
-        let value = value.unwrap_or_else(|| ProjectAction {
-            id: bruhs_models::Uuid::new_v4().to_string(),
-            name: String::new(),
-            command: String::new(),
-            shortcut: None,
-            preview_url: None,
-            auto_open_preview: false,
-            lifecycle: Default::default(),
-        });
-        self.panel.scripts.popup = Some(Popup::Edit(Form {
-            value,
-            existing,
-            error: None,
-            deleting: false,
-        }));
+        self.panel.scripts.popup = Some(Popup::Edit(Form::new(value)));
         cx.focus("script-name");
     }
 
@@ -293,17 +279,31 @@ impl Sidebar {
     }
 
     fn update_script(&mut self, scope: &str, remove: bool, cx: &mut Context<Action>) {
-        let Some(Popup::Edit(form)) = &mut self.panel.scripts.popup else {
+        let Some(Popup::Edit(mut form)) = self.panel.scripts.popup.take() else {
             return;
         };
+        if self.save_script_form(&mut form, scope, remove, cx) {
+            self.script_list(scope, false, cx);
+        } else {
+            self.panel.scripts.popup = Some(Popup::Edit(form));
+        }
+    }
+
+    pub(crate) fn save_script_form(
+        &mut self,
+        form: &mut Form,
+        scope: &str,
+        remove: bool,
+        cx: &mut Context<Action>,
+    ) -> bool {
         if remove {
             if !form.existing {
-                return;
+                return false;
             }
             if !form.deleting {
                 form.deleting = true;
                 form.error = Some("Delete this script from the project?");
-                return;
+                return false;
             }
         }
         let mut item = form.value.clone();
@@ -315,10 +315,8 @@ impl Sidebar {
         item.auto_open_preview &= item.preview_url.is_some();
         if !remove {
             if let Err(error) = self.validate_script(scope, &item) {
-                if let Some(Popup::Edit(form)) = &mut self.panel.scripts.popup {
-                    form.error = Some(error);
-                }
-                return;
+                form.error = Some(error);
+                return false;
             }
         }
         let s = &mut self.panel.scripts;
@@ -339,8 +337,8 @@ impl Sidebar {
         }
         s.rebind();
         s.generation += 1;
-        self.script_list(scope, false, cx);
         self.schedule_checkpoint(cx, false);
+        true
     }
 
     fn launch_script(
@@ -504,41 +502,6 @@ impl Sidebar {
                 self.edit_script(Some(item), cx);
             }
             (Some(Popup::Manage(_)), Command::New) => self.edit_script(None, cx),
-            (Some(Popup::Edit(form)), Command::Text(field, value)) => {
-                form.error = None;
-                form.deleting = false;
-                match field {
-                    Field::Name => form.value.name = value,
-                    Field::Command => form.value.command = value,
-                    Field::Shortcut => form.value.shortcut = Some(value),
-                    Field::Preview => form.value.preview_url = Some(value),
-                }
-            }
-            (Some(Popup::Edit(form)), Command::AutoPreview) => {
-                form.value.auto_open_preview = !form.value.auto_open_preview;
-                form.deleting = false;
-                form.error = None;
-            }
-            (
-                Some(Popup::Edit(form)),
-                cmd @ (Command::Create | Command::Setup | Command::Settle | Command::Stop),
-            ) => {
-                let life = &mut form.value.lifecycle;
-                match cmd {
-                    Command::Create => {
-                        life.run_on_worktree_create = !life.run_on_worktree_create;
-                        life.wait_for_setup &= life.run_on_worktree_create;
-                    }
-                    Command::Setup if life.run_on_worktree_create => {
-                        life.wait_for_setup = !life.wait_for_setup
-                    }
-                    Command::Settle => life.run_on_settle = !life.run_on_settle,
-                    Command::Stop => life.stop_on_settle = !life.stop_on_settle,
-                    _ => return,
-                }
-                form.error = None;
-                form.deleting = false;
-            }
             (Some(Popup::Edit(_)), Command::Save) => self.update_script(&scope, false, cx),
             (Some(Popup::Edit(_)), Command::Delete) => self.update_script(&scope, true, cx),
             (Some(Popup::Edit(_)), Command::Back) => self.script_list(&scope, false, cx),
@@ -551,6 +514,7 @@ impl Sidebar {
                     "details-toggle"
                 });
             }
+            (Some(Popup::Edit(form)), cmd) => form.update(cmd),
             _ => {}
         }
     }

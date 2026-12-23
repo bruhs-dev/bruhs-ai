@@ -15,6 +15,14 @@ pub struct Repository {
 pub(crate) type Identities = Arc<[(String, Option<Repository>)]>;
 
 impl Sidebar {
+    pub(crate) fn regroup_checkout(&mut self, path: &str, cx: &mut Context<Action>) {
+        self.panel.repository_scan = None;
+        let checkouts = self.dock.board.checkouts();
+        self.folders.update(&checkouts.grouping, path, None);
+        self.refresh();
+        self.check_repositories(cx);
+        cx.keep_selection("threads");
+    }
     pub(super) fn check_repositories(&mut self, cx: &mut Context<Action>) {
         if !self.folders.enabled || self.live.is_none() {
             return;

@@ -183,3 +183,38 @@ fn clicking_a_banner_opens_its_thread_and_closes_settings() {
     assert_eq!(ui.take_focus(), Some("draft"));
     assert!(notice(&ui).is_none());
 }
+
+#[test]
+fn stale_in_app_notification_clicks_cannot_open_or_dismiss_the_replacement_thread() {
+    let (mut ui, log) = alerting(Preferences {
+        mode: Mode::Off,
+        in_app: true,
+    });
+    send(&mut ui, "first");
+    assert!(ui.input("new", Input::Activate));
+    send(&mut ui, "second");
+    let target = ui.model().current.clone();
+    assert!(ui.input("new", Input::Activate));
+    let reading = ui.model().current.clone();
+    finish(&mut ui, &log, 0, Event::Done);
+    let click = |key| {
+        let peel::Control::Button { action, .. } = &ui.node(key).expect("notice action").control
+        else {
+            panic!("expected button")
+        };
+        action.clone()
+    };
+    let open = click(crate::alerts::OPEN);
+    let dismiss = click(crate::alerts::DISMISS);
+    finish(&mut ui, &log, 1, Event::Done);
+    let replacement = notice(&ui).expect("replacement notice");
+    ui.dispatch(open);
+    ui.dispatch(dismiss);
+    assert!(
+        ui.model().current == reading && notice(&ui) == Some(replacement),
+        "A delayed click acted on a different thread notification"
+    );
+    assert!(ui.input(crate::alerts::OPEN, Input::Activate));
+    assert_eq!(ui.model().current, target);
+    assert!(ui.take_alerts().is_empty());
+}

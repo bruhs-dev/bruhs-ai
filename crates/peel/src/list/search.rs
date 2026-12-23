@@ -48,6 +48,7 @@ impl Rows {
             Self::with_buttons(items, self.data.buttons.clone()).expect("ids are unchanged");
         rows.check_style = self.check_style;
         rows.leading = self.leading;
+        rows.dynamic_type_limit = self.dynamic_type_limit;
         rows.menu_mark = self.menu_mark;
         rows.actions = self.actions.clone();
         rows.disclosure_style = self.disclosure_style.clone();
@@ -61,7 +62,7 @@ impl Rows {
                 full_width: cells.full_width,
                 selection: cells.selection,
                 measure: Some(Measurements {
-                    measure: heights.measure,
+                    measure: heights.measure.clone(),
                     values: (0..rows.items().len()).map(|_| AtomicU16::new(0)).collect(),
                 }),
             }),
@@ -85,6 +86,7 @@ impl Rows {
         .expect("subset of unique rows");
         rows.check_style = self.check_style;
         rows.leading = self.leading;
+        rows.dynamic_type_limit = self.dynamic_type_limit;
         rows.menu_mark = self.menu_mark;
         rows.actions = self.actions.clone();
         rows.disclosure_style = self.disclosure_style.clone();
@@ -99,7 +101,7 @@ impl Rows {
                     full_width: cells.full_width,
                     selection: cells.selection,
                     measure: Some(Measurements {
-                        measure: heights.measure,
+                        measure: heights.measure.clone(),
                         values: indices
                             .iter()
                             .map(|&i| AtomicU16::new(heights.values[i].load(Ordering::Relaxed)))

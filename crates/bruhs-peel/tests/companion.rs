@@ -653,3 +653,18 @@ fn companion_project_picker_takes_focus_without_losing_the_search_query() {
     assert_eq!(ui.take_focus(), Some("search"));
     assert_eq!(keys(&ui, "results").len(), 5);
 }
+
+#[test]
+fn companion_working_disclosure_announces_changes_and_restores_rows() {
+    let mut ui = Session::new(catalog::sample(), 390., 844.);
+    for (expanded, status) in [(false, "Collapsed"), (true, "Expanded")] {
+        assert!(ui.input("working-toggle", Input::Activate));
+        assert_eq!(ui.node("working").is_some(), expanded);
+        assert_eq!(
+            ui.take_announcements(),
+            [format!("Working, {status}")],
+            "working disclosure did not announce its new state"
+        );
+    }
+    assert_eq!(keys(&ui, "working"), [0, 4]);
+}

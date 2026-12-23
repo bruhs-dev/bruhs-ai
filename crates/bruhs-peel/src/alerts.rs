@@ -75,6 +75,7 @@ impl Reason {
 }
 
 pub(crate) struct Notice {
+    id: u64,
     message: String,
     thread: String,
 }
@@ -84,6 +85,7 @@ pub(crate) struct State {
     pub(crate) saved: bool,
     active: bool,
     notice: Option<Notice>,
+    next: u64,
 }
 
 impl Default for State {
@@ -93,14 +95,15 @@ impl Default for State {
             saved: false,
             active: true,
             notice: None,
+            next: 0,
         }
     }
 }
 
 #[derive(Clone)]
 pub(crate) enum Event {
-    Open,
-    Dismiss,
+    Open(u64),
+    Dismiss(u64),
     Banner(String),
 }
 
@@ -140,7 +143,7 @@ impl State {
             OPEN,
             "Open",
             None,
-            Action::Alert(Event::Open),
+            Action::Alert(Event::Open(notice.id)),
             bruhs_ui::controls::ButtonStyle::Outline,
             surface,
         );
@@ -148,7 +151,7 @@ impl State {
             DISMISS,
             "Dismiss",
             appearance::icon(icons::CLOSE, "").bytes,
-            Action::Alert(Event::Dismiss),
+            Action::Alert(Event::Dismiss(notice.id)),
             ghost,
             surface,
         );
@@ -201,7 +204,9 @@ impl Sidebar {
             if prefs.in_app && !reading {
                 let message = format!("{}: {}", reason.text(), thread.title);
                 cx.announce(&message);
+                state.next += 1;
                 state.notice = Some(Notice {
+                    id: state.next,
                     message,
                     thread: id.to_owned(),
                 });
@@ -239,8 +244,8 @@ impl Sidebar {
     pub(crate) fn alert_event(&mut self, event: Event, cx: &mut Context<Action>) {
         match event {
             Event::Banner(id) => self.open_from_banner(&id, cx),
-            Event::Open => {
-                let Some(notice) = self.alerts.notice.take() else {
+            Event::Open(id) => {
+                let Some(notice) = self.alerts.notice.take_if(|n| n.id == id) else {
                     return;
                 };
                 if let Some(key) = self.threads.get(&notice.thread).map(|t| t.key) {
@@ -249,8 +254,8 @@ impl Sidebar {
                     cx.focus("draft");
                 }
             }
-            Event::Dismiss => {
-                if self.alerts.notice.take().is_some() {
+            Event::Dismiss(id) => {
+                if self.alerts.notice.take_if(|n| n.id == id).is_some() {
                     cx.focus("draft");
                 }
             }

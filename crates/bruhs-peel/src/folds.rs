@@ -3,7 +3,7 @@ use bruhs_models::logic::sidebar::SidebarSection;
 use peel::{DisclosureStyle, Item, Rgb, TextStyle};
 
 mod folders;
-pub(crate) use folders::{Folders, Grouping};
+pub(crate) use folders::{Folders, Grouping, Mode as CheckoutMode};
 
 pub(super) const WORKING: u64 = u64::MAX;
 pub(super) const SNOOZED: u64 = u64::MAX - 1;

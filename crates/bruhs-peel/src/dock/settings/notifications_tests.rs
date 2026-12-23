@@ -118,3 +118,28 @@ fn restore_device_defaults_confirms_and_resets_alerts_and_chat_width() {
     assert!(!enabled(&ui, RESTORE));
     assert_eq!(ui.take_focus(), Some(LINK));
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn notifications_search_finds_quiet_hours_and_keeps_thread_alerts_available_offline() {
+    let mut ui = page();
+    assert!(ui.input("settings-appearance", Input::Activate));
+    assert!(ui.shortcut(
+        Shortcut::character('f', false, false),
+        Some("width-comfortable")
+    ));
+    assert!(ui.input("settings-search", Input::Edit("Quiet hours".into())));
+    assert!(
+        ui.node("settings-results").is_some(),
+        "Quiet hours are missing from Notifications search"
+    );
+    assert!(ui.input("settings-search", Input::Activate));
+    assert!(
+        ui.node("settings-agent-notifications-status").is_some(),
+        "Agent notifications are missing from Settings"
+    );
+    assert!(ui.node("settings-agent-notifications-save").is_none());
+    assert!(ui.input(IN_APP, Input::Activate));
+    assert!(ui.model().alerts.prefs.in_app);
+    assert!(ui.take_alerts().is_empty());
+}

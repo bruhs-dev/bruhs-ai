@@ -66,6 +66,7 @@ def check_controls(uid, bundle, device, layout):
         ("companion", ["--companion"]),
         ("paired", ["--paired"]),
         ("paired-search", ["--paired", "--grouped-directory", "--paired-search"]),
+        ("paired-working", ["--paired", "--grouped-directory", "--paired-working"]),
         ("paired-projects", ["--paired", "--grouped-directory"]),
         ("paired-short-project", ["--paired", "--grouped-directory", "--short-project"]),
         ("paired-diff", ["--paired", "--diff"]),
@@ -82,6 +83,7 @@ def check_controls(uid, bundle, device, layout):
     try:
         simctl("ui", uid, "content_size", "accessibility-extra-large")
         check_flows(uid, device, [
+            ("paired-working", ["--paired", "--grouped-directory", "--paired-working"]),
             ("paired-accessibility", ["--paired", "--sizing", "--rotate", "--accessibility-size"]),
         ])
     finally:

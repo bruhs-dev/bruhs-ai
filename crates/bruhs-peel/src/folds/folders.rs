@@ -7,9 +7,9 @@ use std::{
     sync::Arc,
 };
 
-#[derive(Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[derive(Clone, Copy, Default, PartialEq, Eq, Deserialize, serde::Serialize)]
 #[serde(rename_all = "snake_case")]
-enum Mode {
+pub(crate) enum Mode {
     Separate,
     RepositoryPath,
     #[default]
@@ -21,11 +21,11 @@ enum Mode {
 #[serde(default)]
 pub(crate) struct Grouping {
     mode: Mode,
-    overrides: HashMap<String, Mode>,
+    pub(crate) overrides: HashMap<String, Mode>,
 }
 
 impl Grouping {
-    fn mode(&self, path: &str) -> Mode {
+    pub(crate) fn mode(&self, path: &str) -> Mode {
         self.overrides.get(path).copied().unwrap_or(self.mode)
     }
 

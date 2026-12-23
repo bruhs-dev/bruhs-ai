@@ -34,6 +34,26 @@ pub(super) fn apply(doc: &str, base: &View, next: &View) -> Result<String, Store
     let root = Object::parse(&doc)?;
     scripts::write(&root, base, next, &mut edit)?;
     merge(Some(&base.root), &next.root, Some(&root), &mut edit)?;
+    if !Arc::ptr_eq(&base.checkouts, &next.checkouts) {
+        let before = &base.checkouts;
+        let after = &next.checkouts;
+        if before.titles != after.titles {
+            checkout_changes(
+                &before.titles,
+                &after.titles,
+                edit.merge("project_list").merge("titles"),
+            )?;
+        }
+        if before.grouping.overrides != after.grouping.overrides {
+            checkout_changes(
+                &before.grouping.overrides,
+                &after.grouping.overrides,
+                edit.merge("project_list")
+                    .merge("grouping")
+                    .merge("overrides"),
+            )?;
+        }
+    }
     if !Arc::ptr_eq(&base.pulls, &next.pulls) {
         for (id, pull) in next.pulls.iter() {
             if kept.contains(id.as_str()) && base.pulls.get(id) != Some(pull) {
@@ -74,6 +94,22 @@ pub(super) fn apply(doc: &str, base: &View, next: &View) -> Result<String, Store
         return Ok(doc);
     }
     store::edit_root(&doc, &edit)
+}
+
+fn checkout_changes<T: PartialEq + serde::Serialize>(
+    base: &HashMap<String, T>,
+    next: &HashMap<String, T>,
+    edit: &mut ObjectEdit,
+) -> Result<(), StoreError> {
+    for (key, value) in next {
+        if base.get(key) != Some(value) {
+            edit.set_value(key, value)?;
+        }
+    }
+    for key in base.keys().filter(|k| !next.contains_key(*k)) {
+        edit.remove(key);
+    }
+    Ok(())
 }
 
 fn upserts(doc: &str, before: &HashMap<&str, &Thread>, next: &View) -> Result<String, StoreError> {
@@ -228,6 +264,33 @@ fn merge(
             continue;
         }
         let current = present(saved.and_then(|saved| saved.get(name)));
+        if name == "custom_themes" && value.get("themes").is_some() {
+            let library = current
+                .map(|raw| serde_json::from_str::<Value>(raw.get()))
+                .transpose()?
+                .unwrap_or_default();
+            if !library.is_null() && !library.is_object() {
+                return Err(StoreError::Shape(name.to_owned()));
+            }
+            let changes = value
+                .as_object()
+                .ok_or_else(|| StoreError::Shape(name.to_owned()))?;
+            for (key, desired) in changes {
+                let previous = old.and_then(|v| v.get(key));
+                if previous == Some(desired) {
+                    continue;
+                }
+                let existing = library.get(key);
+                if existing != previous && existing != Some(desired) {
+                    return Err(StoreError::Invalid(
+                        "The theme library changed. Reopen the workspace before editing themes."
+                            .into(),
+                    ));
+                }
+                edit.merge(name).set_value(key, desired)?;
+            }
+            continue;
+        }
         match (value, current) {
             (Value::Object(inner), Some(current))
                 if opens(current, '{') && name != view::KIRO_CHOICES =>
