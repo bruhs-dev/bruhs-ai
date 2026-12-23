@@ -1,6 +1,32 @@
 use super::{rows::RowKey, *};
 
 impl History {
+    pub(crate) fn live_tail(&self) -> u16 {
+        let Some(message) = self
+            .messages
+            .last()
+            .filter(|message| ICONS_DRAWN && message.streaming)
+        else {
+            return 0;
+        };
+        let worked = message
+            .tool_calls
+            .iter()
+            .any(|call| self.visibility.shows(tool_state(call, true)));
+        if worked {
+            ROW_PADDING + SECTION_AFTER
+        } else if !message.answer(self.visibility).trim().is_empty() {
+            let panel = self.text.get().map_or(0, |text| {
+                code_padding(text, text.utf16_len(), &appearance::transcript())
+            });
+            SECTION_AFTER + panel
+        } else if message.has_activity(self.visibility) {
+            ROW_PADDING + BODY_BEFORE
+        } else {
+            0
+        }
+    }
+
     #[cfg(target_os = "macos")]
     pub(crate) const SCROLL_TO_END: peel::ScrollToEnd = peel::ScrollToEnd {
         name: "Scroll to end",
@@ -17,6 +43,7 @@ impl History {
         index: usize,
         latest: bool,
         live_answer: Option<Paragraph>,
+        answer_follows: bool,
     ) -> Option<std::ops::Range<usize>> {
         let message = &self.messages[index];
         let prose = appearance::transcript();
@@ -35,6 +62,10 @@ impl History {
             foreground: Some(Rgb::from_hex(prose.palette.text[3])),
             ..prose.body
         };
+        let running = TextStyle {
+            foreground: Some(Rgb::from_hex(prose.palette.text[4])),
+            ..row
+        };
         let detail = TextStyle {
             foreground: Some(Rgb::from_hex(prose.palette.text[4])),
             size: 12,
@@ -46,19 +77,39 @@ impl History {
                 if open { "collapse" } else { "expand" }
             )
         };
+        let window = Rgb::from_hex(prose.palette.surface[0]);
+        let muted = Rgb::from_hex(prose.palette.text[4]);
+        let arrow = appearance::overlay(window, muted, 70);
+        let guide_ink = appearance::overlay(window, Rgb::from_hex(prose.palette.surface[2]), 70);
         let start = buffer.snapshot().utf16_len();
         let line = |buffer: &mut TextBuffer,
                     actions: &mut Vec<peel::TextAction<crate::Action>>,
                     text: &str,
                     style,
-                    layout,
-                    toggle: Option<(String, RowKey, bool)>| {
+                    layout: Paragraph,
+                    toggle: Option<(String, RowKey, bool)>,
+                    last_after: u16| {
             if buffer.snapshot().utf16_len() > start {
                 buffer.push_styled("\n", style);
             }
-            buffer.set_paragraph(Some(layout));
             let start = buffer.snapshot().utf16_len();
-            buffer.push_styled(text, style);
+            let last = Paragraph {
+                after: layout.after + last_after,
+                ..layout
+            };
+            match text.rsplit_once('\n').filter(|_| last_after > 0) {
+                Some((head, tail)) => {
+                    buffer.set_paragraph(Some(layout));
+                    buffer.push_styled(head, style);
+                    buffer.push_styled("\n", style);
+                    buffer.set_paragraph(Some(last));
+                    buffer.push_styled(tail, style);
+                }
+                None => {
+                    buffer.set_paragraph(Some(last));
+                    buffer.push_styled(text, style);
+                }
+            }
             if let Some((name, key, open)) = toggle {
                 let mut action = peel::TextAction::new(
                     start..buffer.snapshot().utf16_len(),
@@ -66,30 +117,56 @@ impl History {
                     crate::Action::Meta(MetaEvent::Row(key)),
                 );
                 action.expanded = Some(open);
+                action.arrow = Some(arrow);
                 actions.push(action);
             }
         };
         let folded =
             !latest && !show_errors && message.error.is_none() && !message.interrupted_by_restart;
-        let rows = |line_height| Paragraph {
+        let guide = |inset, above, below| {
+            Some(Guide {
+                color: guide_ink,
+                inset,
+                above,
+                below,
+            })
+        };
+        let rows = |line_halves: u16| Paragraph {
             inset: if folded {
                 ACTIVITY_INSET + ACTIVITY_NEST
             } else {
                 ACTIVITY_INSET
             },
-            end_inset: TRANSCRIPT_PROSE_INSET,
-            line_height,
+            end_inset: if ICONS_DRAWN {
+                HEADING_END_INSET
+            } else {
+                TRANSCRIPT_PROSE_INSET
+            },
+            line_height: line_halves.div_ceil(2),
+            line_halves,
+            lift_halves: u16::from(line_halves == ROW_HEIGHT * 2),
             ..Paragraph::default()
         };
+        let folded_rule = |mut layout: Paragraph, above, below| {
+            if folded {
+                layout.guides[1] = guide(0, above, below);
+            }
+            layout
+        };
+        let section = if folded && ICONS_DRAWN {
+            SECTION_AFTER
+        } else {
+            0
+        };
+        let answer = answer_follows && live_answer.is_none() && ICONS_DRAWN;
+        let after_last = section + if answer { PROSE_BEFORE } else { 0 };
         let heading = |mut layout: Paragraph, after| {
             if ICONS_DRAWN {
-                layout.before = 3;
+                layout.before = ROW_PADDING;
                 layout.after = after;
             }
             layout
         };
-        let window = Rgb::from_hex(prose.palette.surface[0]);
-        let muted = Rgb::from_hex(prose.palette.text[4]);
         let iconic = |layout: Paragraph, path: &'static str, ink: Rgb, expands: bool| {
             if !ICONS_DRAWN {
                 return layout;
@@ -142,7 +219,14 @@ impl History {
                 Paragraph {
                     inset: ACTIVITY_INSET,
                     line_height: ROW_HEIGHT,
-                    after: FOLD_AFTER,
+                    line_halves: ROW_HEIGHT * 2,
+                    lift_halves: 1,
+                    before: if ICONS_DRAWN { ROW_PADDING } else { 0 },
+                    after: if ICONS_DRAWN && open {
+                        ROW_PADDING + BODY_BEFORE
+                    } else {
+                        FOLD_AFTER
+                    },
                     decoration: drawn.then_some(TextDecoration::Disclosure {
                         color: chevron,
                         gap: 4,
@@ -152,6 +236,11 @@ impl History {
                     ..Paragraph::default()
                 },
                 Some((toggle(&label, open), RowKey::Fold(index), open)),
+                if ICONS_DRAWN && !open && answer_follows {
+                    PROSE_BEFORE
+                } else {
+                    0
+                },
             );
             if !open {
                 return None;
@@ -164,27 +253,45 @@ impl History {
                 "Thought process"
             };
             let open = self.row_open(RowKey::Thinking(index), false);
+            let live = message.streaming && message.content.trim().is_empty();
+            let last = if !ICONS_DRAWN {
+                0
+            } else if live_answer.is_some() {
+                PROSE_BEFORE
+            } else if calls.is_empty() {
+                after_last
+            } else {
+                0
+            };
             line(
                 buffer,
                 actions,
                 title,
-                row,
+                if live && ICONS_DRAWN { running } else { row },
                 iconic(
-                    heading(rows(ROW_HEIGHT), if open { 3 } else { 7 }),
+                    folded_rule(
+                        heading(rows(ROW_HEIGHT * 2), ROW_PADDING + BODY_BEFORE),
+                        ROW_PADDING,
+                        ROW_PADDING + BODY_BEFORE,
+                    ),
                     icons::BRAIN,
                     muted,
                     true,
                 ),
                 Some((toggle(title, open), RowKey::Thinking(index), open)),
+                if open { 0 } else { last },
             );
             if open {
+                let mut layout = body(rows(THINKING_LINE), THINKING_BODY);
+                layout.guides[0] = guide(rows(0).inset + THINKING_GUIDE, 0, 0);
                 line(
                     buffer,
                     actions,
                     &message.thinking,
                     row,
-                    body(rows(20), THINKING_BODY),
+                    folded_rule(layout, 0, BODY_BEFORE),
                     None,
+                    if ICONS_DRAWN { BODY_BEFORE + last } else { 0 },
                 );
             }
         }
@@ -197,6 +304,17 @@ impl History {
             from..buffer.snapshot().utf16_len()
         });
         let grouped = calls.len() > 1;
+        let lead = match &answer_range {
+            Some(answer) if ICONS_DRAWN && !answer.is_empty() => {
+                SECTION_AFTER + code_padding(&buffer.snapshot(), answer.end, &prose)
+            }
+            _ => 0,
+        };
+        let work = |layout, after, first| {
+            let mut layout = heading(layout, after);
+            layout.before += if first { lead } else { 0 };
+            layout
+        };
         if grouped {
             let kinds: Vec<_> = calls
                 .iter()
@@ -217,36 +335,67 @@ impl History {
                 buffer,
                 actions,
                 &summary,
-                row,
+                if ICONS_DRAWN && calls.iter().any(|(_, _, s)| *s == ToolState::Running) {
+                    running
+                } else {
+                    row
+                },
                 iconic(
-                    heading(rows(ROW_HEIGHT), if open { 5 } else { 11 }),
+                    folded_rule(
+                        work(
+                            rows(ROW_HEIGHT * 2),
+                            ROW_PADDING + if open { 2 } else { SECTION_AFTER },
+                            true,
+                        ),
+                        ROW_PADDING,
+                        ROW_PADDING + if open { 2 } else { SECTION_AFTER },
+                    ),
                     icon,
                     muted,
                     true,
                 ),
                 Some((toggle(&summary, open), key, open)),
+                if open { 0 } else { after_last },
             );
             if !open {
                 return answer_range;
             }
         }
-        for (at, call, state) in calls {
+        let last_row = calls.len().saturating_sub(1);
+        for (shown, (at, call, state)) in calls.into_iter().enumerate() {
+            let last = shown == last_row;
             let label = tool_label(call, state, self.root.as_deref());
             let title = tool_title(&label, state);
             let tone = TextStyle {
                 foreground: Some(match state {
                     ToolState::Error => appearance::danger_text(),
-                    ToolState::Interrupted => Rgb::from_hex(prose.palette.text[4]),
+                    ToolState::Interrupted => muted,
+                    ToolState::Running if ICONS_DRAWN => muted,
                     _ => Rgb::from_hex(prose.palette.text[3]),
                 }),
                 ..row
             };
-            let member = |line_height| {
-                let base = rows(line_height);
-                Paragraph {
+            let member = |line_halves, above, below| {
+                let base = rows(line_halves);
+                let mut layout = Paragraph {
                     inset: base.inset + if grouped { GROUP_NEST } else { 0 },
+                    end_inset: if ICONS_DRAWN && grouped {
+                        MEMBER_END_INSET
+                    } else {
+                        base.end_inset
+                    },
                     ..base
+                };
+                if grouped {
+                    layout.guides[0] = guide(base.inset + GROUP_GUIDE, above, below);
                 }
+                let below = below + if last { SECTION_AFTER } else { 0 };
+                folded_rule(layout, above, below)
+            };
+            let row_after = match (ICONS_DRAWN, last) {
+                (false, _) => 0,
+                (true, false) => 1,
+                (true, true) => SECTION_AFTER,
             };
             let ink = if state == ToolState::Error {
                 appearance::overlay(window, appearance::fruit(0xf06b65, 0xa03138), 70)
@@ -257,34 +406,51 @@ impl History {
             let key = RowKey::Tool(index, at);
             let expandable = rows::tool_has_body(kind, call);
             let open = expandable && self.row_open(key, false);
+            let output = open.then(|| desktop_tool_body_text(call));
+            let output = output.filter(|text| !text.is_empty());
+            let below = if output.is_some() {
+                BODY_BEFORE
+            } else {
+                ROW_PADDING + row_after
+            };
+            let reach = if last && output.is_none() {
+                ROW_PADDING
+            } else {
+                below
+            };
+            let end = if last { after_last } else { 0 };
             line(
                 buffer,
                 actions,
                 &title,
                 tone,
                 iconic(
-                    heading(member(ROW_HEIGHT), if grouped || open { 4 } else { 11 }),
+                    work(member(ROW_HEIGHT * 2, ROW_PADDING, reach), below, !grouped),
                     kind_icon(kind),
                     ink,
                     expandable,
                 ),
                 expandable.then(|| (toggle(&title, open), key, open)),
+                if output.is_some() { 0 } else { end },
             );
-            if open {
-                let output = desktop_tool_body_text(call);
-                if !output.is_empty() {
-                    line(
-                        buffer,
-                        actions,
-                        &output,
-                        TextStyle {
-                            font: prose.code,
-                            ..detail
-                        },
-                        body(member(18), TOOL_BODY),
-                        None,
-                    );
-                }
+            if let Some(output) = output {
+                let reach = ROW_PADDING + if last { 0 } else { row_after };
+                line(
+                    buffer,
+                    actions,
+                    &output,
+                    TextStyle {
+                        font: prose.code,
+                        ..detail
+                    },
+                    body(member(TOOL_LINE, 0, reach), TOOL_BODY),
+                    None,
+                    if ICONS_DRAWN {
+                        ROW_PADDING + row_after + end
+                    } else {
+                        0
+                    },
+                );
             }
         }
         answer_range
@@ -312,6 +478,7 @@ impl History {
                 inset: TRANSCRIPT_PROSE_INSET,
                 end_inset: TRANSCRIPT_PROSE_INSET,
                 line_height: 21,
+                line_halves: 40,
                 ..Paragraph::default()
             };
             let latest = self
@@ -325,15 +492,18 @@ impl History {
                 let role = Role::parse_lossy(&message.role);
                 let activity = role == Role::Assistant && message.has_activity(self.visibility);
                 if let Some((before, meta)) = previous {
-                    let gap = message_gap(before, role, activity);
+                    let pending = message.streaming && message.answer(self.visibility).is_empty();
+                    let gap = message_gap(before, role, activity || pending);
                     buffer.push_styled("\n", prose.body);
+                    let gap = if meta {
+                        gap.saturating_sub(2 * (meta::META_HEIGHT + meta::META_BEFORE))
+                            .max(2)
+                    } else {
+                        gap
+                    };
                     buffer.set_paragraph(Some(Paragraph {
-                        line_height: if meta {
-                            gap.saturating_sub(meta::META_HEIGHT + meta::META_BEFORE)
-                                .max(1)
-                        } else {
-                            gap
-                        },
+                        line_height: gap.div_ceil(2),
+                        line_halves: gap,
                         ..Paragraph::default()
                     }));
                     buffer.push_styled("\n", prose.body);
@@ -365,6 +535,7 @@ impl History {
                             index,
                             latest == Some(index),
                             live_answer,
+                            has_text,
                         ) {
                             body = range;
                         }
@@ -573,6 +744,16 @@ const ICON_SIZE: u16 = 14;
 const ICON_GAP: u16 = 11;
 const ICON_ROOM: u16 = 28;
 const THINKING_BODY: u16 = 36;
+const THINKING_GUIDE: u16 = 23;
+const THINKING_LINE: u16 = 39;
+const TOOL_LINE: u16 = 36;
+const GROUP_GUIDE: u16 = 7;
+const ROW_PADDING: u16 = 3;
+const BODY_BEFORE: u16 = 4;
+const SECTION_AFTER: u16 = 8;
+const PROSE_BEFORE: u16 = 2;
+const HEADING_END_INSET: u16 = TRANSCRIPT_PROSE_INSET - 1;
+const MEMBER_END_INSET: u16 = TRANSCRIPT_PROSE_INSET + 1;
 const TOOL_BODY: u16 = 26;
 const ROW_HEIGHT: u16 = 24;
 const FOLD_AFTER: u16 = 11;
@@ -594,6 +775,7 @@ pub(crate) fn user_bubble(prose: &bruhs_ui::text::Prose) -> (TextStyle, Paragrap
             end_inset: BUBBLE_PADDING_X,
             inset_percent: USER_SHARE,
             line_height: 20,
+            line_halves: 39,
             decoration: Some(TextDecoration::Background {
                 color: appearance::bubble(Rgb::from_hex(prose.palette.surface[2])),
                 radius: 14,
@@ -674,11 +856,21 @@ fn kind_icon(kind: bruhs_models::logic::tools::ToolKind) -> &'static str {
     }
 }
 
+fn code_padding(text: &TextSnapshot, end: usize, prose: &bruhs_ui::text::Prose) -> u16 {
+    let panel = prose.layout.map(|layout| layout.code);
+    panel
+        .filter(|_| end > 0 && text.snippet_at(end - 1).is_some())
+        .map_or(0, |panel| {
+            panel.padding_y + u16::from(panel.border.is_some())
+        })
+}
+
 fn message_gap(before: Role, after: Role, activity: bool) -> u16 {
     match (before, after) {
-        (Role::User, Role::Assistant) if activity => 51,
-        (Role::User, _) => 54,
-        (_, Role::User) => 60,
-        _ => 32,
+        (Role::User, Role::Assistant) if ICONS_DRAWN => 104 + if activity { 0 } else { 4 },
+        (Role::User, Role::Assistant) if activity => 102,
+        (Role::User, _) => 108,
+        (_, Role::User) => 120,
+        _ => 64,
     }
 }

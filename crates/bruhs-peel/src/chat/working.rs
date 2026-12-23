@@ -17,10 +17,10 @@ const TOP: u16 = 2;
 const BOTTOM: u16 = 8;
 const DOT: u16 = 6;
 const DOT_LEAD: u16 = 3;
-const DOT_GAP: u16 = 9;
+const DOT_GAP: u16 = if cfg!(target_os = "macos") { 7 } else { 9 };
 const ICON: u16 = 14;
 const ICON_LEAD: u16 = 3;
-const ICON_GAP: u16 = 11;
+const ICON_GAP: u16 = if cfg!(target_os = "macos") { 9 } else { 11 };
 
 pub(crate) fn working_label(elapsed_ms: i64) -> String {
     let ms = u64::try_from(elapsed_ms).unwrap_or(0);
@@ -95,7 +95,8 @@ impl Live {
         } else {
             appearance::fruit(0x5b9adf, 0x225b96)
         };
-        let mut rows = vec![spacer().height(TOP)];
+        let top = TOP + thread.reply.live_tail();
+        let mut rows = vec![spacer().height(top)];
         if idle {
             let icon = Rgb::from_hex(prose.palette.text[4]);
             rows.push(
@@ -136,7 +137,7 @@ impl Live {
             .height(ROW_HEIGHT),
         );
         rows.push(spacer().height(BOTTOM));
-        let height = TOP + BOTTOM + ROW_HEIGHT * if idle { 2 } else { 1 };
+        let height = top + BOTTOM + ROW_HEIGHT * if idle { 2 } else { 1 };
         Some((column(rows).gap(0), height))
     }
 }

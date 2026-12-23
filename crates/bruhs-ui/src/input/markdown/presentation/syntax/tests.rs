@@ -12,6 +12,7 @@ fn cached_blocks_use_relative_ranges_and_current_colors() {
         padding_y: 0,
         size: 14,
         line_height: 20,
+        line_halves: 0,
         syntax: [peel::Rgb(0, 0, 0); 6],
     };
     BLOCKS.set(Blocks::default());

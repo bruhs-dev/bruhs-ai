@@ -1,4 +1,6 @@
 mod choice;
+#[cfg(target_os = "macos")]
+mod spacing;
 use super::*;
 use peel::TextDecoration;
 
