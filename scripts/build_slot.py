@@ -1,16 +1,11 @@
-"""Run one heavy build at a time across every worktree of this repository.
+"""Queue heavy builds across worktrees. Opt into bounded overlap with --adaptive.
 
-    python3 scripts/build_slot.py cargo test -p bruhs-peel --lib --no-run
+    python3 scripts/build_slot.py --adaptive cargo test -p bruhs-peel --lib --test dock -- dock::
 
-Two builds side by side compete for memory, and limiting each to one job leaves
-most cores idle. This queues them, gives the running one most of the cores and turns
-on incremental compilation. Old incremental sessions are trimmed after each build
-(`BRUHS_TARGET_INCREMENTAL_GIB`, default 8 GiB).
-Wrap only the build. Tests, simulators and app runs that follow don't need the slot.
-A command started inside the slot runs directly, so scripts can nest.
+Only focused development commands with private targets may overlap. Other builds
+keep the original exclusive lock. Wrap only the build, not subsequent app runs.
 """
 
-import fcntl
 import os
 from pathlib import Path
 import subprocess
@@ -18,6 +13,7 @@ import sys
 import time
 
 import build_cache
+import build_queue
 from check_coordinator import enforce_budget
 from target_budget import GIB, _env_gib, prune_incremental
 
@@ -34,31 +30,38 @@ def git_path(option):
 
 
 def main(command):
-    use_cache = command[:1] == ["--shared"]
-    if use_cache:
+    options = set()
+    while command and command[0] in ("--shared", "--adaptive"):
+        options.add(command[0])
         command = command[1:]
+    use_cache = "--shared" in options
     if not command:
-        sys.exit("usage: scripts/build_slot.py [--shared] COMMAND [ARG ...]")
+        sys.exit("usage: scripts/build_slot.py [--adaptive] [--shared] COMMAND [ARG ...]")
     if HELD in os.environ:
         if use_cache:
             sys.exit("Choose --shared on the outer build slot only.")
         return subprocess.call(command)
-    shared, workspace = git_path("--git-common-dir"), git_path("--show-toplevel")
+    common, workspace = git_path("--git-common-dir"), git_path("--show-toplevel")
     start = time.monotonic()
-    with (shared / "bruhs-build.lock").open("a") as gate:
-        fcntl.flock(gate, fcntl.LOCK_EX)
-        print(f"Build slot acquired after {time.monotonic() - start:.1f}s", file=sys.stderr, flush=True)
-        env = settings(os.environ, os.cpu_count() or 1)
+    cores = os.cpu_count() or 1
+    quick = "--adaptive" in options and build_queue.focused(command)
+    parallel = (quick and not use_cache and Path.cwd() == workspace
+                and build_queue.eligible(workspace, os.environ))
+    with build_queue.acquire(common, workspace, quick, parallel, cores) as (paired, locks):
+        env = settings(os.environ, cores // 2 if paired else cores)
+        mode = "adaptive" if paired else "exclusive"
+        print(f"Build slot acquired after {time.monotonic() - start:.1f}s "
+              f"({mode}, jobs={env['CARGO_BUILD_JOBS']})", file=sys.stderr, flush=True)
         target = Path(env.get("CARGO_TARGET_DIR", workspace / "target"))
-        if build_cache.expire(shared):
+        if not paired and build_cache.expire(common):
             print("Removed idle shared build cache.", file=sys.stderr)
         if use_cache:
             try:
-                target, budget = build_cache.prepare(shared, workspace, command, env)
+                target, budget = build_cache.prepare(common, workspace, command, env)
             except ValueError as error:
                 sys.exit(str(error))
-        # The build inherits the lock, so killing only this wrapper doesn't admit a second build.
-        code = subprocess.call(command, env=env, pass_fds=(gate.fileno(),))
+        # The command keeps both reservations if the wrapper is killed.
+        code = subprocess.call(command, env=env, pass_fds=locks)
         limit = int(_env_gib("BRUHS_TARGET_INCREMENTAL_GIB", 8) * GIB)
         prune_incremental(target, max_bytes=limit)
         if use_cache and enforce_budget(target, budget):
