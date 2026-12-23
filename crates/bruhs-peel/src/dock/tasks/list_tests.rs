@@ -151,7 +151,7 @@ fn a_compact_task_bar_leaves_room_around_open_only() {
 
 #[cfg(target_os = "macos")]
 #[test]
-fn compact_task_controls_match_their_drawn_sizes() {
+fn the_compact_new_task_button_draws_a_small_icon() {
     let mut ui = Session::with_scroll_areas(Sidebar::fixture(), 800., 700.);
     assert!(ui.input("apps", Input::Activate));
     assert!(ui.input("apps-list", Input::Open(1)));
@@ -162,6 +162,14 @@ fn compact_task_controls_match_their_drawn_sizes() {
         panic!("expected the new task button")
     };
     assert_eq!((style.svg_size, style.icon_only), (Some(12), true));
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn mac_task_lists_draw_their_checks_smaller_than_other_lists() {
+    let mut ui = Session::with_scroll_areas(Sidebar::fixture(), 800., 700.);
+    assert!(ui.input("apps", Input::Activate));
+    assert!(ui.input("apps-list", Input::Open(1)));
     assert!(ui.input("task-new", Input::Activate));
     assert!(ui.input("task-title", Input::Edit("Review".into())));
     assert!(ui.input("task-create", Input::Activate));
