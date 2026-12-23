@@ -32,22 +32,24 @@ fn settings_theme_cards_select_only_the_intended_modes_and_preserve_focus() {
     assert!(ui.node("custom-copy-1").is_some());
     assert!(ui.input("custom-theme-0", Input::Activate));
     assert_eq!(ui.take_focus(), Some("custom-theme-0"));
-    for key in ["custom-light-0", "custom-dark-0"] {
-        assert!(ui.node(key).unwrap().control.name().contains('✓'));
-    }
+    let selected = |ui: &Session<Sidebar>, key| {
+        let Control::Button {
+            title,
+            style: Some(style),
+            ..
+        } = &ui.node(key).unwrap().control
+        else {
+            panic!("{key} is a styled button")
+        };
+        assert!(!title.contains('✓'), "{key} draws its check");
+        let spoken = style.accessibility_label.as_deref().unwrap();
+        assert_eq!(style.accessory.is_some(), spoken.ends_with(", selected"));
+        style.accessory.is_some()
+    };
+    assert!(selected(&ui, "custom-light-0") && selected(&ui, "custom-dark-0"));
     assert!(ui.input("custom-light-1", Input::Activate));
-    assert!(!ui
-        .node("custom-light-0")
-        .unwrap()
-        .control
-        .name()
-        .contains('✓'));
-    assert!(ui
-        .node("custom-dark-0")
-        .unwrap()
-        .control
-        .name()
-        .contains('✓'));
+    assert!(!selected(&ui, "custom-light-0"));
+    assert!(selected(&ui, "custom-dark-0"));
     for key in ["custom-edit-0", "custom-copy-1", "custom-remove-0"] {
         assert!(ui.input(key, Input::Activate));
         assert!(ui.dismiss_dialog());
@@ -174,4 +176,74 @@ fn settings_theme_buttons_keep_icons_beside_their_names_and_rows_centered() {
     assert!(style.text.font == appearance::medium());
     let family = ui.node("theme-light-family").unwrap().control.name();
     assert!(!family.contains('·'), "{family}");
+}
+
+#[test]
+fn settings_theme_header_keeps_only_the_scheme_and_the_other_choices_sit_below() {
+    for width in [1100., 720.] {
+        let model = Sidebar::fixture();
+        let mut ui = Session::new(model, width, 780.);
+        assert!(ui.shortcut(Shortcut::character(',', false, false), Some("draft")));
+        let y = |key: &str| {
+            ui.node(key)
+                .unwrap_or_else(|| panic!("{key} at {width}"))
+                .bounds
+                .y
+        };
+        let cards = y("settings-add-theme");
+        assert!(y("settings-scheme-system") < y("theme-preview-question"));
+        for key in [
+            "theme-scheme",
+            "theme-light-family",
+            "theme-dark-family",
+            "settings-theme-library",
+        ] {
+            assert!(y(key) > cards, "{key} at {width}");
+        }
+    }
+}
+
+#[test]
+fn settings_theme_modes_fit_their_names_beside_the_disc_and_check() {
+    for width in [1100., 720., 560.] {
+        let mut ui = Session::new(Sidebar::fixture(), width, 780.);
+        assert!(ui.shortcut(Shortcut::character(',', false, false), Some("draft")));
+        for (key, letters) in [
+            ("settings-theme-Bruhs-Light", 5.),
+            ("settings-theme-Bruhs-Dark", 4.),
+        ] {
+            let node = ui.node(key).unwrap();
+            let Control::Button {
+                style: Some(style), ..
+            } = &node.control
+            else {
+                panic!("{key} is a styled button")
+            };
+            let inset = f64::from(style.text_padding.unwrap().0);
+            let room = node.bounds.width - 2. * inset;
+            let used: f64 = 16. + 4. + letters * 12. * 0.62 + 4. + 12.;
+            assert!(room >= used.floor(), "{key} at {width}: {room} for {used}");
+        }
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn settings_add_theme_tile_has_a_dotted_outline_around_a_quiet_icon() {
+    let mut ui = open();
+    ui.resize(1280., 2400.);
+    let tile = ui.node("settings-add-theme").unwrap();
+    let Control::Button {
+        style: Some(style), ..
+    } = &tile.control
+    else {
+        panic!("the tile is a styled button")
+    };
+    assert!(style.preserve_svg_color && style.centered);
+    let dots = ui
+        .backgrounds()
+        .iter()
+        .filter(|fill| fill.bounds.width <= 1. && fill.bounds.height <= 1.)
+        .count();
+    assert!(dots > 40, "{dots} dots");
 }

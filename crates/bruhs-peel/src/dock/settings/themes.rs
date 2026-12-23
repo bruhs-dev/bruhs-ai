@@ -2,6 +2,7 @@ use super::*;
 use crate::appearance::choices::Field;
 
 mod cards;
+pub(super) mod contrast;
 
 pub(super) fn sized(view: View<Action>) -> View<Action> {
     use bruhs_models::num::ToIntSaturating;
@@ -19,7 +20,7 @@ pub(crate) enum Change {
         Option<bruhs_ui::tokens::ThemeMode>,
     ),
     Fonts,
-    Contrast(Option<bool>),
+    Contrast(contrast::Event),
     Scheme(usize),
     Open(Field),
     Select(Field, u64),
@@ -47,8 +48,7 @@ impl Field {
                 "Terminal font",
             ),
             Self::Prompt => ("settings-font-prompt", "prompt-font-label", "Prompt font"),
-            Self::Contrast => ("contrast-value", "contrast-label", "Contrast"),
-            Self::Scheme => ("theme-scheme", "theme-scheme-label", "Color scheme"),
+            Self::Scheme => ("theme-scheme", "theme-scheme-name", "Color scheme"),
             Self::Light => ("theme-light-family", "theme-light-label", "Light theme"),
             Self::Dark => ("theme-dark-family", "theme-dark-label", "Dark theme"),
         }
@@ -58,176 +58,50 @@ impl Field {
 impl Sidebar {
     pub(super) fn theme_settings(&self, width: f64) -> View<Action> {
         let theme = appearance::theme();
-        let fields = [Field::Light, Field::Dark];
-        let inline = width >= 692.
-            && !matches!(
-                self.dock.settings.choosing_theme,
-                Some(Field::Dark | Field::Light | Field::Scheme)
-            );
-        let selection = if width < 510.
-            || self
-                .dock
-                .settings
-                .choosing_theme
-                .is_some_and(|f| fields.contains(&f))
-        {
-            self.pickers(width, &fields)
-        } else {
-            let choices = &self.layout.themes;
-            row(fields.map(|field| {
-                let (key, _, name) = field.control();
-                let (items, index) = choices.options(field);
-                let value = &items[index];
-                let short = if inline {
-                    name.trim_end_matches(" theme")
-                } else {
-                    name
-                };
-                button(key, format!("{short}: {value}"), act(Change::Open(field)))
-                    .height(32)
-                    .background(theme.surface)
-                    .corner_radius(7)
-                    .control_style(ControlStyle {
-                        leading: true,
-                        text_padding: Some((5, 0)),
-                        text: if inline {
-                            TextStyle {
-                                size: 12,
-                                ..theme.body
-                            }
-                        } else {
-                            theme.body
-                        },
-                        accessory: Some((appearance::icon(icons::CHEVRON_DOWN, "").bytes, 12)),
-                        accessibility_label: Some(format!("{name}, {value}")),
-                        ..Default::default()
-                    })
-            }))
-            .gap(8)
-            .height(32)
-        };
-        let mut selection = Some(selection);
         let ring = keyboard::section_cards().ring;
-        let header = if self.dock.settings.choosing_theme == Some(Field::Scheme) {
-            sized(column([self.pickers(width - 24., &[Field::Scheme])]).padding_xy(12, 8))
-        } else {
-            self.scheme_selector(width, if inline { selection.take() } else { None })
-        };
         let rule = || spacer().height(1).background(ring);
-        let mut sections = vec![
-            header,
+        let sections = [
+            self.scheme_selector(width),
             rule(),
             cards::preview(width),
             rule(),
             sized(self.cards(width)),
         ];
-        if let Some(selection) = selection {
-            sections.push(sized(column([selection]).padding_xy(12, 6)));
-        }
         parts::framed(
             sized(column(sections).gap(0).background(theme.surface)),
             ring,
-            10,
+            keyboard::section_cards().radius,
         )
     }
 
-    pub(super) fn font_settings(&self, width: f64) -> View<Action> {
-        let theme = appearance::theme();
+    pub(super) fn theme_defaults(&self, width: f64) -> View<Action> {
+        sized(self.pickers(width, &[Field::Scheme, Field::Light, Field::Dark]))
+    }
+
+    pub(super) fn scheme_key(&self) -> Key {
+        cards::SCHEMES[self.layout.themes.options(Field::Scheme).1].0
+    }
+
+    pub(super) fn font_settings(&self, width: f64, s: &parts::Style) -> (View<Action>, u16) {
         let show = self.dock.settings.fonts_open;
         let status = if show { "expanded" } else { "collapsed" };
-        let header = button(FONTS, "Fonts", act(Change::Fonts))
-            .height(36)
-            .background(theme.surface)
-            .corner_radius(8)
-            .control_style(ControlStyle {
-                leading: true,
-                text: TextStyle {
-                    font: appearance::medium(),
-                    ..theme.body
-                },
-                svg: Some(
-                    appearance::icon(
-                        if show {
-                            icons::CHEVRON_DOWN
-                        } else {
-                            icons::CHEVRON_RIGHT
-                        },
-                        "",
-                    )
-                    .bytes,
-                ),
-                svg_size: Some(13),
-                svg_spacing: 6,
-                text_padding: Some((12, 0)),
-                accessibility_label: Some(format!("Fonts, {status}")),
-                ..Default::default()
-            });
+        let header = parts::disclosure(
+            (FONTS, "Fonts"),
+            (show, &format!("Fonts, {status}")),
+            act(Change::Fonts),
+            s,
+        );
         let mut rows = vec![header];
         if show {
-            rows.push(
-                self.pickers(
-                    width - 32.,
-                    &[
-                        Field::Interface,
-                        Field::Prompt,
-                        Field::Code,
-                        Field::Terminal,
-                    ],
-                )
-                .padding_xy(8, 4),
-            );
+            let fields = [
+                Field::Interface,
+                Field::Prompt,
+                Field::Code,
+                Field::Terminal,
+            ];
+            rows.push(parts::padded(self.pickers(width - 32., &fields), 12));
         }
-        let card = column(rows).padding(4).gap(6).background(theme.surface);
-        parts::framed(sized(card), keyboard::section_cards().ring, 10)
-    }
-
-    pub(super) fn contrast_settings(&self, width: f64) -> View<Action> {
-        self.pickers(width - 24., &[Field::Contrast])
-    }
-
-    fn contrast_buttons(&self, value: View<Action>) -> View<Action> {
-        let theme = appearance::theme();
-        let current = self.layout.themes.contrast();
-        let step = |key, text, description, increase, enabled| {
-            button(key, text, act(Change::Contrast(increase)))
-                .enabled(enabled)
-                .height(34)
-                .width(34)
-                .corner_radius(8)
-                .background(Rgb::from_hex(appearance::prose().palette.surface[2]))
-                .control_style(ControlStyle {
-                    text: if enabled { theme.body } else { theme.secondary },
-                    accessibility_label: Some(format!("{description}, currently {current}%")),
-                    ..Default::default()
-                })
-        };
-        let mut buttons = vec![
-            step(
-                "contrast-less",
-                "−",
-                "Decrease contrast",
-                Some(false),
-                current > 50,
-            ),
-            value,
-            step(
-                "contrast-more",
-                "+",
-                "Increase contrast",
-                Some(true),
-                current < 200,
-            ),
-        ];
-        if current != 100 {
-            buttons.push(step(
-                "contrast-reset",
-                "↺",
-                "Reset contrast to 100%",
-                None,
-                true,
-            ));
-        }
-        row(buttons).gap(6).height(34)
+        parts::card(rows, s)
     }
 
     fn pickers(&self, width: f64, fields: &[Field]) -> View<Action> {
@@ -253,9 +127,6 @@ impl Sidebar {
                 } else {
                     current
                 }
-            } else if field == Field::Contrast {
-                selected_name = format!("{}%", choices.contrast());
-                &selected_name
             } else {
                 let (mut items, index) = choices.options(field);
                 selected_name = items.swap_remove(index);
@@ -297,11 +168,6 @@ impl Sidebar {
                     accessibility_label: Some(format!("{name}, {value}")),
                     ..Default::default()
                 });
-            let button = if field == Field::Contrast {
-                self.contrast_buttons(button)
-            } else {
-                button
-            };
             if width < 480. {
                 views.push(column([caption, button]).gap(4).height(62));
                 total += 70;
@@ -325,7 +191,6 @@ impl Sidebar {
                     Field::Code => |i| act(Change::Select(Field::Code, i)),
                     Field::Prompt => |i| act(Change::Select(Field::Prompt, i)),
                     Field::Terminal => |i| act(Change::Select(Field::Terminal, i)),
-                    Field::Contrast => |i| act(Change::Select(Field::Contrast, i)),
                     Field::Scheme => |i| act(Change::Select(Field::Scheme, i)),
                     Field::Light => |i| act(Change::Select(Field::Light, i)),
                     Field::Dark => |i| act(Change::Select(Field::Dark, i)),
@@ -381,24 +246,7 @@ impl Sidebar {
                 self.apply_theme(cx);
                 cx.focus(cards::SCHEMES[index].0);
             }
-            Change::Contrast(increase) => {
-                let choices = &mut self.layout.themes;
-                let current = choices.contrast();
-                let (target, key) = match increase {
-                    Some(true) if current < 200 => (current / 5 * 5 + 5, "contrast-more"),
-                    Some(false) if current > 50 => ((current - 1) / 5 * 5, "contrast-less"),
-                    None if current != 100 => (100, "contrast-value"),
-                    _ => return,
-                };
-                self.dock.settings.choosing_theme = None;
-                choices.set_contrast(target);
-                self.apply_theme(cx);
-                cx.focus(if target == 50 || target == 200 {
-                    "contrast-value"
-                } else {
-                    key
-                });
-            }
+            Change::Contrast(event) => self.contrast_event(event, cx),
             Change::Fonts => {
                 let settings = &mut self.dock.settings;
                 settings.choosing_theme = None;
@@ -416,6 +264,7 @@ impl Sidebar {
                 if field.is_font() && !settings.fonts_open {
                     return;
                 }
+                self.dock.settings.wrap_open = false;
                 self.dock.settings.choosing_theme = Some(field);
                 cx.select(ROWS, self.layout.themes.options(field).1 as u64);
                 cx.focus(ROWS);

@@ -7,6 +7,8 @@ use bruhs_peel::{
     VaultHost, VaultOperation as Op, VaultProblem as Problem, VaultReply as Reply, VaultRequest,
 };
 
+#[path = "vault/accounts.rs"]
+pub(super) mod accounts;
 #[path = "vault/sources.rs"]
 mod sources;
 pub(super) struct Host {

@@ -6,38 +6,97 @@ const CHOICES: [(Key, &str, Option<bool>); 3] = [
     ("wrap-off", "Off", Some(false)),
 ];
 
+const WRAP: Key = "settings-word-wrap";
+const LIST: Key = "wrap-choices";
+
+#[derive(Clone)]
+pub(crate) enum Change {
+    Open,
+    Close,
+    Pick(u64),
+}
+
+fn act(change: Change) -> Action {
+    edit(Edit::WrapMenu(change))
+}
+
 impl Sidebar {
-    pub(super) fn wrap_key(&self) -> Key {
+    fn wrap_index(&self) -> usize {
         CHOICES
             .iter()
-            .find(|choice| choice.2 == self.appearance.wrap_code)
-            .map_or("wrap-default", |choice| choice.0)
+            .position(|choice| choice.2 == self.appearance.wrap_code)
+            .unwrap_or_default()
     }
 
-    pub(super) fn wrap_settings(&self, width: f64) -> View<Action> {
+    pub(super) fn wrap_key(&self) -> Key {
+        if cfg!(target_os = "macos") {
+            WRAP
+        } else {
+            CHOICES[self.wrap_index()].0
+        }
+    }
+
+    pub(super) fn wrap_rows(&self, s: &parts::Style) -> Vec<(View<Action>, u16)> {
+        let at = self.wrap_index();
+        let name = "Word wrap";
+        let control = parts::dropdown(WRAP, name, CHOICES[at].1, act(Change::Open), s);
+        let mut rows = vec![
+            parts::Setting::new(("wrap-heading", "wrap-description"), name, "").view(
+                Some(control),
+                (parts::CONTROL_WIDTH, parts::SELECT_HEIGHT),
+                s,
+            ),
+        ];
+        if self.dock.settings.wrap_open {
+            let names = CHOICES.map(|choice| choice.1.to_owned()).to_vec();
+            let pick: fn(u64) -> Action = |id| act(Change::Pick(id));
+            rows.push(parts::choices((LIST, name), names, Some(at), pick, s));
+        }
+        rows
+    }
+
+    pub(super) fn wrap_event(&mut self, change: Change, cx: &mut Context<Action>) {
+        let settings = &mut self.dock.settings;
+        if !matches!(self.dock.overlay, Overlay::Settings(_)) || !settings.appearance_active() {
+            return;
+        }
+        match change {
+            Change::Open => {
+                settings.choosing_theme = None;
+                settings.wrap_open = true;
+                cx.select(LIST, self.wrap_index() as u64);
+                cx.focus(LIST);
+                return;
+            }
+            Change::Pick(id) if settings.wrap_open => {
+                let choice = usize::try_from(id).ok().and_then(|at| CHOICES.get(at));
+                let Some(choice) = choice else {
+                    return;
+                };
+                self.set_word_wrap(choice.2, cx);
+            }
+            Change::Close if settings.wrap_open => {}
+            _ => return,
+        }
+        self.dock.settings.wrap_open = false;
+        cx.focus(WRAP);
+    }
+
+    pub(super) fn wrap_settings(&self) -> View<Action> {
         let theme = appearance::theme();
         let choices = CHOICES.map(|(key, name, wrap)| {
             let selected = wrap == self.appearance.wrap_code;
-            let short = if cfg!(target_os = "macos") {
-                match wrap {
-                    None => "Default",
-                    Some(true) => "All",
-                    Some(false) => "Off",
-                }
-            } else {
-                name
-            };
             let title = if selected {
-                format!("✓  {short}")
+                format!("✓  {name}")
             } else {
-                short.to_owned()
+                name.to_owned()
             };
             let state = if selected { ", selected" } else { "" };
             button(key, title, edit(Edit::Wrap(wrap)))
                 .height(36)
                 .control_style(ControlStyle {
                     text: theme.body,
-                    leading: !cfg!(target_os = "macos"),
+                    leading: true,
                     accessibility_label: Some(format!("Word wrap, {name}{state}")),
                     ..Default::default()
                 })
@@ -48,39 +107,6 @@ impl Sidebar {
                 })
                 .corner_radius(8)
         });
-        if cfg!(target_os = "macos") {
-            let name = CHOICES
-                .iter()
-                .find(|choice| choice.2 == self.appearance.wrap_code)
-                .expect("wrap mode")
-                .1;
-            let caption = column([
-                parts::title("wrap-heading", "Word wrap"),
-                label("wrap-description", name)
-                    .height(20)
-                    .control_style(ControlStyle {
-                        text: TextStyle {
-                            size: 12,
-                            ..theme.secondary
-                        },
-                        ..Default::default()
-                    }),
-            ])
-            .gap(2)
-            .height(42);
-            let selection = row(choices).gap(4).height(36);
-            return if width >= 540. {
-                row([
-                    caption,
-                    selection.width(if width >= 624. { 320 } else { 268 }),
-                ])
-                .center_items()
-                .gap(8)
-                .height(46)
-            } else {
-                column([caption, selection]).gap(4).height(82)
-            };
-        }
         column([
             label("wrap-heading", "Word wrap").height(28),
             column(choices)

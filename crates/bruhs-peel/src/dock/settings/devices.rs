@@ -86,6 +86,7 @@ impl Dock {
         self.environments.host = owner.environments;
         self.backup.host = owner.backup;
         self.vault.host = owner.vault;
+        self.vault.accounts = owner.accounts;
         self.diagnostics.attach(owner.receivers);
     }
 }

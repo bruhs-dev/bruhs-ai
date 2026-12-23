@@ -415,6 +415,10 @@ fn desktop_with_preferences(
             .with_vault(vault::Host {
                 runtime: runtime.clone(),
                 app: app.clone(),
+            })
+            .with_accounts(vault::accounts::Host {
+                runtime: runtime.clone(),
+                connections: app.secrets().connections().clone(),
             });
     }
     if let Some(voice) = voice {

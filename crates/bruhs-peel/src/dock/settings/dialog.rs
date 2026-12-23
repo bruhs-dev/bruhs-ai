@@ -6,6 +6,12 @@ fn lowered(crumb: View<Action>) -> View<Action> {
         .height(BREADCRUMB_LINE + CRUMB_DROP)
 }
 
+fn sized(view: View<Action>) -> (View<Action>, u16) {
+    use bruhs_models::num::ToIntSaturating;
+    let height = view.natural_height().to_u16_saturating();
+    (view, height)
+}
+
 impl Sidebar {
     fn appearance_settings(&self, width: f64) -> View<Action> {
         let theme = appearance::theme();
@@ -52,27 +58,28 @@ impl Sidebar {
                     .gap(4)
                     .height(148)
             };
-            return column(
-                [
-                    self.theme_settings(width),
-                    column([
-                        row([label("interface-heading", "Interface")])
-                            .padding_xy(14, 0)
-                            .height(22),
-                        parts::ruled(vec![
-                            (self.contrast_settings(width - 8.), 6),
-                            #[cfg(target_os = "macos")]
-                            (self.zoom_settings(width - 32.), 8),
-                            (self.wrap_settings(width - 32.), 6),
-                        ]),
-                    ])
-                    .gap(3),
-                    self.font_settings(width),
-                    parts::ruled(vec![(widths, 12)]),
-                ]
-                .map(themes::sized),
-            )
-            .gap(20);
+            let s = &parts::page_style(width);
+            let mut interface = vec![
+                self.contrast_row(s),
+                #[cfg(target_os = "macos")]
+                self.zoom_row(s),
+            ];
+            interface.extend(self.wrap_rows(s));
+            return parts::page(vec![
+                sized(self.theme_settings(width)),
+                parts::section(
+                    "interface-heading",
+                    "Interface",
+                    parts::card(interface, s),
+                    s,
+                ),
+                self.font_settings(width, s),
+                sized(parts::ruled(vec![
+                    (self.theme_defaults(width - 32.), 12),
+                    (themes::palette::manage(), 12),
+                    (widths, 12),
+                ])),
+            ]);
         }
         sections.extend([
             label("width-heading", "Chat width").height(28),
@@ -82,7 +89,7 @@ impl Sidebar {
                 .background(theme.surface)
                 .corner_radius(12)
                 .height(132),
-            self.wrap_settings(width),
+            self.wrap_settings(),
         ]);
         column(sections).gap(8)
     }
@@ -194,6 +201,8 @@ impl Sidebar {
             back
         } else if let Some(back) = settings.devices.as_deref().and_then(devices::Page::back) {
             back
+        } else if settings.wrap_open {
+            edit(Edit::WrapMenu(wrapping::Change::Close))
         } else if settings.choosing_theme.is_some() {
             edit(Edit::Theme(themes::Change::Close))
         } else if alerts.is_some_and(|page| page.choosing) {
@@ -407,7 +416,7 @@ impl Sidebar {
                 page.view(self)
             } else if let Some(page) = &settings.browser {
                 lifted = Some(("settings-browser-scroll", "Browser settings"));
-                page.view(self.panel.browser_settings(), page_width)
+                page.view(self, page_width)
             } else if let Some(page) = settings.code {
                 if settings.project.is_some() {
                     lifted = Some(("settings-checkout-scroll", "Project settings"));

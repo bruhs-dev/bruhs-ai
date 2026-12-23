@@ -544,13 +544,32 @@ pub(super) fn section(
     card: (View<Action>, u16),
     s: &Style,
 ) -> (View<Action>, u16) {
-    let height = TITLE_LINE + TITLE_GAP + card.1;
+    section_with(key, title, card, TITLE_GAP, s)
+}
+
+pub(super) fn lowered_section(
+    key: Key,
+    title: &str,
+    card: (View<Action>, u16),
+    s: &Style,
+) -> (View<Action>, u16) {
+    section_with(key, title, card, TITLE_GAP + 1, s)
+}
+
+fn section_with(
+    key: Key,
+    title: &str,
+    card: (View<Action>, u16),
+    gap: u16,
+    s: &Style,
+) -> (View<Action>, u16) {
+    let height = TITLE_LINE + gap + card.1;
     (
         column([
             row([spacer().width(TITLE_INSET), text(key, title, s.text, 1)])
                 .gap(0)
                 .height(TITLE_LINE),
-            spacer().height(TITLE_GAP),
+            spacer().height(gap),
             card.0,
         ])
         .gap(0)

@@ -1,6 +1,6 @@
 use super::*;
 use crate::dock::settings::voice::{
-    card, section, stacked_lines, stacked_width, style, tinted, wrapped, Style,
+    card, lowered_section, section, stacked_lines, stacked_width, style, tinted, wrapped, Style,
 };
 use bruhs_ui::controls::{ButtonStyle, Controls, SWITCH_WIDTH};
 use peel::{editor, input, Item, Rgb, Rows, TextStyle};
@@ -47,14 +47,16 @@ const SWITCH_HEIGHT: u16 = 20;
 const FIELD_HEIGHT: u16 = 33;
 pub(in crate::dock::settings) const SELECT_HEIGHT: u16 = 32;
 const SELECT_INSET: u16 = 10;
+const FOLDER_INSET: u16 = 8;
 const SELECT_TEXT: u16 = 14;
 const ICON: u16 = 16;
 pub(in crate::dock::settings) const SMALL: u16 = 28;
 const FOLDER_WIDTH: u16 = 400;
 pub(in crate::dock::settings) const OPTION_HEIGHT: u16 = 30;
-const DISCLOSURE: u16 = 39;
-const STATUS_LINE: u16 = 22;
-const CHAR_TENTHS: u16 = 78;
+pub(in crate::dock::settings) const DISCLOSURE: u16 = 39;
+const STATUS_LINE: u16 = 21;
+const CHAR_TENTHS: u16 = 81;
+const STATUS_TENTHS: u16 = 87;
 
 pub(super) fn select_key(select: Select) -> Key {
     match select {
@@ -84,7 +86,7 @@ pub(in crate::dock::settings) fn text(
         .control_style(ControlStyle {
             text: style,
             wrap_label: lines > 1,
-            line_height: Some(f64::from(LINE)),
+            line_height: Some(f64::from(if lines > 1 { LINE } else { LINE + 1 })),
             ..Default::default()
         })
         .height(LINE * lines.max(1))
@@ -131,7 +133,7 @@ impl<'a> Setting<'a> {
         self
     }
 
-    fn reset(mut self, button: Option<View<Action>>) -> Self {
+    pub(in crate::dock::settings) fn reset(mut self, button: Option<View<Action>>) -> Self {
         if button.is_some() {
             self.title_line = SCOPED_TITLE;
         }
@@ -164,6 +166,11 @@ impl<'a> Setting<'a> {
                 0
             };
         let inner = text_height.max(height);
+        let drawn = if width == SWITCH_WIDTH {
+            text_height.max(SWITCH_HEIGHT)
+        } else {
+            inner
+        };
         let title = text(self.keys.0, self.title, s.title, 1);
         let title = match self.reset {
             Some(reset) => row([
@@ -229,14 +236,14 @@ impl<'a> Setting<'a> {
         }
         let mut parts = vec![
             spacer().width(TEXT_INSET),
-            vcenter(column(left).gap(0), text_height, inner).width(text_width),
-            spacer(),
+            vcenter(column(left).gap(0), text_height, inner),
+            spacer().width(GAP),
         ];
         if let Some(control) = control {
             parts.push(vcenter(control, height, inner).width(width));
         }
         parts.push(spacer().width(ROW_INSET));
-        let height = (inner + 2 * ROW_PADDING).max(MIN_ROW);
+        let height = (drawn + 2 * ROW_PADDING).max(MIN_ROW);
         (
             row(parts)
                 .gap(0)
@@ -294,8 +301,13 @@ pub(in crate::dock::settings) fn icon_button(
 }
 
 fn status(key: Key, value: &str, s: &Style) -> (View<Action>, u16) {
-    let width = 8 * u16::try_from(value.chars().count()).unwrap_or(1) + 2;
-    (text(key, value, s.muted, 1).width(width), width)
+    let count = u16::try_from(value.chars().count()).unwrap_or(1);
+    let width = (STATUS_TENTHS * count).div_ceil(10) + 2;
+    let style = TextStyle {
+        size: SELECT_TEXT,
+        ..s.muted
+    };
+    (text(key, value, style, 1).width(width), width)
 }
 
 fn select(select: Select, caption: &str, s: &Style) -> View<Action> {
@@ -312,6 +324,7 @@ fn select(select: Select, caption: &str, s: &Style) -> View<Action> {
             leading: true,
             text_padding: Some((SELECT_INSET, 0)),
             accessory: Some((tinted(icons::CHEVRON_DOWN, s.icon), ICON)),
+            preserve_svg_color: true,
             accessibility_label: Some(format!("{name}, {caption}")),
             ..Default::default()
         });
@@ -342,37 +355,29 @@ fn field(
 }
 
 fn disclosure(open: bool, s: &Style) -> (View<Action>, u16) {
-    let title = "Advanced";
-    let caret = if open {
-        icons::CHEVRON_DOWN
-    } else {
-        icons::CHEVRON_RIGHT
-    };
     let state = if open { "expanded" } else { "collapsed" };
-    (
-        button(ADVANCED, title, change(Change::Advanced)).control_style(ControlStyle {
-            text: s.title,
-            leading: true,
-            svg: Some(tinted(caret, s.icon)),
-            preserve_svg_color: true,
-            svg_size: Some(14),
-            svg_spacing: 7,
-            text_padding: Some((ROW_INSET + 2, 0)),
-            accessibility_label: Some(format!(
-                "Advanced commit and pull request settings, {state}"
-            )),
-            ..Default::default()
-        }),
-        DISCLOSURE,
+    let name = format!("Advanced commit and pull request settings, {state}");
+    parts::disclosure(
+        (ADVANCED, "Advanced"),
+        (open, &name),
+        change(Change::Advanced),
+        s,
     )
 }
 
 pub(in crate::dock::settings) fn page(parts: Vec<(View<Action>, u16)>) -> View<Action> {
-    column([
-        spacer().height(1),
-        column(parts.into_iter().map(|(view, h)| view.height(h))).gap(SECTION_GAP),
-    ])
-    .gap(0)
+    let parts = (0u16..).zip(parts).map(|(index, (view, height))| {
+        let extra = u16::from(index > 0 && index % 2 == 0);
+        (
+            column([spacer().height(extra), view.height(height)]).gap(0),
+            height + extra,
+        )
+    });
+    even_page(parts.collect())
+}
+
+pub(in crate::dock::settings) fn even_page(parts: Vec<(View<Action>, u16)>) -> View<Action> {
+    column(parts.into_iter().map(|(view, h)| view.height(h))).gap(SECTION_GAP)
 }
 
 impl Sidebar {
@@ -519,7 +524,7 @@ impl Sidebar {
             ),
             None => {
                 let (view, width) = status(key, waiting, s);
-                (Some(view), (width, LINE))
+                (Some(view), (width, STATUS_LINE))
             }
         };
         let chooser = |select: Select| {
@@ -709,9 +714,9 @@ impl Sidebar {
                 .view(control, size, s),
             );
         }
-        page(vec![
+        even_page(vec![
             checkout,
-            section("settings-merging", "Merging", card(merging, s), s),
+            lowered_section("settings-merging", "Merging", card(merging, s), s),
             section(
                 "settings-git-writing",
                 "Git writing and review",
@@ -734,6 +739,12 @@ impl Sidebar {
             },
             |p| p.display().to_string(),
         );
+        let ready = peel::FOLDER_PICKER && !folder.busy;
+        let folder_ink = if ready {
+            s.icon
+        } else {
+            appearance::overlay(s.fill, s.icon, 50)
+        };
         let choose = button(
             CHOOSE_FOLDER,
             caption.as_str(),
@@ -745,12 +756,13 @@ impl Sidebar {
                 ..appearance::small_action()
             },
             leading: true,
-            text_padding: Some((SELECT_INSET, 0)),
-            accessory: Some((tinted(icons::FOLDER, s.icon), ICON)),
+            text_padding: Some((FOLDER_INSET, 0)),
+            accessory: Some((tinted(icons::FOLDER, folder_ink), ICON)),
+            preserve_svg_color: true,
             accessibility_label: Some(format!("Choose worktree folder, {caption}")),
             ..Default::default()
         })
-        .enabled(peel::FOLDER_PICKER && !folder.busy);
+        .enabled(ready);
         let browse = column([choose.background(s.fill).corner_radius(7)])
             .gap(0)
             .padding(1)
@@ -804,13 +816,13 @@ impl Sidebar {
             .into_iter()
             .collect();
         parts.extend([
-            section(
+            lowered_section(
                 "settings-worktree-creation",
                 "Creation",
                 card(creation, s),
                 s,
             ),
-            section(
+            lowered_section(
                 "settings-worktree-branches",
                 "Branches",
                 card(self.worktree_branch_rows(s), s),
@@ -823,6 +835,6 @@ impl Sidebar {
                 s,
             ),
         ]);
-        page(parts)
+        even_page(parts)
     }
 }

@@ -11,6 +11,8 @@ const SOURCES_GAP: u16 = 19;
 const DISCLOSURE: u16 = 40;
 const NEW_WIDTH: u16 = 88;
 const LIST_HEIGHT: u16 = 312;
+const ACCOUNT_INDENT: u16 = 24;
+const ACCOUNT_GAP: u16 = 12;
 
 pub(super) fn note(key: Key, text: impl Into<String>) -> View<Action> {
     label(key, text.into())
@@ -33,6 +35,25 @@ pub(super) fn identity(entry: &VaultEntry, data: &VaultListing) -> View<Action> 
     peel::document("vault-entry", "Selected entry", text.snapshot()).height(112)
 }
 
+fn disclosure(
+    key: Key,
+    title: &str,
+    icon: &'static str,
+    action: Action,
+    s: &Style,
+) -> View<Action> {
+    button(key, title, action).control_style(ControlStyle {
+        text: s.title,
+        leading: true,
+        svg: Some(tinted(icon, s.icon)),
+        preserve_svg_color: true,
+        svg_size: Some(14),
+        svg_spacing: 7,
+        text_padding: Some((2, 0)),
+        ..Default::default()
+    })
+}
+
 impl Page {
     pub(in crate::dock::settings) fn view(&self, state: &State, width: f64) -> View<Action> {
         if self.unavailable {
@@ -51,7 +72,7 @@ impl Page {
         }
         if overview {
             let s = &page_style(width);
-            return page(vec![self.list(wait, s)]);
+            return page(vec![self.list(wait, state.accounts.is_some(), s)]);
         }
         let mut body = Vec::new();
         if let Some(message) = self.notice {
@@ -147,7 +168,7 @@ impl Page {
         row(controls).center_items().gap(GAP).height(FIELD_HEIGHT)
     }
 
-    fn list(&self, wait: Option<&'static str>, s: &Style) -> (View<Action>, u16) {
+    fn list(&self, wait: Option<&'static str>, accounts: bool, s: &Style) -> (View<Action>, u16) {
         let mut parts = vec![(self.toolbar(wait, s), FIELD_HEIGHT)];
         let mut say = |key, value: &str| {
             let lines = lines(value, s);
@@ -170,21 +191,13 @@ impl Page {
                 None => say("vault-no-match", model::NO_MATCH),
             }
         }
-        let sources = button(
+        let sources = disclosure(
             sources::LINK,
             "Secret providers",
+            icons::CHEVRON_RIGHT,
             act(Change::Sources(sources::Event::Open)),
+            s,
         )
-        .control_style(ControlStyle {
-            text: s.title,
-            leading: true,
-            svg: Some(tinted(icons::CHEVRON_RIGHT, s.icon)),
-            preserve_svg_color: true,
-            svg_size: Some(14),
-            svg_spacing: 7,
-            text_padding: Some((2, 0)),
-            ..Default::default()
-        })
         .enabled(self.ready && wait.is_none());
         let gaps = GAP * u16::try_from(parts.len() - 1).unwrap_or(0);
         let above = gaps + parts.iter().map(|(_, height)| height).sum::<u16>();
@@ -199,13 +212,40 @@ impl Page {
             content.push(sources.height(DISCLOSURE));
             height += SOURCES_GAP + DISCLOSURE;
         }
+        if accounts {
+            let open = self.accounts.open();
+            let icon = if open {
+                icons::CHEVRON_DOWN
+            } else {
+                icons::CHEVRON_RIGHT
+            };
+            let toggle = act(Change::Accounts(accounts::Event::Toggle));
+            content.push(spacer().height(1).background(s.divider));
+            content.push(
+                disclosure(accounts::LINK, "Connected accounts", icon, toggle, s)
+                    .expanded(open)
+                    .height(DISCLOSURE),
+            );
+            height += 1 + DISCLOSURE;
+            if open {
+                for (part, tall) in self.accounts.body(s) {
+                    content.push(
+                        row([spacer().width(ACCOUNT_INDENT), part])
+                            .gap(0)
+                            .height(tall),
+                    );
+                    content.push(spacer().height(ACCOUNT_GAP));
+                    height += tall + ACCOUNT_GAP;
+                }
+            }
+        }
         let content = column(content).gap(0).height(height);
-        let outer = height + 2 * INSET;
+        let outer = height + 2 * INSET + 1;
         let inset = || spacer().width(ROW_INSET);
         card(
             vec![(
                 column([
-                    spacer().height(INSET),
+                    spacer().height(INSET + 1),
                     row([inset(), content, inset()]).gap(0).height(height),
                 ])
                 .gap(0)

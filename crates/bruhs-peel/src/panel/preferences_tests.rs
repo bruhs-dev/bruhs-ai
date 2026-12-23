@@ -286,7 +286,16 @@ fn settings_browser_escape_validation_and_profile_isolation() {
     assert!(ui.dismiss_dialog());
     assert_eq!(ui.take_focus(), Some("browser-zoom"));
     assert!(ui.node("browser-choices").is_none());
-    for name in ["Default", "Built-in profile", " "] {
+    let addable = |ui: &Session<Sidebar>| {
+        matches!(
+            ui.node("browser-add-profile").unwrap().control,
+            Control::Button { enabled: true, .. }
+        )
+    };
+    assert!(!addable(&ui));
+    assert!(ui.input("browser-profile-name", Input::Edit(" ".into())));
+    assert!(!addable(&ui));
+    for name in ["Default", "Built-in profile"] {
         assert!(ui.input("browser-profile-name", Input::Edit(name.into())));
         press(&mut ui, "browser-add-profile");
         assert!(ui.node("browser-problem").is_some());
@@ -384,4 +393,42 @@ fn settings_browser_groups_its_choices_and_stacks_them_when_narrow() {
             "one built-in profile leaves nothing to choose"
         );
     }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn settings_browser_shows_the_chosen_search_engine_mark() {
+    use peel::Control;
+    let mut marks = Vec::new();
+    for engine in ["duckduckgo", "google", "bing", "brave", "kagi", "ecosia"] {
+        let mut ui = workspace(Some(json!({ "engine": engine })));
+        assert!(ui.shortcut(peel::Shortcut::character(',', false, false), Some("draft")));
+        press(&mut ui, "settings-browser");
+        let Control::Button {
+            style: Some(style), ..
+        } = &ui.node("browser-engine").unwrap().control
+        else {
+            panic!("the search engine is not a menu")
+        };
+        let mark = style.svg.expect("the search engine has no mark");
+        assert!(mark.starts_with(b"\x89PNG") && style.preserve_svg_color);
+        assert!(!marks.contains(&mark), "{engine} repeats another mark");
+        marks.push(mark);
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn settings_descriptions_leave_room_for_their_last_character() {
+    let mut ui = workspace(None);
+    ui.resize(1280., 2400.);
+    assert!(ui.shortcut(peel::Shortcut::character(',', false, false), Some("draft")));
+    press(&mut ui, "settings-browser");
+    let bounds = ui.node("browser-frame-rate-detail").unwrap().bounds;
+    let words = "30 fps saves storage. 60 fps is smoother.".len();
+    let needed = 13. * 0.62 * f64::from(u16::try_from(words).unwrap());
+    assert!(
+        needed <= bounds.width || bounds.height >= 40.,
+        "the frame rate description needs {needed} of {bounds:?}"
+    );
 }

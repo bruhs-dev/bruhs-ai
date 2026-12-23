@@ -2,12 +2,14 @@ use super::*;
 use bruhs_models::vault::{self as model, VaultBusy, VaultEntry, VaultListing};
 use peel::SecretText;
 
+mod accounts;
 mod editor;
 mod service;
 pub mod sources;
 #[cfg(all(test, target_os = "macos"))]
 mod tests;
 mod view;
+pub use accounts::AccountHost;
 use editor::Editor;
 pub use service::{VaultHost, VaultOperation, VaultProblem, VaultReply, VaultRequest};
 use VaultOperation as Op;
@@ -25,6 +27,7 @@ const LOAD: Key = "vault-request";
 #[derive(Default)]
 pub(crate) struct State {
     pub(crate) host: Option<Arc<dyn VaultHost>>,
+    pub(crate) accounts: Option<Arc<dyn AccountHost>>,
     next: u64,
     busy: VaultBusy,
     late: Option<&'static str>,
@@ -83,6 +86,7 @@ pub(super) struct Page {
     delete: Option<u64>,
     editor: Option<Box<Editor>>,
     sources: Option<Box<sources::Page>>,
+    accounts: accounts::Accounts,
     notice: Option<&'static str>,
     error: Option<&'static str>,
 }
@@ -99,6 +103,7 @@ pub(crate) enum Change {
     Delete(u64),
     Form(editor::Event),
     Sources(sources::Event),
+    Accounts(accounts::Event),
     Save(u64),
     Back,
     Done(u64, Arc<ResultOfCall>),
@@ -137,7 +142,11 @@ impl Sidebar {
             .vault
             .as_deref_mut()
             .filter(|p| !p.unavailable && matches!(self.dock.overlay, Overlay::Settings(_)));
-        if let Change::Done(visit, result) = change {
+        if let Change::Accounts(event) = change {
+            if let Some(page) = page {
+                page.accounts.update(event, state.accounts.clone(), cx);
+            }
+        } else if let Change::Done(visit, result) = change {
             if std::mem::take(&mut state.busy) == VaultBusy::Idle {
                 return;
             }

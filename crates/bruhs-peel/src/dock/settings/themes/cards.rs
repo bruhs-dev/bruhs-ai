@@ -2,7 +2,10 @@ use super::*;
 pub(super) mod custom;
 #[cfg(all(test, target_os = "macos"))]
 mod tests;
-use bruhs_ui::tokens::{Palette, ThemeFamily, ThemeMode};
+use bruhs_ui::{
+    controls::overlay,
+    tokens::{Palette, ThemeFamily, ThemeMode},
+};
 use std::sync::OnceLock;
 
 #[derive(Clone, Copy)]
@@ -36,7 +39,15 @@ const CARDS: [Card; 5] = [
 
 const CARD_PADDING: u16 = 8;
 const HALF: u16 = 28;
-const SCHEME_WIDTHS: [u16; 3] = [93, 85, 78];
+const HALF_GAP: u16 = 4;
+const HALF_FRAME: u16 = 54;
+const HALF_CHAR_TENTHS: u16 = 74;
+const MARK: u16 = 16;
+const CHECK: u16 = 12;
+const CARD_GAP: u16 = 8;
+const LIBRARY_PADDING: u16 = 12;
+const SCHEME_WIDTHS: [u16; 3] = [93, 85, 77];
+const SCHEME_WIDTH: u16 = 271;
 
 pub(super) fn height(compact: bool) -> u16 {
     if compact {
@@ -46,8 +57,67 @@ pub(super) fn height(compact: bool) -> u16 {
     }
 }
 
-pub(super) fn ringed(view: View<Action>, fill: Rgb) -> View<Action> {
-    parts::framed(view, appearance::card_ring(fill), 8)
+fn ringed(view: View<Action>) -> View<Action> {
+    parts::framed(view, keyboard::section_cards().ring, 8)
+}
+
+fn heading(view: View<Action>, tools: Vec<View<Action>>) -> View<Action> {
+    row(std::iter::once(view).chain(tools))
+        .gap(4)
+        .center_items()
+        .height(28)
+}
+
+fn heading_style(label: String) -> ControlStyle {
+    ControlStyle {
+        text: TextStyle {
+            size: 14,
+            ..appearance::theme().body
+        },
+        leading: true,
+        accessibility_label: Some(label),
+        ..Default::default()
+    }
+}
+
+fn half_min(label: &str) -> u16 {
+    HALF_FRAME + HALF_CHAR_TENTHS * u16::try_from(label.len()).unwrap_or(0) / 10
+}
+
+fn half_widths(card: u16, labels: [&str; 2]) -> [u16; 2] {
+    let total = card.saturating_sub(2 + 2 * CARD_PADDING + HALF_GAP);
+    let [first, second] = labels.map(half_min);
+    let first = (total / 2).max(first.min(total.saturating_sub(second)));
+    [first, total - first]
+}
+
+fn half_style(label: &str, selected: bool, width: u16, name: String) -> (Rgb, ControlStyle) {
+    let theme = appearance::theme();
+    let palette = appearance::prose().palette;
+    let fill = if selected {
+        overlay(theme.selection, Rgb::from_hex(palette.accent[4]), 24)
+    } else {
+        theme.window
+    };
+    let ink = Rgb::from_hex(palette.text[0]);
+    let content = half_min(label) - 2 * CARD_PADDING - 2;
+    let style = ControlStyle {
+        text: TextStyle {
+            size: 12,
+            ..theme.body
+        },
+        preserve_svg_color: true,
+        svg_size: Some(MARK),
+        svg_spacing: 2,
+        leading: true,
+        text_padding: Some((width.saturating_sub(content) / 2, 0)),
+        accessory: selected.then(|| (parts::tinted(icons::CHECK, ink), CHECK)),
+        border: Some(overlay(fill, Rgb::from_hex(palette.text[5]), 50)),
+        radius: 6,
+        accessibility_label: Some(name),
+        ..Default::default()
+    };
+    (fill, style)
 }
 
 fn disc(palette: &Palette) -> Vec<u8> {
@@ -75,39 +145,27 @@ impl Card {
             None => self.pair,
         }
     }
-    fn view(self, index: usize, light: bool, dark: bool, compact: bool) -> View<Action> {
+    fn view(
+        self,
+        index: usize,
+        (light, dark): (bool, bool),
+        width: u16,
+        compact: bool,
+    ) -> View<Action> {
         let theme = appearance::theme();
         let name = self.family.label();
         let pair = light && dark;
         let fill = if pair { theme.selection } else { theme.window };
         let choose = |mode| act(Change::Preset(self.family, mode));
         let state = |yes| if yes { ", selected" } else { "" };
-        let heading = button(
-            self.pair,
-            if pair {
-                format!("{name}  ✓")
-            } else {
-                name.to_owned()
-            },
-            choose(None),
-        )
-        .height(28)
-        .background(fill)
-        .corner_radius(6)
-        .control_style(ControlStyle {
-            text: TextStyle {
-                font: appearance::medium(),
-                size: 13,
-                ..theme.body
-            },
-            leading: true,
-            text_padding: Some((6, 0)),
-            accessibility_label: Some(format!(
+        let title = button(self.pair, name, choose(None))
+            .height(28)
+            .background(fill)
+            .corner_radius(6)
+            .control_style(heading_style(format!(
                 "Use {name} for light and dark modes{}",
                 state(pair)
-            )),
-            ..Default::default()
-        });
+            )));
         let copy = button(
             self.duplicate,
             format!("Duplicate {name}"),
@@ -122,61 +180,44 @@ impl Card {
         .corner_radius(6)
         .control_style(ControlStyle {
             icon_only: true,
-            text: theme.secondary,
+            text: TextStyle {
+                foreground: Some(Rgb::from_hex(appearance::prose().palette.text[3])),
+                ..theme.secondary
+            },
             svg: Some(appearance::icon(icons::PENCIL, "").bytes),
             svg_size: Some(16),
             ..Default::default()
         });
-        let heading = row([heading, copy]).gap(4).center_items().height(28);
-        let half = |mode, label: &str, selected| {
-            let fill = if selected {
-                theme.selection
-            } else {
-                theme.window
-            };
-            button(
-                self.key(Some(mode)),
-                if selected {
-                    format!("{label} ✓")
-                } else {
-                    label.to_owned()
-                },
-                choose(Some(mode)),
-            )
-            .height(HALF)
-            .background(fill)
-            .corner_radius(6)
-            .control_style(ControlStyle {
-                text: TextStyle {
-                    size: 12,
-                    ..theme.body
-                },
-                svg: Some(swatch(index, mode)),
-                svg_size: Some(16),
-                preserve_svg_color: true,
-                svg_spacing: 4,
-                leading: true,
-                text_padding: Some((12, 0)),
-                border: Some(appearance::card_ring(fill)),
-                radius: 6,
-                accessibility_label: Some(format!(
-                    "Use {name} for {label} mode{}",
-                    state(selected)
-                )),
-                ..Default::default()
-            })
+        let heading = heading(title, vec![copy]);
+        let widths = if compact {
+            [width.saturating_sub(2 + 2 * CARD_PADDING); 2]
+        } else {
+            half_widths(width, ["Light", "Dark"])
+        };
+        let half = |mode, label: &str, selected, width| {
+            let name = format!("Use {name} for {label} mode{}", state(selected));
+            let (fill, style) = half_style(label, selected, width, name);
+            button(self.key(Some(mode)), label, choose(Some(mode)))
+                .width(width)
+                .height(HALF)
+                .background(fill)
+                .corner_radius(6)
+                .control_style(ControlStyle {
+                    svg: Some(swatch(index, mode)),
+                    ..style
+                })
         };
         let halves = [
-            half(ThemeMode::Light, "Light", light),
-            half(ThemeMode::Dark, "Dark", dark),
+            half(ThemeMode::Light, "Light", light, widths[0]),
+            half(ThemeMode::Dark, "Dark", dark, widths[1]),
         ];
         let options = if compact {
-            column(halves).gap(4).height(2 * HALF + 4)
+            column(halves).gap(HALF_GAP).height(2 * HALF + HALF_GAP)
         } else {
-            row(halves).gap(4).height(HALF)
+            row(halves).gap(HALF_GAP).height(HALF)
         };
         let view = column([heading, options]).gap(10).padding(CARD_PADDING);
-        ringed(view.height(height(compact) - 2).background(fill), fill)
+        ringed(view.height(height(compact) - 2).background(fill))
     }
 }
 
@@ -192,7 +233,7 @@ pub(super) fn preview(width: f64) -> View<Action> {
             ..Default::default()
         });
     let bubble = column([bubble])
-        .padding_xy(12, 7)
+        .padding_xy(10, 7)
         .height(if small { 56 } else { 36 })
         .background(appearance::bubble(Rgb::from_hex(
             appearance::prose().palette.surface[2],
@@ -201,7 +242,7 @@ pub(super) fn preview(width: f64) -> View<Action> {
     let question = if small {
         bubble
     } else {
-        row([spacer(), bubble.width(254)]).gap(0).height(36)
+        row([spacer(), bubble.width(250)]).gap(0).height(36)
     };
     let logo = label("theme-preview-mark", "")
         .width(28)
@@ -214,22 +255,28 @@ pub(super) fn preview(width: f64) -> View<Action> {
         });
     let response = column([
         label("theme-preview-speaker", "Bruhs")
-            .height(20)
+            .height(22)
             .control_style(ControlStyle {
                 text: TextStyle {
                     font: appearance::medium(),
+                    size: 14,
                     ..theme.body
                 },
+                line_height: Some(21.),
                 ..Default::default()
             }),
         label(
             "theme-preview-answer",
             "Search now remembers recent queries.",
         )
-        .height(if small { 56 } else { 24 })
+        .height(if small { 60 } else { 22 })
         .control_style(ControlStyle {
-            text: theme.body,
-            wrap_label: true,
+            text: TextStyle {
+                size: 14,
+                ..theme.body
+            },
+            wrap_label: small,
+            line_height: Some(if small { 20. } else { 23. }),
             ..Default::default()
         }),
     ])
@@ -237,12 +284,12 @@ pub(super) fn preview(width: f64) -> View<Action> {
     column([
         question,
         row([logo, response])
-            .gap(8)
-            .height(if small { 78 } else { 46 }),
+            .gap(6)
+            .height(if small { 86 } else { 48 }),
     ])
     .gap(12)
-    .padding(16)
-    .height(if small { 178 } else { 126 })
+    .padding_xy(16, 15)
+    .height(if small { 184 } else { 126 })
     .background(theme.window)
 }
 
@@ -262,31 +309,41 @@ impl Sidebar {
             1
         };
         let compact = width < if installed { 279. } else { 212. };
+        let card_width = {
+            use bruhs_models::num::{ToFloatLossy, ToIntSaturating};
+            let gaps = (columns - 1).to_f64_lossy() * f64::from(CARD_GAP);
+            let inner = width - 2. - 2. * f64::from(LIBRARY_PADDING) - gaps;
+            (inner / columns.to_f64_lossy()).to_u16_saturating()
+        };
         let mut cards: Vec<_> = CARDS
             .into_iter()
             .enumerate()
             .map(|(i, card)| {
                 card.view(
                     i,
-                    Some(card.family) == light,
-                    Some(card.family) == dark,
+                    (Some(card.family) == light, Some(card.family) == dark),
+                    card_width,
                     compact,
                 )
             })
             .collect();
-        let pages = custom::append(self, &mut cards, compact);
-        cards.push(palette::actions());
+        let pages = custom::append(self, &mut cards, card_width, compact);
+        cards.push(palette::add(card_width, height(compact)));
         while !cards.len().is_multiple_of(columns) {
             cards.push(spacer());
         }
         let mut rows = Vec::new();
         while !cards.is_empty() {
-            rows.push(row(cards.drain(..columns)).gap(8).height(height(compact)));
+            rows.push(
+                row(cards.drain(..columns))
+                    .gap(CARD_GAP)
+                    .height(height(compact)),
+            );
         }
         rows.extend(pages);
         column(rows)
-            .gap(8)
-            .padding(12)
+            .gap(CARD_GAP)
+            .padding(LIBRARY_PADDING)
             .background(theme.surface)
             .corner_radius(9)
     }
@@ -324,87 +381,72 @@ pub(super) const SCHEMES: [(Key, &str, &str); 3] = [
 ];
 
 impl Sidebar {
-    pub(super) fn scheme_selector(
-        &self,
-        width: f64,
-        families: Option<View<Action>>,
-    ) -> View<Action> {
+    pub(super) fn scheme_selector(&self, width: f64) -> View<Action> {
         let theme = appearance::theme();
+        let s = parts::style();
         let current = self.layout.themes.options(Field::Scheme).1;
-        let choice = SCHEMES[current].1;
-        let color = Rgb::from_hex(appearance::prose().palette.surface[2]);
+        let raised = Rgb::from_hex(appearance::prose().palette.surface[3]);
         let buttons = SCHEMES
             .into_iter()
             .enumerate()
             .map(|(index, (key, name, icon))| {
                 let active = index == current;
                 let state = if active { ", selected" } else { "" };
+                let ink = if active { s.text } else { s.muted };
                 button(key, name, act(Change::Scheme(index)))
-                    .height(28)
-                    .background(if active {
-                        Rgb::from_hex(appearance::prose().palette.surface[3])
-                    } else {
-                        color
-                    })
-                    .corner_radius(5)
+                    .height(24)
+                    .background(if active { raised } else { s.field })
+                    .corner_radius(4)
                     .control_style(ControlStyle {
-                        text: TextStyle {
-                            size: 13,
-                            ..if active { theme.body } else { theme.secondary }
-                        },
+                        text: TextStyle { size: 13, ..ink },
                         svg: Some(appearance::icon(icon, "").bytes),
                         svg_size: Some(16),
                         svg_spacing: 5,
                         leading: true,
                         text_padding: Some((11, 0)),
+                        border: active.then(|| appearance::surface_ring(raised, 10)),
+                        radius: 4,
                         accessibility_label: Some(format!("Use {name} appearance{state}")),
                         ..Default::default()
                     })
             });
-        let title = row([
-            parts::title("theme-scheme-label", "Theme"),
-            button("theme-scheme", choice, act(Change::Open(Field::Scheme)))
-                .height(24)
-                .width(26)
-                .background(theme.surface)
-                .control_style(ControlStyle {
-                    text: theme.secondary,
-                    icon_only: true,
-                    svg: Some(appearance::icon(icons::CHEVRON_DOWN, "").bytes),
-                    svg_size: Some(12),
-                    accessibility_label: Some(format!("Color scheme, {choice}")),
-                    ..Default::default()
-                }),
-        ])
-        .gap(0)
-        .center_items()
-        .height(26)
-        .width(82);
+        let title = parts::title("theme-scheme-label", "Theme");
         if width < 300. {
-            return column([title, column(buttons).gap(4).height(92)])
+            return column([title, column(buttons).gap(4).height(80)])
                 .padding(12)
-                .height(150)
-                .gap(8);
-        }
-        let controls = row(buttons
-            .zip(SCHEME_WIDTHS)
-            .map(|(button, width)| button.width(width)))
-        .gap(4)
-        .padding(3)
-        .height(34)
-        .background(color)
-        .corner_radius(8);
-        if width < 610. {
-            column([title, controls.width(270)])
-                .padding_xy(14, 10)
+                .height(132)
                 .gap(8)
+                .background(theme.surface);
+        }
+        let choices = buttons
+            .zip(SCHEME_WIDTHS)
+            .map(|(button, width)| button.width(width));
+        let choices = row(choices)
+            .gap(4)
+            .padding(3)
+            .height(30)
+            .background(s.field);
+        let controls = parts::framed(choices, s.field_ring, 8)
+            .width(SCHEME_WIDTH)
+            .height(32);
+        if width < 610. {
+            let inset = |space, view| row([spacer().width(space), view, spacer()]).gap(0);
+            column([inset(13, title).height(20), inset(15, controls).height(32)])
+                .padding_xy(0, 12)
+                .gap(12)
                 .height(88)
         } else {
-            row([title, families.unwrap_or_else(spacer), controls.width(270)])
-                .gap(8)
-                .center_items()
-                .padding_xy(14, 11)
-                .height(56)
+            row([
+                spacer().width(13),
+                title.width(80),
+                spacer(),
+                controls,
+                spacer().width(15),
+            ])
+            .gap(0)
+            .center_items()
+            .padding_xy(0, 12)
+            .height(56)
         }
     }
 }

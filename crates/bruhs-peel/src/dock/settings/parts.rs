@@ -1,7 +1,7 @@
 use super::*;
 pub(super) use code::view::{
-    icon_button, page, switch_with, text, Setting, CONTENT, CONTROL_WIDTH, LINE, OPTION_HEIGHT,
-    ROW_INSET, ROW_PADDING, SELECT_HEIGHT, SMALL,
+    even_page, icon_button, page, switch_with, text, Setting, CONTENT, CONTROL_WIDTH, DISCLOSURE,
+    LINE, OPTION_HEIGHT, ROW_INSET, ROW_PADDING, SELECT_HEIGHT, SMALL,
 };
 use peel::{Rows, TextStyle};
 pub(super) use voice::{card, section, style, tinted, Style};
@@ -15,6 +15,8 @@ const NARROW: f64 = 485.;
 const HEADING: u16 = 20;
 const DETAIL_GAP: u16 = 2;
 const CARD_GAP: u16 = 7;
+const MARK: u16 = 16;
+const MARK_GAP: u16 = 6;
 
 pub(super) fn page_style(width: f64) -> Style {
     let content = width - 2. - 2. * f64::from(ROW_INSET);
@@ -36,8 +38,32 @@ pub(super) fn dropdown(
     action: Action,
     s: &Style,
 ) -> View<Action> {
+    select(key, (name, caption), None, action, s)
+}
+
+pub(super) fn marked_dropdown(
+    key: Key,
+    names: (&str, &str),
+    mark: &'static [u8],
+    action: Action,
+    s: &Style,
+) -> View<Action> {
+    select(key, names, Some(mark), action, s)
+}
+
+fn select(
+    key: Key,
+    (name, caption): (&str, &str),
+    mark: Option<&'static [u8]>,
+    action: Action,
+    s: &Style,
+) -> View<Action> {
     let prose = appearance::prose();
     let control = button(key, caption, action).control_style(ControlStyle {
+        svg: mark,
+        preserve_svg_color: true,
+        svg_size: mark.map(|_| MARK),
+        svg_spacing: if mark.is_some() { MARK_GAP } else { 0 },
         text: TextStyle {
             font: prose.code,
             size: 14,
@@ -124,7 +150,7 @@ pub(super) fn small(
     s: &Style,
 ) -> (View<Action>, u16) {
     let controls = appearance::controls();
-    let width = Controls::small_width(title, false) + 4;
+    let width = Controls::small_width(title, false);
     let button = if enabled {
         controls.small_button(key, title, None, action, variant, s.fill)
     } else {
@@ -215,20 +241,45 @@ pub(super) fn ruled(rows: Vec<(View<Action>, u16)>) -> View<Action> {
     let s = style();
     let rows = rows
         .into_iter()
-        .map(|(row, padding)| {
-            let height = row.natural_height().to_u16_saturating();
-            let outer = height + 2 * padding;
-            (
-                column([row.height(height)])
-                    .gap(0)
-                    .padding_xy(ROW_INSET, padding)
-                    .height(outer),
-                outer,
-            )
-        })
+        .map(|(row, padding)| padded(row, padding))
         .collect();
     let (card, height) = card(rows, &s);
     card.height(height)
+}
+
+pub(super) fn padded(view: View<Action>, padding: u16) -> (View<Action>, u16) {
+    let height = view.natural_height().to_u16_saturating();
+    let outer = height + 2 * padding;
+    let view = column([view.height(height)])
+        .gap(0)
+        .padding_xy(ROW_INSET, padding)
+        .height(outer);
+    (view, outer)
+}
+
+pub(super) fn disclosure(
+    (key, title): (Key, &str),
+    (open, name): (bool, &str),
+    action: Action,
+    s: &Style,
+) -> (View<Action>, u16) {
+    let caret = if open {
+        icons::CHEVRON_DOWN
+    } else {
+        icons::CHEVRON_RIGHT
+    };
+    let view = button(key, title, action).control_style(ControlStyle {
+        text: s.title,
+        leading: true,
+        svg: Some(tinted(caret, s.icon)),
+        preserve_svg_color: true,
+        svg_size: Some(14),
+        svg_spacing: 7,
+        text_padding: Some((ROW_INSET + 2, 0)),
+        accessibility_label: Some(name.to_owned()),
+        ..Default::default()
+    });
+    (view, DISCLOSURE)
 }
 
 pub(super) fn title(key: Key, value: &str) -> View<Action> {

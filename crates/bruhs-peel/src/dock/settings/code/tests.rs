@@ -1431,3 +1431,36 @@ fn narrow_source_control_stacks_controls_and_shows_every_word() {
         .expect("Source control scrolls");
     assert!(area.content_height > area.viewport.height);
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn settings_one_line_switch_rows_are_as_tall_as_their_switch() {
+    let ui = open(&Host::new(), PROJECTS_LINK);
+    let middle = |key| {
+        let bounds = ui.node(key).unwrap().bounds;
+        bounds.y + bounds.height / 2.
+    };
+    let apart = middle("settings-clone-title") - middle(START_FOLDER);
+    assert!(apart < 55., "the rows sit {apart} points apart");
+}
+
+#[test]
+fn settings_loading_status_uses_the_menu_text_size() {
+    let ui = open(&Host::new(), SOURCE_LINK);
+    let Control::Label { text, style, .. } = &ui.node(CREDITS).unwrap().control else {
+        panic!("a loading status")
+    };
+    assert_eq!(text, "Loading…");
+    assert_eq!(style.as_ref().unwrap().text.size, 14);
+}
+
+#[test]
+fn settings_controls_keep_their_size_when_the_page_is_a_little_narrow() {
+    let mut ui = open(&Host::new(), SOURCE_LINK);
+    run(&mut ui);
+    for width in [1280., 960., 880.] {
+        ui.resize(width, 2400.);
+        let menu = ui.node(MERGE).unwrap().bounds.width.round();
+        assert_eq!(menu, 318., "the menu is {menu} wide at {width} points");
+    }
+}

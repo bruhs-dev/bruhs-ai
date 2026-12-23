@@ -590,6 +590,7 @@ impl Sidebar {
             self.dock.keyboard = None;
         }
         if !matches!(self.dock.overlay, Overlay::Settings(_)) {
+            self.dock.settings.browser = None;
             self.dock.settings.environments = None;
             self.dock.settings.devices = None;
             self.dock.settings.plugins = None;

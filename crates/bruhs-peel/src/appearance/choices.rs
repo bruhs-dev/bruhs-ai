@@ -15,7 +15,6 @@ pub(crate) struct Choices {
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Field {
     Scheme,
-    Contrast,
     Light,
     Dark,
     Interface,
@@ -27,12 +26,7 @@ pub(crate) enum Field {
 impl Field {
     fn mode(self) -> Option<&'static str> {
         match self {
-            Self::Scheme
-            | Self::Contrast
-            | Self::Interface
-            | Self::Code
-            | Self::Prompt
-            | Self::Terminal => None,
+            Self::Scheme | Self::Interface | Self::Code | Self::Prompt | Self::Terminal => None,
             Self::Light => Some("light"),
             Self::Dark => Some("dark"),
         }
@@ -40,7 +34,6 @@ impl Field {
     fn key(self) -> &'static str {
         match self {
             Self::Scheme => "scheme",
-            Self::Contrast => "contrast",
             Self::Light => "light_theme",
             Self::Dark => "dark_theme",
             Self::Interface => "interface",
@@ -123,28 +116,11 @@ impl Choices {
         super::contrast::read(self.get("appearance", "contrast"))
     }
 
-    fn contrast_steps(&self) -> (Vec<u8>, usize) {
-        let current = self.contrast();
-        let mut steps: Vec<_> = (50..=200).step_by(5).collect();
-        let index = steps.binary_search(&current).unwrap_or_else(|at| {
-            steps.insert(at, current);
-            at
-        });
-        (steps, index)
-    }
-
     pub(crate) fn set_contrast(&mut self, percent: u8) {
         self.put("appearance", "contrast", json!(percent.clamp(50, 200)));
     }
 
     pub(crate) fn options(&self, field: Field) -> (Vec<String>, usize) {
-        if field == Field::Contrast {
-            let (steps, index) = self.contrast_steps();
-            return (
-                steps.into_iter().map(|value| format!("{value}%")).collect(),
-                index,
-            );
-        }
         if field.is_font() {
             let mut names = vec![field.default_face().to_owned()];
             names.extend(
@@ -193,9 +169,7 @@ impl Choices {
     }
 
     pub(crate) fn select(&mut self, field: Field, index: usize) -> Option<()> {
-        if field == Field::Contrast {
-            self.set_contrast(*self.contrast_steps().0.get(index)?);
-        } else if field.is_font() {
+        if field.is_font() {
             let name = if index == 0 {
                 ""
             } else {

@@ -37,6 +37,7 @@ pub(crate) struct OwnerServices {
     pub(crate) backup: Option<Arc<dyn crate::BackupHost>>,
     pub(crate) receivers: Option<Arc<dyn diagnostics::ReceiverHost>>,
     pub(crate) vault: Option<Arc<dyn crate::VaultHost>>,
+    pub(crate) accounts: Option<Arc<dyn crate::AccountHost>>,
 }
 
 const SEARCH: Key = "settings-search";
@@ -133,6 +134,7 @@ pub(crate) enum Edit {
     Find,
     Query(String),
     Wrap(Option<bool>),
+    WrapMenu(wrapping::Change),
     Browser(browser::Change),
     Environments(Box<environments::Change>),
     Plugins(plugins::Change),
@@ -229,6 +231,8 @@ pub(super) struct Settings {
     pub(super) expanded: bool,
     palette: Option<Box<themes::palette::Editor>>,
     choosing_theme: Option<crate::appearance::choices::Field>,
+    wrap_open: bool,
+    sliding: bool,
     theme_page: usize,
     fonts_open: bool,
     query: String,
@@ -238,7 +242,7 @@ pub(super) struct Settings {
     sharing: Option<sharing::Page>,
     providers: bool,
     custom_provider: Option<Box<providers::acp::Editor>>,
-    browser: Option<browser::Page>,
+    pub(super) browser: Option<browser::Page>,
     pub(super) plugins: Option<Box<plugins::Page>>,
     pub(super) devices: Option<Box<devices::Page>>,
     labs: Option<labs::Page>,
@@ -505,7 +509,7 @@ impl Sidebar {
         self.dock.settings = Settings::default();
         self.dock.overlay = Overlay::Settings(origin);
         if cfg!(target_os = "macos") {
-            cx.focus("theme-scheme");
+            cx.focus(self.scheme_key());
         } else {
             self.focus_width(cx);
         }
@@ -612,6 +616,7 @@ impl Sidebar {
                 }
             }
             Edit::Wrap(wrap) => self.set_word_wrap(wrap, cx),
+            Edit::WrapMenu(change) => self.wrap_event(change, cx),
             Edit::Devices(event) => self.edit_devices(event, cx),
             Edit::Browser(event) => self.edit_browser(event, cx),
             Edit::Theme(event) => self.theme_event(event, cx),
@@ -846,12 +851,12 @@ impl Sidebar {
                             self.dock.settings.fonts_open = true;
                             cx.focus("settings-font-interface");
                         } else if id == THEME {
-                            cx.focus("theme-scheme");
+                            cx.focus(self.scheme_key());
                         } else if id == ZOOM {
                             #[cfg(target_os = "macos")]
                             cx.focus(self.zoom_key());
                         } else if id == CONTRAST {
-                            cx.focus("contrast-value");
+                            cx.focus(themes::contrast::SLIDER);
                         } else if id == WORD_WRAP {
                             cx.focus(self.wrap_key());
                         } else if id == APPEARANCE {

@@ -2,8 +2,9 @@ use super::*;
 #[cfg(target_os = "macos")]
 use crate::dock::settings::parts::button_row;
 use crate::dock::settings::parts::{
-    card, choices, content, described, dropdown, field, inset, note, page, page_style, section,
-    small, switch_with, Setting, Style, CONTROL_WIDTH, FIELD_HEIGHT, SELECT_HEIGHT,
+    card, choices, content, described, dropdown, field, inset, marked_dropdown, note, page,
+    page_style, section, small, switch_with, tinted, Setting, Style, CONTROL_WIDTH, FIELD_HEIGHT,
+    SELECT_HEIGHT,
 };
 use bruhs_ui::controls::{ButtonStyle, SWITCH_WIDTH};
 
@@ -59,7 +60,16 @@ impl Page {
                 Field::Zoom => format!("{}%", prefs.zoom_percent),
                 _ => "Choose…".into(),
             });
-        let control = dropdown(key, name, &value, act(Change::Choose(field)), s);
+        let choose = act(Change::Choose(field));
+        let control = match field {
+            Field::Engine => {
+                let mark = field
+                    .mark(prefs)
+                    .unwrap_or_else(|| tinted(icons::GLOBE, s.icon));
+                marked_dropdown(key, (name, &value), mark, choose, s)
+            }
+            _ => dropdown(key, name, &value, choose, s),
+        };
         rows.push(Setting::new((title, detail), name, description).view(
             Some(control),
             (CONTROL_WIDTH, SELECT_HEIGHT),
@@ -163,7 +173,7 @@ impl Page {
         let (add, _) = small(
             "browser-add-profile",
             "Add profile",
-            (act(Change::Add), true),
+            (act(Change::Add), !self.name.trim().is_empty()),
             ButtonStyle::Outline,
             s,
         );
@@ -257,14 +267,10 @@ impl Page {
         )])
     }
 
-    pub(in crate::dock::settings) fn view(
-        &self,
-        prefs: Result<&Prefs, &'static str>,
-        width: f64,
-    ) -> View<Action> {
+    pub(in crate::dock::settings) fn view(&self, sidebar: &Sidebar, width: f64) -> View<Action> {
         let s = &page_style(width);
         let message = |key, value: &str| page(vec![card(vec![note(key, value, s)], s)]);
-        let prefs = match prefs {
+        let prefs = match sidebar.panel.browser_settings() {
             Ok(prefs) => prefs,
             Err("Pending") => return message("browser-read-error", "Loading browser settings…"),
             Err(problem) => return message("browser-read-error", problem),
@@ -290,6 +296,9 @@ impl Page {
             general.push(self.engine_url(prefs, s));
         }
         self.choice(&mut general, Field::Links, prefs, s);
+        if let Some(access) = &self.access {
+            general.extend(access.rows(sidebar, s));
+        }
         parts.push(card(general, s));
         parts.push(self.profiles(prefs, s));
         let mut preview = Vec::new();

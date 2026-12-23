@@ -27,6 +27,7 @@ pub(super) struct Extras {
     suggestions: Option<bool>,
     maintenance: Option<crate::dock::settings::maintenance::Preferences>,
     meetings: Option<Arc<bruhs_models::MeetingPrefs>>,
+    environment_icon: Option<String>,
 }
 
 impl Extras {
@@ -60,6 +61,7 @@ impl Extras {
             suggestions: sidebar.dock.labs.suggestions,
             maintenance: sidebar.dock.maintenance.prefs,
             meetings: sidebar.dock.meetings.prefs.clone(),
+            environment_icon: sidebar.dock.environments.icon.clone(),
         }
     }
 }

@@ -324,24 +324,34 @@ fn settings_word_wrap_search_and_choices_keep_code_and_diff_defaults_distinct() 
         ui.dispatch(edit(Edit::Find));
         assert!(ui.input("settings-search", Input::Edit("Word wrap".into())));
         assert!(ui.input("settings-search", Input::Activate));
+        let menu = "settings-word-wrap";
         assert_eq!(
             ui.take_focus(),
-            Some("wrap-default"),
+            Some(menu),
             "Word wrap is missing from Settings"
         );
-        for (key, wrap) in [
-            ("wrap-off", false),
-            ("wrap-on", true),
-            ("wrap-default", false),
+        assert!(ui.input(menu, Input::Activate));
+        assert_eq!(ui.take_focus(), Some("wrap-choices"));
+        assert!(ui.dismiss_dialog());
+        assert!(ui.node("wrap-choices").is_none());
+        assert_eq!(ui.take_focus(), Some(menu));
+        for (choice, name, wrap) in [
+            (2, "Off", false),
+            (1, "Code, diffs, and previews", true),
+            (0, "Diffs and previews (default)", false),
         ] {
-            assert!(ui.input(key, Input::Activate));
+            assert!(ui.input(menu, Input::Activate));
+            assert!(ui.input("wrap-choices", Input::Open(choice)));
             let _theme = ui.model().appearance.enter();
             assert_eq!(appearance::transcript().layout.unwrap().code.wrap, wrap);
-            assert!(ui.node(key).unwrap().control.name().contains('✓'));
-            ui.dispatch(edit(Edit::Find));
-            assert!(ui.input("settings-search", Input::Edit("Word wrap".into())));
-            assert!(ui.input("settings-search", Input::Activate));
-            assert_eq!(ui.take_focus(), Some(key));
+            let control = &ui.node(menu).unwrap().control;
+            assert_eq!(control.name(), name);
+            assert_eq!(
+                control.accessibility_label(),
+                Some(format!("Word wrap, {name}").as_str())
+            );
+            assert!(ui.node("wrap-choices").is_none());
+            assert_eq!(ui.take_focus(), Some(menu));
         }
     }
 }

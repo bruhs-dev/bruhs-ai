@@ -178,6 +178,7 @@ pub(super) fn restore(
     } else {
         Some(true)
     };
+    sidebar.dock.environments.icon = saved_environment_icon(&root);
     sidebar.dock.maintenance.loaded = true;
     sidebar.dock.maintenance.prefs = if present(root.get("maintenance")).is_some() {
         field(&root, "maintenance")
@@ -233,6 +234,20 @@ pub(super) fn restore(
     }
     sidebar.refresh_shelves();
     Ok((sidebar, injected))
+}
+
+fn saved_environment_icon(root: &Object<'_>) -> Option<String> {
+    #[derive(serde::Deserialize)]
+    struct Saved {
+        environment_icon: Option<String>,
+    }
+    let default = || Some(crate::dock::settings::environments::DEFAULT_ICON.to_owned());
+    if present(root.get("access_preferences")).is_none() {
+        return default();
+    }
+    field::<Saved>(root, "access_preferences")?
+        .environment_icon
+        .or_else(default)
 }
 
 fn present(value: Option<&RawValue>) -> Option<&RawValue> {

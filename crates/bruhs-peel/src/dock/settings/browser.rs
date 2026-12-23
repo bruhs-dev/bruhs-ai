@@ -1,6 +1,7 @@
 use super::*;
 use bruhs_ui::browser::{BrowserAppearance, BrowserPreferences as Prefs, BrowserViewport};
 
+mod access;
 mod view;
 
 pub(super) const LINK: Key = "settings-browser";
@@ -68,6 +69,30 @@ impl Field {
             ),
             Self::FrameRate => ("Frame rate", "30 fps saves storage. 60 fps is smoother."),
             Self::Profile => ("Default profile", ""),
+        }
+    }
+
+    fn mark(self, prefs: &Prefs) -> Option<&'static [u8]> {
+        macro_rules! logo {
+            ($name:literal) => {
+                Some(include_bytes!(concat!(
+                    "../../../../bruhs-desktop/assets/search-engines/",
+                    $name,
+                    ".png"
+                )))
+            };
+        }
+        if self != Self::Engine {
+            return None;
+        }
+        match prefs.engine.as_str() {
+            "duckduckgo" => logo!("duckduckgo"),
+            "google" => logo!("google"),
+            "bing" => logo!("bing"),
+            "brave" => logo!("brave"),
+            "kagi" => logo!("kagi"),
+            "ecosia" => logo!("ecosia"),
+            _ => None,
         }
     }
 
@@ -174,6 +199,7 @@ pub(crate) enum Change {
     Delete(bruhs_models::Uuid),
     #[cfg(target_os = "macos")]
     Confirm(bruhs_models::Uuid),
+    Access(access::Event),
     Choose(Field),
     Pick(Field, u64),
     Close,
@@ -189,7 +215,8 @@ pub(crate) enum Change {
 }
 
 #[derive(Default)]
-pub(super) struct Page {
+pub(in crate::dock) struct Page {
+    access: Option<access::Access>,
     #[cfg(target_os = "macos")]
     confirming: Option<bruhs_models::Uuid>,
     #[cfg(target_os = "macos")]
@@ -210,8 +237,10 @@ fn act(change: Change) -> Action {
 
 impl Sidebar {
     pub(super) fn open_browser_settings(&mut self, origin: Key, cx: &mut Context<Action>) {
+        let access = access::Access::open(self, cx);
         self.dock.settings = Settings {
             browser: Some(Page {
+                access,
                 #[cfg(target_os = "macos")]
                 can_delete: self
                     .live
@@ -235,6 +264,9 @@ impl Sidebar {
     }
 
     pub(super) fn edit_browser(&mut self, change: Change, cx: &mut Context<Action>) {
+        if let Change::Access(event) = change {
+            return self.edit_browser_access(event, cx);
+        }
         let Some(page) = &mut self.dock.settings.browser else {
             return;
         };
@@ -255,6 +287,7 @@ impl Sidebar {
         let mut next = current.clone();
         page.problem = None;
         match change {
+            Change::Access(_) => return,
             #[cfg(target_os = "macos")]
             Change::Loaded(_) | Change::Removed(..) => return,
             #[cfg(target_os = "macos")]

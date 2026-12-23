@@ -1,7 +1,8 @@
 use super::*;
 use crate::dock::settings::parts::{
-    button_row, buttons, card, content, field as entry, icon_button, inset, note, page, page_style,
-    small, tinted, Setting, Style, CONTROL_WIDTH, FIELD_HEIGHT, SMALL,
+    button_row, buttons, card, choices, content, dropdown, even_page, field as entry, icon_button,
+    inset, note, page, page_style, small, text, tinted, Setting, Style, CONTROL_WIDTH,
+    FIELD_HEIGHT, LINE, ROW_INSET, SELECT_HEIGHT, SMALL,
 };
 use bruhs_ui::controls::{ButtonStyle, Controls};
 
@@ -22,6 +23,10 @@ pub(super) fn rows(hosts: &[Host], keys: &[u64]) -> Rows {
     }))
     .expect("unique environment row keys")
 }
+const SHARING_GAP: u16 = 8;
+const ACCESS_INSET: u16 = 9;
+const ACCESS_ICON: u16 = 12;
+
 type Row = (View<Action>, u16);
 
 fn control(key: Key, name: &str, (change, enabled): (Change, bool), s: &Style) -> Row {
@@ -43,7 +48,7 @@ impl Page {
         let mut rows = vec![Setting::new(
             ("environment-editor", "environment-editor-detail"),
             title,
-            "Only connect to a host you trust.",
+            "Add an SSH alias or user@host to forward a remote task port to this computer. Only connect to a host you trust.",
         )
         .view(None, (0, 0), s)];
         for (i, (key, title, name)) in FIELDS.iter().copied().enumerate() {
@@ -160,6 +165,7 @@ impl Page {
         )
         .height(SMALL)
         .enabled(!self.saving);
+        let refresh = (refresh, 24);
         let add = if self.saving {
             small(
                 "environment-add",
@@ -169,7 +175,7 @@ impl Page {
                 s,
             )
         } else {
-            let width = Controls::small_width(title, true) + 4;
+            let width = Controls::small_width(title, true);
             let plus = tinted(icons::PLUS, Rgb::from_hex(palette.surface[0]));
             let add = appearance::controls().small_button(
                 "environment-add",
@@ -181,22 +187,26 @@ impl Page {
             );
             (add.width(width).height(SMALL), width)
         };
-        buttons(vec![(refresh, 24), add])
+        buttons(if s.stacked.is_some() {
+            vec![add, refresh]
+        } else {
+            vec![refresh, add]
+        })
     }
 
     fn remotes(&self, s: &Style) -> Vec<Row> {
-        let heading = |description, control: Option<Row>| {
+        let heading = |control: Option<Row>| {
             let (control, width) = control.map_or((None, 0), |(view, width)| (Some(view), width));
             Setting::new(
                 ("environment-title", "environment-empty"),
                 "Remote environments",
-                description,
+                "",
             )
             .view(control, (width, SMALL), s)
         };
         if self.unavailable {
             return vec![
-                heading("", None),
+                heading(None),
                 note(
                     "environment-unavailable",
                     "Manage SSH environments on the local owner computer.",
@@ -206,17 +216,12 @@ impl Page {
         }
         let mut rows = Vec::new();
         if self.loaded {
-            let description = if self.hosts.is_empty() {
-                "Add an SSH alias or user@host to forward a remote task port to this computer."
-            } else {
-                ""
-            };
-            rows.push(heading(description, Some(self.title_controls(s))));
+            rows.push(heading(Some(self.title_controls(s))));
         } else if self.error.is_some() {
             let retry = control(REFRESH, "Retry", (Change::Refresh, true), s);
-            rows.push(heading("", Some(retry)));
+            rows.push(heading(Some(retry)));
         } else {
-            rows.push(heading("", None));
+            rows.push(heading(None));
             rows.push(note("environment-loading", "Checking environments…", s));
         }
         if let Some(error) = &self.error {
@@ -248,6 +253,117 @@ impl Page {
         rows
     }
 
+    fn icon(&self, state: &State, s: &Style, rows: &mut Vec<Row>) {
+        let Some(current) = state.icon.as_deref() else {
+            return;
+        };
+        let name = "Environment icon";
+        let selected = ICON_CHOICES.iter().position(|(id, _)| *id == current);
+        let value = selected.map_or(current, |at| ICON_CHOICES[at].1);
+        let menu = dropdown(ICON, name, value, act(Change::ChooseIcon), s);
+        rows.push(
+            Setting::new(("environment-icon", "environment-icon-detail"), name, "").view(
+                Some(menu),
+                (CONTROL_WIDTH, SELECT_HEIGHT),
+                s,
+            ),
+        );
+        if self.choosing {
+            let names = ICON_CHOICES.map(|(_, name)| name.to_owned()).to_vec();
+            let pick = |at| act(Change::PickIcon(at));
+            rows.push(choices((ICONS, name), names, selected, pick, s));
+        }
+    }
+
+    fn sharing(&self, dock: &Dock, s: &Style) -> Option<Row> {
+        if !dock
+            .environments
+            .host
+            .as_ref()
+            .is_some_and(|host| host.manages_access())
+        {
+            return None;
+        }
+        let title = "Manage access";
+        let width = Controls::small_width(title, true);
+        let manage = button(
+            "manage-environment-access",
+            title,
+            act(Change::ManageAccess),
+        )
+        .control_style(ControlStyle {
+            text: TextStyle {
+                foreground: s.text.foreground,
+                ..appearance::small_action()
+            },
+            border: Some(s.field_ring),
+            radius: 8,
+            leading: true,
+            text_padding: Some((ACCESS_INSET, 0)),
+            accessory: Some((tinted(icons::EXTERNAL_LINK, s.icon), ACCESS_ICON)),
+            preserve_svg_color: true,
+            ..Default::default()
+        });
+        let heading = row([
+            spacer().width(ROW_INSET - 1),
+            column([
+                spacer().height((SMALL - LINE) / 2),
+                text("environment-sharing-title", "Sharing", s.text, 1),
+            ])
+            .gap(0),
+            manage.width(width).height(SMALL),
+            spacer().width(ROW_INSET),
+        ])
+        .gap(0)
+        .height(SMALL);
+        let mut rows = Vec::new();
+        let linked = dock
+            .devices
+            .as_ref()
+            .filter(|_| Offered::of(dock).has(DEVICES))
+            .map_or(0, |host| host.linked_sources().len());
+        if linked > 0 {
+            let (view, width) = small(
+                "environment-linked-projects",
+                "View in Devices",
+                (edit(Edit::Section(DEVICES)), true),
+                ButtonStyle::Outline,
+                s,
+            );
+            let count = if linked == 1 {
+                "1 computer".to_owned()
+            } else {
+                format!("{linked} computers")
+            };
+            rows.push(
+                Setting::new(
+                    ("environment-linked", "environment-linked-detail"),
+                    "Linked projects",
+                    &count,
+                )
+                .view(Some(view), (width, SMALL), s),
+            );
+        }
+        if let Some(error) = &self.access {
+            rows.push(note("environment-access-error", error, s));
+        }
+        if rows.is_empty() {
+            rows.push(note(
+                "environment-sharing-detail",
+                "Choose what other computers can open here.",
+                s,
+            ));
+        }
+        let (card, height) = card(rows, s);
+        let total = SMALL + SHARING_GAP + height;
+        Some((
+            column([heading, spacer().height(SHARING_GAP), card.height(height)])
+                .gap(0)
+                .height(total),
+            total,
+        ))
+    }
+
     pub(in crate::dock::settings) fn view(&self, dock: &Dock, width: f64) -> View<Action> {
         let s = &page_style(width);
         if let Some(form) = &self.editing {
@@ -257,6 +373,7 @@ impl Page {
             return page(vec![card(self.removal(host, s), s)]);
         }
         let mut parts = Vec::new();
+        let mut local = Vec::new();
         if Offered::of(dock).has(SHARING) {
             let (sharing, width) = small(
                 "environment-sharing",
@@ -265,17 +382,21 @@ impl Page {
                 ButtonStyle::Outline,
                 s,
             );
-            parts.push(card(
-                vec![Setting::new(
+            local.push(
+                Setting::new(
                     ("environment-local-title-row", "environment-local-detail"),
                     "This computer",
                     "",
                 )
-                .view(Some(sharing), (width, SMALL), s)],
-                s,
-            ));
+                .view(Some(sharing), (width, SMALL), s),
+            );
+        }
+        self.icon(&dock.environments, s, &mut local);
+        if !local.is_empty() {
+            parts.push(card(local, s));
         }
         parts.push(card(self.remotes(s), s));
-        page(parts)
+        parts.extend(self.sharing(dock, s));
+        even_page(parts)
     }
 }

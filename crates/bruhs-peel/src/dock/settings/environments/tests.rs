@@ -6,6 +6,7 @@ use std::sync::Mutex;
 struct Fake {
     snapshot: Mutex<Snapshot>,
     writes: Mutex<Vec<String>>,
+    access: Option<Result<(), String>>,
 }
 impl EnvironmentHost for Fake {
     fn environments(&self, command: Option<&Command>) -> Result<Snapshot, String> {
@@ -51,6 +52,12 @@ impl EnvironmentHost for Fake {
         }
         Ok(s.clone())
     }
+    fn manages_access(&self) -> bool {
+        self.access.is_some()
+    }
+    fn open_access(&self) -> Result<(), String> {
+        self.access.clone().expect("access is offered")
+    }
     fn open_forward(&self, port: u16) -> Result<(), String> {
         assert_eq!(port, 45001);
         self.writes
@@ -73,7 +80,10 @@ fn finish(ui: &mut Session<Sidebar>) {
     assert!(ui.complete(request.run().expect("environment response")));
 }
 fn open(width: f64) -> (Session<Sidebar>, Arc<Fake>) {
-    let fake = Arc::new(Fake::default());
+    open_with(width, Fake::default())
+}
+fn open_with(width: f64, fake: Fake) -> (Session<Sidebar>, Arc<Fake>) {
+    let fake = Arc::new(fake);
     let mut sidebar = Sidebar::fixture();
     sidebar.dock.environments.host = Some(fake.clone());
     let mut ui = Session::new(sidebar, width, 570.);
@@ -135,7 +145,7 @@ fn settings_environments_validate_edit_connect_and_cancel_deletion() {
         press(&mut ui, "environment-remove");
         press(&mut ui, "environment-confirm");
         finish(&mut ui);
-        assert!(ui.node("environment-empty").is_some());
+        assert!(ui.node("environment-title").is_some() && ui.node(LIST).is_none());
         assert_eq!(
             *host.writes.lock().expect("environment fixture"),
             ["save", "save", "connect", "open", "disconnect", "delete"]
@@ -217,5 +227,45 @@ fn settings_environments_keep_buttons_beside_their_titles_or_below_when_narrow()
             assert!(control.width < 180., "{button} is stretched");
             assert!(control.x + control.width <= width);
         }
+    }
+}
+
+#[test]
+fn settings_environments_offer_manage_access_only_when_this_app_can_open_it() {
+    let (ui, _) = open(1100.);
+    assert!(ui.node("manage-environment-access").is_none());
+    assert!(ui.node("environment-sharing-title").is_none());
+    for (result, error) in [
+        (Ok(()), None),
+        (
+            Err("Access is unavailable.".to_owned()),
+            Some("Access is unavailable."),
+        ),
+    ] {
+        let fake = Fake {
+            access: Some(result),
+            ..Default::default()
+        };
+        let (mut ui, _) = open_with(1100., fake);
+        assert!(ui.node("environment-sharing-detail").is_some());
+        let peel::Control::Button {
+            style: Some(style), ..
+        } = &ui.node("manage-environment-access").unwrap().control
+        else {
+            panic!("manage access is a styled button")
+        };
+        assert!(style.leading && style.svg.is_none() && style.accessory.is_some());
+        press(&mut ui, "manage-environment-access");
+        let request = ui
+            .take_requests()
+            .into_iter()
+            .find(|job| job.key() == Some(ACCESS))
+            .expect("the access request");
+        assert!(ui.complete(request.run().expect("an access response")));
+        assert_eq!(
+            ui.node("environment-access-error")
+                .map(|node| node.control.name()),
+            error
+        );
     }
 }

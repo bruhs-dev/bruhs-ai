@@ -753,36 +753,99 @@ fn contrast_keeps_custom_themes_isolated_and_never_retones_the_previous_frame() 
 
 #[cfg(target_os = "macos")]
 #[test]
-fn contrast_percentage_editor_accepts_saved_intermediate_values_and_blocks_stale_steps() {
+fn contrast_slider_steps_from_saved_intermediate_values_and_blocks_stale_input() {
+    use peel::DrawEvent;
     let mut ui = snapshot(json!({"appearance":{"scheme":"dark","contrast":112}}));
     let original = ui.model().theme().unwrap().window;
     assert!(ui.shortcut(peel::Shortcut::character(',', false, false), Some("draft")));
-    let value =
-        |ui: &Session<crate::Sidebar>| ui.node("contrast-value").unwrap().control.name().to_owned();
-    assert_eq!(value(&ui), "112%");
-    let Control::Button { action, .. } = &ui.node("contrast-more").unwrap().control else {
-        panic!("contrast control")
+    let value = |ui: &Session<crate::Sidebar>| {
+        ui.node("contrast-percent")
+            .unwrap()
+            .control
+            .name()
+            .to_owned()
     };
-    let stale = action.clone();
-    assert!(ui.input("contrast-value", Input::Activate));
-    assert!(ui.input("theme-choices", Input::Cancel));
-    assert_eq!(ui.take_focus(), Some("contrast-value"));
+    let key = |ui: &mut Session<crate::Sidebar>, key: &str, primary| {
+        ui.draw_input(
+            "contrast-value",
+            DrawEvent::Key {
+                key: key.into(),
+                primary,
+                shift: false,
+            },
+        )
+    };
+    assert_eq!(value(&ui), "112%");
+    let Control::Canvas {
+        name,
+        drawing: Some(layer),
+        ..
+    } = &ui.node("contrast-value").unwrap().control
+    else {
+        panic!("contrast slider")
+    };
+    assert_eq!(name, "Contrast");
+    assert_eq!(layer.adjustable_value.as_deref(), Some("112%"));
+    let stale = (layer.change)(DrawEvent::Key {
+        key: "end".into(),
+        primary: false,
+        shift: false,
+    })
+    .expect("a slider key");
+    assert!(!key(&mut ui, "tab", false));
+    assert!(!key(&mut ui, "right", true));
     assert_eq!(ui.model().theme().unwrap().window, original);
-    assert!(ui.input("contrast-more", Input::Activate));
-    assert_eq!(value(&ui), "115%");
-    for (index, key, display) in [(0, "contrast-less", "50%"), (30, "contrast-more", "200%")] {
-        assert!(ui.input("contrast-value", Input::Activate));
-        assert!(ui.input("theme-choices", Input::Open(index)));
-        assert_eq!(value(&ui), display);
-        assert!(matches!(
-            &ui.node(key).unwrap().control,
-            Control::Button { enabled: false, .. }
-        ));
+    for (name, display) in [
+        ("right", "115%"),
+        ("left", "110%"),
+        ("home", "50%"),
+        ("down", "50%"),
+        ("end", "200%"),
+        ("up", "200%"),
+    ] {
+        assert!(key(&mut ui, name, false), "{name}");
+        assert_eq!(value(&ui), display, "{name}");
+        assert_eq!(ui.take_focus(), Some("contrast-value"));
     }
     assert!(ui.input("contrast-reset", Input::Activate));
+    assert_eq!(ui.take_focus(), Some("contrast-value"));
+    assert!(ui.node("contrast-reset").is_none());
     assert!(ui.input("settings-close", Input::Activate));
     ui.dispatch(stale);
     assert_eq!(ui.model().theme().unwrap().window, Rgb::from_hex(0x141210));
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn contrast_slider_follows_a_drag_that_started_on_it() {
+    use peel::DrawEvent;
+    for window in [1100., 430.] {
+        let mut ui = Session::new(crate::Sidebar::fixture(), window, 720.);
+        assert!(ui.shortcut(peel::Shortcut::character(',', false, false), Some("draft")));
+        let width = ui.node("contrast-value").unwrap().bounds.width;
+        let contrast = |ui: &Session<crate::Sidebar>| ui.model().layout.themes.contrast();
+        let before = contrast(&ui);
+        ui.draw_input("contrast-value", DrawEvent::Drag { x: width, y: 11. });
+        assert_eq!(contrast(&ui), before, "a drag from elsewhere");
+        assert!(ui.draw_input(
+            "contrast-value",
+            DrawEvent::Press {
+                x: width / 2.,
+                y: 11.,
+                shift: false,
+                pan: false,
+                clicks: 1,
+            },
+        ));
+        assert_eq!(contrast(&ui), 125);
+        for (x, expected) in [(0., 50), (width, 200), (f64::NAN, 200)] {
+            ui.draw_input("contrast-value", DrawEvent::Drag { x, y: 300. });
+            assert_eq!(contrast(&ui), expected);
+        }
+        ui.draw_input("contrast-value", DrawEvent::Release { x: 0., y: 11. });
+        ui.draw_input("contrast-value", DrawEvent::Drag { x: width, y: 11. });
+        assert_eq!(contrast(&ui), 50, "a drag after release");
+    }
 }
 
 pub(crate) fn check_page_title<A>(control: &Control<A>) {

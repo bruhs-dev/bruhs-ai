@@ -28,6 +28,7 @@ fn choice_button(choice: Choice, caption: &str, s: &Style) -> View<Action> {
             leading: true,
             text_padding: Some((SELECT_INSET, 0)),
             accessory: Some((tinted(icons::CHEVRON_DOWN, s.icon), ICON)),
+            preserve_svg_color: true,
             accessibility_label: Some(format!("{name}, {caption}")),
             ..Default::default()
         },

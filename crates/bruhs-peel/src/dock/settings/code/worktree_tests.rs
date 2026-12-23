@@ -285,3 +285,27 @@ fn cleanup_switches_and_kept_files_change_the_settings() {
     assert!(shown(&ui, "settings-row-worktree-keep-when-detail")
         .ends_with("Scratch folders can be removed with their files."));
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn the_worktree_folder_dims_its_icon_while_it_loads() {
+    let mut model = Sidebar::fixture();
+    model.dock.code.host = Some(Arc::new(Host));
+    let mut loading = Session::new(model, 1280., 1400.);
+    assert!(loading.shortcut(Shortcut::character(',', false, false), Some("draft")));
+    assert!(loading.input(WORKTREES_LINK, Input::Activate));
+    let folder = |ui: &Session<Sidebar>| {
+        let Control::Button {
+            style: Some(style), ..
+        } = &ui
+            .node("settings-browse-worktree-location")
+            .unwrap()
+            .control
+        else {
+            panic!("the folder is a styled button")
+        };
+        assert!(style.preserve_svg_color, "the icon takes the text color");
+        style.accessory.expect("a folder icon").0
+    };
+    assert_ne!(folder(&loading), folder(&open()));
+}

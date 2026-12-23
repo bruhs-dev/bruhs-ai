@@ -61,20 +61,6 @@ fn button_action(event: palette::Event) -> Action {
     act(Change::Palette(event))
 }
 
-fn heading_style(label: String) -> ControlStyle {
-    ControlStyle {
-        text: TextStyle {
-            font: appearance::medium(),
-            size: 13,
-            ..appearance::theme().body
-        },
-        leading: true,
-        text_padding: Some((5, 0)),
-        accessibility_label: Some(label),
-        ..Default::default()
-    }
-}
-
 fn swatch(mode: Mode, colors: &theme::Tokens) -> Arc<peel::RowMark> {
     use theme::color::Rgb as Color;
     let base = ThemeFamily::Bruhs.palette(mode.into());
@@ -109,7 +95,7 @@ fn swatch(mode: Mode, colors: &theme::Tokens) -> Arc<peel::RowMark> {
     Arc::new(peel::RowMark::new(String::new(), Default::default(), 0).with_dots(20, dots.into()))
 }
 
-fn card(choices: &Choices, index: usize, compact: bool) -> View<Action> {
+fn card(choices: &Choices, index: usize, width: u16, compact: bool) -> View<Action> {
     let file = Arc::new(choices.installed()[index].clone());
     let keys = &KEYS[index % KEYS.len()];
     let action = |origin, kind| {
@@ -133,22 +119,14 @@ fn card(choices: &Choices, index: usize, compact: bool) -> View<Action> {
     let selected = |active| if active { ", selected" } else { "" };
     let theme = appearance::theme();
     let fill = if pair { theme.selection } else { theme.window };
-    let mut heading = vec![button(
-        keys.pair,
-        if pair {
-            format!("{name}  ✓")
-        } else {
-            name.to_owned()
-        },
-        action(keys.pair, Kind::Use(None)),
-    )
-    .height(28)
-    .background(fill)
-    .corner_radius(6)
-    .control_style(heading_style(format!(
-        "Use {name} for {scope}{}",
-        selected(pair)
-    )))];
+    let title = button(keys.pair, name, action(keys.pair, Kind::Use(None)))
+        .height(28)
+        .background(fill)
+        .corner_radius(6)
+        .control_style(heading_style(format!(
+            "Use {name} for {scope}{}",
+            selected(pair)
+        )));
     let mut tools = vec![];
     for (key, kind, title, icon) in [
         (keys.copy, Kind::Copy, "Edit a copy of", icons::FILE_PLUS),
@@ -176,55 +154,47 @@ fn card(choices: &Choices, index: usize, compact: bool) -> View<Action> {
     }
     let mut content = vec![];
     if compact {
-        content.push(row(heading).height(28));
+        content.push(row([title]).height(28));
         content.push(row(tools).gap(4).height(26));
     } else {
-        heading.extend(tools);
-        content.push(row(heading).gap(3).height(28).center_items());
+        content.push(heading(title, tools));
     }
+    let widths = if file.modes.len() == 2 {
+        half_widths(width, ["Light", "Dark"])
+    } else {
+        [width.saturating_sub(2 + 2 * CARD_PADDING); 2]
+    };
     let halves = [
-        (keys.light, Mode::Light, "Light"),
-        (keys.dark, Mode::Dark, "Dark"),
+        (keys.light, Mode::Light, "Light", widths[0]),
+        (keys.dark, Mode::Dark, "Dark", widths[1]),
     ]
     .into_iter()
-    .filter_map(|(key, mode, label)| {
+    .filter_map(|(key, mode, label, width)| {
         let colors = file.modes.get(&mode)?;
         let on = active(mode);
-        let fill = if on { theme.selection } else { theme.window };
+        let name = format!("Use {name} for {label} mode{}", selected(on));
+        let (fill, style) = half_style(label, on, width, name);
         Some(
-            button(
-                key,
-                if on {
-                    format!("{label} ✓")
-                } else {
-                    label.to_owned()
-                },
-                action(key, Kind::Use(Some(mode))),
-            )
-            .height(HALF)
-            .background(fill)
-            .corner_radius(6)
-            .control_style(ControlStyle {
-                text: TextStyle {
-                    size: 12,
-                    ..theme.body
-                },
-                row_mark: Some(swatch(mode, colors)),
-                border: Some(appearance::card_ring(fill)),
-                radius: 6,
-                accessibility_label: Some(format!("Use {name} for {label} mode{}", selected(on))),
-                ..Default::default()
-            }),
+            button(key, label, action(key, Kind::Use(Some(mode))))
+                .width(width)
+                .height(HALF)
+                .background(fill)
+                .corner_radius(6)
+                .control_style(ControlStyle {
+                    row_mark: Some(swatch(mode, colors)),
+                    ..style
+                }),
         )
     });
-    content.push(row(halves).gap(4).height(HALF));
+    content.push(row(halves).gap(HALF_GAP).height(HALF));
     let view = column(content).gap(if compact { 6 } else { 10 }).padding(8);
-    ringed(view.height(height(compact) - 2).background(fill), fill)
+    ringed(view.height(height(compact) - 2).background(fill))
 }
 
 pub(super) fn append(
     sidebar: &Sidebar,
     cards: &mut Vec<View<Action>>,
+    width: u16,
     compact: bool,
 ) -> Option<View<Action>> {
     let choices = &sidebar.layout.themes;
@@ -232,7 +202,7 @@ pub(super) fn append(
     let page = sidebar.dock.settings.theme_page.min(last);
     let start = page * KEYS.len();
     for index in start..(start + KEYS.len()).min(choices.installed().len()) {
-        cards.push(card(choices, index, compact));
+        cards.push(card(choices, index, width, compact));
     }
     if last == 0 {
         return None;

@@ -5,6 +5,7 @@ use peel::{Shortcut, ShortcutKey};
 const LESS: Key = "zoom-less";
 const MORE: Key = "zoom-more";
 const RESET: Key = "zoom-reset";
+const STEP: u16 = 26;
 
 #[derive(Clone, Copy)]
 enum Direction {
@@ -104,75 +105,40 @@ impl Sidebar {
         }
     }
 
-    pub(super) fn zoom_settings(&self, width: f64) -> View<Action> {
-        let theme = appearance::theme();
+    pub(super) fn zoom_row(&self, s: &parts::Style) -> (View<Action>, u16) {
+        use bruhs_ui::controls::ButtonStyle;
+        use themes::contrast::{percent, reset, PERCENT};
         let current = self.zoom();
         let display = format!("{:.0}%", current * 100.);
-        let step = |key, title, name, direction, enabled| {
-            button(
-                key,
-                title,
-                action(Event::Zoom(Change {
-                    direction,
-                    button: Some(key),
-                })),
-            )
-            .enabled(enabled)
-            .width(32)
-            .height(32)
-            .background(Rgb::from_hex(appearance::prose().palette.surface[2]))
-            .corner_radius(7)
-            .control_style(ControlStyle {
-                text: if enabled { theme.body } else { theme.secondary },
-                accessibility_label: Some(format!("{name}, currently {display}")),
-                ..Default::default()
-            })
+        let change = |key, direction| {
+            action(Event::Zoom(Change {
+                direction,
+                button: Some(key),
+            }))
         };
-        let mut controls = vec![
-            step(
-                LESS,
-                "−",
-                "Zoom out",
-                Direction::Out,
-                zoom_out(current) < current,
-            ),
-            label("zoom-value", &display)
-                .width(50)
-                .height(20)
-                .control_style(ControlStyle {
-                    text: theme.body,
-                    line_height: Some(20.),
-                    centered: true,
-                    ..Default::default()
-                }),
-            step(
-                MORE,
-                "+",
-                "Zoom in",
-                Direction::In,
-                zoom_in(current) > current,
-            ),
-        ];
-        if !is_default(current) {
-            controls.push(step(
-                RESET,
-                "↺",
-                "Reset zoom to 100%",
-                Direction::Reset,
-                true,
-            ));
-        }
-        let heading = parts::title("zoom-label", "Zoom");
-        let row_width = if is_default(current) { 128 } else { 166 };
-        let choices = row(controls)
-            .gap(6)
-            .center_items()
-            .height(32)
-            .width(row_width);
-        if width < 264. {
-            column([heading, choices]).gap(4).height(60)
-        } else {
-            row([heading, choices]).center_items().gap(6).height(36)
-        }
+        let step = |key, title, name, direction, enabled| {
+            let press = (change(key, direction), enabled);
+            let (button, _) = parts::small(key, title, press, ButtonStyle::Outline, s);
+            button
+                .accessibility(format!("{name}, currently {display}"))
+                .width(STEP)
+        };
+        let less = zoom_out(current) < current;
+        let more = zoom_in(current) > current;
+        let control = row([
+            step(LESS, "−", "Zoom out", Direction::Out, less),
+            percent("zoom-value", &display, s),
+            step(MORE, "+", "Zoom in", Direction::In, more),
+        ])
+        .gap(8)
+        .center_items()
+        .height(parts::SMALL);
+        let undo = (!is_default(current)).then(|| {
+            let press = change(RESET, Direction::Reset);
+            reset(RESET, "Reset zoom to 100%", press, s)
+        });
+        parts::Setting::new(("zoom-label", "zoom-detail"), "Zoom", "")
+            .reset(undo)
+            .view(Some(control), (2 * (STEP + 8) + PERCENT, parts::SMALL), s)
     }
 }

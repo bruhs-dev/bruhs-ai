@@ -2,8 +2,11 @@ use super::super::{state_file, Selection};
 use super::*;
 use crate::projects::Project;
 use peel::{Control, Input, Session};
+use scripted::Scripted;
 use serde_json::{json, Value};
 
+#[cfg(target_os = "macos")]
+mod environments;
 mod folders;
 mod fork;
 mod kiro;
@@ -11,24 +14,12 @@ mod kiro;
 mod meetings;
 mod pulls;
 mod roles;
+mod scripted;
 mod scripts;
 mod wrapping;
 
 const FIXTURE: &[u8] =
     include_bytes!("../../../../../bruhs-desktop/tests/fixtures/workspace-state-2026-10-03.json");
-
-struct Scripted(std::collections::VecDeque<crate::chat::Event>);
-
-impl crate::chat::Turn for Scripted {
-    fn poll_event(
-        &mut self,
-        _: &mut std::task::Context<'_>,
-    ) -> std::task::Poll<crate::chat::Event> {
-        self.0
-            .pop_front()
-            .map_or(std::task::Poll::Pending, std::task::Poll::Ready)
-    }
-}
 
 type Sent = std::rc::Rc<std::cell::RefCell<Vec<crate::chat::Request>>>;
 

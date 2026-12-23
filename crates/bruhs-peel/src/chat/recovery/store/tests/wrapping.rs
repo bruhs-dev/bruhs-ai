@@ -9,15 +9,17 @@ fn settings_word_wrap_patches_only_the_font_choice_across_restarts() {
         json!({"wrap":false,"hide_context_after_start":true,"unknown":{"name":"Café"}});
     fs::write(&path, serde_json::to_vec(&state).unwrap()).unwrap();
 
-    for (key, expected, active) in [
-        ("wrap-on", json!(true), "wrap-off"),
-        ("wrap-default", Value::Null, "wrap-on"),
-        ("wrap-off", json!(false), "wrap-default"),
+    for (choice, expected, active) in [
+        (1, json!(true), "Off"),
+        (0, Value::Null, "Code, diffs, and previews"),
+        (2, json!(false), "Diffs and previews (default)"),
     ] {
         let mut ui = window(dir.path(), &path).unwrap();
         assert!(ui.shortcut(peel::Shortcut::character(',', false, false), Some("draft")));
-        assert!(ui.node(active).unwrap().control.name().contains('✓'));
-        assert!(ui.input(key, Input::Activate));
+        let menu = ui.node("settings-word-wrap").unwrap();
+        assert_eq!(menu.control.name(), active);
+        assert!(ui.input("settings-word-wrap", Input::Activate));
+        assert!(ui.input("wrap-choices", Input::Open(choice)));
         save(&mut ui);
         drop(ui);
         state["fonts"]["wrap"] = expected;
@@ -213,7 +215,7 @@ fn settings_theme_persists_each_scheme_and_preserves_installed_themes_on_reset()
     assert!(ui.shortcut(peel::Shortcut::character(',', false, false), Some("draft")));
     assert!(ui.input("settings-search", Input::Edit("color scheme".into())));
     assert!(ui.input("settings-search", Input::Activate));
-    assert_eq!(ui.take_focus(), Some("theme-scheme"));
+    assert_eq!(ui.take_focus(), Some("settings-scheme-dark"));
     for (key, index) in [("theme-dark-family", 4), ("theme-scheme", 1)] {
         assert!(ui.input(key, Input::Activate));
         assert!(ui.input("theme-choices", Input::Open(index)));
@@ -328,7 +330,8 @@ fn settings_typefaces_keep_separate_prompt_and_terminal_when_wrap_changes() {
         assert!(ui.input("theme-choices", Input::Open(0)));
     }
     assert!(face != ui.model().theme().unwrap().body.font);
-    assert!(ui.input("wrap-off", Input::Activate));
+    assert!(ui.input("settings-word-wrap", Input::Activate));
+    assert!(ui.input("wrap-choices", Input::Open(2)));
     save(&mut ui);
     drop(ui);
     let expected = json!({"separate":true,"prompt":"Menlo","terminal":"Menlo","code":"","interface":"","wrap":false,"unknown":{"scale":2}});
@@ -766,19 +769,15 @@ fn settings_theme_pair_and_single_mode_keep_the_other_mode_and_width_across_rest
     let mut ui = window(dir.path(), &path).unwrap();
     assert_eq!(ui.model().theme().unwrap().window, blue);
     assert!(ui.shortcut(peel::Shortcut::character(',', false, false), Some("draft")));
-    for key in [
-        "settings-theme-Ocean-Dark",
-        "settings-theme-Grove-Light",
-        "width-wide",
+    for (key, selected) in [
+        ("settings-theme-Ocean-Dark", true),
+        ("settings-theme-Grove-Light", true),
+        ("settings-theme-Ocean-Light", false),
+        ("width-wide", true),
     ] {
-        assert!(ui.node(key).unwrap().control.name().contains('✓'), "{key}");
+        let spoken = ui.node(key).unwrap().control.accessibility_label().unwrap();
+        assert_eq!(spoken.ends_with(", selected"), selected, "{key}: {spoken}");
     }
-    assert!(!ui
-        .node("settings-theme-Ocean-Light")
-        .unwrap()
-        .control
-        .name()
-        .contains('✓'));
     assert!(ui.input("theme-scheme", Input::Activate));
     assert!(ui.input("theme-choices", Input::Open(1)));
     assert!(!ui.model().theme().unwrap().dark);
@@ -836,14 +835,23 @@ fn settings_contrast_repaints_the_window_and_survives_width_changes_and_restart(
     assert!(ui.input("settings-search", Input::Edit("contrast".into())));
     assert!(ui.input("settings-search", Input::Activate));
     assert_eq!(ui.take_focus(), Some("contrast-value"));
-    assert!(ui.input("contrast-less", Input::Activate));
-    assert!(ui.input("contrast-more", Input::Activate));
+    let press = |ui: &mut Session<Sidebar>, key: &str| {
+        let key = peel::DrawEvent::Key {
+            key: key.into(),
+            primary: false,
+            shift: false,
+        };
+        assert!(ui.draw_input("contrast-value", key));
+    };
+    press(&mut ui, "left");
+    press(&mut ui, "right");
     assert_eq!(ui.model().theme().unwrap().window, initial);
-    assert!(ui.input("contrast-more", Input::Activate));
+    press(&mut ui, "right");
     let adjusted = ui.model().theme().unwrap().window;
     assert_ne!(adjusted, initial);
     assert!(ui.input("width-wide", Input::Activate));
-    assert!(ui.input("wrap-on", Input::Activate));
+    assert!(ui.input("settings-word-wrap", Input::Activate));
+    assert!(ui.input("wrap-choices", Input::Open(1)));
     save(&mut ui);
     drop(ui);
     let saved = read(&path);

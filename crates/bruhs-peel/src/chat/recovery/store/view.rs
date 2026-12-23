@@ -200,6 +200,12 @@ fn root(state: &Workspace) -> serde_json::Result<Map<String, Value>> {
         if let Some(prefs) = &extras.meetings {
             root.insert("meeting_prefs".to_owned(), to(prefs)?);
         }
+        if let Some(icon) = &extras.environment_icon {
+            root.insert(
+                "access_preferences".into(),
+                json!({ "environment_icon": icon }),
+            );
+        }
         if let Some(roles) = &extras.roles {
             root.insert("roles".to_owned(), roles.clone());
         }

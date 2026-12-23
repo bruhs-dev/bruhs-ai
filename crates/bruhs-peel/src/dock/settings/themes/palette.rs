@@ -52,21 +52,80 @@ fn send(event: Event) -> Action {
     act(Change::Palette(event))
 }
 
-pub(super) fn actions() -> View<Action> {
+const DOT: u16 = 1;
+const DOT_STEP: u16 = 5;
+const DOT_START: u16 = 4;
+
+fn dots(length: u16) -> (u16, u16) {
+    let count = length.saturating_sub(2 * DOT_START) / DOT_STEP + 1;
+    (count, count * DOT_STEP - (DOT_STEP - DOT))
+}
+
+fn dotted(width: u16, height: u16) -> View<Action> {
+    let ink = Rgb::from_hex(appearance::prose().palette.text[5]);
+    let dot = || spacer().width(DOT).height(DOT).background(ink);
+    let inner = width - 3;
+    let edge = || {
+        let (count, length) = dots(inner);
+        let line = row((0..count).map(|_| dot())).gap(DOT_STEP - DOT);
+        row([spacer().width(2 + DOT_START), line.width(length), spacer()])
+            .gap(0)
+            .height(DOT)
+    };
+    let side = || {
+        let (count, length) = dots(height);
+        column((0..count).map(|_| dot()))
+            .gap(DOT_STEP - DOT)
+            .width(DOT)
+            .height(length)
+    };
+    let (_, length) = dots(height);
     column([
-        button(ADD, "Add theme", send(Event::New))
-            .height(34)
-            .control_style(ControlStyle {
-                svg: Some(appearance::icon(icons::PLUS, "").bytes),
-                svg_size: Some(16),
-                text: appearance::theme().body,
-                ..Default::default()
-            }),
-        button(MANAGE, "Manage themes", send(Event::Library)).height(32),
+        edge(),
+        spacer().height(DOT_START - DOT),
+        row([
+            spacer().width(2),
+            side(),
+            spacer(),
+            side(),
+            spacer().width(1),
+        ])
+        .gap(0)
+        .height(length),
+        spacer(),
+        edge(),
+        spacer().height(1),
     ])
-    .gap(6)
-    .padding(4)
-    .height(80)
+    .gap(0)
+}
+
+pub(super) fn add(width: u16, height: u16) -> View<Action> {
+    let theme = appearance::theme();
+    let ink = Rgb::from_hex(appearance::prose().palette.text[2]);
+    let tile = button(ADD, "Add theme", send(Event::New))
+        .corner_radius(8)
+        .control_style(ControlStyle {
+            svg: Some(parts::tinted(icons::PLUS, ink)),
+            preserve_svg_color: true,
+            centered: true,
+            svg_size: Some(18),
+            svg_spacing: 4,
+            svg_above_title: true,
+            text: TextStyle {
+                size: 14,
+                ..theme.body
+            },
+            ..Default::default()
+        });
+    peel::overlay(dotted(width, height), tile).height(height)
+}
+
+pub(in crate::dock::settings) fn manage() -> View<Action> {
+    row([button(MANAGE, "Manage themes", send(Event::Library))
+        .height(32)
+        .width(140)])
+    .gap(0)
+    .height(32)
 }
 
 pub(in crate::dock::settings) struct Editor {

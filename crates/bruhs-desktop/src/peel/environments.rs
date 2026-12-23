@@ -18,4 +18,18 @@ impl bruhs_peel::EnvironmentHost for Host {
             .then_some(())
             .ok_or_else(|| "Couldn’t open this environment in the browser.".into())
     }
+    fn manages_access(&self) -> bool {
+        ServerClient::workbench_client()
+            .shortcut_access_url()
+            .is_ok()
+    }
+    fn open_access(&self) -> Result<(), String> {
+        let url = ServerClient::workbench_client()
+            .shortcut_access_url()
+            .map_err(|_| "Manage access on the local owner computer.")?;
+        self.0
+            .block_on(open_browser(url.as_str()))
+            .then_some(())
+            .ok_or_else(|| "Couldn’t open access settings in the browser.".into())
+    }
 }

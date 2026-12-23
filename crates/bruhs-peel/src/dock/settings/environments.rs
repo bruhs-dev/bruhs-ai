@@ -15,7 +15,20 @@ mod view;
 const LOAD: Key = "environment-load";
 const POLL: Key = "environment-poll";
 const LIST: Key = "environment-list";
+const ACCESS: Key = "environment-access";
 const REFRESH: Key = "environment-refresh";
+const ICON: Key = "settings-environment-icon";
+const ICONS: Key = "environment-icon-choices";
+const ICON_CHOICES: [(&str, &str); 8] = [
+    ("laptop", "Laptop"),
+    ("desktop", "Desktop"),
+    ("mac-mini", "Mac Mini"),
+    ("studio", "Mac Studio"),
+    ("server", "Server"),
+    ("cloud", "Cloud / VM"),
+    ("linux", "Linux"),
+    ("terminal", "Terminal"),
+];
 const CHANGED: &str = "The environment changed. Refresh and review it again.";
 const FIELDS: [(Key, Key, &str); 6] = [
     ("environment-name", "environment-name-title", "Name"),
@@ -42,6 +55,12 @@ const FIELDS: [(Key, Key, &str); 6] = [
 pub trait EnvironmentHost: Send + Sync {
     fn environments(&self, command: Option<&Command>) -> Result<Snapshot, String>;
     fn open_forward(&self, local_port: u16) -> Result<(), String>;
+    fn manages_access(&self) -> bool {
+        false
+    }
+    fn open_access(&self) -> Result<(), String> {
+        Err("Managing access is unavailable on this computer.".into())
+    }
 }
 
 impl crate::chat::DesktopServices {
@@ -55,8 +74,11 @@ impl crate::chat::DesktopServices {
 #[derive(Default)]
 pub(crate) struct State {
     pub(crate) host: Option<Arc<dyn EnvironmentHost>>,
+    pub(crate) icon: Option<String>,
     busy: bool,
 }
+
+pub(crate) const DEFAULT_ICON: &str = "laptop";
 
 struct Form {
     id: Uuid,
@@ -146,6 +168,8 @@ pub(in crate::dock) struct Page {
     deleting: Option<Host>,
     error: Option<String>,
     saving: bool,
+    choosing: bool,
+    access: Option<String>,
 }
 
 #[derive(Clone, Copy)]
@@ -170,6 +194,10 @@ pub(crate) enum Change {
     Save,
     Confirm(Uuid),
     Cancel,
+    ChooseIcon,
+    PickIcon(u64),
+    ManageAccess,
+    AccessOpened(Uuid, Result<(), String>),
 }
 
 fn act(c: Change) -> Action {
@@ -262,7 +290,11 @@ impl State {
 
 impl Page {
     pub(super) fn back(&self) -> Option<Action> {
-        (self.editing.is_some() || self.deleting.is_some()).then(|| act(Change::Cancel))
+        (self.choosing || self.reviewing()).then(|| act(Change::Cancel))
+    }
+
+    fn reviewing(&self) -> bool {
+        self.editing.is_some() || self.deleting.is_some()
     }
 
     fn selected(&self) -> Option<&Host> {
@@ -303,7 +335,7 @@ impl Page {
     }
 
     fn poll(&self, cx: &mut Context<Action>) {
-        if self.error.is_none() && self.back().is_none() && !self.unavailable {
+        if self.error.is_none() && !self.reviewing() && !self.unavailable {
             cx.after(POLL, Duration::from_secs(3), act(Change::Poll(self.id)));
         }
     }
@@ -327,6 +359,8 @@ impl Sidebar {
             deleting: None,
             error: None,
             saving: false,
+            choosing: false,
+            access: None,
         });
         state.request(&mut page, Work::Refresh, cx);
         self.dock.settings = Settings {
@@ -337,7 +371,56 @@ impl Sidebar {
         cx.focus("settings-environments");
     }
 
+    fn edit_environment_icon(&mut self, change: &Change, cx: &mut Context<Action>) -> bool {
+        let writable = self
+            .live
+            .as_ref()
+            .is_none_or(|live| !live.read_only_store());
+        let icon = &mut self.dock.environments.icon;
+        let Some(page) = self.dock.settings.environments.as_deref_mut() else {
+            return false;
+        };
+        if !matches!(self.dock.overlay, Overlay::Settings(_)) || page.reviewing() {
+            return false;
+        }
+        match change {
+            Change::ChooseIcon if writable => {
+                let Some(current) = icon.as_deref() else {
+                    return true;
+                };
+                page.choosing = true;
+                if let Some(at) = ICON_CHOICES.iter().position(|(id, _)| *id == current) {
+                    cx.select(ICONS, at as u64);
+                }
+                cx.focus(ICONS);
+            }
+            Change::PickIcon(at) if page.choosing => {
+                let picked = usize::try_from(*at)
+                    .ok()
+                    .and_then(|at| ICON_CHOICES.get(at));
+                let Some((id, _)) = picked.filter(|_| writable) else {
+                    return true;
+                };
+                page.choosing = false;
+                cx.focus(ICON);
+                if icon.as_deref().is_some_and(|current| current != *id) {
+                    *icon = Some((*id).to_owned());
+                    self.schedule_checkpoint(cx, false);
+                }
+            }
+            Change::Cancel if page.choosing => {
+                page.choosing = false;
+                cx.focus(ICON);
+            }
+            _ => return false,
+        }
+        true
+    }
+
     pub(super) fn edit_environments(&mut self, change: Change, cx: &mut Context<Action>) {
+        if self.edit_environment_icon(&change, cx) {
+            return;
+        }
         let state = &mut self.dock.environments;
         if matches!(&change, Change::Done(..)) {
             state.busy = false;
@@ -360,6 +443,21 @@ impl Sidebar {
             state.busy = false;
         }
         match change {
+            Change::ManageAccess => {
+                let Some(host) = state.host.clone().filter(|host| host.manages_access()) else {
+                    return;
+                };
+                page.access = None;
+                let id = page.id;
+                cx.latest(ACCESS, move || {
+                    act(Change::AccessOpened(id, host.open_access()))
+                });
+            }
+            Change::AccessOpened(id, result) => {
+                if id == page.id {
+                    page.access = result.err();
+                }
+            }
             Change::Done(id, result) => {
                 if id != page.id {
                     state.request(page, Work::Refresh, cx);
@@ -393,7 +491,7 @@ impl Sidebar {
                     }
                     Err(e) => {
                         page.error = Some(e);
-                        if page.back().is_none() {
+                        if !page.reviewing() {
                             page.loaded = false;
                             cx.focus(REFRESH);
                         }
@@ -401,8 +499,8 @@ impl Sidebar {
                 }
             }
             _ if state.busy && !matches!(change, Change::Select(_)) => {}
-            Change::Refresh if page.back().is_none() => state.request(page, Work::Refresh, cx),
-            Change::Poll(id) if page.id == id && page.error.is_none() && page.back().is_none() => {
+            Change::Refresh if !page.reviewing() => state.request(page, Work::Refresh, cx),
+            Change::Poll(id) if page.id == id && page.error.is_none() && !page.reviewing() => {
                 state.request(page, Work::Refresh, cx)
             }
             Change::Cancel => {
@@ -448,7 +546,7 @@ impl Sidebar {
                     }
                 }
             }
-            _ if page.back().is_some() => {}
+            _ if page.reviewing() => {}
             Change::Select(key) => {
                 if let Some(idx) = page.keys.iter().position(|k| *k == key) {
                     page.selected = Some(page.hosts[idx].profile.id);
