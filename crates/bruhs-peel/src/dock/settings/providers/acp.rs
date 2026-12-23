@@ -109,10 +109,10 @@ impl Catalog {
         }
     }
     pub(super) fn add_button(&self, actions: &mut Vec<View<Action>>, r: &Runtimes) {
-        if self.available && r.read_error.is_none() {
+        if self.error.is_none() && r.read_error.is_none() {
             actions.push(
                 small(ADD, "Add provider", Event::New, ButtonStyle::Outline)
-                    .enabled(!r.saving && self.saving.is_none()),
+                    .enabled(self.available && !r.saving && self.saving.is_none()),
             );
         }
     }

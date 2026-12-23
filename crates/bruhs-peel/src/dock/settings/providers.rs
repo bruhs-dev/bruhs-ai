@@ -30,6 +30,8 @@ const DETAIL_INSET: u16 = 16;
 const HEADING_LINE: u16 = 28;
 const FACTS_LINE: u16 = 20;
 const SWITCH_ROW: u16 = 42;
+const SWITCH_LINE: u16 = 32;
+const SWITCH_INSET: u16 = 15;
 const ADVANCED_ROW: u16 = 40;
 const INTERVAL_ROW: u16 = 72;
 const TOOLBAR: u16 = 32;
@@ -506,49 +508,48 @@ impl Runtimes {
         }
         let switch = Rows::new([Item::new(0, "Enabled")
             .switch(enabled)
-            .check_label(format!("Enable {}", provider.label()))
-            .indent(6)])
-        .expect("one switch row");
-        detail.push(spacer().height(12));
+            .check_label(format!("Enable {}", provider.label()))])
+        .expect("one switch row")
+        .with_cells(SWITCH_LINE, |item, theme| {
+            let name = label("provider-enabled-label", item.label.as_ref())
+                .control_style(ControlStyle {
+                    text: TextStyle {
+                        size: 14,
+                        foreground: theme.heading.foreground,
+                        ..theme.body
+                    },
+                    ..Default::default()
+                })
+                .height(20);
+            row([spacer().width(SWITCH_INSET), name])
+                .gap(0)
+                .center_items()
+        })
+        .with_plain_checks();
+        detail.push(spacer().height(if compact { 12 } else { 14 }));
         detail.push(
             list_box(SWITCH, "Enabled", switch, |_| change(Change::Toggle(None)))
                 .on_check(|_, on| change(Change::Toggle(Some(on))))
                 .without_default_selection()
                 .background(fill)
-                .height(SWITCH_ROW),
+                .height(if compact { SWITCH_ROW - 3 } else { SWITCH_ROW }),
         );
         self.setup_controls(&mut detail, width, terminal);
         detail.push(spacer());
         let detail = column(detail).gap(0).padding_xy(DETAIL_INSET - 2, 0);
-        let chevron = if self.advanced {
-            icons::CHEVRON_DOWN
+        let name = if self.advanced {
+            "Hide advanced provider settings"
         } else {
-            icons::CHEVRON_RIGHT
+            "Show advanced provider settings"
         };
-        let advanced = button(ADVANCED, "Advanced", change(Change::Advanced))
-            .height(ADVANCED_ROW)
-            .control_style(ControlStyle {
-                text: TextStyle {
-                    font: appearance::medium(),
-                    foreground: Some(ink(0)),
-                    ..theme.body
-                },
-                leading: true,
-                svg: Some(appearance::icon(chevron, "").bytes),
-                line_height: Some(20.),
-                svg_size: Some(ICON),
-                svg_spacing: 10,
-                text_padding: Some((15, 0)),
-                accessibility_label: Some(
-                    if self.advanced {
-                        "Hide advanced provider settings"
-                    } else {
-                        "Show advanced provider settings"
-                    }
-                    .to_owned(),
-                ),
-                ..Default::default()
-            });
+        let advanced = parts::caret_button(
+            (ADVANCED, "Advanced"),
+            (self.advanced, name),
+            parts::ROW_INSET,
+            change(Change::Advanced),
+            &parts::style(),
+        )
+        .height(ADVANCED_ROW);
         let (body, body_height) = if compact {
             self.compact_body(items, detail, (fill, rule))
         } else {

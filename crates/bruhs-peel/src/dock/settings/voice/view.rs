@@ -242,19 +242,13 @@ impl Voice {
                 continue;
             }
             let title = section_title(section);
-            let open = button(section_key(section), title, voice(Edit::Section(section)))
-                .control_style(ControlStyle {
-                    text: s.title,
-                    leading: true,
-                    svg: Some(tinted(icons::CHEVRON_RIGHT, s.icon)),
-                    preserve_svg_color: true,
-                    svg_size: Some(14),
-                    svg_spacing: 7,
-                    text_padding: Some((ROW_INSET + 2, 0)),
-                    line_height: Some(f64::from(LINE)),
-                    accessibility_label: Some(title.into()),
-                    ..Default::default()
-                });
+            let open = parts::caret_button(
+                (section_key(section), title),
+                (false, title),
+                ROW_INSET,
+                voice(Edit::Section(section)),
+                s,
+            );
             rows.push((open, DISCLOSURE));
         }
         card(rows, s)

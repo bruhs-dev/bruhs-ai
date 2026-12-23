@@ -187,7 +187,7 @@ impl State {
                 note(STATUS, OFFLINE)
             };
             let mut rows = if loading {
-                vec![row([spacer().width(0), status]).center_items().height(34)]
+                vec![row([status]).center_items().height(34)]
             } else {
                 vec![status]
             };

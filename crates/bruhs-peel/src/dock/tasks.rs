@@ -175,6 +175,7 @@ pub(crate) struct Board {
     menu: Option<panel::OpenMenu>,
     mode_menu: Option<(u64, Option<Rect>)>,
     compact_mode: bool,
+    title_width: u16,
     day: Option<bruhs_ui::calendar::Date>,
     row_palette: Option<bruhs_ui::tokens::Palette>,
     docked: bool,
@@ -561,7 +562,7 @@ impl Board {
         };
         self.counts = counts;
         self.columns =
-            groups.map(|g| g.map(|items| cards::column_rows(items, self.compact_mode, day)));
+            groups.map(|g| g.map(|items| cards::column_rows(items, self.title_width, day)));
         self.selected = self.selected.filter(|id| self.keys.index(*id).is_some());
     }
 }

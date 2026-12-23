@@ -1,4 +1,5 @@
 use super::*;
+use bruhs_models::num::ToIntSaturating;
 use bruhs_ui::calendar::Date;
 use peel::{Rgb, Theme};
 
@@ -23,29 +24,75 @@ fn priority_symbol(priority: Priority) -> Option<&'static str> {
     }
 }
 
-pub(super) fn column_rows(items: Vec<Item>, compact: bool, day: Date) -> Rows {
+pub(super) fn column_rows(items: Vec<Item>, title_width: u16, day: Date) -> Rows {
     fit_column(
         Rows::new(items).expect("distinct column keys"),
-        compact,
+        title_width,
         day,
     )
 }
 
-pub(super) fn fit_column(rows: Rows, compact: bool, day: Date) -> Rows {
-    let columns = if compact { 10 } else { 20 };
-    let two_lines = rows
-        .items()
-        .iter()
-        .any(|item| item.label.chars().nth(columns).is_some());
-    let dated = rows.items().iter().any(|item| item.detail.is_some());
-    let height = 52 + if two_lines { 18 } else { 0 } + if dated { 24 } else { 0 };
+pub(super) fn fit_column(rows: Rows, title_width: u16, day: Date) -> Rows {
     let desktop = appearance::Desktop::current();
-    rows.with_cells(height, move |item, theme| {
-        let _appearance = desktop.enter();
-        layout(item, theme, compact && two_lines, day)
-    })
+    let height = move |item: &Item| {
+        let second = (title_lines(item, title_width) - 1) * TITLE_LINE;
+        let dated = if item.detail.is_some() { DUE_BLOCK } else { 0 };
+        ONE_LINE_CARD + second + dated + CARD_GAP
+    };
+    let tallest = rows.items().iter().map(height).max();
+    rows.with_variable_cells(
+        tallest.unwrap_or(ONE_LINE_CARD + CARD_GAP),
+        height,
+        move |item, theme| {
+            let _appearance = desktop.enter();
+            layout(item, theme, title_lines(item, title_width) > 1, day)
+        },
+    )
     .with_full_width_cells()
 }
+
+fn title_lines(item: &Item, width: u16) -> u16 {
+    appearance::wrapped_lines(&item.label, f64::from(width), TITLE_ADVANCE).min(2)
+}
+pub(super) fn column_width<'a>(columns: impl IntoIterator<Item = &'a Rows>) -> u16 {
+    let (count, total) = columns
+        .into_iter()
+        .fold((0u32, 0.), |(count, total), rows| {
+            let longest = rows
+                .items()
+                .iter()
+                .map(|item| item.label.chars().count())
+                .max()
+                .unwrap_or(0);
+            let title = f64::from(u32::try_from(longest).unwrap_or(u32::MAX)) * TITLE_ADVANCE;
+            let column = title + f64::from(TITLE_MARGINS);
+            (count + 1, total + column.max(f64::from(COLUMN_MIN)))
+        });
+    let average = total / f64::from(count.max(1));
+    average
+        .clamp(f64::from(COLUMN_MIN), f64::from(COLUMN_MAX))
+        .round()
+        .to_u16_saturating()
+}
+pub(super) fn title_width(width: f64) -> u16 {
+    (width - f64::from(TITLE_MARGINS))
+        .max(0.)
+        .to_u16_saturating()
+}
+
+pub(super) const COLUMN_MIN: u16 = 190;
+const COLUMN_MAX: u16 = 400;
+pub(super) const COLUMN_PADDING: u16 = 8;
+const CARD_INSET: u16 = 13;
+const BARS_WIDTH: u16 = 11;
+const TITLE_MARGINS: u16 = 2 * (COLUMN_PADDING + CARD_INSET) + BARS_WIDTH + CARD_LINE_GAP;
+const TITLE_ADVANCE: f64 = 7.45;
+const TITLE_LINE: u16 = 18;
+const CARD_LINE_GAP: u16 = 8;
+const DUE_BLOCK: u16 = CARD_LINE_GAP + TITLE_LINE;
+const ONE_LINE_CARD: u16 = 2 * CARD_INSET + TITLE_LINE;
+const TABLE_ROW_SPACING: u16 = if cfg!(target_os = "macos") { 2 } else { 0 };
+const CARD_GAP: u16 = 8 - TABLE_ROW_SPACING;
 
 fn priority_bars(
     symbol: Option<&str>,
@@ -78,7 +125,7 @@ fn priority_bars(
         .gap(0)
     }))
     .gap(1)
-    .width(11)
+    .width(BARS_WIDTH)
     .height(13)
 }
 
@@ -229,11 +276,11 @@ fn layout(item: &Item, theme: Theme, wrap: bool, day: Date) -> View<()> {
     ])
     .gap(CARD_TITLE_GAP)];
     if let Some(date) = dates::label(item, theme, day, false) {
-        body.push(date.height(16));
+        body.push(date.height(TITLE_LINE));
     }
     let content = column(body)
-        .gap(8)
-        .padding(12)
+        .gap(CARD_LINE_GAP)
+        .padding(CARD_INSET - 1)
         .background(surface)
         .corner_radius(7);
     let border = overlay(surface, Rgb::from_hex(palette.surface[3]), 30);
@@ -242,7 +289,7 @@ fn layout(item: &Item, theme: Theme, wrap: bool, day: Date) -> View<()> {
             .padding(1)
             .background(border)
             .corner_radius(8),
-        spacer().height(8),
+        spacer().height(CARD_GAP),
     ])
     .gap(0)
 }
@@ -358,7 +405,7 @@ mod board_tests {
     fn board_cards_span_their_column() {
         let rows = column_rows(
             vec![Item::new(1, "Review")],
-            false,
+            129,
             Date::new(2026, 12, 21).unwrap(),
         );
         assert!(rows.full_width_cells());

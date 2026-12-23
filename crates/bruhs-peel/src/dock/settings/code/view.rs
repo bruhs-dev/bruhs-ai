@@ -286,11 +286,20 @@ pub(in crate::dock::settings) fn icon_button(
     ink: Rgb,
     action: Action,
 ) -> View<Action> {
+    icon_button_sized(key, (name, icon), (ink, 14), action)
+}
+
+pub(in crate::dock::settings) fn icon_button_sized(
+    key: Key,
+    (name, icon): (&str, &'static str),
+    (ink, size): (Rgb, u16),
+    action: Action,
+) -> View<Action> {
     button(key, name, action)
         .control_style(ControlStyle {
             svg: Some(tinted(icon, ink)),
             preserve_svg_color: true,
-            svg_size: Some(14),
+            svg_size: Some(size),
             icon_only: true,
             radius: 6,
             accessibility_label: Some(name.to_owned()),

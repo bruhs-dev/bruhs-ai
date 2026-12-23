@@ -1,7 +1,7 @@
 use super::*;
 use crate::dock::settings::parts::{
-    card, field, icon_button, lines, page, page_style, small, text, tinted, unnamed, Style,
-    FIELD_HEIGHT, LINE, ROW_INSET, SELECT_HEIGHT,
+    card, caret_button, field, icon_button_sized, lines, page, page_style, small, text, unnamed,
+    Style, FIELD_HEIGHT, LINE, ROW_INSET, SELECT_HEIGHT,
 };
 use bruhs_ui::controls::ButtonStyle;
 
@@ -9,6 +9,8 @@ const INSET: u16 = 16;
 const GAP: u16 = 8;
 const SOURCES_GAP: u16 = 19;
 const DISCLOSURE: u16 = 40;
+const CARET_INSET: u16 = 1;
+const REFRESH_ICON: u16 = 16;
 const NEW_WIDTH: u16 = 88;
 const LIST_HEIGHT: u16 = 312;
 const ACCOUNT_INDENT: u16 = 24;
@@ -33,26 +35,6 @@ pub(super) fn identity(entry: &VaultEntry, data: &VaultListing) -> View<Action> 
         text.push(&format!("\n{detail}"));
     }
     peel::document("vault-entry", "Selected entry", text.snapshot()).height(112)
-}
-
-fn disclosure(
-    key: Key,
-    title: &str,
-    icon: &'static str,
-    action: Action,
-    s: &Style,
-) -> View<Action> {
-    button(key, title, action).control_style(ControlStyle {
-        text: s.title,
-        leading: true,
-        svg: Some(tinted(icon, s.icon)),
-        preserve_svg_color: true,
-        svg_size: Some(14),
-        svg_spacing: 7,
-        text_padding: Some((2, 0)),
-        line_height: Some(f64::from(LINE)),
-        ..Default::default()
-    })
 }
 
 impl Page {
@@ -148,10 +130,10 @@ impl Page {
                 None => search,
             }
         };
-        let refresh = icon_button(
+        let refresh = icon_button_sized(
             REFRESH,
             (model::REFRESH, icons::REFRESH),
-            s.icon,
+            (s.icon, REFRESH_ICON),
             act(Change::Refresh),
         )
         .enabled(idle);
@@ -173,7 +155,11 @@ impl Page {
         let mut parts = vec![(self.toolbar(wait, s), FIELD_HEIGHT)];
         let mut say = |key, value: &str| {
             let lines = lines(value, s);
-            parts.push((text(key, value, s.muted, lines), LINE * lines));
+            let small = peel::TextStyle {
+                foreground: s.muted.foreground,
+                ..appearance::small_label()
+            };
+            parts.push((text(key, value, small, lines), LINE * lines));
         };
         if let Some(wait) = wait {
             say("vault-wait", wait);
@@ -192,10 +178,10 @@ impl Page {
                 None => say("vault-no-match", model::NO_MATCH),
             }
         }
-        let sources = disclosure(
-            sources::LINK,
-            "Secret providers",
-            icons::CHEVRON_RIGHT,
+        let sources = caret_button(
+            (sources::LINK, "Secret providers"),
+            (false, "Secret providers"),
+            CARET_INSET,
             act(Change::Sources(sources::Event::Open)),
             s,
         )
@@ -215,17 +201,19 @@ impl Page {
         }
         if accounts {
             let open = self.accounts.open();
-            let icon = if open {
-                icons::CHEVRON_DOWN
-            } else {
-                icons::CHEVRON_RIGHT
-            };
+            let title = "Connected accounts";
             let toggle = act(Change::Accounts(accounts::Event::Toggle));
             content.push(spacer().height(1).background(s.divider));
             content.push(
-                disclosure(accounts::LINK, "Connected accounts", icon, toggle, s)
-                    .expanded(open)
-                    .height(DISCLOSURE),
+                caret_button(
+                    (accounts::LINK, title),
+                    (open, title),
+                    CARET_INSET,
+                    toggle,
+                    s,
+                )
+                .expanded(open)
+                .height(DISCLOSURE),
             );
             height += 1 + DISCLOSURE;
             if open {

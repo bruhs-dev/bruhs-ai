@@ -46,27 +46,12 @@ fn advanced(section: Section, open: bool, s: &Style) -> (View<Action>, u16) {
         Section::Creation => (worktree::CREATION_ADVANCED, "Advanced creation settings"),
         Section::Cleanup => (worktree::CLEANUP_ADVANCED, "Advanced cleanup settings"),
     };
-    let caret = if open {
-        icons::CHEVRON_DOWN
-    } else {
-        icons::CHEVRON_RIGHT
-    };
     let state = if open { "expanded" } else { "collapsed" };
-    (
-        button(key, "Advanced", worktree_edit(Edit::Advanced(section))).control_style(
-            ControlStyle {
-                text: s.title,
-                leading: true,
-                svg: Some(tinted(caret, s.icon)),
-                preserve_svg_color: true,
-                svg_size: Some(14),
-                svg_spacing: 7,
-                text_padding: Some((ROW_INSET + 2, 0)),
-                accessibility_label: Some(format!("{name}, {state}")),
-                ..Default::default()
-            },
-        ),
-        DISCLOSURE,
+    parts::disclosure(
+        (key, "Advanced"),
+        (open, &format!("{name}, {state}")),
+        worktree_edit(Edit::Advanced(section)),
+        s,
     )
 }
 

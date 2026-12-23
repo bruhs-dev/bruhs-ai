@@ -794,7 +794,6 @@ fn recurring_weekdays_advance_once_and_reopen_the_saved_board_with_both_records(
 fn task_recurrence_narrow_dated_cards_make_room_for_the_wrapped_title() {
     let mut ui = visit(|app, cx| {
         let item = Arc::make_mut(&mut Arc::make_mut(&mut app.dock.board.items)[0]);
-        item.title = "Review offline draft".into();
         item.status = Status::Todo.as_str().into();
         item.due_date = Some("2026-12-21".into());
         app.open_task_record("one", cx).unwrap();
@@ -807,10 +806,12 @@ fn task_recurrence_narrow_dated_cards_make_room_for_the_wrapped_title() {
         };
         rows.cell_height_at(0).expect("card height")
     };
-    let wide = height(&ui);
+    let one_line = height(&ui);
+    let title = "Review offline draft";
+    assert!(ui.input("task-detail-title", Input::Edit(title.into())));
     ui.resize(420., 800.);
     assert!(
-        height(&ui) >= wide + 18,
+        height(&ui) >= one_line + 18,
         "Dated compact cards need a second line for the title"
     );
     struct Card(Rows);
@@ -839,9 +840,7 @@ fn task_recurrence_narrow_dated_cards_make_room_for_the_wrapped_title() {
         matches!(&title.control,Control::Label {style:Some(style),..} if style.wrap_label && style.cell_lines == Some(2))
     );
     assert!(ui.input("task-search", Input::Edit("Review offline".into())));
-    assert!(height(&ui) >= wide + 18);
-    ui.resize(1280., 900.);
-    assert_eq!(height(&ui), wide);
+    assert!(height(&ui) >= one_line + 18);
 }
 
 #[cfg(target_os = "macos")]

@@ -423,3 +423,29 @@ fn settings_vault_shows_its_controls_while_the_entries_load() {
     press(&mut ui, NEW);
     assert!(ui.node("vault-name").is_some());
 }
+
+#[test]
+fn settings_vault_notes_use_small_text_and_its_icons_match_the_other_pages() {
+    let (mut ui, _) = open(listing());
+    text(&mut ui, QUERY, "missing");
+    let Control::Label {
+        style: Some(note), ..
+    } = &ui.node("vault-no-match").unwrap().control
+    else {
+        panic!("expected a styled note")
+    };
+    assert_eq!(
+        note.text.size,
+        crate::appearance::small_label().size,
+        "Vault notes should use small text"
+    );
+    for key in [REFRESH, sources::LINK] {
+        let Control::Button {
+            style: Some(style), ..
+        } = &ui.node(key).unwrap().control
+        else {
+            panic!("expected a styled button")
+        };
+        assert_eq!(style.svg_size, Some(16), "{key}");
+    }
+}

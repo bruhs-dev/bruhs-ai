@@ -248,3 +248,16 @@ fn agent_notifications_open_from_automations_and_close_back_to_the_invoker() {
     press(&mut ui, "settings-close");
     assert_eq!(ui.take_focus(), Some(SHORTCUT));
 }
+
+#[test]
+fn settings_agent_notifications_line_up_their_loading_note_with_the_page() {
+    let ui = open(&Arc::new(Host::default()), false);
+    let note = ui.node(STATUS).unwrap();
+    assert_eq!(note.control.name(), "Loading notification preferences…");
+    let title = ui.node("settings-desktop-alerts").unwrap().bounds;
+    assert!(
+        (note.bounds.x - title.x).abs() <= 3.,
+        "the note should start under the page's text: {:?} {title:?}",
+        note.bounds
+    );
+}
