@@ -290,14 +290,26 @@ impl Sidebar {
         } else {
             format!("{title} (project locked)")
         };
+        let ink = peel::TextStyle {
+            foreground: if cfg!(target_os = "macos") {
+                Some(peel::Rgb::from_hex(appearance::prose().palette.text[3]))
+            } else {
+                appearance::theme().secondary.foreground
+            },
+            ..appearance::theme().body
+        };
         if Self::project_icon_only(pane_width) {
             return button("project-crumb", enabled_name, Action::Projects)
                 .enabled(can_choose)
                 .height(32)
+                .control_style(ControlStyle {
+                    text: ink,
+                    ..Default::default()
+                })
                 .icon(icon);
         }
         let width = if cfg!(target_os = "macos") {
-            26 + 8 * u16::try_from(title.width().min(20)).expect("bounded")
+            25 + 8 * u16::try_from(title.width().min(20)).expect("bounded")
         } else if pane_width < 620. {
             104
         } else {
@@ -308,10 +320,7 @@ impl Sidebar {
             .width(width)
             .height(32)
             .control_style(ControlStyle {
-                text: peel::TextStyle {
-                    foreground: appearance::theme().secondary.foreground,
-                    ..appearance::theme().body
-                },
+                text: ink,
                 svg: Some(icon),
                 svg_spacing: 2,
                 accessibility_label: Some(enabled_name),

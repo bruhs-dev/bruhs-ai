@@ -279,6 +279,33 @@ fn narrow_thread_title_retains_its_full_name_and_rename_hint() {
 
 #[cfg(target_os = "macos")]
 #[test]
+fn header_title_is_brighter_than_its_icons_and_project() {
+    let mut ui = sidebar(false);
+    let text = crate::appearance::prose().palette.text;
+    for width in [1280., 680.] {
+        ui.resize(width, 720.);
+        for (key, tone) in [("title", 0), ("toggle", 3), ("project-crumb", 3)] {
+            let control = &ui.node(key).unwrap().control;
+            let (peel::Control::Label {
+                style: Some(style), ..
+            }
+            | peel::Control::Button {
+                style: Some(style), ..
+            }) = control
+            else {
+                panic!("unstyled {key}")
+            };
+            assert_eq!(
+                style.text.foreground,
+                Some(peel::Rgb::from_hex(text[tone])),
+                "{key} at {width}"
+            );
+        }
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
 fn icon_only_project_picker_gives_the_title_space_without_shrinking_the_buttons() {
     let mut ui = sidebar(false);
     let name = "Review the fruit counter.";

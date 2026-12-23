@@ -97,9 +97,16 @@ impl Layout {
 }
 
 impl Sidebar {
+    fn sidebar_docked(&self, bounds: Rect) -> bool {
+        self.visible && bounds.width >= bruhs_models::logic::layout::SM_BREAKPOINT
+    }
+
+    pub(super) fn transcript_shift(&self, bounds: Rect, margin: u16) -> u16 {
+        u16::from(cfg!(target_os = "macos") && margin == 0 && self.sidebar_docked(bounds))
+    }
+
     pub(super) fn pane_width(&self, bounds: Rect) -> f64 {
-        let sidebar = if self.visible && bounds.width >= bruhs_models::logic::layout::SM_BREAKPOINT
-        {
+        let sidebar = if self.sidebar_docked(bounds) {
             super::tokens::SIDEBAR_WIDTH
         } else {
             0

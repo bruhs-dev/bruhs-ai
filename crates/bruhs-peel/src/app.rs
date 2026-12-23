@@ -633,6 +633,7 @@ impl App for Sidebar {
             let margin = self
                 .transcript_margin(pane_width)
                 .saturating_sub(if pane_review { 16 } else { 0 });
+            let shift = self.transcript_shift(bounds, margin);
             let transcript = document(
                 "reply",
                 if self.live.is_some() {
@@ -650,6 +651,7 @@ impl App for Sidebar {
                     margin.saturating_add(TRANSCRIPT_SIDE_PADDING),
                     TRANSCRIPT_TOP_PADDING,
                 )),
+                text_shift: shift,
                 search_match: self.find_match(found.as_ref()),
                 #[cfg(target_os = "macos")]
                 search_outline: self.find_outline(found.as_ref()),
@@ -659,7 +661,7 @@ impl App for Sidebar {
             });
             let transcript = match progress {
                 Some((footer, height)) => {
-                    transcript.scroll_footer(footer.padding_xy(margin, 0), height)
+                    transcript.scroll_footer(footer.padding_xy(margin + shift, 0), height)
                 }
                 None => transcript,
             };
@@ -730,17 +732,7 @@ impl App for Sidebar {
                 back
             }
         } else {
-            button(
-                "toggle",
-                if self.visible {
-                    "Hide sidebar"
-                } else {
-                    "Show sidebar"
-                },
-                Action::ToggleSidebar,
-            )
-            .width(122)
-            .icon(appearance::icon(icons::PANEL_LEFT, "").bytes)
+            self.sidebar_toggle()
         }];
         let crumbs = self.header_crumbs(current, pane_width);
         let stacked = if cfg!(target_os = "macos") {
@@ -852,9 +844,11 @@ impl App for Sidebar {
             controls.extend(steps);
         }
         let gap = if !compact && Self::project_icon_only(pane_width) {
-            2
+            0
         } else if small {
             3
+        } else if cfg!(target_os = "macos") {
+            7
         } else {
             8
         };

@@ -68,7 +68,7 @@ use peel::*;
 use std::collections::HashMap;
 
 const TRANSCRIPT_SIDE_PADDING: u16 = 11;
-const TRANSCRIPT_TOP_PADDING: u16 = 11;
+const TRANSCRIPT_TOP_PADDING: u16 = if cfg!(target_os = "macos") { 13 } else { 11 };
 const MODEL_LINE_MAX: u16 = 138;
 const SETTLE_WIDTH: u16 = 76;
 
