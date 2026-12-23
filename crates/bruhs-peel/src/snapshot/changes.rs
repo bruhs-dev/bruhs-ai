@@ -1,8 +1,12 @@
 use super::{History, Role, StoredMessage};
 use crate::{appearance, panel::Event, Action};
 use bruhs_ui::diff::{changed_file_count, changed_files, turn_label, ChangedFile, FILE_PREVIEW};
-use peel::{TextAction, TextBuffer};
+use peel::{Paragraph, TextAction, TextBuffer, TextDecoration};
 use std::{cell::OnceCell, rc::Rc, sync::Arc};
+
+const CARD_PADDING: u16 = 8;
+const CARD_RADIUS: u16 = 14;
+const CARD_ROW: u16 = 28;
 
 pub(super) type Links = Rc<[TextAction<Action>]>;
 
@@ -201,7 +205,7 @@ impl Change {
         };
         let theme = appearance::theme();
         let base = peel::TextStyle {
-            background: Some(theme.surface),
+            background: (!super::render::ICONS_DRAWN).then_some(theme.surface),
             ..appearance::small_label()
         };
         let ink = |rgb| peel::TextStyle {
@@ -220,10 +224,17 @@ impl Change {
             text.push_styled(&format!(" −{minus}"), ink(appearance::danger_text()));
         };
         text.push("\n\n");
-        text.set_paragraph(Some(peel::Paragraph {
-            line_height: 28,
-            ..Default::default()
-        }));
+        let shown = if !open {
+            0
+        } else if card.all {
+            files.len()
+        } else {
+            files.len().min(FILE_PREVIEW)
+        };
+        let folds = open && files.len() > FILE_PREVIEW;
+        let last = shown + usize::from(folds);
+        let row = |at| card_row(theme.surface, at == 0, at == last);
+        text.set_paragraph(Some(row(0)));
         let start = text.snapshot().utf16_len();
         text.push_styled(if open { "  ⌄  " } else { "  ›  " }, base);
         text.push_styled(&title, primary);
@@ -238,11 +249,9 @@ impl Change {
         text.push_styled("Open diff", primary);
         actions.push(link(text, at, "Open diff".into(), review()));
         if open {
-            for file in files
-                .iter()
-                .take(if card.all { files.len() } else { FILE_PREVIEW })
-            {
+            for (at, file) in files.iter().take(shown).enumerate() {
                 text.push_styled("\n", base);
+                text.set_paragraph(Some(row(at + 1)));
                 let at = text.snapshot().utf16_len();
                 text.push_styled(
                     if file.added { "  A  " } else { "  M  " },
@@ -259,18 +268,45 @@ impl Change {
                 counts(text, file.additions, file.deletions);
                 actions.push(link(text, at, format!("Open diff for {path}"), review()));
             }
-            if files.len() > FILE_PREVIEW {
+            if folds {
                 let label = if card.all {
                     "Show fewer files".into()
                 } else {
                     format!("Show {} more", files.len() - FILE_PREVIEW)
                 };
-                text.push_styled("\n  ", base);
+                text.push_styled("\n", base);
+                text.set_paragraph(Some(row(last)));
+                text.push_styled("  ", base);
                 let at = text.snapshot().utf16_len();
                 text.push_styled(&label, primary);
                 actions.push(link(text, at, label, action(CardAction::More)));
             }
         }
         text.set_paragraph(None);
+    }
+}
+
+fn card_row(fill: peel::Rgb, first: bool, last: bool) -> Paragraph {
+    let row = Paragraph {
+        line_height: CARD_ROW,
+        ..Paragraph::default()
+    };
+    if !super::render::ICONS_DRAWN {
+        return row;
+    }
+    Paragraph {
+        inset: CARD_PADDING,
+        end_inset: CARD_PADDING,
+        line_halves: CARD_ROW * 2,
+        before: if first { CARD_PADDING } else { 0 },
+        after: if last { CARD_PADDING } else { 0 },
+        decoration: Some(TextDecoration::Background {
+            color: fill,
+            radius: CARD_RADIUS,
+            padding_x: CARD_PADDING,
+            padding_y: CARD_PADDING,
+            border: Some(appearance::surface_ring(fill, 5)),
+        }),
+        ..row
     }
 }

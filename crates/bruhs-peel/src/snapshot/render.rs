@@ -408,8 +408,8 @@ impl History {
             let key = RowKey::Tool(index, at);
             let expandable = rows::tool_has_body(kind, call);
             let open = expandable && self.row_open(key, false);
-            let output = open.then(|| desktop_tool_body_text(call));
-            let output = output.filter(|text| !text.is_empty());
+            let output = open.then(|| tool_card::Body::of(call));
+            let output = output.filter(|body| !body.is_empty());
             let below = if output.is_some() {
                 BODY_BEFORE
             } else {
@@ -439,24 +439,32 @@ impl History {
                 let after = ROW_PADDING + row_after;
                 let reach = if last { ROW_PADDING } else { after };
                 if ICONS_DRAWN {
-                    let row = member(TOOL_LINE, 0, tool_card::AFTER + reach);
+                    let row = member(TOOL_LINE, 0, output.after() + reach);
                     let parts = tool_card::parts(call, &output, &prose, body(row, TOOL_BODY));
                     let count = parts.len();
                     for (at, part) in parts.into_iter().enumerate() {
                         let after = if at + 1 == count {
-                            tool_card::AFTER + after + end
+                            output.after() + after + end
                         } else {
                             0
                         };
-                        let (text, layout) = (part.text, part.layout);
-                        line(buffer, actions, text, part.style, layout, None, after);
+                        let mut runs = part.runs.iter();
+                        if let Some((text, style)) = runs.next() {
+                            line(buffer, actions, text, *style, part.layout, None, after);
+                        }
+                        for (text, style) in runs {
+                            buffer.push_styled(text, *style);
+                        }
                     }
                     continue;
                 }
+                let tool_card::Body::Text(output) = &output else {
+                    continue;
+                };
                 line(
                     buffer,
                     actions,
-                    &output,
+                    output,
                     TextStyle {
                         font: prose.code,
                         ..detail
@@ -753,7 +761,7 @@ const TRANSCRIPT_PROSE_INSET: u16 = appearance::TRANSCRIPT_PROSE_INSET;
 const ACTIVITY_INSET: u16 = TRANSCRIPT_PROSE_INSET + 1;
 const ACTIVITY_NEST: u16 = 9;
 const GROUP_NEST: u16 = 19;
-const ICONS_DRAWN: bool = cfg!(target_os = "macos");
+pub(super) const ICONS_DRAWN: bool = cfg!(target_os = "macos");
 const ICON_SIZE: u16 = 14;
 const ICON_GAP: u16 = 11;
 const ICON_ROOM: u16 = 28;
