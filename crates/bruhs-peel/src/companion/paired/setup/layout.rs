@@ -1,5 +1,7 @@
+use super::super::linked::Review;
 use super::{Action, Event, Page, Route, Setup, Source};
 use crate::appearance;
+use bruhs_models::num::ToIntSaturating;
 use bruhs_ui::{text::Prose, tokens::ThemeMode};
 use peel::*;
 
@@ -15,39 +17,84 @@ fn centered(view: View<Action>) -> View<Action> {
     row([spacer(), view, spacer()]).gap(0)
 }
 
-struct Style(Prose);
+struct Style {
+    prose: Prose,
+    scale: f64,
+    width: f64,
+}
 
 impl Style {
+    fn scaled(&self, size: u16) -> u16 {
+        (f64::from(size) * self.scale.min(2.2))
+            .round()
+            .to_u16_saturating()
+    }
+
+    fn lines(&self, style: TextStyle, text: &str, width: f64) -> u16 {
+        let width = (width - 3.).max(1.);
+        style
+            .wrapped_lines(text, width, 32)
+            .and_then(|n| u16::try_from(n).ok())
+            .unwrap_or_else(|| {
+                crate::companion::conversation::review_lines(text, width, style.size, 32)
+            })
+    }
+
+    fn body(&self) -> TextStyle {
+        self.text(3, (15. * self.scale).ceil().to_u16_saturating())
+    }
+
+    fn body_height(&self, text: &str, width: f64, height: u16) -> u16 {
+        if self.scale <= 1. {
+            return height;
+        }
+        let lines = self.lines(self.body(), text, width);
+        (f64::from(lines) * 22.5 * self.scale)
+            .ceil()
+            .to_u16_saturating()
+    }
+
     fn text(&self, index: usize, size: u16) -> TextStyle {
         TextStyle {
             size,
-            foreground: Some(Rgb::from_hex(self.0.palette.text[index])),
-            ..self.0.body
+            foreground: Some(Rgb::from_hex(self.prose.palette.text[index])),
+            ..self.prose.body
         }
     }
 
     fn title(&self, title: &'static str) -> View<Action> {
+        let text = TextStyle {
+            font: self.prose.heading,
+            ..self.text(0, self.scaled(24))
+        };
+        let height = if self.scale > 1. {
+            self.lines(text, title, self.width) * (text.size * 5 / 4 + 1)
+        } else {
+            30
+        };
         heading("setup-title", title)
-            .height(30)
+            .height(height)
             .control_style(ControlStyle {
-                text: TextStyle {
-                    font: self.0.heading,
-                    ..self.text(0, 24)
-                },
+                text,
                 centered: true,
+                wrap_label: true,
                 ..Default::default()
             })
     }
 
     fn step(&self, number: Key, id: Key, text: &str, strong: &[&str], height: u16) -> View<Action> {
+        let side = self.scaled(24);
+        let height = self
+            .body_height(text, self.width - f64::from(side) - 21., height)
+            .max(side);
         let marker = label(number, number)
-            .width(24)
-            .height(24)
+            .width(side)
+            .height(side)
             .control_style(ControlStyle {
-                text: self.text(0, 13),
+                text: self.text(0, self.scaled(13)),
                 centered: true,
-                radius: 12,
-                fill: Some(Rgb::from_hex(self.0.palette.surface[2])),
+                radius: side / 2,
+                fill: Some(Rgb::from_hex(self.prose.palette.surface[2])),
                 ..Default::default()
             });
         let mut content = TextBuffer::default();
@@ -58,7 +105,7 @@ impl Style {
             content.push_styled(
                 phrase,
                 TextStyle {
-                    font: self.0.strong,
+                    font: self.prose.strong,
                     ..self.text(0, 15)
                 },
             );
@@ -68,8 +115,8 @@ impl Style {
         let message = rich_label(id, content.snapshot())
             .height(height)
             .control_style(ControlStyle {
-                text: self.text(3, 15),
-                line_height: Some(22.5),
+                text: self.body(),
+                line_height: Some(22.5 * self.scale),
                 ..Default::default()
             });
         row([
@@ -92,44 +139,64 @@ impl Style {
         primary: bool,
     ) -> View<Action> {
         let trailing = key == "advanced";
+        let mut size = self.scaled(13);
+        while size > 13
+            && f64::from(appearance::small_action_width(title, size) + size + 24) > self.width
+        {
+            size -= 1;
+        }
         let text = if primary {
             TextStyle {
-                foreground: Some(Rgb::from_hex(self.0.palette.surface[0])),
-                ..self.text(0, 13)
+                foreground: Some(Rgb::from_hex(self.prose.palette.surface[0])),
+                ..self.text(0, size)
             }
         } else {
-            self.text(if trailing { 3 } else { 2 }, 13)
+            self.text(if trailing { 3 } else { 2 }, size)
         };
         button(key, title, action(event))
-            .height(44)
+            .height((size * 2 + 8).max(44))
             .control_style(ControlStyle {
                 text,
                 image: Some(icon),
+                svg_size: (self.scale > 1.).then_some(size),
                 trailing,
                 radius: 8,
-                fill: primary.then(|| Rgb::from_hex(self.0.palette.accent[4])),
+                fill: primary.then(|| Rgb::from_hex(self.prose.palette.accent[4])),
                 ..Default::default()
             })
     }
 
-    fn intro(&self, bounds: Rect) -> View<Action> {
+    fn intro(&self, bounds: Rect, review: Option<&Review>) -> View<Action> {
+        let caption_text = if review.is_some() {
+            "Connect the computer for this linked draft."
+        } else {
+            "Follow threads and reply from your phone."
+        };
+        let read = |source| {
+            review.map_or(Setup::Read(source), |review| {
+                Setup::ReadLinked(review.key(), source)
+            })
+        };
         let narrow = bounds.width < 365.;
         let extra: f64 = if narrow { 67. } else { 0. };
-        let compact = bounds.height < (651. + extra).max(692_f64);
+        let compact = self.scale > 1. || bounds.height < (651. + extra).max(692_f64);
         let gap = if compact { 20 } else { 36 };
         let step_gap = if compact { 12 } else { 18 };
-        let scroll = bounds.height < 439. + extra || bounds.width < 320.;
+        let scroll = self.scale <= 1. && (bounds.height < 439. + extra || bounds.width < 320.);
         let mut views = Vec::new();
         if scroll {
             let mut guide = TextBuffer::default();
             guide.push_styled(
                 "Connect to Bruhs\n",
                 TextStyle {
-                    font: self.0.heading,
+                    font: self.prose.heading,
                     ..self.text(0, 20)
                 },
             );
-            guide.push_styled(&format!("Follow threads and reply from your phone.\n\n1. {WIFI}\n\n2. {SHARING}\n\n3. {ACCESS}"), self.text(3,15));
+            guide.push_styled(
+                &format!("{caption_text}\n\n1. {WIFI}\n\n2. {SHARING}\n\n3. {ACCESS}"),
+                self.text(3, 15),
+            );
             views.push(document(
                 "pairing-guide",
                 "Setup instructions",
@@ -153,19 +220,25 @@ impl Style {
             {
                 let mut caption = TextBuffer::default();
                 caption.push_styled(
-                    "Follow threads and reply\nfrom your phone.",
+                    if review.is_some() || self.scale > 1. {
+                        caption_text
+                    } else {
+                        "Follow threads and reply\nfrom your phone."
+                    },
                     self.text(3, 15),
                 );
+                let width = self.width.min(276.);
+                let height = self.body_height(caption_text, width, 45);
                 let caption = rich_label("setup-caption", caption.snapshot())
-                    .width(276)
-                    .height(45)
+                    .width(width.to_u16_saturating())
+                    .height(height)
                     .control_style(ControlStyle {
-                        text: self.text(3, 15),
+                        text: self.body(),
                         centered: true,
-                        line_height: Some(22.5),
+                        line_height: Some(22.5 * self.scale),
                         ..Default::default()
                     });
-                views.extend([spacer().height(10), centered(caption).height(45)]);
+                views.extend([spacer().height(10), centered(caption).height(height)]);
             }
             {
                 views.extend([
@@ -201,7 +274,7 @@ impl Style {
             self.control(
                 "scan",
                 "Scan QR code",
-                Setup::Read(Source::Scan),
+                read(Source::Scan),
                 asset!("camera"),
                 true,
             ),
@@ -209,23 +282,43 @@ impl Style {
             self.control(
                 "paste",
                 "Paste pairing link",
-                Setup::Read(Source::Paste),
+                read(Source::Paste),
                 asset!("copy"),
                 false,
             ),
             spacer().height(6),
-            self.control(
-                "advanced",
-                "Advanced",
-                Setup::Advanced,
-                asset!("chevron-right"),
-                false,
-            ),
+            if let Some(review) = review {
+                button(
+                    "dismiss-link",
+                    "Cancel",
+                    Action::Connection(review.dismiss()),
+                )
+                .height((self.scaled(13) * 2 + 8).max(44))
+                .control_style(ControlStyle {
+                    text: self.text(3, self.scaled(13)),
+                    ..Default::default()
+                })
+            } else {
+                self.control(
+                    "advanced",
+                    "Advanced",
+                    Setup::Advanced,
+                    asset!("chevron-right"),
+                    false,
+                )
+            },
         ]);
         if !scroll {
             views.push(spacer());
         }
-        column(views).gap(0)
+        let guide = column(views).gap(0);
+        if self.scale > 1. {
+            guide
+                .scroll_y_fit("pairing-setup")
+                .scroll_label("Connect to Bruhs")
+        } else {
+            guide
+        }
     }
 }
 
@@ -235,11 +328,45 @@ pub(super) fn screen(
     bounds: Rect,
     tasks: bool,
     relay: bool,
+    review: Option<&Review>,
+    scale: f64,
 ) -> View<Action> {
-    let style = Style(appearance::prose_for(mode));
+    let style = Style {
+        prose: appearance::prose_for(mode),
+        scale: if matches!(page, Page::Intro | Page::Review(_) | Page::Incoming(_)) {
+            scale.clamp(1., 3.5)
+        } else {
+            1.
+        },
+        width: (bounds.width.min(488.) - 32.).max(1.),
+    };
     let back = || button("back", "Back", action(Setup::Back)).height(44);
     let pane = match page {
-        Page::Intro => style.intro(bounds),
+        Page::Intro => {
+            if let Some(back) = review.and_then(Review::back) {
+                let size = style.scaled(14);
+                let height = (size * 2).max(44);
+                let area = Rect {
+                    height: (bounds.height - f64::from(height)).max(0.),
+                    ..bounds
+                };
+                column([
+                    button("choose-another", "Back", back)
+                        .height(height)
+                        .control_style(ControlStyle {
+                            text: style.text(2, size),
+                            leading: true,
+                            image: Some(asset!("chevron-left")),
+                            svg_size: Some(size),
+                            ..Default::default()
+                        }),
+                    style.intro(area, review),
+                ])
+                .gap(0)
+            } else {
+                column([style.intro(bounds, review)]).gap(0)
+            }
+        }
         Page::Reading => column([back(), heading("reading", "Reading pairing link…")]),
         Page::TaskAddress(address) => column([
             back(),

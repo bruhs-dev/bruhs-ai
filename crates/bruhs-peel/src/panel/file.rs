@@ -17,11 +17,19 @@ use std::{
 };
 
 pub(crate) struct Attachment {
-    pub thread: u64,
-    pub root: String,
-    pub message: usize,
-    pub at: usize,
-    pub file: UploadedFile,
+    thread: u64,
+    root: String,
+    origin: Origin,
+    file: UploadedFile,
+}
+
+enum Origin {
+    Sent {
+        message: usize,
+        at: usize,
+    },
+    #[cfg(target_os = "macos")]
+    Draft(peel::ButtonBinding),
 }
 
 pub(super) enum OpenFile {
@@ -46,11 +54,53 @@ impl OpenFile {
 }
 
 impl Attachment {
+    pub(crate) fn sent(
+        thread: u64,
+        root: String,
+        message: usize,
+        at: usize,
+        file: UploadedFile,
+    ) -> Self {
+        Self {
+            thread,
+            root,
+            origin: Origin::Sent { message, at },
+            file,
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    pub(crate) fn draft(
+        thread: &crate::Thread,
+        binding: &peel::ButtonBinding,
+        file: &UploadedFile,
+    ) -> Self {
+        Self {
+            thread: thread.key,
+            root: thread.reply.project_path().to_owned(),
+            origin: Origin::Draft(binding.clone()),
+            file: file.clone(),
+        }
+    }
+
     fn current(&self, sidebar: &Sidebar) -> bool {
         let thread = &sidebar.threads[&sidebar.current];
         thread.key == self.thread
             && thread.reply.project_path() == self.root
-            && thread.reply.attachment(self.message, self.at) == Some(&self.file)
+            && match &self.origin {
+                Origin::Sent { message, at } => {
+                    thread.reply.attachment(*message, *at) == Some(&self.file)
+                }
+                #[cfg(target_os = "macos")]
+                Origin::Draft(binding) => {
+                    sidebar.panel.available()
+                        && sidebar
+                            .live
+                            .as_ref()
+                            .is_some_and(|live| live.store.is_some())
+                        && thread.files.ready_copy(binding) == Some(&self.file)
+                }
+            }
     }
 }
 
@@ -178,9 +228,9 @@ impl Sidebar {
             || self.dock.open()
             || self.prompts.is_open()
             || !link.current(self)
-            || !self.threads[&self.current].reply.actions().iter().any(|a| {
+            || (matches!(link.origin, Origin::Sent { .. }) && !self.threads[&self.current].reply.actions().iter().any(|a| {
                 matches!(&a.action, Action::Panel(Event::Attachment(current)) if Arc::ptr_eq(current, &link))
-            })
+            }))
         {
             return;
         }
@@ -286,6 +336,10 @@ impl Attachment {
         let path = Path::new(&file.path);
         if path.is_absolute() && store.is_some_and(|store| store.accepts(file)) {
             return service.read("", Read::Upload(file.path.clone()));
+        }
+        #[cfg(target_os = "macos")]
+        if matches!(self.origin, Origin::Draft(_)) {
+            return Err("This file is missing or outside Bruhs storage.".into());
         }
         let checkout = checkout?;
         let root = Path::new(&self.root);

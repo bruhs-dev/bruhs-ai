@@ -16,7 +16,10 @@ pub(super) fn snapshot(mut workspace: Value) -> Session<crate::Sidebar> {
 }
 
 pub(super) fn assert_palette(ui: &Session<impl App>, family: ThemeFamily, mode: ThemeMode) {
-    let palette = family.palette(mode);
+    assert_colors(ui, family.palette(mode), mode);
+}
+
+fn assert_colors(ui: &Session<impl App>, palette: &bruhs_ui::tokens::Palette, mode: ThemeMode) {
     let theme = ui.model().theme().unwrap();
     assert_eq!(theme.dark, mode == ThemeMode::Dark);
     assert_eq!(theme.window, Rgb::from_hex(palette.surface[0]));
@@ -98,7 +101,13 @@ fn live_desktop_uses_the_supplied_appearance_for_the_composer() {
     .unwrap();
     let mut ui = Session::new(app, 1280., 740.);
     assert!(ui.input("draft", Input::Edit("Preview".into())));
-    assert_palette(&ui, ThemeFamily::Grove, ThemeMode::Light);
+    let mut palette = *ThemeFamily::Grove.palette(ThemeMode::Light);
+    if cfg!(target_os = "macos") {
+        palette.surface[..2].copy_from_slice(&[0xf9f6f2, 0xfaf8f5]);
+        palette.accent[4] = 0x2e3e15;
+        palette.text[0] = 0x100d0a;
+    }
+    assert_colors(&ui, &palette, ThemeMode::Light);
 }
 
 #[test]
@@ -708,4 +717,70 @@ fn settings_palette_editor_previews_real_colors_without_persisting_the_cancelled
     assert!(
         matches!(&ui.node("draft").unwrap().control,Control::Editor{value,..} if value=="Keep the plan 🍊")
     );
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn contrast_keeps_custom_themes_isolated_and_never_retones_the_previous_frame() {
+    let launch = |contrast| {
+        Desktop::from_saved(&json!({"scheme":"dark","contrast":contrast})).with_custom_themes(Some(
+            json!({"dark":"sky","themes":[{
+                "bruhs-theme":1,"id":"sky","name":"Sky","modes":{"dark":{
+                    "canvas":"#101010","sidebar":"#112233","text":"#ffffff"
+                }}
+            }]}),
+        ))
+    };
+    use super::Desktop;
+    let dark = launch(200);
+    let standard = launch(100);
+    let light = launch(50);
+    assert_eq!(dark.palette.surface[0], 0x020202);
+    assert_eq!(light.palette.surface[0], 0x2d2d2d);
+    assert_eq!(standard.palette.surface[0], 0x101010);
+    assert_eq!(dark.palette, launch(255).palette);
+    assert_eq!(light.palette, launch(0).palette);
+    for scene in [dark, light, standard, dark] {
+        let _active = scene.enter();
+        assert_eq!(scene.sidebar, Some(Rgb(17, 34, 51)));
+        assert_eq!(
+            super::theme().window,
+            Rgb::from_hex(scene.palette.surface[0])
+        );
+        assert_eq!(scene.palette.text[0], 0xffffff);
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn contrast_percentage_editor_accepts_saved_intermediate_values_and_blocks_stale_steps() {
+    let mut ui = snapshot(json!({"appearance":{"scheme":"dark","contrast":112}}));
+    let original = ui.model().theme().unwrap().window;
+    assert!(ui.shortcut(peel::Shortcut::character(',', false, false), Some("draft")));
+    let value =
+        |ui: &Session<crate::Sidebar>| ui.node("contrast-value").unwrap().control.name().to_owned();
+    assert_eq!(value(&ui), "112%");
+    let Control::Button { action, .. } = &ui.node("contrast-more").unwrap().control else {
+        panic!("contrast control")
+    };
+    let stale = action.clone();
+    assert!(ui.input("contrast-value", Input::Activate));
+    assert!(ui.input("theme-choices", Input::Cancel));
+    assert_eq!(ui.take_focus(), Some("contrast-value"));
+    assert_eq!(ui.model().theme().unwrap().window, original);
+    assert!(ui.input("contrast-more", Input::Activate));
+    assert_eq!(value(&ui), "115%");
+    for (index, key, display) in [(0, "contrast-less", "50%"), (30, "contrast-more", "200%")] {
+        assert!(ui.input("contrast-value", Input::Activate));
+        assert!(ui.input("theme-choices", Input::Open(index)));
+        assert_eq!(value(&ui), display);
+        assert!(matches!(
+            &ui.node(key).unwrap().control,
+            Control::Button { enabled: false, .. }
+        ));
+    }
+    assert!(ui.input("contrast-reset", Input::Activate));
+    assert!(ui.input("settings-close", Input::Activate));
+    ui.dispatch(stale);
+    assert_eq!(ui.model().theme().unwrap().window, Rgb::from_hex(0x141210));
 }

@@ -16,6 +16,17 @@ thread_local! {
 
 const PATCH: &str = "diff --git a/trees.txt b/trees.txt\n--- a/trees.txt\n+++ b/trees.txt\n@@ -1 +1,2 @@\n-apple\n+cherry\n+plum\n";
 
+fn dense() -> bool {
+    std::env::args().any(|arg| arg == "--dense-diff")
+}
+
+fn source() -> String {
+    if !dense() {
+        return PATCH.into();
+    }
+    format!("diff --git a/trees.txt b/trees.txt\n--- a/trees.txt\n+++ b/trees.txt\n@@ -1,199 +1,199 @@\n{} unchanged\n","-apple\n+cherry\n".repeat(198))
+}
+
 pub(super) fn connection() -> Connection {
     let mut host = read_only();
     host.device.scopes.insert(MobileScope::Diff);
@@ -30,7 +41,7 @@ pub(super) fn connection() -> Connection {
         ));
         Ok(Data::Text(MobileTextPage {
             revision: "orchard".into(),
-            text: PATCH.into(),
+            text: source(),
             offset: 0,
             next_offset: None,
             source_truncated: false,
@@ -42,7 +53,7 @@ pub(super) fn connection() -> Connection {
 pub(super) fn check(root: &UIView) -> Option<&'static str> {
     let capture = std::env::args().any(|arg| arg == "--capture-diff");
     if control(root, "directory").is_some() {
-        if capture {
+        if capture || peel::ios_text_scale() >= 2. {
             let table = control(root, "results")?
                 .downcast::<UITableView>()
                 .expect("threads");
@@ -82,10 +93,19 @@ pub(super) fn check(root: &UIView) -> Option<&'static str> {
     {
         return None;
     }
+    let dense = dense();
     for (key, visible, spoken) in [
         ("diff-totals", "On this page", "On this page"),
-        ("diff-added", "+2", "2 added"),
-        ("diff-removed", "−1", "1 removed"),
+        (
+            "diff-added",
+            if dense { "+198" } else { "+2" },
+            if dense { "198 added" } else { "2 added" },
+        ),
+        (
+            "diff-removed",
+            if dense { "−198" } else { "−1" },
+            if dense { "198 removed" } else { "1 removed" },
+        ),
     ] {
         let value = control(root, key)?
             .downcast::<UILabel>()
@@ -158,21 +178,55 @@ pub(super) fn check(root: &UIView) -> Option<&'static str> {
         .iter()
         .filter_map(|v| v.downcast::<UIImageView>().ok())
         .any(|v| v.image().is_some() && v.bounds().size.width == 16.);
-    assert!(icon, "missing file icon");
     let frame = patch.bounds().size;
     let fitted = patch.sizeThatFits(frame).height.ceil();
-    assert_eq!(frame.height, fitted, "diff did not fit its content");
-    println!(
-        "DIFF_BODY frame={:?} icon={icon}, text={body:?}",
-        patch.frame()
-    );
-    assert_eq!(
-        body,
-        "trees.txt\n@@ -1 +1,2 @@\n1\t-apple\n1\t+cherry\n2\t+plum"
-    );
+    if dense {
+        assert!(
+            body.starts_with("diff --git a/trees.txt b/trees.txt"),
+            "dense diff lost raw file headers"
+        );
+        assert_eq!(body, source());
+        assert!(!icon && fitted > frame.height);
+        let mut offset = patch.contentOffset();
+        let mut last = f64::INFINITY;
+        for _ in 0..3 {
+            offset.y = patch.contentSize().height - frame.height;
+            patch.setContentOffset(offset);
+            patch.layoutIfNeeded();
+            last = patch.caretRectForPosition(&patch.endOfDocument()).origin.y
+                - patch.contentOffset().y;
+            if (0. ..=frame.height + 1.).contains(&last) {
+                break;
+            }
+        }
+        assert!(
+            (0. ..=frame.height + 1.).contains(&last),
+            "last diff line is inaccessible"
+        );
+        patch.setContentOffset(Default::default());
+        patch.layoutIfNeeded();
+        println!(
+            "DENSE_DIFF height={fitted} last={last} viewport={} bytes={}",
+            frame.height,
+            body.len()
+        );
+    } else {
+        assert!(icon, "missing file icon");
+        assert_eq!(frame.height, fitted, "diff did not fit its content");
+        println!(
+            "DIFF_BODY frame={:?} icon={icon}, text={body:?}",
+            patch.frame()
+        );
+        assert_eq!(
+            body,
+            "trees.txt\n@@ -1 +1,2 @@\n1\t-apple\n1\t+cherry\n2\t+plum"
+        );
+    }
 
     if COPIED.get().is_none() {
-        let first = patch.beginningOfDocument();
+        let first = patch
+            .positionFromPosition_offset(&patch.beginningOfDocument(), if dense { 13 } else { 0 })
+            .expect("start of filename");
         let end = patch
             .positionFromPosition_offset(&first, 9)
             .expect("end of filename");
@@ -198,7 +252,7 @@ pub(super) fn check(root: &UIView) -> Option<&'static str> {
             UIPasteboard::removePasteboardWithName(&board.name());
             text
         };
-        assert_eq!(copied, PATCH);
+        assert_eq!(copied, source());
         assert_eq!(selected(), "trees.txt");
         assert_eq!(
             copy.accessibilityLabel(mtm)
@@ -210,5 +264,9 @@ pub(super) fn check(root: &UIView) -> Option<&'static str> {
         return None;
     }
     println!("DIFF_COPY matched=true expired=true");
-    Some("paired-diff")
+    Some(if dense {
+        "paired-diff-dense"
+    } else {
+        "paired-diff"
+    })
 }

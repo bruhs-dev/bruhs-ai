@@ -855,3 +855,192 @@ fn keyboard_reload_button_reads_current_file_without_writes_and_preserves_filter
         matches!(&ui.node("keyboard-key").unwrap().control,peel::Control::Field{value,..} if value=="mod+shift+o")
     );
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn keyboard_keycap_records_only_the_pressed_alternative_and_retains_its_condition() {
+    let disk = Arc::new(Disk::default());
+    let mut ui = with_disk(disk.clone());
+    let mut rules = default_keybindings();
+    let index = rules
+        .iter()
+        .position(|r| r.command == "sidebar.toggle")
+        .unwrap();
+    let mut extra = rules[index].clone();
+    extra.key = "mod+r".into();
+    extra.when = Some("composerFocus && !turnRunning".into());
+    rules.push(extra.clone());
+    disk.edit(rules.clone());
+    ui.dispatch(change(Edit::Poll));
+    settle(&mut ui);
+    assert!(ui.input(FILTER, Input::Edit("Toggle sidebar".into())));
+    assert!(
+        ui.input(LIST, Input::ContextMenu(index as u64, "keyboard-capture-2")),
+        "second keycap must record the second shortcut"
+    );
+    assert_eq!(ui.take_focus(), Some(RECORD));
+    assert!(ui.shortcut(Shortcut::character('y', true, false), Some(RECORD)));
+    assert!(ui.input("keyboard-save", Input::Activate));
+    settle(&mut ui);
+    extra.key = "mod+shift+y".into();
+    *rules.last_mut().unwrap() = extra;
+    assert_eq!(disk.contents().as_ref(), Some(&rules));
+    assert!(ui.input(
+        LIST,
+        Input::ContextMenu(index as u64, "keyboard-menu-remove-2")
+    ));
+    settle(&mut ui);
+    assert_eq!(disk.contents(), Some(default_keybindings()));
+}
+
+#[test]
+fn keyboard_recording_is_suspended_while_the_condition_field_has_focus() {
+    let mut ui = page();
+    find(&mut ui, "Toggle sidebar");
+    assert!(ui.input(RECORD, Input::Activate));
+    assert!(
+        !ui.shortcut(
+            Shortcut::character('a', false, false),
+            Some("keyboard-when")
+        ),
+        "editing the condition must not record Select All"
+    );
+    assert!(!ui.input("keyboard-save", Input::Activate));
+    assert!(ui.shortcut(Shortcut::character('r', false, false), Some(RECORD)));
+}
+
+#[test]
+fn keyboard_outside_edits_invalidate_pending_removal_from_the_old_menu() {
+    let disk = Arc::new(Disk::default());
+    let mut ui = with_disk(disk.clone());
+    let mut rules = default_keybindings();
+    let index = rules
+        .iter()
+        .position(|r| r.command == "sidebar.toggle")
+        .unwrap();
+    let peel::Control::List {
+        context: Some(choose),
+        ..
+    } = &ui.node(LIST).unwrap().control
+    else {
+        panic!("menu")
+    };
+    let pending = choose(index as u64, "keyboard-menu-remove-1");
+    rules[index].key = "mod+shift+y".into();
+    disk.edit(rules.clone());
+    ui.dispatch(change(Edit::Poll));
+    settle(&mut ui);
+    ui.dispatch(pending);
+    settle(&mut ui);
+    assert!(
+        disk.saved.lock().unwrap().is_empty(),
+        "a stale menu must not remove the replacement shortcut"
+    );
+    assert_eq!(ui.model().keybindings.rules.as_ref(), &rules);
+}
+
+#[cfg(target_os = "macos")]
+fn editable_chat() -> Session<Sidebar> {
+    let data = br#"{"threads":[{"id":"t","title":"Title","project_name":"","messages":[]}]}"#;
+    let model = crate::snapshot::decode(data, crate::EpochMs::now()).unwrap();
+    Session::new(model, 1280., 740.)
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn keyboard_records_slash_before_settings_search_and_uses_the_matching_rule_only_outside_text() {
+    let mut ui = editable_chat();
+    assert!(ui.input("settings", Input::Activate));
+    assert!(ui.input(LINK, Input::Activate));
+    find(&mut ui, "Toggle sidebar");
+    assert!(ui.input("keyboard-add", Input::Activate));
+    assert!(ui.input(RECORD, Input::Activate));
+    assert!(ui.character('/', Some(RECORD)));
+    assert_eq!(
+        ui.take_focus(),
+        Some("keyboard-when"),
+        "the recorder must handle slash before Settings search"
+    );
+    assert!(ui.input(
+        "keyboard-when",
+        Input::Edit("composerDraft && !editableFocus".into())
+    ));
+    assert!(ui.input("keyboard-save", Input::Activate));
+    assert!(ui.input("settings-close", Input::Activate));
+    let _ = ui.take_focus();
+    assert!(ui.model().threads[&ui.model().current].draft.is_empty());
+    assert!(ui.character('/', None));
+    assert_eq!(ui.take_focus(), Some("draft"));
+    assert!(ui.input("draft", Input::Edit("Keep this 🍊".into())));
+    assert!(!ui.character('/', Some("draft")));
+    assert!(!ui.character('/', Some("filter")));
+    assert!(ui.node("threads").is_some());
+    assert!(ui.character('/', None));
+    assert!(ui.node("threads").is_none());
+    assert!(ui.character('/', None));
+    assert!(ui.node("threads").is_some());
+    assert_eq!(
+        ui.model().threads[&ui.model().current].draft,
+        "Keep this 🍊"
+    );
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn keyboard_unmodified_palette_binding_keeps_text_and_respects_context_after_reload() {
+    let disk = Arc::new(Disk::default());
+    let mut ui = with_disk(disk.clone());
+    let mut rules = default_keybindings();
+    rules.push(Keybinding {
+        command: "command.palette".into(),
+        key: "g".into(),
+        when: Some("isDesktop && !editableFocus".into()),
+    });
+    disk.edit(rules);
+    ui.dispatch(change(Edit::Poll));
+    settle(&mut ui);
+    assert!(ui.input("settings-close", Input::Activate));
+    assert!(!ui.character('g', Some("draft")));
+    assert!(!ui.character('g', Some("filter")));
+    assert!(
+        ui.character('g', Some("threads")),
+        "a matching unmodified key should open the palette"
+    );
+    assert!(ui.node("command-query").is_some());
+    assert!(!ui.character('g', Some("command-query")));
+    assert!(ui.input("command-query", Input::Cancel));
+    assert_eq!(ui.take_focus(), Some("threads"));
+    disk.edit(default_keybindings());
+    ui.dispatch(change(Edit::Poll));
+    settle(&mut ui);
+    assert!(!ui.character('g', Some("threads")));
+    assert!(disk.saved.lock().unwrap().is_empty());
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn keyboard_palette_chords_leave_the_project_chooser_open_and_preserve_its_query() {
+    let mut ui = editable_chat();
+    assert!(ui.input("draft", Input::Edit("Keep my draft".into())));
+    assert!(ui.input("choose", Input::Activate));
+    assert!(ui.input("project-filter", Input::Edit("orchard".into())));
+    assert!(
+        !ui.shortcut(
+            Shortcut::character('k', false, false),
+            Some("project-filter")
+        ),
+        "palette chord must not dismiss the project chooser"
+    );
+    assert!(
+        matches!(&ui.node("project-filter").unwrap().control, peel::Control::Field{value,..} if value == "orchard")
+    );
+    assert!(!ui.shortcut(
+        Shortcut::character('b', false, false),
+        Some("project-filter")
+    ));
+    assert!(ui.input("project-filter", Input::Cancel));
+    assert_eq!(
+        ui.model().threads[&ui.model().current].draft,
+        "Keep my draft"
+    );
+}

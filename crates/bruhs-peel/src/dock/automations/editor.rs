@@ -132,6 +132,13 @@ impl Editor {
         }
     }
 
+    pub(super) fn bind_routine(&mut self, owner: &ReactiveAgent) {
+        self.locked = true;
+        self.model.clone_from(&owner.model);
+        self.original.agent.clone_from(owner);
+        self.original.subscription.agent_id.clone_from(&owner.id);
+        self.prompt.clear();
+    }
     pub fn schedule(&self) -> &str {
         match self.timing {
             Timing::Every => &self.interval,
@@ -212,7 +219,9 @@ impl Editor {
         let mut task = self.original.clone();
         let title = self.title.trim().to_owned();
         if self.new {
-            task.agent.name.clone_from(&title);
+            if !self.locked {
+                task.agent.name.clone_from(&title);
+            }
             task.source.name.clone_from(&title);
         }
         if self.locked {

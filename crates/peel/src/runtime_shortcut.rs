@@ -68,6 +68,16 @@ impl<M: App> Session<M> {
         selection: &dyn Fn(Key) -> Option<Range<usize>>,
     ) -> Option<ShortcutPress<M::Action>> {
         let focus = key.and_then(|key| self.node(key)).map(ShortcutFocus::from);
+        if let Some(Control::Field {
+            enabled: true,
+            field_keys,
+            ..
+        }) = key.and_then(|key| self.node(key)).map(|node| &node.control)
+        {
+            if let Some((_, action)) = field_keys.iter().find(|(bound, _)| *bound == shortcut) {
+                return Some(ShortcutPress::Action(action.clone()));
+            }
+        }
         let vertical = matches!(shortcut.key, ShortcutKey::Up | ShortcutKey::Down);
         if !shortcut.primary
             && !matches!(shortcut.key, ShortcutKey::Function(_))
@@ -87,6 +97,23 @@ impl<M: App> Session<M> {
                 .dismiss_shortcut(shortcut, focus)
                 .then(|| ShortcutPress::Action(dismiss.clone()))
         })
+    }
+
+    #[cfg(all(feature = "native", target_os = "macos"))]
+    pub(crate) fn control_return(&mut self, focus: Option<Key>, repeat: bool) -> bool {
+        if self.dialog.is_some() {
+            return false;
+        }
+        let Some(action) = focus
+            .and_then(|key| self.node(key))
+            .and_then(|node| self.model.control_return(node.key))
+        else {
+            return false;
+        };
+        if !repeat && self.pressed.is_none() {
+            self.dispatch(action);
+        }
+        true
     }
 
     /// Simulate a tap, with the caret at the end for headless editors.
@@ -189,5 +216,22 @@ impl<M: App> Session<M> {
         };
         self.dispatch(action);
         true
+    }
+}
+
+impl Shortcut {
+    /// Construct a primary shortcut, normalizing shifted letters and brackets.
+    pub fn character(ch: char, shift: bool, alt: bool) -> Self {
+        let key = match ch {
+            '{' if shift => '[',
+            '}' if shift => ']',
+            _ => ch.to_ascii_lowercase(),
+        };
+        Self {
+            primary: true,
+            key: ShortcutKey::Character(key),
+            shift,
+            alt,
+        }
     }
 }

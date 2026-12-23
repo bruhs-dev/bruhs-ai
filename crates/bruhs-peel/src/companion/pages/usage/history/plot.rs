@@ -2,16 +2,17 @@ use super::*;
 #[cfg(test)]
 mod tests;
 
-pub(super) fn exact(n: u64) -> String {
-    let digits = n.to_string();
-    let mut out = String::new();
-    for (i, c) in digits.chars().enumerate() {
-        if i > 0 && (digits.len() - i).is_multiple_of(3) {
-            out.push(',');
-        }
-        out.push(c);
-    }
-    out
+pub(super) use crate::usage_plot::exact;
+use crate::usage_plot::{point_text, value};
+fn series_paths(
+    s: &Style,
+    data: &MobileUsageHistory,
+    cost: bool,
+    max: f64,
+    size: (u16, u16),
+    selected: Option<usize>,
+) -> Drawing {
+    crate::usage_plot::series_paths(&s.chart_colors(), data, cost, max, size, selected)
 }
 
 fn change(event: DrawEvent) -> Option<Action> {
@@ -25,27 +26,6 @@ fn change(event: DrawEvent) -> Option<Action> {
         _ => return None,
     };
     Some(Action::Page(Event::Usage(edit)))
-}
-
-fn value(point: &(u64, Option<f64>), cost: bool) -> Option<f64> {
-    if cost {
-        point.1.filter(|v| v.is_finite() && *v >= 0.)
-    } else {
-        Some(point.0.to_f64_lossy())
-    }
-}
-
-fn point_text(data: &MobileUsageHistory, i: usize, cost: bool) -> String {
-    let mut fields = vec![format!("{} (UTC)", data.labels[i])];
-    for series in &data.series {
-        let amount = match series.points.get(i) {
-            None => "Unavailable".into(),
-            Some(point) if cost => value(point, true).map_or_else(|| "Unpriced".into(), dollars),
-            Some(point) => format!("{} tokens", exact(point.0)),
-        };
-        fields.push(format!("{} {amount}", series.provider.label()));
-    }
-    fields.join(", ")
 }
 
 impl Report {
@@ -224,111 +204,5 @@ impl Report {
             parts.push(entry);
             views.push(row(parts).gap(8).height(h).center_items());
         }
-    }
-}
-
-type Point = (f64, f64);
-
-fn rgba(Rgb(r, g, b): Rgb, alpha: u8) -> [u8; 4] {
-    [r, g, b, alpha]
-}
-
-fn stroke(points: Vec<Point>, ink: Rgb, width: f64) -> DrawItem {
-    DrawItem::Path {
-        points,
-        closed: false,
-        stroke: Some((rgba(ink, 255), width)),
-        fill: None,
-    }
-}
-
-fn fill(points: Vec<Point>, ink: Rgb, alpha: u8) -> DrawItem {
-    DrawItem::Path {
-        points,
-        closed: true,
-        stroke: None,
-        fill: Some(rgba(ink, alpha)),
-    }
-}
-
-fn ribbon(path: &mut Vec<Point>, point: Point) {
-    if let Some(&(x, y)) = path.last() {
-        for i in 1..12 {
-            let t = f64::from(i) / 12.;
-            let u = 1. - t;
-            path.push((
-                x + (point.0 - x) * (1.5 * t * u + t * t * t),
-                y + (point.1 - y) * t * t * (3. - 2. * t),
-            ));
-        }
-    }
-    path.push(point);
-}
-
-fn series_paths(
-    s: &Style,
-    data: &MobileUsageHistory,
-    cost: bool,
-    max: f64,
-    size: (u16, u16),
-    selected: Option<usize>,
-) -> Drawing {
-    let (width, height) = (f64::from(size.0), f64::from(size.1));
-    let step = width / data.labels.len().max(1).to_f64_lossy();
-    let mut items = Vec::new();
-    let mut lines = Vec::new();
-    let grid =
-        crate::appearance::overlay(s.theme.window, s.muted.foreground.unwrap_or(s.accent), 22);
-    for y in [4., (height + 4.) / 2., height - 0.5] {
-        items.push(stroke(vec![(0., y), (width, y)], grid, 1.));
-    }
-    if let Some(i) = selected {
-        let x = i.to_f64_lossy() * step;
-        items.push(fill(
-            vec![(x, 0.), (x + step, 0.), (x + step, height), (x, height)],
-            s.accent,
-            36,
-        ));
-    }
-    if max > 0. {
-        for entry in &data.series {
-            let tint = s.tint(entry.provider);
-            let mut path = Vec::new();
-            for (i, v) in entry
-                .points
-                .iter()
-                .take(data.labels.len())
-                .map(|point| value(point, cost))
-                .chain([None])
-                .enumerate()
-            {
-                if let Some(n) = v {
-                    ribbon(
-                        &mut path,
-                        (
-                            (i.to_f64_lossy() + 0.5) * step,
-                            height - (height - 4.) * n / max,
-                        ),
-                    );
-                } else if let Some(&(x, y)) = path.last() {
-                    if path.len() == 1 {
-                        if y < height {
-                            lines.push(stroke(vec![(x - 1.5, y), (x + 1.5, y)], tint, 3.));
-                        }
-                    } else {
-                        let mut area = path.clone();
-                        area.extend([(x, height), (path[0].0, height)]);
-                        items.push(fill(area, tint, 28));
-                        lines.push(stroke(std::mem::take(&mut path), tint, 1.5));
-                    }
-                    path.clear();
-                }
-            }
-        }
-    }
-    items.extend(lines);
-    Drawing {
-        background: rgba(s.theme.window, 255),
-        items: items.into(),
     }
 }

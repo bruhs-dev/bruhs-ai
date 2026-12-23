@@ -15,6 +15,7 @@ pub(crate) struct Choices {
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Field {
     Scheme,
+    Contrast,
     Light,
     Dark,
     Interface,
@@ -26,7 +27,12 @@ pub(crate) enum Field {
 impl Field {
     fn mode(self) -> Option<&'static str> {
         match self {
-            Self::Scheme | Self::Interface | Self::Code | Self::Prompt | Self::Terminal => None,
+            Self::Scheme
+            | Self::Contrast
+            | Self::Interface
+            | Self::Code
+            | Self::Prompt
+            | Self::Terminal => None,
             Self::Light => Some("light"),
             Self::Dark => Some("dark"),
         }
@@ -34,6 +40,7 @@ impl Field {
     fn key(self) -> &'static str {
         match self {
             Self::Scheme => "scheme",
+            Self::Contrast => "contrast",
             Self::Light => "light_theme",
             Self::Dark => "dark_theme",
             Self::Interface => "interface",
@@ -112,7 +119,32 @@ impl Choices {
             .filter(move |t| t.modes.contains_key(&mode))
     }
 
+    pub(crate) fn contrast(&self) -> u8 {
+        super::contrast::read(self.get("appearance", "contrast"))
+    }
+
+    fn contrast_steps(&self) -> (Vec<u8>, usize) {
+        let current = self.contrast();
+        let mut steps: Vec<_> = (50..=200).step_by(5).collect();
+        let index = steps.binary_search(&current).unwrap_or_else(|at| {
+            steps.insert(at, current);
+            at
+        });
+        (steps, index)
+    }
+
+    pub(crate) fn set_contrast(&mut self, percent: u8) {
+        self.put("appearance", "contrast", json!(percent.clamp(50, 200)));
+    }
+
     pub(crate) fn options(&self, field: Field) -> (Vec<String>, usize) {
+        if field == Field::Contrast {
+            let (steps, index) = self.contrast_steps();
+            return (
+                steps.into_iter().map(|value| format!("{value}%")).collect(),
+                index,
+            );
+        }
         if field.is_font() {
             let mut names = vec![field.default_face().to_owned()];
             names.extend(
@@ -161,7 +193,9 @@ impl Choices {
     }
 
     pub(crate) fn select(&mut self, field: Field, index: usize) -> Option<()> {
-        if field.is_font() {
+        if field == Field::Contrast {
+            self.set_contrast(*self.contrast_steps().0.get(index)?);
+        } else if field.is_font() {
             let name = if index == 0 {
                 ""
             } else {
@@ -206,18 +240,15 @@ impl Choices {
         };
         let index = self.options(field).1;
         let desktop = if let Some(preset) = ThemeFamily::ALL.get(index) {
-            Desktop::builtin(mode, *preset)
+            Desktop::preset(mode, *preset, self.contrast())
         } else {
-            use bruhs_models::theme;
             let Some(theme) = self
                 .themes(field.mode().expect("palette mode"))
                 .nth(index - ThemeFamily::ALL.len())
             else {
                 return current;
             };
-            let roles = theme::parse_tokens(&theme.modes[&mode.into()]);
-            let reference = (*ThemeFamily::Bruhs.palette(mode)).into();
-            Desktop::resolve(mode, theme::resolve(&roles, &reference).into(), &roles)
+            Desktop::custom(mode.into(), theme, self.contrast())
         };
         desktop
             .with_faces(super::fonts::Faces::read(
@@ -232,7 +263,8 @@ impl Choices {
 
 impl Choices {
     pub(crate) fn customized(&self) -> bool {
-        self.separate()
+        self.contrast() != 100
+            || self.separate()
             || Field::FONTS.iter().any(|f| !self.font_name(*f).is_empty())
             || [
                 ("scheme", "system"),
@@ -251,6 +283,9 @@ impl Choices {
     }
 
     pub(crate) fn reset(&mut self) {
+        if self.contrast() != 100 {
+            self.set_contrast(100);
+        }
         if self.separate() {
             self.put("fonts", "separate", json!(false));
         }

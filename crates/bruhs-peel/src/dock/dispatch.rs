@@ -68,7 +68,25 @@ impl Sidebar {
     pub(crate) fn page_character(&self, ch: char, focus: Option<Key>) -> Option<Action> {
         let ctx = self.binding_context(focus, false);
         let command = self.keybindings.map.unmodified(ch, &ctx)?;
-        self.page_command(command, focus, &ctx)
+        if !cfg!(target_os = "macos") {
+            return self.page_command(command, focus, &ctx);
+        }
+        if ctx.terminal_focus
+            || ctx.preview_focus
+            || ctx.model_picker_open
+            || self.picker.is_some()
+            || self.menu.is_some()
+            || self.dock.open()
+            || self.panel.choosing_editor()
+            || self.snooze.open()
+            || self.details_modal()
+            || self
+                .dictation()
+                .is_some_and(crate::chat::Dictation::visible)
+        {
+            return None;
+        }
+        self.bound_action(command, focus, &ctx)
     }
 
     pub(crate) fn page_command(
@@ -117,6 +135,10 @@ impl Sidebar {
         if previous != self.dock.page {
             self.visit_page();
             cx.cancel(crew::STOP_REVIEW);
+            #[cfg(target_os = "macos")]
+            if previous == Page::Crew {
+                self.dock.crew.reset_computer(cx);
+            }
         }
     }
 

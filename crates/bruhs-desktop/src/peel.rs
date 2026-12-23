@@ -55,12 +55,21 @@ mod keymap;
 mod knowledge;
 mod knowledge_storage;
 pub mod launcher;
+#[cfg(target_os = "macos")]
+#[path = "peel/limits.rs"]
+mod limits;
 mod logging;
 #[cfg(target_os = "macos")]
 #[path = "peel/maintenance.rs"]
 mod maintenance;
 #[path = "peel/media.rs"]
 mod media;
+#[cfg(target_os = "macos")]
+#[path = "views/meetings_hub/meeting_actions/transport.rs"]
+mod meeting_transport;
+#[cfg(target_os = "macos")]
+#[path = "peel/meetings.rs"]
+mod meetings;
 #[path = "peel/move_in.rs"]
 mod move_in;
 #[path = "peel/panel.rs"]
@@ -362,10 +371,11 @@ fn desktop_with_preferences(
     #[cfg(target_os = "macos")]
     let projects = preferences.project_links.take();
 
-    let code_preferences = chat::CodePreferences::from_desktop(
+    let mut code_preferences = chat::CodePreferences::from_desktop(
         preferences.project_start_folder.as_deref(),
         preferences.maintenance.as_ref().map(|m| m.auto_pull),
     );
+    code_preferences.clone_host_folders = preferences.clone_host_folders;
     let proactive_panels = preferences.proactive_panels();
     let open_pull_links = preferences.open_pull_links_in_app();
     let project_auto_pull: Vec<_> = preferences.project_auto_pull().collect();
@@ -430,6 +440,7 @@ fn desktop_with_preferences(
     #[cfg(target_os = "macos")]
     {
         services = services.with_speakers(speakers::Host(runtime.clone()));
+        services = services.with_meeting_actions(meetings::Host(runtime.clone()));
     }
     services = services.with_automations(automations::Host(runtime.clone()));
     services = services.with_task_threads(task_threads::Host {
@@ -472,7 +483,22 @@ fn desktop_with_preferences(
             .with_live_store(path);
     }
     #[cfg(target_os = "macos")]
-    let services = services.with_receivers(receivers::Host(runtime.clone()));
+    let linked_usage = runtime.clone();
+    #[cfg(target_os = "macos")]
+    let services = services
+        .with_receivers(receivers::Host(runtime.clone()))
+        .with_usage_limits(limits::Host(runtime.clone()))
+        .with_linked_usage(move |request| {
+            linked_usage.block_on(bruhs_core::agent_extensions::dashboard::linked(
+                &request,
+                async {
+                    server_client::ServerClient::workbench_client()
+                        .remote_hosts(None)
+                        .await
+                        .ok()
+                },
+            ))
+        });
     chat::desktop_with_files(
         Some(&data_dir),
         root,
@@ -759,3 +785,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     peel::run("bruhs.ai", 1280, 900, window)?;
     Ok(())
 }
+
+#[cfg(target_os = "macos")]
+mod usage_pricing;

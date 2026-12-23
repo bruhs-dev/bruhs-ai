@@ -495,3 +495,97 @@ fn creation_picked_text_stays_private_until_revalidation() {
         drop(state);
     }
 }
+
+#[test]
+fn saved_desktop_reconnect_revalidates_identity_and_read_access_before_loading_threads() {
+    for changed in ["removed", "revoked", "unchanged"] {
+        let fake = Fake::default();
+        fake.0.lock().unwrap().offline = true;
+        let app =
+            model(fake.clone()).with_restore(|| Ok(bruhs_peel::companion::paired::Launch::Setup));
+        let mut ui = Session::with_scroll_areas(app, 390., 844.);
+        finish(&mut ui);
+        assert!(ui.input("computers", Input::Activate));
+        finish(&mut ui);
+        assert!(ui.input("hosts", Input::Open(0)));
+        finish(&mut ui);
+        assert_eq!(fake.0.lock().unwrap().requests, ["/api/mobile/session"]);
+        {
+            let mut server = fake.0.lock().unwrap();
+            server.offline = false;
+            server.removed = changed == "removed";
+            server.revoked = changed == "revoked";
+            server.requests.clear();
+        }
+        assert!(
+            ui.input("reconnect", Input::Activate),
+            "could not retry the original saved host"
+        );
+        finish(&mut ui);
+        assert!(ui.node("reconnect").is_none());
+        let server = fake.0.lock().unwrap();
+        if changed == "unchanged" {
+            assert!(ui.node("results").is_some());
+            assert_eq!(server.requests[0], "/api/mobile/session");
+            assert!(server.requests.len() > 1);
+        } else {
+            assert!(ui.node("error").is_some());
+            assert!(ui.node("results").is_none());
+            if changed == "removed" {
+                assert!(server.requests.is_empty());
+            } else {
+                assert_eq!(server.requests, ["/api/mobile/session"]);
+            }
+        }
+    }
+}
+
+#[test]
+fn reader_thread_link_rechecks_access_and_snapshot_identity_before_changing_a_draft() {
+    for changed in ["revoked", "removed", "mismatch", "reduced", "safe"] {
+        let fake = Fake::default();
+        {
+            let mut server = fake.0.lock().unwrap();
+            server.commands = Some(Vec::new());
+            server.diff = true;
+            server.drafts.insert("phone-1".into(), "Keep".into());
+        }
+        let mut ui = connect(&fake);
+        assert!(
+            ui.open_url("bruhs://thread/phone-1?prompt=More"),
+            "reader ignored a matching thread draft link"
+        );
+        {
+            let mut server = fake.0.lock().unwrap();
+            server.removed = changed == "removed";
+            server.diff = changed != "reduced";
+            server.revoked = changed == "revoked";
+            server.wrong_thread = changed == "mismatch";
+            server.requests.clear();
+        }
+        assert!(ui.input("open-linked-draft", Input::Activate));
+        finish(&mut ui);
+        let server = fake.0.lock().unwrap();
+        assert!(server.commands.as_ref().unwrap().is_empty());
+        if changed == "safe" {
+            assert_eq!(server.drafts["phone-1"], "Keep\nMore");
+            assert!(ui.node("history").is_some());
+        } else {
+            assert_eq!(server.drafts["phone-1"], "Keep");
+            assert!(ui.node("history").is_none());
+        }
+        if changed == "removed" {
+            assert!(server.requests.is_empty());
+        } else if matches!(changed, "revoked" | "reduced") {
+            assert_eq!(server.requests, ["/api/mobile/session"]);
+        } else {
+            assert_eq!(
+                server.requests,
+                [
+                    "/api/mobile/session",
+                    "/api/mobile/thread?thread_id=phone-1"
+                ]
+            );
+        }
+    }
+}

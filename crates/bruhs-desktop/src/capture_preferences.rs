@@ -24,6 +24,7 @@ pub struct Preferences {
     #[cfg(target_os = "macos")]
     pub project_links: Option<serde_json::Value>,
     pub project_start_folder: Option<String>,
+    pub clone_host_folders: bool,
     pub diff_preferences: Option<serde_json::Value>,
     text_generation_model: Option<String>,
     project_defaults: BTreeMap<String, Project>,

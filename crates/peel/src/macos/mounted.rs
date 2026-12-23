@@ -30,7 +30,7 @@ pub(super) fn framed_field<A>(control: &Control<A>) -> bool {
 }
 
 pub(super) fn is_image<A>(control: &Control<A>) -> bool {
-    matches!(control,Control::Label{style:Some(style),..} if style.svg.is_some())
+    matches!(control,Control::Label{style:Some(style),..} if style.svg.is_some() || style.row_mark.is_some())
 }
 
 define_class!(
@@ -448,16 +448,20 @@ impl Mounted {
                     document_id,
                     command,
                     presentation,
+                    cursor,
                     ..
                 },
-            ) => e.sync(
-                &name,
-                *document_id,
-                value,
-                *command,
-                style.as_deref(),
-                *presentation,
-            ),
+            ) => {
+                e.observe_cursor(cursor.is_some());
+                e.sync(
+                    &name,
+                    *document_id,
+                    value,
+                    *command,
+                    style.as_deref(),
+                    *presentation,
+                );
+            }
             (Widget::Group(view), Control::Group(group)) => view.sync(group),
             (Widget::Divider(view), Control::Divider { .. }) => {
                 view.setAccessibilityElement(true);
@@ -473,6 +477,7 @@ impl Mounted {
                 },
             ) => {
                 view.setAccessibilityLabel(Some(&name));
+                view.adjustable(layer.adjustable_value.as_deref());
                 view.sync(&layer.drawing);
             }
             (Widget::Canvas(surface), Control::Canvas { scene, .. }) => {
@@ -495,10 +500,16 @@ impl Mounted {
                     style: Some(hints), ..
                 },
             ) => {
-                let tint = hints.text.foreground.map(style::color);
-                let image = hints
-                    .svg
-                    .and_then(|bytes| style::svg(bytes, tint.is_some(), 16, 0, 0));
+                let tint = hints
+                    .text
+                    .foreground
+                    .filter(|_| hints.row_mark.is_none())
+                    .map(style::color);
+                let image = hints.row_mark.as_ref().map(style::mark).or_else(|| {
+                    hints
+                        .svg
+                        .and_then(|bytes| style::svg(bytes, tint.is_some(), 16, 0, 0))
+                });
                 widget.setImage(image.as_deref());
                 widget.setContentTintColor(tint.as_deref());
                 widget.setAccessibilityElement(!name.is_empty());
@@ -517,6 +528,8 @@ impl Mounted {
                 let wrap = hints.as_ref().is_some_and(|s| s.wrap_label);
                 widget.setLineBreakMode(if wrap {
                     NSLineBreakMode::ByWordWrapping
+                } else if hints.as_ref().is_some_and(|s| s.truncate_tail) {
+                    NSLineBreakMode::ByTruncatingTail
                 } else {
                     NSLineBreakMode::ByClipping
                 });
@@ -600,6 +613,9 @@ impl Mounted {
                     style::template(bytes)
                 } else {
                     hints.as_ref().and_then(|style| {
+                        if let Some(mark) = &style.row_mark {
+                            return Some(style::mark(mark));
+                        }
                         let bytes = style.svg?;
                         let template = style.text.foreground.is_some() && !style.preserve_svg_color;
                         let size =
@@ -639,6 +655,9 @@ impl Mounted {
                 let accessible = description.as_deref().unwrap_or(&name);
                 widget.setToolTip((image.is_some() || description.is_some()).then_some(accessible));
                 widget.setAccessibilityLabel(Some(accessible));
+                if let Some(cell) = widget.cell() {
+                    cell.setAccessibilityLabel(Some(accessible));
+                }
                 if let Some(text) = hints
                     .as_ref()
                     .map(|s| s.text)
@@ -857,6 +876,7 @@ impl Mounted {
                 Widget::List(scroll, table),
                 Control::List {
                     rows,
+                    viewport,
                     wrap,
                     transfer,
                     ..
@@ -912,6 +932,12 @@ impl Mounted {
                     table.sizeLastColumnToFit();
                 }
                 let changed = restyled || !self.target.ivars().rows.borrow().same_snapshot(rows);
+                let refreshing = changed
+                    && viewport.as_ref().is_some_and(|v| v.above.is_some())
+                    && rows.shares_rows_with(&self.target.ivars().rows.borrow());
+                let anchor = refreshing
+                    .then(|| self.target.row_anchor(table, rows))
+                    .flatten();
                 let template = rows.cell_height().filter(|_| theme.is_some());
                 if changed {
                     let height = if let Some(height) = template {
@@ -937,7 +963,16 @@ impl Mounted {
                     self.target
                         .sync_rows(table, rows, height_changed || restyled);
                 }
-                Self::select(table, rows, node.selected, changed, node.preserve_scroll);
+                Self::select(
+                    table,
+                    rows,
+                    node.selected,
+                    changed,
+                    node.preserve_scroll || refreshing,
+                );
+                if let Some(anchor) = anchor {
+                    self.target.restore_anchor(table, anchor);
+                }
             }
             _ => unreachable!("control kind changed without remount"),
         }

@@ -24,6 +24,7 @@ bruhs-models.workspace = true
 bruhs-ui = { workspace = true, features = ["device-clock"] }
 peel = { workspace = true, features = ["native", "webview"] }
 url = "2"
+unicode-width = "0.2"
 
 serde = { workspace = true, features = ["rc"] }
 serde_json = { workspace = true, features = ["raw_value"] }

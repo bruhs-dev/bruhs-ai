@@ -1,5 +1,7 @@
 mod appearance;
+mod focus;
 mod presentation;
+pub(super) mod zoom;
 use super::mounted::{framed_field, is_image};
 use super::*;
 pub(super) use appearance::apply_theme;
@@ -38,28 +40,17 @@ pub(super) struct Host<M: App> {
     #[cfg(feature = "reference-appkit")]
     pub(super) drawn: Option<drawn::Buttons>,
     pub(super) ui: Session<M>,
+    pub(super) zoom: f64,
 }
 
 impl<M: App> Host<M> {
-    fn key_views(&self) -> Vec<&NSView> {
-        self.ui
-            .nodes()
-            .iter()
-            .filter_map(|node| {
-                let control = self.mounted.get(node.key)?;
-                let view = control.responder();
-                let focusable = match &control.widget {
-                    Widget::Button(button) => button.isEnabled() && !button.refusesFirstResponder(),
-                    Widget::Field(field, _, _) => field.isEnabled() && view.acceptsFirstResponder(),
-                    _ => view.acceptsFirstResponder(),
-                };
-                focusable.then_some(view)
-            })
-            .collect()
-    }
-
     fn dialog_button(&mut self, key: DialogKey) -> bool {
         let first = self.window.firstResponder();
+        if let DialogKey::Tab { reverse } = key {
+            if self.tab_dismisses_dialog(reverse, first.as_deref()) {
+                return self.event(Event::Dismiss);
+            }
+        }
         if matches!(
             key,
             DialogKey::Move(Input::Up | Input::Down) | DialogKey::Cancel
@@ -354,7 +345,11 @@ impl<M: App> Host<M> {
             }
             Event::DialogButton(key) => return self.dialog_button(key),
             Event::Release(key) => self.ui.release_shortcut(key),
-            Event::DocumentKey(_) | Event::Character(_) | Event::Shortcut(..) | Event::Paste => {
+            Event::DocumentKey(_)
+            | Event::Character(_)
+            | Event::Shortcut(..)
+            | Event::ControlReturn(_)
+            | Event::Paste => {
                 let first = self.window.firstResponder();
                 if first
                     .as_deref()
@@ -389,6 +384,7 @@ impl<M: App> Host<M> {
                         };
                         Some(editor::selection(&e.view))
                     }),
+                    Event::ControlReturn(repeat) => self.ui.control_return(focus, repeat),
                     Event::Shortcut(shortcut, code, repeat) => {
                         self.ui
                             .press_shortcut(shortcut, focus, code, repeat, |editor| {
@@ -445,17 +441,7 @@ impl<M: App> Host<M> {
                 return self.event(Event::Resize);
             }
             Event::Resize => {
-                let size = self.content.bounds().size;
-                if let Some(bar) = self.content.ivars().bar {
-                    chrome::layout(&self.window, bar);
-                }
-                self.ui.resize_window(
-                    size.width,
-                    size.height,
-                    self.window
-                        .styleMask()
-                        .contains(NSWindowStyleMask::FullScreen),
-                );
+                self.sync_window_size(true);
                 true
             }
             Event::Active(active) => {
@@ -533,12 +519,13 @@ impl<M: App> Host<M> {
                     }
                 }
                 for area in self.areas.values() {
-                    area.set_hidden_from_accessibility(true);
+                    area.set_covered(true);
                 }
                 self.content
                     .ivars()
                     .covered_background
                     .set(self.theme.map(|t| t.window));
+                area::clear_covered_fills(&self.content, &self.content.ivars().fills);
                 self.content.addSubview(&layer);
                 self.covered = Some(Covered {
                     content: std::mem::replace(&mut self.content, layer),
@@ -596,7 +583,7 @@ impl<M: App> Host<M> {
                 self.refresh_controls();
             }
             for area in self.areas.values() {
-                area.set_hidden_from_accessibility(false);
+                area.set_covered(false);
             }
             for control in self.mounted.values() {
                 #[cfg(feature = "webview")]
@@ -634,8 +621,6 @@ impl<M: App> Host<M> {
 
     fn sync_areas(&mut self) {
         let areas = self.ui.scroll_areas();
-        self.areas
-            .retain(|key, _| areas.iter().any(|area| area.key == *key));
         let height = self.content.bounds().size.height;
         for area in areas {
             let view = self.areas.entry(area.key).or_insert_with(|| {
@@ -676,6 +661,7 @@ impl<M: App> Host<M> {
                 send(Event::Local);
             });
         });
+        self.sync_window_size(false);
         self.sync_theme();
         self.compact
             .sync(&self.window, self.ui.model().compact_panel(), self.theme);
@@ -865,7 +851,8 @@ impl<M: App> Host<M> {
                 }
                 mounted
             });
-            if moved(control.view()) {
+            let reparented = moved(control.view());
+            if reparented {
                 parent.addSubview(control.view());
             }
             control.sync(
@@ -878,11 +865,22 @@ impl<M: App> Host<M> {
             if let Widget::Editor(editor) = &control.widget {
                 editor.pass_file_drops(self.ui.in_drop_zone(node.key));
             }
+            if reparented
+                && node.scroll.is_some()
+                && (matches!(control.widget, Widget::Button(_))
+                    || super::editor::reveal_below(control.responder()) > 0)
+                && control.focused(self.window.firstResponder().as_deref())
+            {
+                area::reveal(control.responder());
+            }
             #[cfg(feature = "reference-appkit")]
             if restore {
                 self.window.makeFirstResponder(Some(control.responder()));
             }
         }
+        let areas = self.ui.scroll_areas();
+        self.areas
+            .retain(|key, _| areas.iter().any(|area| area.key == *key));
         self.sync_groups();
         super::reveal_field::restore(carried, &self.mounted, &self.window);
         let keys = self.key_views();

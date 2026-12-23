@@ -46,6 +46,7 @@ const CAPTION_CHAR_WIDTH: u16 = 8;
 const CAPTION_TEXT: u16 = 12;
 const CAPTION_DROP: u16 = 2;
 const CAPTION_OVERHANG: u16 = 4;
+const CAPTURE: &str = "keyboard-capture-";
 const MENU_ADD: Key = "keyboard-menu-add";
 const MENU_RESET: &str = "keyboard-menu-reset-";
 const MENU_REMOVE: &str = "keyboard-menu-remove-";
@@ -312,6 +313,7 @@ pub(crate) enum Edit {
     Another,
     Next,
     Record,
+    Customize,
     Builder,
     Condition(Box<condition::Event>),
     Alternates,
@@ -322,7 +324,7 @@ pub(crate) enum Edit {
     Cancel,
     Reset,
     Remove,
-    Menu(u64, Key),
+    Menu(u64, Key, Arc<Vec<Keybinding>>),
     ReloadFile,
     OpenFile,
     LoadFile,
@@ -419,6 +421,31 @@ impl Command {
         let item = Item::new(self.index as u64, self.title.as_str())
             .trailing(keys)
             .context_menu(self.commands(rules, defaults));
+        #[cfg(target_os = "macos")]
+        let item = item.cell_commands(
+            self.indices
+                .iter()
+                .enumerate()
+                .map(|(n, &i)| {
+                    let rule = &rules[i];
+                    let mut label = if rule.key.is_empty() {
+                        format!("Set {} shortcut", self.title)
+                    } else {
+                        let chord =
+                            caps(&rule.key).map_or_else(|| rule.key.clone(), |(_, name)| name);
+                        format!("Change {} shortcut, {chord}", self.title)
+                    };
+                    if let Some(scope) = rule.when.as_deref().filter(|scope| !scope.is_empty()) {
+                        label.push_str(", ");
+                        label.push_str(condition_label(scope));
+                    }
+                    RowCommand {
+                        key: menu_key(CAPTURE, n + 1),
+                        label: label.into(),
+                    }
+                })
+                .collect::<Vec<_>>(),
+        );
         if scopes.is_empty() {
             item
         } else {
@@ -540,7 +567,24 @@ impl Keyboard {
 }
 
 impl Dock {
-    pub(crate) fn record_key(&self, shortcut: Shortcut) -> Option<Action> {
+    pub(crate) fn record_character(&self, ch: char, focus: Option<Key>) -> Option<Action> {
+        if !cfg!(target_os = "macos") || focus != Some(RECORD) || !ch.is_ascii_graphic() {
+            return None;
+        }
+        self.keyboard
+            .as_ref()?
+            .draft
+            .as_ref()?
+            .recording
+            .then(|| change(Edit::Key(ch.to_string())))
+    }
+
+    pub(crate) fn record_key(
+        &self,
+        shortcut: Shortcut,
+        focus: Option<peel::ShortcutFocus>,
+    ) -> Option<Action> {
+        focus.filter(|field| field.key == RECORD)?;
         self.keyboard
             .as_ref()?
             .draft
@@ -657,7 +701,12 @@ impl Sidebar {
                 page.draft = Some(Draft::new(index, rules, page.choosing));
                 cx.focus(RECORD);
             }
-            Edit::Menu(id, command) if page.draft.is_none() && !page.choosing => {
+            Edit::Menu(id, command, shown)
+                if page.draft.is_none()
+                    && !page.choosing
+                    && Arc::ptr_eq(&shown, rules)
+                    && page.rows().position(id).is_some() =>
+            {
                 let Some(cmd) = self
                     .keybindings
                     .commands()
@@ -669,6 +718,14 @@ impl Sidebar {
                 let pick = |prefix| {
                     menu_position(prefix, command).and_then(|n| cmd.indices.get(n).copied())
                 };
+                if let Some(index) = pick(CAPTURE) {
+                    let mut draft = Draft::new(index, rules, false);
+                    draft.recording = true;
+                    draft.quick = true;
+                    page.draft = Some(draft);
+                    cx.focus(RECORD);
+                    return;
+                }
                 let (index, edit) = if command == MENU_ADD {
                     page.draft = Some(Draft::new(cmd.index, rules, true));
                     cx.focus(RECORD);
@@ -733,6 +790,12 @@ impl Sidebar {
                     Edit::Another if !draft.new && draft.unchanged(before) => {
                         *draft = Draft::new(draft.index, rules, true);
                         cx.focus(RECORD);
+                        return;
+                    }
+                    Edit::Customize if draft.quick => {
+                        draft.quick = false;
+                        draft.recording = false;
+                        cx.focus("keyboard-key");
                         return;
                     }
                     Edit::Record => {

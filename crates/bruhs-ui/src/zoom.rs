@@ -1,23 +1,26 @@
-//! Page zoom for the desktop window, the counterpart of a browser's
-//! ⌘+ / ⌘− / ⌘0 on the web app. The levels are Chrome's, from 67% to 300%;
-//! below 67% the window header gets shorter than the macOS traffic lights.
-//! Drawing at a zoom is [`px`]: design lengths are CSS pixels scaled by the
-//! zoom, so pages reflow at the web's widths.
+//! Desktop page zoom steps shared by the Mac and GPUI workspaces.
+//! Below 67% the header would be shorter than the macOS window controls.
+//! GPUI scales design lengths with `px` and AppKit scales the content view.
 
+#[cfg(feature = "gpui")]
 use gpui::{App, Pixels};
+#[cfg(feature = "gpui")]
 use std::cell::Cell;
 
+#[cfg(feature = "gpui")]
 thread_local! {
     // The window's page zoom. One per UI thread: gpui draws every window
     // on the main thread, and tests each run on their own.
     static ZOOM: Cell<f32> = const { Cell::new(DEFAULT) };
 }
 
+#[cfg(feature = "gpui")]
 /// The page zoom now in effect (1.0 is 100%).
 pub fn zoom() -> f32 {
     ZOOM.with(Cell::get)
 }
 
+#[cfg(feature = "gpui")]
 /// A design length: CSS pixels, drawn at the page zoom. Use it for every
 /// size the web writes in CSS (padding, gaps, text sizes, radii).
 #[inline]
@@ -25,6 +28,7 @@ pub fn px(css: f32) -> Pixels {
     gpui::px(css * zoom())
 }
 
+#[cfg(feature = "gpui")]
 /// A length in window points, which the zoom never scales: bounds, mouse
 /// positions, scroll offsets, and window chrome (traffic lights, the window
 /// border, resize edges).
@@ -33,6 +37,7 @@ pub fn window_px(points: f32) -> Pixels {
     gpui::px(points)
 }
 
+#[cfg(feature = "gpui")]
 /// A measured length (window points) in CSS pixels, for comparing it with a
 /// design length or a web breakpoint.
 #[inline]
@@ -40,6 +45,7 @@ pub fn css_px(points: Pixels) -> f32 {
     f32::from(points) / zoom()
 }
 
+#[cfg(feature = "gpui")]
 /// Draw the window's design lengths at `zoom`. Rem-based styles follow the
 /// theme's font size, which this rescales. Non-finite and non-positive zooms
 /// are ignored.
@@ -107,5 +113,5 @@ pub fn traffic_light_top(header_px: f32, zoom: f32) -> f32 {
 #[cfg(test)]
 mod tests;
 
-#[cfg(test)]
+#[cfg(all(test, feature = "gpui"))]
 mod length_tests;

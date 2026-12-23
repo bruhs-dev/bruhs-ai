@@ -17,6 +17,71 @@ pub fn color(Rgb(r, g, b): Rgb) -> Retained<UIColor> {
         1.,
     )
 }
+impl TextStyle {
+    pub(crate) fn uikit_lines(self, text: &str, width: f64, limit: usize) -> Option<usize> {
+        use std::{
+            cell::Cell,
+            hash::{DefaultHasher, Hash, Hasher},
+        };
+
+        if !width.is_finite() || width <= 0. {
+            return None;
+        }
+        if text.is_empty() || limit <= 1 {
+            return Some(limit.min(1));
+        }
+        type Measurement = ((Font, u16, f64, usize, u64), usize);
+        thread_local! {
+            static LAST: Cell<Option<Measurement>> = const { Cell::new(None) };
+        }
+        let mut hash = DefaultHasher::new();
+        text.hash(&mut hash);
+        let key = (self.font, self.size, width, limit, hash.finish());
+        if let Some((_, count)) = LAST.get().filter(|(previous, _)| *previous == key) {
+            return Some(count);
+        }
+        let count = objc2::rc::autoreleasepool(|_| measure(self, text, width, limit))?;
+        LAST.set(Some((key, count)));
+        Some(count)
+    }
+}
+
+fn measure(style: TextStyle, text: &str, width: f64, limit: usize) -> Option<usize> {
+    use objc2::AnyThread;
+    use objc2_core_foundation::CGSize;
+    use objc2_ui_kit::{NSFontAttributeName, NSLayoutManager, NSTextContainer};
+
+    let storage = NSTextStorage::new();
+    storage.replaceCharactersInRange_withString(NSRange::new(0, 0), &NSString::from_str(text));
+    let range = NSRange::new(0, storage.length());
+    // SAFETY: The font attribute takes a UIFont and the range spans the storage's UTF-16 text.
+    unsafe { storage.addAttribute_value_range(NSFontAttributeName, &font(style), range) };
+    let manager = NSLayoutManager::new();
+    let container = NSTextContainer::initWithSize(NSTextContainer::alloc(), CGSize::new(width, 0.));
+    container.setLineFragmentPadding(0.);
+    container.setMaximumNumberOfLines(limit);
+    manager.addTextContainer(&container);
+    storage.addLayoutManager(&manager);
+    let glyphs = manager.glyphRangeForTextContainer(&container);
+    let mut at = glyphs.location;
+    let mut lines = 0;
+    while at < glyphs.location + glyphs.length && lines < limit {
+        let mut line = NSRange::new(0, 0);
+        // SAFETY: The index belongs to the laid-out range and line is writable for the call.
+        unsafe { manager.lineFragmentRectForGlyphAtIndex_effectiveRange(at, &mut line) };
+        let next = line.location.checked_add(line.length)?;
+        if next <= at {
+            return None;
+        }
+        at = next;
+        lines += 1;
+    }
+    if lines < limit && manager.extraLineFragmentTextContainer().is_some() {
+        lines += 1;
+    }
+    (lines != 0).then_some(lines)
+}
+
 pub(super) fn document_font(style: TextStyle) -> Retained<UIFont> {
     let face = font(style);
     let scale = super::text_scale();
@@ -68,6 +133,55 @@ pub(super) fn selected_line(view: &UITextView) -> Option<f64> {
     Some(view.caretRectForPosition(&selection.start()).origin.y - view.contentOffset().y)
 }
 
+pub(super) struct Suspended {
+    text: TextSnapshot,
+    reading: Option<Reading>,
+}
+
+impl Suspended {
+    pub(super) fn capture(view: &UITextView, text: &TextSnapshot) -> Self {
+        Self {
+            text: text.clone(),
+            reading: (!follows_end(view)).then(|| Reading::capture(view, text, text)),
+        }
+    }
+
+    pub(super) fn matches(&self, id: &crate::DocumentId) -> bool {
+        self.text.identity().same(id)
+    }
+
+    pub(super) fn restore(&self, view: &UITextView, next: &TextSnapshot) {
+        if !self.text.same_document(next) {
+            return;
+        }
+        if let Some(saved) = &self.reading {
+            let selection = saved
+                .selection
+                .clone()
+                .and_then(|range| next.remap_utf16(&self.text, range));
+            let anchor = saved
+                .anchor
+                .and_then(|(at, dy)| Some((next.remap_utf16(&self.text, at..at)?.start, dy)));
+            if anchor.is_some() || selection.is_some() {
+                let reading = Reading {
+                    selection,
+                    anchor,
+                    offset: saved.offset,
+                };
+                reading.restore(view);
+                if anchor.is_some() {
+                    view.layoutIfNeeded();
+                    reading.align(view);
+                }
+            }
+        } else {
+            view.layoutIfNeeded();
+            let bottom = (view.contentSize().height - view.bounds().size.height).max(0.);
+            view.setContentOffset(CGPoint::new(0., bottom));
+        }
+    }
+}
+
 struct Reading {
     selection: Option<std::ops::Range<usize>>,
     anchor: Option<(usize, f64)>,
@@ -110,14 +224,18 @@ impl Reading {
         }
     }
 
-    fn restore(self, view: &UITextView) {
-        let selection = self.selection.and_then(|range| {
+    fn restore(&self, view: &UITextView) {
+        let selection = self.selection.as_ref().and_then(|range| {
             let start = position(view, range.start)?;
             let end = position(view, range.end)?;
             view.textRangeFromPosition_toPosition(&start, &end)
         });
         view.setSelectedTextRange(selection.as_deref());
         view.layoutIfNeeded();
+        self.align(view);
+    }
+
+    fn align(&self, view: &UITextView) {
         let mut offset = self.offset;
         if let Some((at, dy)) = self.anchor {
             if let Some(pos) = position(view, at) {

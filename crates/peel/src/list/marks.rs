@@ -1,4 +1,4 @@
-use super::{Item, Rows};
+use super::{Item, RowCommand, Rows};
 use std::sync::Arc;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -27,6 +27,48 @@ pub struct FooterTag {
 }
 
 impl Item {
+    /// Share a command list across rows with the same available operations.
+    pub fn context_menu(mut self, commands: impl Into<Arc<[RowCommand]>>) -> Self {
+        let commands = commands.into();
+        self.commands = (!commands.is_empty()).then_some(commands);
+        self
+    }
+
+    /// Show these menu commands dimmed. Hosts draw them as unavailable
+    /// native menu items, and input that names one is ignored.
+    pub fn disable_commands(mut self, keys: impl Into<Arc<[crate::Key]>>) -> Self {
+        let keys = keys.into();
+        self.disabled_commands = (!keys.is_empty()).then_some(keys);
+        self
+    }
+
+    /// Whether a menu command of this row can be chosen. Separators cannot.
+    pub fn command_enabled(&self, key: crate::Key) -> bool {
+        !key.is_empty()
+            && !self
+                .disabled_commands
+                .as_ref()
+                .is_some_and(|keys| keys.contains(&key))
+    }
+
+    /// Make the labels with each command's key one accessible AppKit button
+    /// inside a template cell. Activation uses the list's context handler
+    /// without adding entries to the row menu. Other hosts keep row activation.
+    pub fn cell_commands(mut self, commands: impl Into<Arc<[RowCommand]>>) -> Self {
+        let commands = commands.into();
+        self.cell_commands = (!commands.is_empty()).then_some(commands);
+        self
+    }
+
+    pub(crate) fn allows_command(&self, key: crate::Key) -> bool {
+        self.command_enabled(key)
+            && [self.commands.as_deref(), self.cell_commands.as_deref()]
+                .into_iter()
+                .flatten()
+                .flatten()
+                .any(|cmd| cmd.key == key)
+    }
+
     /// Make a passive section heading. List navigation skips it, and
     /// activation cannot open it. UIKit exposes it as a heading.
     pub fn heading(mut self) -> Self {
@@ -135,6 +177,39 @@ impl Item {
 }
 
 impl Rows {
+    pub(crate) fn shares_rows_with(&self, previous: &Self) -> bool {
+        self.items()
+            .iter()
+            .any(|item| previous.position(item.id).is_some())
+    }
+
+    pub fn with_row_tab_stops(mut self) -> Self {
+        Arc::make_mut(&mut self.data).tab_stops = true;
+        self
+    }
+
+    pub fn next_tab_stop(&self, index: Option<usize>, back: bool) -> Option<u64> {
+        if !self.data.tab_stops {
+            return self
+                .has_disclosures()
+                .then(|| self.next_header(index, back))
+                .flatten();
+        }
+        let items = self.items();
+        let row = if back {
+            items
+                .get(..index.unwrap_or(items.len()))?
+                .iter()
+                .rfind(|item| !item.heading)
+        } else {
+            items
+                .get(index.map_or(0, |i| i.saturating_add(1))..)?
+                .iter()
+                .find(|item| !item.heading)
+        };
+        row.map(|item| item.id)
+    }
+
     /// Tint an unselected AppKit row under the pointer without revealing
     /// extra controls. Takes precedence over [`super::RowActions::row_fill`].
     pub fn with_hover_fill(mut self, fill: crate::Rgb) -> Self {
@@ -237,6 +312,17 @@ impl Rows {
     }
 }
 
+/// A disk or outline in a square list icon. Distances are in 1/64 points
+/// from the top left. A zero stroke fills the disk.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct MarkDot {
+    pub x: u16,
+    pub y: u16,
+    pub radius: u16,
+    pub stroke: u16,
+    pub color: crate::Rgb,
+}
+
 /// Decorative artwork shared across a list, its headers and row previews.
 /// The adjacent label supplies the accessible name.
 #[derive(Clone, PartialEq, Eq)]
@@ -245,6 +331,7 @@ pub struct RowMark {
     pub style: crate::TextStyle,
     pub radius: u16,
     png: Option<Arc<[u8]>>,
+    dots: Option<(u16, Arc<[MarkDot]>)>,
 }
 
 impl std::fmt::Debug for RowMark {
@@ -264,7 +351,21 @@ impl RowMark {
             style,
             radius,
             png: None,
+            dots: None,
         }
+    }
+
+    /// Draw scale-independent artwork on AppKit. Other hosts retain the label.
+    pub fn with_dots(mut self, points: u16, dots: Arc<[MarkDot]>) -> Self {
+        if points > 0 && !dots.is_empty() {
+            self.dots = Some((points, dots));
+            self.png = None;
+        }
+        self
+    }
+
+    pub fn dots(&self) -> Option<(u16, &Arc<[MarkDot]>)> {
+        self.dots.as_ref().map(|(size, dots)| (*size, dots))
     }
 
     /// Test the encoded size and PNG dimensions before caching a thumbnail.
@@ -281,6 +382,7 @@ impl RowMark {
     pub fn with_thumbnail(mut self, bytes: Arc<[u8]>) -> Self {
         if Self::accepts_thumbnail(&bytes) {
             self.png = Some(bytes);
+            self.dots = None;
         }
         self
     }

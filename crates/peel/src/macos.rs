@@ -15,6 +15,8 @@ mod editor;
 mod group;
 mod gutter;
 mod host;
+mod keys;
+use keys::{named_key, shortcut};
 mod list;
 mod metal;
 mod mounted;
@@ -61,6 +63,7 @@ enum Event {
     Wheel(Retained<NSEvent>),
     DocumentKey(Retained<NSEvent>),
     Shortcut(Shortcut, u16, bool),
+    ControlReturn(bool),
     Paste,
     Release(ShortcutRelease),
     Character(char),
@@ -121,88 +124,6 @@ thread_local! {
 fn send(event: Event) -> bool {
     let handler = HANDLER.with_borrow(Clone::clone);
     handler.is_some_and(|handle| handle(event))
-}
-
-fn named_key(code: u16) -> Option<ShortcutKey> {
-    Some(match code {
-        36 | 76 => ShortcutKey::Enter,
-        48 => ShortcutKey::Tab,
-        53 => ShortcutKey::Escape,
-        51 => ShortcutKey::Backspace,
-        115 => ShortcutKey::Home,
-        119 => ShortcutKey::End,
-        114 => ShortcutKey::Insert,
-        117 => ShortcutKey::Delete,
-        126 => ShortcutKey::Up,
-        125 => ShortcutKey::Down,
-        123 => ShortcutKey::Left,
-        124 => ShortcutKey::Right,
-        116 => ShortcutKey::PageUp,
-        121 => ShortcutKey::PageDown,
-        122 => ShortcutKey::Function(1),
-        120 => ShortcutKey::Function(2),
-        99 => ShortcutKey::Function(3),
-        118 => ShortcutKey::Function(4),
-        96 => ShortcutKey::Function(5),
-        97 => ShortcutKey::Function(6),
-        98 => ShortcutKey::Function(7),
-        100 => ShortcutKey::Function(8),
-        101 => ShortcutKey::Function(9),
-        109 => ShortcutKey::Function(10),
-        103 => ShortcutKey::Function(11),
-        111 => ShortcutKey::Function(12),
-        105 => ShortcutKey::Function(13),
-        107 => ShortcutKey::Function(14),
-        113 => ShortcutKey::Function(15),
-        106 => ShortcutKey::Function(16),
-        64 => ShortcutKey::Function(17),
-        79 => ShortcutKey::Function(18),
-        80 => ShortcutKey::Function(19),
-        90 => ShortcutKey::Function(20),
-        _ => return None,
-    })
-}
-
-fn shortcut(event: &NSEvent) -> Option<Shortcut> {
-    let flags = event.modifierFlags();
-    if event.r#type() != NSEventType::KeyDown
-        || !(flags.intersects(NSEventModifierFlags::Command | NSEventModifierFlags::Option)
-            || matches!(named_key(event.keyCode()), Some(ShortcutKey::Function(_))))
-        || flags.contains(NSEventModifierFlags::Control)
-    {
-        return None;
-    }
-    let primary = flags.contains(NSEventModifierFlags::Command);
-    let shift = flags.contains(NSEventModifierFlags::Shift);
-    let alt = flags.contains(NSEventModifierFlags::Option);
-    let key = if let Some(key) = named_key(event.keyCode()) {
-        key
-    } else {
-        let chars = event.charactersIgnoringModifiers()?.to_string();
-        let mut chars = chars.chars();
-        let ch = chars.next()?;
-        if chars.next().is_some() || ch.is_control() {
-            return None;
-        }
-        match ch {
-            '\u{f704}'..='\u{f71b}' => {
-                ShortcutKey::Function(u8::try_from(u32::from(ch) - 0xf704).ok()? + 1)
-            }
-            '\u{f700}'..='\u{f8ff}' => return None,
-            _ => {
-                return Some(Shortcut {
-                    primary,
-                    ..Shortcut::character(ch, shift, alt)
-                })
-            }
-        }
-    };
-    Some(Shortcut {
-        primary,
-        key,
-        shift,
-        alt,
-    })
 }
 
 fn release(event: &NSEvent) {
@@ -304,6 +225,10 @@ define_class!(
                 && send(Event::Range(objc2::Message::retain(event))) {return;}
             if event.r#type()==NSEventType::KeyDown && event.keyCode()==53 && send(Event::CancelRange) {return;}
             if event.r#type()==NSEventType::ScrollWheel && send(Event::Wheel(objc2::Message::retain(event))) {return;}
+            if event.r#type()==NSEventType::KeyDown && matches!(event.keyCode(),36|76)
+                && event.modifierFlags().contains(NSEventModifierFlags::Control)
+                && !event.modifierFlags().intersects(NSEventModifierFlags::Command|NSEventModifierFlags::Option|NSEventModifierFlags::Shift)
+                && send(Event::ControlReturn(event.isARepeat())) {return;}
             if event.r#type()==NSEventType::KeyDown && !event.modifierFlags().intersects(NSEventModifierFlags::Command | NSEventModifierFlags::Option)
                 && shortcut(event).is_some_and(|key|send(Event::Shortcut(key,event.keyCode(),event.isARepeat()))) {return;}
             if event.r#type()==NSEventType::KeyDown && self.firstResponder().as_deref().is_some_and(document::is_document)
@@ -501,6 +426,7 @@ struct TargetState {
     theme: std::cell::Cell<Option<Theme>>,
     key: Key,
     rows: RefCell<Rows>,
+    above: std::cell::Cell<bool>,
     column_width: std::cell::Cell<f64>,
     wrap: std::cell::Cell<bool>,
     header_fills: RefCell<Vec<crate::Background>>,
@@ -772,6 +698,7 @@ impl Target {
             theme: std::cell::Cell::new(theme),
             key,
             rows: RefCell::default(),
+            above: Default::default(),
             column_width: Default::default(),
             transfer: Default::default(),
             within: Default::default(),
@@ -927,7 +854,9 @@ pub(super) fn run<M: App>(title: &str, width: u16, height: u16, model: M) -> io:
     transfer::accept_files(&content);
     pointer::track(&content);
     content.setWantsLayer(true);
-    let mut ui = Session::create(model, size.width, size.height, Some(Vec::new()), bar);
+    let zoom = host::zoom::factor(&model);
+    let logical = host::zoom::scale(&content, zoom);
+    let mut ui = Session::create(model, logical.width, logical.height, Some(Vec::new()), bar);
     ui.set_clipboard_reader(transfer::read_text);
     ui.set_clipboard_writer(|value| transfer::copy_text(&NSPasteboard::generalPasteboard(), value));
     ui.set_transfer_reader(transfer::read);
@@ -946,6 +875,7 @@ pub(super) fn run<M: App>(title: &str, width: u16, height: u16, model: M) -> io:
         covered: None,
         presentation: Default::default(),
         row_opener: None,
+        zoom,
         theme,
         window: window.clone(),
         content,
@@ -967,7 +897,7 @@ pub(super) fn run<M: App>(title: &str, width: u16, height: u16, model: M) -> io:
         window.makeKeyAndOrderFront(None);
     }
     if let Some(bar) = bar {
-        chrome::layout(&window, bar);
+        chrome::layout(&window, bar, zoom);
     }
     if !assumed_key() {
         app.activate();

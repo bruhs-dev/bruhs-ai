@@ -162,3 +162,34 @@ fn peel_question_uploads_preview_locally_and_revalidate_on_refresh() {
         },
     );
 }
+
+pub(super) fn cancel_folder_change(ui: &mut Session<impl App>) {
+    complete_folder_read(ui);
+    if cfg!(target_os = "macos") {
+        assert_eq!(ui.node("folders").expect("folder list").selected, None);
+        assert!(ui.input("project-path", Input::Down));
+    }
+    let old_folder = ui
+        .node("folders")
+        .expect("folder list")
+        .selected
+        .expect("highlighted folder");
+    assert!(ui.input("project-path", Input::Edit("~/other".into())));
+    assert!(ui.take_requests().is_empty(), "refilter in memory");
+    if cfg!(target_os = "macos") {
+        assert!(ui.input("project-path", Input::Down));
+    }
+    assert!(ui.input("project-path", Input::Activate));
+    complete_folder_read(ui);
+    assert!(!ui.input("folders", Input::Open(old_folder)));
+    assert!(ui.take_requests().is_empty());
+    assert!(ui.input("use-folder", Input::Activate));
+    let stale = ui
+        .take_requests()
+        .pop()
+        .expect("choose folder")
+        .run()
+        .expect("pending folder selection");
+    assert!(ui.input("project-path", Input::Cancel));
+    assert!(!ui.complete(stale));
+}

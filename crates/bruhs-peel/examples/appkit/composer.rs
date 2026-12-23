@@ -313,3 +313,33 @@ pub fn run(directory: PathBuf) -> std::io::Result<()> {
     schedule_driver(true, move || later(move || rest(directory)));
     peel::run("Peel checks", 1280, 900, model)
 }
+
+pub(super) fn composer_edge(window: &NSWindow) -> impl Fn(&NSWindow) -> Vec<[u8; 3]> {
+    let (left, top, right, _) = area(window).inner;
+    let bounds = Area {
+        outer: (left, top - 35, right, top),
+        inner: (0, 0, 0, 0),
+    };
+    move |window| pixels(window, bounds)
+}
+
+pub(super) fn check_covered_edge(focused: &[[u8; 3]], covered: &[[u8; 3]]) {
+    assert!(
+        changed(focused, covered) > 100,
+        "project menu retained the composer's focus ring"
+    );
+}
+
+pub(super) fn button_sample(window: &NSWindow, key: &str) -> [u8; 3] {
+    let button = super::mac::control(window, key);
+    let (left, top, right, bottom) = pixel_bounds(window, &button);
+    let x = left + (right - left) * 3 / 4;
+    let y = top + (bottom - top) / 2;
+    pixels(
+        window,
+        Area {
+            outer: (x, y, x + 1, y + 1),
+            inner: (0, 0, 0, 0),
+        },
+    )[0]
+}

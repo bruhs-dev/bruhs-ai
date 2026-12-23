@@ -64,18 +64,7 @@ impl TryFrom<StoredMeetingCache> for MeetingCache {
     }
 }
 
-pub(super) fn validate_meeting(meeting: &Meeting) -> Result<(), &'static str> {
-    if meeting.id.trim().is_empty()
-        || meeting.id.len() > 128
-        || !meeting.started_at_ms.is_finite()
-        || meeting
-            .ended_at_ms
-            .is_some_and(|end| !end.is_finite() || end < meeting.started_at_ms)
-    {
-        return Err("Meeting cache contains an invalid identity or timestamp.");
-    }
-    Ok(())
-}
+pub(super) use bruhs_models::logic::meeting_actions::validate_meeting;
 
 impl MeetingsHub {
     pub(super) fn transcript_read_receipt(&self, id: &str) -> TranscriptReceipt {

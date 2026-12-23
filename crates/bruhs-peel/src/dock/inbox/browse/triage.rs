@@ -146,6 +146,10 @@ impl Browse {
         })
     }
 
+    pub(super) fn can_switch_account(&self) -> bool {
+        !matches!(self.triage.pending, Some(Pending::Sync(_)))
+    }
+
     pub(super) fn dismiss_question(&mut self) {
         self.triage.confirming = None;
     }
@@ -281,7 +285,7 @@ impl Browse {
             self.triage.notice = Some("The server changed. Refresh and try again.".into());
             return;
         }
-        let mut refresh = true;
+        let mut refresh = !matches!(operation, Pending::Sync(_)) || data.error.is_none();
         let mut notice = data.error.clone();
         match operation {
             Pending::Sync(mut sync) if notice.is_none() => {
@@ -393,6 +397,14 @@ impl Browse {
         self.snapshot.is_none()
     }
 
+    fn compose_scope(&self, entry: mail::Entry) -> u64 {
+        if self.selected.is_some() || matches!(entry, mail::Entry::Reply(_)) {
+            self.reply_scope
+        } else {
+            self.scope()
+        }
+    }
+
     pub(in crate::dock::inbox) fn begin(
         &self,
         scope: u64,
@@ -404,7 +416,9 @@ impl Browse {
         bruhs_models::mail::MailComposeContent,
     )> {
         use bruhs_models::mail::{reply_content, MailComposeContent, MailReplyTarget};
-        if scope != self.scope()
+        if scope != self.compose_scope(entry)
+            || matches!(entry, mail::Entry::Reply(_))
+                && (self.live.removed || self.selected.is_none())
             || self.request.is_some()
             || self.triage.pending.is_some()
             || self.triage.confirming.is_some()
@@ -422,11 +436,7 @@ impl Browse {
         if let mail::Entry::Reply(all) = entry {
             let thread = self.thread.as_ref()?;
             let message = thread.conversation.messages.get(self.index)?;
-            let detail = thread
-                .connected_mail
-                .messages
-                .iter()
-                .find(|m| m.id == message.id)?;
+            let detail = self.detail()?;
             content = reply_content(detail, message.direction, &account.account_label, all);
             reply = Some(MailReplyTarget {
                 external_thread_id: thread.connected_mail.external_thread_id.clone(),
@@ -436,19 +446,20 @@ impl Browse {
         Some((scope, account.account_label.clone(), reply, content))
     }
 
-    pub(super) fn compose_controls(&self, parts: &mut Vec<View<Action>>) {
-        if self.mailbox().is_none() || self.request.is_some() || self.triage.confirming.is_some() {
+    pub(super) fn compose_controls(&self, parts: &mut Vec<View<Action>>, reply: bool) {
+        if self.mailbox().is_none() || self.triage.confirming.is_some() {
             return;
         }
         let entry = |key, title: &'static str, kind| {
             button(
                 key,
                 title,
-                mail::action(mail::Event::Start(self.scope(), kind)),
+                mail::action(mail::Event::Start(self.compose_scope(kind), kind)),
             )
-            .enabled(self.triage.pending.is_none())
+            .control_style(chrome::plain())
+            .enabled(self.triage.pending.is_none() && self.request.is_none())
         };
-        if self.selected.is_none() {
+        if !reply {
             parts.push(
                 row([
                     entry("mail-new", "New email", mail::Entry::New),
@@ -456,12 +467,7 @@ impl Browse {
                 ])
                 .height(32),
             );
-        } else if self.thread.as_ref().is_some_and(|t| {
-            t.conversation
-                .messages
-                .get(self.index)
-                .is_some_and(|m| t.connected_mail.messages.iter().any(|d| d.id == m.id))
-        }) {
+        } else if !self.live.removed && self.detail().is_some() {
             parts.push(
                 row([
                     entry("mail-reply", "Reply", mail::Entry::Reply(false)),

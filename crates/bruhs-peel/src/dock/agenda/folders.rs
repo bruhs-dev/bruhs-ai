@@ -5,11 +5,11 @@ use peel::input;
 #[derive(Default)]
 pub(super) struct Folders {
     keys: Keys,
-    compact: bool,
-    unavailable: bool,
+    pub(super) compact: bool,
+    pub(super) unavailable: bool,
     filter: Option<HashSet<String>>,
     rows: Rows,
-    selected: Option<usize>,
+    pub(super) selected: Option<usize>,
     filing: Rows,
     prompt: Option<Prompt>,
 }
@@ -108,7 +108,8 @@ impl Agenda {
                 .copied()
                 .zip(self.meeting_folders.iter())
                 .map(|(id, f)| {
-                    let count = f.note_ids().filter(|note| ids.contains(note)).count();
+                    let count = f.note_ids().filter(|note| ids.contains(note)).count()
+                        + f.meeting_ids().count();
                     let item = Item::new(id, f.name.as_str());
                     if count == 0 {
                         item
@@ -516,6 +517,7 @@ impl Sidebar {
             a.refresh_folder_filter();
         }
         a.refresh(true, &self.dock.board.items);
+        self.load_folder_recordings(cx);
         cx.focus(focus);
         if changed {
             self.schedule_checkpoint(cx, false);

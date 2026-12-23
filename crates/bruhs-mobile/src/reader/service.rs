@@ -97,12 +97,14 @@ pub(super) fn computer(host: Host) -> Computer {
     let managed = host.clone();
     let name = bruhs_mobile_client::host::host_title(&host).to_owned();
     let origin = host.origin.clone();
+    let remote = host.peer.as_ref().is_some_and(|route| route.remote());
     let computer = match host.authority {
         #[cfg(feature = "peel-actions")]
         Authority::Tasks => Computer::task_host(name, move || tasks::connect(&host)),
         _ => Computer::new(name, move || connect(&host)),
     }
-    .with_origin(&origin);
+    .with_origin(&origin)
+    .with_remote_route(remote);
     #[cfg(target_os = "ios")]
     let computer = computer.on_select(move || {
         Vault::new(DeviceStore, DEVELOPMENT)
@@ -122,11 +124,65 @@ pub(super) fn transport(vault: &Vault<DeviceStore>) -> Result<HttpsTransport, Fa
     .map_err(classify)
 }
 
+#[cfg(any(target_os = "ios", test))]
+pub(super) fn validate_selection(
+    vault: &Vault<impl bruhs_mobile_client::vault::SecretStore>,
+    host: &Host,
+) -> Result<(), Failure> {
+    let (saved, last) = vault.launch_hosts().map_err(classify)?;
+    if last == Some(host.id)
+        && host.authority == Authority::Desktop
+        && host.expires_at_ms.is_none_or(|end| end > now_ms())
+        && saved.iter().any(|current| {
+            current.same_scope(host)
+                && current.peer == host.peer
+                && current.expires_at_ms == host.expires_at_ms
+        })
+    {
+        Ok(())
+    } else {
+        Err(Failure::Access)
+    }
+}
+
 fn connect(host: &Host) -> Result<Catalog, Failure> {
     let vault = Vault::new(DeviceStore, DEVELOPMENT);
+    #[cfg(target_os = "ios")]
+    validate_selection(&vault, host)?;
+    let result = open_catalog(&vault, host);
+    #[cfg(target_os = "ios")]
+    validate_selection(&vault, host)?;
+    result
+}
+
+static DRAFTS: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+#[cfg(any(target_os = "ios", test))]
+pub(super) fn save_link(
+    vault: &mut Vault<impl bruhs_mobile_client::vault::SecretStore>,
+    host: &Host,
+    thread: &str,
+    expected: &str,
+    value: &str,
+) -> Result<(), Failure> {
+    let _guard = DRAFTS.lock().map_err(|_| Failure::Storage)?;
+    validate_selection(vault, host)?;
+    let mut drafts = vault.drafts(host).map_err(classify)?;
+    if drafts.get(thread).map_or("", String::as_str) != expected {
+        return Err(Failure::Storage);
+    }
+    drafts.insert(thread.to_owned(), value.to_owned());
+    vault.save_drafts(host, &drafts).map_err(classify)
+}
+
+fn open_catalog(vault: &Vault<DeviceStore>, host: &Host) -> Result<Catalog, Failure> {
     let workspace = vault.workspace(host).map_err(classify)?;
-    let transport = transport(&vault)?;
+    let transport = transport(vault)?;
     let client = HostClient::new(host.clone(), transport, DEVELOPMENT).map_err(classify)?;
+    #[cfg(target_os = "ios")]
+    let validate = |host: &Host| validate_selection(&Vault::new(DeviceStore, DEVELOPMENT), host);
+    #[cfg(not(target_os = "ios"))]
+    let validate = validate_saved;
     let mut result = catalog_with_feeds(
         client,
         |runtime, client, device| {
@@ -136,7 +192,7 @@ fn connect(host: &Host) -> Result<Catalog, Failure> {
             )
         },
         workspace.pinned,
-        validate_saved,
+        validate,
         #[cfg(any(feature = "peel-actions", test))]
         Some(|| Vault::new(DeviceStore, DEVELOPMENT)),
     )?;
@@ -145,6 +201,16 @@ fn connect(host: &Host) -> Result<Catalog, Failure> {
     {
         result.set_device_inputs(super::inputs::device());
         result.set_web_opener(Arc::new(bruhs_device::open_web_link));
+        let host = host.clone();
+        result.set_link_writer(Arc::new(move |thread, expected, value| {
+            save_link(
+                &mut Vault::new(DeviceStore, DEVELOPMENT),
+                &host,
+                thread,
+                expected,
+                value,
+            )
+        }));
     }
     let pin_host = host.clone();
     result.set_pin_writer(Arc::new(move |id, pinned| {
@@ -204,6 +270,7 @@ fn connect(host: &Host) -> Result<Catalog, Failure> {
         bruhs_peel::companion::pages::Drafts {
             values: drafts,
             save: Arc::new(move |thread, value| {
+                let _guard = DRAFTS.lock().map_err(|_| Failure::Storage)?;
                 validate_saved(&draft_host)?;
                 let mut vault = Vault::new(DeviceStore, DEVELOPMENT);
                 let mut drafts = vault.drafts(&draft_host).map_err(classify)?;

@@ -247,6 +247,10 @@ impl App for Preview {
     fn page_key(&self, ch: char, focus: Option<Key>) -> Option<Action> {
         self.app.page_key(ch, focus)
     }
+    #[cfg(target_os = "macos")]
+    fn control_return(&self, focus: Key) -> Option<Action> {
+        self.app.control_return(focus)
+    }
     fn shortcut_press(
         &self,
         key: Shortcut,

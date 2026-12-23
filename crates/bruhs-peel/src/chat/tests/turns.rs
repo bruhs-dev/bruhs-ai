@@ -269,3 +269,82 @@ fn live_work_follows_the_growing_answer_then_moves_above_it_at_completion() {
         "here"
     );
 }
+
+#[test]
+fn streamed_tool_result_without_a_call_remains_expandable_when_the_turn_finishes() {
+    let (mut ui, log) = window();
+    send(&mut ui, "Check the counter");
+    deliver(&mut ui, &log, Event::Text("Found 🍊.".into()));
+    deliver(
+        &mut ui,
+        &log,
+        Event::Output {
+            id: "detached".into(),
+            text: "A follow-up check failed.".into(),
+            error: true,
+        },
+    );
+    let title = "Used Tool result (failed)";
+    let text = reply(&ui).text();
+    assert!(
+        text.ends_with(&format!("Found 🍊.\n{title}")),
+        "missing failed tool result in the live transcript"
+    );
+    let Control::Document { actions, .. } = &ui.node("reply").unwrap().control else {
+        panic!("expected transcript")
+    };
+    let id = actions
+        .iter()
+        .find(|a| a.name == format!("{title}, expand activity"))
+        .expect("accessible result disclosure")
+        .id();
+    assert!(ui.input("reply", Input::Open(id)));
+    assert!(reply(&ui).text().contains("A follow-up check failed."));
+    deliver(
+        &mut ui,
+        &log,
+        Event::Output {
+            id: "detached".into(),
+            text: "Updated error.".into(),
+            error: true,
+        },
+    );
+    deliver(&mut ui, &log, Event::Done);
+    let done = reply(&ui).text();
+    assert_eq!(done.matches(title).count(), 1);
+    assert!(!done.contains("A follow-up check failed."));
+    assert!(
+        done.contains("Used Tool result (failed)\nUpdated error.\nFound 🍊."),
+        "{done}"
+    );
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn streaming_reply_offers_scroll_to_end_and_exposes_activity_disclosure_state() {
+    let (mut ui, log) = window();
+    send(&mut ui, "Review");
+    deliver(&mut ui, &log, Event::Thinking("Plan 🍊".into()));
+    deliver(&mut ui, &log, tool("run", "pwd"));
+    let Control::Document { style, .. } = &ui.node("reply").unwrap().control else {
+        panic!("expected document")
+    };
+    let jump = style
+        .as_ref()
+        .and_then(|s| s.scroll_to_end)
+        .expect("the Mac reply should offer Scroll to end");
+    assert_eq!((jump.name, jump.distance), ("Scroll to end", 100));
+    for open in [false, true] {
+        let Control::Document { actions, .. } = &ui.node("reply").unwrap().control else {
+            panic!("expected document")
+        };
+        let action = actions
+            .iter()
+            .find(|a| a.name.starts_with("Thinking, "))
+            .unwrap();
+        assert_eq!(action.expanded, Some(open));
+        let id = action.id();
+        assert!(ui.input("reply", Input::Open(id)));
+        assert_eq!(reply(&ui).text().contains("Plan 🍊"), !open);
+    }
+}

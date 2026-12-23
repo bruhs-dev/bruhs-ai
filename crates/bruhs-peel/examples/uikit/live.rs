@@ -19,10 +19,14 @@ use std::{
 
 #[path = "creation.rs"]
 mod creation;
+#[path = "drafts.rs"]
+mod drafts;
 #[path = "history.rs"]
 mod history;
 #[path = "recovery.rs"]
 mod recovery;
+#[path = "review.rs"]
+mod review;
 #[path = "sizing.rs"]
 mod sizing;
 
@@ -57,12 +61,20 @@ pub(super) fn enabled() -> bool {
                 | "--sizing"
                 | "--creation"
                 | "--history"
+                | "--review-return"
+                | "--switch-drafts"
                 | "--grouped-directory"
         )
     })
 }
 
 pub(super) fn catalog() -> Catalog {
+    if drafts::enabled() {
+        return drafts::catalog();
+    }
+    if review::enabled() {
+        return review::catalog();
+    }
     if history::enabled() {
         return history::catalog();
     }
@@ -149,6 +161,12 @@ struct Probe {
 }
 
 pub(super) fn check(root: &UIView) -> Option<&'static str> {
+    if drafts::enabled() {
+        return drafts::check(root);
+    }
+    if review::enabled() {
+        return review::check(root);
+    }
     if history::enabled() {
         return history::check(root);
     }

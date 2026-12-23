@@ -20,7 +20,7 @@ pub(super) fn preference_bytes(
     raw: Option<&RawValue>,
     edits: &serde_json::Value,
 ) -> serde_json::Result<Vec<u8>> {
-    if edits.is_u64() {
+    if edits.is_number() || edits.is_null() {
         return serde_json::to_vec(edits);
     }
     let mut fields: BTreeMap<String, Box<RawValue>> = raw
@@ -83,6 +83,16 @@ impl CopyWriter {
             .get_or_insert_default()
             .preferences
             .insert("terminal_drawer_height", height.into());
+        self.schedule(cx);
+    }
+
+    #[cfg(target_os = "macos")]
+    pub(crate) fn save_zoom(&mut self, zoom: f32, cx: &mut Context<Action>) {
+        let saved = (!bruhs_ui::zoom::is_default(zoom)).then_some(zoom);
+        self.pending
+            .get_or_insert_default()
+            .preferences
+            .insert("zoom", serde_json::json!(saved));
         self.schedule(cx);
     }
 

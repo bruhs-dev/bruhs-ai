@@ -30,6 +30,28 @@ fn preferences() -> DeliveryPreferences {
 }
 
 impl CodeHost for Fixture {
+    fn create_project_folder(&self, path: &Path, home: &Path) -> Result<PathBuf, String> {
+        assert!(path.starts_with(home));
+        assert!(path
+            .parent()
+            .expect("creation parent")
+            .join("desktop.json")
+            .is_file());
+        std::fs::create_dir(path).map_err(|error| error.to_string())?;
+        Ok(path.to_owned())
+    }
+
+    fn clone_project(&self, base: &Path, remote: &str, grouped: bool) -> Result<PathBuf, String> {
+        assert!(grouped);
+        assert!(base.join("desktop.json").exists());
+        if remote != "https://example.invalid/team/garden.git" {
+            return Err("Check the repository address.".into());
+        }
+        let result = base.join("example.invalid/team/garden");
+        std::fs::create_dir_all(&result).expect("synthetic folder");
+        Ok(result)
+    }
+
     fn delivery(&self) -> Result<DeliveryPreferences, String> {
         std::thread::sleep(LATENCY);
         Ok(preferences())

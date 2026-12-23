@@ -264,6 +264,25 @@ fn merge(
             continue;
         }
         let current = present(saved.and_then(|saved| saved.get(name)));
+        if name == "meeting_folders" {
+            let previous: Vec<bruhs_models::MeetingFolder> = old
+                .map(|v| serde_json::from_value(v.clone()))
+                .transpose()?
+                .unwrap_or_default();
+            let folders: Vec<bruhs_models::MeetingFolder> = serde_json::from_value(value.clone())?;
+            let saved: Vec<bruhs_models::MeetingFolder> = current
+                .map(|raw| serde_json::from_str(raw.get()))
+                .transpose()?
+                .unwrap_or_default();
+            if saved != previous && saved != folders {
+                return Err(StoreError::Invalid(
+                    "Meeting folders changed. Reopen the workspace before editing them.".into(),
+                ));
+            }
+            let encoded = crate::workspace_copy::folders::encode(current, &folders)?;
+            edit.set(name, serde_json::from_slice(&encoded)?);
+            continue;
+        }
         if name == "custom_themes" && value.get("themes").is_some() {
             let library = current
                 .map(|raw| serde_json::from_str::<Value>(raw.get()))

@@ -1,3 +1,4 @@
+use super::agenda::history::MeetingKey;
 use super::{
     library::load::{meeting_records, records, workspace, Object},
     life, Sidebar,
@@ -280,7 +281,7 @@ fn meetings(docs: &mut Vec<Record>, mut history: History) -> Result<(), ()> {
             MeetingStatus::Failed => "Interrupted meeting",
         };
         docs.push(Record::new(
-            &m.id,
+            MeetingKey::encode(&m.id, m.started_at_ms, None)?,
             Kind::Meeting,
             &m.title,
             label,
@@ -291,10 +292,10 @@ fn meetings(docs: &mut Vec<Record>, mut history: History) -> Result<(), ()> {
             bruhs_models::validate_transcript_records(&m.id, &segments).map_err(|_| ())?;
             for segment in segments.into_iter().filter(|s| !s.partial) {
                 docs.push(Record::new(
-                    &m.id,
+                    MeetingKey::encode(&m.id, m.started_at_ms, Some(&segment))?,
                     Kind::Transcript,
                     &m.title,
-                    "Meeting transcript",
+                    format!("{}  ·  Meeting transcript", segment.time_label()),
                     segment.text,
                     m.updated_at,
                 ));

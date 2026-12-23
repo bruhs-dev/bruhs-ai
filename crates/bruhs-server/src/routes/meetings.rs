@@ -12,6 +12,38 @@ use serde::Deserialize;
 use std::sync::Arc;
 
 use crate::error::AppError;
+use bruhs_core::meetings::MeetingDeletion;
+
+pub fn router() -> axum::Router<crate::config::ServerState> {
+    use axum::routing::{delete, get};
+    axum::Router::new()
+        .route("/api/meetings", get(list_meetings).post(create_meeting))
+        .route(
+            "/api/meetings/{id}/local-focus",
+            get(super::local_focus::list).post(super::local_focus::append),
+        )
+        .route(
+            "/api/meetings/{id}",
+            get(get_meeting).delete(delete_meeting),
+        )
+        .route("/api/meetings/{id}/matching", delete(delete_matching))
+}
+
+async fn delete_matching(
+    State(state): State<Arc<AppState>>,
+    State(config): State<Arc<crate::config::Config>>,
+    Path(id): Path<MeetingId>,
+    headers: HeaderMap,
+    Json(expected): Json<MeetingDeletion>,
+) -> Result<impl axum::response::IntoResponse, AppError> {
+    if !config.access.owner_request(&headers) {
+        return Err(AppError::Forbidden(
+            "Meeting deletion requires the local owner.".into(),
+        ));
+    }
+    let status = delete_record(&state, id, Some(expected)).await?;
+    Ok((status, [(MeetingDeletion::CONFIRMED, "1")]))
+}
 
 #[derive(Deserialize)]
 pub struct CreateMeetingRequest {
@@ -239,10 +271,17 @@ pub async fn delete_meeting(
     State(state): State<Arc<AppState>>,
     Path(id): Path<MeetingId>,
 ) -> Result<StatusCode, AppError> {
+    delete_record(&state, id, None).await
+}
+async fn delete_record(
+    state: &AppState,
+    id: MeetingId,
+    expected: Option<MeetingDeletion>,
+) -> Result<StatusCode, AppError> {
     let _guard = state.lock_transcript_events().await;
     match state
         .meetings()
-        .delete_meeting_and_observations(&id)
+        .delete_matching_meeting(&id, expected)
         .await?
     {
         Some(dropped) => {

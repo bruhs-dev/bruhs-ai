@@ -1,4 +1,7 @@
 use super::*;
+use crate::appearance::{outline, theme_for};
+use bruhs_models::num::ToIntSaturating;
+use phone::display;
 
 pub(super) struct Row<'a> {
     pub id: Uuid,
@@ -9,6 +12,13 @@ pub(super) struct Row<'a> {
 }
 
 impl Outbox {
+    pub(super) fn selected_row<'a, 'b>(&self, rows: &'a [Row<'b>]) -> Option<(usize, &'a Row<'b>)> {
+        rows.iter()
+            .enumerate()
+            .find(|(_, row)| Some(row.id) == self.selected)
+            .or_else(|| rows.first().map(|first| (0, first)))
+    }
+
     pub(super) fn visible(&self, thread: Option<&str>) -> Vec<Row<'_>> {
         let mut rows = Vec::new();
         let pending = self.state.pending.as_ref();
@@ -112,13 +122,61 @@ impl Inbox {
         )
     }
 
-    pub(in crate::companion) fn queue_view(&self) -> Option<View<Action>> {
+    pub(in crate::companion) fn queue_view(&self, bounds: Rect) -> Option<View<Action>> {
         let queue = self.outbox.as_ref().filter(|q| q.open)?;
         let rows = queue.visible(self.opened().map(|t| t.id.as_str()));
-        let back = button("outbox-back", "Back", Action::Outbox(Event::Back)).width(84);
-        let mut views = vec![row([back, heading("outbox-title", "Outbox")]).height(44)];
+        let theme = theme_for(self.mode);
+        let width = (bounds.width.min(760.) - 32.).max(1.);
+        let title_height = display(24).max(52);
+        let header = row([
+            spacer().width(10),
+            self.icon_action(
+                "outbox-back",
+                "Back",
+                asset!("chevron-left"),
+                Action::Outbox(Event::Back),
+            )
+            .enabled(true),
+            heading("outbox-title", "Outbox")
+                .height(title_height)
+                .control_style(ControlStyle {
+                    text: TextStyle {
+                        size: display(16),
+                        ..theme.heading
+                    },
+                    ..Default::default()
+                }),
+        ])
+        .height(title_height)
+        .gap(4)
+        .center_items();
+        let text = TextStyle {
+            size: display(14),
+            ..theme.body
+        };
+        let mut views = Vec::new();
+        let described = |id, message: &str| {
+            let lines = conversation::review_lines(message, width, text.size, 16);
+            label(id, message)
+                .height((display(20) * lines).max(44))
+                .control_style(ControlStyle {
+                    text,
+                    wrap_label: true,
+                    ..Default::default()
+                })
+        };
+        let action = |id, name: &str, event, enabled| {
+            let mut style = outline(&theme, theme.window);
+            style.text = text;
+            style.wrap_label = true;
+            let lines = conversation::review_lines(name, width - 20., text.size, 4);
+            button(id, name, Action::Outbox(event))
+                .height((display(20) * lines + 14).max(44))
+                .enabled(enabled)
+                .control_style(style)
+        };
         if let Some(message) = queue.notice {
-            views.push(label("queue-notice", message).height(60));
+            views.push(described("queue-notice", message));
         }
         let title = |id: Option<&str>| {
             let Some(id) = id else {
@@ -130,14 +188,7 @@ impl Inbox {
                 .map_or_else(|| id.to_owned(), |thread| thread.title.clone())
         };
         let ready = !self.commands.busy() && self.foreground;
-        if rows.is_empty() {
-            views.push(label("empty-outbox", "No queued replies."));
-        } else {
-            let selected = rows
-                .iter()
-                .enumerate()
-                .find(|(_, row)| Some(row.id) == queue.selected)
-                .unwrap_or((0, &rows[0]));
+        if let Some(selected) = queue.selected_row(&rows) {
             if rows.len() > 1 {
                 let items = Rows::new(
                     (0u64..)
@@ -145,60 +196,82 @@ impl Inbox {
                         .map(|(key, row)| Item::new(key, title(row.thread)).detail(row.status)),
                 )
                 .expect("distinct queue positions");
+                let h = display(40) + 16;
+                let items = items
+                    .with_cells(h, move |item, theme| {
+                        let line = |id, value: &str, style| {
+                            label(id, value)
+                                .height(display(20))
+                                .control_style(ControlStyle {
+                                    text: style,
+                                    cell_lines: Some(1),
+                                    ..Default::default()
+                                })
+                        };
+                        column([
+                            line("reply-title", &item.label, text),
+                            line(
+                                "reply-status",
+                                item.detail.as_deref().unwrap_or(""),
+                                TextStyle {
+                                    size: display(13),
+                                    ..theme.secondary
+                                },
+                            ),
+                        ])
+                        .gap(0)
+                        .padding_xy(10, 8)
+                    })
+                    .with_dynamic_type_limit(100)
+                    .with_full_width_cells();
                 views.push(
                     list_box("queued-replies", "Queued replies", items, |key| {
                         Action::Outbox(Event::Select(key))
                     })
-                    .initial_selection(u64::try_from(selected.0).expect("queue index")),
+                    .active_row(u64::try_from(selected.0).expect("queue index"))
+                    .height(h * u16::try_from(rows.len().min(3)).expect("bounded replies")),
                 );
             }
             let item = selected.1;
             let mut content = TextBuffer::default();
-            let theme = crate::appearance::theme_for(self.mode);
             content.push_styled(&title(item.thread), theme.heading);
             content.push_styled(&format!("\n{}\n\n", item.status), theme.secondary);
             content.push_styled(item.text, theme.body);
-            views.push(document(
-                "queued-text",
-                if item.reserved {
-                    "Saved command"
-                } else {
-                    "Reply"
-                },
-                content.snapshot().start_at_top(true),
-            ));
+            views.push(
+                document(
+                    "queued-text",
+                    if item.reserved {
+                        "Saved command"
+                    } else {
+                        "Reply"
+                    },
+                    content.snapshot().start_at_top(true),
+                )
+                .height((bounds.height * 0.28).to_u16_saturating().clamp(120, 320)),
+            );
             if !item.reserved {
-                views.push(
-                    button(
-                        "remove-queued",
-                        "Remove from outbox",
-                        Action::Outbox(Event::Remove(item.id)),
-                    )
-                    .height(44)
-                    .enabled(ready),
-                );
+                views.push(action(
+                    "remove-queued",
+                    "Remove from outbox",
+                    Event::Remove(item.id),
+                    ready,
+                ));
             }
             if queue.retry.as_ref().is_some_and(|cmd| cmd.id == item.id) {
-                views.push(
-                    button(
-                        "retry-queued",
-                        "Retry saved command",
-                        Action::Outbox(Event::Retry(item.id)),
-                    )
-                    .height(44)
-                    .enabled(ready && self.can_deliver()),
-                );
+                views.push(action(
+                    "retry-queued",
+                    "Retry saved command",
+                    Event::Retry(item.id),
+                    ready && self.can_deliver(),
+                ));
             }
             if item.thread.is_none() {
-                views.push(
-                    button(
-                        "recover-link",
-                        "Check new thread",
-                        Action::Outbox(Event::Recover(item.id)),
-                    )
-                    .height(44)
-                    .enabled(ready && self.can_deliver()),
-                );
+                views.push(action(
+                    "recover-link",
+                    "Check new thread",
+                    Event::Recover(item.id),
+                    ready && self.can_deliver(),
+                ));
             } else if queue
                 .state
                 .pending
@@ -206,22 +279,30 @@ impl Inbox {
                 .is_none_or(|cmd| linked_id(cmd).is_none())
                 && (queue.state.next().is_some() || queue.state.pending.is_some())
             {
-                views.push(
-                    button(
-                        "check-queued",
-                        if queue.held.is_some() {
-                            "Resume delivery"
-                        } else {
-                            "Check delivery"
-                        },
-                        Action::Outbox(Event::Check),
-                    )
-                    .height(44)
-                    .enabled(ready && self.can_deliver()),
-                );
+                views.push(action(
+                    "check-queued",
+                    if queue.held.is_some() {
+                        "Resume delivery"
+                    } else {
+                        "Check delivery"
+                    },
+                    Event::Check,
+                    ready && self.can_deliver(),
+                ));
             }
+        } else {
+            views.push(described("empty-outbox", "No queued replies."));
         }
-        Some(column(views).padding(16))
+        let page = column([
+            header,
+            column(views)
+                .padding(16)
+                .gap(8)
+                .scroll_y_fit("outbox-scroll")
+                .scroll_label("Outbox"),
+        ])
+        .gap(0);
+        Some(row([spacer(), page.width(760), spacer()]).gap(0))
     }
 }
 

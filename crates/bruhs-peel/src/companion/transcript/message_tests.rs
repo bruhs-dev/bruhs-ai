@@ -152,40 +152,8 @@ fn phone_empty_thread_respects_prompt_access_and_shows_the_provider() {
     }
 }
 
-#[test]
-fn phone_list_markers_use_their_visible_width_and_keep_copyable_spaces() {
-    let source = "- café 🍊\n\n9. **first**\n10. second";
-    let page: MobileThreadSnapshot = serde_json::from_value(serde_json::json!({
-        "thread":{"id":"test","title":"Test","project":"local","state":"idle","updated_at_ms":1},
-        "messages":[{"index":0,"reference":"list","role":"assistant","at_ms":1,
-            "text":source,"full_bytes":source.len(),"byte_offset":0,"streaming":false}],
-        "model":"","queued_prompts":0,"laptop_action_required":false
-    }))
-    .unwrap();
-    for mode in [ThemeMode::Dark, ThemeMode::Light] {
-        let transcript = Transcript::new(Arc::new(page.clone()), mode, true, true);
-        let snapshot = transcript.snapshot();
-        let text = snapshot.text();
-        assert!(text.starts_with("• café 🍊\n9. first\n10. second"));
-        let runs = snapshot.runs();
-        for (label, indent, before) in [("•", 18, 0), ("9.", 28, 12), ("10.", 38, 4)] {
-            let run = runs
-                .iter()
-                .find(|r| &text[r.bytes.clone()] == label)
-                .unwrap();
-            let p = run.paragraph.unwrap();
-            assert_eq!(p.first_line_inset, Some(0));
-            assert_eq!(p.inset, indent, "{label} continuation");
-            assert_eq!(p.before, before);
-            assert_eq!(
-                run.style.foreground,
-                Some(peel::Rgb::from_hex(
-                    appearance::prose_for(mode).palette.text[3]
-                ))
-            );
-        }
-    }
-}
+#[path = "message_tests/rendering.rs"]
+mod rendering;
 
 #[test]
 fn message_actions_full_message_has_its_own_line_below_the_menu() {
@@ -394,64 +362,6 @@ fn terminal_stale_screens_disappear_on_disconnect_and_revocation() {
 
 #[path = "message_tests/terminal.rs"]
 mod terminal;
-
-#[test]
-fn phone_reply_snippet_preserves_the_language_body_and_token_colors() {
-    let source =
-        "🍊\n\n```rs example\nlet item = 42;\n\tprintln!(\"🍊\");\n\n```\n\n~~~unknown\nplain\n~~~";
-    let page: MobileThreadSnapshot = serde_json::from_value(serde_json::json!({
-        "thread":{"id":"test","title":"Test","project":"local","state":"idle","updated_at_ms":1},
-        "messages":[{"index":0,"reference":"code","role":"assistant","at_ms":1,
-            "text":source,"full_bytes":source.len(),"byte_offset":0,"streaming":false}],
-        "model":"","queued_prompts":0,"laptop_action_required":false
-    }))
-    .unwrap();
-    for mode in [ThemeMode::Dark, ThemeMode::Light] {
-        let transcript = Transcript::new(Arc::new(page.clone()), mode, true, true);
-        let snapshot = transcript.snapshot();
-        let text = snapshot.text();
-        let units: Vec<_> = text.encode_utf16().collect();
-        let mut blocks = Vec::new();
-        snapshot.visit_snippets(0..units.len(), |_, s| {
-            blocks.push((s.label, String::from_utf16(&units[s.utf16]).unwrap()));
-        });
-        assert_eq!(blocks.len(), 2, "phone reply lost its code blocks");
-        assert_eq!(
-            blocks[0],
-            ("Rust", "let item = 42;\n\tprintln!(\"🍊\");\n".into())
-        );
-        assert_eq!(blocks[1], ("Code", "plain".into()));
-        let color = |needle: &str| {
-            let at = text.find(needle).unwrap();
-            snapshot
-                .runs()
-                .iter()
-                .find(|r| r.bytes.contains(&at))
-                .unwrap()
-                .style
-                .foreground
-        };
-        assert_ne!(color("let"), color("item"));
-        assert_ne!(color("42"), color("item"));
-        assert!(!text.contains("Copy"));
-    }
-
-    let mut page = page;
-    page.messages[0].full_bytes += 1;
-    let short = Transcript::new(Arc::new(page.clone()), ThemeMode::Dark, true, true);
-    let snapshot = short.snapshot();
-    let start = snapshot
-        .text()
-        .split("let item")
-        .next()
-        .unwrap()
-        .encode_utf16()
-        .count();
-    assert!(snapshot.snippet_at(start).unwrap().partial);
-    page.messages[0].byte_offset = 1;
-    let tail = Transcript::new(Arc::new(page), ThemeMode::Dark, true, true);
-    assert!(!tail.snapshot().has_snippets());
-}
 
 #[test]
 fn phone_earlier_messages_uses_the_bruhs_outline_in_both_themes() {
@@ -1379,4 +1289,122 @@ fn apple_diff_copy_expires_and_keeps_the_raw_page() {
     ui.dispatch(Action::Changes(Change::Close));
     ui.set_clipboard_writer(|_| panic!("closed diff cannot be copied"));
     ui.dispatch(copy());
+}
+
+#[test]
+fn phone_review_questions_publish_selection_without_submitting_answers() {
+    for multiple in [true, false] {
+        let mut model = inbox(true, "");
+        model.pages.connection.as_mut().unwrap().submit =
+            Some(Arc::new(|_| panic!("unexpected submission")));
+        let Some(History::Ready(page)) = &model.history else {
+            unreachable!()
+        };
+        let mut snapshot = page.source().clone();
+        let question = serde_json::json!({
+            "request_id": "guide", "turn_generation": 4, "review_hash": "choices",
+            "responding": false,
+            "questions": [{
+                "header": "Guide", "question": "Which stops?", "multiSelect": multiple,
+                "options": [{"label": "Café"}, {"label": "Museum"}]
+            }]
+        });
+        snapshot.question = Some(serde_json::from_value(question).unwrap());
+        let mut ui = Session::with_scroll_areas(model, 390., 844.);
+        ui.dispatch(Action::Read(0, None, Some(Arc::new(snapshot))));
+        assert!(ui.input("option-0", Input::Activate));
+        assert_eq!(
+            ui.node("option-0").unwrap().control.toggled(),
+            Some(true),
+            "visible answer choice had no native selected state"
+        );
+        assert_eq!(ui.node("option-0").unwrap().control.is_checkbox(), multiple);
+        assert!(ui.input("option-1", Input::Activate));
+        assert_eq!(
+            ui.node("option-0").unwrap().control.toggled(),
+            Some(multiple)
+        );
+        assert_eq!(ui.node("option-1").unwrap().control.toggled(), Some(true));
+        assert!(ui.take_requests().is_empty());
+    }
+}
+
+#[test]
+fn phone_review_question_preserves_context_while_the_keyboard_is_visible() {
+    let mut model = inbox(true, "");
+    model.pages.connection.as_mut().unwrap().submit =
+        Some(Arc::new(|_| panic!("unexpected submission")));
+    let Some(History::Ready(page)) = &model.history else {
+        unreachable!()
+    };
+    let mut snapshot = page.source().clone();
+    let question = serde_json::json!({
+        "request_id": "guide", "turn_generation": 4, "review_hash": "choices",
+        "responding": false,
+        "questions": [{
+            "header": "Guide", "question": "Which stops?", "multiSelect": true,
+            "options": [{"label": "Café"}, {"label": "Museum"}, {"label": "Garden walk"}]
+        }]
+    });
+    snapshot.question = Some(serde_json::from_value(question).unwrap());
+    let mut ui = Session::with_scroll_areas(model, 390., 410.);
+    ui.dispatch(Action::Read(0, None, Some(Arc::new(snapshot))));
+    assert!(ui.input("answer", Input::Edit("Keep my answer".into())));
+    for (width, height) in [(390., 410.), (844., 235.), (390., 844.)] {
+        ui.resize(width, height);
+        assert!(
+            ui.node("history").unwrap().bounds.height >= 44.,
+            "question form hid the conversation behind the keyboard"
+        );
+        for key in ["answer", "option-0", "submit-answers", "skip-question"] {
+            assert!(
+                ui.node(key).unwrap().bounds.height >= 44.,
+                "collapsed {key}"
+            );
+        }
+    }
+}
+
+#[test]
+fn phone_review_permission_keeps_the_input_and_decisions_reachable_in_compact_windows() {
+    let mut model = inbox(true, "");
+    let conn = model.pages.connection.as_mut().unwrap();
+    conn.submit = Some(Arc::new(|_| panic!("unexpected submission")));
+    conn.device.scopes.insert(MobileScope::Approve);
+    let Some(History::Ready(page)) = &model.history else {
+        unreachable!()
+    };
+    let mut snapshot = page.source().clone();
+    snapshot.permission = Some(bruhs_models::mobile::MobilePermission {
+        request_id: "edit".into(),
+        turn_generation: 4,
+        review_hash: "guide".into(),
+        tool: "Edit".into(),
+        input: "guide.md".into(),
+        can_allow: false,
+    });
+    let mut ui = Session::with_scroll_areas(model, 844., 235.);
+    ui.dispatch(Action::Read(0, None, Some(Arc::new(snapshot))));
+    assert!(
+        ui.node("approval-review").unwrap().bounds.height >= 44.,
+        "compact permission card hid the tool input"
+    );
+    assert!(
+        ui.node("history").unwrap().bounds.height >= 44.,
+        "compact permission card hid the conversation"
+    );
+    assert!(ui.node("deny").unwrap().bounds.height >= 44.);
+    assert!(!ui.input("allow", Input::Activate));
+    assert!(ui.take_requests().is_empty());
+}
+
+#[test]
+fn switching_threads_rejects_edits_before_the_next_editor_mounts() {
+    let mut model = inbox(true, "pending");
+    let conn = model.pages.connection.as_mut().unwrap();
+    conn.drafts.as_mut().unwrap().save = Arc::new(|_, _| panic!("late draft write"));
+    let mut ui = Session::new(model, 834., 1210.);
+    assert!(ui.input("thread-sidebar", Input::Open(1)));
+    assert!(ui.node("message").is_none());
+    ui.dispatch(Action::Draft("stale".into()));
 }

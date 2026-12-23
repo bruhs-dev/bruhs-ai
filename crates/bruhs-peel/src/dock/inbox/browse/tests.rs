@@ -174,7 +174,8 @@ fn connected_inbox_saved_mail_opens_the_external_id_and_returns_to_the_same_row_
         answer(r)
     });
     launch(&mut ui);
-    assert_eq!(items(&ui, "mail-accounts").len(), 2);
+    assert!(ui.node("mail-account-1").is_some() && ui.node("mail-account-2").is_some());
+    assert!(ui.node("mail-account-3").is_none());
     let item = &items(&ui, THREADS)[41];
     assert!(item.label.contains("Zoë"));
     assert_eq!(item.footer_lead.as_deref(), Some(NEWEST));
@@ -185,7 +186,7 @@ fn connected_inbox_saved_mail_opens_the_external_id_and_returns_to_the_same_row_
     assert!(item.footer.is_some());
     let id = item.id;
     assert!(ui.input(THREADS, Input::Open(id)));
-    assert_eq!(ui.take_focus(), Some(BACK));
+    assert_eq!(ui.take_focus(), Some(THREADS));
     assert!(ui.node("mail-loading").is_some());
     ui.poll_local(|| {});
     assert!(body(&ui).text().contains("Zoë <zoe@example.test>"));
@@ -233,8 +234,7 @@ fn connected_inbox_palette_filters_pages_and_scopes_each_account() {
     ui.poll_local(|| {});
     ui.poll_local(|| {});
     let old = items(&ui, THREADS)[0].id;
-    let account = items(&ui, "mail-accounts")[1].id;
-    assert!(ui.input("mail-accounts", Input::Open(account)));
+    assert!(ui.input("mail-account-2", Input::Activate));
     ui.poll_local(|| {});
     assert!(ui.input(QUERY, Input::Edit("Zoë".into())));
     assert!(ui.input("mail-unread", Input::Activate));
@@ -462,4 +462,260 @@ fn connected_inbox_offers_composition_and_reply_without_sending_from_the_reader(
     assert!(ui.node("mail-reply").is_some());
     assert!(ui.node("mail-reply-all").is_some());
     assert!(ui.node("mail-send").is_none());
+}
+
+#[test]
+fn connected_inbox_split_reader_keeps_keyboard_focus_and_browses_the_next_thread() {
+    let mut ui = desktop(answer);
+    launch(&mut ui);
+    let first = items(&ui, THREADS)[40].id;
+    let next = items(&ui, THREADS)[41].id;
+    assert!(ui.input(THREADS, Input::Open(first)));
+    assert!(
+        ui.node(THREADS).is_some(),
+        "Opening wide mail removed the conversation list"
+    );
+    assert_eq!(ui.take_focus(), Some(THREADS));
+    ui.poll_local(|| {});
+    assert_eq!(ui.node(THREADS).unwrap().selected, Some(first));
+    assert!(ui.input(THREADS, Input::Down));
+    assert!(ui.input(THREADS, Input::Activate));
+    assert!(ui.node("mail-body").is_none());
+    ui.poll_local(|| {});
+    assert_eq!(
+        ui.model().dock.inbox.browse.selected.as_deref(),
+        Some("external-0-41")
+    );
+    assert_eq!(ui.node(THREADS).unwrap().selected, Some(next));
+    assert!(ui.input("mail-older", Input::Activate));
+    for width in [1280., 1024., 1023., 390., 1100.] {
+        ui.resize(width, 760.);
+        assert!(body(&ui).text().ends_with(OLDER));
+        if width >= 1024. {
+            let left = ui.node(THREADS).unwrap().bounds;
+            let right = ui.node("mail-body").unwrap().bounds;
+            assert!(left.x + left.width <= right.x && right.width >= 300.);
+            assert_eq!(left.width, 320.);
+            assert_eq!(ui.node(THREADS).unwrap().selected, Some(next));
+        } else {
+            assert!(ui.node(THREADS).is_none());
+        }
+    }
+    assert!(ui.input(BACK, Input::Activate));
+    assert_eq!(ui.take_focus(), Some(THREADS));
+    assert_eq!(ui.node(THREADS).unwrap().selected, Some(next));
+}
+
+#[test]
+fn connected_inbox_split_search_can_leave_a_reader_without_replacing_its_unsent_query() {
+    let mut ui = desktop(answer);
+    launch(&mut ui);
+    assert!(ui.input(THREADS, Input::Activate));
+    ui.poll_local(|| {});
+    assert!(
+        ui.input(QUERY, Input::Edit("none".into())),
+        "The split reader removed the search field"
+    );
+    assert!(body(&ui).text().ends_with(NEWEST));
+    assert!(ui.input("mail-search", Input::Activate));
+    ui.poll_local(|| {});
+    assert!(ui.node("mail-body").is_none());
+    assert!(ui.node("mail-empty").is_some());
+    assert_eq!(ui.take_focus(), Some(QUERY));
+    assert!(ui.input(QUERY, Input::Edit(String::new())));
+    assert!(ui.input("mail-search", Input::Activate));
+    ui.poll_local(|| {});
+    ui.resize(760., 700.);
+    assert!(ui.input(THREADS, Input::Activate));
+    assert_eq!(ui.take_focus(), Some(BACK));
+    assert!(ui.node(THREADS).is_none());
+}
+
+#[test]
+fn connected_inbox_split_cards_reserve_the_preview_for_one_line_of_mail() {
+    let mut ui = desktop(|request| {
+        let mut result = answer(request);
+        if let Some(page) = &mut result.page {
+            let card = &mut Arc::make_mut(page).rows[0].card;
+            card.sender = "Kai\nQuinn".into();
+            card.subject = "Studio\r\nreview".into();
+            card.preview = "First line\nNext line".into();
+        }
+        result
+    });
+    launch(&mut ui);
+    let item = &items(&ui, THREADS)[0];
+    assert!(
+        item.footer.as_deref().unwrap().len() <= 13,
+        "The list included a full timestamp beside the preview"
+    );
+    assert!(item.label.ends_with("Kai Quinn"));
+    assert_eq!(item.detail.as_deref(), Some("Studio review"));
+    assert_eq!(item.footer_lead.as_deref(), Some("First line Next line"));
+    assert!(ui.input(THREADS, Input::Activate));
+    ui.poll_local(|| {});
+    assert_eq!(
+        ui.node("mail-date").unwrap().control.accessibility_label(),
+        Some(timestamp(3).as_str())
+    );
+}
+
+#[test]
+fn connected_inbox_layout_header_groups_account_switching_sync_and_folders() {
+    let mut ui = desktop(answer);
+    launch(&mut ui);
+    assert_eq!(
+        ui.node("mail-title").unwrap().control.name(),
+        "Email",
+        "The connected account header did not identify Email"
+    );
+    let title = ui.node("mail-title").unwrap().bounds;
+    let query = ui.node(QUERY).unwrap().bounds;
+    for key in [
+        "mail-settings",
+        "mail-refresh",
+        "mail-sync",
+        "mail-sync-outlook",
+    ] {
+        let action = ui.node(key).unwrap().bounds;
+        assert!(action.x > title.x && action.y < query.y);
+    }
+    let first = ui.node("mail-account-1").unwrap();
+    assert!(first.control.name().contains("a@example.test"));
+    let second = ui.node("mail-account-2").unwrap();
+    assert!(second.control.name().contains("b@example.test"));
+    assert!(first.bounds.y > title.y && first.bounds.y < query.y);
+    assert!(first.bounds.x + first.bounds.width <= second.bounds.x);
+    assert!(ui.node("mail-folder-unread").unwrap().bounds.x < title.x);
+    assert!(ui.input("mail-account-2", Input::Activate));
+    ui.poll_local(|| {});
+    assert_eq!(
+        ui.model().dock.inbox.browse.mailbox().unwrap().provider,
+        Outlook
+    );
+    assert!(ui.input("mail-folder-unread", Input::Activate));
+    ui.poll_local(|| {});
+    assert_eq!(ui.model().dock.inbox.browse.filter, InboxFilter::Unread);
+    assert_eq!(ui.take_focus(), Some(QUERY));
+    assert!(ui.input("mail-next", Input::Activate));
+    ui.poll_local(|| {});
+    assert!(ui.input("mail-previous", Input::Activate));
+    ui.poll_local(|| {});
+    assert!(ui.input("mail-account-1", Input::Activate));
+    ui.poll_local(|| {});
+    assert_eq!(
+        ui.model().dock.inbox.browse.mailbox().unwrap().provider,
+        Gmail
+    );
+}
+
+#[test]
+fn connected_inbox_layout_reader_keeps_copy_and_dates_above_the_document() {
+    let mut ui = desktop(answer);
+    launch(&mut ui);
+    assert!(ui.input(THREADS, Input::Activate));
+    ui.poll_local(|| {});
+    let copy = ui.node("mail-copy").unwrap().bounds;
+    let message = ui.node("mail-body").unwrap().bounds;
+    assert!(
+        copy.y + copy.height <= message.y,
+        "Copy message text was below the saved document"
+    );
+    let date = ui.node("mail-date").unwrap().bounds;
+    assert!(date.y < copy.y);
+    assert!(ui.node("mail-older").unwrap().bounds.y < date.y);
+    assert!(message.height > 100.);
+    assert!(body(&ui).text().contains("Zoë <zoe@example.test>"));
+    assert!(body(&ui).text().ends_with(NEWEST));
+}
+
+#[test]
+fn connected_inbox_layout_keeps_the_sync_target_when_an_account_click_is_delayed() {
+    let mut ui = desktop(|request| match request {
+        InboxRequest::ResolveMail { .. } => InboxData::default(),
+        _ => answer(request),
+    });
+    launch(&mut ui);
+    let id = ui.model().dock.inbox.browse.accounts.items()[1].id;
+    assert!(ui.input("mail-sync", Input::Activate));
+    ui.dispatch(change(Change::Account(id)));
+    assert_eq!(
+        ui.model().dock.inbox.browse.mailbox().unwrap().provider,
+        Gmail,
+        "A delayed account click changed the mailbox during sync"
+    );
+    assert!(!ui.input("mail-account-2", Input::Activate));
+}
+
+#[test]
+fn connected_inbox_layout_card_date_shares_only_the_sender_line() {
+    let mut ui = desktop(answer);
+    launch(&mut ui);
+    let rows = ui.model().dock.inbox.browse.rows.clone();
+    assert_eq!(
+        rows.cell_height(),
+        Some(90),
+        "Saved mail had no fixed density for its three lines"
+    );
+    struct Card(Rows);
+    impl peel::App for Card {
+        type Action = ();
+        fn view(&self) -> View<()> {
+            self.0.cell(0, appearance::theme()).unwrap()
+        }
+        fn update(&mut self, (): (), _: &mut Context<()>) {}
+    }
+    let cell = Session::new(Card(rows), 320., 90.);
+    let sender = cell.node("mail-card-sender").unwrap().bounds;
+    let date = cell.node("mail-card-date").unwrap().bounds;
+    let subject = cell.node("mail-card-subject").unwrap().bounds;
+    let preview = cell.node("mail-card-preview").unwrap().bounds;
+    assert_eq!(sender.y, date.y);
+    assert!(sender.x + sender.width <= date.x && date.x + date.width <= 320.);
+    assert!(subject.y >= date.y + date.height && preview.y >= subject.y + subject.height);
+    assert!(preview.width > sender.width && preview.width >= 280.);
+    assert!(preview.y + preview.height <= 90.);
+}
+
+#[test]
+fn connected_inbox_layout_many_accounts_remain_navigable_at_every_width() {
+    let mut ui = desktop(|request| match request {
+        InboxRequest::Mailboxes => accounts("host", &["a", "b", "c", "d", "e"]),
+        _ => answer(request),
+    });
+    launch(&mut ui);
+    for width in [1280., 1024., 760., 390.] {
+        ui.resize(width, 760.);
+        assert_eq!(items(&ui, "mail-accounts").len(), 5);
+        let accounts = ui.node("mail-accounts").unwrap().bounds;
+        assert!(accounts.width >= 200. && accounts.height >= 64.);
+        ui.set_focus(Some("mail-accounts"));
+        for _ in 0..4 {
+            assert!(ui.input("mail-accounts", Input::Down));
+        }
+        assert!(ui.input("mail-accounts", Input::Activate));
+        ui.poll_local(|| {});
+        assert_eq!(
+            ui.model().dock.inbox.browse.mailbox().unwrap().mailbox_id,
+            "e"
+        );
+        assert!(ui.input(THREADS, Input::Activate));
+        ui.poll_local(|| {});
+        let body = ui.node("mail-body").unwrap().bounds;
+        assert!(
+            body.width > 260. && body.height >= 95.,
+            "reader {body:?} at {width}"
+        );
+        assert!(ui.input(BACK, Input::Activate));
+        ui.set_focus(Some("mail-accounts"));
+        for _ in 0..4 {
+            assert!(ui.input("mail-accounts", Input::Up));
+        }
+        assert!(ui.input("mail-accounts", Input::Activate));
+        ui.poll_local(|| {});
+        assert_eq!(
+            ui.model().dock.inbox.browse.mailbox().unwrap().mailbox_id,
+            "a"
+        );
+    }
 }

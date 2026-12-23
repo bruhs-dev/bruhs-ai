@@ -66,6 +66,16 @@ impl<A> View<A> {
         self
     }
 
+    /// Report the UTF-8 start of a changed selection on AppKit. The host
+    /// skips composition and snapshots that disagree with the current value.
+    pub fn on_cursor(mut self, action: fn(usize) -> A) -> Self {
+        let Kind::Leaf(_, Control::Editor { cursor, .. }) = &mut self.kind else {
+            panic!("on_cursor requires an editor")
+        };
+        *cursor = Some(action);
+        self
+    }
+
     /// Dismiss a desktop suggestion instead of accepting or navigating it
     /// when the native caret no longer matches the triggering byte offset.
     pub fn guard_suggestions(mut self, byte: usize, dismiss: A) -> Self {
@@ -129,8 +139,10 @@ impl<A> View<A> {
     /// Report focus loss separately from Return so a commit need not
     /// steal focus back from the control the user clicked.
     pub fn on_blur(mut self, action: A) -> Self {
-        let Kind::Leaf(_, Control::Field { blur, .. }) = &mut self.kind else {
-            panic!("on_blur requires an input")
+        let Kind::Leaf(_, Control::Field { blur, .. } | Control::Editor { blur, .. }) =
+            &mut self.kind
+        else {
+            panic!("on_blur requires an input or editor")
         };
         *blur = Some(Box::new(action));
         self
@@ -178,6 +190,24 @@ impl<A> View<A> {
             panic!("plain_field requires an input")
         };
         *plain = true;
+        self
+    }
+
+    /// Handle a focused field's Tab completion, empty Backspace or primary
+    /// Return before ordinary commands. Leave unbound keys to native editing.
+    pub fn field_shortcut(mut self, shortcut: crate::Shortcut, action: A) -> Self {
+        let Kind::Leaf(
+            _,
+            Control::Field {
+                field_keys,
+                change: crate::FieldChange::Text(_),
+                ..
+            },
+        ) = &mut self.kind
+        else {
+            panic!("field_shortcut requires a text input");
+        };
+        field_keys.push((shortcut, action));
         self
     }
 

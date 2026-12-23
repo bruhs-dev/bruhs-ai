@@ -71,7 +71,7 @@ impl Rail {
             return agenda.links.panel(&agenda.preferences);
         }
         if !compact {
-            return self.full(agenda);
+            return self.full(agenda, None);
         }
         let planning_only = compact && self.planning;
         if !planning_only {
@@ -159,17 +159,26 @@ impl Rail {
         column(body).padding(12).gap(4).width(264)
     }
 
-    fn full(&self, agenda: &Agenda) -> View<Action> {
+    pub(super) fn full(
+        &self,
+        agenda: &Agenda,
+        sources: Option<(View<Action>, Vec<View<Action>>)>,
+    ) -> View<Action> {
         use style::{
             heading, note, small_button, small_width, wrap, Kind, LABEL_INSET, RAIL_CONTENT,
         };
         let palette = appearance::prose().palette;
         let theme = appearance::theme();
-        let mut body = vec![
-            spacer().height(12),
+        let mut body = vec![spacer().height(12)];
+        let calendars = sources.map(|(month, calendars)| {
+            body.push(month);
+            body.push(spacer().height(10));
+            calendars
+        });
+        body.extend([
             heading("calendar-unscheduled", "Unscheduled tasks"),
             spacer().height(6),
-        ];
+        ]);
         body.push(note(
             if self.rows.is_empty() {
                 "calendar-rail-empty"
@@ -272,6 +281,11 @@ impl Rail {
             );
         }
         body.push(spacer().height(18));
+        let scroll = calendars.is_some();
+        if let Some(views) = calendars {
+            body.extend(views);
+            body.push(spacer().height(18));
+        }
         agenda.links.rail_section(&agenda.preferences, &mut body);
         body.push(spacer().height(18));
         let prefs = &agenda.preferences;
@@ -440,10 +454,18 @@ impl Rail {
         }
         body.push(spacer());
         let border = appearance::overlay(theme.window, peel::Rgb::from_hex(palette.surface[2]), 40);
+        let content = column(body).gap(0);
         row([
             spacer().width(1).background(border),
-            spacer().width(12 - LABEL_INSET),
-            column(body).gap(0),
+            spacer().width(if scroll { 0 } else { 12 - LABEL_INSET }),
+            if scroll {
+                content
+                    .padding_xy(12 - LABEL_INSET, 0)
+                    .scroll_y_fit("calendar-panel-scroll")
+                    .scroll_label("Calendar and scheduling")
+            } else {
+                content
+            },
         ])
         .gap(0)
         .width(style::RAIL_WIDTH)

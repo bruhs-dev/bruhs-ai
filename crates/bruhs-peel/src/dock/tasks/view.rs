@@ -23,7 +23,12 @@ impl Sidebar {
         };
         let board = &mut self.dock.board;
         board.handoff_fit = selected.map(|key| (key, height, section));
-        let fit = panel::fit(panel::SCROLLS, wide, bounds.height, section);
+        let source_height = if board.source_task().is_some() {
+            76.
+        } else {
+            0.
+        };
+        let fit = panel::fit(panel::SCROLLS, wide, bounds.height - source_height, section);
         board.docked = fit.docked;
         board.detail_only = !wide && bounds.height < 560.;
         board.handoff_room = fit.handoff;

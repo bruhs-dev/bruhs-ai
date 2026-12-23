@@ -11,6 +11,7 @@ mod marks;
 mod search;
 #[cfg(test)]
 mod search_tests;
+mod selection;
 #[cfg(test)]
 mod tests;
 mod tooltips;
@@ -18,7 +19,7 @@ pub use tooltips::RowTooltip;
 
 pub use heights::Heights;
 use marks::Danger;
-pub use marks::{DetailEnd, FooterTag, RowMark};
+pub use marks::{DetailEnd, FooterTag, MarkDot, RowMark};
 pub use search::RowSearch;
 
 /// A template image compiled into the application. Empty alternative text
@@ -87,6 +88,8 @@ pub struct Item {
     /// Draw the title in the theme's heading ink where supported.
     pub emphasized: bool,
     pub commands: Option<Arc<[RowCommand]>>,
+    /// Additional commands attached to labels in this row's template.
+    pub cell_commands: Option<Arc<[RowCommand]>>,
     /// Menu commands this row shows dimmed. They stay in place but cannot
     /// be chosen.
     pub disabled_commands: Option<Arc<[crate::Key]>>,
@@ -126,6 +129,7 @@ impl Item {
             footer_max: 0,
             emphasized: false,
             commands: None,
+            cell_commands: None,
             disabled_commands: None,
             actions: None,
             disclosure: None,
@@ -182,30 +186,6 @@ impl Item {
     pub fn indent(mut self, points: u16) -> Self {
         self.indent = points;
         self
-    }
-
-    /// Share a command list across rows with the same available operations.
-    pub fn context_menu(mut self, commands: impl Into<Arc<[RowCommand]>>) -> Self {
-        let commands = commands.into();
-        self.commands = (!commands.is_empty()).then_some(commands);
-        self
-    }
-
-    /// Show these menu commands dimmed. Hosts draw them as unavailable
-    /// native menu items, and input that names one is ignored.
-    pub fn disable_commands(mut self, keys: impl Into<Arc<[crate::Key]>>) -> Self {
-        let keys = keys.into();
-        self.disabled_commands = (!keys.is_empty()).then_some(keys);
-        self
-    }
-
-    /// Whether a menu command of this row can be chosen. Separators cannot.
-    pub fn command_enabled(&self, key: crate::Key) -> bool {
-        !key.is_empty()
-            && !self
-                .disabled_commands
-                .as_ref()
-                .is_some_and(|keys| keys.contains(&key))
     }
 
     /// Quick commands the row reveals in place of its menu button while
@@ -415,11 +395,13 @@ struct Data {
     buttons: Box<[RowButton]>,
     items: Vec<Item>,
     positions: HashMap<u64, usize>,
+    selection_keys: Option<Box<[String]>>,
     detailed: bool,
     checkable: bool,
     disclosures: bool,
     headers: bool,
     tooltips: bool,
+    tab_stops: bool,
     hover_delay: Option<std::time::Duration>,
 }
 
@@ -584,6 +566,7 @@ impl Rows {
                 disclosures |= item.is_disclosure();
                 item.checked = None;
                 item.commands = None;
+                item.cell_commands = None;
                 item.actions = None;
             }
             detailed |= item.detail.is_some();
@@ -598,11 +581,13 @@ impl Rows {
                 buttons: buttons.into(),
                 items,
                 positions,
+                selection_keys: None,
                 detailed,
                 checkable,
                 disclosures,
                 headers,
                 tooltips: false,
+                tab_stops: false,
                 hover_delay: None,
             }),
             cells: None,

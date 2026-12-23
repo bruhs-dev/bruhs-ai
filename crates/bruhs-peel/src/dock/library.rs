@@ -47,6 +47,7 @@ pub(crate) enum Edit {
     Knowledge(knowledge::Edit),
     People(people::Edit),
     Related(related::Command),
+    ReturnInbox(Arc<inbox::local::Origin>),
     Reload,
     Loaded(Result<Arc<Content>, ()>),
 }
@@ -59,6 +60,7 @@ fn edit(event: Edit) -> Action {
 pub(crate) struct Library {
     pub(crate) source: Option<PathBuf>,
     pub(crate) writable: bool,
+    pub(crate) meeting_host: Option<Arc<dyn crate::meeting_actions::Host>>,
     pub(crate) speaker_host: Option<Arc<dyn crate::SpeakerHost>>,
     pub(crate) people_host: Option<Arc<dyn PeopleHost>>,
     pub(crate) storage: Option<Arc<dyn KnowledgeStorage>>,
@@ -69,6 +71,7 @@ pub(crate) struct Library {
     status: Status,
     linked: Option<(Kind, String)>,
     return_person: Option<(Page, String)>,
+    return_inbox: Option<Arc<inbox::local::Origin>>,
 }
 
 impl Library {
@@ -120,6 +123,7 @@ impl Library {
             source: self.source.take(),
             writable: self.writable,
             storage: self.storage.take(),
+            meeting_host: self.meeting_host.take(),
             speaker_host: self.speaker_host.take(),
             people_host: self.people_host.take(),
             editor_id: self.editor_id,
@@ -149,12 +153,43 @@ impl Library {
 }
 
 impl Sidebar {
+    pub(in crate::dock) fn show_inbox_profile(
+        &mut self,
+        origin: Arc<inbox::local::Origin>,
+        data: Arc<Content>,
+        cx: &mut Context<Action>,
+    ) {
+        let library = &mut self.dock.library;
+        library.leave(cx);
+        library.return_person = None;
+        library.people.load(data, cx);
+        if !library.people.open_person(&origin.person, cx) {
+            return;
+        }
+        library.status = Status::Ready;
+        library.return_inbox = Some(origin);
+        self.dock.page = Page::People;
+        self.compact_detail = true;
+    }
+
+    fn profile_origin(&self) -> Option<&Arc<inbox::local::Origin>> {
+        let library = &self.dock.library;
+        let origin = library.return_inbox.as_ref()?;
+        (self.dock.page == Page::People
+            && library.people.related.is_none()
+            && library.people.selected_person()?.id == origin.person)
+            .then_some(origin)
+    }
+
     pub(crate) fn library_cancel(&self) -> Option<Action> {
         if !matches!(self.dock.library.status, Status::Ready) {
             return None;
         }
         match self.dock.page {
-            Page::People => self.dock.library.people.cancel(),
+            Page::People => self
+                .profile_origin()
+                .map(|origin| edit(Edit::ReturnInbox(origin.clone())))
+                .or_else(|| self.dock.library.people.cancel()),
             Page::Knowledge => self.dock.library.knowledge.cancel(),
             _ => None,
         }
@@ -273,6 +308,14 @@ impl Sidebar {
             return;
         }
         match event {
+            Edit::ReturnInbox(origin) => {
+                if self
+                    .profile_origin()
+                    .is_some_and(|current| Arc::ptr_eq(current, &origin))
+                {
+                    self.return_to_inbox(origin, cx);
+                }
+            }
             Edit::Ask if page == Page::Knowledge && matches!(library.status, Status::Ready) => {
                 self.ask_knowledge(cx)
             }
@@ -399,18 +442,32 @@ impl Sidebar {
             ),
             _ => label("library-loading", "Reading the saved workspace…"),
         };
-        let mut parts = vec![
-            bar,
-            label(
-                "library-source",
-                if !library.writable {
-                    "Saved workspace (read only)"
-                } else {
-                    "Saved workspace"
-                },
+        let source = label(
+            "library-source",
+            if !library.writable {
+                "Saved workspace (read only)"
+            } else {
+                "Saved workspace"
+            },
+        );
+        let strip = if let Some(origin) = self.profile_origin() {
+            let back = button(
+                "people-return-inbox",
+                "Return to conversation",
+                edit(Edit::ReturnInbox(origin.clone())),
             )
-            .height(24),
-        ];
+            .accessibility("Return to conversation in Inbox");
+            if width >= 500. {
+                row([source, back.width(216)]).height(32).center_items()
+            } else {
+                column([source.height(22), back.height(32)])
+                    .gap(2)
+                    .height(56)
+            }
+        } else {
+            source.height(24)
+        };
+        let mut parts = vec![bar, strip];
         if matches!(library.status, Status::Ready) && library.linked.is_some() {
             let message = if people {
                 "Linked person unavailable. Refresh to retry."

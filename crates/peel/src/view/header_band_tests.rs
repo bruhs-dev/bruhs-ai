@@ -188,3 +188,42 @@ fn document_header_scrolls_before_the_text_or_reserves_a_fixed_band() {
         assert_eq!(nodes[1], ("history", viewport, None));
     }
 }
+
+#[test]
+fn overlay_layout_retains_the_underlying_frame_and_places_the_foreground_last() {
+    let list = list_box("messages", "Messages", Rows::default(), |_| ());
+    let marker = column([
+        row([spacer(), button("marker", "New", ()).width(40), spacer()]).height(24),
+        spacer(),
+    ]);
+    let mut nodes = Vec::new();
+    let bounds = Rect {
+        x: 12.,
+        y: 8.,
+        width: 240.,
+        height: 90.,
+    };
+    overlay(list, marker).place(
+        bounds,
+        &mut Vec::new(),
+        None,
+        Placement::default(),
+        &mut Vec::new(),
+        &mut |key, _, rect, _| nodes.push((key, rect)),
+    );
+    assert_eq!(
+        nodes,
+        [
+            ("messages", bounds),
+            (
+                "marker",
+                Rect {
+                    x: 112.,
+                    y: 8.,
+                    width: 40.,
+                    height: 24.
+                }
+            )
+        ]
+    );
+}

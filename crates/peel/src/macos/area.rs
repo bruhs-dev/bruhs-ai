@@ -117,7 +117,10 @@ impl Area {
         self.page.update_fills(fills.copied().collect())
     }
 
-    pub(super) fn set_hidden_from_accessibility(&self, hidden: bool) {
+    pub(super) fn set_covered(&self, hidden: bool) {
+        if hidden {
+            clear_covered_fills(&self.page, self.page.ivars());
+        }
         self.scroll.setAccessibilityHidden(hidden);
     }
 }
@@ -135,16 +138,43 @@ pub(super) fn reveal(responder: &NSResponder) {
     else {
         return;
     };
+    let below = f64::from(super::editor::reveal_below(&view));
     // SAFETY: Views are read on the main thread and objc2 retains each superview.
     while let Some(parent) = unsafe { view.superview() } {
         if parent.downcast_ref::<Page>().is_some() {
             let b = view.bounds();
+            let height = b.size.height + 2. * FOCUS_RING;
+            let extra = if below > 0. {
+                below.min((parent.visibleRect().size.height - height).max(0.))
+            } else {
+                0.
+            };
+            let top = b.origin.y
+                - FOCUS_RING
+                - if extra > 0. && !view.isFlipped() {
+                    extra
+                } else {
+                    0.
+                };
             view.scrollRectToVisible(NSRect::new(
-                NSPoint::new(b.origin.x, b.origin.y - FOCUS_RING),
-                NSSize::new(b.size.width, b.size.height + 2. * FOCUS_RING),
+                NSPoint::new(b.origin.x, top),
+                NSSize::new(b.size.width, height + extra),
             ));
             return;
         }
         view = parent;
+    }
+}
+
+pub(super) fn clear_covered_fills(view: &NSView, fills: &RefCell<Vec<Background>>) {
+    let mut changed = false;
+    for fill in fills.borrow_mut().iter_mut() {
+        if let Some(state) = fill.state {
+            changed |= fill.color != state.rest;
+            fill.color = state.rest;
+        }
+    }
+    if changed {
+        view.setNeedsDisplay(true);
     }
 }

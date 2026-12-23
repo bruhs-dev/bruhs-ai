@@ -221,6 +221,18 @@ impl<M: App> Session<M> {
         match (&node.control, event) {
             (
                 Control::Editor {
+                    cursor: Some(action),
+                    ..
+                },
+                Input::EditorCursor,
+            ) => {
+                let Some(range) = self.editor_range(node.key, read) else {
+                    return false;
+                };
+                self.dispatch(action(range.start));
+            }
+            (
+                Control::Editor {
                     header: Some(action),
                     presentation: Some(_),
                     value,
@@ -403,6 +415,19 @@ impl<M: App> Session<M> {
         let node = &self.nodes[index];
         let action = match (&node.control, event) {
             (
+                Control::List {
+                    viewport: Some(viewport),
+                    rows,
+                    ..
+                },
+                Input::RowsAbove(id, count),
+            ) if rows.position(id).is_some() => {
+                let Some(notify) = viewport.above else {
+                    return false;
+                };
+                notify(id, count)
+            }
+            (
                 Control::Button {
                     radio: Some((group, _)),
                     enabled: true,
@@ -502,6 +527,9 @@ impl<M: App> Session<M> {
             | (
                 Control::Field {
                     blur: Some(action), ..
+                }
+                | Control::Editor {
+                    blur: Some(action), ..
                 },
                 Input::Blur,
             ) => action.as_ref().clone(),
@@ -564,12 +592,7 @@ impl<M: App> Session<M> {
                     return false;
                 };
                 let item = &rows.items()[index];
-                if !item.command_enabled(key)
-                    || !item
-                        .commands
-                        .as_ref()
-                        .is_some_and(|items| items.iter().any(|command| command.key == key))
-                {
+                if !item.allows_command(key) {
                     return false;
                 }
                 handler(id, key)

@@ -294,3 +294,81 @@ async fn connected_inbox_delete_requires_server_success_before_scoped_device_cle
     assert!(store.list(scope("b"), 0).await.unwrap().is_empty());
     assert_eq!(server.received_requests().await.unwrap().len(), 2);
 }
+
+#[tokio::test]
+async fn connected_inbox_mid_sync_denial_requests_reconnection_without_retrying() {
+    let server = MockServer::start().await;
+    let client = ServerClient::new(server.uri(), server.uri()).unwrap();
+    let local = Connections::in_memory();
+    for (provider, route, code) in [
+        (ServiceProvider::Gmail, "/api/mail/gmail/sync", 401),
+        (ServiceProvider::Outlook, "/api/mail/outlook/sync", 403),
+    ] {
+        Mock::given(method("POST"))
+            .and(path(route))
+            .respond_with(ResponseTemplate::new(code).set_body_string("private diagnostics"))
+            .expect(1)
+            .mount(&server)
+            .await;
+        let data = execute(
+            &local,
+            Some(&client),
+            InboxRequest::SyncSaved {
+                host: "host".into(),
+                provider,
+                connection: "connection".into(),
+                mailbox: Some("box".into()),
+                restart: false,
+            },
+        )
+        .await;
+        assert!(data.synced.is_none());
+        let error = data.error.unwrap();
+        assert!(
+            error.starts_with("Reconnect"),
+            "A disconnected sync gave no reconnect guidance"
+        );
+        assert!(!error.contains("private"));
+    }
+    assert_eq!(server.received_requests().await.unwrap().len(), 2);
+}
+
+#[tokio::test]
+async fn connected_inbox_live_reads_only_counts_and_distinguishes_missing_threads_from_permission_errors(
+) {
+    let server = MockServer::start().await;
+    let client = ServerClient::new(server.uri(), server.uri()).unwrap();
+    let local = Connections::in_memory();
+    let snapshot = MailboxesSnapshot {
+        host_id: "host".into(),
+        mailboxes: vec![],
+    };
+    Mock::given(method("GET"))
+        .and(path("/api/mail"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(&snapshot))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let data = execute(&local, Some(&client), InboxRequest::MailCounts).await;
+    assert_eq!(data.mailboxes.as_deref(), Some(&snapshot));
+    for (id, code) in [("gone", 404), ("private", 403)] {
+        Mock::given(method("GET"))
+            .and(path(format!("/api/mail/mailboxes/box/threads/{id}")))
+            .respond_with(ResponseTemplate::new(code))
+            .expect(1)
+            .mount(&server)
+            .await;
+        let data = execute(
+            &local,
+            Some(&client),
+            InboxRequest::Thread {
+                host: "host".into(),
+                mailbox: "box".into(),
+                external: id.into(),
+            },
+        )
+        .await;
+        assert_eq!(data.removed_thread, code == 404);
+    }
+    assert_eq!(server.received_requests().await.unwrap().len(), 3);
+}

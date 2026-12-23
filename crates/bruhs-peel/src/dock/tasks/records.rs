@@ -290,3 +290,188 @@ fn task_reveal_brings_a_canceled_task_into_the_short_window_list() {
     assert!(ui.input("task-list", Input::Open(1)));
     assert_eq!(text(&ui, "task-body"), "Task two");
 }
+
+#[test]
+fn task_source_meeting_missing_does_not_open_a_same_id_note() {
+    let mut ui = visit(|app, cx| {
+        let task = Arc::make_mut(&mut Arc::make_mut(&mut app.dock.board.items)[1]);
+        task.source = Some(WorkItemSource::Meeting {
+            meeting_id: "two".into(),
+            title: "Meeting at dawn".into(),
+        });
+        app.open_task_record("two", cx).unwrap();
+    });
+    ui.node("task-source-meeting")
+        .expect("Saved task detail omitted the meeting that produced it");
+    assert!(!ui.input("task-source-meeting", Input::Activate));
+    assert_eq!(text(&ui, "task-body"), "Task two");
+    ui.resize(390., 500.);
+    assert!(ui.node("task-source-meeting").is_some());
+    assert!(!ui.input("task-source-meeting", Input::Activate));
+}
+
+#[test]
+fn task_source_meeting_reveals_only_linked_tasks_and_opens_a_hidden_match() {
+    let root = bruhs_os::temp::tempdir().unwrap();
+    let path = root.path().join("workspace.json");
+    let bytes = serde_json::to_vec(&serde_json::json!({
+        "meeting_cache":{"records":{
+            "one":{"id":"one","title":"Workshop","started_at_ms":1,"status":"ended","created_at":1,"updated_at":1},
+            "two":{"id":"two","title":"Workshop","started_at_ms":2,"status":"ended","created_at":2,"updated_at":2}
+        }}
+    })).unwrap();
+    std::fs::write(&path, &bytes).unwrap();
+    let mut app = Sidebar::fixture();
+    app.dock.library.source = Some(path.clone());
+    let board = &mut app.dock.board;
+    board.items = Arc::new(
+        ["one", "two"]
+            .map(|id| {
+                let mut task = task(id);
+                Arc::make_mut(&mut task).source = Some(WorkItemSource::Meeting {
+                    meeting_id: id.into(),
+                    title: "Old title".into(),
+                });
+                task
+            })
+            .into(),
+    );
+    board.filter = "never matches".into();
+    board.hide_done = true;
+    board.set_mode(TaskViewMode::Board);
+    board.refresh();
+    assert!(board.rows.items().is_empty());
+    let mut ui = Session::new(
+        Visit(app, |app, cx| {
+            app.open_saved_meeting("two", None, cx).unwrap();
+        }),
+        1120.,
+        720.,
+    );
+    let request = ui.take_requests().pop().unwrap();
+    assert!(ui.complete(request.run().unwrap()));
+    assert_eq!(ui.take_focus(), Some("meeting-summary"));
+    let Control::List { rows, .. } = &ui
+        .node("meeting-linked-tasks")
+        .expect("Meeting summary omitted linked tasks hidden by board filters")
+        .control
+    else {
+        panic!("expected linked tasks");
+    };
+    assert_eq!(rows.items().len(), 1);
+    let key = rows.items()[0].id;
+    assert!(ui.input("meeting-linked-tasks", Input::Open(key)));
+    assert_eq!(ui.take_focus(), Some("task-detail-title"));
+    assert_eq!(text(&ui, "task-body"), "Task two");
+    assert_eq!(std::fs::read(&path).unwrap(), bytes);
+}
+
+#[test]
+fn task_source_meeting_rechecks_a_renamed_recording_before_leaving_the_editor() {
+    let root = bruhs_os::temp::tempdir().unwrap();
+    let path = root.path().join("workspace.json");
+    let save = |start| {
+        let data = serde_json::json!({
+            "meeting_cache":{"records":{"two":{"id":"two","title":"New title","started_at_ms":start,"status":"ended","created_at":1,"updated_at":1}}}
+        });
+        std::fs::write(&path, serde_json::to_vec(&data).unwrap()).unwrap();
+    };
+    save(1);
+    let mut app = Sidebar::fixture();
+    app.dock.library.source = Some(path.clone());
+    let mut task = task("two");
+    Arc::make_mut(&mut task).source = Some(WorkItemSource::Meeting {
+        meeting_id: "two".into(),
+        title: "Original title".into(),
+    });
+    app.dock.board.items = Arc::new(vec![task]);
+    let mut ui = Session::new(
+        Visit(app, |app, cx| {
+            app.open_task_record("two", cx).unwrap();
+        }),
+        390.,
+        540.,
+    );
+    let link = "task-source-meeting";
+    assert!(!ui
+        .node(link)
+        .expect("Task editor did not resolve the saved recording title")
+        .control
+        .is_enabled());
+    let preview = ui.take_requests().pop().unwrap();
+    assert!(ui.complete(preview.run().unwrap()));
+    assert_eq!(
+        ui.node(link).unwrap().control.accessibility_label(),
+        Some("Open source meeting: New title")
+    );
+    assert!(ui.input("task-body", Input::Edit("Edited here".into())));
+    save(2);
+    assert!(ui.input(link, Input::Activate));
+    let request = ui.take_requests().pop().unwrap();
+    assert!(ui.complete(request.run().unwrap()));
+    assert!(ui.node("meeting-summary").is_none());
+    assert_eq!(ui.take_focus(), Some("task-detail-title"));
+    assert_eq!(text(&ui, "task-body"), "Edited here");
+    assert!(!ui.node(link).unwrap().control.is_enabled());
+    assert_eq!(
+        ui.node(link).unwrap().control.accessibility_label(),
+        Some("Unavailable: Original title")
+    );
+    assert!(ui.model().0.dock.board.items[0]
+        .source
+        .as_ref()
+        .unwrap()
+        .is_meeting("two"));
+}
+
+#[test]
+fn task_source_meeting_pages_linked_tasks_and_rejects_a_stale_key() {
+    let root = bruhs_os::temp::tempdir().unwrap();
+    let path = root.path().join("workspace.json");
+    std::fs::write(&path,br#"{"meeting_cache":{"records":{"m":{"id":"m","title":"Workshop","started_at_ms":3,"status":"ended","created_at":1,"updated_at":1}}}}"#).unwrap();
+    let mut app = Sidebar::fixture();
+    app.dock.library.source = Some(path);
+    app.dock.board.items = Arc::new(
+        (0..101)
+            .map(|i| {
+                let mut task = task(&format!("t{i}"));
+                Arc::make_mut(&mut task).source = Some(WorkItemSource::Meeting {
+                    meeting_id: "m".into(),
+                    title: "Workshop".into(),
+                });
+                task
+            })
+            .collect(),
+    );
+    let mut ui = Session::new(
+        Visit(app, |app, cx| {
+            app.open_saved_meeting("m", None, cx).unwrap()
+        }),
+        390.,
+        540.,
+    );
+    let request = ui.take_requests().pop().unwrap();
+    assert!(ui.complete(request.run().unwrap()));
+    ui.node("meeting-tasks-next")
+        .expect("Meeting has no next page of linked tasks");
+    let rows = |ui: &Session<Visit>| {
+        let Control::List { rows, .. } = &ui.node("meeting-linked-tasks").unwrap().control else {
+            panic!("task list")
+        };
+        rows.clone()
+    };
+    let first = rows(&ui);
+    assert_eq!(first.items().len(), 100);
+    assert_eq!(first.items()[0].display_text(" "), "Review, Done");
+    let old = first.items()[0].id;
+    assert!(ui.input("meeting-tasks-next", Input::Activate));
+    assert_eq!(ui.take_focus(), Some("meeting-linked-tasks"));
+    assert_eq!(rows(&ui).items().len(), 1);
+    assert!(!ui.input("meeting-linked-tasks", Input::Open(old)));
+    assert!(ui.input("meeting-tasks-previous", Input::Activate));
+    assert_eq!(rows(&ui).items().len(), 100);
+    assert!(ui.input("meeting-tasks-next", Input::Activate));
+    let last = rows(&ui).items()[0].id;
+    assert!(ui.input("meeting-linked-tasks", Input::Open(last)));
+    assert_eq!(text(&ui, "task-body"), "Task t100");
+}

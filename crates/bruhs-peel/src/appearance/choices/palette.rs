@@ -21,22 +21,33 @@ impl Desktop {
         self.mode.into()
     }
 
-    pub(crate) fn preview_palette(self, mode: Mode, tokens: &Tokens) -> Self {
-        let roles = theme::parse_tokens(tokens);
-        let reference = (*ThemeFamily::Bruhs.palette(mode.into())).into();
-        Self::resolve(
-            mode.into(),
-            theme::resolve(&roles, &reference).into(),
-            &roles,
-        )
-        .with_faces(self.fonts)
-        .with_detail_rows(self.detail_rows)
-        .with_effort_bars(self.effort_bars.is_some())
-        .with_code_wrap(self.wrap_code)
+    pub(crate) fn preview_file(self, mode: Mode, file: &Theme) -> Self {
+        Self::custom(mode, file, self.contrast)
+            .with_faces(self.fonts)
+            .with_detail_rows(self.detail_rows)
+            .with_effort_bars(self.effort_bars.is_some())
+            .with_code_wrap(self.wrap_code)
     }
 }
 
 impl Choices {
+    pub(crate) fn palette_selected(&self, mode: Mode, id: &str) -> bool {
+        self.get(
+            "custom_themes",
+            if mode == Mode::Dark { "dark" } else { "light" },
+        )
+        .and_then(Value::as_str)
+            == Some(id)
+    }
+
+    pub(crate) fn select_palette(&mut self, file: &Theme, pick: Option<Mode>) {
+        for (mode, key) in [(Mode::Light, "light"), (Mode::Dark, "dark")] {
+            if file.modes.contains_key(&mode) && pick.is_none_or(|selected| selected == mode) {
+                self.put("custom_themes", key, json!(file.id));
+            }
+        }
+    }
+
     pub(crate) fn new_palette(&self) -> (Theme, Vec<Mode>) {
         let mut manual = Vec::new();
         let mut theme = Theme::new("", BTreeMap::new());
@@ -81,6 +92,80 @@ impl Choices {
         &mut self,
         original: Option<&Theme>,
         next: Option<&Theme>,
+    ) -> Result<(), String> {
+        self.update_palette(original, next, true)
+    }
+
+    pub(crate) fn import_palettes(
+        &mut self,
+        themes: &[Theme],
+        reviewed: &[Theme],
+        keep_both: bool,
+    ) -> Result<(), String> {
+        let mut staged = Self {
+            library: self.library.clone(),
+            edits: self.edits.clone(),
+            ..Self::default()
+        };
+        for theme in themes {
+            let Some(prior) = reviewed.iter().find(|old| old.id == theme.id) else {
+                staged.update_palette(None, Some(theme), false)?;
+                continue;
+            };
+            if keep_both {
+                let copy = staged.unique_copy(theme)?;
+                staged.update_palette(None, Some(&copy), false)?;
+            } else {
+                let mut replacement = theme.clone();
+                replacement.collection.clone_from(&prior.collection);
+                staged.update_palette(Some(prior), Some(&replacement), false)?;
+                for (mode, key) in [(Mode::Dark, "dark"), (Mode::Light, "light")] {
+                    if !theme.modes.contains_key(&mode)
+                        && staged.get("custom_themes", key).and_then(Value::as_str)
+                            == Some(prior.id.as_str())
+                    {
+                        staged.put("custom_themes", key, Value::Null);
+                    }
+                }
+            }
+        }
+        self.edits = staged.edits;
+        self.installed.take();
+        Ok(())
+    }
+
+    fn unique_copy(&self, theme: &Theme) -> Result<Theme, String> {
+        let mut copy = theme.clone();
+        for number in 1..100 {
+            let suffix = format!(" ({number})");
+            let mut len = suffix.len();
+            let prefix = theme
+                .name
+                .chars()
+                .take_while(|c| {
+                    len += c.len_utf16();
+                    len <= theme::document::MAX_NAME
+                })
+                .collect::<String>();
+            copy.name = format!("{prefix}{suffix}");
+            copy.id.clear();
+            copy.validate()?;
+            if !self
+                .installed()
+                .iter()
+                .any(|item| item.id == copy.id || item.name.eq_ignore_ascii_case(&copy.name))
+            {
+                return Ok(copy);
+            }
+        }
+        Err(format!("Too many copies of {}.", theme.name))
+    }
+
+    fn update_palette(
+        &mut self,
+        original: Option<&Theme>,
+        next: Option<&Theme>,
+        activate: bool,
     ) -> Result<(), String> {
         let mut next = next.cloned();
         if let Some(file) = &mut next {
@@ -130,7 +215,7 @@ impl Choices {
                     let mut saved = json!(file);
                     if entries[index][theme::FORMAT_KEY] == theme::FORMAT_VERSION {
                         for (key, value) in entries[index].as_object().expect("theme object") {
-                            if saved.get(key).is_none() {
+                            if key != "css" && saved.get(key).is_none() {
                                 saved[key] = value.clone();
                             }
                         }
@@ -151,7 +236,7 @@ impl Choices {
                 let file = next.expect("new theme");
                 entries.push(json!(file));
                 for (mode, key) in [(Mode::Light, "light"), (Mode::Dark, "dark")] {
-                    if file.modes.contains_key(&mode) {
+                    if activate && file.modes.contains_key(&mode) {
                         self.put("custom_themes", key, json!(file.id));
                     }
                 }

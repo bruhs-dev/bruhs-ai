@@ -563,3 +563,165 @@ fn question_files_never_read_unapproved_paths() {
         assert!(ui.node("panel-content").is_none());
     }
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn composer_ready_attachment_previews_the_private_copy_and_removal_cancels_the_read() {
+    let dir = bruhs_os::temp::tempdir().unwrap();
+    let file = dir.path().join("orchard.txt");
+    std::fs::write(&file, "notes").unwrap();
+    let store = FileStore::new(
+        |name, _| {
+            Ok(UploadedFile {
+                name: name.into(),
+                path: "/fixture/copy.txt".into(),
+            })
+        },
+        |path| path == "/fixture/copy.txt",
+    );
+    let (mut model, log) = test_model(Some(store));
+    model.panel.service = Some(std::sync::Arc::new(crate::panel::tests::TestPanel));
+    let mut ui = Session::new(model, 1440., 820.);
+    assert!(ui.input("draft", Input::Edit("keep 🍊".into())));
+    choose(&mut ui, vec![file]);
+    assert!(!ui.input("file-name", Input::Activate));
+    copy_next(&mut ui);
+    assert!(
+        ui.input("file-name", Input::Activate),
+        "ready composer attachment should open the file panel"
+    );
+    assert_eq!(ui.node("panel-path").unwrap().control.name(), "orchard.txt");
+    assert_eq!(ui.take_focus(), Some("panel-close"));
+    let pending = work(&mut ui).pop().expect("upload read");
+    assert!(ui.input("remove-file", Input::Activate));
+    assert!(pending.run().is_none());
+    assert!(ui.node("panel-path").is_none());
+    assert_eq!(ui.take_focus(), Some("draft"));
+    assert!(
+        matches!(&ui.node("draft").unwrap().control, Control::Editor { value, .. } if value == "keep 🍊")
+    );
+    assert!(log.borrow().is_empty());
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn composer_duplicate_attachment_buttons_do_not_retarget_the_next_copy_or_thread() {
+    let dir = bruhs_os::temp::tempdir().unwrap();
+    let file = dir.path().join("orchard.txt");
+    std::fs::write(&file, "same").unwrap();
+    let store = FileStore::new(
+        |name, _| {
+            Ok(UploadedFile {
+                name: name.into(),
+                path: "/fixture/copy.txt".into(),
+            })
+        },
+        |path| path == "/fixture/copy.txt",
+    );
+    let (mut model, log) = test_model(Some(store));
+    model.panel.service = Some(std::sync::Arc::new(crate::panel::tests::TestPanel));
+    let mut ui = Session::new(model, 1440., 820.);
+    choose(&mut ui, vec![file.clone(), file]);
+    copy_next(&mut ui);
+    copy_next(&mut ui);
+    let stale = |key| {
+        let Control::Button { action, .. } = &ui.node(key).unwrap().control else {
+            panic!("expected chip button")
+        };
+        action.clone()
+    };
+    let open = stale("file-name");
+    let remove = stale("remove-file");
+    let next = stale("file-name-2");
+    assert!(ui.input("remove-file", Input::Activate));
+    ui.dispatch(open);
+    ui.dispatch(remove);
+    assert!(ui.node("panel-path").is_none());
+    assert!(ui.node("file-name-2").is_none());
+    assert!(ui.input("file-name", Input::Activate));
+    let read = work(&mut ui).pop().unwrap();
+    assert!(ui.input("new", Input::Activate));
+    ui.dispatch(next);
+    assert!(ui.node("panel-path").is_none());
+    assert!(ui.node("file-name").is_none());
+    assert!(read.run().is_none());
+    assert!(log.borrow().is_empty());
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn composer_revoked_draft_copy_cannot_fall_back_to_a_project_file() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    static REVOKED: AtomicBool = AtomicBool::new(false);
+    let dir = bruhs_os::temp::tempdir().unwrap();
+    let file = dir.path().join("notes.txt");
+    std::fs::write(&file, "notes").unwrap();
+    let store = FileStore::new(
+        |name, _| {
+            Ok(UploadedFile {
+                name: name.into(),
+                path: "/fixture/notes.txt".into(),
+            })
+        },
+        |_| !REVOKED.load(Ordering::SeqCst),
+    );
+    let (mut model, log) = test_model(Some(store));
+    model.panel.service = Some(std::sync::Arc::new(crate::panel::tests::TestPanel));
+    let mut ui = Session::new(model, 1280., 820.);
+    choose(&mut ui, vec![file]);
+    copy_next(&mut ui);
+    assert!(ui.input("file-name", Input::Activate));
+    REVOKED.store(true, Ordering::SeqCst);
+    copy_next(&mut ui);
+    assert!(ui
+        .node("panel-error")
+        .unwrap()
+        .control
+        .name()
+        .contains("outside Bruhs storage"));
+    assert!(ui.node("panel-content").is_none());
+    assert!(log.borrow().is_empty());
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn composer_many_draft_files_wrap_switch_pages_and_remove_by_identity() {
+    let dir = bruhs_os::temp::tempdir().unwrap();
+    let paths = (0..24)
+        .map(|index| {
+            let path = dir.path().join(format!("file-{index}.txt"));
+            std::fs::write(&path, "test").unwrap();
+            path
+        })
+        .collect();
+    let store = FileStore::new(
+        |name, _| {
+            Ok(UploadedFile {
+                name: name.into(),
+                path: format!("/fixture/{name}"),
+            })
+        },
+        |path| path.starts_with("/fixture/"),
+    );
+    let (mut model, log) = test_model(Some(store));
+    model.panel.service = Some(std::sync::Arc::new(crate::panel::tests::TestPanel));
+    let mut ui = Session::new(model, 680., 520.);
+    choose(&mut ui, paths);
+    for _ in 0..24 {
+        copy_next(&mut ui);
+    }
+    assert!(ui.input("file-next", Input::Activate));
+    assert_eq!(ui.node("file-name").unwrap().control.name(), "file-0.txt");
+    assert_eq!(ui.node("file-size").unwrap().control.name(), "4 B");
+    assert!(ui.input("remove-file-2", Input::Activate));
+    assert_eq!(ui.node("file-name").unwrap().control.name(), "file-0.txt");
+    assert_eq!(ui.node("file-name-2").unwrap().control.name(), "file-2.txt");
+    assert!(ui.input("file-prev", Input::Activate));
+    assert!(ui
+        .node("file-range")
+        .unwrap()
+        .control
+        .name()
+        .contains("of 23 files"));
+    assert!(log.borrow().is_empty());
+}

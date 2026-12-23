@@ -1,5 +1,6 @@
 use super::{
     creation::capture,
+    local_inbox::type_field,
     mac::{control, find_control, press, schedule_driver, shortcut, test_window},
 };
 use bruhs_models::{agent::AgentProvider, agent_extensions::AcpInstance};
@@ -11,7 +12,12 @@ use bruhs_peel::{
     terminal::{Shell, Status},
 };
 use dispatch2::{DispatchQueue, DispatchTime};
-use objc2_app_kit::{NSAccessibility, NSButton};
+use objc2_app_kit::{
+    NSAccessibility, NSButton, NSEventModifierFlags as Mod, NSTableView, NSTextField, NSWindow,
+};
+use objc2_foundation::{NSObjectProtocol, NSString};
+const MARKER: &str = "local-synthetic-only";
+
 use std::{
     collections::HashSet,
     fs, io,
@@ -31,7 +37,8 @@ struct Calls {
     custom: std::sync::Mutex<Option<AcpInstance>>,
 }
 
-struct Fixture(Arc<Calls>);
+#[derive(Default)]
+pub(super) struct Fixture(Arc<Calls>);
 
 impl RuntimeHost for Fixture {
     fn inventory(&self) -> RuntimeInventory {
@@ -63,6 +70,33 @@ impl RuntimeHost for Fixture {
         *stored = next.cloned();
         drop(stored);
         Ok(())
+    }
+
+    fn supports_device_values(&self) -> bool {
+        true
+    }
+
+    fn edit_instance_with_values(
+        &self,
+        before: Option<&AcpInstance>,
+        next: Option<&AcpInstance>,
+        values: std::collections::BTreeMap<bruhs_models::Uuid, peel::SecretText>,
+    ) -> io::Result<()> {
+        if let Some(instance) = next {
+            let bruhs_models::agent_extensions::AcpVariable::Device { revision } =
+                &instance.environment["ORCHARD_TOKEN"]
+            else {
+                panic!("missing device setting")
+            };
+            assert_eq!(values.len(), 1);
+            assert!(values[revision].expose() == MARKER);
+            assert!(!format!("{instance:?}").contains(MARKER));
+            assert_eq!(instance.modes["plan"], "inspect");
+            assert_eq!(instance.model_config_id.as_deref(), Some("agent-model"));
+        } else {
+            assert!(values.is_empty());
+        }
+        self.edit_instance(before, next)
     }
 
     fn offers_setup(&self) -> bool {
@@ -138,6 +172,82 @@ struct Scene {
 }
 
 impl Scene {
+    fn pair(&self, w: &NSWindow, name: &str) {
+        capture(w, &self.dir, name);
+        w.setContentSize(objc2_foundation::NSSize::new(610., 570.));
+        capture(w, &self.dir, &format!("narrow-{name}"));
+        w.setContentSize(objc2_foundation::NSSize::new(1280., 900.));
+    }
+
+    fn variable(&self, w: &NSWindow) {
+        let arrival = Instant::now();
+        press(w, "acp-add-variable");
+        super::creation::type_field(w, "acp-variable-name", "Variable name", "ORCHARD_TOKEN");
+        let field = control(w, "acp-variable-secret")
+            .downcast::<NSTextField>()
+            .expect("sensitive variable");
+        assert!(field.isKindOfClass(objc2::class!(NSSecureTextField)));
+        assert!(field.stringValue().is_empty());
+        type_field(w, "acp-variable-secret", MARKER);
+        let exposed = NSAccessibility::accessibilityValue(&*field).is_some_and(|value| {
+            let object: &objc2::runtime::AnyObject = &value;
+            object
+                .downcast_ref::<NSString>()
+                .is_some_and(|s| s.to_string().contains(MARKER))
+        });
+        assert!(!exposed, "Unexpected credential in accessibility");
+        println!(
+            "AppKit ACP open and type masked variable {:?}",
+            arrival.elapsed()
+        );
+        self.pair(w, "variable");
+        assert!(w.makeFirstResponder(Some(&field)));
+        super::mac::enter(w);
+        assert!(find_control(w, "acp-variable-secret").is_none());
+        let list = control(w, "acp-variables")
+            .downcast::<NSTableView>()
+            .expect("custom provider variables");
+        capture(w, &self.dir, "custom-staged");
+        let cell = list
+            .viewAtColumn_row_makeIfNecessary(0, 0, true)
+            .expect("staged variable");
+        let views = cell.subviews().to_vec();
+        let mut named = false;
+        for view in views.iter().chain(std::iter::once(&cell)) {
+            let label = view.accessibilityLabel().map(|label| label.to_string());
+            let value = view.accessibilityValue().and_then(|value| {
+                let object: &objc2::runtime::AnyObject = &value;
+                object.downcast_ref::<NSString>().map(|s| s.to_string())
+            });
+            for text in [label, value].into_iter().flatten() {
+                assert!(!text.contains(MARKER));
+                named |= text.contains("ORCHARD_TOKEN");
+            }
+        }
+        assert!(
+            named,
+            "The variable row must expose its name to accessibility"
+        );
+    }
+    fn reopen(&self, w: &NSWindow) {
+        let list = control(w, "acp-variables")
+            .downcast::<NSTableView>()
+            .expect("restored variables");
+        assert!(w.makeFirstResponder(Some(&list)));
+        super::mac::send_key(w, "\u{f701}", 125, Mod::empty());
+        super::mac::enter(w);
+        let field = control(w, "acp-variable-secret")
+            .downcast::<NSTextField>()
+            .expect("masked saved value");
+        assert!(field.isKindOfClass(objc2::class!(NSSecureTextField)));
+        assert!(field.stringValue().is_empty());
+        capture(w, &self.dir, "variable-saved");
+        assert!(w.makeFirstResponder(Some(&field)));
+        super::mac::send_key(w, "\u{1b}", 53, Mod::empty());
+        assert!(find_control(w, "acp-variable-secret").is_none());
+        assert!(w.firstResponder().as_deref() == Some(&*control(w, "acp-variables")));
+    }
+
     fn advance(&self, step: usize) -> Option<usize> {
         let window = test_window();
         let w = &*window;
@@ -238,12 +348,31 @@ impl Scene {
                     .downcast::<objc2_app_kit::NSTextField>()
                     .expect("restored command");
                 assert_eq!(field.stringValue().to_string(), "/fixtures/pear-agent");
-                capture(w, &self.dir, "custom-command");
+                self.pair(w, "custom-command");
+                self.variable(w);
                 press(w, "acp-next");
             }
             12 => {
                 super::local_inbox::type_field(w, "acp-name", "Pear Agent");
-                capture(w, &self.dir, "custom-details");
+                self.pair(w, "custom-details");
+                press(w, "acp-modes");
+                assert!(control(w, "acp-default")
+                    .downcast::<NSTextField>()
+                    .expect("Default mode selector")
+                    .currentEditor()
+                    .is_some());
+                super::mac::send_key(w, "\t", 48, Mod::empty());
+                super::creation::type_field(w, "acp-plan", "Plan", "inspect");
+                super::mac::send_key(w, "\u{19}", 48, Mod::Shift);
+                assert!(control(w, "acp-default")
+                    .downcast::<NSTextField>()
+                    .expect("Default mode selector")
+                    .currentEditor()
+                    .is_some());
+                self.pair(w, "modes");
+                type_field(w, "acp-model-option", "agent-model");
+                capture(w, &self.dir, "custom-options");
+                press(w, "acp-modes");
                 press(w, "acp-save");
             }
             13 => {
@@ -275,6 +404,7 @@ impl Scene {
             }
             14 => {
                 w.setContentSize(objc2_foundation::NSSize::new(610., 570.));
+                self.reopen(w);
                 press(w, "acp-next");
             }
             15 => {
@@ -298,7 +428,7 @@ impl Scene {
         }
         Some(step + 1)
     }
-    fn drive(self, step: usize) {
+    fn drive(mut self, step: usize) {
         let result = std::panic::catch_unwind(|| {
             assert!(
                 Instant::now() < self.deadline,
@@ -307,6 +437,9 @@ impl Scene {
             self.advance(step)
         });
         if let Ok(Some(next)) = result {
+            if next != step {
+                self.deadline = Instant::now() + Duration::from_secs(14);
+            }
             DispatchQueue::main()
                 .after(
                     DispatchTime::try_from(Duration::from_millis(95)).expect("driver interval"),

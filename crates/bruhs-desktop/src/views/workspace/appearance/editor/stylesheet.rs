@@ -1,6 +1,6 @@
 //! Theme CSS source, indentation and keyboard navigation.
 use super::*;
-use std::ops::Range;
+use bruhs_ui::stylesheet::indent_edit;
 
 pub(super) struct Stylesheet {
     name: Entity<InputState>,
@@ -135,43 +135,6 @@ impl Stylesheet {
 
 pub(super) struct Changed;
 impl EventEmitter<Changed> for Stylesheet {}
-
-type IndentEdit = (Range<usize>, String, Option<Range<usize>>);
-
-fn indent_edit(text: &str, selection: Range<usize>, reverse: bool) -> Option<IndentEdit> {
-    let start = text[..selection.start].rfind('\n').map_or(0, |i| i + 1);
-    let strip = |line: &str| {
-        if line.starts_with("  ") {
-            2
-        } else if line.starts_with([' ', '\t']) {
-            1
-        } else {
-            0
-        }
-    };
-    if selection.is_empty() {
-        if !reverse {
-            return Some((selection, "  ".into(), None));
-        }
-        let length = strip(&text[start..]);
-        let caret = selection.start.saturating_sub(length).max(start);
-        return (length > 0).then_some((start..start + length, String::new(), Some(caret..caret)));
-    }
-    let end = selection.end - usize::from(text[..selection.end].ends_with('\n'));
-    let lines = text[start..end]
-        .split('\n')
-        .map(|line| {
-            if reverse {
-                line[strip(line)..].to_owned()
-            } else {
-                format!("  {line}")
-            }
-        })
-        .collect::<Vec<_>>()
-        .join("\n");
-    let after = start..start + lines.len();
-    Some((start..end, lines, Some(after)))
-}
 
 impl Render for Stylesheet {
     fn render(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {

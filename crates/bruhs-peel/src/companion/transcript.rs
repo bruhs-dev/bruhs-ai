@@ -16,7 +16,7 @@ pub(super) struct Transcript {
     pub(super) review: Option<super::approval::Review>,
     pub(super) read_failed: bool,
     page: Arc<MobileThreadSnapshot>,
-    document: DocumentId,
+    pub(super) document: DocumentId,
     text: TextBuffer,
     status: std::cell::RefCell<Option<status::Tail>>,
     from_start: bool,

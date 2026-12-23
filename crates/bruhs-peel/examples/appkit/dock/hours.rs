@@ -81,6 +81,7 @@ pub(super) fn check_hour(window: &objc2_app_kit::NSWindow) {
     }
     enter(window);
     press(window, "block-0-0");
+    press(window, "calendar-card-edit");
     let title = control(window, "agenda-title")
         .downcast::<NSTextField>()
         .expect("created event");
@@ -155,6 +156,7 @@ pub(super) fn check_hour(window: &objc2_app_kit::NSWindow) {
         assert_eq!(after.size.height, if i == 0 { 39. } else { 59. });
     }
     press(window, "block-0-0");
+    press(window, "calendar-card-edit");
     let time = |key| {
         control(window, key)
             .downcast::<NSTextField>()

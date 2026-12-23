@@ -5,7 +5,9 @@ use objc2_app_kit::{NSAccessibility, NSButton, NSScrollView, NSText, NSTextView}
 use objc2_foundation::{MainThreadMarker, NSArray, NSPoint, NSRange, NSRect, NSSize, NSString};
 use std::cell::{Cell, RefCell};
 
+mod activity;
 mod flow;
+mod jump;
 #[cfg(feature = "webview")]
 mod media;
 mod snippets;
@@ -184,9 +186,17 @@ define_class!(
     #[unsafe(super=NSButton)]
     #[thread_kind=MainThreadOnly]
     #[name="PeelTextPress"]
+    #[ivars=Cell<Option<bool>>]
     struct TextPress;
 
     impl TextPress {
+        #[unsafe(method(drawRect:))]
+        fn draw(&self, rect: NSRect) {
+            // SAFETY: Forward the dirty rectangle to the native button before its disclosure.
+            unsafe { let _: () = msg_send![super(self), drawRect: rect]; }
+            self.draw_disclosure();
+        }
+
         #[unsafe(method(accessibilityPerformPress))]
         fn press(&self) -> bool {
             self.isEnabled() && self.isAccessibilityElement() && !self.isHiddenOrHasHiddenAncestor()
@@ -310,6 +320,7 @@ pub(super) struct Document {
     pub view: Retained<NSTextView>,
     links: RefCell<Vec<Anchor>>,
     presses: RefCell<Vec<Retained<NSButton>>>,
+    jump: RefCell<Option<Retained<jump::Jump>>>,
     #[cfg(feature = "webview")]
     media: media::Previews,
     shown: RefCell<Option<TextSnapshot>>,
@@ -362,6 +373,7 @@ impl Document {
             view,
             links: RefCell::default(),
             presses: RefCell::default(),
+            jump: RefCell::default(),
             #[cfg(feature = "webview")]
             media: media::Previews::default(),
             shown: RefCell::default(),
@@ -517,16 +529,7 @@ impl Document {
         let delegate = self.view.delegate();
         let target: Option<&objc2::runtime::AnyObject> = delegate.as_deref().map(AsRef::as_ref);
         while presses.len() < actions.len() {
-            // SAFETY: A main-thread button whose target outlives it through Mounted.
-            let press: Retained<NSButton> = unsafe {
-                msg_send![
-                    TextPress::class(),
-                    buttonWithTitle: &*NSString::new(),
-                    target: target,
-                    action: objc2::sel!(peelTextPress:)
-                ]
-            };
-            press.setBordered(false);
+            let press = TextPress::create(&self.view, target);
             self.view.addSubview(&press);
             presses.push(press);
         }
@@ -573,10 +576,21 @@ impl Document {
             let first = NSRange::new(glyphs.location, end.saturating_sub(glyphs.location).max(1));
             let bounds = layout.boundingRectForGlyphRange_inTextContainer(first, &container);
             press.setHidden(false);
-            press.setFrame(NSRect::new(
+            let frame = NSRect::new(
                 NSPoint::new(origin.x + bounds.origin.x, origin.y + bounds.origin.y),
                 bounds.size,
-            ));
+            );
+            let marker = action.expanded.and_then(|open| {
+                let inset = super::decoration::icon_line_end(&self.view, range.start)?;
+                Some((
+                    open,
+                    origin.x + container.size().width - container.lineFragmentPadding() + inset,
+                ))
+            });
+            press
+                .downcast_ref::<TextPress>()
+                .expect("document action")
+                .place(frame, marker);
         }
     }
 
@@ -596,6 +610,7 @@ impl Document {
         let mut shown = self.shown.borrow_mut();
         let text: &NSText = &self.view;
         let recolor = self.recolor.replace(false);
+        self.sync_jump(style.and_then(|s| s.scroll_to_end), theme, recolor);
         let delta = shown.as_ref().filter(|_| !recolor).and_then(|prev| {
             next.appended_since(prev)
                 .map(|start| (start, prev.utf16_len()))

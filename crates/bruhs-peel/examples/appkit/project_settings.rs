@@ -34,6 +34,19 @@ impl Scene {
             "settings-project-edit",
             "script-command",
             "settings-project-list",
+            "project-clone-show",
+            "project-clone-remote",
+            "project-clone-error",
+            "draft",
+            "browse-project",
+            "folders",
+            "folder-create",
+            "draft",
+            "browse-project",
+            "folders",
+            "folders",
+            "folder-create",
+            "draft",
         ];
         if find_control(w, ready[step]).is_none() {
             return Some(step);
@@ -124,6 +137,158 @@ impl Scene {
                     "repository"
                 );
                 capture(w, &self.dir, "restored");
+                press(w, "settings-clone-host-folders");
+                type_field(
+                    w,
+                    "settings-project-start-folder",
+                    self._root.path().to_str().expect("folder"),
+                );
+                capture(w, &self.dir, "group-clones");
+                press(w, "settings-close");
+                press(w, "project-crumb");
+            }
+            9 => {
+                capture(w, &self.dir, "folders");
+                let clone_pixel = || super::composer::button_sample(w, "project-clone-show");
+                let idle = clone_pixel();
+                send_key(w, "\u{f700}", 126, Mod::empty());
+                send_key(w, "\u{f700}", 126, Mod::empty());
+                capture(w, &self.dir, "clone-selected");
+                let active = clone_pixel();
+                println!("Project source keyboard highlight {idle:?} to {active:?}");
+                assert!(
+                    idle.iter()
+                        .zip(active)
+                        .any(|(old, new)| old.abs_diff(new) > 12),
+                    "keyboard focus was invisible in project sources"
+                );
+                enter(w);
+            }
+            10 => {
+                capture(w, &self.dir, "clone");
+                type_field(w, "project-clone-remote", "invalid");
+                enter(w);
+            }
+            11 => {
+                capture(w, &self.dir, "clone-error");
+                type_field(
+                    w,
+                    "project-clone-remote",
+                    "https://example.invalid/team/garden.git",
+                );
+                press(w, "project-clone-submit");
+            }
+            12 => {
+                assert!(self
+                    ._root
+                    .path()
+                    .join("example.invalid/team/garden")
+                    .is_dir());
+                assert!(find_control(w, "project-clone-remote").is_none());
+                capture(w, &self.dir, "cloned");
+                press(w, "project-crumb");
+            }
+            13 => {
+                press(w, "browse-project");
+            }
+            14 => {
+                let path = self._root.path().join("Café 🍊");
+                assert!(!path.exists());
+                type_field(w, "project-path", path.to_str().expect("fixture path"));
+            }
+            15 => {
+                assert!(!self._root.path().join("Café 🍊").exists());
+                let submit = control(w, "use-folder")
+                    .downcast::<objc2_app_kit::NSButton>()
+                    .expect("project action");
+                assert_eq!(submit.title().to_string(), "Create & Add");
+                capture(w, &self.dir, "create");
+                enter(w);
+            }
+            16 => {
+                assert!(self._root.path().join("Café 🍊").is_dir());
+                let crumb = control(w, "project-crumb")
+                    .downcast::<objc2_app_kit::NSButton>()
+                    .expect("project action");
+                assert_eq!(crumb.title().to_string(), "Café 🍊");
+                capture(w, &self.dir, "created");
+                press(w, "project-crumb");
+            }
+            17 => press(w, "browse-project"),
+            18 => {
+                let key = "project-path";
+                let root = self._root.path();
+                let field = control(w, key)
+                    .downcast::<NSTextField>()
+                    .expect("path input");
+                type_field(w, key, root.join("or").to_str().expect("path"));
+                {
+                    use objc2_app_kit::{NSTextInputClient, NSTextView};
+                    use objc2_foundation::{NSRange, NSString};
+                    let editor = field
+                        .currentEditor()
+                        .expect("focused path")
+                        .downcast::<NSTextView>()
+                        .expect("field editor");
+                    let range = NSRange::new(editor.string().length(), 0);
+                    // SAFETY: This fixture owns the focused editor and appends marked text at the end of its UTF-16 value.
+                    unsafe {
+                        editor.setMarkedText_selectedRange_replacementRange(
+                            &NSString::from_str("ch"),
+                            NSRange::new(2, 0),
+                            range,
+                        );
+                    }
+                    assert!(NSTextInputClient::hasMarkedText(&*editor));
+                    assert!(
+                        !shortcut(w, "\r", 36, false),
+                        "composition became a submission"
+                    );
+                    assert!(!root.join("or").exists());
+                    if NSTextInputClient::hasMarkedText(&*editor) {
+                        editor.unmarkText();
+                    }
+                    type_field(w, key, root.join("or").to_str().expect("path"));
+                }
+                send_key(w, "\t", 48, Mod::empty());
+                assert_eq!(
+                    field.stringValue().to_string(),
+                    format!("{}/Orchard", root.display())
+                );
+                capture(w, &self.dir, "completion");
+                send_key(w, "\u{f701}", 125, Mod::empty());
+                send_key(w, "\u{f701}", 125, Mod::empty());
+                send_key(w, "\t", 48, Mod::empty());
+            }
+            19 => {
+                let key = "project-path";
+                let root = self._root.path();
+                let field = control(w, key)
+                    .downcast::<NSTextField>()
+                    .expect("path input");
+                assert_eq!(
+                    field.stringValue().to_string(),
+                    format!("{}/Orchard West/", root.display())
+                );
+                capture(w, &self.dir, "entered");
+                type_field(w, key, root.join("Orch").to_str().expect("path"));
+            }
+            20 => {
+                send_key(w, "\u{f701}", 125, Mod::empty());
+                assert!(!self._root.path().join("Orch").exists());
+                capture(w, &self.dir, "direct-submit");
+                assert!(
+                    shortcut(w, "\r", 36, false),
+                    "Command-Return must handle the typed folder"
+                );
+            }
+            21 => {
+                assert!(self._root.path().join("Orch").is_dir());
+                let crumb = control(w, "project-crumb")
+                    .downcast::<objc2_app_kit::NSButton>()
+                    .expect("project action");
+                assert_eq!(crumb.title().to_string(), "Orch");
+                capture(w, &self.dir, "submitted");
                 return None;
             }
             _ => unreachable!(),
@@ -157,9 +322,10 @@ impl Scene {
 }
 
 pub(super) fn run(dir: PathBuf) -> std::io::Result<()> {
-    let root = bruhs_os::temp::tempdir()?;
+    let root = bruhs_os::temp::tempdir_in(bruhs_os::BaseDirs::new().expect("home").home_dir())?;
     let project = root.path().join("Orchard");
     fs::create_dir(&project)?;
+    fs::create_dir(root.path().join("Orchard West"))?;
     let project = project.canonicalize()?;
     fs::create_dir_all(&dir)?;
     let path = root.path().join("desktop.json");
@@ -171,6 +337,7 @@ pub(super) fn run(dir: PathBuf) -> std::io::Result<()> {
         }))?,
     )?;
     let services = DesktopServices::from(FileStore::new(|_, _| unreachable!(), |_| false))
+        .with_code(super::code::Fixture)
         .with_desktop_workspace(path.clone())
         .with_live_store(path.clone());
     let model = desktop_with_files(
@@ -189,7 +356,7 @@ pub(super) fn run(dir: PathBuf) -> std::io::Result<()> {
             path,
             project,
             dir,
-            deadline: Instant::now() + Duration::from_secs(14),
+            deadline: Instant::now() + Duration::from_secs(35),
         }
         .drive(0)
     });

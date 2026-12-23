@@ -16,6 +16,13 @@ use std::{
 
 pub(crate) fn enabled() -> bool {
     std::env::args().any(|v| v == "--connections")
+        || super::tasks::mode().is_some()
+        || super::answers::mode().is_some()
+        || super::terminal::mode().is_some()
+        || super::models::mode().is_some()
+        || super::outbox::mode().is_some()
+        || super::linked::mode().is_some()
+        || super::reconnect::mode().is_some()
 }
 
 fn hosts() -> Vec<Computer> {
@@ -47,12 +54,33 @@ fn hosts() -> Vec<Computer> {
 }
 
 pub(crate) fn app() -> Paired {
+    if let Some(mode) = super::answers::mode() {
+        return super::answers::app(mode);
+    }
+    if let Some(mode) = super::terminal::mode() {
+        return super::terminal::app(mode);
+    }
+    if let Some(mode) = super::models::mode() {
+        return super::models::app(mode);
+    }
+    if let Some(mode) = super::outbox::mode() {
+        return super::outbox::app(mode);
+    }
+    if let Some(mode) = super::linked::mode() {
+        return super::linked::app(mode);
+    }
+    if let Some(mode) = super::reconnect::mode() {
+        return super::reconnect::app(mode);
+    }
+    if let Some(mode) = super::tasks::mode() {
+        return super::tasks::app(mode);
+    }
     Paired::new(|| Ok(hosts()))
         .with_pairing(|_| panic!("unexpected pairing"))
         .with_restore(|| Ok(Launch::Choose(hosts())))
 }
 
-fn select(table: &UITableView, index: isize) {
+pub(super) fn select(table: &UITableView, index: isize) {
     table
         .delegate()
         .expect("table")
@@ -67,10 +95,14 @@ fn table(root: &UIView, key: &str) -> Option<Retained<UITableView>> {
 }
 
 fn capture(name: &str) -> bool {
+    hold("CONNECTION_READY", "--capture-connections", name)
+}
+
+pub(super) fn hold(marker: &str, flag: &str, name: &str) -> bool {
     thread_local! {
         static START:Cell<Option<Instant>>=const{Cell::new(None)};
     }
-    if !std::env::args().any(|a| a == "--capture-connections") {
+    if !std::env::args().any(|a| a == flag) {
         return false;
     }
     if let Some(start) = START.get() {
@@ -80,12 +112,12 @@ fn capture(name: &str) -> bool {
         START.set(None);
         return false;
     }
-    println!("CONNECTION_READY {name}");
+    println!("{marker} {name}");
     START.set(Some(Instant::now()));
     true
 }
 
-fn reveal(root: &UIView, key: &str) {
+pub(super) fn reveal(root: &UIView, key: &str) {
     let view = button(root, key);
     assert!(view.isEnabled());
     let scroll = view
@@ -102,6 +134,27 @@ fn reveal(root: &UIView, key: &str) {
 }
 
 pub(crate) fn check(root: &UIView) -> Option<&'static str> {
+    if let Some(mode) = super::answers::mode() {
+        return super::answers::check(root, mode);
+    }
+    if let Some(mode) = super::terminal::mode() {
+        return super::terminal::check(root, mode);
+    }
+    if let Some(mode) = super::models::mode() {
+        return super::models::check(root, mode);
+    }
+    if let Some(mode) = super::outbox::mode() {
+        return super::outbox::check(root, mode);
+    }
+    if let Some(mode) = super::linked::mode() {
+        return super::linked::check(root, mode);
+    }
+    if let Some(mode) = super::reconnect::mode() {
+        return super::reconnect::check(root, mode);
+    }
+    if let Some(mode) = super::tasks::mode() {
+        return super::tasks::check(root, mode);
+    }
     thread_local! {static STAGE:Cell<u8>=const{Cell::new(0)};}
     match STAGE.get() {
         0 => {

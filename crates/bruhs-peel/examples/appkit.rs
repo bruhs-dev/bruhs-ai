@@ -19,6 +19,12 @@ mod boards;
 #[path = "appkit/branch.rs"]
 mod branch;
 #[cfg(target_os = "macos")]
+#[path = "appkit/calendar_card.rs"]
+mod calendar_card;
+#[cfg(target_os = "macos")]
+#[path = "appkit/calendar_sources.rs"]
+mod calendar_sources;
+#[cfg(target_os = "macos")]
 #[path = "appkit/capture.rs"]
 mod capture;
 #[cfg(target_os = "macos")]
@@ -27,12 +33,15 @@ mod chat;
 #[cfg(target_os = "macos")]
 #[path = "appkit/chrome.rs"]
 mod chrome;
-#[cfg(all(target_os = "macos", feature = "test-support"))]
+#[cfg(target_os = "macos")]
 #[path = "appkit/code.rs"]
 mod code;
 #[cfg(target_os = "macos")]
 #[path = "appkit/composer.rs"]
 mod composer;
+#[cfg(target_os = "macos")]
+#[path = "appkit/composer_files.rs"]
+mod composer_files;
 #[cfg(target_os = "macos")]
 #[path = "appkit/creation.rs"]
 mod creation;
@@ -64,11 +73,17 @@ mod fields;
 #[path = "appkit/folders.rs"]
 mod folders;
 #[cfg(target_os = "macos")]
+#[path = "appkit/inbox_split.rs"]
+mod inbox_split;
+#[cfg(target_os = "macos")]
 #[path = "appkit/knowledge.rs"]
 mod knowledge;
 #[cfg(target_os = "macos")]
 #[path = "appkit/library.rs"]
 mod library;
+#[cfg(target_os = "macos")]
+#[path = "appkit/limits.rs"]
+mod limits;
 #[cfg(target_os = "macos")]
 #[path = "appkit/local_inbox.rs"]
 mod local_inbox;
@@ -171,6 +186,9 @@ mod terminal_workspace;
 #[path = "appkit/thread_import.rs"]
 mod thread_import;
 #[cfg(target_os = "macos")]
+#[path = "appkit/transcript.rs"]
+mod transcript;
+#[cfg(target_os = "macos")]
 #[path = "appkit/trust.rs"]
 mod trust;
 #[cfg(target_os = "macos")]
@@ -191,6 +209,12 @@ mod widgets;
 #[cfg(all(target_os = "macos", feature = "test-support"))]
 #[path = "appkit/workbench.rs"]
 mod workbench;
+#[cfg(target_os = "macos")]
+#[path = "appkit/workspace.rs"]
+mod workspace;
+#[cfg(target_os = "macos")]
+#[path = "appkit/zoom.rs"]
+mod zoom;
 
 #[cfg(not(target_os = "macos"))]
 fn main() {
@@ -249,12 +273,16 @@ fn main() -> std::io::Result<()> {
             Some("--terminal-workspace") => {
                 return terminal_workspace::run(args.next().expect("capture directory").into())
             }
+            Some("--usage-limits") => {
+                return limits::run(args.next().expect("capture directory").into())
+            }
             Some("--diagnostics") => {
                 return diagnostics::run(args.next().expect("capture directory").into())
             }
             Some("--shortcuts") => {
                 return shortcuts::run(args.next().expect("capture directory").into())
             }
+            Some("--zoom") => return zoom::run(args.next().expect("capture directory").into()),
             Some("--appearance") => {
                 return appearance::run(args.next().expect("capture directory").into())
             }
@@ -275,6 +303,12 @@ fn main() -> std::io::Result<()> {
             Some("--thread-import") => {
                 return thread_import::run(args.next().expect("capture directory").into())
             }
+            Some("--calendar-card") => {
+                return calendar_card::run(args.next().expect("capture directory").into())
+            }
+            Some("--calendar-sources") => {
+                return calendar_sources::run(args.next().expect("capture directory").into())
+            }
             Some("--local-inbox") => {
                 return local_inbox::run(args.next().expect("capture directory").into())
             }
@@ -292,6 +326,24 @@ fn main() -> std::io::Result<()> {
             Some("--people") => return people::run(args.next().expect("capture directory").into()),
             Some("--plugins") => {
                 return plugins::run(args.next().expect("capture directory").into())
+            }
+            Some("--transcript") => {
+                return transcript::run(
+                    args.next().expect("capture directory").into(),
+                    args.next().expect("case").to_string_lossy().into_owned(),
+                )
+            }
+            Some("--composer-files") => {
+                return composer_files::run(
+                    args.next().expect("capture directory").into(),
+                    args.next().expect("case").to_string_lossy().into_owned(),
+                )
+            }
+            Some("--workspace") => {
+                return workspace::run(
+                    args.next().expect("capture directory").into(),
+                    args.next().expect("case").to_string_lossy().into_owned(),
+                )
             }
             Some("--devices") => {
                 return devices::run(args.next().expect("capture directory").into())
@@ -333,6 +385,9 @@ fn main() -> std::io::Result<()> {
             Some("--people-write") => return library::run(library::Probe::People),
             Some("--sharing") => return sharing::run(false),
             Some("--sharing-frontmost") => return sharing::run(true),
+            Some("--inbox-split") => {
+                return inbox_split::run(args.next().expect("capture directory").into())
+            }
             Some("--inbox") => return dock::inbox(args.next().map(Into::into)),
             Some("--reader-choice") => return reader::choice::run(args.next().map(Into::into)),
             Some("--reader") => return reader::run(false, Scene::Standard),

@@ -17,7 +17,7 @@ use objc2_foundation::{NSRange, NSSize, NSString};
 use std::task::{Context, Poll};
 
 #[derive(Default)]
-struct Fixture {
+pub(super) struct Fixture {
     running: bool,
     scratch: bool,
     remote: bool,

@@ -1,3 +1,8 @@
+mod history;
+mod limits;
+mod prices;
+mod sources;
+mod watch;
 use super::*;
 use bruhs_models::{
     agent::AgentProvider,
@@ -7,8 +12,12 @@ use bruhs_models::{
     },
     logic::usage_dashboard::{processed, ranked_models, row_cost, summary, Metric},
 };
+pub use limits::LimitHost;
 use peel::{document, TextBuffer, TextSnapshot};
+pub use prices::PriceBook;
+pub use sources::{HubEdit, UsageKey, UsageSources};
 use std::sync::Arc;
+pub use watch::UsageFeed;
 
 pub(crate) const READ: &str = "usage-load";
 pub(crate) type Load =
@@ -27,6 +36,12 @@ impl Default for Period {
 
 #[derive(Clone)]
 pub(crate) enum Edit {
+    Reconcile,
+    Journal(bool),
+    Limits(limits::Change),
+    Prices(prices::Change),
+    Sources(sources::Change),
+    History(history::Change),
     Period(Period),
     Providers(bool),
     Provider(u64, Option<bool>),
@@ -37,12 +52,19 @@ pub(crate) enum Edit {
 
 #[derive(Default)]
 pub(crate) struct Usage {
+    watch: watch::Watch,
     pub load: Option<Load>,
+    prices: Box<prices::Page>,
+    sources: Box<sources::Sources>,
     period: Period,
     providers: Option<u8>,
     filters: Option<Rows>,
     cost: bool,
-    data: Option<Result<Arc<UsageDashboardReport>, String>>,
+    refreshing: bool,
+    error: Option<String>,
+    limits: Box<limits::Limits>,
+    history: Box<history::History>,
+    data: Option<Arc<UsageDashboardReport>>,
     rendered: Option<TextSnapshot>,
 }
 
@@ -50,11 +72,26 @@ fn edit(value: Edit) -> Action {
     action(Event::Report(value))
 }
 
+fn tab(key: Key, title: &str, action: Action, selected: bool) -> View<Action> {
+    let button = button(key, title.to_owned(), action).toggled(selected);
+    if selected {
+        button
+            .background(appearance::theme().selection)
+            .corner_radius(8)
+    } else {
+        button
+    }
+}
+
 impl Dock {
     pub(crate) fn usage_keys_live(&self) -> bool {
         matches!(self.overlay, Overlay::Usage(_))
             && self.usage.load.is_some()
+            && !self.usage.sources.open
+            && !self.usage.prices.open
             && self.usage.filters.is_none()
+            && !self.usage.limits.nested()
+            && !self.usage.history.nested()
     }
 
     pub(crate) fn usage_key(&self, command: &str) -> Option<Action> {
@@ -62,6 +99,7 @@ impl Dock {
             return None;
         }
         Some(edit(match command {
+            "usage.limits" if self.usage.limits.available() => Edit::Limits(limits::Change::Open),
             "usage.tokens" => Edit::Metric(Metric::Tokens),
             "usage.cost" => Edit::Metric(Metric::Cost),
             "usage.period.day" => Edit::Period(Period::Last24h),
@@ -75,6 +113,18 @@ impl Dock {
 
 impl Usage {
     pub(super) fn dismiss(&self) -> Action {
+        if self.prices.open {
+            return prices::back();
+        }
+        if self.sources.open {
+            return self.sources.dismiss();
+        }
+        if self.history.nested() {
+            return self.history.dismiss();
+        }
+        if self.limits.active && self.limits.nested() {
+            return self.limits.back();
+        }
         if self.filters.is_some() {
             edit(Edit::Providers(false))
         } else {
@@ -97,12 +147,26 @@ impl Usage {
 
     pub fn refresh(&mut self, cx: &mut Context<Action>) {
         self.filters = None;
-        self.reload(cx);
+        if self.limits.active {
+            self.limits.load(cx);
+        } else {
+            self.reload(cx);
+        }
     }
 
     fn reload(&mut self, cx: &mut Context<Action>) {
+        self.history.clear();
         self.data = None;
         self.rendered = None;
+        self.read_history(cx);
+    }
+    fn read_history(&mut self, cx: &mut Context<Action>) {
+        self.refreshing = self.load.is_some();
+        self.load_history(true, cx);
+    }
+    fn load_history(&mut self, linked: bool, cx: &mut Context<Action>) {
+        self.watch.dirty = false;
+        self.error = None;
         let Some(load) = self.load.clone() else {
             return;
         };
@@ -116,19 +180,45 @@ impl Usage {
             provider: None,
             providers: self.providers,
         };
+        self.start_watch(cx);
+        let request = self.history.request(period, linked, cx);
         cx.latest(READ, move || {
-            edit(Edit::Loaded(
-                load(UsageDashboardRequest {
-                    period,
-                    environments: None,
-                })
-                .map(Arc::new),
-            ))
+            edit(Edit::Loaded(load(request).map(Arc::new)))
         });
     }
 
-    pub fn update(&mut self, event: Edit, cx: &mut Context<Action>) {
+    fn dispatch(&mut self, event: Edit, cx: &mut Context<Action>) {
+        if self.prices.open
+            && !matches!(
+                event,
+                Edit::Prices(_)
+                    | Edit::Loaded(_)
+                    | Edit::Limits(limits::Change::Loaded(_))
+                    | Edit::History(history::Change::Linked(_))
+            )
+        {
+            return;
+        }
         match event {
+            Edit::Reconcile | Edit::Journal(_) => return,
+            Edit::Prices(e) => return self.price_event(e, cx),
+            Edit::Sources(e) => return self.source_event(e, cx),
+            Edit::History(e) => return self.history_event(e, cx),
+            Edit::Limits(change) => return self.limits.update(change, cx),
+            Edit::Metric(metric) if self.limits.active => {
+                if self.limits.nested() {
+                    return;
+                }
+                self.limits.active = false;
+                self.cost = metric == Metric::Cost;
+                self.read_history(cx);
+                cx.focus("usage-providers");
+            }
+            Edit::Period(_) | Edit::Refresh | Edit::Provider(..) | Edit::Providers(_)
+                if self.limits.active =>
+            {
+                return
+            }
             Edit::Period(period) => {
                 self.period = period;
                 return self.reload(cx);
@@ -165,73 +255,19 @@ impl Usage {
                 cx.select_in_place("usage-provider-list", id);
                 return self.reload(cx);
             }
-            Edit::Refresh => return self.reload(cx),
+            Edit::Refresh => return self.read_history(cx),
             Edit::Metric(metric) => self.cost = metric == Metric::Cost,
-            Edit::Loaded(data) => self.data = Some(data),
+            Edit::Loaded(result) => return self.receive(false, result, cx),
         }
-        let Some(Ok(data)) = &self.data else { return };
-        let mut text = TextBuffer::default();
-        let total = summary(&data.report);
-        let theme = appearance::theme();
-        text.push_styled("This computer\n", theme.heading);
-        if total.turns == 0 {
-            text.push("No usage recorded in this period.");
-        } else {
-            text.push(&format!(
-                "{} turns, {} tokens, {} estimated cost",
-                total.turns,
-                processed(&total),
-                row_cost(&total)
-            ));
-            let metric = if self.cost {
-                Metric::Cost
-            } else {
-                Metric::Tokens
-            };
-            for row in ranked_models(&data.report, metric) {
-                text.push_styled(
-                    &format!("\n\n{}: {}", row.provider.as_str(), row.model),
-                    theme.body,
-                );
-                let value = if self.cost {
-                    row_cost(row.total)
-                } else {
-                    format!("{} tokens", processed(row.total))
-                };
-                text.push(&format!("\n{} turns, {value}", row.total.turns));
-            }
-        }
-        for model in &data.local_unpriced_models {
-            text.push(&format!("\n\nNo pricing available for {model}."));
-        }
-        for notice in &data.notices {
-            text.push("\n\n");
-            text.push(notice);
-        }
-        self.rendered = Some(text.snapshot());
+        self.render_history();
     }
 
-    pub fn view(&self, width: f64) -> View<Action> {
-        if self.load.is_none() {
-            return label(
-                "usage-offline",
-                "Local usage is available in live desktop sessions.",
-            );
-        }
-        if let Some(rows) = &self.filters {
-            return column([
-                list_box("usage-provider-list", "Providers", rows.clone(), |id| {
-                    edit(Edit::Provider(id, None))
-                })
-                .on_check(|id, on| edit(Edit::Provider(id, Some(on)))),
-                button("usage-provider-done", "Done", edit(Edit::Providers(false))).height(34),
-            ]);
-        }
+    fn selectors(&self) -> (View<Action>, View<Action>, View<Action>) {
         let period = |key, name, value| {
             button(key, name, edit(Edit::Period(value))).enabled(self.period != value)
         };
         let periods = row([
-            period("usage-day", "Past 24h", Period::Last24h),
+            period("usage-day", "Past 24h", Period::Last24h).width(94),
             period("usage-week", "7d", Period::Days(7)),
             period("usage-month", "30d", Period::Days(30)),
             period("usage-quarter", "90d", Period::Days(90)),
@@ -247,22 +283,102 @@ impl Usage {
                 .to_owned(),
             Some(mask) => format!("{} providers", mask.count_ones()),
         };
-        let metrics = row([
-            button("usage-tokens", "Tokens", edit(Edit::Metric(Metric::Tokens))).enabled(self.cost),
-            button("usage-cost", "Cost", edit(Edit::Metric(Metric::Cost))).enabled(!self.cost),
-            button("usage-refresh", "Refresh", edit(Edit::Refresh)),
-        ]);
-        let mut body = if width < 610. {
-            vec![periods.height(34), metrics.height(34)]
+        let refresh = button(
+            "usage-refresh",
+            if self.refreshing {
+                "Refreshing…"
+            } else {
+                "Refresh"
+            },
+            edit(Edit::Refresh),
+        )
+        .enabled(!self.refreshing);
+        let providers = button("usage-providers", name, edit(Edit::Providers(true)));
+        (periods, providers, refresh)
+    }
+    pub fn view(&self, width: f64) -> View<Action> {
+        if self.prices.open {
+            return self.prices.view();
+        }
+        if self.sources.open {
+            return self.sources.page();
+        }
+        if self.limits.active {
+            return self.limits.view(width);
+        }
+        if self.load.is_none() {
+            return label(
+                "usage-offline",
+                "Local usage is available in live desktop sessions.",
+            );
+        }
+        if let Some(page) = self.history.page(self.limits.available()) {
+            return page;
+        }
+        if let Some(rows) = &self.filters {
+            return column([
+                list_box("usage-provider-list", "Providers", rows.clone(), |id| {
+                    edit(Edit::Provider(id, None))
+                })
+                .on_check(|id, on| edit(Edit::Provider(id, Some(on)))),
+                button("usage-provider-done", "Done", edit(Edit::Providers(false))).height(34),
+            ]);
+        }
+        let (periods, providers, refresh) = self.selectors();
+        let mut body = if self.limits.available() {
+            let mut controls = vec![self.limits.tabs(Some(self.cost)), periods.height(34)];
+            let mut filters = vec![providers];
+            if self.history.load.is_some() {
+                filters.insert(0, self.history.button());
+            }
+            if width < 530. {
+                controls.extend([row(filters).height(34), refresh.height(34)]);
+            } else {
+                filters.push(refresh);
+                controls.push(row(filters).height(34));
+            }
+            controls
         } else {
-            vec![row([periods, metrics]).height(34)]
+            let metrics = row([
+                button("usage-tokens", "Tokens", edit(Edit::Metric(Metric::Tokens)))
+                    .enabled(self.cost),
+                button("usage-cost", "Cost", edit(Edit::Metric(Metric::Cost))).enabled(!self.cost),
+                refresh,
+            ]);
+            let mut controls = if width < 610. {
+                vec![periods.height(34), metrics.height(34)]
+            } else {
+                vec![row([periods, metrics]).height(34)]
+            };
+            controls.push(if self.history.load.is_some() {
+                row([self.history.button(), providers]).height(34)
+            } else {
+                providers.height(34)
+            });
+            controls
         };
-        body.push(button("usage-providers", name, edit(Edit::Providers(true))).height(34));
-        body.push(match (&self.data, &self.rendered) {
-            (Some(Err(reason)), _) => label("usage-error", reason.clone()),
-            (_, Some(text)) => document("usage-body", "Usage by model", text.clone()),
-            _ => label("usage-loading", "Loading local usage…"),
-        });
+        if self.data.is_some() {
+            body.push(
+                self.history.controls(
+                    self.period == Period::Last24h,
+                    !self.refreshing
+                        && self
+                            .data
+                            .as_ref()
+                            .is_some_and(|data| !data.report.by_model.is_empty()),
+                ),
+            );
+        }
+        if let Some(error) = &self.error {
+            body.push(label("usage-error", error.clone()).height(40));
+        }
+        if let Some(text) = &self.rendered {
+            body.push(document("usage-body", "Usage by model", text.clone()));
+        } else if self.refreshing {
+            body.push(label("usage-loading", "Loading local usage…"));
+        } else {
+            body.push(spacer());
+        }
         column(body)
     }
 }

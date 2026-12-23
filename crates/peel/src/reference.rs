@@ -189,6 +189,7 @@ impl Renderer {
             || style.leading_caption.is_some()
             || style.trailing_caption.is_some()
             || style.wrap_label
+            || style.truncate_tail
             || style.icon_only
             || style.text.underline
             || style.text.strikethrough

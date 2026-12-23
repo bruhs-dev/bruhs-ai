@@ -294,3 +294,104 @@ fn agenda_day_plan_undo_guards_edits_and_adopted_links_but_merges_unrelated_chan
         }
     }
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn agenda_card_edit_keeps_local_identity_and_saves_only_after_review() {
+    let dir = bruhs_os::temp::tempdir().unwrap();
+    let mut ui = fixture(dir.path());
+    assert!(ui.input("day-plan-cancel", Input::Activate));
+    let local = ui
+        .nodes()
+        .iter()
+        .find(|n| n.key.starts_with("block-") && n.control.name() == "Local")
+        .unwrap()
+        .key;
+    assert!(ui.input(local, Input::Activate));
+    assert!(
+        ui.node("calendar-card-edit").is_some(),
+        "Selecting a local time block skipped its event preview"
+    );
+    assert!(ui.node("agenda-title").is_none());
+    assert_eq!(ui.take_focus(), Some("calendar-card-edit"));
+    assert_eq!(peel::App::dialog_backdrop(ui.model()).unwrap().1, 0);
+    assert_eq!(
+        ui.node("calendar-card-source").unwrap().control.name(),
+        "On this device"
+    );
+    assert!(ui.node("calendar-card-open-task").is_none());
+    assert!(ui.input("calendar-card-delete", Input::Activate));
+    assert_ne!(peel::App::dialog_backdrop(ui.model()).unwrap().1, 0);
+    assert!(ui.input("agenda-cancel", Input::Activate));
+    assert!(ui.input("calendar-card-edit", Input::Activate));
+    assert!(ui.input("agenda-title", Input::Edit("New local".into())));
+    assert_eq!(saved(dir.path())["calendar_events"][0]["title"], "Local");
+    assert!(ui.input("agenda-save", Input::Activate));
+    tests::finish(&mut ui);
+    let data = saved(dir.path());
+    assert_eq!(data["calendar_events"][0]["title"], "New local");
+    assert_eq!(data["calendar_events"][0]["id"], "other");
+    assert_eq!(data["calendar_events"][0]["future"], 123);
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn agenda_card_provider_preview_flows_to_read_only_details_and_back() {
+    let dir = bruhs_os::temp::tempdir().unwrap();
+    let mut ui = fixture(dir.path());
+    assert!(ui.input("day-plan-cancel", Input::Activate));
+    let google = ui
+        .nodes()
+        .iter()
+        .find(|n| n.key.starts_with("block-") && n.control.name() == "Meeting")
+        .unwrap()
+        .key;
+    assert!(ui.input(google, Input::Activate));
+    assert!(
+        ui.node("calendar-card-details").is_some(),
+        "Google time block skipped the read-only preview"
+    );
+    assert_eq!(
+        ui.node("calendar-card-source").unwrap().control.name(),
+        "Google Calendar, read only"
+    );
+    assert!(ui.node("calendar-card-delete").is_none());
+    assert!(ui.node("calendar-card-edit").is_none());
+    assert!(ui.input("calendar-card-details", Input::Activate));
+    assert!(ui.node("agenda-details").is_some());
+    assert!(ui.node("agenda-save").is_none());
+    assert!(ui.input("agenda-cancel", Input::Activate));
+    assert_eq!(ui.take_focus(), Some(google));
+    assert!(ui.take_requests().is_empty());
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn agenda_card_opens_the_linked_focus_task_without_mutating_the_plan() {
+    let dir = bruhs_os::temp::tempdir().unwrap();
+    let mut ui = fixture(dir.path());
+    assert!(ui.input("day-plan-apply", Input::Activate));
+    tests::finish(&mut ui);
+    let planned = saved(dir.path());
+    let review = ui
+        .nodes()
+        .iter()
+        .find(|n| n.key.starts_with("block-") && n.control.name() == "Focus: Review")
+        .unwrap()
+        .key;
+    assert!(ui.input(review, Input::Activate));
+    assert!(
+        ui.node("calendar-card-open-task").is_some(),
+        "A planned block had no route to its source task"
+    );
+    assert_eq!(
+        ui.node("calendar-card-source").unwrap().control.name(),
+        "Focus block"
+    );
+    assert!(ui.input("calendar-card-open-task", Input::Activate));
+    assert!(ui.node("task-body").is_some());
+    assert!(
+        matches!(&ui.node("task-detail-title").expect("linked task").control, peel::Control::Field{value,..} if value == "Review")
+    );
+    assert_eq!(saved(dir.path()), planned);
+}

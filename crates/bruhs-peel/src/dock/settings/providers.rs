@@ -105,6 +105,22 @@ pub trait RuntimeHost: Send + Sync {
     ) -> std::io::Result<()> {
         Err(std::io::ErrorKind::Unsupported.into())
     }
+    /// Whether this host can store protected, device-only environment variables.
+    fn supports_device_values(&self) -> bool {
+        false
+    }
+    /// Commit an edit and its new device values together against the reviewed revision.
+    fn edit_instance_with_values(
+        &self,
+        before: Option<&AcpInstance>,
+        after: Option<&AcpInstance>,
+        values: std::collections::BTreeMap<bruhs_models::Uuid, peel::SecretText>,
+    ) -> std::io::Result<()> {
+        if !values.is_empty() {
+            return Err(std::io::ErrorKind::Unsupported.into());
+        }
+        self.edit_instance(before, after)
+    }
     /// Whether this host supports explicit local setup actions in Settings.
     fn offers_setup(&self) -> bool {
         false
@@ -215,6 +231,24 @@ pub(super) fn select_key(provider: AgentProvider) -> Key {
 }
 
 impl Runtimes {
+    pub(in crate::dock) fn welcome_summary(&self) -> String {
+        if !self.checked || self.read_error.is_some() {
+            return "Check installed coding agents and available updates.".into();
+        }
+        let installed = self
+            .checks
+            .iter()
+            .filter_map(|entry| {
+                let version = entry.version.as_deref()?.trim();
+                (!version.is_empty()).then(|| format!("{} {version}", entry.provider.label()))
+            })
+            .collect::<Vec<_>>();
+        if installed.is_empty() {
+            "Choose a coding agent for this machine.".into()
+        } else {
+            installed.join(", ")
+        }
+    }
     pub(crate) fn available(&self) -> bool {
         self.host.is_some()
     }
@@ -324,7 +358,7 @@ impl Runtimes {
         facts
     }
 
-    pub(super) fn view(&self, width: f64, terminal: bool) -> View<Action> {
+    pub(super) fn view(&self, width: f64, terminal: bool, custom_editable: bool) -> View<Action> {
         let theme = appearance::theme();
         let palette = appearance::prose().palette;
         let controls = appearance::controls();
@@ -357,7 +391,9 @@ impl Runtimes {
             column([spacer().height(8), scope]).gap(0).padding_xy(9, 0),
             refresh,
         ];
-        self.custom.add_button(&mut actions, self);
+        if custom_editable {
+            self.custom.add_button(&mut actions, self);
+        }
         let toolbar = row(actions).center_items().gap(8).height(TOOLBAR);
         let fill = Rgb::from_hex(palette.surface[1]);
         let white = if theme.dark {
@@ -581,7 +617,8 @@ impl Runtimes {
             );
         }
         page.push(card);
-        self.custom.append(&mut page);
+        self.custom
+            .append(&mut page, custom_editable && self.read_error.is_none());
         page.push(spacer());
         column(page).gap(8)
     }

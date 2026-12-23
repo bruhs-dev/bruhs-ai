@@ -13,6 +13,7 @@ mod layout;
 #[cfg(test)]
 mod reveal_tests;
 mod rows;
+pub use rows::RowViewport;
 #[path = "viewport_scrollbar.rs"]
 pub(crate) mod scrollbar;
 #[cfg(test)]
@@ -268,8 +269,10 @@ pub enum Control<A> {
         change_at: Option<EditorChange<A>>,
         header: Option<crate::edit::HeaderAction<A>>,
         caret_guard: Option<Box<(usize, A)>>,
+        cursor: Option<fn(usize) -> A>,
         arrows: Option<Box<[A; 2]>>,
         submit: Option<A>,
+        blur: Option<Box<A>>,
     },
     Field {
         enabled: bool,
@@ -281,6 +284,7 @@ pub enum Control<A> {
         cancel: Option<A>,
         submit: Option<Box<A>>,
         shift_submit: Option<Box<A>>,
+        field_keys: Vec<(crate::Shortcut, A)>,
         arrows: Option<Box<[A; 2]>>,
         blur: Option<Box<A>>,
         row_title: Option<(Key, u64)>,
@@ -293,13 +297,13 @@ pub enum Control<A> {
         initial: Option<u64>,
         auto_select: bool,
         active: Option<u64>,
-        preview: Option<u64>,
+        viewport: Option<Box<RowViewport<A>>>,
         retain_on_replace: bool,
         activate: fn(u64) -> A,
         extend: Option<fn(u64) -> A>,
         check: Option<fn(u64, bool) -> A>,
         transfer: Option<Box<RowTransfer<A>>>,
-        context: Option<fn(u64, Key) -> A>,
+        context: Option<Box<dyn Fn(u64, Key) -> A>>,
         edit_command: Option<Key>,
         wrap: bool,
     },
@@ -551,6 +555,7 @@ pub struct View<A> {
     padding: (f64, f64),
     background: Option<crate::Rgb>,
     background_inset: u16,
+    meter: Option<(crate::Rgb, u8)>,
     state_fill: StateColors,
     drop_list: Option<Key>,
     radius: u16,
@@ -566,6 +571,7 @@ struct Band<A> {
 }
 
 enum Kind<A> {
+    Overlay(Box<[View<A>; 2]>),
     Viewport(Box<Viewport<A>>),
     Stack {
         horizontal: bool,
@@ -649,6 +655,13 @@ impl<A> View<A> {
     /// Fill the entire box, including padding, behind native controls.
     pub fn background(mut self, color: crate::Rgb) -> Self {
         self.background = Some(color);
+        self
+    }
+
+    /// Fill a percentage of the background from the leading edge.
+    /// The control retains its whole hit target. Include the value in its accessible name.
+    pub fn meter_fill(mut self, color: crate::Rgb, percent: u8) -> Self {
+        self.meter = Some((color, percent.min(100)));
         self
     }
 

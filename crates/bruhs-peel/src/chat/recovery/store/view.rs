@@ -89,6 +89,13 @@ fn root(state: &Workspace) -> serde_json::Result<Map<String, Value>> {
     put("editor_id", to(&state.editor_id)?);
     put("thread_folder_opener", to(&state.thread_folder_opener)?);
     put("chat_width", to(&state.chat_width)?);
+    #[cfg(target_os = "macos")]
+    if let Some(zoom) = state.zoom {
+        put(
+            "zoom",
+            to(&(!bruhs_ui::zoom::is_default(zoom)).then_some(zoom))?,
+        );
+    }
     for section in ["appearance", "custom_themes"] {
         if let Some(edits) = state.theme_edits.get(section) {
             put(section, edits.clone());
@@ -151,6 +158,7 @@ fn root(state: &Workspace) -> serde_json::Result<Map<String, Value>> {
     put("quota_recoveries", to(&state.quota_recoveries)?);
     if let Some(code) = &state.peel_code {
         put("project_start_folder", to(&code.start_folder())?);
+        put("clone_host_folders", to(&code.clone_host_folders)?);
         put("maintenance", json!({ "auto_pull": code.auto_pull }));
     }
     put(

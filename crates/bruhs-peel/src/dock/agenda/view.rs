@@ -1,6 +1,7 @@
 use super::*;
 use peel::input;
 mod dialog;
+mod sources;
 
 const DOCK_MIN: f64 = 960.;
 const WEEKS: [Key; 6] = ["week-0", "week-1", "week-2", "week-3", "week-4", "week-5"];
@@ -636,65 +637,7 @@ impl Sidebar {
             }
         } else {
             body.push(a.mini_month());
-            body.push(style::section("calendar-sources", "Calendars", 9, 32));
-            let palette = appearance::prose().palette;
-            body.push(
-                row([
-                    column([
-                        spacer(),
-                        spacer()
-                            .width(8)
-                            .height(8)
-                            .background(peel::Rgb::from_hex(palette.accent[3]))
-                            .corner_radius(4),
-                        spacer(),
-                    ])
-                    .gap(0)
-                    .width(8),
-                    column([
-                        spacer().height(3),
-                        label("calendar-local", "On this device").control_style(ControlStyle {
-                            text: peel::TextStyle {
-                                foreground: Some(peel::Rgb::from_hex(palette.text[2])),
-                                ..appearance::theme().body
-                            },
-                            ..Default::default()
-                        }),
-                    ])
-                    .gap(0),
-                    column([
-                        spacer().height(4),
-                        label("calendar-local-count", a.events.len().to_string()).control_style(
-                            ControlStyle {
-                                trailing: true,
-                                text: peel::TextStyle {
-                                    size: 11,
-                                    ..appearance::small_label()
-                                },
-                                ..Default::default()
-                            },
-                        ),
-                    ])
-                    .gap(0)
-                    .width(42),
-                ])
-                .gap(6)
-                .padding_xy(7, 0)
-                .height(22),
-            );
-            body.push(self.dock.inbox.rail());
-            if let Some(issue) = self.dock.inbox.issue() {
-                body.push(crate::dock::inbox::message("calendar-sync-issue", issue).height(56));
-            }
-            if !self.dock.inbox.has_calendars() && !a.provider.is_empty() {
-                body.push(
-                    label(
-                        "calendar-cached",
-                        format!("Google Calendar: {}", a.provider.len()),
-                    )
-                    .height(24),
-                );
-            }
+            body.extend(self.calendar_sources(false));
         }
         if !meetings || a.meeting_folders.len() <= 3 {
             body.push(spacer());
@@ -702,7 +645,13 @@ impl Sidebar {
         if !cfg!(target_os = "macos") {
             body.push(button("agenda-chat", "Chat", action(Event::Chat)).height(30));
         }
-        column(body).gap(6)
+        let page = column(body).gap(6);
+        if meetings {
+            page
+        } else {
+            page.scroll_y_fit("calendar-sidebar-scroll")
+                .scroll_label("Calendar")
+        }
     }
     pub(crate) fn prepare_calendar(&mut self, bounds: Rect) {
         let narrow = bounds.width < bruhs_models::logic::layout::MD_BREAKPOINT;
@@ -847,7 +796,7 @@ impl Sidebar {
         } else {
             bar.height(32)
         }];
-        if !sidebar {
+        if !sidebar && !docked {
             body.push(edge(
                 row([
                     tabs(meetings),
@@ -914,7 +863,7 @@ impl Sidebar {
             content.push(a.grid(expand, main_width));
         }
         let mut rail_list = None;
-        if let Some(history) = a.history.view() {
+        if let Some(history) = a.history.folder_history(&mut content, empty) {
             content.push(history);
         } else if let Some(first) = a.rows.items().first() {
             let list = list_box(
@@ -971,12 +920,12 @@ impl Sidebar {
                 column([
                     label("calendar-items", "Events and tasks").height(22),
                     list,
-                    a.rail.view(a, (bounds.height - 110.) / 2.),
+                    self.calendar_panel(bounds, (bounds.height - 110.) / 2.),
                 ])
                 .padding_xy(0, 10)
                 .width(style::RAIL_WIDTH)
             } else {
-                a.rail.view(a, bounds.height - 100.)
+                self.calendar_panel(bounds, bounds.height - 100.)
             };
             if bleed {
                 row([main, rail, spacer().width(12)]).gap(0)

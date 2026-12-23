@@ -100,7 +100,7 @@ define_class!(
 
         #[unsafe(method(textViewDidChange:))]
         fn edit(&self, editor: &UITextView) {
-            send(Event::Input(self.ivars().key, Input::Edit(editor.text().to_string())));
+            super::send_edit(self.ivars().key, editor, editor.text().to_string());
         }
 
         #[unsafe(method(textViewDidBeginEditing:))]
@@ -584,7 +584,23 @@ impl Mounted {
             .setAccessibilityIdentifier(Some(&NSString::from_str(key)));
         mounted
     }
-    pub fn sync<A>(&self, node: &Node<A>, offset: CGPoint, theme: Option<Theme>, rescale: bool) {
+    pub fn suspend(&self, id: &crate::DocumentId) -> Option<super::style::Suspended> {
+        let Widget::Document(view, shown, _) = &self.widget else {
+            return None;
+        };
+        let shown = shown.borrow();
+        let text = shown.as_ref()?;
+        id.same(&text.identity())
+            .then(|| super::style::Suspended::capture(view, text))
+    }
+    pub fn sync<A>(
+        &self,
+        node: &Node<A>,
+        offset: CGPoint,
+        theme: Option<Theme>,
+        rescale: bool,
+        returning: Option<&super::style::Suspended>,
+    ) {
         let b = node.bounds;
         let bounds = CGRect::new(
             CGPoint::new(b.x + offset.x, b.y + offset.y),
@@ -931,6 +947,9 @@ impl Mounted {
                     v.setContentOffset(offset);
                     v.layoutIfNeeded();
                     buttons.sync(v, &self.target, actions, text, true);
+                }
+                if let Some(saved) = returning {
+                    saved.restore(v, text);
                 }
                 self.target
                     .sync_jump(v, style.as_ref().and_then(|s| s.scroll_to_end), restyle);

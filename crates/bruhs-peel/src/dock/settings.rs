@@ -24,6 +24,8 @@ pub(crate) mod trusted;
 pub(crate) mod vault;
 pub(crate) mod voice;
 mod wrapping;
+#[cfg(target_os = "macos")]
+pub(crate) mod zoom;
 use super::*;
 use bruhs_models::logic::settings_search;
 use peel::{input, Rgb, TextStyle};
@@ -82,6 +84,8 @@ const SOURCE_CONTROL: u64 = 14;
 const WORKTREES: u64 = 15;
 const TRUSTED: u64 = 16;
 const WORD_WRAP: u64 = 17;
+const CONTRAST: u64 = 34;
+const ZOOM: u64 = 35;
 const BROWSER: u64 = 18;
 pub(super) const DEVICES: u64 = 29;
 const SCHEDULED: u64 = 19;
@@ -205,7 +209,7 @@ impl Offered {
             SCHEDULED => self.scheduled,
             LABS | MAINTENANCE => self.maintenance,
             MEETINGS => self.meetings,
-            VAULT | ENVIRONMENTS | BACKUP | BROWSER | THEME | TYPEFACES => {
+            VAULT | ENVIRONMENTS | BACKUP | BROWSER | THEME | TYPEFACES | CONTRAST | ZOOM => {
                 cfg!(target_os = "macos")
             }
             SHARING => self.phone || self.trusted,
@@ -223,6 +227,8 @@ pub(super) struct Settings {
     pub(super) expanded: bool,
     palette: Option<Box<themes::palette::Editor>>,
     choosing_theme: Option<crate::appearance::choices::Field>,
+    theme_page: usize,
+    fonts_open: bool,
     query: String,
     results: Rows,
     about: Option<AboutPage>,
@@ -368,6 +374,8 @@ impl Settings {
             (APPEARANCE, "Appearance", "Appearance", "display"),
             (TYPEFACES,"Interface font","Appearance","font fonts separate shared code prompt terminal typeface typography"),
             (THEME,"Color scheme","Appearance","system light dark theme themes custom palette editor background accent pandan blueberry persimmon mangosteen"),
+            (ZOOM, "Zoom", "Appearance", "window zoom actual size scale"),
+            (CONTRAST, "Contrast", "Appearance", "interface colors"),
             (WORD_WRAP, "Word wrap", "Appearance", "code diffs previews line wrapping"),
             (
                 PROVIDERS,
@@ -494,6 +502,14 @@ impl Sidebar {
     pub(super) fn show_appearance(&mut self, origin: Key, cx: &mut Context<Action>) {
         self.dock.settings = Settings::default();
         self.dock.overlay = Overlay::Settings(origin);
+        if cfg!(target_os = "macos") {
+            cx.focus("theme-scheme");
+        } else {
+            self.focus_width(cx);
+        }
+    }
+
+    fn focus_width(&self, cx: &mut Context<Action>) {
         cx.focus(match self.layout.width {
             ChatWidth::Comfortable => "width-comfortable",
             ChatWidth::Wide => "width-wide",
@@ -658,6 +674,13 @@ impl Sidebar {
                 if !offered.has(id) {
                     return;
                 }
+                if settings
+                    .devices
+                    .as_deref_mut()
+                    .is_some_and(|page| page.review_navigation(edit(Edit::Section(id)), cx))
+                {
+                    return;
+                }
                 settings.leave_about(cx);
                 if reveal::is_row(id) {
                     if inbox {
@@ -810,15 +833,23 @@ impl Sidebar {
                         self.dock.diagnostics.start(cx);
                         cx.focus("settings-diagnostics");
                     }
-                    APPEARANCE | CHAT_WIDTH | WORD_WRAP | THEME | TYPEFACES => {
+                    APPEARANCE | CHAT_WIDTH | WORD_WRAP | THEME | TYPEFACES | CONTRAST | ZOOM => {
                         if inbox {
                             self.dock.inbox.back(cx);
                         }
                         self.show_appearance(origin, cx);
-                        if id == TYPEFACES {
+                        if id == CHAT_WIDTH {
+                            self.focus_width(cx);
+                        } else if id == TYPEFACES {
+                            self.dock.settings.fonts_open = true;
                             cx.focus("settings-font-interface");
                         } else if id == THEME {
                             cx.focus("theme-scheme");
+                        } else if id == ZOOM {
+                            #[cfg(target_os = "macos")]
+                            cx.focus(self.zoom_key());
+                        } else if id == CONTRAST {
+                            cx.focus("contrast-value");
                         } else if id == WORD_WRAP {
                             cx.focus(self.wrap_key());
                         } else if id == APPEARANCE {

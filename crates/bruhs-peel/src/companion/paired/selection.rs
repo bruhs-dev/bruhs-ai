@@ -115,7 +115,7 @@ impl Layout {
         title.saturating_add(detail).saturating_add(34).max(52)
     }
 
-    fn cell(&self, item: &Item) -> View<()> {
+    fn cell(&self, item: &Item, icon: Option<Raster>) -> View<()> {
         let glyph = |key, image| {
             label(key, "")
                 .width(self.side)
@@ -145,7 +145,9 @@ impl Layout {
                     }),
             );
         }
-        let image = if item.leading.is_some() {
+        let image = if let Some(image) = icon {
+            image
+        } else if item.leading.is_some() {
             asset!("server")
         } else {
             asset!("monitor")
@@ -162,27 +164,68 @@ impl Layout {
         .padding_xy(self.gap, 0)
     }
 
-    fn rows(self, rows: &Rows) -> Rows {
-        rows.clone()
-            .with_variable_cells(
-                display(74),
-                move |item| self.height(item),
-                move |item, _| self.cell(item),
-            )
-            .with_dynamic_type_limit(100)
-            .with_full_width_cells()
+    fn rows(self, rows: Rows, icon: Option<Raster>) -> Rows {
+        rows.with_variable_cells(
+            display(74),
+            move |item| self.height(item),
+            move |item, _| self.cell(item, icon),
+        )
+        .with_dynamic_type_limit(100)
+        .with_full_width_cells()
     }
 }
 
+pub(in crate::companion) fn task_rows(mode: ThemeMode, bounds: Rect, rows: Rows) -> Rows {
+    Layout {
+        gap: display(8),
+        ..Layout::new(mode, bounds)
+    }
+    .rows(rows, Some(asset!("list-checks")))
+}
+
+pub(super) fn eligible_hosts(hosts: &[Computer], linked: bool) -> impl Iterator<Item = &Computer> {
+    hosts.iter().filter(move |host| !linked || !host.task)
+}
+
 impl Paired {
+    pub(super) fn show_hosts(&mut self, hosts: Arc<Vec<Computer>>) {
+        if self.present.is_some()
+            && self
+                .link
+                .as_ref()
+                .is_some_and(|review| review.can_pair() && !review.can_choose(&hosts))
+        {
+            self.screen = Screen::Setup(setup::Page::Intro);
+            return;
+        }
+        self.link = self.link.take().filter(|review| review.can_choose(&hosts));
+        let rows = Rows::new(eligible_hosts(&hosts, self.link.is_some()).map(|host| {
+            let key = self.next_host;
+            self.next_host = self.next_host.wrapping_add(1);
+            host.item(key)
+        }))
+        .expect("unique host identifiers");
+        self.screen = Screen::Choose(hosts, rows)
+    }
+
     pub(super) fn chooser(&self, hosts: &[Computer], rows: &Rows, bounds: Rect) -> View<Action> {
-        let compact = bounds.height < 300.;
+        let linked = self.link.is_some();
+        let compact = bounds.height < if linked { 460. } else { 300. };
         let vertical = if compact { 4 } else { 16 };
         let gap = if compact { 4 } else { 8 };
-        let s = Layout::new(self.mode, bounds);
+        let s = Layout {
+            compact,
+            ..Layout::new(self.mode, bounds)
+        };
         let p = prose_for(self.mode);
         let title = s.heading("connections", "Connections");
-        let size = display(14).min(if compact { 16 } else { 20 });
+        let size = display(14).min(if compact {
+            16
+        } else if linked {
+            28
+        } else {
+            20
+        });
         let height = (size * 2 + 12).max(44);
         let action = |key, text: &str, icon, action| {
             button(key, text, Action::Connection(action))
@@ -196,7 +239,39 @@ impl Paired {
                     ..Default::default()
                 })
         };
-        let mut actions = vec![if self.present.is_some() {
+        let mut views = vec![title];
+        if linked {
+            let message = "Choose the computer for this linked draft.";
+            let size = if compact {
+                s.strong.size.min(16)
+            } else {
+                s.strong.size
+            };
+            let style = TextStyle {
+                size,
+                foreground: s.strong.foreground,
+                ..s.muted
+            };
+            let width = f64::from(s.width);
+            let lines = style
+                .wrapped_lines(message, width, 6)
+                .and_then(|n| u16::try_from(n).ok())
+                .unwrap_or_else(|| {
+                    crate::companion::conversation::review_lines(message, width, size, 6)
+                });
+            views.push(
+                label("choose-link-host", message)
+                    .height(lines * (size + 8))
+                    .control_style(ControlStyle {
+                        text: style,
+                        wrap_label: true,
+                        ..Default::default()
+                    }),
+            );
+        }
+        let mut actions = vec![if let Some(review) = &self.link {
+            action("dismiss-link", "Cancel", None, review.dismiss())
+        } else if self.present.is_some() {
             action(
                 "disconnect",
                 "Connect a computer",
@@ -206,7 +281,19 @@ impl Paired {
         } else {
             action("disconnect", "Back", None, Event::Disconnect)
         }];
-        if hosts.iter().any(|h| h.manage.is_some()) {
+        if let Some(review) = &self.link {
+            if self.present.is_some() && review.can_pair() {
+                actions.insert(
+                    0,
+                    action(
+                        "pair-link-host",
+                        "Connect a computer",
+                        Some(asset!("plus")),
+                        Event::Linked(Link::Pair(review.key())),
+                    ),
+                );
+            }
+        } else if hosts.iter().any(|h| h.manage.is_some()) {
             actions.push(action(
                 "manage-connections",
                 "Manage connections",
@@ -216,7 +303,8 @@ impl Paired {
         }
         let free = bounds.height
             - f64::from(2 * vertical + gap * 2)
-            - title.natural_height()
+            - views.iter().map(|v| v.natural_height()).sum::<f64>()
+            - if linked { f64::from(gap) } else { 0. }
             - f64::from(height + gap) * f64::from(if actions.len() > 1 { 2u16 } else { 1u16 });
         let limit = free.max(44.).to_u16_saturating();
         let mut total = 0u16;
@@ -226,12 +314,12 @@ impl Paired {
                 break;
             }
         }
-        let choices = list_box("hosts", "Computers", s.rows(rows), |id| {
+        let choices = list_box("hosts", "Computers", s.rows(rows.clone(), None), |id| {
             Action::Connection(Event::Choose(id))
         })
         .without_default_selection()
         .height(total.min(limit));
-        let mut views = vec![title, choices];
+        views.push(choices);
         views.extend(actions);
         views.push(spacer());
         column(views).padding_xy(16, vertical).gap(gap)
@@ -248,8 +336,13 @@ pub(super) fn managed_list(
     let s = Layout::new(mode, bounds);
     column([
         s.heading("manage-title", "Saved connections"),
-        list_box("managed-hosts", "Saved connections", s.rows(rows), choose)
-            .without_default_selection(),
+        list_box(
+            "managed-hosts",
+            "Saved connections",
+            s.rows(rows.clone(), None),
+            choose,
+        )
+        .without_default_selection(),
         back.control_style(ControlStyle {
             text: s.muted,
             ..Default::default()

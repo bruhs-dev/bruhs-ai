@@ -130,7 +130,7 @@ impl<A> View<A> {
         if let Some(color) = self.background {
             parent.background = Some(color);
             let state = self.state_fill.place(color, &mut parent, backgrounds.len());
-            backgrounds.push(Background {
+            let track = Background {
                 scroll,
                 bounds: bounds.inset(self.background_inset.into()),
                 color,
@@ -140,7 +140,21 @@ impl<A> View<A> {
                 square: self.square,
                 header_of: parent.header_of,
                 state,
-            });
+            };
+            backgrounds.push(track);
+            if let Some((color, percent @ 1..)) = self.meter {
+                let bounds = Rect {
+                    width: track.bounds.width * f64::from(percent) / 100.,
+                    ..track.bounds
+                };
+                backgrounds.push(Background {
+                    bounds,
+                    color,
+                    state: None,
+                    drop_list: None,
+                    ..track
+                });
+            }
         }
         let (x, y) = self.padding;
         let area = if x == y {
@@ -155,6 +169,19 @@ impl<A> View<A> {
                 height: bounds.height - dy * 2.,
             }
         };
+        if let Kind::Overlay(layers) = self.kind {
+            for layer in *layers {
+                layer.place(
+                    area,
+                    backgrounds,
+                    areas.as_deref_mut(),
+                    parent,
+                    targets,
+                    emit,
+                );
+            }
+            return;
+        }
         if let Kind::Viewport(viewport) = self.kind {
             let limit = (viewport.height - area.height).max(0.);
             let mut offset = viewport.offset.clamp(0., limit);

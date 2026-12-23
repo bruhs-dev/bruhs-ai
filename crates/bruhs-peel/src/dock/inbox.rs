@@ -13,7 +13,7 @@ use std::sync::Arc;
 
 mod access;
 mod browse;
-mod local;
+pub(super) mod local;
 pub mod mail;
 mod service;
 pub use service::{CalendarUpdates, InboxData, InboxRequest, InboxService};
@@ -35,7 +35,7 @@ pub(crate) enum Edit {
     Access(u64),
     Grant(u64, Option<bool>),
     Calendar,
-    Reconnect,
+    Reconnect(u64),
     Confirm,
     MailOnly,
     Keep,
@@ -337,13 +337,21 @@ impl Inbox {
             Item::new(self.row_id(i), a.address.as_str()).trailing(a.provider.name())
         }))
         .expect("unique accounts");
-        self.rail_rows = Rows::new(
-            self.calendars
-                .iter()
-                .enumerate()
-                .map(|(i, c)| overview::calendar_item(self.row_id(i), c)),
-        )
-        .expect("unique calendars");
+        self.rail_rows = Rows::new(self.calendars.iter().enumerate().map(|(i, c)| {
+            overview::calendar_item(self.row_id(i), c).check_label(format!("Show {}", c.name))
+        }))
+        .expect("unique calendars")
+        .with_selection_keys(self.calendars.iter().map(|calendar| {
+            let owner = bruhs_models::google_account(calendar.account.as_deref());
+            format!("{}:{owner}{}", owner.len(), calendar.id)
+        }));
+        if cfg!(target_os = "macos") {
+            self.rail_rows = self
+                .rail_rows
+                .clone()
+                .with_cells(overview::RAIL_ROW - 2, overview::rail_cell)
+                .with_plain_checks();
+        }
         self.select_calendars();
         self.refresh_overview();
     }
@@ -448,7 +456,7 @@ impl Inbox {
             .height(24);
         }
         Self::switches("calendar-accounts", &self.rail_rows)
-            .height(u16::try_from(self.calendars.len().min(4)).unwrap_or(4) * 36)
+            .height(u16::try_from(self.calendars.len().min(4)).unwrap_or(4) * overview::RAIL_ROW)
     }
 
     fn switches(key: Key, rows: &Rows) -> View<Action> {
@@ -618,7 +626,7 @@ impl Inbox {
                         } else {
                             "Connect mail"
                         },
-                        edit(Edit::Reconnect),
+                        edit(Edit::Reconnect(self.row_id(self.selected))),
                     )
                     .enabled(idle),
                     button("inbox-disconnect", DISCONNECT_ACCOUNT, edit(Edit::Confirm))
@@ -873,7 +881,10 @@ impl Sidebar {
                     Target::Mail if account.mail.is_some() => {
                         self.edit_inbox(Edit::MailOnly, cx);
                     }
-                    Target::Mail => self.edit_inbox(Edit::Reconnect, cx),
+                    Target::Mail => {
+                        let id = inbox.row_id(index);
+                        self.edit_inbox(Edit::Reconnect(id), cx);
+                    }
                     Target::Calendar => self.edit_inbox(Edit::Calendar, cx),
                     Target::Show(id) => {
                         if let Some(i) = inbox.calendars.iter().position(|c| c.id == *id) {
@@ -935,11 +946,18 @@ impl Sidebar {
                         None => InboxRequest::Calendar { hint },
                     },
                     Edit::Sync => InboxRequest::Sync,
-                    Edit::Reconnect => InboxRequest::Mail {
-                        provider: account.provider,
-                        reconnect: mail,
-                        hint,
-                    },
+                    Edit::Reconnect(id)
+                        if inbox.index(id) == Some(inbox.selected)
+                            && (inbox.overview.details || mail.is_none())
+                            && inbox.confirming.is_none()
+                            && !inbox.adding =>
+                    {
+                        InboxRequest::Mail {
+                            provider: account.provider,
+                            reconnect: mail,
+                            hint,
+                        }
+                    }
                     Edit::Confirm | Edit::MailOnly => {
                         let calendar = if matches!(change, Edit::Confirm) {
                             account.calendar.as_ref().map(|s| s.account_id().into())

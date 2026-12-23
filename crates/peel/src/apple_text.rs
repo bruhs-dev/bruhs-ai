@@ -236,15 +236,22 @@ fn apply_paragraph(
     paragraph.setTailIndent(-f64::from(layout.end_inset));
     paragraph.setParagraphSpacingBefore(layout.before.into());
     paragraph.setParagraphSpacing(layout.after.into());
-    if let Some((first, text)) = hanging_marker(storage, range, layout) {
-        use objc2_app_kit::NSTextTab;
+    let tab_stop = if let Some((first, text)) = hanging_marker(storage, range, layout) {
         paragraph.setFirstLineHeadIndent(first);
+        Some((NSTextAlignment::Left, text))
+    } else {
+        layout
+            .trailing_tab
+            .map(|position| (NSTextAlignment::Right, f64::from(position)))
+    };
+    if let Some((alignment, position)) = tab_stop {
+        use objc2_app_kit::NSTextTab;
         // SAFETY: A fresh tab stop with no options, made on this thread.
         let tab = unsafe {
             NSTextTab::initWithTextAlignment_location_options(
                 objc2::AllocAnyThread::alloc(),
-                NSTextAlignment::Left,
-                text,
+                alignment,
+                position,
                 &objc2_foundation::NSDictionary::new(),
             )
         };

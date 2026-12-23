@@ -126,6 +126,8 @@ fn advance(step: usize, dir: &Path, fixture: &Fixture) -> Option<usize> {
         "move-in-create",
         "move-in-result",
         "crew-approve",
+        "welcome-open-project",
+        "welcome-move-in",
     ];
     if find_control(w, ready[step]).is_none() {
         return Some(step);
@@ -133,7 +135,20 @@ fn advance(step: usize, dir: &Path, fixture: &Fixture) -> Option<usize> {
     match step {
         0 => {
             capture("welcome");
+            assert!(find_control(w, "welcome-open-agents").is_some());
+            assert!(find_control(w, "welcome-open-phone").is_some());
+            w.setContentSize(objc2_foundation::NSSize::new(680., 720.));
+            return Some(9);
+        }
+        9 => {
+            capture("welcome-narrow");
+            w.setContentSize(objc2_foundation::NSSize::new(680., 350.));
+        }
+        10 => {
+            capture("welcome-short");
+            w.setContentSize(objc2_foundation::NSSize::new(1120., 760.));
             press(w, "welcome-move-in");
+            return Some(1);
         }
         1 => {
             type_field(w, "move-in-folder", "unknown");
@@ -218,6 +233,9 @@ pub(super) fn run(dir: PathBuf) -> std::io::Result<()> {
     let fixture = Fixture::default();
     let services = DesktopServices::from(FileStore::new(|_, _| unreachable!(), |_| false))
         .with_move_in(fixture.clone(), true)
+        .with_code(super::code::Fixture)
+        .with_runtimes(super::provider_setup::Fixture::default())
+        .with_phone_host(|_| Box::<super::sharing::Fixture>::default())
         .with_automations(Crew(fixture.clone()))
         .with_desktop_workspace(path.clone())
         .with_live_store(path);

@@ -1,3 +1,5 @@
+mod keys;
+
 use super::*;
 
 mod steps;
@@ -15,6 +17,11 @@ impl App for Sidebar {
             buttons: (12, 15),
             leading: 88,
         })
+    }
+
+    #[cfg(target_os = "macos")]
+    fn window_zoom(&self) -> f64 {
+        f64::from(self.zoom())
     }
 
     fn set_title_bar_inset(&mut self, leading: u16) {
@@ -84,7 +91,11 @@ impl App for Sidebar {
 
     fn cancel(&self, focus: Key) -> Option<Action> {
         if self.dock.open() {
-            return None;
+            #[cfg(target_os = "macos")]
+            if let Some(back) = self.dock.profile_escape() {
+                return Some(back);
+            }
+            return self.dock.theme_css_escape(focus);
         }
         if self.dock.page.away() {
             return self.workspace_cancel();
@@ -99,23 +110,36 @@ impl App for Sidebar {
         matches!(action, Action::Dock(dock::Event::Dispatch(_)))
     }
     fn dismiss_shortcut(&self, key: Shortcut, focus: Option<ShortcutFocus>) -> bool {
+        if key.key == ShortcutKey::Tab && !key.primary && !key.alt {
+            return self.hero_picker_open();
+        }
         self.shortcut_command(key, focus) == Some("dialog.dismiss")
     }
     fn dialog_key(&self, ch: char, focus: Option<Key>) -> Option<Action> {
         self.dock
-            .settings_find(ch == '/')
+            .record_character(ch, focus)
+            .or_else(|| self.dock.settings_find(ch == '/'))
             .or_else(|| self.usage_character(ch, focus))
     }
     fn page_key(&self, ch: char, focus: Option<Key>) -> Option<Action> {
         self.page_character(ch, focus)
     }
 
+    #[cfg(target_os = "macos")]
+    fn control_return(&self, focus: Key) -> Option<Action> {
+        self.mail_return(focus)
+    }
     fn shortcut_press(
         &self,
         shortcut: Shortcut,
         focus: Option<ShortcutFocus>,
         selection: &dyn Fn(Key) -> Option<std::ops::Range<usize>>,
     ) -> Option<ShortcutPress<Action>> {
+        if self.picker.is_some() {
+            return (cfg!(not(target_os = "macos"))
+                && self.shortcut_command(shortcut, focus) == Some("command.palette"))
+            .then_some(ShortcutPress::Action(Action::CloseProjects));
+        }
         if self.dock.open() {
             if self.dock.boards.editing() {
                 return self
@@ -140,6 +164,10 @@ impl App for Sidebar {
             if let Some(action) = self.usage_shortcut(shortcut, focus) {
                 return Some(ShortcutPress::Action(action));
             }
+            #[cfg(target_os = "macos")]
+            if let Some(change) = self.settings_zoom_shortcut(shortcut) {
+                return Some(ShortcutPress::Action(change));
+            }
             let find = shortcut == Shortcut::character('f', false, false);
             return self.dock.settings_find(find).map(ShortcutPress::Action);
         }
@@ -149,8 +177,24 @@ impl App for Sidebar {
         if self.dictation().is_some_and(chat::Dictation::visible) {
             return self.press_dictation(shortcut, selection);
         }
+        #[cfg(target_os = "macos")]
+        if let Some(action) = self.dock.computer_key(shortcut, focus) {
+            return Some(ShortcutPress::Action(action));
+        }
         let editable = focus.is_some_and(|f| f.accepts_text);
         let focus = focus.map(|f| f.key);
+        if shortcut.primary
+            && !shortcut.shift
+            && !shortcut.alt
+            && shortcut.key == ShortcutKey::Enter
+        {
+            if let Some(action) = focus.and_then(|key| self.mail_return(key)) {
+                return Some(ShortcutPress::Hold {
+                    action,
+                    release: Box::new(|_| None),
+                });
+            }
+        }
         if let Some(action) = self.local_reply_key(shortcut, focus) {
             return Some(ShortcutPress::Action(action));
         }
@@ -168,134 +212,39 @@ impl App for Sidebar {
                 .shortcut(shortcut, command)
                 .map(ShortcutPress::Action);
         }
-        if command.is_none() && self.picker.is_none() && self.menu.is_none() {
-            return self.script_shortcut(shortcut).map(ShortcutPress::Action);
+        if command.is_none() && self.menu.is_none() {
+            let command = self.script_shortcut(shortcut);
+            #[cfg(target_os = "macos")]
+            let command = command.or_else(|| Self::zoom_shortcut(shortcut));
+            return command.map(ShortcutPress::Action);
         }
         let command = command?;
-        if self.picker.is_some() {
-            return (command == "command.palette")
-                .then_some(ShortcutPress::Action(Action::CloseProjects));
-        }
         if self.menu.is_some() {
             return (command == "command.palette").then_some(ShortcutPress::Action(
                 Action::Navigate(navigation::Event::Close),
             ));
         }
-        if let Some(action) = self.workspace_focus_key(command, focus) {
-            return Some(ShortcutPress::Action(action));
-        }
-        if let Some(action) = self.page_command(command, focus, &ctx) {
-            return Some(ShortcutPress::Action(action));
-        }
-        if self.dock.page.away()
-            && !matches!(
-                command,
-                "command.palette"
-                    | "search.open"
-                    | "thread.import"
-                    | "capture.open"
-                    | "calendar.planDay"
-                    | "chat.new"
-                    | "sidebar.toggle"
-                    | "settings.open"
-                    | "thread.previous"
-                    | "thread.next"
-            )
-            && !(self.dock.page == dock::Page::Terminal && command == "terminal.toggle")
-            && !command.starts_with("thread.jump.")
+        if command == "voice.dictate"
+            && !self.dock.page.away()
+            && matches!(focus, Some("draft" | "reply" | "dictate"))
         {
-            return None;
+            return self.press_dictation(shortcut, selection);
         }
-        match command {
-            "mention.file"
-                if self.live.is_some() && !self.prompts.is_open() && self.slash.dialog_closed() =>
-            {
-                Some(Action::Mention(chat::mentions::Event::Start))
-            }
-            "search.open" => Some(Action::Dock(dock::Event::OpenSearch)),
-            "thread.import" if self.can_import_thread() => Some(self.import_thread(focus)),
-            "capture.open" if self.can_capture() => Some(self.capture_shortcut(focus)),
-            "calendar.planDay" => Some(Action::Dock(dock::Event::PlanDay)),
-            "settings.open" => Some(Action::Dock(dock::Event::Settings(
-                focus.unwrap_or(self.dock.page.focus()),
-            ))),
-            "voice.dictate" if matches!(focus, Some("draft" | "reply" | "dictate")) => {
-                return self.press_dictation(shortcut, selection);
-            }
-            "command.palette" => Some(Action::Navigate(navigation::Event::Open(
-                navigation::Page::Commands,
-                focus.unwrap_or(self.dock.page.focus()),
-            ))),
-            "snapshot.capture"
-                if self
-                    .live
-                    .as_ref()
-                    .and_then(|live| live.store.as_ref())
-                    .is_some_and(chat::FileStore::can_capture) =>
-            {
-                Some(Action::Files(chat::FileEvent::Capture))
-            }
-            "draft.stash" if ctx.composer_focus => Some(Action::Prompt(prompts::Command::Stash)),
-            "model.picker" => Some(model_picker::open(false)),
-            "workspace.menu" | "worktree.previous" => self.placement_shortcut(command),
-            "branch.menu" => self.branch_shortcut(),
-            "project.openInEditor" => self.folder_editor_shortcut(focus),
-            "effort.menu" => self.effort_shortcut(focus),
-            "thread.undo" if self.undo_shelf.is_some() => Some(Action::UndoShelf),
-            "thread.pin" => Some(Action::Shelf(
-                self.threads[&self.current].key,
-                shelf::Change::Pin,
-            )),
-            "thread.settle" => Some(Action::Shelf(
-                self.threads[&self.current].key,
-                shelf::Change::Settle,
-            )),
-            "thread.copyLink" | "thread.copyResumeCommand" | "thread.copyMarkdown" => {
-                self.thread_copy_shortcut(command)
-            }
-            "pull.copyLink" | "pull.copyNumber" if self.panel.available() => {
-                Some(Action::Panel(panel::Event::CopyPull {
-                    link: command == "pull.copyLink",
-                }))
-            }
-            "rightPanel.toggle" if self.panel.available() => {
-                Some(Action::Panel(panel::Event::Toggle(None)))
-            }
-            "rightPanel.close" if self.panel.open => Some(Action::Panel(panel::Event::Close)),
-            "chat.find" => self
-                .panel
-                .find_action(focus)
-                .or_else(|| self.thread_find_action(focus)),
-            "preview.toggle" if self.panel.available() => Some(Action::Panel(
-                panel::Event::Toggle(Some(panel::Tool::Preview)),
-            )),
-            "diff.toggle" if self.panel.available() => {
-                Some(Action::Panel(panel::Event::Toggle(Some(panel::Tool::Diff))))
-            }
-            "tasks.toggle" if self.panel.available() => Some(Action::Panel(panel::Event::Toggle(
-                Some(panel::Tool::Tasks),
-            ))),
-            "terminal.toggle" if self.terminal.available() => {
-                Some(Action::Terminal(terminal::Event::Toggle))
-            }
-            "sidebar.toggle" => Some(Action::ToggleSidebar),
-            "chat.new" => Some(Action::NewThread {
-                inherit_project: true,
-            }),
-            "thread.previous" => Some(Action::Step(-1)),
-            "thread.next" => Some(Action::Step(1)),
-            command => {
-                let [digit @ b'1'..=b'9'] = command.strip_prefix("thread.jump.")?.as_bytes() else {
-                    return None;
-                };
-                let row = self.thread_rows().nth(usize::from(digit - b'1'))?;
-                Some(Action::Open(row.id))
-            }
-        }
-        .map(ShortcutPress::Action)
+        self.bound_action(command, focus, &ctx)
+            .map(ShortcutPress::Action)
     }
 
     fn prepare_view(&mut self, bounds: Rect) {
+        #[cfg(target_os = "macos")]
+        if self.title_inset > 0 {
+            use bruhs_models::num::ToIntSaturating;
+            if let Some(bar) = self.title_bar() {
+                self.title_inset = (f32::from(bar.leading) / self.zoom())
+                    .ceil()
+                    .to_u16_saturating();
+            }
+        }
+        self.prepare_inbox(bounds);
         let _appearance = self.appearance.enter();
         if self.dock.page == dock::Page::Boards {
             self.dock.boards.title_inset = self.title_inset;
@@ -359,7 +308,9 @@ impl App for Sidebar {
         let _appearance = self.render_appearance().enter();
         if self.dock.apps()
             || self.languages.is_open()
+            || self.hero_picker_open()
             || self.dock.agenda.drawer
+            || self.dock.agenda.event_card_open()
             || self.dock.board.calendar_open()
             || (self.snooze.open() && !self.snooze.custom())
             || self.details_modal()
@@ -488,7 +439,8 @@ impl App for Sidebar {
         let reading_width = self.conversation_width(pane_width, gutter);
         let footer_height = self.prompt_footer_height(compact, content_width);
         let min_rows = u16::try_from(tokens::CHAT_COMPOSER_MIN_ROWS).expect("composer row count");
-        let panel = current.files.panel();
+        let width = f64::from(reading_width);
+        let panel = self.composer_files(current, width, self.terminal.chat_bounds(bounds).height);
         let language = if self.live.as_ref().is_some_and(|live| live.formatting.plain) {
             None
         } else {
@@ -503,7 +455,7 @@ impl App for Sidebar {
             + bottom_padding
             + min_rows * tokens::CHAT_COMPOSER_LINE_HEIGHT
             + footer_height
-            + if panel.is_some() { 64 } else { 0 }
+            + panel.as_ref().map_or(0, |(_, height)| *height)
             + if language.is_some() {
                 tokens::CONTROL_HEIGHT
             } else {
@@ -520,14 +472,14 @@ impl App for Sidebar {
                 &input,
                 &current.draft,
                 prompt_style,
-                f64::from(reading_width),
+                width,
                 self.terminal.chat_bounds(bounds).height * 0.5 - f64::from(draft_height),
             );
         let draft = column([column(
             queue
                 .map(|(view, _)| view)
                 .into_iter()
-                .chain(panel)
+                .chain(panel.map(|(view, _)| view))
                 .chain(language)
                 .chain([input])
                 .chain(limit)
@@ -580,6 +532,10 @@ impl App for Sidebar {
             .as_ref()
             .is_some_and(|live| live.needs_answer(current.key));
         let offline = self.live.is_none() && self.workspace_copy.is_none();
+        #[cfg(target_os = "macos")]
+        let enlarged = self.zoom() > 1.;
+        #[cfg(not(target_os = "macos"))]
+        let enlarged = false;
         let card = self.live.as_ref().is_none_or(|live| live.alert(current));
         let banner = setup.or_else(|| {
             if let Some(feedback) = self
@@ -591,7 +547,9 @@ impl App for Sidebar {
                 return Some(feedback);
             }
             let notice = notice?;
-            Some(if answering || !card {
+            Some(if offline && enlarged && content_width < 540. {
+                notice.height(24)
+            } else if answering || !card {
                 notice.height(20)
             } else if offline {
                 notice_card(
@@ -659,6 +617,8 @@ impl App for Sidebar {
                     TRANSCRIPT_TOP_PADDING,
                 )),
                 search_match: self.find_match(found.as_ref()),
+                #[cfg(target_os = "macos")]
+                scroll_to_end: Some(&snapshot::History::SCROLL_TO_END),
                 ..ControlStyle::default()
             });
             let transcript = match progress {
@@ -753,15 +713,7 @@ impl App for Sidebar {
             .icon(appearance::icon(icons::PANEL_LEFT, "").bytes)
         }];
         let crumbs = [
-            self.project_crumb(
-                current,
-                pane_width
-                    < if cfg!(target_os = "macos") {
-                        desktop_min
-                    } else {
-                        620.
-                    },
-            ),
+            self.project_crumb(current, pane_width),
             label("crumb-slash", "/")
                 .width(8)
                 .height(16)
@@ -789,7 +741,7 @@ impl App for Sidebar {
         let can_step = self.thread_rows().next().is_some();
         let narrow = pane_width < 790.;
         let small = pane_width < 400.;
-        let icon_group = cfg!(target_os = "macos") && !compact;
+        let icon_group = cfg!(target_os = "macos") && (!compact || enlarged);
         let height = if compact { 44 } else { 32 };
         let details = button(
             "details-toggle",

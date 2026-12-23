@@ -31,6 +31,19 @@ const COPIED_DELAY: Duration = Duration::from_millis(1_500);
 /// writing preferences, the managed worktree folder and checkout refreshes.
 /// Every method may block and runs on a worker.
 pub trait CodeHost: Send + Sync {
+    /// Create a submitted child directory under the user's home on a worker.
+    fn create_project_folder(&self, _path: &Path, _home: &Path) -> Result<PathBuf, String> {
+        Err("Folder creation is unavailable.".into())
+    }
+    /// Clone an explicitly submitted remote into the chosen project directory.
+    fn clone_project(
+        &self,
+        _base: &Path,
+        _remote: &str,
+        _grouped: bool,
+    ) -> Result<PathBuf, String> {
+        Err("Cloning is unavailable.".into())
+    }
     /// The environment's delivery preferences.
     fn delivery(&self) -> Result<DeliveryPreferences, String>;
     /// Apply one delivery change and return the preferences that result.
@@ -59,6 +72,8 @@ pub struct CodePreferences {
     pub project_start_folder: String,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub auto_pull: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub clone_host_folders: bool,
 }
 
 impl CodePreferences {
@@ -68,6 +83,7 @@ impl CodePreferences {
         Self {
             project_start_folder: project_start_folder.unwrap_or_default().to_owned(),
             auto_pull: auto_pull.unwrap_or_default(),
+            clone_host_folders: false,
         }
     }
 
@@ -189,6 +205,7 @@ pub(crate) enum Select {
 pub(crate) enum Change {
     AddProject,
     StartFolder(String),
+    GroupClones,
     Loaded(u64, Result<DeliveryPreferences, String>),
     Saved(u64, Result<DeliveryPreferences, String>),
     Retry,
@@ -242,6 +259,7 @@ struct Folder {
 #[derive(Default)]
 pub(crate) struct Code {
     project_generation: u64,
+    pub(crate) cloning: bool,
     pub(crate) host: Option<Arc<dyn CodeHost>>,
     pub(crate) prefs: CodePreferences,
     pub(crate) saved: bool,
@@ -688,6 +706,14 @@ impl Sidebar {
                 self.dock.settings = Settings::default();
                 cx.emit(Action::Projects);
                 cx.emit(Action::Folder(crate::projects::Event::Browse));
+            }
+            Change::GroupClones
+                if cfg!(target_os = "macos")
+                    && page == Some(Page::Projects)
+                    && self.dock.settings.project.is_none() =>
+            {
+                self.dock.code.prefs.clone_host_folders ^= true;
+                self.save_code_preferences(cx);
             }
             Change::StartFolder(folder)
                 if page == Some(Page::Projects) && self.dock.settings.project.is_none() =>

@@ -1,0 +1,135 @@
+use super::*;
+use peel::{Control, Input, Session, Shortcut};
+use serde_json::json;
+
+fn open() -> Session<Sidebar> {
+    let themes = (0..7)
+        .map(|index| {
+            json!({
+                "bruhs-theme":1,"name":format!("Lake {index}"),
+                "managed": index==1,
+                "modes":{"dark":{"canvas":"#153"},"light":{"canvas":"#ffe"}}
+            })
+        })
+        .collect::<Vec<_>>();
+    let state = json!({"threads":[{"id":"a","title":"One","project_name":"","messages":[]}],"appearance":{"scheme":"dark"},"custom_themes":{"themes":themes}});
+    let model = crate::snapshot::decode(
+        &serde_json::to_vec(&state).expect("theme fixture"),
+        bruhs_models::EpochMs::now(),
+    )
+    .expect("read theme fixture");
+    let mut ui = Session::new(model, 1100., 780.);
+    assert!(ui.shortcut(Shortcut::character(',', false, false), Some("draft")));
+    ui
+}
+
+#[test]
+fn settings_theme_cards_select_only_the_intended_modes_and_preserve_focus() {
+    let mut ui = open();
+    assert!(ui.node("custom-edit-1").is_none());
+    assert!(ui.node("custom-remove-1").is_none());
+    assert!(ui.node("custom-export-1").is_some());
+    assert!(ui.node("custom-copy-1").is_some());
+    assert!(ui.input("custom-theme-0", Input::Activate));
+    assert_eq!(ui.take_focus(), Some("custom-theme-0"));
+    for key in ["custom-light-0", "custom-dark-0"] {
+        assert!(ui.node(key).unwrap().control.name().contains('✓'));
+    }
+    assert!(ui.input("custom-light-1", Input::Activate));
+    assert!(!ui
+        .node("custom-light-0")
+        .unwrap()
+        .control
+        .name()
+        .contains('✓'));
+    assert!(ui
+        .node("custom-dark-0")
+        .unwrap()
+        .control
+        .name()
+        .contains('✓'));
+    for key in ["custom-edit-0", "custom-copy-1", "custom-remove-0"] {
+        assert!(ui.input(key, Input::Activate));
+        assert!(ui.dismiss_dialog());
+        assert_eq!(ui.take_focus(), Some(key));
+    }
+}
+
+#[test]
+fn settings_theme_cards_reject_off_page_actions_and_late_export_results() {
+    let mut ui = open();
+    let Control::Button { action, .. } = &ui.node("custom-export-0").unwrap().control else {
+        panic!()
+    };
+    let stale = action.clone();
+    assert!(ui.input("theme-next", Input::Activate));
+    assert_eq!(ui.take_focus(), Some("custom-theme-0"));
+    assert!(ui
+        .node("custom-theme-0")
+        .unwrap()
+        .control
+        .name()
+        .contains("Lake 6"));
+    ui.dispatch(stale);
+    assert!(ui.take_file_prompt().is_none());
+    assert!(ui.input("custom-export-0", Input::Activate));
+    let prompt = ui.take_file_prompt().unwrap();
+    assert_eq!(prompt.suggested_name.as_deref(), Some("lake-6.json"));
+    assert!(ui.dismiss_dialog());
+    let dir = bruhs_os::temp::tempdir().unwrap();
+    let target = dir.path().join("stale.json");
+    assert!(ui.complete(prompt.finish(Ok(vec![target.clone()])).unwrap()));
+    assert!(ui.take_requests().iter().all(|job| job.delay().is_some()));
+    assert!(!target.exists());
+    if ui.node("theme-export").is_some() {
+        assert!(ui.dismiss_dialog());
+    }
+    assert!(ui.input("theme-prev", Input::Activate));
+    assert!(ui.input("custom-export-1", Input::Activate));
+    let prompt = ui.take_file_prompt().unwrap();
+    assert_eq!(prompt.suggested_name.as_deref(), Some("lake-1.json"));
+    assert!(ui.complete(prompt.finish(Ok(vec![])).unwrap()));
+    assert_eq!(ui.take_focus(), Some("custom-export-1"));
+}
+
+#[test]
+fn settings_theme_editor_reports_utf16_cursor_and_rejects_stale_selection() {
+    let mut ui = open();
+    assert!(ui.input("settings-add-theme", Input::Activate));
+    assert!(ui.input("theme-css-toggle", Input::Activate));
+    let text = "/* a */\n🟩 green";
+    assert!(ui.input("theme-css", Input::Edit(text.into())));
+    let at = text.find(" green").unwrap();
+    let position = |ui: &Session<Sidebar>| {
+        ui.node("theme-css-position")
+            .unwrap()
+            .control
+            .name()
+            .to_owned()
+    };
+    assert!(
+        ui.input_with_selection("theme-css", Input::EditorCursor, |_| Some((
+            text.into(),
+            at..text.len()
+        )))
+    );
+    assert_eq!(position(&ui), "Ln 2, Col 3");
+    assert!(
+        !ui.input_with_selection("theme-css", Input::EditorCursor, |_| Some((
+            text.into(),
+            at - 1..at
+        )))
+    );
+    assert!(
+        !ui.input_with_selection("theme-css", Input::EditorCursor, |_| Some((
+            "other".into(),
+            2..2
+        )))
+    );
+    assert!(!ui.input_with_selection("theme-css", Input::EditorCursor, |_| None));
+    assert_eq!(position(&ui), "Ln 2, Col 3");
+    assert!(ui.input("theme-css-clear", Input::Activate));
+    assert_eq!(ui.take_focus(), Some("theme-css"));
+    assert_eq!(position(&ui), "Ln 1, Col 1");
+    assert!(ui.node("theme-css-clear").is_none());
+}

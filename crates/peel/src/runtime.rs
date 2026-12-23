@@ -90,23 +90,6 @@ impl ShortcutKey {
     }
 }
 
-impl Shortcut {
-    /// Construct a primary shortcut, normalizing shifted letters and brackets.
-    pub fn character(ch: char, shift: bool, alt: bool) -> Self {
-        let key = match ch {
-            '{' if shift => '[',
-            '}' if shift => ']',
-            _ => ch.to_ascii_lowercase(),
-        };
-        Self {
-            primary: true,
-            key: ShortcutKey::Character(key),
-            shift,
-            alt,
-        }
-    }
-}
-
 /// A single transient surface in window coordinates. While presented, only
 /// its controls receive input. Desktop hosts retain the covered editors.
 pub struct Dialog<A> {
@@ -135,6 +118,12 @@ pub trait App: 'static {
     /// Present an ongoing activity in a compact window on supported hosts.
     fn compact_panel(&self) -> Option<CompactPanel> {
         None
+    }
+    /// Scale the macOS window content while keeping the native frame in points.
+    /// The host lays out the app at the inverse scale. Invalid values use 100%.
+    #[cfg(target_os = "macos")]
+    fn window_zoom(&self) -> f64 {
+        1.
     }
     /// Opt into integrated window controls. Read once at window creation.
     fn title_bar(&self) -> Option<TitleBar> {
@@ -184,6 +173,10 @@ pub trait App: 'static {
     /// Return an action to claim this shortcut. Otherwise native editing and
     /// menu handling continue. Focus is the current native responder's key.
     fn shortcut(&self, _shortcut: Shortcut, _focus: Option<Key>) -> Option<Self::Action> {
+        None
+    }
+    #[cfg(target_os = "macos")]
+    fn control_return(&self, _focus: Key) -> Option<Self::Action> {
         None
     }
     /// Override for push-to-talk or other commands that need an editor
@@ -257,6 +250,9 @@ pub trait App: 'static {
     fn scrollbar_style(&self) -> Option<crate::ScrollbarStyle> {
         None
     }
+    fn suspended_document(&self) -> Option<crate::DocumentId> {
+        None
+    }
     /// UIKit reports the scene's preferred appearance at layout and on a change.
     /// A fixed-theme application can ignore it.
     fn system_appearance_changed(&mut self, _dark: bool) {}
@@ -323,6 +319,8 @@ pub enum Input {
     Edit(String),
     /// Header start and optional anchor [x, y, width, height] in window points.
     EditorHeader(Option<usize>, Option<[i32; 4]>),
+    /// The selection of a cursor-aware editor changed. Supply its native snapshot.
+    EditorCursor,
     #[cfg(all(feature = "native", target_os = "macos"))]
     #[doc(hidden)]
     EditorReflow,
@@ -348,8 +346,8 @@ pub enum Input {
     Extend,
     ExtendOpen(u64),
     ContextMenu(u64, Key),
+    RowsAbove(u64, usize),
 }
-
 pub struct Node<A> {
     pub scroll: Option<Key>,
     /// The owner of a scrolling header or footer. Bounds

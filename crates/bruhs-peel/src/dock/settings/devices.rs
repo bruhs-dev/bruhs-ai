@@ -41,6 +41,23 @@ pub trait Host: Send + Sync {
     fn read_link(&self, _: Uuid, _: links::Request) -> Result<links::Content, String> {
         Err("Linked projects are unavailable.".into())
     }
+    fn can_reconnect(&self, _: Uuid) -> bool {
+        false
+    }
+    fn reconnect_link(&self, _: Uuid, _: std::sync::Weak<()>) -> Result<(), String> {
+        Err("Reconnecting this environment is unavailable.".into())
+    }
+    fn project_link(
+        &self,
+        _: Uuid,
+        _: links::Operation,
+        _: Weak<()>,
+    ) -> Result<links::Update, String> {
+        Err("Project thread actions are unavailable.".into())
+    }
+    fn reply_link(&self, _: Uuid, _: links::Reply, _: std::sync::Weak<()>) -> Result<Uuid, String> {
+        Err("Reply access is unavailable.".into())
+    }
     fn tools(&self) -> Result<LocalToolsSnapshot, String>;
     fn set_grant(&self, request: GrantRequest, revoke: Option<&str>) -> Result<(), String>;
     fn inventory(&self, grant: &str) -> Result<DeviceInventory, String>;
@@ -348,6 +365,11 @@ pub(in crate::dock) struct Page {
 }
 
 impl Page {
+    pub(super) fn review_navigation(&mut self, next: Action, cx: &mut Context<Action>) -> bool {
+        self.links
+            .as_deref_mut()
+            .is_some_and(|page| page.review_navigation(next, cx))
+    }
     pub(super) fn back(&self) -> Option<Action> {
         if self.links.is_some() {
             return Some(links::back());

@@ -16,7 +16,7 @@ impl ServerClient {
         Ok(self)
     }
 
-    pub(super) fn local_owner_base(&self) -> Result<reqwest::Url, ServerError> {
+    pub(crate) fn local_owner_base(&self) -> Result<reqwest::Url, ServerError> {
         Self::local_base(&self.base)
     }
 
@@ -37,7 +37,7 @@ impl ServerClient {
         Ok(url)
     }
 
-    pub(super) async fn local_owner_http(&self) -> Result<ServerHttp<'_>, ServerError> {
+    pub(crate) async fn local_owner_http(&self) -> Result<ServerHttp<'_>, ServerError> {
         let client = self
             .local_context_http
             .get_or_try_init(|| async { direct_client() })

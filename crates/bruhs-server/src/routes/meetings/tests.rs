@@ -353,3 +353,90 @@ async fn malformed_path_ids_are_bad_requests() {
     assert_eq!(status, reqwest::StatusCode::NOT_FOUND);
     server.abort();
 }
+
+#[tokio::test]
+async fn matching_meeting_delete_refuses_a_reused_id_and_requires_an_explicit_version() {
+    let app = Arc::new(
+        AppState::builder()
+            .secret_store(bruhs_core::secrets::SecretStore::in_memory())
+            .connections(bruhs_core::connections::Connections::in_memory())
+            .build(),
+    );
+    let config =
+        crate::config::Config::from_settings(crate::config::Settings { port: Some("0") }).unwrap();
+    let headers = config.access.owner_headers();
+    let router = crate::router(crate::config::ServerState {
+        app: app.clone(),
+        config: Arc::new(config),
+        updates: bruhs_core::updates::UpdateChecker::new(bruhs_core::updates::BuildInfo::new(
+            "", "", "unused",
+        )),
+    });
+    let mut record = bruhs_models::Meeting::new("Garden", 1234.);
+    record.status = bruhs_models::MeetingStatus::Ended;
+    record.ended_at_ms = Some(9934.);
+    let m = app.meetings().create_meeting(record).await.unwrap();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let route = format!(
+        "http://{}/api/meetings/{}/matching",
+        listener.local_addr().unwrap(),
+        m.id
+    );
+    let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+    let client = bruhs_core::http_client::builder()
+        .default_headers(headers)
+        .no_proxy()
+        .timeout(std::time::Duration::from_secs(5))
+        .build()
+        .unwrap();
+    let mut version = serde_json::json!({"started_at_ms":1.0,"created_at":m.created_at,"updated_at":m.updated_at});
+    let status = client
+        .delete(&route)
+        .json(&version)
+        .send()
+        .await
+        .unwrap()
+        .status();
+    assert_eq!(
+        status,
+        StatusCode::CONFLICT,
+        "Owner route did not compare the confirmed recording identity"
+    );
+    assert!(!client
+        .delete(&route)
+        .send()
+        .await
+        .unwrap()
+        .status()
+        .is_success());
+    assert_eq!(
+        app.meetings().get_meeting(&m.id).await.unwrap().as_ref(),
+        Some(&m)
+    );
+    version["started_at_ms"] = serde_json::json!(m.started_at_ms);
+    let untrusted = bruhs_core::http_client::builder()
+        .no_proxy()
+        .build()
+        .unwrap();
+    assert_eq!(
+        untrusted
+            .delete(&route)
+            .json(&version)
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::FORBIDDEN
+    );
+    let response = client.delete(&route).json(&version).send().await.unwrap();
+    assert_eq!(response.status(), StatusCode::NO_CONTENT);
+    assert_eq!(
+        response
+            .headers()
+            .get("x-bruhs-matching-meeting-deleted")
+            .unwrap(),
+        "1"
+    );
+    assert!(app.meetings().get_meeting(&m.id).await.unwrap().is_none());
+    server.abort();
+}

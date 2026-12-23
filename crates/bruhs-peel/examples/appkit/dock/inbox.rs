@@ -19,7 +19,7 @@ fn inbox_step(step: usize, captures: Option<std::path::PathBuf>) {
         .after(delay, move || {
             let ok = std::panic::catch_unwind(|| {
                 let window = test_window();
-                let save = |name| {
+                let save = |name: &str| {
                     if let Some(folder) = &captures {
                         crate::mac::save_window(&window, &folder.join(name));
                     }
@@ -188,7 +188,7 @@ fn inbox_step(step: usize, captures: Option<std::path::PathBuf>) {
                     5 => {
                         let body = || control(&window, "mail-body")
                             .downcast::<NSTextView>().expect("selectable mail body");
-                        assert!(window.firstResponder().as_deref() == Some(&*control(&window, "mail-back")));
+                        assert!(window.firstResponder().as_deref() == Some(&*control(&window, "mail-threads")));
                         assert!(!body().isEditable());
                         assert!(body().string().to_string().ends_with("Newest body <script>not HTML</script>"));
                         save("message.png");
@@ -214,8 +214,12 @@ fn inbox_step(step: usize, captures: Option<std::path::PathBuf>) {
                         fill_editor(&editor,"Tuesday works for me.");
                     }
                     7 => {
+                        let reply = control(&window, "mail-write-body").downcast::<NSTextView>().expect("open reply");
+                        assert!(window.firstResponder().as_deref() == Some(&*reply));
+                        assert_eq!(reply.string().to_string(), "Tuesday works for me.");
                         save("reply.png");
-                        press(&window,"mail-review");
+                        verify_reply(&window, &reply, save);
+                        send_key(&window, "\r", 36, Mod::Control);
                     }
                     8 => {
                         let preview=control(&window,"mail-preview").downcast::<NSTextView>().expect("reviewed draft");
@@ -224,11 +228,29 @@ fn inbox_step(step: usize, captures: Option<std::path::PathBuf>) {
                         assert!(window.firstResponder().as_deref()==Some(&*control(&window,"mail-edit-review")));
                         assert!(find_control(&window,"mail-send").is_some());
                         save("review.png");
+                        verify_preview(&window);
+                        send_key(&window, "\u{1b}", 53, Mod::empty());
+                        let reply = control(&window, "mail-write-body").downcast::<NSTextView>().expect("reply focus");
+                        assert!(window.firstResponder().as_deref() == Some(&*reply));
+                        assert!(crate::mac::shortcut(&window, "\r",36,false));
+                    }
+                    9 => {
+                        assert!(find_control(&window,"mail-send").is_some());
+                        println!("AppKit protected IME input, compact reply, and separate Control and Command Return reviews");
                         press(&window,"mail-edit-review");
                         assert!(find_control(&window,"mail-send").is_none());
                         press(&window,"mail-write-back");
                         let body=control(&window,"mail-body").downcast::<NSTextView>().expect("reply origin");
                         assert!(body.string().to_string().ends_with("Older saved body"));
+                        let position = control(&window, "mail-position").downcast::<NSTextField>().expect("message position");
+                        assert_eq!(position.stringValue().to_string(), "Message 1 of 3");
+                        assert!(window.firstResponder().as_deref() == Some(&*control(&window,"mail-reply-all")));
+                        save("reconnected.png");
+                        press(&window, "mail-newer");
+                        press(&window, "mail-newer");
+                        let updated = control(&window, "mail-body").downcast::<NSTextView>().expect("new message");
+                        assert!(updated.string().to_string().ends_with("New mail after reconnect"));
+                        println!("AppKit reconnected mid-reply and preserved text, focus and the original message");
                         println!("AppKit saved a synthetic reply and returned from review without sending");
                         press(&window, "mail-back");
                         let list = control(&window, "mail-threads")
@@ -237,26 +259,26 @@ fn inbox_step(step: usize, captures: Option<std::path::PathBuf>) {
                         assert_eq!(list.selectedRow(), 1);
                         press(&window,"mail-drafts");
                     }
-                    9|12 => {
+                    10|13 => {
                         let list=control(&window,"mail-draft-list").downcast::<objc2_app_kit::NSTableView>().expect("saved drafts");
                         assert_eq!(list.numberOfRows(),2);
                         assert!(window.makeFirstResponder(Some(&list)));
-                        let index=usize::from(step==12);
+                        let index=usize::from(step==13);
                         list.selectRowIndexes_byExtendingSelection(&objc2_foundation::NSIndexSet::indexSetWithIndex(index),false);
                         enter(&window);
                     }
-                    10|13 => {
+                    11|14 => {
                         assert!(find_control(&window,"mail-send").is_none());
                         assert!(find_control(&window,"mail-attach").is_none());
                         let name=control(&window,"mail-file-name").downcast::<NSTextField>().expect("attachment");
                         assert!(name.stringValue().to_string().contains("sample.txt"));
-                        save(if step==10 {"queued.png"}else{"uncertain.png"});
-                        press(&window,if step==10 {"mail-cancel-send"}else{"mail-check-sent"});
+                        save(if step==11 {"queued.png"}else{"uncertain.png"});
+                        press(&window,if step==11 {"mail-cancel-send"}else{"mail-check-sent"});
                     }
-                    11|14 => {
+                    12|15 => {
                         let message=control(&window,"mail-write-status").downcast::<NSTextField>().expect("recovery status");
-                        assert!(message.stringValue().to_string().contains(if step==11 {"cancelled"}else{"accepted"}));
-                        assert_eq!(find_control(&window,"mail-attach").is_some(),step==11);
+                        assert!(message.stringValue().to_string().contains(if step==12 {"cancelled"}else{"accepted"}));
+                        assert_eq!(find_control(&window,"mail-attach").is_some(),step==12);
                         press(&window,"mail-write-back");
                     }
                     _ => {
@@ -273,7 +295,7 @@ fn inbox_step(step: usize, captures: Option<std::path::PathBuf>) {
                 }
             })
             .is_ok();
-            if !ok || step == 15 {
+            if !ok || step == 16 {
                 std::process::exit(i32::from(!ok));
             }
             inbox_step(step + 1, captures);
@@ -339,4 +361,63 @@ pub(super) fn check_notifications(window: &objc2_app_kit::NSWindow) {
             .and_then(NSAccessibility::accessibilityIdentifier)
     );
     println!("AppKit notification modes, switch, Tab and restore passed");
+}
+
+fn verify_reply(window: &objc2_app_kit::NSWindow, reply: &NSTextView, save: impl Fn(&str)) {
+    use objc2_app_kit::{NSAccessibility, NSButton};
+    use objc2_foundation::NSSize;
+    let field = control(window, "mail-write-subject")
+        .downcast::<NSTextField>()
+        .expect("reply subject");
+    assert!(!field.isEnabled());
+    assert_eq!(field.stringValue().to_string(), "Native mail fixture");
+    let review = control(window, "mail-review")
+        .downcast::<NSButton>()
+        .expect("review");
+    assert!(review.isEnabled());
+    assert!(NSAccessibility::accessibilityLabel(&*review)
+        .expect("review label")
+        .to_string()
+        .contains("Control Return"));
+    assert!(find_control(window, "mail-folder-inbox").is_some());
+    // SAFETY: The focused fixture begins with one ASCII T. Matching ranges belong to this AppKit thread.
+    unsafe {
+        reply.setMarkedText_selectedRange_replacementRange(
+            &NSString::from_str("T"),
+            NSRange::new(1, 0),
+            NSRange::new(0, 1),
+        );
+        assert!(NSTextInputClient::hasMarkedText(reply));
+        assert!(!crate::mac::shortcut(window, "\r", 36, false));
+        assert!(find_control(window, "mail-send").is_none());
+        NSTextInputClient::unmarkText(reply);
+    }
+    assert_eq!(reply.string().to_string(), "Tuesday works for me.");
+    window.setContentSize(NSSize::new(510., 410.));
+    let recipient = control(window, "mail-write-to");
+    assert!(window.makeFirstResponder(Some(&recipient)));
+    assert!(window.makeFirstResponder(Some(reply)));
+    assert!(
+        reply.visibleRect().size.height > 80.,
+        "Compact reply is clipped"
+    );
+    let button = control(window, "mail-review");
+    assert!(button.visibleRect().size.height >= 24.);
+    save("reply-compact.png");
+    window.setContentSize(NSSize::new(1280., 900.));
+}
+
+fn verify_preview(window: &objc2_app_kit::NSWindow) {
+    use objc2_app_kit::{NSAccessibility, NSButton, NSEvent, NSEventType};
+    let send = control(window, "mail-send")
+        .downcast::<NSButton>()
+        .expect("send");
+    assert!(NSAccessibility::accessibilityLabel(&*send)
+        .expect("send label")
+        .to_string()
+        .contains("Control Return"));
+    let chars = NSString::from_str("\r");
+    let held=NSEvent::keyEventWithType_location_modifierFlags_timestamp_windowNumber_context_characters_charactersIgnoringModifiers_isARepeat_keyCode(NSEventType::KeyDown,objc2_foundation::NSPoint::new(0.,0.),Mod::Control,0.,window.windowNumber(),None,&chars,&chars,true,36).expect("held Return");
+    window.sendEvent(&held);
+    assert!(find_control(window, "mail-send").is_some());
 }

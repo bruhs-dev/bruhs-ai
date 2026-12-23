@@ -770,3 +770,203 @@ fn inbox_sign_in_hint_cancel_reconnect_and_disconnect_are_scoped() {
         ]
     );
 }
+
+#[test]
+fn inbox_delayed_reconnect_cannot_switch_to_another_account() {
+    let requests = Rc::new(RefCell::new(Vec::new()));
+    let calls = requests.clone();
+    let mut ui = manage(InboxService::new(move |request| {
+        calls.borrow_mut().push(request);
+        std::future::ready(InboxData {
+            mail: Some(vec![
+                mail(InboxProvider::Google, "a"),
+                mail(InboxProvider::Microsoft, "b"),
+            ]),
+            ..Default::default()
+        })
+    }));
+    let peel::Control::Button { action, .. } = &ui.node("inbox-mail").unwrap().control else {
+        panic!("Expected Reconnect")
+    };
+    let stale = action.clone();
+    let id = ui.model().dock.inbox.row_id(1);
+    assert!(ui.input("inbox-accounts", Input::Open(id)));
+    ui.dispatch(stale);
+    assert!(
+        requests.borrow().as_slice() == [InboxRequest::List],
+        "Reconnect started for a different account"
+    );
+    assert!(ui.input("inbox-mail", Input::Activate));
+    assert_eq!(
+        requests.borrow().last(),
+        Some(&InboxRequest::Mail {
+            provider: InboxProvider::Microsoft,
+            reconnect: Some("b".into()),
+            hint: Some("b@example.test".into()),
+        })
+    );
+}
+
+#[test]
+fn calendar_sources_compact_drawer_opens_settings_returns_and_keeps_the_date_picker() {
+    let mut model = Sidebar::fixture();
+    model.dock.page = Page::Calendar;
+    model.compact_detail = true;
+    let mut ui = Session::with_scroll_areas(model, 580., 510.);
+    assert!(ui.input("calendar-rail", Input::Activate));
+    assert_eq!(ui.take_focus(), Some("calendar-drawer-close"));
+    assert!(
+        ui.input("calendar-connect", Input::Activate),
+        "Compact calendar panel omitted the connection action"
+    );
+    assert!(ui.node("inbox-unavailable").is_some());
+    assert!(ui.dismiss_dialog());
+    assert_eq!(ui.take_focus(), Some("calendar-connect"));
+    assert!(ui.node("calendar-unscheduled").is_some());
+    let panel = ui
+        .scroll_areas()
+        .iter()
+        .find(|area| area.label == "Calendar and scheduling")
+        .expect("scrollable source panel");
+    assert!(panel.content_height > panel.viewport.height);
+    for key in [
+        "mini-next",
+        "calendar-connect",
+        "calendar-unscheduled",
+        "toggle-focus-protection",
+    ] {
+        let node = ui.node(key).unwrap();
+        assert_eq!(node.scroll, Some(panel.key));
+        assert!(node.bounds.height >= 16., "{key} clipped");
+    }
+    let heading = ui.node("mini-month").unwrap().control.name().to_owned();
+    assert!(ui.input("mini-next", Input::Activate));
+    assert_ne!(ui.node("mini-month").unwrap().control.name(), heading);
+    assert!(ui.input("mini-cell-14", Input::Activate));
+    assert!(ui.dismiss_dialog());
+    assert_eq!(ui.take_focus(), Some("calendar-rail"));
+    ui.resize(1280., 900.);
+    assert!(ui.node("calendar-connect").is_some());
+    assert!(ui.node("calendar-unscheduled").is_some());
+}
+
+#[test]
+fn calendar_sources_hidden_sidebar_routes_the_correct_calendar_and_rejects_old_rows() {
+    let mut model = Sidebar::fixture();
+    model.dock.page = Page::Calendar;
+    model.visible = false;
+    let mut first = Calendar::new_google("orchard", "Orchard", true);
+    first.account = Some("a".into());
+    let mut second = Calendar::new_google("field", "Field trips", false);
+    second.account = Some("b".into());
+    model.dock.inbox.google = vec![account("a"), account("b")];
+    model.dock.inbox.calendars = vec![second.clone(), first.clone()];
+    model.dock.inbox.reindex();
+    let calls = Rc::new(RefCell::new(vec![]));
+    let seen = calls.clone();
+    model.dock.inbox.service = Some(InboxService::new(move |request| {
+        let first = first.clone();
+        let mut second = second.clone();
+        let seen = seen.clone();
+        async move {
+            let InboxRequest::Show { id, enabled } = request else {
+                panic!("Unexpected service operation")
+            };
+            assert_eq!(id, second.id);
+            seen.borrow_mut().push(enabled);
+            second.sync_enabled = enabled;
+            InboxData {
+                google: Some((vec![account("a"), account("b")], vec![second, first])),
+                ..Default::default()
+            }
+        }
+    }));
+    let mut ui = Session::with_scroll_areas(model, 1280., 900.);
+    let rows = |ui: &Session<Sidebar>| {
+        let peel::Control::List { rows, .. } = &ui
+            .node("calendar-accounts")
+            .expect("Hidden sidebar omitted calendar sources from the docked panel")
+            .control
+        else {
+            panic!("calendar list")
+        };
+        rows.clone()
+    };
+    let before = rows(&ui);
+    assert_eq!(&*before.items()[0].label, "Orchard");
+    assert!(ui.node("mini-next").is_some());
+    assert!(ui.node("calendar-unscheduled").is_some());
+    assert_eq!(
+        before.items()[1].check_label.as_deref(),
+        Some("Show Field trips")
+    );
+    assert!(ui.node("agenda-meetings").is_none());
+    let id = before.items()[1].id;
+    assert!(ui.input("calendar-accounts", Input::Check(id, true)));
+    ui.poll_local(|| {});
+    assert_eq!(*calls.borrow(), [true]);
+    let saved = &ui.model().dock.inbox.sources.calendars;
+    assert!(saved[0].sync_enabled && saved[1].sync_enabled);
+    assert!(saved.iter().all(|c| c.provider_id.is_none()));
+    assert!(!ui.input("calendar-accounts", Input::Check(id, false)));
+    ui.resize(660., 500.);
+    assert!(ui.input("calendar-rail", Input::Activate));
+    assert!(ui.input("calendar-accounts", Input::Open(rows(&ui).items()[1].id)));
+    ui.poll_local(|| {});
+    assert_eq!(*calls.borrow(), [true, false]);
+    assert!(!ui.model().dock.inbox.sources.calendars[1].sync_enabled);
+    ui.resize(1280., 900.);
+    assert!(ui.node("calendar-drawer-close").is_none());
+    assert!(ui.node("calendar-accounts").is_some());
+}
+
+#[test]
+fn calendar_sources_refresh_keeps_the_selected_identity_instead_of_toggling_a_neighbour() {
+    for move_before_reply in [false, true] {
+        let mut model = Sidebar::fixture();
+        model.dock.page = Page::Calendar;
+        let mut calendars = Vec::new();
+        for name in ["A", "B", "C"] {
+            let mut cal = Calendar::new_google(name, name, false);
+            cal.id = name.into();
+            cal.account = Some("a".into());
+            calendars.push(cal);
+        }
+        model.dock.inbox.google = vec![account("a")];
+        model.dock.inbox.calendars = calendars.clone();
+        model.dock.inbox.reindex();
+        model.dock.inbox.service = Some(InboxService::new(move |request| {
+            let mut calendars = calendars.clone();
+            async move {
+                let InboxRequest::Show { id, enabled } = request else {
+                    panic!("Unexpected calendar action")
+                };
+                assert_eq!(id, "B");
+                assert!(enabled);
+                calendars[1].sync_enabled = true;
+                calendars[0].name = "Z".into();
+                InboxData {
+                    google: Some((vec![account("a")], calendars)),
+                    ..Default::default()
+                }
+            }
+        }));
+        let mut ui = Session::with_scroll_areas(model, 1280., 900.);
+        let key = "calendar-accounts";
+        ui.set_focus(Some(key));
+        assert!(ui.input(key, Input::Down));
+        assert!(ui.input(key, Input::Activate));
+        if move_before_reply {
+            assert!(ui.input(key, Input::Down));
+        }
+        ui.poll_local(|| {});
+        let selected = ui.node(key).unwrap().selected.unwrap();
+        let inbox = &ui.model().dock.inbox;
+        let row = &inbox.calendars[inbox.index(selected).unwrap()];
+        assert_eq!(
+            row.id,
+            if move_before_reply { "C" } else { "B" },
+            "A calendar update redirected keyboard selection to a different source"
+        );
+    }
+}

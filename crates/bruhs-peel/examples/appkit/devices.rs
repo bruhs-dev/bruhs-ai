@@ -1,24 +1,33 @@
 use super::{
-    creation::{capture, row_name},
+    creation::{capture, replace, row_name},
     mac::{control, enter, find_control, press, schedule_driver, send_key, shortcut, test_window},
 };
 use bruhs_models::{
+    agent::AgentProvider,
+    coordination::{
+        linked_thread::{CheckoutContext, LinkedThread},
+        PendingApproval, TaskMessage, TaskState,
+    },
+    delivery::writer_catalog::{WriterCatalog, WriterCliModel},
     environment_parity::{SimlockHostSpec, SimlockPoolSnapshot, SimlockProbeResult},
     ids::ThreadId,
     local_tools::*,
     reactive::{LinkedThreadMessage, LinkedThreadPage, ScheduledThreadLink},
-    Uuid,
+    EpochMs, Uuid,
 };
 use bruhs_peel::chat::{
     desktop_with_files,
     devices::{
-        links::{Content, Inventory, Project, Request, Source, Thread},
+        links::{
+            Content, Decision, Inventory, Operation, Project, Reply, Request, Source, Thread,
+            Update,
+        },
         Host, Remote,
     },
     DesktopServices, FileStore,
 };
 use dispatch2::{DispatchQueue, DispatchTime};
-use objc2_app_kit::{NSEventModifierFlags as Mod, NSTableView, NSTextView};
+use objc2_app_kit::{NSAccessibility, NSEventModifierFlags as Mod, NSTableView, NSTextView};
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -27,32 +36,183 @@ use std::{
 };
 
 #[derive(Default)]
-struct Fake(Mutex<Option<ToolGrant>>);
+struct Fake(Mutex<Option<ToolGrant>>, Mutex<LinkedFixture>);
+#[derive(Default)]
+struct LinkedFixture {
+    thread: Option<ThreadId>,
+    reconnected: bool,
+    sent: Option<String>,
+    project: Option<ThreadId>,
+    state: Option<TaskState>,
+}
 impl Host for Fake {
     fn linked_sources(&self) -> Arc<[Source]> {
         Arc::from([Source {
             id: Uuid::from_u128(1),
             title: "Orchard Lab".into(),
-            address: "https://orchard.invalid".into(),
+            address: "SSH · orchard.invalid:22".into(),
         }])
+    }
+    fn can_reconnect(&self, id: Uuid) -> bool {
+        id == Uuid::from_u128(1)
+    }
+    fn reconnect_link(&self, id: Uuid, pending: std::sync::Weak<()>) -> Result<(), String> {
+        assert!(self.can_reconnect(id) && pending.upgrade().is_some());
+        let mut state = self.1.lock().expect("linked fixture");
+        assert!(!state.reconnected);
+        state.reconnected = true;
+        drop(state);
+        Ok(())
+    }
+    fn project_link(
+        &self,
+        id: Uuid,
+        operation: Operation,
+        pending: std::sync::Weak<()>,
+    ) -> Result<Update, String> {
+        assert!(self.can_reconnect(id) && pending.upgrade().is_some());
+        match operation {
+            Operation::Checkout(path) => {
+                assert_eq!(path, "/lab/Orchard");
+                Ok(Update::Checkout(CheckoutContext {
+                    path,
+                    branch: Some("release".into()),
+                    model: "gpt-5.5".into(),
+                }))
+            }
+            Operation::Models(target) => {
+                assert!(target.fresh);
+                Ok(Update::Models(WriterCatalog {
+                    models: ["gpt-5.4", "gpt-5.5"]
+                        .map(|id| WriterCliModel {
+                            id: id.into(),
+                            label: format!("Codex · {}", id.to_uppercase()),
+                            options: vec![],
+                            provider: AgentProvider::Codex,
+                            is_legacy: false,
+                        })
+                        .into(),
+                }))
+            }
+            Operation::Act(target, decision) => {
+                let mut state = self.1.lock().expect("fixture");
+                assert_eq!(state.project.as_ref(), Some(&target.thread.id));
+                match decision {
+                    Decision::Approval {
+                        expected,
+                        allow: false,
+                    } => {
+                        assert_eq!(expected.id, "build");
+                        state.state = Some(TaskState::Running);
+                    }
+                    Decision::Stop { .. } => {
+                        assert_eq!(state.state, Some(TaskState::Running));
+                        state.state = Some(TaskState::Cancelled);
+                    }
+                    _ => panic!("Unexpected project action"),
+                }
+                drop(state);
+                Ok(Update::Acted(target.thread.id))
+            }
+            Operation::Upload { .. } => panic!("Synthetic checks cannot upload files"),
+        }
+    }
+    fn reply_link(
+        &self,
+        id: Uuid,
+        reply: Reply,
+        pending: std::sync::Weak<()>,
+    ) -> Result<Uuid, String> {
+        assert!(self.can_reconnect(id) && pending.upgrade().is_some());
+        let mut state = self.1.lock().expect("linked fixture");
+        if let Thread::Project(thread) = &reply.thread {
+            assert_eq!(reply.path, "/lab/Orchard");
+            assert_eq!(thread.checkout.model, "gpt-5.4");
+            assert_eq!(thread.checkout.branch.as_deref(), Some("release"));
+            assert_eq!(reply.payload.message, "Check the release candidate.");
+            assert!(reply.start.is_some());
+            state.project = Some(thread.id.clone());
+            state.state = Some(TaskState::WaitingApproval);
+            drop(state);
+            return Ok(reply.payload.request_id);
+        }
+        assert!(state.reconnected && state.sent.is_none());
+        assert!(
+            matches!(reply.thread,Thread::Scheduled{task,thread,..}if task=="schedule"&&Some(&thread.id)==state.thread.as_ref())
+        );
+        assert_eq!(reply.path, "/lab/Orchard");
+        assert_eq!(reply.payload.message, "Can you verify the release build?");
+        state.sent = Some(reply.payload.message);
+        drop(state);
+        Ok(reply.payload.request_id)
     }
     fn read_link(&self, id: Uuid, request: Request) -> Result<Content, String> {
         assert_eq!(id, Uuid::from_u128(1));
         match request {
-            Request::Inventory => Ok(Content::Inventory(Inventory {
-                projects: vec![Project {
-                    path: "/lab/Orchard".into(),
-                    title: "Orchard".into(),
-                    threads: vec![Thread::Scheduled {
-                        task: "schedule".into(),
-                        title: "Nightly build".into(),
-                        thread: ScheduledThreadLink {
-                            id: ThreadId::new_v4(),
-                            title: "Build report".into(),
-                        },
+            Request::Inventory => Ok(Content::WithReply(Box::new(Content::Inventory(
+                Inventory {
+                    projects: vec![Project {
+                        path: "/lab/Orchard".into(),
+                        title: "Orchard".into(),
+                        threads: vec![Thread::Scheduled {
+                            task: "schedule".into(),
+                            title: "Nightly build".into(),
+                            thread: ScheduledThreadLink {
+                                id: self
+                                    .1
+                                    .lock()
+                                    .expect("linked fixture")
+                                    .thread
+                                    .get_or_insert_with(ThreadId::new_v4)
+                                    .clone(),
+                                title: "Build report".into(),
+                            },
+                        }],
                     }],
-                }],
-            })),
+                },
+            )))),
+            Request::Open {
+                path,
+                thread: Thread::Project(thread),
+                before,
+            } => {
+                assert_eq!(path, "/lab/Orchard");
+                assert!(before.is_none());
+                let fixture = self.1.lock().expect("fixture");
+                assert_eq!(fixture.project.as_ref(), Some(&thread.id));
+                let state = fixture.state.expect("started");
+                drop(fixture);
+                let approval = PendingApproval {
+                    id: "build".into(),
+                    tool: "Run simulator build".into(),
+                    input: serde_json::json!({"scheme":"Orchard","destination":"Fixture iPhone"}),
+                };
+                Ok(Content::WithReply(Box::new(Content::Project(Box::new(
+                    LinkedThread {
+                        id: thread.id,
+                        checkout: thread.checkout,
+                        state,
+                        title: "Check release candidate".into(),
+                        live_output: if state == TaskState::Running {
+                            "Checking the build log…".into()
+                        } else {
+                            String::new()
+                        },
+                        error: None,
+                        options: Default::default(),
+                        messages: vec![TaskMessage {
+                            role: "You".into(),
+                            text: "Check the release candidate.".into(),
+                            at: EpochMs::UNIX_EPOCH,
+                        }],
+                        approvals: if state == TaskState::WaitingApproval {
+                            vec![approval]
+                        } else {
+                            vec![]
+                        },
+                    },
+                )))))
+            }
             Request::Open {
                 path,
                 thread: Thread::Scheduled { thread, .. },
@@ -61,22 +221,31 @@ impl Host for Fake {
                 assert_eq!(path, "/lab/Orchard");
                 assert!(before.is_none() || before.as_deref() == Some("history"));
                 let earlier = before.is_some();
-                Ok(Content::Scheduled(LinkedThreadPage {
-                    thread,
-                    messages: vec![LinkedThreadMessage {
-                        key: if earlier { "1" } else { "2" }.into(),
-                        assistant: !earlier,
-                        text: if earlier {
-                            "Check the simulator build."
-                        } else {
-                            "Build passed on Orchard iPhone."
-                        }
-                        .into(),
-                    }],
-                    before: (!earlier).then(|| "history".into()),
-                }))
+                let mut messages = vec![LinkedThreadMessage {
+                    key: if earlier { "1" } else { "2" }.into(),
+                    assistant: !earlier,
+                    text: if earlier {
+                        "Check the simulator build."
+                    } else {
+                        "Build passed on Orchard iPhone."
+                    }
+                    .into(),
+                }];
+                if let Some(text) = self.1.lock().expect("linked fixture").sent.clone() {
+                    messages.push(LinkedThreadMessage {
+                        key: "3".into(),
+                        assistant: false,
+                        text,
+                    })
+                }
+                Ok(Content::WithReply(Box::new(Content::Scheduled(
+                    LinkedThreadPage {
+                        thread,
+                        messages,
+                        before: (!earlier).then(|| "history".into()),
+                    },
+                ))))
             }
-            _ => unreachable!(),
         }
     }
     fn tools(&self) -> Result<LocalToolsSnapshot, String> {
@@ -149,6 +318,13 @@ enum Step {
     Projects,
     History,
     Earlier,
+    Reconnected,
+    Sent,
+    New,
+    Models,
+    Started,
+    Running,
+    Stopped,
 }
 fn advance(step: Step, directory: &Path) -> Option<Step> {
     let window = test_window();
@@ -160,7 +336,11 @@ fn advance(step: Step, directory: &Path) -> Option<Step> {
         Step::Granted => "device-status",
         Step::Inventory => "device-list",
         Step::Projects => "linked-list",
-        Step::History | Step::Earlier => "linked-history",
+        Step::New | Step::Stopped => "linked-history",
+        Step::Models => "linked-options",
+        Step::Started => "linked-review",
+        Step::Running => "linked-stop",
+        Step::History | Step::Earlier | Step::Reconnected | Step::Sent => "linked-history",
     };
     if find_control(window, ready).is_none() {
         return Some(step);
@@ -174,6 +354,20 @@ fn advance(step: Step, directory: &Path) -> Option<Step> {
         assert!(window.makeFirstResponder(Some(&view)));
         enter(window);
     };
+    let editor = || {
+        let view = control(window, "linked-reply")
+            .downcast::<NSTextView>()
+            .expect("reply editor");
+        assert!(window.firstResponder().as_deref() == Some(&*view));
+        assert_eq!(
+            NSAccessibility::accessibilityLabel(&*view)
+                .expect("reply label")
+                .to_string(),
+            "Reply to shared conversation"
+        );
+        view
+    };
+    let message = "Can you verify the release build?";
     match step {
         Step::Chat => {
             assert!(shortcut(window, ",", 43, false));
@@ -245,6 +439,82 @@ fn advance(step: Step, directory: &Path) -> Option<Step> {
             );
             assert!(find_control(window, "linked-earlier").is_none());
             capture(window, directory, "linked-earlier");
+            replace(&editor(), message);
+            capture(window, directory, "linked-reply");
+            press(window, "settings-appearance");
+            capture(window, directory, "linked-discard");
+            press(window, "linked-keep");
+            assert_eq!(editor().string().to_string(), message);
+            press(window, "linked-reconnect");
+            Some(Step::Reconnected)
+        }
+        Step::Reconnected => {
+            assert_eq!(editor().string().to_string(), message);
+            assert!(find_control(window, "linked-earlier").is_none());
+            enter(window);
+            Some(Step::Sent)
+        }
+        Step::Sent => {
+            assert!(editor().string().is_empty());
+            let history = control(window, "linked-history")
+                .downcast::<NSTextView>()
+                .expect("history")
+                .string()
+                .to_string();
+            assert!(history.contains(message) && history.contains("Check the simulator build."));
+            capture(window, directory, "linked-sent");
+            esc();
+            press(window, "linked-new-thread");
+            Some(Step::New)
+        }
+        Step::New => {
+            replace(&editor(), "Check the release candidate.");
+            capture(window, directory, "linked-new");
+            press(window, "linked-model-picker");
+            Some(Step::Models)
+        }
+        Step::Models => {
+            capture(window, directory, "linked-models");
+            open("linked-options", "Codex");
+            press(window, "linked-model-options");
+            capture(window, directory, "linked-options");
+            open("linked-options", "Reasoning");
+            press(window, "linked-files");
+            capture(window, directory, "linked-files");
+            esc();
+            assert_eq!(
+                editor().string().to_string(),
+                "Check the release candidate."
+            );
+            enter(window);
+            Some(Step::Started)
+        }
+        Step::Started => {
+            assert!(editor().string().is_empty());
+            capture(window, directory, "linked-started");
+            press(window, "linked-review");
+            capture(window, directory, "linked-approval");
+            esc();
+            press(window, "linked-review");
+            press(window, "linked-approval-deny");
+            Some(Step::Running)
+        }
+        Step::Running => {
+            assert!(find_control(window, "linked-review").is_none());
+            press(window, "linked-stop");
+            capture(window, directory, "linked-stop");
+            press(window, "linked-stop-confirm");
+            Some(Step::Stopped)
+        }
+        Step::Stopped => {
+            assert!(find_control(window, "linked-stop").is_none());
+            assert!(control(window, "linked-history")
+                .downcast::<NSTextView>()
+                .expect("history")
+                .string()
+                .to_string()
+                .contains("Cancelled"));
+            capture(window, directory, "linked-stopped");
             for _ in 0..4 {
                 esc();
             }
@@ -300,7 +570,7 @@ pub(super) fn run(directory: PathBuf) -> std::io::Result<()> {
             root,
             directory,
             Step::Chat,
-            Instant::now() + Duration::from_secs(12),
+            Instant::now() + Duration::from_secs(20),
         )
     });
     peel::run("Peel checks", 1280, 820, model)

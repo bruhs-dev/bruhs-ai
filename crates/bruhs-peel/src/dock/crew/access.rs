@@ -17,7 +17,7 @@ fn state(value: bool) -> &'static str {
     }
 }
 
-fn describe(access: &BruhAccess, computer: bool, provider: AgentProvider) -> String {
+pub(super) fn describe(access: &BruhAccess, computer: bool, provider: AgentProvider) -> String {
     let level = effective_level(access.level, provider);
     let browser = if computer && !computer_on(computer, access, provider) {
         "On, inactive"
@@ -42,8 +42,8 @@ fn details(agent: &ReactiveAgent, b: &BruhState) -> String {
         agent.name, agent.model, agent.id, b.apps.len(), b.mail.len(), b.vault.len())
 }
 
-const BROWSER: &str = "Computer uses a separate browser that keeps its logins. At Full access, this bruh can act on signed-in sites without asking. Turning it off closes the browser and keeps its profile.";
-const DELIVERY: &str =
+pub(super) const BROWSER: &str = "Computer uses a separate browser that keeps its logins. At Full access, this bruh can act on signed-in sites without asking. Turning it off closes the browser and keeps its profile.";
+pub(super) const DELIVERY: &str =
     "Deliver code lets this bruh push changes, open pull requests and merge code at Full access.";
 
 impl Crew {

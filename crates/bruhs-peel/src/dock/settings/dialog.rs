@@ -25,7 +25,11 @@ impl Sidebar {
                 .height(36)
                 .control_style(ControlStyle {
                     text: theme.body,
-                    leading: true,
+                    leading: !cfg!(target_os = "macos"),
+                    accessibility_label: Some(format!(
+                        "Chat width, {name}{}",
+                        if selected { ", selected" } else { "" }
+                    )),
                     ..Default::default()
                 })
                 .background(if selected {
@@ -37,7 +41,47 @@ impl Sidebar {
         });
         let mut sections = Vec::new();
         if cfg!(target_os = "macos") {
-            sections.push(self.theme_settings(width));
+            let heading = label("width-heading", "Chat width").height(28);
+            let widths = if width >= 500. {
+                row([heading, row(buttons).gap(4).width(390)])
+                    .gap(8)
+                    .center_items()
+                    .height(36)
+            } else {
+                column([heading, column(buttons).gap(4).height(116)])
+                    .gap(4)
+                    .height(148)
+            };
+            return column(
+                [
+                    self.theme_settings(width),
+                    column([
+                        row([label("interface-heading", "Interface")])
+                            .padding_xy(14, 0)
+                            .height(22),
+                        themes::sized(
+                            column([
+                                self.contrast_settings(width),
+                                #[cfg(target_os = "macos")]
+                                self.zoom_settings(width),
+                                self.wrap_settings(width),
+                            ])
+                            .padding(12)
+                            .gap(8)
+                            .background(theme.surface)
+                            .corner_radius(10),
+                        ),
+                    ])
+                    .gap(8),
+                    self.font_settings(width),
+                    column([widths])
+                        .padding(12)
+                        .background(theme.surface)
+                        .corner_radius(10),
+                ]
+                .map(themes::sized),
+            )
+            .gap(18);
         }
         sections.extend([
             label("width-heading", "Chat width").height(28),
@@ -47,7 +91,7 @@ impl Sidebar {
                 .background(theme.surface)
                 .corner_radius(12)
                 .height(132),
-            self.wrap_settings(),
+            self.wrap_settings(width),
         ]);
         column(sections).gap(8)
     }
@@ -262,7 +306,7 @@ impl Sidebar {
             let mut lifted = None;
             let page = if keyboard.is_some() {
                 let area = height - 2. - f64::from(HEADER_HEIGHT) - 1.;
-                self.keyboard_page(area, horizontal, padding)
+                self.keyboard_page(area, page_width, horizontal, padding)
             } else if archived {
                 self.archive_view()
             } else if inbox {

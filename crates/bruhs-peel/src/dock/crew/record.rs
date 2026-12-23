@@ -70,7 +70,9 @@ impl Crew {
     }
     pub(super) fn count(&self) -> usize {
         match self.tab {
-            Tab::Chat | Tab::Access => 0,
+            #[cfg(target_os = "macos")]
+            Tab::Computer => 0,
+            Tab::Chat | Tab::Access | Tab::Routines => 0,
             Tab::Memory => self.proposals().len(),
             Tab::Requests => self.requests().len(),
         }
@@ -85,6 +87,9 @@ impl Crew {
     fn bruh_record(&self, a: &ReactiveAgent) -> TextSnapshot {
         let mut buffer = TextBuffer::default();
         match self.tab {
+            #[cfg(target_os = "macos")]
+            Tab::Computer => {}
+            Tab::Routines => {}
             Tab::Access => {
                 buffer.push(&self.permission_text(a));
             }
@@ -124,7 +129,9 @@ impl Crew {
             },
             Tab::Chat => {
                 let lines = transcript(&a.id, &self.runs, &self.snapshot.outbox);
-                if lines.is_empty() {
+                if lines.is_empty() && cfg!(target_os = "macos") {
+                    buffer.push_styled("Nothing here yet. Say hi.", appearance::theme().secondary);
+                } else if lines.is_empty() {
                     line(
                         &mut buffer,
                         &a.name,

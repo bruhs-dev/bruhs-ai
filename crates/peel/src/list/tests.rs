@@ -330,3 +330,72 @@ fn measured_rows_capture_snapshot_geometry_and_invalidate_after_remapping() {
     assert_eq!(replacement.cell_height_at(1), Some(51));
     assert_eq!(changed.cell_height_at(1), Some(38));
 }
+
+#[test]
+fn list_row_tab_stops_are_opt_in_and_leave_the_list_at_both_ends() {
+    let plain = Rows::new([Item::new(4, "First"), Item::new(6, "Next")]).unwrap();
+    assert_eq!(plain.next_tab_stop(Some(0), false), None);
+    let rows = plain.clone().with_row_tab_stops();
+    assert!(!plain.same_snapshot(&rows));
+    assert_eq!(rows.next_tab_stop(None, false), Some(4));
+    assert_eq!(rows.next_tab_stop(Some(0), false), Some(6));
+    assert_eq!(rows.next_tab_stop(Some(1), true), Some(4));
+    assert_eq!(rows.next_tab_stop(Some(0), true), None);
+    assert_eq!(rows.next_tab_stop(Some(1), false), None);
+    let headings = Rows::new([
+        Item::new(1, "First").disclosure(true),
+        Item::new(2, "Child"),
+        Item::new(3, "Second").disclosure(false),
+    ])
+    .unwrap();
+    assert_eq!(headings.next_tab_stop(Some(0), false), Some(3));
+}
+
+#[test]
+fn template_label_commands_remain_separate_from_menus_and_follow_row_constraints() {
+    let cmd = |key| RowCommand {
+        key,
+        label: "Record".into(),
+    };
+    let item = Item::new(42, "More")
+        .context_menu([cmd("remove")])
+        .cell_commands([cmd("primary"), cmd("second"), RowCommand::separator()])
+        .disable_commands(["second"]);
+    let rows = Rows::new([
+        item,
+        Item::new(17, "Header")
+            .cell_commands([cmd("primary")])
+            .heading(),
+    ])
+    .unwrap();
+    let row = &rows.items()[0];
+    assert!(row.allows_command("primary"));
+    assert!(row.allows_command("remove"));
+    assert!(!row.allows_command("second"));
+    assert!(!row.allows_command(""));
+    assert!(!row.allows_command("missing"));
+    assert_eq!(row.commands.as_deref().unwrap(), [cmd("remove")]);
+    assert!(!rows.items()[1].allows_command("primary"));
+    let mut list = rows.searchable(str::to_lowercase, |r| r.label.to_string());
+    assert!(list.set_query("more"));
+    assert!(list.rows().items()[0].allows_command("primary"));
+}
+
+#[test]
+fn list_dot_art_keeps_the_fallback_and_ignores_an_invalid_thumbnail() {
+    let dot = super::MarkDot {
+        x: 640,
+        y: 640,
+        radius: 128,
+        stroke: 0,
+        color: crate::Rgb(1, 2, 3),
+    };
+    let tile = super::RowMark::new("A".into(), crate::TextStyle::default(), 0)
+        .with_dots(20, [dot].into())
+        .with_thumbnail([1, 2].into());
+    assert_eq!(tile.text, "A");
+    let (size, dots) = tile.dots().unwrap();
+    assert_eq!(size, 20);
+    assert_eq!(&**dots, &[dot]);
+    assert!(tile.thumbnail().is_none());
+}

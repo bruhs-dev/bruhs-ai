@@ -290,7 +290,9 @@ impl Inbox {
             self.history = Some(History::Loading);
         }
         self.stop_follow(cx);
-        self.commands.cancel_loading(cx);
+        if self.commands.loading {
+            self.commands.cancel_loading(cx);
+        }
         self.reading = true;
         self.pending_page = before;
         self.earlier_failed = false;
@@ -304,7 +306,13 @@ impl Inbox {
         });
     }
 
-    fn apply_snapshot(&mut self, key: u64, snapshot: Arc<MobileThreadSnapshot>) {
+    fn apply_snapshot(
+        &mut self,
+        key: u64,
+        snapshot: Arc<MobileThreadSnapshot>,
+        cx: &mut Context<Action>,
+    ) {
+        self.commands.revalidate_models(&snapshot, cx);
         let thread = &mut self.threads[usize::try_from(key).expect("valid catalog index")];
         let changed = *thread != snapshot.thread;
         if changed {
@@ -408,10 +416,10 @@ impl App for Inbox {
     }
 
     fn view_for(&self, bounds: Rect) -> View<Action> {
-        if let Some(view) = self.terminal_view() {
+        if let Some(view) = self.terminal_view(bounds) {
             return view;
         }
-        if let Some(view) = self.queue_view() {
+        if let Some(view) = self.queue_view(bounds) {
             return view;
         }
         if let Some(view) = self.creation_access.view() {
@@ -427,11 +435,13 @@ impl App for Inbox {
             }
             return view;
         }
-        if let Some(view) = self.prompts_view() {
-            return view;
-        }
-        if let Some(view) = self.commands.selection() {
-            return view;
+        if !self.phone_layout() {
+            if let Some(view) = self
+                .model_picker(bounds)
+                .or_else(|| self.prompts_view(bounds))
+            {
+                return view;
+            }
         }
         if let Some(changes) = &self.changes {
             return changes.view(self.mode, bounds);
@@ -440,8 +450,12 @@ impl App for Inbox {
             if self.thread_access && self.has_read_only_footer() {
                 return self.thread_access_view();
             }
-            let wide =
-                bounds.width >= 720. && !(self.phone_layout() && phone::inline_composer(bounds));
+            let wide = if self.phone_layout() {
+                bounds.width >= 720. * phone::text_scale().max(1.)
+                    && !phone::inline_composer(bounds)
+            } else {
+                bounds.width >= 720.
+            };
             let sidebar = rows::sidebar_width(bounds.width);
             let mut bounds = bounds;
             if wide {
@@ -452,6 +466,7 @@ impl App for Inbox {
             if self.pin_failed {
                 detail.push(label("pin-error", "Couldn’t update the pin.").height(32));
             }
+            let history_index = detail.len();
             if let Some(history) = &self.history {
                 let earlier = matches!(history, History::Ready(page) if page.cursor().is_some())
                     .then(|| {
@@ -505,13 +520,38 @@ impl App for Inbox {
                 if let Some(form) = self.question(page, bounds) {
                     detail.push(form);
                 }
-                if let Some(approval) = self.approval(page) {
+                if let Some(approval) = self.approval(page, bounds) {
                     detail.push(approval);
                 }
             }
+            let review_end = detail.len();
             detail.extend(self.thread_outbox(bounds));
+            let composer_start = detail.len();
             self.composer(thread, &mut detail, bounds);
-            let conversation = if self.phone_layout() {
+            if self.phone_layout() {
+                if let Some(panel) = self
+                    .model_picker(bounds)
+                    .or_else(|| self.prompts_view(bounds))
+                {
+                    use bruhs_models::num::ToIntSaturating;
+                    let room =
+                        bounds.height - detail.iter().map(View::natural_height).sum::<f64>() - 52.;
+                    if room < 100. {
+                        return panel;
+                    }
+                    let height = panel.natural_height().min(room).to_u16_saturating();
+                    detail.insert(composer_start, panel.height(height));
+                }
+            }
+            let review = match &self.history {
+                Some(History::Ready(page)) if page.form.is_some() || page.review.is_some() => {
+                    Some(page)
+                }
+                _ => None,
+            };
+            let conversation = if let Some(page) = review {
+                self.review_layout(page, detail, history_index..review_end, bounds)
+            } else if self.phone_layout() {
                 detail.push(spacer().height(8));
                 row([spacer(), column(detail).gap(0).width(760), spacer()]).gap(0)
             } else {
@@ -598,7 +638,13 @@ impl App for Inbox {
                 return;
             }
             Action::Draft(value) => {
-                self.write_draft(value, false, cx);
+                if self
+                    .pages
+                    .allowed(bruhs_models::mobile::MobileScope::Prompt)
+                    && matches!(self.history, Some(History::Ready(_)))
+                {
+                    self.write_draft(value, false, cx);
+                }
                 return;
             }
             Action::Page(_) if self.creation_access != creation::Access::Ready => return,
@@ -717,6 +763,7 @@ impl App for Inbox {
                 return;
             }
             Action::Refresh => {
+                self.commands.cancel_loading(cx);
                 self.prompts = Default::default();
                 self.load(None, cx);
                 return;
@@ -749,11 +796,12 @@ impl App for Inbox {
                     return;
                 }
                 let Some(snapshot) = result else {
+                    self.commands.cancel_loading(cx);
                     if let Some(History::Ready(page)) =
                         self.history.as_mut().filter(|_| unavailable)
                     {
                         if let Some(queue) = self.outbox.as_mut() {
-                            queue.offline = true;
+                            queue.set_offline(true);
                             self.commands
                                 .notice
                                 .get_or_insert("Computer offline. You can queue a reply.");
@@ -774,12 +822,12 @@ impl App for Inbox {
                 };
                 if let Some(queue) = self.outbox.as_mut() {
                     if queue.offline {
-                        queue.offline = false;
+                        queue.set_offline(false);
                         self.commands.notice = None;
                     }
                     self.deliver_next(cx);
                 }
-                self.apply_snapshot(key, snapshot);
+                self.apply_snapshot(key, snapshot, cx);
                 self.follow(cx);
                 return;
             }

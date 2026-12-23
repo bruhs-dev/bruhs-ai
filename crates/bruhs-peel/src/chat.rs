@@ -17,6 +17,7 @@ pub use crate::dock::settings::providers::{
 };
 pub use crate::dock::settings::{devices, maintenance::MaintenanceHost, plugins, About, Component};
 pub use crate::dock::tasks::handoff::WorkbenchHost;
+pub use crate::dock::usage::{HubEdit, LimitHost, PriceBook, UsageFeed, UsageKey, UsageSources};
 pub use crate::model_picker::RuntimeModelHost;
 pub use crate::task_threads::TaskThreadHost;
 pub use crate::titles::{FirstTitleFailure, TitleHost, TitleRequest, TitleSource, TitleTurn};
@@ -391,6 +392,7 @@ pub fn desktop_with_files(
     sidebar.dock.library.source = services.desktop_history;
     sidebar.dock.library.writable = services.edit_library;
     sidebar.dock.library.people_host = services.people_host;
+    sidebar.dock.library.meeting_host = services.meeting_host;
     sidebar.dock.library.speaker_host = services.speaker_host;
     sidebar.dock.library.storage = services.knowledge_storage;
     sidebar.terminal.launch = services.terminal;
@@ -398,6 +400,11 @@ pub fn desktop_with_files(
     sidebar.panel.external_pulls = services.external_pulls;
     sidebar.panel.service = services.panel;
     sidebar.dock.usage.load = services.usage;
+    sidebar.dock.usage.attach_limits(services.limits);
+    sidebar
+        .dock
+        .usage
+        .attach_linked_usage(services.linked_usage);
     sidebar.apply_launch_appearance(services.appearance, services.themes);
     sidebar.dock.boards.storage = services.boards;
     sidebar.dock.about = services.about;

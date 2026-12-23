@@ -20,7 +20,7 @@
 2138 crates/bruhs-core/src/local_tools/computer_tests.rs
 2466 crates/bruhs-core/src/local_tools/tests.rs
 1954 crates/bruhs-core/src/mail/outlook/tests.rs
-1510 crates/bruhs-core/src/meetings/in_memory.rs
+1506 crates/bruhs-core/src/meetings/in_memory.rs
 1064 crates/bruhs-core/src/mobile/authority.rs
 1503 crates/bruhs-core/src/reactive/approval.rs
 1538 crates/bruhs-core/src/reactive/apps_tests.rs
@@ -33,7 +33,7 @@
 1292 crates/bruhs-core/src/secrets/storage/vault.rs
 1506 crates/bruhs-core/src/secrets/storage/vault_tests.rs
 1330 crates/bruhs-core/src/updates.rs
-1872 crates/bruhs-desktop/src/peel/tests.rs
+1796 crates/bruhs-desktop/src/peel/tests.rs
 1357 crates/bruhs-desktop/src/server_client.rs
 2651 crates/bruhs-desktop/src/views/chat.rs
 3169 crates/bruhs-desktop/src/views/chat/composer_ui.rs
@@ -54,7 +54,7 @@
 1120 crates/bruhs-desktop/src/views/terminal_view.rs
 1089 crates/bruhs-desktop/src/views/usage.rs
 1305 crates/bruhs-desktop/src/views/usage/history.rs
-1316 crates/bruhs-desktop/src/views/usage/pricing.rs
+1177 crates/bruhs-desktop/src/views/usage/pricing.rs
 2834 crates/bruhs-desktop/src/views/workspace.rs
 1351 crates/bruhs-desktop/src/views/workspace/appearance/editor.rs
 1734 crates/bruhs-desktop/src/views/workspace/apps_settings.rs
@@ -114,11 +114,9 @@
 1020 crates/bruhs-os/src/temp.rs
 1038 crates/bruhs-peel/examples/appkit/dock.rs
 1671 crates/bruhs-peel/src/chat/tests.rs
-1182 crates/bruhs-peel/src/dock/agenda.rs
+1163 crates/bruhs-peel/src/dock/agenda.rs
 1041 crates/bruhs-peel/src/dock/agenda/time_grid.rs
-1024 crates/bruhs-peel/src/dock/agenda/view.rs
-1313 crates/bruhs-peel/src/workspace_copy.rs
-1008 crates/bruhs-server/src/main.rs
+1301 crates/bruhs-peel/src/workspace_copy.rs
 1401 crates/bruhs-server/src/service.rs
 1526 crates/bruhs-server/src/service/tests.rs
 1217 crates/bruhs-ui/src/dropdown.rs

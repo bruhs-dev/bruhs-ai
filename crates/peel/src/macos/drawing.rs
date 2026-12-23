@@ -7,10 +7,14 @@ use objc2_foundation::{
     MainThreadMarker, NSAffineTransform, NSData, NSMutableAttributedString, NSPoint, NSRange,
     NSRect, NSSize, NSString,
 };
-use std::{cell::RefCell, collections::HashMap};
+use std::{
+    cell::{Cell, RefCell},
+    collections::HashMap,
+};
 
 pub(super) struct State {
     key: Key,
+    adjustable: Cell<bool>,
     current: RefCell<Option<Drawing>>,
     gpu: RefCell<Option<hybrid::Compositor>>,
     images: RefCell<HashMap<*const u8, Retained<NSImage>>>,
@@ -28,6 +32,24 @@ define_class!(
         fn flipped(&self)->bool {true}
         #[unsafe(method(acceptsFirstResponder))]
         fn accepts(&self)->bool {true}
+        #[unsafe(method(becomeFirstResponder))]
+        fn focus(&self)->bool {
+            // SAFETY: Forward the inherited responder selector exactly once.
+            let accepted:bool=unsafe { msg_send![super(self),becomeFirstResponder] };
+            if accepted {self.show_focus(true);}
+            accepted
+        }
+        #[unsafe(method(resignFirstResponder))]
+        fn blur(&self)->bool {
+            // SAFETY: Forward the inherited responder selector exactly once.
+            let accepted:bool=unsafe { msg_send![super(self),resignFirstResponder] };
+            if accepted {self.show_focus(false);}
+            accepted
+        }
+        #[unsafe(method(accessibilityPerformIncrement))]
+        fn increment(&self)->bool {self.step("right")}
+        #[unsafe(method(accessibilityPerformDecrement))]
+        fn decrement(&self)->bool {self.step("left")}
         #[unsafe(method(mouseDown:))]
         fn down(&self,event:&NSEvent){self.press(event,false);}
         #[unsafe(method(otherMouseDown:))]
@@ -108,6 +130,7 @@ impl Canvas {
     pub(super) fn make(mtm: MainThreadMarker, key: Key) -> Retained<Self> {
         let this = Self::alloc(mtm).set_ivars(State {
             key,
+            adjustable: Cell::new(false),
             current: RefCell::default(),
             gpu: RefCell::new(hybrid::Compositor::requested()),
             images: RefCell::default(),
@@ -117,6 +140,37 @@ impl Canvas {
         view.setAccessibilityElement(true);
         view.setWantsLayer(true);
         view
+    }
+    fn show_focus(&self, visible: bool) {
+        if self.ivars().adjustable.get() {
+            if let Some(layer) = self.layer() {
+                layer.setBorderColor(Some(&NSColor::keyboardFocusIndicatorColor().CGColor()));
+                layer.setBorderWidth(if visible { 2. } else { 0. });
+            }
+        }
+    }
+    pub(super) fn adjustable(&self, value: Option<&str>) {
+        if value.is_none() {
+            self.show_focus(false);
+        }
+        if !self.ivars().adjustable.replace(value.is_some()) && value.is_none() {
+            return;
+        }
+        let value = value.map(NSString::from_str);
+        self.setAccessibilityValueDescription(value.as_deref());
+        // SAFETY: AppKit owns the immutable slider role and retains the supplied NSString.
+        unsafe {
+            self.setAccessibilityRole(value.as_ref().map(|_| NSAccessibilitySliderRole));
+            self.setAccessibilityValue(value.as_deref().map(|s| s.as_ref()));
+        }
+    }
+    fn step(&self, key: &str) -> bool {
+        self.ivars().adjustable.get()
+            && self.emit(DrawEvent::Key {
+                primary: false,
+                shift: false,
+                key: key.into(),
+            })
     }
     pub(super) fn sync(&self, data: &Drawing) {
         let mut state = self.ivars().current.borrow_mut();
@@ -179,6 +233,8 @@ impl Canvas {
             51 => "backspace".into(),
             117 => "delete".into(),
             48 => "tab".into(),
+            115 if self.ivars().adjustable.get() => "home".into(),
+            119 if self.ivars().adjustable.get() => "end".into(),
             123 => "left".into(),
             124 => "right".into(),
             125 => "down".into(),

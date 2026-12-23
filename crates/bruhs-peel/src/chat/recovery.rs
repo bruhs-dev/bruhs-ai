@@ -67,6 +67,8 @@ struct Workspace {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     chat_width: Option<crate::details::ChatWidth>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    zoom: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     fonts: Option<crate::appearance::Wrapping>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     browser_preferences: Option<serde_json::Value>,
@@ -283,6 +285,7 @@ impl Workspace {
             fonts: sidebar.layout.wrapping,
             browser_preferences: sidebar.panel.browser_edits().cloned(),
             theme_edits: sidebar.layout.themes.edits.clone(),
+            zoom: sidebar.layout.zoom,
             chat_width: (sidebar.layout.width != crate::details::ChatWidth::default())
                 .then_some(sidebar.layout.width),
             thread_notifications: sidebar.alerts.saved.then_some(sidebar.alerts.prefs),
@@ -444,6 +447,7 @@ impl Workspace {
         sidebar.panel.viewed = self.diff_viewed;
         sidebar.panel.collapsed = self.diff_collapsed;
         sidebar.layout.width = self.chat_width.unwrap_or_default();
+        sidebar.layout.zoom = self.zoom;
         sidebar.layout.wrapping = self.fonts;
         sidebar.layout.themes.edits = self.theme_edits;
         if let Some(prefs) = self.browser_preferences {
@@ -884,6 +888,10 @@ impl Live {
 
     pub(crate) fn any_running(&self) -> bool {
         self.conversations.values().any(|c| c.running.is_some())
+    }
+
+    pub(crate) fn has_saved_projects(&self) -> bool {
+        self.recovery.as_ref().is_some_and(|store| store.live_store)
     }
 
     pub(crate) fn read_only_store(&self) -> bool {

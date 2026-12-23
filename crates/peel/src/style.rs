@@ -90,13 +90,17 @@ impl TextStyle {
     /// Count visual lines of plain editor text, including an empty final
     /// line. Width excludes insets. Returns at most `limit` lines, or
     /// `None` when native measurement is unavailable or width is invalid.
-    /// Currently available with the AppKit host.
+    /// Available with AppKit and UIKit.
     pub fn wrapped_lines(self, text: &str, width: f64, limit: usize) -> Option<usize> {
         #[cfg(all(target_os = "macos", feature = "native"))]
         {
             self.appkit_lines(text, width, limit)
         }
-        #[cfg(not(all(target_os = "macos", feature = "native")))]
+        #[cfg(all(target_os = "ios", feature = "native"))]
+        {
+            self.uikit_lines(text, width, limit)
+        }
+        #[cfg(not(all(any(target_os = "macos", target_os = "ios"), feature = "native")))]
         {
             let _ = (text, width, limit);
             None
@@ -137,7 +141,7 @@ pub struct Raster {
     pub scale: std::num::NonZeroU8,
 }
 
-/// An opt-in UIKit document shortcut shown beyond a distance from the end.
+/// An opt-in Apple document shortcut shown beyond a distance from the end.
 #[derive(PartialEq)]
 pub struct ScrollToEnd {
     pub name: &'static str,
@@ -175,6 +179,8 @@ pub struct ControlStyle {
     pub centered: bool,
     /// Allow desktop labels to wrap within the height reserved by the view.
     pub wrap_label: bool,
+    /// AppKit shows an ellipsis when a single-line label is too wide.
+    pub truncate_tail: bool,
     /// Let a UIKit document shrink to its wrapped content within its allotted height.
     pub fit_document: bool,
     /// Desktop documents normally soft-wrap at the viewport edge. Opt into
@@ -194,6 +200,7 @@ pub struct ControlStyle {
     pub text_padding: Option<(u16, u16)>,
     /// AppKit editor space below the final row. Defaults to the vertical text padding.
     pub editor_bottom_padding: Option<u16>,
+    pub editor_reveal_below: u16,
     pub fill: Option<Rgb>,
     /// Text shown when an editable control has no value.
     pub placeholder: Option<Rgb>,

@@ -1,6 +1,6 @@
 use super::*;
 
-pub(super) fn layout(window: &NSWindow, bar: crate::TitleBar) {
+pub(super) fn layout(window: &NSWindow, bar: crate::TitleBar, scale: f64) {
     if window.styleMask().contains(NSWindowStyleMask::FullScreen) {
         return;
     }
@@ -22,7 +22,8 @@ pub(super) fn layout(window: &NSWindow, bar: crate::TitleBar) {
     }) else {
         return;
     };
-    let top = f64::from(bar.buttons.1);
+    let half = buttons[0].frame().size.height / 2.;
+    let top = ((f64::from(bar.buttons.1) + half) * scale - half).max(0.);
     let start = f64::from(bar.buttons.0);
     let step = buttons[1].frame().origin.x - buttons[0].frame().origin.x;
     let height = buttons[0].frame().size.height + 2. * top;

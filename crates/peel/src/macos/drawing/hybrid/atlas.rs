@@ -7,6 +7,9 @@ use objc2_core_text::CTFont;
 use objc2_foundation::{NSPoint, NSSize};
 use std::ptr::NonNull;
 
+#[cfg(test)]
+mod tests;
+
 pub(super) const LIMIT: usize = 8 * 1024 * 1024;
 
 pub(super) struct Glyph {
@@ -37,6 +40,7 @@ impl Layout {
     fn new() -> Self {
         let storage = NSTextStorage::new();
         let manager = NSLayoutManager::new();
+        manager.setBackgroundLayoutEnabled(false);
         let container =
             NSTextContainer::initWithSize(NSTextContainer::alloc(), NSSize::new(65536., 4096.));
         container.setLineFragmentPadding(0.);

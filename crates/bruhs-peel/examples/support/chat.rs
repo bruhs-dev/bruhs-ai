@@ -452,6 +452,38 @@ pub fn with_tools(
         .with_terminal(|_| Box::new(Echo(peel::TextBuffer::default())))
 }
 
+#[derive(Default)]
+struct MailSignal {
+    saved: std::cell::Cell<bool>,
+    received: std::cell::Cell<bool>,
+    waiter: std::cell::RefCell<Option<std::task::Waker>>,
+}
+
+impl MailSignal {
+    fn reconnect(&self) {
+        self.saved.set(true);
+        if let Some(waker) = self.waiter.take() {
+            waker.wake();
+        }
+    }
+
+    async fn next(self: std::rc::Rc<Self>) -> Option<Vec<bruhs_peel::chat::mail::Update>> {
+        use bruhs_models::mail::MailStreamEvent;
+        use bruhs_peel::chat::mail::Update;
+        std::future::poll_fn(move |cx| {
+            if self.saved.get() && !self.received.replace(true) {
+                return std::task::Poll::Ready(Some(vec![
+                    Update::Disconnected,
+                    Update::Event(MailStreamEvent::StreamOpened),
+                ]));
+            }
+            self.waiter.replace(Some(cx.waker().clone()));
+            std::task::Poll::Pending
+        })
+        .await
+    }
+}
+
 pub fn inbox() -> std::io::Result<impl peel::App> {
     use bruhs_models::{
         apps::{AppMailbox, AppsBruh, AppsListing},
@@ -463,9 +495,16 @@ pub fn inbox() -> std::io::Result<impl peel::App> {
         desktop_with_files, DesktopServices, FileStore, InboxData, InboxRequest, InboxService,
     };
     let missed = std::cell::Cell::new(true);
-    let service = InboxService::new(|request| async move {
-        if let Some(saved) = saved_mail(&request) {
-            return saved;
+    let signal = std::rc::Rc::new(MailSignal::default());
+    let events = signal.clone();
+    let service = InboxService::new(move |request| {
+        if let InboxRequest::Compose(r) = &request {
+            if matches!(&r.operation, bruhs_peel::chat::mail::Operation::Save { .. }) {
+                signal.reconnect();
+            }
+        }
+        if let Some(saved) = saved_mail(&request, signal.received.get()) {
+            return std::future::ready(saved);
         }
         let mut apps = AppsListing {
             protocol: CREW_PROTOCOL,
@@ -532,12 +571,16 @@ pub fn inbox() -> std::io::Result<impl peel::App> {
             c.account = Some(id.into());
             calendars.push(c);
         }
-        InboxData {
+        std::future::ready(InboxData {
             apps: Some(apps),
             mail: Some(mail),
             google: Some((accounts, calendars)),
             ..Default::default()
-        }
+        })
+    })
+    .with_mail_events(move || {
+        let events = events.clone();
+        move || events.clone().next()
     })
     .with_events(move || {
         std::future::ready(missed.take().then(|| bruhs_peel::chat::CalendarUpdates {
@@ -558,7 +601,10 @@ pub fn inbox() -> std::io::Result<impl peel::App> {
     )
 }
 
-fn saved_mail(request: &bruhs_peel::chat::InboxRequest) -> Option<bruhs_peel::chat::InboxData> {
+fn saved_mail(
+    request: &bruhs_peel::chat::InboxRequest,
+    updated: bool,
+) -> Option<bruhs_peel::chat::InboxData> {
     use bruhs_models::{
         connections::{ConnectionState, ServiceConnection, ServiceProvider::Gmail},
         mail::*,
@@ -587,6 +633,13 @@ fn saved_mail(request: &bruhs_peel::chat::InboxRequest) -> Option<bruhs_peel::ch
         conversation.id = format!("canonical-{id}");
         conversation.receive(InboxMessage::incoming(sender, "Older saved body", sent));
         conversation.receive(InboxMessage::incoming(sender, latest, sent + 3_600_000));
+        if updated && id == "second" {
+            conversation.receive(InboxMessage::incoming(
+                sender,
+                "New mail after reconnect",
+                sent + 7_200_000,
+            ));
+        }
         for (index, message) in conversation.messages.iter_mut().enumerate() {
             message.id = format!("saved-{id}-{index}");
         }
@@ -655,13 +708,16 @@ fn saved_mail(request: &bruhs_peel::chat::InboxRequest) -> Option<bruhs_peel::ch
                     assert_eq!(reply, &target);
                     (client, None, 1)
                 }
-                draft::Operation::Review { client, local: 1 } => {
+                draft::Operation::Review {
+                    client,
+                    local: local @ (1 | 2),
+                } => {
                     let review = MailSendReview {
                         host_id: "host-a".into(),
                         mailbox_id: "box-a".into(),
                         client_id: client.clone(),
                         draft_id: "draft".into(),
-                        revision: 2,
+                        revision: local + 1,
                         connection_id: "new-connection".into(),
                         digest: "synthetic".into(),
                         from: MailAddress {
@@ -675,7 +731,7 @@ fn saved_mail(request: &bruhs_peel::chat::InboxRequest) -> Option<bruhs_peel::ch
                         mime_size_bytes: 10,
                         mime_sha256: "synthetic".into(),
                     };
-                    (client, Some(review), 2)
+                    (client, Some(review), local + 1)
                 }
                 _ => panic!("This synthetic probe only saves and previews a reply"),
             };
@@ -729,7 +785,7 @@ fn saved_mail(request: &bruhs_peel::chat::InboxRequest) -> Option<bruhs_peel::ch
                 caught_up: true,
             });
         }
-        InboxRequest::Mailboxes => {
+        InboxRequest::Mailboxes | InboxRequest::MailCounts => {
             data.mailboxes = Some(Arc::new(MailboxesSnapshot {
                 host_id: "host-a".into(),
                 mailboxes: vec![MailboxSummary {

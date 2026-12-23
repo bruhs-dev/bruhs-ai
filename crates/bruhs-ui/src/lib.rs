@@ -77,6 +77,7 @@ pub mod snooze;
 pub mod spinner;
 #[cfg(feature = "gpui")]
 pub mod stepper;
+pub mod stylesheet;
 #[cfg(feature = "gpui")]
 pub mod switch;
 #[cfg(feature = "gpui")]
@@ -93,7 +94,6 @@ pub mod tokens;
 pub mod tooltip;
 #[cfg(feature = "gpui")]
 pub mod touch;
-#[cfg(feature = "gpui")]
 pub mod zoom;
 
 #[cfg(feature = "gpui")]

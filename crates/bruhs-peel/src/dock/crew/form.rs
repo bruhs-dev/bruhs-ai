@@ -6,6 +6,8 @@ pub(super) struct Review {
     pub title: &'static str,
     pub summary: TextSnapshot,
     pub command: ReactiveCommand,
+    #[cfg(target_os = "macos")]
+    pub follow_up: Vec<(BruhSettings, ReactiveCommand)>,
 }
 
 impl Review {
@@ -16,6 +18,8 @@ impl Review {
             title,
             summary: text.snapshot().start_at_top(true),
             command,
+            #[cfg(target_os = "macos")]
+            follow_up: Vec::new(),
         }
     }
 }
@@ -31,6 +35,8 @@ pub(super) struct Form {
     pub choices: Vec<String>,
     pub dirty: bool,
     pub discarding: bool,
+    #[cfg(target_os = "macos")]
+    pub profile: Option<create::Profile>,
 }
 
 impl Crew {
@@ -67,6 +73,10 @@ impl Crew {
                 model.clone_from(&agent.model);
                 path.clone_from(&agent.project_path);
             }
+            #[cfg(target_os = "macos")]
+            if !new && vault_ready(self.snapshot.protocol) {
+                create::vault::request(host.clone(), self.rev, cx);
+            }
             let check = path.clone();
             let agent = id.clone();
             let rev = self.rev;
@@ -88,6 +98,13 @@ impl Crew {
             choices: Vec::new(),
             dirty: false,
             discarding: false,
+            #[cfg(target_os = "macos")]
+            profile: if room || new {
+                None
+            } else {
+                self.bruh()
+                    .map(|state| create::Profile::existing(state, self.snapshot.protocol))
+            },
         });
         cx.focus("crew-name");
     }
@@ -123,6 +140,14 @@ impl Crew {
                 format!("{name}\n\nMembers\n{members}\n\nLead\n{lead}"),
                 command,
             ));
+        }
+        #[cfg(target_os = "macos")]
+        if let Some(create) = &form.profile {
+            return if form.new {
+                create.review(form, name)
+            } else {
+                create.settings_review(self, form, name)
+            };
         }
         if form.instructions.trim().is_empty() {
             return Err("Describe the bruh’s job.");
@@ -218,6 +243,26 @@ impl Crew {
         }
         if matches!(intent, Intent::Save) {
             return self.save_review();
+        }
+        if matches!(intent, Intent::ResumeAll) {
+            let paused: Vec<_> = self
+                .snapshot
+                .bruhs
+                .iter()
+                .filter(|b| b.status == BruhStatus::Paused)
+                .map(|b| b.name.as_str())
+                .collect();
+            if paused.is_empty() {
+                return Err(unavailable);
+            }
+            return Ok(Review::new(
+                "Resume all",
+                format!(
+                    "Allow these paused bruhs to work again.\n\n{}",
+                    paused.join(", ")
+                ),
+                ResumeAll,
+            ));
         }
         if matches!(intent, Intent::StopAll) && !self.snapshot.bruhs.is_empty() {
             let names = self
@@ -386,8 +431,10 @@ impl Crew {
             Err(e) => self.error = Some(e.into()),
         }
     }
-    fn close(&mut self, cx: &mut Context<Action>) {
+    pub(super) fn close(&mut self, cx: &mut Context<Action>) {
         cx.cancel(MODELS);
+        #[cfg(target_os = "macos")]
+        cx.cancel(create::vault::READ_VAULT);
         self.review = None;
         self.form = None;
         self.dialog_error = None;
@@ -453,6 +500,24 @@ impl Crew {
             }
             return;
         }
+        #[cfg(target_os = "macos")]
+        if let Some(form) = self.form.as_mut().filter(|f| !f.new) {
+            if let Some(profile) = form.profile.as_mut() {
+                match event {
+                    Edit::VaultReady(rev, result) if rev == self.rev => {
+                        profile.grants.receive(&form.id, result);
+                        return;
+                    }
+                    Edit::RetryVault
+                        if self.review.is_none() && !form.discarding && profile.grants.retry() =>
+                    {
+                        create::vault::request(host, self.rev, cx);
+                        return;
+                    }
+                    _ => {}
+                }
+            }
+        }
         if self.review.is_some() {
             match event {
                 Edit::Cancel => {
@@ -472,13 +537,41 @@ impl Crew {
                         return;
                     };
                     let command = review.command.clone();
+                    #[cfg(target_os = "macos")]
+                    let follow_up = review.follow_up.clone();
+                    #[cfg(target_os = "macos")]
+                    let listing = self
+                        .form
+                        .as_ref()
+                        .and_then(|form| form.profile.as_ref())
+                        .and_then(create::Profile::reviewed_entries);
                     let state = self.snapshot.clone();
                     let rev = self.rev;
                     self.saving = cx.submit(SAVE, move || {
-                        edit(Edit::Saved(
-                            rev,
-                            service::commit(host.as_ref(), &state, command),
-                        ))
+                        #[cfg(target_os="macos")]
+                        if let ReactiveCommand::SetVault{agent_id,entries}=command{
+                            let result=current_settings(&state,&agent_id).ok_or_else(||"This bruh was removed.".to_owned()).and_then(|expected|create::vault::save(host.as_ref(),&state,&expected,&agent_id,entries,listing.as_deref()));
+                            return edit(Edit::Saved(rev,result))
+                        }
+                        let result = service::commit(host.as_ref(), &state, command);
+                        #[cfg(target_os = "macos")]
+                        let result = result.and_then(|fresh| {
+                            follow_up
+                                .into_iter()
+                                .try_fold(fresh, |snapshot, (expected, next)| {
+                                    if let ReactiveCommand::SetVault{agent_id,entries}=next {
+                                        return create::vault::save(host.as_ref(),&state,&expected,&agent_id,entries,listing.as_deref()).map_err(|_| "Earlier changes were saved. Couldn’t confirm Vault access. Refresh before trying again.".to_owned())
+                                    }
+                                    service::finish_settings(
+                                        host.as_ref(),
+                                        &state,
+                                        &snapshot,
+                                        &expected,
+                                        next,
+                                    )
+                                })
+                        });
+                        edit(Edit::Saved(rev, result))
                     });
                 }
                 _ => {}
@@ -486,11 +579,29 @@ impl Crew {
             return;
         }
         let Some(form) = &mut self.form else { return };
+        #[cfg(target_os = "macos")]
+        if let Edit::Profile(change) = event {
+            if !form.discarding && create::apply(form, change, cx) {
+                self.dialog_error = None;
+            }
+            return;
+        }
+        #[cfg(target_os = "macos")]
+        if matches!(event, Edit::Cancel) && form.profile.as_ref().is_some_and(|c| c.open.is_some())
+        {
+            create::apply(form, create::Change::Expand(None), cx);
+            return;
+        }
         match event {
             Edit::Models(id, result) if id == self.rev => match result {
                 Ok(choices) => {
                     form.choices = Arc::unwrap_or_clone(choices);
-                    if form.new {
+                    if form.new && form.model.is_empty() {
+                        #[cfg(target_os = "macos")]
+                        if form.profile.is_some() {
+                            form.model = create::default_model(form);
+                            return;
+                        }
                         form.model.clone_from(&form.choices[0]);
                     }
                 }
@@ -537,6 +648,10 @@ impl Crew {
                             .position(|id| id == &form.model)
                             .map_or(0, |i| (i + 1) % form.choices.len());
                         form.model.clone_from(&form.choices[i]);
+                        #[cfg(target_os = "macos")]
+                        if let Some(create) = form.profile.as_mut() {
+                            create.effort = None;
+                        }
                     }
                     _ => return,
                 }

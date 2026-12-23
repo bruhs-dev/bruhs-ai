@@ -161,8 +161,10 @@ fn editor_glyph_click_keeps_selection_across_an_emoji_and_a_line_break() {
             change_at: None,
             header: None,
             caret_guard: None,
+            cursor: None,
             arrows: None,
             submit: None,
+            blur: None,
         },
     )
     .unwrap();

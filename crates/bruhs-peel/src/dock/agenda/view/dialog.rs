@@ -1,7 +1,12 @@
 use super::*;
 use peel::{document, editor, TextBuffer};
 impl Agenda {
-    pub(in crate::dock) fn dialog(&self, bounds: Rect, writable: bool) -> Option<Dialog<Action>> {
+    pub(in crate::dock) fn dialog(
+        &self,
+        bounds: Rect,
+        writable: bool,
+        sidebar: &Sidebar,
+    ) -> Option<Dialog<Action>> {
         if let Some(dialog) = self.link.dialog(bounds) {
             return Some(dialog);
         }
@@ -29,7 +34,7 @@ impl Agenda {
                         button("calendar-drawer-close", "Close", close.clone()).width(76),
                     ])
                     .height(32),
-                    self.rail.view(self, bounds.height - 32.),
+                    sidebar.calendar_panel(bounds, bounds.height - 32.),
                 ])
                 .background(appearance::theme().surface),
                 dismiss: close,
@@ -37,6 +42,11 @@ impl Agenda {
         }
         let form = self.form.as_ref()?;
         if let Form::Event(f) = form {
+            if !self.confirm {
+                if let Some(card) = f.preview() {
+                    return Some(card.dialog(self, bounds, sidebar.panel.service.is_some()));
+                }
+            }
             if let Some(anchor) = f.quick {
                 return Some(f.quick_dialog(bounds, anchor, self.error));
             }

@@ -1,4 +1,5 @@
 use super::*;
+mod commands;
 
 define_class!(
     // SAFETY: NSTableView creates and reuses cells on the main thread.
@@ -36,6 +37,7 @@ pub(super) fn render(
     let key = match (item.checked, palette) {
         (Some(_), Some(_)) => objc2_foundation::ns_string!("PeelStyledCheckTemplate"),
         (Some(_), None) => objc2_foundation::ns_string!("PeelCheckTemplate"),
+        _ if item.cell_commands.is_some() => objc2_foundation::ns_string!("PeelTemplateButtons"),
         _ => objc2_foundation::ns_string!("PeelTemplateCell"),
     };
     let mtm = table.mtm();
@@ -115,7 +117,7 @@ pub(super) fn render(
         height,
         ..Default::default()
     };
-    let content = populate(cell, layout, bounds, theme, old)?;
+    let content = populate(cell, layout, bounds, theme, old, Some((target, item)))?;
     let Some(shell) = shell else {
         return Some(content);
     };
@@ -147,7 +149,7 @@ pub(super) fn tooltip(
         height: frame.size.height,
         ..Default::default()
     };
-    populate(cell, tip.content, bounds, theme, std::iter::empty())
+    populate(cell, tip.content, bounds, theme, std::iter::empty(), None)
 }
 
 fn populate(
@@ -156,19 +158,22 @@ fn populate(
     bounds: crate::Rect,
     theme: Theme,
     mut old: impl Iterator<Item = Retained<NSView>>,
+    row: Option<(&Target, &crate::Item)>,
 ) -> Option<Retained<NSView>> {
     let mtm = cell.mtm();
     let height = bounds.height;
     let mut fills = cell.ivars().borrow_mut();
     fills.clear();
     let mut supported = true;
+    let mut buttons = commands::Buttons::new(row);
     layout.place(
         bounds,
         &mut fills,
         None,
         Default::default(),
         &mut Vec::new(),
-        &mut |_, control, b, _| {
+        &mut |key, control, b, _| {
+            buttons.visit(key, b);
             let Control::Label {
                 text,
                 style: hints,
@@ -292,6 +297,7 @@ fn populate(
     for view in old {
         view.removeFromSuperview();
     }
+    buttons.mount(&cell);
     cell.setNeedsDisplay(true);
     supported.then(|| cell.into_super())
 }

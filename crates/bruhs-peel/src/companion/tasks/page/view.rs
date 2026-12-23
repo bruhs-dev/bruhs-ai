@@ -1,5 +1,8 @@
+use super::super::style::Style;
 use super::*;
+use crate::{appearance::wrapped_lines, companion::phone::display};
 use bruhs_models::secrets::review_text;
+use peel::TextStyle;
 use peel::{
     button, column, document, editor, heading, label, list_box, row, ControlStyle, Item, Rows,
     TextBuffer,
@@ -28,7 +31,16 @@ fn notice(key: peel::Key, message: impl Into<peel::Caption>) -> View<Action> {
 }
 
 impl Board {
+    #[cfg(test)]
     pub(crate) fn view(&self, bounds: Rect) -> View<Action> {
+        self.view_for_mode(bounds, Default::default())
+    }
+
+    pub(crate) fn view_for_mode(
+        &self,
+        bounds: Rect,
+        mode: bruhs_ui::tokens::ThemeMode,
+    ) -> View<Action> {
         let root = self.selected.is_none() && self.form.is_none();
         let title = if root {
             "Tasks"
@@ -39,6 +51,9 @@ impl Board {
         } else {
             "Task"
         };
+        if cfg!(target_os = "ios") || bounds.height < 400. {
+            return self.mobile(bounds, mode, title, root);
+        }
         let idle = self.foreground && !self.busy();
         let mut body = vec![row([
             button(
@@ -50,7 +65,7 @@ impl Board {
             .width(if root { 108 } else { 64 }),
             heading("tasks-header", title),
             button("tasks-refresh", "Refresh", action(Edit::Refresh))
-                .enabled(idle)
+                .enabled(idle && self.job.is_none())
                 .width(80),
         ])
         .height(44)
@@ -89,9 +104,9 @@ impl Board {
             body.push(form.view(self.writable() && self.state.snapshot.can_control));
         } else if let Some(task) = self.task() {
             if let Some(index) = self.review {
-                body.push(self.approval(task, index));
+                body.push(self.approval(task, index, None));
             } else {
-                body.push(self.detail(task, bounds));
+                body.push(self.detail(task, bounds, None));
             }
         } else {
             body.push(label("tasks-host", &self.name).height(28));
@@ -106,12 +121,7 @@ impl Board {
             if snapshot.tasks.is_empty() {
                 body.push(label("empty-tasks", "No tasks"));
             } else {
-                let rows = Rows::new(
-                    (0u64..)
-                        .zip(&snapshot.tasks)
-                        .map(|(i, t)| Item::new(i, &*t.title).detail(status(t.state))),
-                )
-                .expect("distinct task rows");
+                let rows = self.rows();
                 body.push(
                     list_box("tasks-list", "Tasks", rows, |index| {
                         action(Edit::Open(index))
@@ -123,6 +133,21 @@ impl Board {
         column(body).gap(6).padding(12)
     }
 
+    pub(super) fn rows(&self) -> Rows {
+        Rows::new(
+            self.state
+                .snapshot
+                .tasks
+                .iter()
+                .enumerate()
+                .map(|(index, task)| {
+                    Item::new(self.row_base.wrapping_add(index as u64), &*task.title)
+                        .detail(status(task.state))
+                }),
+        )
+        .expect("distinct task rows")
+    }
+
     fn control(
         &self,
         task: &Task,
@@ -130,6 +155,7 @@ impl Board {
         title: &'static str,
         op: Operation,
         ready: bool,
+        style: Option<&Style>,
     ) -> View<Action> {
         let submit = Submission {
             snapshot: self.state.snapshot.clone(),
@@ -139,22 +165,35 @@ impl Board {
         let control = button(key, title, action(Edit::Submit(submit)))
             .height(44)
             .enabled(ready && self.writable());
+        let control = if let Some(s) = style {
+            let primary = matches!(op, Operation::Send | Operation::Propose);
+            let width = if matches!(op, Operation::Decide(..)) {
+                (s.width / 2).saturating_sub(4)
+            } else {
+                s.width
+            };
+            s.action(control, title, primary, ready && self.writable(), width)
+        } else {
+            control
+        };
         if let Operation::Decide(index, _) = op {
             let tool = review_text(&task.approvals[index].tool);
-            control.control_style(ControlStyle {
-                accessibility_label: Some(format!(
-                    "{title} {tool}, request {} of {}",
-                    index + 1,
-                    task.approvals.len()
-                )),
-                ..Default::default()
-            })
+            control.accessibility(format!(
+                "{title} {tool}, request {} of {}",
+                index + 1,
+                task.approvals.len()
+            ))
         } else {
             control
         }
     }
 
-    fn approval(&self, task: &Task, index: usize) -> View<Action> {
+    pub(super) fn approval(
+        &self,
+        task: &Task,
+        index: usize,
+        style: Option<&Style>,
+    ) -> View<Action> {
         let approval = &task.approvals[index];
         let count = task.approvals.len();
         let mut text = TextBuffer::default();
@@ -175,32 +214,44 @@ impl Board {
                 .filter(|a| a.id == approval.id)
                 .count()
                 == 1;
+        let height = display(32).max(44);
         let mut controls = vec![
-            heading("task-title", &task.title).height(32),
-            label(
+            task_title(task, style),
+            caption(
                 "task-request-count",
                 format!("Request {} of {count}", index + 1),
+                style,
+            ),
+            document(
+                "task-request",
+                "Tool and input",
+                text.snapshot().start_at_top(true),
             )
-            .height(24),
-            document("task-request", "Tool and input", text.snapshot()),
+            .height(display(146)),
         ];
         if count > 1 {
+            let step = |key, title: &'static str, next, allowed| {
+                let enabled = allowed && !self.busy();
+                let view = button(key, title, action(Edit::Review(next))).enabled(enabled);
+                match style {
+                    Some(s) => {
+                        s.action(view, title, false, enabled, (s.width / 2).saturating_sub(4))
+                    }
+                    None => view,
+                }
+            };
             controls.push(
                 row([
-                    button(
+                    step(
                         "task-previous-approval",
                         "Previous",
-                        action(Edit::Review(index.saturating_sub(1))),
-                    )
-                    .enabled(index > 0 && !self.busy()),
-                    button(
-                        "task-next-approval",
-                        "Next",
-                        action(Edit::Review(index + 1)),
-                    )
-                    .enabled(index + 1 < count && !self.busy()),
+                        index.saturating_sub(1),
+                        index > 0,
+                    ),
+                    step("task-next-approval", "Next", index + 1, index + 1 < count),
                 ])
-                .height(44),
+                .gap(8)
+                .height(height),
             );
         }
         if valid {
@@ -212,6 +263,7 @@ impl Board {
                         "Deny",
                         Operation::Decide(index, false),
                         true,
+                        style,
                     ),
                     self.control(
                         task,
@@ -219,9 +271,11 @@ impl Board {
                         "Approve",
                         Operation::Decide(index, true),
                         true,
+                        style,
                     ),
                 ])
-                .height(44),
+                .gap(8)
+                .height(height),
             );
         } else {
             controls.push(notice(
@@ -229,17 +283,31 @@ impl Board {
                 "This request is ambiguous. Review it on the host.",
             ));
         }
-        column(controls).gap(6).scroll_y("task-approval", 300)
+        column(controls)
+            .gap(8)
+            .scroll_y_fit("task-approval")
+            .scroll_label("Review request")
     }
 
-    fn detail(&self, task: &Task, bounds: Rect) -> View<Action> {
+    pub(super) fn detail(&self, task: &Task, bounds: Rect, style: Option<&Style>) -> View<Action> {
         let owner = self.state.snapshot.can_control;
         let history = self.history.get_or_init(|| {
             let mut text = TextBuffer::default();
             for message in &task.messages {
                 text.push(&review_text(&message.role));
                 text.push("\n");
-                text.push(&message.text);
+                if let Some(s) = style {
+                    text.push_styled(
+                        &message.text,
+                        TextStyle {
+                            font: s.body.font,
+                            size: 15,
+                            ..Default::default()
+                        },
+                    );
+                } else {
+                    text.push(&message.text);
+                }
                 text.push("\n\n");
             }
             text.push(&task.live_output);
@@ -247,27 +315,43 @@ impl Board {
                 text.push("\n");
                 text.push(error);
             }
-            text.snapshot()
+            text.snapshot().start_at_top(true)
         });
         let mut controls = vec![
-            heading("task-title", &task.title).height(32),
-            label("task-status", status(task.state)).height(24),
+            task_title(task, style),
+            caption("task-status", status(task.state).into(), style),
         ];
-        if owner && !task.approvals.is_empty() {
-            controls.push(
-                button(
-                    "task-review",
-                    format!("Review approvals ({})", task.approvals.len()),
-                    action(Edit::Review(0)),
-                )
+        let review = || {
+            let title = format!("Review approvals ({})", task.approvals.len());
+            let view = button("task-review", title.as_str(), action(Edit::Review(0)))
                 .height(44)
-                .enabled(!self.busy()),
-            );
+                .enabled(!self.busy());
+            match style {
+                Some(s) => s.action(view, &title, false, !self.busy(), s.width),
+                None => view,
+            }
+        };
+        let approvals = owner && !task.approvals.is_empty();
+        if approvals && style.is_none() {
+            controls.push(review());
         }
-        controls.push(document("task-history", "Task history", history.clone()).flex_basis(148));
+        let document = document("task-history", "Task history", history.clone());
+        if let Some(s) = style {
+            controls.push(
+                document
+                    .height(history_height(task, s.width))
+                    .control_style(ControlStyle {
+                        fill: Some(s.theme.window),
+                        text_padding: Some((0, 0)),
+                        ..Default::default()
+                    }),
+            );
+        } else {
+            controls.push(document.flex_basis(148));
+        }
         let draft = self.draft(task);
-        controls.push(if self.busy() || !self.foreground {
-            label("task-current-draft", draft).height(76)
+        let field = if self.busy() || !self.foreground {
+            label("task-current-draft", draft)
         } else {
             editor(
                 "task-draft",
@@ -276,52 +360,59 @@ impl Board {
                 draft,
                 |text| action(Edit::Draft(text)),
             )
-            .height(76)
+        };
+        controls.push(if let Some(s) = style {
+            field.height(display(32).max(44)).control_style(s.field())
+        } else {
+            field.height(76)
         });
         let filled = !draft.trim().is_empty();
+        let command = |key, name, op, ready| self.control(task, key, name, op, ready, style);
         if !owner {
-            controls.push(self.control(
-                task,
+            controls.push(command(
                 "task-propose",
                 "Submit proposal",
                 Operation::Propose,
                 filled,
             ));
         } else {
-            controls.push(self.control(task, "task-send", "Send message", Operation::Send, filled));
-            controls.push(self.control(
-                task,
+            controls.push(command(
+                "task-send",
+                "Send message",
+                Operation::Send,
+                filled,
+            ));
+            if approvals && style.is_some() {
+                controls.push(review());
+            }
+            controls.push(command(
                 "task-side",
                 "Ask side question",
                 Operation::Side,
                 filled,
             ));
-            controls.push(self.control(
-                task,
+            controls.push(command(
                 "task-verify",
                 "Verify work",
                 Operation::Verify,
                 true,
             ));
             if active(task) {
-                controls.push(self.control(
-                    task,
+                controls.push(command(
                     "task-cancel",
                     "Stop task and children",
                     Operation::Cancel,
                     true,
                 ));
             } else {
-                controls.push(self.control(
-                    task,
+                controls.push(command(
                     "task-resume",
                     "Resume at reported reset",
                     Operation::Resume,
                     true,
                 ));
                 if task.parent_id.is_some() {
-                    controls.push(self.control(
-                        task,
+                    controls.push(command(
                         "task-bring-back",
                         "Bring back answer",
                         Operation::BringBack,
@@ -329,6 +420,12 @@ impl Board {
                     ));
                 }
             }
+        }
+        if style.is_some() {
+            return column(controls)
+                .gap(12)
+                .scroll_y_fit("task-details")
+                .scroll_label("Task details");
         }
         let min_height = if owner { 552 } else { 374 };
         let body = column(controls).gap(6);
@@ -338,4 +435,58 @@ impl Board {
             body
         }
     }
+}
+
+fn task_title(task: &Task, style: Option<&Style>) -> View<Action> {
+    let title = heading("task-title", &task.title);
+    let Some(s) = style else {
+        return title.height(32);
+    };
+    let size = display(22);
+    let lines = wrapped_lines(&task.title, f64::from(s.width), f64::from(size) * 0.65).clamp(1, 4);
+    title
+        .height(lines * size * 3 / 2)
+        .control_style(ControlStyle {
+            text: TextStyle { size, ..s.strong },
+            cell_lines: Some(4),
+            wrap_label: true,
+            ..Default::default()
+        })
+}
+fn caption(key: peel::Key, value: String, style: Option<&Style>) -> View<Action> {
+    let view = label(key, value);
+    if let Some(s) = style {
+        view.height(display(21)).control_style(ControlStyle {
+            text: s.muted,
+            ..Default::default()
+        })
+    } else {
+        view.height(24)
+    }
+}
+fn history_height(task: &Task, width: u16) -> u16 {
+    let mut lines = 0u16;
+    let count = |text: &str| {
+        if text.len() > 1024 {
+            return 14u16;
+        }
+        text.lines()
+            .take(14)
+            .map(|line| {
+                wrapped_lines(
+                    line,
+                    f64::from(width.saturating_sub(8)),
+                    f64::from(display(15)) * 0.61,
+                )
+            })
+            .fold(0u16, u16::saturating_add)
+    };
+    for m in task.messages.iter().take(14) {
+        lines = lines.saturating_add(2).saturating_add(count(&m.text));
+    }
+    lines = lines.saturating_add(count(&task.live_output));
+    if let Some(error) = &task.error {
+        lines = lines.saturating_add(count(error));
+    }
+    lines.clamp(2, 14) * display(19) + 4
 }

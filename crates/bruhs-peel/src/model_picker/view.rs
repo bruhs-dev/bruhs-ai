@@ -1,4 +1,5 @@
 use super::*;
+use bruhs_models::num::ToIntSaturating;
 
 impl Sidebar {
     pub(crate) fn model_controls(
@@ -23,7 +24,7 @@ impl Sidebar {
             budget >= 210. || (compact_chips && (bars.is_some() || label.chars().count() <= 5))
         });
         let width = if compact_chips && effort.is_some() {
-            78
+            budget.to_u16_saturating()
         } else if budget >= 270. {
             164
         } else if budget >= 210. {
@@ -65,7 +66,11 @@ impl Sidebar {
             }
         });
         let width = if fitted {
-            let limit = width.min(220 - effort_width);
+            let limit = if compact_chips && effort.is_some() {
+                width.saturating_sub(effort_width).max(44)
+            } else {
+                width.min(220 - effort_width)
+            };
             bruhs_ui::controls::Controls::small_width(caption, true)
                 .saturating_add(2)
                 .clamp(44, limit)

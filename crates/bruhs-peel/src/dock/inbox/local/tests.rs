@@ -442,3 +442,604 @@ fn dispatch_inbox_and_knowledge_respect_availability_and_keep_the_chat_draft() {
     assert_eq!(ui.take_focus(), Some("draft"));
     assert_eq!(ui.model().threads[&ui.model().current].draft, "Unsent");
 }
+
+#[test]
+fn local_inbox_opens_the_linked_profile_and_returns_to_the_saved_reply() {
+    let dir = bruhs_os::temp::tempdir().unwrap();
+    let path = dir.path().join("desktop.json");
+    let person = PersonProfile {
+        aliases: vec!["orchard team".into()],
+        ..PersonProfile::new("Ada")
+    };
+    let mut conversation = row("source");
+    conversation.link_person(Some(person.id.clone()));
+    fs::write(&path,json!({"threads":[],"people_cache":{"records":[PersonProfile::new("Ada"),person]},"inbox_conversations":[conversation],"future":{"keep":true}}).to_string()).unwrap();
+    let mut ui = open(&path, true);
+    assert!(ui.input(QUERY, Input::Edit("orchard".into())));
+    select(&mut ui, 0);
+    let button = "local-open-person";
+    assert!(
+        ui.node(button).is_some(),
+        "The linked conversation omitted Open in People"
+    );
+    assert!(ui.input(REPLY, Input::Edit("Plan tomorrow".into())));
+    activate(&mut ui, button);
+    assert_eq!(ui.take_focus(), Some("people-profile"));
+    let Control::Document { text, .. } = &ui.node("people-profile").unwrap().control else {
+        panic!("Expected profile document")
+    };
+    assert!(text.text().contains("orchard team"));
+    let disk = read(&path);
+    assert_eq!(disk["future"]["keep"], true);
+    assert_eq!(
+        disk["inbox_conversations"][0]["messages"][1]["send_state"],
+        "draft"
+    );
+    assert_eq!(
+        disk["inbox_conversations"][0]["messages"][1]["body"],
+        "Plan tomorrow"
+    );
+    activate(&mut ui, "people-return-inbox");
+    assert_eq!(local(&ui).selected.as_deref(), Some("source"));
+    assert_eq!(local(&ui).query, "orchard");
+    assert_eq!(local(&ui).reply, "Plan tomorrow");
+    assert_eq!(ui.take_focus(), Some(button));
+    assert_eq!(read(&path), disk);
+}
+
+#[test]
+fn local_inbox_refuses_a_changed_link_before_opening_a_read_only_profile() {
+    let dir = bruhs_os::temp::tempdir().unwrap();
+    let path = dir.path().join("desktop.json");
+    let person = PersonProfile::new("Ada");
+    let mut conversation = row("source");
+    conversation.link_person(Some(person.id.clone()));
+    let mut disk = json!({"threads":[],"people_cache":{"records":[person]},"inbox_conversations":[conversation]});
+    fs::write(&path, disk.to_string()).unwrap();
+    let mut ui = open(&path, false);
+    select(&mut ui, 0);
+    let button = "local-open-person";
+    assert!(
+        ui.node(button).is_some(),
+        "Read-only conversations hid their linked person"
+    );
+    assert!(ui.node("local-person").is_none());
+    disk["inbox_conversations"][0]["participants"][0]["person_id"] = Value::Null;
+    fs::write(&path, disk.to_string()).unwrap();
+    activate(&mut ui, button);
+    assert!(ui.node("people-profile").is_none());
+    assert!(ui.node("local-error").is_some());
+    assert_eq!(read(&path), disk);
+}
+
+#[test]
+fn local_inbox_read_only_profile_never_reopens_a_replaced_conversation() {
+    let dir = bruhs_os::temp::tempdir().unwrap();
+    let path = dir.path().join("desktop.json");
+    let person = PersonProfile::new("Ada");
+    let mut conversation = row("source");
+    conversation.link_person(Some(person.id.clone()));
+    let mut disk = json!({"threads":[],"people_cache":{"records":[person]},"inbox_conversations":[conversation]});
+    fs::write(&path, disk.to_string()).unwrap();
+    let mut ui = open(&path, false);
+    select(&mut ui, 0);
+    activate(&mut ui, "local-open-person");
+    assert_eq!(ui.take_focus(), Some("people-profile"));
+    assert_eq!(read(&path), disk);
+    disk["inbox_conversations"][0]["subject"] = json!("Replacement");
+    fs::write(&path, disk.to_string()).unwrap();
+    activate(&mut ui, "people-return-inbox");
+    assert!(ui.node("local-transcript").is_none());
+    assert!(ui.node("local-error").is_some());
+    assert_eq!(ui.take_focus(), Some(QUERY));
+    assert_eq!(read(&path), disk);
+}
+
+#[test]
+fn local_inbox_person_lookup_keeps_the_reply_if_the_conversation_changed() {
+    let dir = bruhs_os::temp::tempdir().unwrap();
+    let path = dir.path().join("desktop.json");
+    let person = PersonProfile::new("Ada");
+    let mut conversation = row("source");
+    conversation.link_person(Some(person.id.clone()));
+    let mut disk = json!({"threads":[],"people_cache":{"records":[person]},"inbox_conversations":[conversation]});
+    fs::write(&path, disk.to_string()).unwrap();
+    let mut ui = open(&path, true);
+    select(&mut ui, 0);
+    assert!(ui.input(REPLY, Input::Edit("Keep my words".into())));
+    disk["inbox_conversations"][0]["subject"] = json!("Another writer");
+    fs::write(&path, disk.to_string()).unwrap();
+    activate(&mut ui, "local-open-person");
+    assert!(ui.node("people-profile").is_none());
+    assert!(ui.node("local-error").is_some());
+    assert_eq!(ui.take_focus(), Some(REPLY));
+    assert_eq!(local(&ui).reply, "Keep my words");
+    assert_eq!(read(&path), disk);
+}
+
+#[test]
+fn local_inbox_split_filters_leave_the_reader_and_unsaved_reply_intact() {
+    let dir = bruhs_os::temp::tempdir().unwrap();
+    let path = dir.path().join("desktop.json");
+    let mut second = row("two");
+    second.account_label = "Zed".into();
+    second.subject = "Raspberry".into();
+    second.mark_read(false);
+    fs::write(
+        &path,
+        json!({"threads":[],"inbox_conversations":[row("one"),second]}).to_string(),
+    )
+    .unwrap();
+    let mut ui = open(&path, true);
+    select(&mut ui, 0);
+    assert_eq!(local(&ui).selected.as_deref(), Some("one"));
+    assert!(ui.input(REPLY, Input::Edit("First draft".into())));
+    assert!(
+        ui.node(QUERY).is_some(),
+        "Opening a local conversation hid search"
+    );
+    assert!(ui
+        .node("local-participants")
+        .unwrap()
+        .control
+        .name()
+        .contains("ada@example.test"));
+    assert_eq!(
+        local(&ui).account_rows.items()[1].trailing.as_deref(),
+        Some("1")
+    );
+    let stale = local(&ui).rows.items()[1].id;
+    assert!(ui.input(QUERY, Input::Edit("raspberry".into())));
+    assert_eq!(local(&ui).ids, ["two"]);
+    activate(&mut ui, "local-unread");
+    let first = local(&ui).account_rows.items()[1].id;
+    assert!(ui.input("local-accounts", Input::Open(first)));
+    assert!(ui.node("local-empty").is_some());
+    ui.dispatch(command(Command::Open(stale)));
+    assert_eq!(local(&ui).selected.as_deref(), Some("one"));
+    assert_eq!(local(&ui).reply, "First draft");
+    assert_eq!(
+        read(&path)["inbox_conversations"][0]["messages"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    let all = local(&ui).account_rows.items()[0].id;
+    assert!(ui.input("local-accounts", Input::Open(all)));
+    let next = local(&ui).rows.items()[0].id;
+    assert!(ui.input("local-neighbours", Input::Open(next)));
+    settle(&mut ui);
+    assert_eq!(local(&ui).selected.as_deref(), Some("two"));
+    assert!(local(&ui).ids.is_empty());
+    assert_eq!(
+        read(&path)["inbox_conversations"][0]["messages"][1]["body"],
+        "First draft"
+    );
+    activate(&mut ui, BACK);
+    assert_eq!(local(&ui).query, "raspberry");
+    assert_eq!(ui.take_focus(), Some(QUERY));
+}
+
+#[test]
+fn local_inbox_split_paging_keeps_read_only_conversation_across_resizes() {
+    let dir = bruhs_os::temp::tempdir().unwrap();
+    let path = dir.path().join("desktop.json");
+    let items = (0..=INBOX_PAGE_SIZE)
+        .map(|i| row(&format!("{i:03}")))
+        .collect::<Vec<_>>();
+    let bytes = json!({"threads":[],"inbox_conversations":items}).to_string();
+    fs::write(&path, &bytes).unwrap();
+    let mut ui = open(&path, false);
+    select(&mut ui, 0);
+    assert!(
+        ui.node("local-next").is_some(),
+        "A read-only conversation hid pagination"
+    );
+    activate(&mut ui, "local-next");
+    assert_eq!(local(&ui).ids, ["100"]);
+    assert_eq!(ui.take_focus(), Some("local-neighbours"));
+    assert_eq!(local(&ui).selected.as_deref(), Some("000"));
+    ui.resize(390., 690.);
+    assert!(ui.node(QUERY).is_none());
+    assert!(ui.node("local-transcript").is_some());
+    ui.resize(1280., 900.);
+    assert!(ui.node("local-prev").is_some());
+    activate(&mut ui, "local-prev");
+    assert_eq!(local(&ui).page, 0);
+    assert!(ui.node("local-import").is_none());
+    assert!(ui.node(REPLY).is_none());
+    activate(&mut ui, "local-all");
+    assert_eq!(local(&ui).filter, InboxFilter::All);
+    assert_eq!(fs::read_to_string(path).unwrap(), bytes);
+}
+
+#[test]
+fn local_inbox_split_destinations_wait_for_a_checked_draft_save() {
+    for destination in ["local-import", "local-connected"] {
+        let dir = bruhs_os::temp::tempdir().unwrap();
+        let path = dir.path().join("desktop.json");
+        let mut first = row("one");
+        fs::write(
+            &path,
+            json!({"threads":[],"inbox_conversations":[first]}).to_string(),
+        )
+        .unwrap();
+        let mut app = sidebar(&path, true);
+        let calls = std::rc::Rc::new(std::cell::Cell::new(0));
+        let requests = calls.clone();
+        app.dock.inbox.service = Some(InboxService::new(move |request| {
+            assert_eq!(request, InboxRequest::Mailboxes);
+            requests.set(requests.get() + 1);
+            async { InboxData::default() }
+        }));
+        let mut ui = Session::new(app, 1160., 750.);
+        ui.take_requests();
+        launch(&mut ui);
+        select(&mut ui, 0);
+        assert!(
+            ui.node(destination).is_some(),
+            "The split reader hid a destination"
+        );
+        assert!(ui.input(REPLY, Input::Edit("Unpublished".into())));
+        first.upsert_draft("Concurrent edit", 30);
+        let changed = json!({"threads":[],"inbox_conversations":[first]}).to_string();
+        fs::write(&path, &changed).unwrap();
+        activate(&mut ui, destination);
+        ui.poll_local(|| {});
+        assert_eq!(calls.get(), 0);
+        assert!(ui.node("local-error").is_some());
+        assert_eq!(local(&ui).reply, "Unpublished");
+        assert_eq!(fs::read_to_string(&path).unwrap(), changed);
+        activate(&mut ui, "local-discard");
+        assert!(ui.input(REPLY, Input::Edit("Keep locally".into())));
+        activate(&mut ui, destination);
+        ui.poll_local(|| {});
+        assert_eq!(
+            read(&path)["inbox_conversations"][0]["messages"][1]["body"],
+            "Keep locally"
+        );
+        if destination == "local-import" {
+            assert_eq!(calls.get(), 0);
+            assert!(ui.node("local-from").is_some());
+            assert_eq!(ui.take_focus(), Some("local-from"));
+        } else {
+            assert_eq!(calls.get(), 1);
+            assert!(ui.node("mail-local").is_some());
+        }
+    }
+}
+
+#[test]
+fn local_inbox_empty_actions_restore_search_and_respect_workspace_access() {
+    let dir = bruhs_os::temp::tempdir().unwrap();
+    let path = dir.path().join("desktop.json");
+    fs::write(&path, b"{}").unwrap();
+    let ui = open(&path, false);
+    assert!(ui.node("local-empty-import").is_none());
+    drop(ui);
+    let mut ui = open(&path, true);
+    assert!(
+        ui.node("local-empty-import").is_some(),
+        "An empty Inbox omitted the import action"
+    );
+    activate(&mut ui, "local-empty-import");
+    assert_eq!(ui.take_focus(), Some("local-from"));
+    drop(ui);
+    let bytes = json!({"threads":[],"inbox_conversations":[row("one")]}).to_string();
+    fs::write(&path, &bytes).unwrap();
+    let mut ui = open(&path, false);
+    activate(&mut ui, "local-unread");
+    assert!(ui.input(QUERY, Input::Edit("missing".into())));
+    assert!(ui.node("local-empty-all").is_none());
+    activate(&mut ui, "local-empty-clear");
+    assert_eq!(ui.take_focus(), Some(QUERY));
+    assert_eq!(local(&ui).query, "");
+    assert_eq!(local(&ui).filter, InboxFilter::Unread);
+    activate(&mut ui, "local-empty-all");
+    assert_eq!(ui.take_focus(), Some(LIST));
+    assert_eq!(local(&ui).ids, ["one"]);
+    assert_eq!(local(&ui).filter, InboxFilter::All);
+    assert_eq!(fs::read_to_string(&path).unwrap(), bytes);
+}
+
+#[test]
+fn local_inbox_short_reader_scrolls_without_compressing_reply_or_losing_the_draft() {
+    let dir = bruhs_os::temp::tempdir().unwrap();
+    let path = dir.path().join("desktop.json");
+    fs::write(
+        &path,
+        json!({"threads":[],"inbox_conversations":[row("one")]}).to_string(),
+    )
+    .unwrap();
+    let mut ui = Session::with_scroll_areas(sidebar(&path, true), 1160., 750.);
+    ui.take_requests();
+    launch(&mut ui);
+    select(&mut ui, 0);
+    assert!(ui.input(REPLY, Input::Edit("Water tomorrow".into())));
+    for (width, height) in [(440., 360.), (1160., 380.)] {
+        ui.resize(width, height);
+        let editor = ui.node(REPLY).unwrap();
+        assert!(
+            editor.scroll.is_some(),
+            "A short window left the reply outside a scroll area"
+        );
+        assert!(editor.bounds.height >= 76.);
+        assert!(ui.node("local-transcript").unwrap().bounds.height >= 120.);
+        assert_eq!(ui.node("local-log").unwrap().scroll, editor.scroll);
+        let area = ui
+            .scroll_areas()
+            .iter()
+            .find(|area| Some(area.key) == editor.scroll)
+            .unwrap();
+        assert!(area.content_height > area.viewport.height);
+        assert_eq!(area.label, "Conversation");
+    }
+    ui.resize(1280., 900.);
+    assert!(ui.node(REPLY).unwrap().scroll.is_none());
+    assert_eq!(local(&ui).reply, "Water tomorrow");
+    activate(&mut ui, BACK);
+    assert_eq!(
+        read(&path)["inbox_conversations"][0]["messages"][1]["body"],
+        "Water tomorrow"
+    );
+}
+
+#[test]
+fn local_inbox_message_directions_share_one_selectable_document_across_resizes() {
+    let dir = bruhs_os::temp::tempdir().unwrap();
+    let path = dir.path().join("desktop.json");
+    let mut item = row("one");
+    item.upsert_draft("Arrive at noon 🍐", 3);
+    assert!(item.send_draft(4));
+    item.upsert_draft("Unpublished", 5);
+    fs::write(
+        &path,
+        json!({"threads":[],"inbox_conversations":[item]}).to_string(),
+    )
+    .unwrap();
+    let mut ui = open(&path, true);
+    select(&mut ui, 0);
+    let mut original = None;
+    for width in [1160., 1280., 570.] {
+        ui.resize(width, 750.);
+        let Control::Document { text, .. } = &ui.node("local-transcript").unwrap().control else {
+            panic!("Missing conversation transcript")
+        };
+        let shown = text.text();
+        assert!(!shown.contains("Unpublished"));
+        assert!(shown.contains("Logged locally"));
+        let style = |value: &str| {
+            let at = shown.find(value).unwrap();
+            let layout = text
+                .runs()
+                .into_iter()
+                .find(|run| run.bytes.contains(&at))
+                .and_then(|run| run.paragraph)
+                .expect("Local messages lost their directional bubbles");
+            assert!(matches!(
+                layout.decoration,
+                Some(peel::TextDecoration::Background { .. })
+            ));
+            layout
+        };
+        let received = style("Inspect the orchard");
+        let sent = style("Arrive at noon 🍐");
+        assert!(received.end_inset > received.inset);
+        assert!(sent.inset > sent.end_inset);
+        let first = original.get_or_insert_with(|| text.clone());
+        assert_eq!(shown, first.text());
+        assert!(text.same_document(first));
+    }
+}
+
+#[test]
+fn local_inbox_reader_exposes_important_and_snoozed_state_after_menu_actions() {
+    let dir = bruhs_os::temp::tempdir().unwrap();
+    let path = dir.path().join("desktop.json");
+    fs::write(
+        &path,
+        json!({"threads":[],"inbox_conversations":[row("one")]}).to_string(),
+    )
+    .unwrap();
+    let mut ui = open(&path, true);
+    select(&mut ui, 0);
+    activate(&mut ui, "local-more");
+    activate(&mut ui, "local-important");
+    assert!(
+        ui.node("local-message-state").is_some(),
+        "The reader omitted its saved triage state"
+    );
+    activate(&mut ui, "local-more");
+    activate(&mut ui, "local-snooze");
+    let state = ui.node("local-message-state").unwrap().control.name();
+    assert!(state.contains("Important") && state.contains("Snoozed"));
+    assert!(ui.node("local-empty").is_some());
+    activate(&mut ui, "local-more");
+    activate(&mut ui, "local-snooze");
+    assert_eq!(
+        ui.node("local-message-state").unwrap().control.name(),
+        "Important"
+    );
+}
+
+#[test]
+fn local_inbox_blur_saves_a_draft_without_stealing_search_focus_or_replacing_later_typing() {
+    let dir = bruhs_os::temp::tempdir().unwrap();
+    let path = dir.path().join("desktop.json");
+    fs::write(
+        &path,
+        json!({"threads":[],"inbox_conversations":[row("one")]}).to_string(),
+    )
+    .unwrap();
+    let mut ui = open(&path, true);
+    select(&mut ui, 0);
+    ui.take_focus();
+    assert!(ui.input(REPLY, Input::Edit("First 🍐".into())));
+    assert!(
+        ui.input(REPLY, Input::Blur),
+        "Leaving the editor did not request a local draft save"
+    );
+    ui.set_focus(Some(QUERY));
+    assert!(ui.input(QUERY, Input::Edit("orchard".into())));
+    assert!(ui.input(REPLY, Input::Edit("Second".into())));
+    settle(&mut ui);
+    assert_eq!(ui.take_focus(), None);
+    assert_eq!(local(&ui).query, "orchard");
+    assert_eq!(local(&ui).reply, "Second");
+    let disk = read(&path);
+    let saved = &disk["inbox_conversations"][0]["messages"][1];
+    assert_eq!(saved["body"], "First 🍐");
+    assert_eq!(saved["send_state"], "draft");
+    assert!(ui.input(REPLY, Input::Blur));
+    assert!(ui.input(REPLY, Input::Edit("Third".into())));
+    assert!(ui.input(REPLY, Input::Blur));
+    assert!(ui.input(REPLY, Input::Edit("Fourth".into())));
+    settle(&mut ui);
+    assert_eq!(local(&ui).reply, "Fourth");
+    assert_eq!(
+        read(&path)["inbox_conversations"][0]["messages"][1]["body"],
+        "Third"
+    );
+    assert!(ui.input(REPLY, Input::Blur));
+    drop(ui);
+    assert_eq!(
+        read(&path)["inbox_conversations"][0]["messages"][1]["body"],
+        "Fourth"
+    );
+}
+
+#[test]
+fn local_inbox_blur_preserves_an_immediate_thread_switch_and_logs_only_after_explicit_action() {
+    let dir = bruhs_os::temp::tempdir().unwrap();
+    let path = dir.path().join("desktop.json");
+    fs::write(
+        &path,
+        json!({"threads":[],"inbox_conversations":[row("one"),row("two")]}).to_string(),
+    )
+    .unwrap();
+    let mut ui = open(&path, true);
+    select(&mut ui, 0);
+    assert!(ui.input(REPLY, Input::Edit("One".into())));
+    assert!(
+        ui.input(REPLY, Input::Blur),
+        "Reply focus loss was ignored before a switch"
+    );
+    let key = local(&ui).rows.items()[1].id;
+    assert!(ui.input("local-neighbours", Input::Open(key)));
+    settle(&mut ui);
+    assert_eq!(local(&ui).selected.as_deref(), Some("two"));
+    assert_eq!(local(&ui).reply, "");
+    assert!(ui.input(REPLY, Input::Edit("Two".into())));
+    assert!(ui.input(REPLY, Input::Blur));
+    activate(&mut ui, "local-log");
+    let data = read(&path);
+    let first = &data["inbox_conversations"][0]["messages"][1];
+    assert_eq!(first["send_state"], "draft");
+    assert_eq!(first["body"], "One");
+    let messages = data["inbox_conversations"][1]["messages"]
+        .as_array()
+        .unwrap();
+    assert_eq!(messages.len(), 2);
+    assert_eq!(messages[1]["send_state"], "sent");
+    assert_eq!(messages[1]["body"], "Two");
+    assert!(messages[1]["external_id"].is_null());
+}
+
+#[test]
+fn local_inbox_blur_rejects_a_replaced_record_and_never_replays_a_queued_log() {
+    let dir = bruhs_os::temp::tempdir().unwrap();
+    let path = dir.path().join("desktop.json");
+    let mut first = row("one");
+    fs::write(
+        &path,
+        json!({"threads":[],"inbox_conversations":[first]}).to_string(),
+    )
+    .unwrap();
+    let mut ui = open(&path, true);
+    select(&mut ui, 0);
+    assert!(ui.input(REPLY, Input::Edit("Keep these edits".into())));
+    assert!(
+        ui.input(REPLY, Input::Blur),
+        "Dirty drafts lacked a guarded save on blur"
+    );
+    first.upsert_draft("Other window", 20);
+    let changed = json!({"threads":[],"inbox_conversations":[first]}).to_string();
+    fs::write(&path, &changed).unwrap();
+    activate(&mut ui, "local-log");
+    assert!(ui.node("local-error").is_some());
+    assert_eq!(local(&ui).reply, "Keep these edits");
+    assert_eq!(fs::read_to_string(&path).unwrap(), changed);
+    activate(&mut ui, "local-discard");
+    assert_eq!(local(&ui).reply, "Other window");
+    assert!(ui.input(REPLY, Input::Blur));
+    settle(&mut ui);
+    assert_eq!(fs::read_to_string(&path).unwrap(), changed);
+}
+
+#[test]
+fn local_inbox_reopened_blur_waits_for_previous_delivery_without_reusing_its_draft() {
+    let dir = bruhs_os::temp::tempdir().unwrap();
+    let path = dir.path().join("desktop.json");
+    fs::write(
+        &path,
+        json!({"threads":[],"inbox_conversations":[row("one")]}).to_string(),
+    )
+    .unwrap();
+    let mut ui = open(&path, true);
+    select(&mut ui, 0);
+    assert!(ui.input(REPLY, Input::Edit("Old".into())));
+    assert!(ui.input(REPLY, Input::Blur));
+    let stale = ui.take_requests();
+    assert!(ui.input(REPLY, Input::Edit("Last edit".into())));
+    activate(&mut ui, "local-chat");
+    launch(&mut ui);
+    select(&mut ui, 0);
+    assert_eq!(local(&ui).reply, "Last edit");
+    assert!(ui.input(REPLY, Input::Edit("Reopened".into())));
+    assert!(ui.input(REPLY, Input::Blur));
+    for request in stale {
+        if let Some(result) = request.run() {
+            ui.complete(result);
+        }
+    }
+    settle(&mut ui);
+    assert_eq!(local(&ui).reply, "Reopened");
+    assert_eq!(
+        read(&path)["inbox_conversations"][0]["messages"][1]["body"],
+        "Reopened"
+    );
+    assert!(local(&ui).error.is_none());
+}
+
+#[test]
+fn local_inbox_repeated_blur_refuses_a_changed_destination() {
+    let dir = bruhs_os::temp::tempdir().unwrap();
+    let path = dir.path().join("desktop.json");
+    let mut workspace = json!({"threads":[],"inbox_conversations":[row("one"),row("two")]});
+    fs::write(&path, workspace.to_string()).unwrap();
+    let mut ui = open(&path, true);
+    select(&mut ui, 0);
+    assert!(ui.input(REPLY, Input::Edit("Old".into())));
+    assert!(ui.input(REPLY, Input::Blur));
+    assert!(ui.input(REPLY, Input::Edit("More recent".into())));
+    assert!(ui.input(REPLY, Input::Blur));
+    let key = local(&ui).rows.items()[1].id;
+    assert!(ui.input("local-neighbours", Input::Open(key)));
+    let mut other = row("two");
+    other.upsert_draft("Other user's changes", 12);
+    workspace["inbox_conversations"][1] = json!(other);
+    fs::write(&path, workspace.to_string()).unwrap();
+    settle(&mut ui);
+    assert_eq!(local(&ui).selected.as_deref(), Some("one"));
+    assert_eq!(local(&ui).reply, "More recent");
+    assert_eq!(
+        read(&path)["inbox_conversations"][0]["messages"][1]["body"],
+        "More recent"
+    );
+    assert!(ui.node("local-error").is_some());
+    assert_eq!(
+        read(&path)["inbox_conversations"][1]["messages"][1]["body"],
+        "Other user's changes"
+    );
+}

@@ -24,7 +24,7 @@ pub(crate) use agenda::{Agenda, DayPlanReceipt};
 pub(crate) mod keyboard;
 pub(crate) mod settings;
 pub(crate) mod tasks;
-mod usage;
+pub(crate) mod usage;
 pub(crate) use tasks::{Checkout, CheckoutList, Project as TaskProject, Task};
 pub(crate) use usage::Load;
 
@@ -35,6 +35,7 @@ pub(super) enum Event {
     OpenSearch,
     Workbench(workbench::Edit),
     OpenCrew,
+    AgentsTab(Page),
     Crew(crew::Edit),
     Automation(automations::Edit),
     Capture(capture::Edit),
@@ -51,6 +52,8 @@ pub(super) enum Event {
     Runtimes(settings::providers::Change),
     Keyboard(keyboard::Edit),
     Width(ChatWidth),
+    #[cfg(target_os = "macos")]
+    Zoom(settings::zoom::Change),
     Usage(Key),
     Report(usage::Edit),
     Inbox(inbox::Edit),
@@ -205,7 +208,7 @@ impl Sidebar {
         Some(match self.dock.page {
             Page::Chat => return None,
             Page::Workbench => self.workbench_view(compact),
-            Page::Crew => self.crew_view(compact),
+            Page::Crew => self.crew_view(compact, bounds),
             Page::Automations => self.automation_view(compact),
             Page::Search => self.search_view(compact),
             Page::Terminal => self.terminal_page(compact, bounds),
@@ -214,7 +217,10 @@ impl Sidebar {
             Page::Inbox => self.inbox_view(compact, bounds),
             Page::Boards => self.dock.boards.view(bounds),
             Page::Knowledge | Page::People => self.library_view(compact, bounds),
-            Page::Calendar | Page::Meetings => self.agenda_view(compact, bounds),
+            Page::Meetings => self
+                .saved_meeting_page(compact, bounds)
+                .unwrap_or_else(|| self.agenda_view(compact, bounds)),
+            Page::Calendar => self.agenda_view(compact, bounds),
         })
     }
 
@@ -359,6 +365,7 @@ impl Sidebar {
                             self.local_writable()
                                 || self.dock.library.source.is_none()
                                 || self.workspace_copy.is_some(),
+                            self,
                         )
                     })
                     .or_else(|| self.dock.library.dialog(bounds))
@@ -369,7 +376,12 @@ impl Sidebar {
             | Overlay::Archived(_)
             | Overlay::Keyboard(_)
             | Overlay::Inbox(_) => return Some(self.settings_dialog(bounds)),
-            Overlay::Usage(_) => ("Usage", self.dock.usage.view(bounds.width), 720., 560.),
+            Overlay::Usage(_) => {
+                if let Some(dialog) = self.dock.usage.wide_dialog(bounds) {
+                    return Some(dialog);
+                }
+                ("Usage", self.dock.usage.view(bounds.width), 720., 560.)
+            }
         };
         let width = (bounds.width - 24.).clamp(0., width);
         let height = (bounds.height - 24.).clamp(0., height);
@@ -383,7 +395,9 @@ impl Sidebar {
             body: column([
                 row([
                     heading("dock-title", title),
-                    button("usage-close", "Close", action(Event::Close)).width(70),
+                    button("usage-close", "Close", action(Event::Close))
+                        .enabled(self.dock.usage.can_close())
+                        .width(70),
                 ])
                 .height(36)
                 .center_items(),
@@ -396,7 +410,7 @@ impl Sidebar {
         })
     }
 
-    pub(super) fn show_tasks(&mut self, cx: &mut Context<Action>) {
+    fn enter_tasks(&mut self, cx: &mut Context<Action>) {
         self.dock.agenda.drawer = false;
         self.details = None;
         self.dock.page = Page::Tasks;
@@ -409,14 +423,26 @@ impl Sidebar {
             Page::Crew => self.dock.crew.cancel(),
             Page::Automations => self.dock.automations.cancel(),
             Page::Search => self.search_cancel(),
+            Page::Meetings => self.cancel_saved_meeting(),
             _ => self.library_cancel(),
         }
     }
     pub(super) fn workspace_action(&mut self, event: Event, cx: &mut Context<Action>) {
+        #[cfg(target_os = "macos")]
+        if self.dock.page == Page::Crew
+            && matches!(
+                event,
+                Event::Chat | Event::Apps | Event::AgentsTab(_) | Event::OpenSearch
+            )
+            && !self.leave_profile(cx)
+        {
+            return;
+        }
         let archived = self.dock.archived();
         match event {
             Event::Dispatch(key) => self.dispatch_command(key, cx),
-            Event::OpenCrew => self.open_crew(cx),
+            Event::OpenCrew => self.focus_crew(cx),
+            Event::AgentsTab(page) => self.switch_agents(page, cx),
             Event::Crew(change) => self.crew_event(change, cx),
             Event::Automation(change) => self.automation_event(change, cx),
             Event::Workbench(change) => self.workbench_event(change, cx),
@@ -442,6 +468,8 @@ impl Sidebar {
             Event::Voice(edit) => self.voice_event(edit, cx),
             Event::Runtimes(change) => self.runtime_event(change, cx),
             Event::Keyboard(edit) => self.keyboard_event(edit, cx),
+            #[cfg(target_os = "macos")]
+            Event::Zoom(change) => self.change_zoom(change, cx),
             Event::Width(width) => {
                 self.layout.width = width;
                 if let Some(copy) = &mut self.workspace_copy {
@@ -484,7 +512,11 @@ impl Sidebar {
                         key
                     }
                     Overlay::Usage(key) => {
-                        cx.cancel(usage::READ);
+                        if !self.dock.usage.can_close() {
+                            self.dock.overlay = Overlay::Usage(key);
+                            return;
+                        }
+                        self.dock.usage.close(cx);
                         key
                     }
                     Overlay::Closed => return,

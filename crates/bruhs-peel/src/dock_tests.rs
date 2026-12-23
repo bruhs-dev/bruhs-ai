@@ -276,3 +276,82 @@ fn dispatch_custom_plain_keys_obey_context_and_precedence() {
     assert!(ui.character('f', Some("task-new")));
     assert_eq!(ui.take_focus(), Some("task-title"));
 }
+
+#[test]
+fn dock_usage_keeps_a_readable_report_during_refresh_and_after_failure() {
+    use bruhs_models::agent_extensions::UsageDashboardReport;
+    use std::sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc,
+    };
+    let mut model = Sidebar::fixture();
+    let first = AtomicBool::new(true);
+    model.dock.usage.load = Some(Arc::new(move |_| {
+        if first.swap(false, Ordering::SeqCst) {
+            Ok(UsageDashboardReport::default())
+        } else {
+            Err("Disconnected".into())
+        }
+    }));
+    let mut ui = Session::new(model, 780., 660.);
+    assert!(ui.input("usage", Input::Activate));
+    let first = ui.take_requests().pop().unwrap().run().unwrap();
+    assert!(ui.complete(first));
+    assert!(ui.node("usage-body").is_some());
+    assert!(ui.input("usage-refresh", Input::Activate));
+    assert!(
+        ui.node("usage-body").is_some(),
+        "refresh discarded the previous usage report"
+    );
+    assert!(!ui.input("usage-refresh", Input::Activate));
+    let refresh = ui.take_requests().pop().unwrap().run().unwrap();
+    assert!(ui.complete(refresh));
+    assert!(ui.node("usage-error").is_some());
+    assert!(ui.node("usage-body").is_some());
+    assert!(ui.input("usage-week", Input::Activate));
+    assert!(ui.node("usage-body").is_none());
+}
+
+#[test]
+fn dock_usage_model_breakdown_preserves_unpriced_and_cached_tokens() {
+    use bruhs_models::agent_extensions::{UsageDashboardReport, UsageTotal};
+    let mut model = Sidebar::fixture();
+    model.dock.usage.load = Some(std::sync::Arc::new(|_| {
+        let mut report = UsageDashboardReport::default();
+        let total = UsageTotal {
+            turns: 3,
+            unpriced_turns: 1,
+            input: 12,
+            output: 7,
+            cache_read: 51,
+            cache_write: 5,
+            ..Default::default()
+        };
+        report
+            .report
+            .by_model
+            .insert("Orchard".into(), total.clone());
+        report.report.by_day.insert("2026-11-13".into(), total);
+        Ok(report)
+    }));
+    let mut ui = Session::new(model, 620., 570.);
+    assert!(ui.input("usage", Input::Activate));
+    let first = ui.take_requests().pop().unwrap().run().unwrap();
+    assert!(ui.complete(first));
+    let body = |ui: &Session<Sidebar>| match &ui.node("usage-body").unwrap().control {
+        Control::Document { text, .. } => text.text(),
+        _ => panic!("usage document"),
+    };
+    let report = body(&ui);
+    assert!(
+        report.contains("Cache read 51"),
+        "model breakdown omitted cache reads"
+    );
+    assert!(report.contains("Cache write 5"));
+    assert!(report.contains("75 tokens"));
+    assert!(ui.input("usage-by-time", Input::Activate));
+    assert!(body(&ui).contains("2026-11-13"));
+    assert!(ui.input("usage-cost", Input::Activate));
+    assert!(!body(&ui).contains("$0.00"));
+    assert!(ui.take_requests().is_empty());
+}

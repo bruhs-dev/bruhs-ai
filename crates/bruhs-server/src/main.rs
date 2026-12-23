@@ -849,16 +849,7 @@ fn router_with_capture_daemon(
             bruhs_models::api::live_events::PATH,
             get(routes::events_stream::get_events_stream),
         )
-        .route("/api/meetings", get(routes::meetings::list_meetings))
-        .route(
-            "/api/meetings/{id}/local-focus",
-            get(routes::local_focus::list).post(routes::local_focus::append),
-        )
-        .route("/api/meetings", post(routes::meetings::create_meeting))
-        .route(
-            "/api/meetings/{id}",
-            get(routes::meetings::get_meeting).delete(routes::meetings::delete_meeting),
-        )
+        .merge(routes::meetings::router())
         .route(
             "/api/meetings/{id}/stop",
             post(routes::meetings::stop_meeting),

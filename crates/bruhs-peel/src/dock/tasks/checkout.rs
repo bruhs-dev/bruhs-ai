@@ -24,6 +24,20 @@ pub(crate) struct Checkout {
 }
 
 impl CheckoutList {
+    pub(crate) fn ranks(&self) -> std::collections::HashMap<&str, usize> {
+        let mut order: Vec<_> = self.entries.iter().collect();
+        match self.mode.as_deref() {
+            Some("manual") => {}
+            Some("created") => order.sort_by_key(|e| std::cmp::Reverse(e.created)),
+            _ => order.sort_by_key(|e| std::cmp::Reverse((e.last_message, e.created))),
+        }
+        order
+            .iter()
+            .enumerate()
+            .map(|(rank, entry)| (entry.path.as_str(), rank))
+            .collect()
+    }
+
     pub fn restore<'a>(
         &mut self,
         folders: impl Iterator<Item = (&'a str, &'a str)>,

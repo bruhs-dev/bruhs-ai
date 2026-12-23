@@ -1,6 +1,15 @@
 use super::{rows::RowKey, *};
 
 impl History {
+    #[cfg(target_os = "macos")]
+    pub(crate) const SCROLL_TO_END: peel::ScrollToEnd = peel::ScrollToEnd {
+        name: "Scroll to end",
+        icon: peel::Raster {
+            png: include_bytes!("../../assets/chevron-down@3x.png"),
+            scale: std::num::NonZeroU8::new(3).expect("positive scale"),
+        },
+        distance: 100,
+    };
     fn append_activity(
         &self,
         buffer: &mut TextBuffer,
@@ -43,19 +52,21 @@ impl History {
                     text: &str,
                     style,
                     layout,
-                    toggle: Option<(String, RowKey)>| {
+                    toggle: Option<(String, RowKey, bool)>| {
             if buffer.snapshot().utf16_len() > start {
                 buffer.push_styled("\n", style);
             }
             buffer.set_paragraph(Some(layout));
             let start = buffer.snapshot().utf16_len();
             buffer.push_styled(text, style);
-            if let Some((name, key)) = toggle {
-                actions.push(peel::TextAction::new(
+            if let Some((name, key, open)) = toggle {
+                let mut action = peel::TextAction::new(
                     start..buffer.snapshot().utf16_len(),
                     name,
                     crate::Action::Meta(MetaEvent::Row(key)),
-                ));
+                );
+                action.expanded = Some(open);
+                actions.push(action);
             }
         };
         let folded =
@@ -72,12 +83,13 @@ impl History {
         };
         let window = Rgb::from_hex(prose.palette.surface[0]);
         let muted = Rgb::from_hex(prose.palette.text[4]);
-        let iconic = |layout: Paragraph, path: &'static str, ink: Rgb| {
+        let iconic = |layout: Paragraph, path: &'static str, ink: Rgb, expands: bool| {
             if !ICONS_DRAWN {
                 return layout;
             }
             Paragraph {
                 inset: layout.inset + ICON_ROOM,
+                end_inset: layout.end_inset + if expands { 20 } else { 0 },
                 decoration: Some(TextDecoration::Icon {
                     svg: appearance::tinted_icon(path, ink),
                     size: ICON_SIZE,
@@ -132,7 +144,7 @@ impl History {
                     }),
                     ..Paragraph::default()
                 },
-                Some((toggle(&label, open), RowKey::Fold(index))),
+                Some((toggle(&label, open), RowKey::Fold(index), open)),
             );
             if !open {
                 return None;
@@ -150,8 +162,8 @@ impl History {
                 actions,
                 title,
                 row,
-                iconic(rows(ROW_HEIGHT), icons::BRAIN, muted),
-                Some((toggle(title, open), RowKey::Thinking(index))),
+                iconic(rows(ROW_HEIGHT), icons::BRAIN, muted, true),
+                Some((toggle(title, open), RowKey::Thinking(index), open)),
             );
             if open {
                 line(
@@ -194,8 +206,8 @@ impl History {
                 actions,
                 &summary,
                 row,
-                iconic(rows(ROW_HEIGHT), icon, muted),
-                Some((toggle(&summary, open), key)),
+                iconic(rows(ROW_HEIGHT), icon, muted, true),
+                Some((toggle(&summary, open), key, open)),
             );
             if !open {
                 return answer_range;
@@ -233,8 +245,8 @@ impl History {
                 actions,
                 &title,
                 tone,
-                iconic(member(ROW_HEIGHT), kind_icon(kind), ink),
-                expandable.then(|| (toggle(&title, open), key)),
+                iconic(member(ROW_HEIGHT), kind_icon(kind), ink, expandable),
+                expandable.then(|| (toggle(&title, open), key, open)),
             );
             if open {
                 let output = desktop_tool_body_text(call);
@@ -514,13 +526,13 @@ impl History {
                 ..note
             },
         );
-        let link = crate::panel::Attachment {
+        let link = crate::panel::Attachment::sent(
             thread,
-            root: self.project_path().to_owned(),
+            self.project_path().to_owned(),
             message,
             at,
-            file: file.clone(),
-        };
+            file.clone(),
+        );
         actions.push(peel::TextAction::new(
             start..buffer.snapshot().utf16_len(),
             format!("Open {}", file.name),

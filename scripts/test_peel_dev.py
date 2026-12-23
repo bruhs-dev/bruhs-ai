@@ -77,27 +77,41 @@ class PeelDevTests(unittest.TestCase):
             binary = Path(directory) / "appkit"
             binary.touch()
             result = json.dumps({"executable": str(binary), "target": {"name": "appkit"}})
+            variants = {
+                "transcript": ("wide", "narrow", "wide-tail", "narrow-tail"),
+                "composer-files": ("single", "multi", "many", "error"),
+                "workspace": ("empty", "general", "project"),
+            }
             for scene, marker in peel_appkit.SCENES.items():
+                cases = variants.get(scene, (None,))
                 calls = []
 
                 def launch(cmd, **kwargs):
                     if cmd[0] == "open":
+                        case = cases[len(calls)]
                         calls.append(cmd)
-                        Path(cmd[cmd.index("--stdout") + 1]).write_text(marker)
+                        expected = f"{marker} {case}" if case else marker
+                        Path(cmd[cmd.index("--stdout") + 1]).write_text(expected)
+                        Path(cmd[cmd.index("--stderr") + 1]).write_text("")
 
                 with patch.object(sys, "argv", ["peel_appkit.py", "--scene", scene]), patch.object(
                     subprocess, "check_output", return_value=result
                 ), patch.object(subprocess, "run", launch):
                     peel_appkit.main()
-                (command,) = calls
-                self.assertIn("PEEL_RENDERER=native", command)
+                self.assertEqual(len(calls), len(cases), scene)
                 folder = Path(directory) / "target/peel-dev" / scene
-                args = command[command.index("--args") + 1 :]
-                if scene == "reader":
-                    self.assertEqual(args, ["--reader"])
-                    self.assertIn(f"PEEL_REPLY_CAPTURE={folder}", command)
-                else:
-                    self.assertEqual(args, ["--" + scene, str(folder)])
+                for command, case in zip(calls, cases, strict=True):
+                    with self.subTest(scene=scene, case=case):
+                        self.assertIn("PEEL_RENDERER=native", command)
+                        args = command[command.index("--args") + 1 :]
+                        if scene == "reader":
+                            self.assertEqual(args, ["--reader"])
+                            self.assertIn(f"PEEL_REPLY_CAPTURE={folder}", command)
+                        elif case:
+                            self.assertEqual(args, ["--" + scene, str(folder), case])
+                            self.assertIn("PEEL_CAPTURE_BACKGROUND=1", command)
+                        else:
+                            self.assertEqual(args, ["--" + scene, str(folder)])
 
     def test_watch_includes_transitive_local_sources_and_ignores_unrelated_crates(self):
         def package(name, deps):

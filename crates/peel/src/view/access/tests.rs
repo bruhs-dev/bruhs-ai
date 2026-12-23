@@ -297,3 +297,27 @@ fn adjustable_drawings_opt_in_and_replace_values_without_probing_the_handler() {
 fn ordinary_labels_cannot_claim_adjustable_drawing_actions() {
     let _ = label::<()>("title", "Chart").adjustable_drawing("Mon");
 }
+
+#[test]
+fn blur_actions_only_fire_for_editors_that_opt_in() {
+    use crate::{editor, Input};
+
+    struct Form(Vec<i32>);
+    impl App for Form {
+        type Action = i32;
+        fn view(&self) -> crate::View<i32> {
+            column([
+                editor("default", "Default", 0, "", |_| 0),
+                editor("reply", "Reply", 1, "", |_| 1).on_blur(2),
+            ])
+        }
+        fn update(&mut self, action: i32, _: &mut Context<i32>) {
+            self.0.push(action);
+        }
+    }
+    let mut ui = Session::new(Form(Vec::new()), 320., 360.);
+    assert!(!ui.input("default", Input::Blur));
+    assert!(ui.input("reply", Input::Edit("Hello".into())));
+    assert!(ui.input("reply", Input::Blur));
+    assert_eq!(ui.model().0, [1, 2]);
+}

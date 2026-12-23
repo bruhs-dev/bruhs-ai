@@ -11,6 +11,7 @@ use std::{future::Future, pin::Pin};
 pub enum InboxRequest {
     Compose(Box<mail::Request>),
     Mailboxes,
+    MailCounts,
     Browse {
         host: String,
         mailbox: String,
@@ -80,6 +81,7 @@ pub struct InboxData {
     pub compose: Option<Box<mail::Result>>,
     pub mailboxes: Option<Arc<MailboxesSnapshot>>,
     pub page: Option<Arc<MailThreadsPage>>,
+    pub removed_thread: bool,
     pub thread: Option<Arc<ConnectedMailThread>>,
     pub schedules: Vec<MailSyncSchedule>,
     pub synced: Option<MailSyncResult>,
@@ -100,7 +102,11 @@ pub struct CalendarUpdates {
 
 type Response = Pin<Box<dyn Future<Output = InboxData>>>;
 type Batch = Pin<Box<dyn Future<Output = Option<CalendarUpdates>>>>;
+type MailBatch = Pin<Box<dyn Future<Output = Option<Vec<mail::Update>>>>>;
+pub(super) type Feed = Box<dyn Fn() -> MailBatch>;
+
 pub struct InboxService {
+    pub(super) subscribe: Option<Box<dyn Fn() -> Feed>>,
     pub(super) flush: Option<Box<dyn Fn(mail::Checkpoint)>>,
     pub(super) send: Box<dyn Fn(InboxRequest) -> Response>,
     pub(super) next: Option<Box<dyn Fn() -> Batch>>,
@@ -113,12 +119,25 @@ impl InboxService {
         Self {
             send: Box::new(move |request| Box::pin(send(request))),
             next: None,
+            subscribe: None,
             flush: None,
         }
     }
 
     pub fn with_draft_flush(mut self, flush: impl Fn(mail::Checkpoint) + 'static) -> Self {
         self.flush = Some(Box::new(flush));
+        self
+    }
+
+    pub fn with_mail_events<N, F>(mut self, subscribe: impl Fn() -> N + 'static) -> Self
+    where
+        N: Fn() -> F + 'static,
+        F: Future<Output = Option<Vec<mail::Update>>> + 'static,
+    {
+        self.subscribe = Some(Box::new(move || {
+            let next = subscribe();
+            Box::new(move || Box::pin(next()))
+        }));
         self
     }
 

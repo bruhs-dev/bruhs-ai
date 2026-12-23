@@ -5,8 +5,40 @@ use bruhs_models::{
 use serde::Deserialize;
 use std::{collections::HashSet, path::Path};
 
+#[cfg(target_os = "macos")]
+#[derive(Clone)]
+pub enum ScreenUpdate {
+    Frame(Arc<[u8]>),
+    State(bruhs_models::local_tools::ComputerState),
+    Closed,
+}
+
+#[cfg(target_os = "macos")]
+pub trait ComputerFeed: Send + Sync {
+    fn next(
+        &self,
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = ScreenUpdate> + Send + '_>>;
+    fn ack(&self);
+    fn send(&self, input: bruhs_models::local_tools::ComputerInput);
+}
+
+#[cfg(target_os = "macos")]
+pub type FeedConnector = Arc<dyn Fn(&str) -> Option<Arc<dyn ComputerFeed>> + Send + Sync>;
+
 /// Access to the owner's background service. All calls run off the UI thread.
 pub trait AutomationHost: Send + Sync {
+    #[cfg(target_os = "macos")]
+    fn feed_connector(&self) -> Option<FeedConnector> {
+        None
+    }
+    #[cfg(target_os = "macos")]
+    fn computer(
+        &self,
+        _id: &str,
+        _request: Option<bruhs_models::local_tools::ComputerRequest>,
+    ) -> Result<bruhs_models::local_tools::ComputerState, String> {
+        Err("Computer is unavailable on this service.".into())
+    }
     #[cfg(target_os = "macos")]
     fn notification_zone(&self) -> String {
         "UTC".into()
@@ -21,6 +53,14 @@ pub trait AutomationHost: Send + Sync {
             Some(settings) => self.change(ReactiveCommand::SetNotificationSettings { settings })?,
         };
         Ok(snapshot.notification_settings)
+    }
+    #[cfg(target_os = "macos")]
+    fn crew_vault(&self) -> Result<bruhs_models::vault::VaultListing, String> {
+        Err("Vault is unavailable.".into())
+    }
+    #[cfg(target_os = "macos")]
+    fn set_crew_vault(&self, _id: &str, _entries: Vec<String>) -> Result<ReactiveSnapshot, String> {
+        Err("Vault is unavailable.".into())
     }
     /// Load the current agents, sources, subscriptions and recent run receipts.
     fn snapshot(&self) -> Result<ReactiveSnapshot, String>;
@@ -131,6 +171,34 @@ pub(super) fn load(path: Option<&Path>, host: Option<&dyn AutomationHost>) -> Da
     data
 }
 
+pub(super) fn current_owner(snapshot: &ReactiveSnapshot, owner: &ReactiveAgent) -> bool {
+    snapshot.agents.contains(owner)
+        && snapshot
+            .bruhs
+            .iter()
+            .filter(|b| b.agent_id == owner.id)
+            .count()
+            == 1
+        && snapshot
+            .bruhs
+            .iter()
+            .any(|b| b.agent_id == owner.id && b.name == owner.name)
+}
+
+pub(super) fn choices(
+    host: &dyn AutomationHost,
+    project: &str,
+    owner: Option<&ReactiveAgent>,
+) -> Result<Vec<String>, String> {
+    if let Some(agent) = owner {
+        if agent.project_path != project {
+            return Err("The bruh’s project changed.".into());
+        }
+        return super::super::crew::routine_models(host, &agent.id, project);
+    }
+    models(host, project)
+}
+
 pub(super) fn models(host: &dyn AutomationHost, project: &str) -> Result<Vec<String>, String> {
     if !Path::new(project).is_absolute() || !host.trusted(project) {
         return Err("Choose a trusted project folder before setting up a schedule.".into());
@@ -192,6 +260,50 @@ pub(super) fn shared(snapshot: &ReactiveSnapshot, setup: &AutomationSetup) -> bo
             .any(|s| s.id != setup.subscription.id && s.agent_id == setup.agent.id)
 }
 
+fn same_owner(
+    before: &ReactiveSnapshot,
+    current: &ReactiveSnapshot,
+    agent: &ReactiveAgent,
+) -> bool {
+    let find =
+        |snapshot: &ReactiveSnapshot| snapshot.bruhs.iter().position(|b| b.agent_id == agent.id);
+    match (find(before), find(current)) {
+        (None, None) => true,
+        (Some(i), Some(j)) if current_owner(before, agent) && current_owner(current, agent) => {
+            let (old, new) = (&before.bruhs[i], &current.bruhs[j]);
+            old.access == new.access
+                && old.effort == new.effort
+                && old.computer == new.computer
+                && old.vault == new.vault
+                && old.apps == new.apps
+                && old.mail == new.mail
+                && before.protocol == current.protocol
+        }
+        _ => false,
+    }
+}
+
+fn can_attach(
+    before: &ReactiveSnapshot,
+    current: &ReactiveSnapshot,
+    agent: &ReactiveAgent,
+) -> bool {
+    if before
+        .agents
+        .iter()
+        .chain(&current.agents)
+        .any(|a| a.id == agent.id)
+    {
+        current_owner(before, agent) && same_owner(before, current, agent)
+    } else {
+        !before
+            .bruhs
+            .iter()
+            .chain(&current.bruhs)
+            .any(|b| b.agent_id == agent.id)
+    }
+}
+
 pub(super) fn commit(
     host: &dyn AutomationHost,
     before: &ReactiveSnapshot,
@@ -212,8 +324,9 @@ pub(super) fn commit(
                 .as_ref()
                 .and_then(|m| m.get(id))
         || old.as_ref().is_some_and(|task| {
-            agent_run_level(Some(before), &task.agent.id, model(before, task))
-                != agent_run_level(Some(&current), &task.agent.id, model(&current, task))
+            !same_owner(before, &current, &task.agent)
+                || agent_run_level(Some(before), &task.agent.id, model(before, task))
+                    != agent_run_level(Some(&current), &task.agent.id, model(&current, task))
         })
     {
         return Err(conflict.into());
@@ -240,7 +353,9 @@ pub(super) fn commit(
                     task.source.id = bruhs_models::Uuid::new_v4().to_string();
                     task.subscription.source_id.clone_from(&task.source.id);
                 }
-            } else if current.agents.iter().any(|a| a.id == task.agent.id)
+            } else if !can_attach(before, &current, &task.agent)
+                || task.subscription.agent_id != task.agent.id
+                || task.subscription.source_id != task.source.id
                 || current.sources.iter().any(|s| s.id == task.source.id)
                 || task.enabled()
                 || task.subscription.auto_run
@@ -290,7 +405,13 @@ pub(super) fn commit(
         }
     };
     let after = validate(host.change(command)?)?;
-    if setup(&after, id).as_ref() != Some(&expected) {
+    if setup(&after, id).as_ref() != Some(&expected)
+        || (current
+            .bruhs
+            .iter()
+            .any(|b| b.agent_id == expected.agent.id)
+            && !current_owner(&after, &expected.agent))
+    {
         return Err("The change wasn’t confirmed. Refresh to check the saved state.".into());
     }
     Ok(after)
@@ -315,7 +436,8 @@ fn check_access(
             return Err("The selected checkout is not trusted.".into());
         }
     }
-    let choices = models(host, &task.agent.project_path)?;
+    let owner = current_owner(snapshot, &task.agent).then_some(&task.agent);
+    let choices = choices(host, &task.agent.project_path, owner)?;
     if !choices.iter().any(|id| id == model(snapshot, task)) {
         return Err("The selected model isn’t available for this project.".into());
     }

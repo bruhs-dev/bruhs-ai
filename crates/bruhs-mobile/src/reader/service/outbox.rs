@@ -85,6 +85,7 @@ pub(super) fn edit(
             };
             let accepted = matches!(receipt.outcome, MobileCommandOutcome::Accepted { .. });
             if accepted {
+                let _guard = DRAFTS.lock().map_err(|_| Failure::Storage)?;
                 let mut drafts = vault.drafts(host).map_err(classify)?;
                 if drafts
                     .get(thread_id)

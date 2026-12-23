@@ -281,6 +281,14 @@ impl Board {
             .control_style(field(false))
             .on_cancel(change(Change::Close)),
         );
+        if let Some(link) = self.source_button(task, key) {
+            body.push(
+                row([label("task-source-label", "Source").width(58), link])
+                    .height(30)
+                    .gap(4)
+                    .center_items(),
+            );
+        }
         body.push(
             peel::editor(
                 "task-body",

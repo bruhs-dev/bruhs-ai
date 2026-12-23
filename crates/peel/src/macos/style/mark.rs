@@ -37,6 +37,35 @@ pub(in crate::macos) fn mark(mark: &Arc<RowMark>) -> Retained<NSImage> {
 }
 
 fn tile(mark: &RowMark) -> Retained<NSImage> {
+    if let Some((side, dots)) = mark.dots() {
+        let side = f64::from(side);
+        let dots = dots.clone();
+        let draw = block2::RcBlock::new(move |rect: NSRect| {
+            let unit = rect.size.width / (side * 64.);
+            for dot in dots.iter() {
+                let r = f64::from(dot.radius) * unit;
+                let center = NSPoint::new(
+                    rect.origin.x + f64::from(dot.x) * unit,
+                    rect.origin.y + f64::from(dot.y) * unit,
+                );
+                let path = NSBezierPath::bezierPathWithOvalInRect(NSRect::new(
+                    NSPoint::new(center.x - r, center.y - r),
+                    NSSize::new(2. * r, 2. * r),
+                ));
+                let color = super::color(dot.color);
+                if dot.stroke == 0 {
+                    color.setFill();
+                    path.fill();
+                } else {
+                    color.setStroke();
+                    path.setLineWidth(f64::from(dot.stroke) * unit);
+                    path.stroke();
+                }
+            }
+            objc2::runtime::Bool::YES
+        });
+        return NSImage::imageWithSize_flipped_drawingHandler(NSSize::new(side, side), true, &draw);
+    }
     let mut text = mark.style;
     let fill = text.background.take().map(super::color);
     let attrs = super::super::apple_text::attributes(text);

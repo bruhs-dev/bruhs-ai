@@ -5,9 +5,13 @@ pub(crate) mod test_support;
 #[cfg(test)]
 mod tests;
 mod transport;
+pub use bruhs_models::logic::meeting_actions::ActionCheckpoints;
+#[cfg(test)]
+use bruhs_models::logic::meeting_actions::Expected;
+use bruhs_models::logic::meeting_actions::{Action, Checkpoint};
 pub(super) use state::Entry;
-use state::{Action, Checkpoint, Expected, Phase};
-pub use state::{ActionCheckpoints, MeetingActionStatus};
+pub use state::MeetingActionStatus;
+use state::Phase;
 
 /// Delete meeting refused while the meeting records.
 pub const MEETING_DELETE_LIVE: &str = "Stop recording before deleting this meeting.";

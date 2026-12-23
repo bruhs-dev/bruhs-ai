@@ -36,7 +36,14 @@ pub(super) async fn execute(server: Option<&ServerClient>, request: InboxRequest
         data.error = Some(OFFLINE.into());
         return data;
     };
+    let syncing = matches!(
+        request,
+        InboxRequest::ResolveMail { .. } | InboxRequest::SyncSaved { .. }
+    );
     let result = match request {
+        InboxRequest::MailCounts => client.mailboxes().await.map(|snapshot| {
+            data.mailboxes = Some(Arc::new(snapshot));
+        }),
         InboxRequest::Mailboxes => match client.mailboxes().await {
             Ok(snapshot) => {
                 data.mailboxes = Some(Arc::new(snapshot));
@@ -121,10 +128,19 @@ pub(super) async fn execute(server: Option<&ServerClient>, request: InboxRequest
         } => client
             .mail_thread(&host, &mailbox, &external)
             .await
+            .inspect_err(|error| {
+                data.removed_thread =
+                    matches!(error, ServerError::Status {code, ..} if code.as_u16() == 404);
+            })
             .map(|t| data.thread = Some(Arc::new(t))),
         _ => Err(ServerError::Invalid("Expected a saved mail request")),
     };
-    data.error = result.err().map(|error| message(error).into());
+    data.error = result.err().map(|error| match error {
+        ServerError::Status { code, .. } if syncing && matches!(code.as_u16(), 401 | 403) => {
+            "Reconnect mail in Accounts and check mail access, then retry sync.".into()
+        }
+        other => message(other).into(),
+    });
     data
 }
 

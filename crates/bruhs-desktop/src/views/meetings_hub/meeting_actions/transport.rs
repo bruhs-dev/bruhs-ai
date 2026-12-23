@@ -1,12 +1,16 @@
-use super::*;
+use crate::server_client::ServerClient;
+use bruhs_models::{
+    logic::meeting_actions::{validate_meeting, Action, Checkpoint, Expected},
+    Meeting,
+};
 
-pub(super) struct Failure {
+pub(crate) struct Failure {
     pub message: &'static str,
     pub expected: Option<Box<Expected>>,
 }
-pub(super) type Outcome = Result<Meeting, Failure>;
+pub(crate) type Outcome = Result<Meeting, Failure>;
 
-pub(super) async fn perform(
+pub(crate) async fn perform(
     client: &ServerClient,
     id: &str,
     action: Action,
@@ -122,7 +126,7 @@ async fn load(client: &ServerClient, id: &str, checkpoint: &Checkpoint) -> Outco
 fn validate(id: &str, checkpoint: &Checkpoint, meeting: &Meeting) -> Result<(), Failure> {
     if meeting.id != id
         || meeting.updated_at < checkpoint.minimum_version
-        || meeting_cache::validate_meeting(meeting).is_err()
+        || validate_meeting(meeting).is_err()
     {
         return Err(Failure { message: "The server returned a foreign, invalid or older meeting. Existing content is retained; load the latest saved meeting.", expected: None });
     }

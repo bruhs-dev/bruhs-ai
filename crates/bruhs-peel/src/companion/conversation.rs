@@ -1,7 +1,222 @@
 use super::*;
 use bruhs_models::mobile::MobileScope;
 
+pub(super) fn review_lines(text: &str, width: f64, size: u16, limit: u16) -> u16 {
+    if text.len() > 4_096 {
+        return limit;
+    }
+    let mut lines = 0u16;
+    for line in text.split('\n') {
+        let n = crate::appearance::wrapped_lines(line, width, f64::from(size) * 0.63);
+        lines = lines.saturating_add(n);
+        if lines >= limit {
+            return limit;
+        }
+    }
+    lines
+}
+
+pub(super) fn review_notice(
+    key: Key,
+    text: &'static str,
+    width: f64,
+    theme: Theme,
+) -> View<Action> {
+    let size = phone::display(13);
+    let lines = review_lines(text, width - 50., size, 12);
+    let icon = match key {
+        "answer-error" => "answer-error-icon",
+        "answer-on-computer" => "answer-info-icon",
+        _ => "approval-info-icon",
+    };
+    notice(
+        theme,
+        text,
+        key == "answer-error",
+        (icon, key),
+        size,
+        (lines * phone::display(20) + 18).max(40),
+    )
+}
+
+pub(super) fn notice(
+    theme: Theme,
+    message: &str,
+    error: bool,
+    (key, title): (Key, Key),
+    size: u16,
+    height: u16,
+) -> View<Action> {
+    use crate::appearance::overlay;
+    let (icon, colors) = match (error, theme.dark) {
+        (true, dark) => (
+            asset!("circle-alert"),
+            if dark {
+                [0xdf3f37, 0xf06b65, 0xfcc6c4]
+            } else {
+                [0xa92e37, 0xa03138, 0x742426]
+            },
+        ),
+        (false, dark) => (
+            asset!("help-circle"),
+            if dark {
+                [0x3a7fcb, 0x5b9adf, 0xbfddff]
+            } else {
+                [0x255b9d, 0x225b96, 0x20385d]
+            },
+        ),
+    };
+    let [fill, ink, text] = colors.map(Rgb::from_hex);
+    let background = overlay(theme.window, fill, 16);
+    let icon = label(key, "").height(16).control_style(ControlStyle {
+        image: Some(icon),
+        text: TextStyle {
+            foreground: Some(ink),
+            ..theme.body
+        },
+        ..Default::default()
+    });
+    let message = label(title, message)
+        .height(height - 18)
+        .control_style(ControlStyle {
+            text: TextStyle {
+                foreground: Some(text),
+                size,
+                ..theme.body
+            },
+            wrap_label: true,
+            ..Default::default()
+        });
+    let body = row([
+        spacer().width(4),
+        column([spacer(), icon, spacer()]).gap(0).width(16),
+        spacer().width(8),
+        message,
+        spacer().width(4),
+    ])
+    .padding(8)
+    .gap(0)
+    .background(background)
+    .corner_radius(13);
+    column([body])
+        .padding(1)
+        .background(overlay(background, ink, 20))
+        .corner_radius(14)
+        .height(height)
+}
+
+fn draft_error(theme: Theme, message: &str, bounds: Rect) -> View<Action> {
+    let width = (bounds.width.min(760.) - 82.).max(1.);
+    let size = phone::display(13).min(if bounds.height < 380. { 18 } else { 29 });
+    let style = TextStyle { size, ..theme.body };
+    let lines = style
+        .wrapped_lines(message, width, 8)
+        .and_then(|n| u16::try_from(n).ok())
+        .unwrap_or_else(|| review_lines(message, width, size, 8));
+    let height = (lines * (size + 6) + 18).max(40);
+    let banner = notice(
+        theme,
+        message,
+        true,
+        ("draft-error-icon", "draft-mode"),
+        size,
+        height,
+    );
+    row([spacer().width(16), banner, spacer().width(16)])
+        .gap(0)
+        .height(height)
+}
+
 impl Inbox {
+    pub(super) fn review_layout(
+        &self,
+        page: &transcript::Transcript,
+        mut detail: Vec<View<Action>>,
+        review: std::ops::Range<usize>,
+        bounds: Rect,
+    ) -> View<Action> {
+        use bruhs_models::num::ToIntSaturating;
+        let phone = self.phone_layout();
+        let gap = if phone { 0 } else { 8 };
+        let mut tail = detail.split_off(review.end);
+        if phone {
+            tail.push(spacer().height(8));
+        }
+        let mut body = detail.split_off(review.start);
+        let history = body.remove(0);
+        let fixed = detail
+            .iter()
+            .chain(&tail)
+            .map(View::natural_height)
+            .sum::<f64>();
+        let padding = if phone { 0. } else { 32. };
+        let gaps = u16::try_from(detail.len() + tail.len()).unwrap_or(u16::MAX);
+        let room = (bounds.height - fixed - padding - f64::from(gaps.saturating_mul(gap)))
+            .to_u16_saturating();
+        let short = match page.source().messages.as_slice() {
+            [message]
+                if phone
+                    && message.role == "user"
+                    && page.cursor().is_none()
+                    && !message.streaming
+                    && message.text.len() <= 256 =>
+            {
+                let lines = review_lines(
+                    &message.text,
+                    bounds.width.min(760.) - 100.,
+                    phone::display(16),
+                    6,
+                );
+                Some(8 + phone::display(40) + phone::display(24) * lines)
+            }
+            _ => None,
+        };
+        let label = if page.form.is_some() {
+            "Answer question"
+        } else {
+            "Review request"
+        };
+        if room < 96 {
+            detail.push(history.height(short.unwrap_or(120)));
+            detail.extend(body);
+        } else if let Some(height) = short {
+            body.insert(0, history.height(height));
+            detail.push(
+                column(body)
+                    .gap(gap)
+                    .scroll_y_fit("thread-review")
+                    .scroll_label(label),
+            );
+        } else {
+            let controls = column(body).gap(gap);
+            let reserve = (room / 3).max(44);
+            let height = controls
+                .natural_height()
+                .to_u16_saturating()
+                .min(room - reserve - gap);
+            detail.push(history);
+            detail.push(
+                controls
+                    .scroll_y_fit("thread-review")
+                    .scroll_label(label)
+                    .height(height),
+            );
+        }
+        detail.extend(tail);
+        let mut screen = column(detail).gap(gap);
+        if !phone {
+            screen = screen.padding(16);
+        }
+        if room < 96 {
+            screen = screen.scroll_y_fit("thread-review").scroll_label(label);
+        }
+        if phone {
+            row([spacer(), screen.width(760), spacer()]).gap(0)
+        } else {
+            screen
+        }
+    }
+
     pub(super) fn thread_header(&self, thread: &MobileThread, bounds: Rect) -> Vec<View<Action>> {
         if self.phone_layout() {
             return self.phone_header(thread, bounds);
@@ -136,17 +351,19 @@ impl Inbox {
             .connection
             .as_ref()
             .is_some_and(|c| c.submit.is_some());
-        let notice = if let Some(error) = self.draft_errors.get(&thread.id) {
-            Some(*error)
-        } else if self.media_error.is_some() {
-            self.media_error
-        } else if enabled {
+        let draft_failure = self.draft_errors.get(&thread.id).copied();
+        let status = if enabled {
             self.commands.notice
         } else {
             Some("Draft only. Sending is unavailable in the reader.")
         };
+        let notice = draft_failure.or(self.media_error).or(status);
         if let Some(notice) = notice {
-            detail.push(label("draft-mode", notice).height(48));
+            detail.push(if self.phone_layout() && draft_failure.is_some() {
+                draft_error(crate::appearance::theme_for(self.mode), notice, bounds)
+            } else {
+                label("draft-mode", notice).height(48)
+            });
         }
         if self.phone_layout() {
             detail.push(self.phone_composer(thread, value, enabled, bounds));

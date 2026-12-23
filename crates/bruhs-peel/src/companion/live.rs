@@ -118,7 +118,7 @@ impl Inbox {
         match frame.update {
             Ok(snapshot) if self.opened().is_some_and(|t| t.id == snapshot.thread.id) => {
                 stream.listen(cx);
-                self.apply_snapshot(self.opened.expect("open thread"), snapshot);
+                self.apply_snapshot(self.opened.expect("open thread"), snapshot, cx);
             }
             Err(reason @ (Failure::Access | Failure::Storage)) => {
                 self.stop_follow(cx);

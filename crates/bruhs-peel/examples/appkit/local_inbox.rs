@@ -1,10 +1,11 @@
 use super::mac::{
-    control, draft, enter, find_control, press, save_view, schedule_driver, shortcut, test_window,
+    control, draft, enter, find_control, press, save_view, schedule_driver, send_key, shortcut,
+    test_window,
 };
-use bruhs_peel::chat::{desktop_with_files, DesktopServices, FileStore};
+use bruhs_peel::chat::{desktop_with_files, DesktopServices, FileStore, InboxService};
 use dispatch2::{DispatchQueue, DispatchTime};
 use objc2_app_kit::{NSTextField, NSTextInputClient, NSTextView, NSWindow};
-use objc2_foundation::{NSRange, NSString};
+use objc2_foundation::{NSRange, NSSize, NSString};
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -51,6 +52,11 @@ fn advance(step: usize, dir: &Path, path: &Path) -> Option<usize> {
         "draft",
         "local-from",
         "local-reply",
+        "local-search",
+        "local-empty",
+        "local-neighbours",
+        "people-profile",
+        "local-open-person",
         "local-threads",
         "search-results",
         "local-reply",
@@ -102,10 +108,164 @@ fn advance(step: usize, dir: &Path, path: &Path) -> Option<usize> {
                 .expect("reply editor");
             assert!(w.makeFirstResponder(Some(&editor)));
             write(&editor, REPLY);
+            let frame = |key| {
+                let view = control(w, key);
+                view.convertRect_toView(view.bounds(), None)
+            };
+            let folders = frame("local-unread");
+            let search = frame("local-search");
+            let reader = frame("local-reply");
+            assert!(folders.origin.x + folders.size.width < search.origin.x);
+            assert!(search.origin.x + search.size.width < reader.origin.x);
+            assert!(search.size.width >= 180. && reader.size.width >= 540.);
+            let import = control(w, "local-import")
+                .downcast::<objc2_app_kit::NSButton>()
+                .expect("import conversation");
+            assert_eq!(
+                objc2_app_kit::NSAccessibility::accessibilityLabel(&*import)
+                    .expect("accessible import")
+                    .to_string(),
+                "Import conversation"
+            );
+            assert!(find_control(w, "local-connected").is_some());
             capture("reply");
-            press(w, "local-back");
+            let visible = editor.selectedRange();
+            w.setContentSize(NSSize::new(760., 380.));
+            assert_eq!(editor.selectedRange(), visible);
+            assert_eq!(editor.string().to_string(), REPLY);
+            assert!(w.firstResponder().as_deref() == Some(&*editor));
+            let region = frame("local-reply");
+            assert!(
+                region.origin.y >= 0. && region.origin.y + region.size.height <= 380.,
+                "Focused reply is clipped {region:?}"
+            );
+            let action = frame("local-log");
+            assert!(
+                action.origin.y >= 0. && action.origin.y + action.size.height <= 380.,
+                "Focused reply actions are clipped {action:?}"
+            );
+            capture("short");
+            w.setContentSize(NSSize::new(1280., 900.));
+            assert!(
+                w.firstResponder().as_deref() == Some(&*editor),
+                "Resize lost the reply focus"
+            );
+            assert!(disk()["inbox_conversations"][0]["messages"][1].is_null());
+            type_field(w, "local-search", "greenhouse");
         }
         3 => {
+            let saved = disk();
+            let messages = saved["inbox_conversations"][0]["messages"]
+                .as_array()
+                .expect("messages");
+            if messages.len() == 1 {
+                assert!(find_control(w, "local-error").is_none());
+                return Some(step);
+            }
+            assert_eq!(messages.len(), 2);
+            assert_eq!(messages[1]["send_state"], "draft");
+            assert_eq!(messages[1]["body"], REPLY);
+            assert!(messages[1]["external_id"].is_null());
+            let search = control(w, "local-search")
+                .downcast::<NSTextField>()
+                .expect("active search field");
+            assert!(search.currentEditor().is_some());
+            assert_eq!(search.stringValue().to_string(), "greenhouse");
+            capture("autosaved");
+            println!("AppKit saved the local draft on blur and left focus in conversation search");
+            let log = control(w, "local-log");
+            assert!(w.makeFirstResponder(Some(&log)));
+            for (width, height) in [(760., 380.), (1280., 900.)] {
+                w.setContentSize(NSSize::new(width, height));
+                assert!(
+                    w.firstResponder().as_deref() == Some(&*log),
+                    "Resize lost the focused log action at {width}×{height}"
+                );
+                let region = log.convertRect_toView(log.bounds(), None);
+                assert!(
+                    region.origin.y >= 0. && region.origin.y + region.size.height <= height,
+                    "Focused log action is clipped at {width}×{height} {region:?}"
+                );
+            }
+            println!(
+                "AppKit preserved local Inbox reply and log action focus in both resize directions"
+            );
+            let unread = control(w, "local-unread");
+            assert!(w.makeFirstResponder(Some(&unread)));
+            send_key(w, " ", 49, objc2_app_kit::NSEventModifierFlags::empty());
+        }
+        4 => {
+            let editor = control(w, "local-reply")
+                .downcast::<NSTextView>()
+                .expect("retained reply");
+            assert_eq!(editor.string().to_string(), REPLY);
+            assert_eq!(
+                disk()["inbox_conversations"][0]["messages"][1]["send_state"],
+                "draft"
+            );
+            capture("unread");
+            press(w, "local-empty-clear");
+            assert!(control(w, "local-search")
+                .downcast::<NSTextField>()
+                .expect("search field")
+                .currentEditor()
+                .is_some());
+            press(w, "local-empty-all");
+            type_field(w, "local-search", "greenhouse");
+        }
+        5 => {
+            assert!(find_control(w, "local-accounts").is_some());
+            assert_eq!(
+                control(w, "local-search")
+                    .downcast::<NSTextField>()
+                    .expect("conversation search")
+                    .stringValue()
+                    .to_string(),
+                "greenhouse"
+            );
+            println!("AppKit local Inbox kept search, accounts and the saved reply across keyboard and pointer filtering");
+            let open = control(w, "local-open-person")
+                .downcast::<objc2_app_kit::NSButton>()
+                .expect("open linked person");
+            assert_eq!(
+                objc2_app_kit::NSAccessibility::accessibilityLabel(&*open)
+                    .expect("accessible link")
+                    .to_string(),
+                "Open Avery in People"
+            );
+            assert!(w.makeFirstResponder(Some(&open)));
+            send_key(w, " ", 49, objc2_app_kit::NSEventModifierFlags::empty());
+        }
+        6 => {
+            let profile = control(w, "people-profile")
+                .downcast::<NSTextView>()
+                .expect("linked profile");
+            assert!(profile.string().to_string().contains("Avery"));
+            assert!(w.firstResponder().as_deref() == Some(&*profile));
+            let record = disk();
+            assert_eq!(
+                record["inbox_conversations"][0]["messages"][1]["send_state"],
+                "draft"
+            );
+            capture("profile");
+            send_key(
+                w,
+                "\u{1b}",
+                53,
+                objc2_app_kit::NSEventModifierFlags::empty(),
+            );
+        }
+        7 => {
+            let editor = control(w, "local-reply")
+                .downcast::<NSTextView>()
+                .expect("restored draft");
+            assert_eq!(editor.string().to_string(), REPLY);
+            assert!(w.firstResponder().as_deref() == Some(&*control(w, "local-open-person")));
+            capture("returned");
+            println!("AppKit linked conversation opened People and restored the saved reply and keyboard focus");
+            press(w, "local-back");
+        }
+        8 => {
             let saved = disk();
             let msg = &saved["inbox_conversations"][0]["messages"][1];
             assert_eq!(msg["body"], REPLY);
@@ -114,10 +274,10 @@ fn advance(step: usize, dir: &Path, path: &Path) -> Option<usize> {
             assert!(shortcut(w, "f", 3, true));
             type_field(w, "search-query", "greenhouse");
         }
-        4 => {
+        9 => {
             enter(w);
         }
-        5 => {
+        10 => {
             let editor = control(w, "local-reply")
                 .downcast::<NSTextView>()
                 .expect("saved reply");
@@ -125,7 +285,7 @@ fn advance(step: usize, dir: &Path, path: &Path) -> Option<usize> {
             assert!(w.firstResponder().as_deref() == Some(&*editor));
             assert!(shortcut(w, "\r", 36, false));
         }
-        6 => {
+        11 => {
             let disk = disk();
             let row = &disk["inbox_conversations"][0];
             assert_eq!(
@@ -138,9 +298,34 @@ fn advance(step: usize, dir: &Path, path: &Path) -> Option<usize> {
             assert_eq!(row["messages"][1]["send_state"], "sent");
             assert!(row["messages"][1]["external_id"].is_null());
             capture("logged");
+            let transcript = || {
+                control(w, "local-transcript")
+                    .downcast::<NSTextView>()
+                    .expect("selectable messages")
+            };
+            let doc = transcript();
+            let messages = doc.string();
+            assert!(messages.to_string().contains("Logged locally"));
+            assert!(messages.to_string().contains(REPLY));
+            assert!(messages.to_string().contains(BODY));
+            assert_eq!(
+                objc2_app_kit::NSAccessibility::accessibilityLabel(&*doc)
+                    .expect("named transcript")
+                    .to_string(),
+                "Conversation messages"
+            );
+            assert!(w.makeFirstResponder(Some(&doc)));
+            let selected = NSRange::new(0, messages.length());
+            doc.setSelectedRange(selected);
+            w.setContentSize(NSSize::new(940., 760.));
+            assert_eq!(transcript().selectedRange(), selected);
+            w.setContentSize(NSSize::new(1280., 900.));
+            assert_eq!(transcript().selectedRange(), selected);
+            capture("selection");
+            println!("AppKit retained the focused draft in a short window and native message selection through resize");
             press(w, "local-back");
         }
-        7 => {
+        12 => {
             press(w, "local-chat");
             assert_eq!(draft(w).string().to_string(), "Keep this chat draft");
             return None;
@@ -177,9 +362,20 @@ pub(super) fn run(dir: PathBuf) -> std::io::Result<()> {
     fs::create_dir(&project)?;
     fs::create_dir_all(&dir)?;
     let path = root.path().join("desktop.json");
+    let person = bruhs_models::PersonProfile {
+        id: "avery".into(),
+        ..bruhs_models::PersonProfile::new("Avery")
+    };
+    fs::write(
+        &path,
+        serde_json::to_vec(&serde_json::json!({"threads":[],"people_cache":{"records":[person]}}))?,
+    )?;
     let services = DesktopServices::from(FileStore::new(|_, _| unreachable!(), |_| false))
         .with_desktop_workspace(path.clone())
-        .with_live_store(path);
+        .with_live_store(path)
+        .with_inbox(InboxService::new(|_| async {
+            panic!("Unexpected mailbox request")
+        }));
     let model = desktop_with_files(
         Some(root.path()),
         Some(&project),
@@ -192,5 +388,5 @@ pub(super) fn run(dir: PathBuf) -> std::io::Result<()> {
     schedule_driver(true, move || {
         drive(root, dir, 0, Instant::now() + Duration::from_secs(14))
     });
-    peel::run("Peel checks", 1120, 760, model)
+    peel::run("Peel checks", 1280, 900, model)
 }

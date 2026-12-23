@@ -66,7 +66,7 @@ impl<M: App> Session<M> {
                 let mut preserve_scroll = false;
                 let mut preview_id = None;
                 let retained = if let Control::List {
-                    preview,
+                    viewport,
                     retain_on_replace,
                     rows,
                     initial,
@@ -93,9 +93,9 @@ impl<M: App> Session<M> {
                     let explicit = choice.map(|&(id, _)| id);
                     let retained = current.and_then(|node| node.retained);
                     let visible = |id: &u64| rows.selectable(*id);
-                    if let Some(id) = preview.filter(visible) {
+                    if let Some(id) = viewport.as_ref().and_then(|v| v.preview).filter(visible) {
                         let overridden = same_rows && current.is_some_and(|old| {
-                            matches!(&old.control, Control::List { preview: Some(previous), .. } if *previous == id)
+                            matches!(&old.control, Control::List { viewport: Some(previous), .. } if previous.preview == Some(id))
                                 && old.selected != Some(id)
                         });
                         if !overridden && explicit.is_none() {
@@ -116,6 +116,28 @@ impl<M: App> Session<M> {
                         explicit
                             .or(retained)
                             .filter(visible)
+                            .or_else(|| {
+                                if explicit.is_some() || same_rows {
+                                    return None;
+                                }
+                                let Control::List { rows: old, .. } = &current?.control else {
+                                    return None;
+                                };
+                                rows.selection_from(old, retained?).filter(visible)
+                            })
+                            .or_else(|| {
+                                if viewport.as_ref()?.above.is_none() || explicit.is_some() || self.focused() != Some(key) {
+                                    return None;
+                                }
+                                let Control::List { rows: old, viewport: Some(before), .. } = &current?.control else {
+                                    return None;
+                                };
+                                before.above?;
+                                let index = old.position(retained?)?;
+                                if !rows.shares_rows_with(old) { return None; }
+                                let row = rows.items().get(index).or_else(|| rows.items().last())?;
+                                Some(row.id).filter(visible)
+                            })
                             .or_else(|| initial.filter(visible))
                             .or_else(|| auto_select.then(|| rows.first_selectable()).flatten())
                     }

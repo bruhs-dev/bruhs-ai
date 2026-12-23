@@ -41,6 +41,7 @@ fn view<A>(kind: Kind<A>) -> View<A> {
         padding: (0., 0.),
         background: None,
         background_inset: 0,
+        meter: None,
         state_fill: StateColors::default(),
         drop_list: None,
         radius: 0,
@@ -54,6 +55,10 @@ fn view<A>(kind: Kind<A>) -> View<A> {
 /// Occupy a share of a stack's free space without allocating a native view.
 pub fn spacer<A>() -> View<A> {
     column([])
+}
+
+pub fn overlay<A>(content: View<A>, foreground: View<A>) -> View<A> {
+    view(Kind::Overlay(Box::new([content, foreground])))
 }
 
 pub fn column<A>(children: impl IntoIterator<Item = View<A>>) -> View<A> {
@@ -275,8 +280,10 @@ pub fn editor<A>(
             change_at: None,
             header: None,
             caret_guard: None,
+            cursor: None,
             arrows: None,
             submit: None,
+            blur: None,
         },
     ))
 }
@@ -312,6 +319,7 @@ fn field<A>(key: Key, name: String, value: String, change: crate::FieldChange<A>
             cancel: None,
             submit: None,
             shift_submit: None,
+            field_keys: Vec::new(),
             arrows: None,
             blur: None,
             row_title: None,
@@ -336,7 +344,7 @@ pub fn list_box<A>(
             initial: None,
             auto_select: true,
             active: None,
-            preview: None,
+            viewport: None,
             retain_on_replace: false,
             activate,
             extend: None,

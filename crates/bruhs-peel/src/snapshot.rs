@@ -72,12 +72,14 @@ struct Workspace {
     #[serde(default)]
     google_events: Vec<bruhs_models::CalendarEvent>,
     chat_width: Option<super::details::ChatWidth>,
+    zoom: Option<serde_json::Value>,
     terminal_drawer_height: Option<serde_json::Value>,
     health_interval: Option<u32>,
     #[serde(default)]
     thread_notifications: Option<serde_json::Value>,
     dictation_prefs: Option<serde_json::Value>,
     project_start_folder: Option<String>,
+    clone_host_folders: Option<bool>,
     maintenance: Option<serde_json::Value>,
     #[serde(default)]
     hidden_inline_thread_details: std::collections::BTreeSet<String>,
@@ -667,10 +669,12 @@ pub(super) fn decode_selecting(
         meeting_folders,
         google_events,
         chat_width,
+        zoom,
         terminal_drawer_height,
         thread_notifications,
         dictation_prefs,
         project_start_folder,
+        clone_host_folders,
         maintenance,
         health_interval,
         hidden_inline_thread_details,
@@ -877,6 +881,7 @@ pub(super) fn decode_selecting(
     }
     sidebar.dock.agenda.load_provider(google_events);
     sidebar.layout.width = chat_width.unwrap_or_default();
+    sidebar.layout.zoom = zoom.and_then(|value| f32::deserialize(value).ok());
     sidebar
         .terminal
         .restore_height(terminal_drawer_height.and_then(|v| v.as_f64()));
@@ -897,6 +902,7 @@ pub(super) fn decode_selecting(
             .and_then(|m| m.get("auto_pull"))
             .and_then(serde_json::Value::as_bool),
     );
+    sidebar.dock.code.prefs.clone_host_folders = clone_host_folders.unwrap_or_default();
     sidebar.layout.hidden = hidden_inline_thread_details
         .into_iter()
         .filter(|id| sidebar.threads.contains_key(id))

@@ -18,10 +18,14 @@ pub trait Feed {
     ) -> Poll<Result<Option<String>, Failure>>;
 }
 
+use crate::appearance::{outline, overlay, small_action_width};
 use crate::companion::{
     commands::{Outcome, Submit},
-    paired, Inbox,
+    paired,
+    phone::display,
+    Inbox,
 };
+use bruhs_models::num::ToIntSaturating;
 use std::{cell::RefCell, future::poll_fn, rc::Rc};
 
 const STREAM: Key = "watch-terminal";
@@ -54,66 +58,117 @@ impl Controller {
         NEXT.fetch_add(1, Ordering::Relaxed)
     }
 
-    fn controls(&self, busy: bool, views: &mut Vec<View<Action>>) {
+    fn controls(
+        &self,
+        busy: bool,
+        width: u16,
+        theme: Theme,
+        accent: Rgb,
+        views: &mut Vec<View<Action>>,
+    ) {
         use TerminalInput as Input;
-        let control = |id, label: &'static str, key| {
-            button(
-                id,
-                label,
-                Action::Terminal(Edit::Press(Press {
-                    generation: self.generation,
-                    key,
-                })),
-            )
-            .enabled(!busy)
-            .height(44)
-        };
+        let size = display(14);
+        let ink = theme.heading.foreground.unwrap_or(theme.window);
+        let surface = overlay(theme.window, ink, 5);
         let field = if busy {
             label("terminal-busy", "Sending input…")
         } else {
             editor(
                 "terminal-input",
-                "Terminal input",
+                "Type text, then send",
                 self.generation,
                 &self.draft,
                 |value| Action::Terminal(Edit::Draft(value)),
             )
         };
         views.push(
-            row([
-                field.height(44),
-                control("terminal-send", "Send text", None).width(98),
-            ])
-            .height(44),
+            field
+                .height((display(22) + 18).max(44))
+                .control_style(ControlStyle {
+                    text: TextStyle { size, ..theme.body },
+                    text_padding: Some((10, 9)),
+                    fill: Some(surface),
+                    border: Some(overlay(surface, ink, 10)),
+                    accessibility_label: (!busy).then(|| "Terminal input".into()),
+                    ..outline(&theme, surface)
+                }),
         );
-        views.push(
-            row([
-                control("terminal-enter", "Enter", Some(Input::Enter)),
-                control("terminal-tab", "Tab", Some(Input::Tab)),
-                control("terminal-backspace", "Backspace", Some(Input::Backspace)).width(112),
-                control("terminal-escape", "Esc", Some(Input::Escape)),
-            ])
-            .height(44)
-            .gap(4),
-        );
-        views.push(
-            row([
-                control("terminal-interrupt", "Ctrl+C", Some(Input::Interrupt)).width(74),
-                control("terminal-left", "Left", Some(Input::Left)),
-                control("terminal-up", "Up", Some(Input::Up)),
-                control("terminal-down", "Down", Some(Input::Down)),
-                control("terminal-right", "Right", Some(Input::Right)),
-            ])
-            .height(44)
-            .gap(4),
-        );
+
+        let h = display(30).max(44);
+        let mut buttons = Vec::new();
+        let mut used = 0;
+        let finish = |mut controls: Vec<View<Action>>, used: u16| {
+            if used + 8 < width {
+                controls.push(spacer());
+            }
+            row(controls).gap(8).height(h)
+        };
+        for (id, title, name, key) in [
+            ("terminal-send", "Send text", "Send text", None),
+            ("terminal-enter", "Enter", "Enter", Some(Input::Enter)),
+            ("terminal-tab", "Tab", "Tab", Some(Input::Tab)),
+            (
+                "terminal-backspace",
+                "Backspace",
+                "Backspace",
+                Some(Input::Backspace),
+            ),
+            ("terminal-escape", "Esc", "Escape", Some(Input::Escape)),
+            (
+                "terminal-interrupt",
+                "Ctrl+C",
+                "Control C",
+                Some(Input::Interrupt),
+            ),
+            ("terminal-up", "↑", "Up", Some(Input::Up)),
+            ("terminal-down", "↓", "Down", Some(Input::Down)),
+            ("terminal-left", "←", "Left", Some(Input::Left)),
+            ("terminal-right", "→", "Right", Some(Input::Right)),
+        ] {
+            let w = (small_action_width(title, size) + 24).max(44).min(width);
+            if used > 0 && used + 8 + w > width {
+                views.push(finish(std::mem::take(&mut buttons), used));
+                used = 0;
+            }
+            let primary = key.is_none();
+            let mut style = outline(&theme, theme.window);
+            style.text.size = size;
+            if primary {
+                style.fill = Some(if busy {
+                    overlay(theme.window, accent, 55)
+                } else {
+                    accent
+                });
+                style.text.foreground = Some(theme.window);
+                style.border = None;
+            } else if busy {
+                style.text.foreground = Some(overlay(theme.window, ink, 55));
+            }
+            buttons.push(
+                button(
+                    id,
+                    title,
+                    Action::Terminal(Edit::Press(Press {
+                        generation: self.generation,
+                        key,
+                    })),
+                )
+                .enabled(!busy)
+                .height(h)
+                .width(w)
+                .control_style(style)
+                .accessibility(name),
+            );
+            used += w + if used == 0 { 0 } else { 8 };
+        }
+        views.push(finish(buttons, used));
     }
 }
 
 pub(crate) struct Viewer {
     owner: Arc<()>,
     feed: Option<Rc<RefCell<Box<dyn Feed>>>>,
-    screen: Option<TextSnapshot>,
+    screen: Option<(TextSnapshot, u16)>,
     device: Uuid,
     controller: Option<Controller>,
     notice: Option<&'static str>,
@@ -185,7 +240,7 @@ impl Inbox {
                 .pages
                 .connection
                 .as_ref()
-                .is_some_and(|c| c.saved.is_some() && c.drafts.is_some())
+                .is_some_and(|c| (self.phone_layout() || c.saved.is_some()) && c.drafts.is_some())
             && matches!(self.history, Some(crate::companion::History::Ready(_)))
     }
 
@@ -259,12 +314,15 @@ impl Inbox {
         let ticket = token.clone();
         let submit = controller.submit.clone();
         let session = controller.session;
+        let sending_text = matches!(input, TerminalInput::Text(_));
         if cx.submit("terminal-input", move || {
             let result = submit(MobileAction::TerminalInput { session, input });
             Action::Terminal(Edit::Submitted(ticket, result))
         }) {
             self.commands.terminal = Some(token);
-            controller.draft.clear();
+            if sending_text {
+                controller.draft.clear();
+            }
             controller.generation = Controller::generation();
             viewer.notice = None;
         } else {
@@ -366,7 +424,9 @@ impl Inbox {
                                 ..style.body
                             },
                         );
-                        viewer.screen = Some(text.snapshot());
+                        let lines = u16::try_from(value.split('\n').take(24).count())
+                            .expect("bounded screen lines");
+                        viewer.screen = Some((text.snapshot(), lines));
                         viewer.listen(cx);
                     }
                     Err(reason @ (Failure::Access | Failure::Storage)) => {
@@ -383,40 +443,138 @@ impl Inbox {
         }
     }
 
-    pub(crate) fn terminal_view(&self) -> Option<View<Action>> {
+    pub(crate) fn terminal_view(&self, bounds: Rect) -> Option<View<Action>> {
         let viewer = self.terminal.as_ref()?;
         let controller = self.controller();
-        let mut views = vec![row([
-            button("terminal-back", "Back", Action::Back).width(72),
-            heading(
-                "terminal-title",
-                if controller.is_some() {
-                    "Terminal control"
-                } else {
-                    "Terminal (read only)"
-                },
-            ),
-        ])
-        .height(44)
-        .center_items()];
-        if let Some(text) = &viewer.screen {
-            views.push(document("terminal-screen", "Terminal output", text.clone()));
-        } else if viewer.feed.is_some() {
-            views.push(label("terminal-connecting", "Connecting…"));
+        let theme = crate::appearance::theme_for(self.mode);
+        let palette = crate::appearance::prose_for(self.mode).palette;
+        let width = (bounds.width.min(760.) - 32.).to_u16_saturating().max(44);
+        let title = if controller.is_some() {
+            "Terminal control"
         } else {
-            views.push(label("terminal-disconnected", "Terminal disconnected."));
+            "Terminal (read only)"
+        };
+        let label_height = crate::companion::conversation::review_lines(
+            title,
+            f64::from(width.saturating_sub(42)),
+            display(16),
+            2,
+        ) * display(22);
+        let header = row([
+            spacer().width(10),
+            self.icon_action(
+                "terminal-back",
+                "Back",
+                asset!("chevron-left"),
+                Action::Back,
+            )
+            .enabled(true),
+            heading("terminal-title", title)
+                .height(label_height)
+                .control_style(ControlStyle {
+                    text: TextStyle {
+                        size: display(16),
+                        ..theme.heading
+                    },
+                    wrap_label: true,
+                    ..Default::default()
+                }),
+            spacer().width(10),
+        ])
+        .gap(4)
+        .height(label_height.max(52))
+        .center_items();
+        let mut views = Vec::new();
+        if let Some((text, lines)) = &viewer.screen {
+            let room = (bounds.height - header.natural_height() - 34.).to_u16_saturating();
+            let height = if controller.is_some() {
+                (lines * display(19) + 8).clamp(44, (room / 2).max(44))
+            } else {
+                room.max(44)
+            };
+            views.push(
+                document("terminal-screen", "Terminal output", text.clone())
+                    .height(height)
+                    .control_style(ControlStyle {
+                        text_padding: Some((0, 0)),
+                        ..Default::default()
+                    }),
+            );
+        } else if viewer.feed.is_some() {
+            views.push(label("terminal-connecting", "Connecting…").height(display(24)));
+        } else {
+            let lines = crate::companion::conversation::review_lines(
+                "Terminal disconnected.",
+                f64::from(width),
+                display(15),
+                4,
+            );
+            views.push(
+                label("terminal-disconnected", "Terminal disconnected.")
+                    .height(display(22) * lines)
+                    .control_style(ControlStyle {
+                        text: TextStyle {
+                            size: display(15),
+                            ..theme.body
+                        },
+                        wrap_label: true,
+                        ..Default::default()
+                    }),
+            );
             views.push(
                 button("terminal-retry", "Reconnect", Action::Terminal(Edit::Open))
-                    .height(44)
-                    .enabled(!self.commands.busy()),
+                    .height(display(28).max(44))
+                    .enabled(!self.commands.busy())
+                    .control_style(ControlStyle {
+                        text: TextStyle {
+                            size: display(14),
+                            ..theme.body
+                        },
+                        ..outline(&theme, theme.window)
+                    }),
             );
         }
         if let Some(notice) = viewer.notice {
-            views.push(label("terminal-notice", notice).height(48));
+            let lines = crate::companion::conversation::review_lines(
+                notice,
+                f64::from(width),
+                display(14),
+                12,
+            );
+            views.push(
+                label("terminal-notice", notice)
+                    .height((lines * display(20)).max(48))
+                    .control_style(ControlStyle {
+                        text: TextStyle {
+                            size: display(14),
+                            ..theme.body
+                        },
+                        wrap_label: true,
+                        ..Default::default()
+                    }),
+            );
         }
         if let Some(controller) = controller {
-            controller.controls(self.commands.busy(), &mut views);
+            controller.controls(
+                self.commands.busy(),
+                width,
+                theme,
+                Rgb::from_hex(palette.accent[4]),
+                &mut views,
+            );
         }
-        Some(column(views).gap(8).padding(12))
+        let page = column([
+            header,
+            spacer()
+                .height(1)
+                .background(Rgb::from_hex(palette.surface[2])),
+            column(views)
+                .padding(16)
+                .gap(8)
+                .scroll_y_fit("terminal-page")
+                .scroll_label("Terminal"),
+        ])
+        .gap(0);
+        Some(row([spacer(), page.width(760), spacer()]).gap(0))
     }
 }

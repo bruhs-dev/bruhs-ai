@@ -1,7 +1,6 @@
-use super::{send, Event};
 use crate::{
     edit::{self, Command, CommandHandler},
-    Input, Key,
+    Key,
 };
 use objc2::rc::Retained;
 use objc2_foundation::{NSRange, NSString};
@@ -66,7 +65,7 @@ impl Commands {
             if let Some(selection) = native_range(view, &next, edit.selection) {
                 view.setSelectedTextRange(Some(&selection));
             }
-            send(Event::Input(key, Input::Edit(next)));
+            super::send_edit(key, view, next);
         }
         false
     }

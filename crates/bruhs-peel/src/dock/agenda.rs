@@ -8,10 +8,11 @@ use bruhs_ui::calendar::{
 };
 use std::{collections::HashSet, sync::Arc};
 mod booking;
+mod card;
 mod day_plan;
 mod editor;
 mod folders;
-mod history;
+pub(super) mod history;
 mod notes;
 pub(crate) use day_plan::DayPlanReceipt;
 mod scheduling;
@@ -56,6 +57,8 @@ pub(crate) enum Edit {
     MoreOptions,
     Search(String),
     Open(u64),
+    Block(u64, Key),
+    Card(u64, card::Command),
     New,
     Title(String),
     Body(String),
@@ -211,6 +214,7 @@ fn times(a: &Appointment) -> Option<(DateTime, DateTime)> {
 
 struct EventForm {
     quick: Option<Rect>,
+    card: Option<Box<card::Preview>>,
     event: Appointment,
     start: String,
     end: String,
@@ -232,6 +236,7 @@ impl EventForm {
     fn at(start: DateTime) -> Self {
         Self {
             quick: None,
+            card: None,
             event: Appointment {
                 id: Uuid::new_v4().to_string(),
                 color: Some("persimmon".into()),
@@ -248,6 +253,7 @@ impl EventForm {
         let (start, end) = times(event)?;
         Some(Self {
             quick: None,
+            card: None,
             event: event.clone(),
             start: cal::format_event_form_datetime(start),
             end: cal::format_event_form_datetime(end),
@@ -297,7 +303,7 @@ enum Form {
 
 impl Agenda {
     pub fn editing(&self) -> bool {
-        self.form.is_some() || self.drawer || self.folder_open() || self.history.summary.is_some()
+        self.form.is_some() || self.drawer || self.folder_open() || self.meeting_modal()
     }
     pub(crate) fn leave_history(&mut self, cx: &mut Context<Action>) {
         self.link.clear(cx);
@@ -589,7 +595,7 @@ impl Sidebar {
             }
             return;
         }
-        if (a.history.summary.is_some() && !a.link.editing()) || a.link.blocked() {
+        if a.blocks_detail_action(&cmd, cx) {
             return;
         }
         if a.history.section.is_some() && matches!(cmd, Edit::Search(_) | Edit::Open(_)) {
@@ -686,33 +692,9 @@ impl Sidebar {
                 a.begin(Form::Event(form), cx);
                 return;
             }
-            Edit::Open(key) => {
-                let Some(i) = key
-                    .checked_sub(a.first_key)
-                    .and_then(|i| usize::try_from(i).ok())
-                else {
-                    return;
-                };
-                let Some(&target) = a.targets.get(i) else {
-                    return;
-                };
-                let form = match target {
-                    Target::Note(i) => Some(Form::Note(MeetingNoteDraft::edit(&a.notes[i]))),
-                    Target::Event(i) => EventForm::from(&a.events[i], false).map(Form::Event),
-                    Target::Provider(i) => EventForm::from(&a.provider[i], true).map(Form::Event),
-                    Target::Task(id) => {
-                        self.show_tasks(cx);
-                        self.dock.board.reveal(id, cx);
-                        return;
-                    }
-                };
-                if let Some(form) = form {
-                    a.begin(form, cx);
-                    if meetings {
-                        self.inspect_note(cx);
-                    }
-                }
-                return;
+            Edit::Open(key) => return self.open_agenda_row(key, None, meetings, cx),
+            Edit::Block(key, origin) if !meetings && !a.drawer => {
+                return self.open_agenda_row(key, Some(origin), false, cx);
             }
             Edit::Browse(delta) => {
                 let month = cal::shift_month(a.browsing.unwrap_or(a.anchor), delta);
@@ -762,8 +744,7 @@ impl Sidebar {
             }
             Edit::Unscheduled(id) if !meetings => {
                 if a.rail.contains(id) {
-                    self.show_tasks(cx);
-                    self.dock.board.reveal(id, cx);
+                    self.show_task_by_index(id, cx);
                 }
                 return;
             }

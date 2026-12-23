@@ -60,7 +60,7 @@ impl Folders {
         self.identities.get(path(thread))?.repository.as_ref()
     }
 
-    fn group<'a>(&'a self, path: &'a str) -> &'a str {
+    pub(crate) fn group<'a>(&'a self, path: &'a str) -> &'a str {
         self.identities
             .get(path)
             .map_or(path, |identity| &identity.key)
@@ -160,17 +160,7 @@ impl Sidebar {
             return ids.map(Entry::Thread).collect();
         }
         let projects = self.dock.board.checkouts();
-        let mut order: Vec<_> = projects.entries.iter().collect();
-        match projects.mode.as_deref() {
-            Some("manual") => {}
-            Some("created") => order.sort_by_key(|e| std::cmp::Reverse(e.created)),
-            _ => order.sort_by_key(|e| std::cmp::Reverse((e.last_message, e.created))),
-        }
-        let ranks: HashMap<_, _> = order
-            .iter()
-            .enumerate()
-            .map(|(rank, entry)| (entry.path.as_str(), rank))
-            .collect();
+        let ranks = projects.ranks();
         let rank = |id: &String| {
             ranks
                 .get(path(&self.threads[id]))

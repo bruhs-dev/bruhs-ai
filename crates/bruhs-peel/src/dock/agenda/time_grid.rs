@@ -575,7 +575,7 @@ impl Grid {
         {
             let lane = width / count(b.lanes);
             let x = axis + count(b.day) * width + count(b.lane) * lane;
-            let slot = button(key, &*b.title, edit(Edit::Open(b.id)))
+            let slot = button(key, &*b.title, edit(Edit::Block(b.id, key)))
                 .button_binding(&b.binding)
                 .control_style(ControlStyle {
                     text: TextStyle {

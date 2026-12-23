@@ -1,11 +1,34 @@
 use super::{Control, Key, Kind, RowTransfer, View};
+
+pub struct RowViewport<A> {
+    pub(crate) preview: Option<u64>,
+    pub(crate) above: Option<fn(u64, usize) -> A>,
+}
+
+impl<A> Default for RowViewport<A> {
+    fn default() -> Self {
+        Self {
+            preview: None,
+            above: None,
+        }
+    }
+}
+
 impl<A> View<A> {
+    pub fn on_rows_above(mut self, action: fn(u64, usize) -> A) -> Self {
+        let Kind::Leaf(_, Control::List { viewport, .. }) = &mut self.kind else {
+            panic!("on_rows_above requires a list")
+        };
+        viewport.get_or_insert_default().above = Some(action);
+        self
+    }
+
     /// Deliver a command from an item's menu without selecting or opening it.
-    pub fn on_context_menu(mut self, action: fn(u64, Key) -> A) -> Self {
+    pub fn on_context_menu(mut self, action: impl Fn(u64, Key) -> A + 'static) -> Self {
         let Kind::Leaf(_, Control::List { context, .. }) = &mut self.kind else {
             panic!("on_context_menu requires a list")
         };
-        *context = Some(action);
+        *context = Some(Box::new(action));
         self
     }
 
@@ -120,7 +143,7 @@ impl<A> View<A> {
         let Kind::Leaf(
             _,
             Control::List {
-                preview,
+                viewport,
                 retain_on_replace,
                 ..
             },
@@ -128,7 +151,7 @@ impl<A> View<A> {
         else {
             panic!("preview_row requires a list")
         };
-        *preview = id;
+        viewport.get_or_insert_default().preview = id;
         *retain_on_replace = true;
         self
     }

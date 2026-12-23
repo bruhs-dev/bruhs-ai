@@ -98,6 +98,11 @@ thread_local! {
 }
 
 #[cfg(all(target_os = "ios", feature = "native", feature = "test-support"))]
+pub fn open_test_url(url: &str) -> bool {
+    ios::open_test_url(url)
+}
+
+#[cfg(all(target_os = "ios", feature = "native", feature = "test-support"))]
 pub fn set_test_pasteboard(board: Option<objc2::rc::Retained<objc2_ui_kit::UIPasteboard>>) {
     TEST_BOARD.replace(board);
 }

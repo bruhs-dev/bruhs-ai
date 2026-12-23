@@ -5,16 +5,21 @@ use bruhs_models::{
 };
 use peel::TextSnapshot;
 
+mod chrome;
 #[cfg(test)]
 mod compose_tests;
 #[cfg(test)]
 mod durability_tests;
+mod live;
 #[cfg(test)]
 mod tests;
 mod triage;
 mod view;
-pub(super) use view::timestamp;
+pub(super) use view::card_date;
+#[cfg(test)]
+use view::timestamp;
 
+pub(super) const SPLIT_WIDTH: f64 = 1024.;
 const READ: Key = "mail-read";
 const THREADS: Key = "mail-threads";
 const BACK: Key = "mail-back";
@@ -23,6 +28,7 @@ const REFRESH: Key = "mail-refresh";
 
 #[derive(Clone)]
 pub(crate) enum Change {
+    Live(live::Event),
     Manage(u64, triage::Command),
     Refresh,
     Account(u64),
@@ -53,6 +59,7 @@ pub(super) struct Browse {
     snapshot: Option<Arc<MailboxesSnapshot>>,
     preferred: Option<String>,
     triage: triage::State,
+    live: live::State,
     accounts: Rows,
     account: usize,
     query: String,
@@ -65,6 +72,7 @@ pub(super) struct Browse {
     resume: Option<ReaderPosition>,
     thread: Option<Arc<ConnectedMailThread>>,
     index: usize,
+    reply_scope: u64,
     document: Option<TextSnapshot>,
     copied: Option<bool>,
     request: Option<InboxRequest>,
@@ -77,6 +85,7 @@ impl Browse {
     }
 
     fn send(&mut self, service: &InboxService, request: InboxRequest, cx: &mut Context<Action>) {
+        self.interrupt_live(&request, cx);
         self.error = None;
         self.request = Some(request.clone());
         let result = (service.send)(request);
@@ -86,6 +95,7 @@ impl Browse {
     }
 
     fn clear_detail(&mut self) {
+        self.live.removed = false;
         self.selected = None;
         self.resume = None;
         self.thread = None;
@@ -251,13 +261,21 @@ impl Browse {
     }
 
     fn update(&mut self, event: Change, service: &InboxService, cx: &mut Context<Action>) {
-        if !matches!(event, Change::Manage(..) | Change::Loaded(_)) {
+        if !matches!(
+            event,
+            Change::Live(_) | Change::Manage(..) | Change::Loaded(_)
+        ) {
             self.dismiss_question();
         }
         match event {
             Change::Manage(scope, command) => self.manage(scope, command, service, cx),
-            Change::Loaded(data) => self.load_result(service, &data, cx),
+            Change::Live(event) => self.live_event(event, service, cx),
+            Change::Loaded(data) => {
+                self.load_result(service, &data, cx);
+                self.live_settled(service, cx);
+            }
             Change::Refresh => {
+                self.listen(service, cx);
                 self.send(service, InboxRequest::Mailboxes, cx);
                 cx.focus(REFRESH);
             }
@@ -277,6 +295,7 @@ impl Browse {
                     self.clear_detail();
                     self.error = None;
                     self.request = None;
+                    self.live_settled(service, cx);
                     cx.focus(if self.rows.items().is_empty() {
                         QUERY
                     } else {
@@ -287,7 +306,7 @@ impl Browse {
                         .as_ref()
                         .and_then(|p| p.rows.iter().position(|row| row.external_id == external))
                     {
-                        cx.select(THREADS, self.rows.items()[index].id);
+                        cx.select_in_place(THREADS, self.rows.items()[index].id);
                     }
                 }
             }
@@ -310,13 +329,16 @@ impl Browse {
                 }
             }
             Change::Account(id) => {
+                if !self.can_switch_account() {
+                    return;
+                }
                 if let Some(index) = self.accounts.position(id) {
                     self.account = index;
                     self.load_page(service, 0, cx);
                     cx.focus(QUERY);
                 }
             }
-            _ if self.selected.is_some() || self.mailbox().is_none() => {}
+            _ if self.mailbox().is_none() => {}
             Change::Query(text) => self.query = text,
             Change::Search | Change::Filter(_) => {
                 if let Change::Filter(filter) = event {
@@ -337,8 +359,11 @@ impl Browse {
                     return;
                 };
                 let Some(page) = &self.page else { return };
-                self.open_thread(page.rows[index].external_id.clone(), service, cx);
-                cx.focus(BACK);
+                let external = page.rows[index].external_id.clone();
+                self.clear_detail();
+                self.open_thread(external, service, cx);
+                cx.select_in_place(THREADS, id);
+                cx.focus_first_available(vec![THREADS, BACK]);
             }
             Change::Retry => {}
         }
@@ -364,6 +389,7 @@ impl Inbox {
         self.leave_local(cx);
         self.leave_composer();
         cx.cancel(READ);
+        self.browse.stop_listening(cx);
         self.browse = Browse {
             next_id: self.browse.next_id + 1,
             triage: self.browse.triage.leave(),
@@ -372,6 +398,12 @@ impl Inbox {
     }
 
     pub(super) fn browse_event(&mut self, event: Change, cx: &mut Context<Action>) {
+        if matches!(event, Change::Filter(_)) {
+            if self.composer.as_ref().is_some_and(|c| !c.can_leave()) {
+                return;
+            }
+            self.leave_composer();
+        }
         if let Some(service) = &self.service {
             self.browse.update(event, service, cx);
         }

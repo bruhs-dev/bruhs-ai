@@ -7,7 +7,7 @@ use bruhs_models::{
 use commands::Command;
 use outbox::SendState;
 
-fn text_scale() -> f64 {
+pub(super) fn text_scale() -> f64 {
     #[cfg(target_os = "ios")]
     {
         peel::ios_text_scale()
@@ -306,6 +306,7 @@ impl Inbox {
         }];
         if writable {
             let (model, name) = self.composer_model();
+            let picker = self.commands.models_open();
             let model_width =
                 u16::try_from(name.chars().count().min(18)).expect("bounded title") * 8 + 36;
             let model_size = scaled(p.body.size).min(18);
@@ -327,26 +328,39 @@ impl Inbox {
             actions_width += model_width + 4;
             actions.push(
                 row([
-                    button("thread-model", &name, Action::Command(Command::Models))
-                        .width(model_width)
-                        .height(44)
-                        .enabled(ready && thread.state == MobileThreadState::Idle)
-                        .control_style(ControlStyle {
-                            text: TextStyle {
-                                size: model_size,
-                                ..p.body
-                            },
-                            image: provider_mark(model),
-                            icon_only: model_width < fallback_width,
-                            accessibility_label: Some(format!("Thread model, {name}")),
-                            radius: 22,
-                            fill: Some(overlay(
+                    button(
+                        "thread-model",
+                        &name,
+                        Action::Command(if picker {
+                            Command::Cancel
+                        } else {
+                            Command::Models
+                        }),
+                    )
+                    .expanded(picker)
+                    .width(model_width)
+                    .height(44)
+                    .enabled(ready || picker)
+                    .control_style(ControlStyle {
+                        text: TextStyle {
+                            size: model_size,
+                            ..p.body
+                        },
+                        image: provider_mark(model),
+                        icon_only: model_width < fallback_width,
+                        accessibility_label: Some(format!("Thread model, {name}")),
+                        radius: 22,
+                        fill: Some(if picker {
+                            theme.selection
+                        } else {
+                            overlay(
                                 theme.surface,
                                 Rgb::from_hex(p.palette.text[0]),
                                 if theme.dark { 5 } else { 4 },
-                            )),
-                            ..Default::default()
+                            )
                         }),
+                        ..Default::default()
+                    }),
                     spacer(),
                 ])
                 .gap(0)
@@ -355,12 +369,25 @@ impl Inbox {
         } else {
             actions.push(spacer());
         }
-        actions.push(self.icon_action(
-            "thread-options",
-            "Thread options",
-            asset!("ellipsis"),
-            Action::Prompts(prompts::Edit::Options),
-        ));
+        let options = self
+            .icon_action(
+                "thread-options",
+                "Thread options",
+                asset!("ellipsis"),
+                Action::Prompts(prompts::Edit::Options),
+            )
+            .expanded(self.options_open());
+        actions.push(if self.options_open() {
+            options
+                .background(overlay(
+                    theme.surface,
+                    Rgb::from_hex(p.palette.accent[4]),
+                    15,
+                ))
+                .corner_radius(22)
+        } else {
+            options
+        });
         if device {
             let (title, image) = self.capture.control();
             actions.push(
@@ -411,7 +438,7 @@ impl Inbox {
                     }),
             );
         }
-        self.composer_surface(bounds, editor, actions, actions_width)
+        self.composer_surface(bounds, value, editor, actions, actions_width)
     }
 
     pub(super) fn composer_style(&self, bounds: Rect) -> ControlStyle {
@@ -432,13 +459,56 @@ impl Inbox {
     pub(super) fn composer_surface(
         &self,
         bounds: Rect,
+        value: &str,
         editor: View<Action>,
         actions: Vec<View<Action>>,
         actions_width: u16,
     ) -> View<Action> {
         use bruhs_models::num::ToIntSaturating;
-        let font_size = self.composer_style(bounds).text.size;
+        let style = self.composer_style(bounds);
+        let font_size = style.text.size;
         let inline = inline_composer(bounds);
+        let (editor, height) = if inline {
+            let room = bounds.height.to_u16_saturating().saturating_sub(101);
+            (editor, (14 + (font_size * 6).div_ceil(5)).min(room).max(58))
+        } else {
+            let creation = self.pages.tab == pages::Tab::Create;
+            let expanded = bounds.height >= 480. || (creation && bounds.height >= 360.);
+            let minimum = if font_size > 20 && expanded { 2 } else { 1 };
+            let line_height = (font_size * 5).div_ceil(4).max(1);
+            let chrome = 74;
+            let reserve = if creation { 210 } else { 190 };
+            let room = bounds
+                .height
+                .to_u16_saturating()
+                .saturating_sub(chrome + reserve);
+            let limit = (room / line_height).clamp(minimum, 5);
+            let width = bounds.width.min(760.) - 48.;
+            let lines = if value.len() > 4096 || limit == minimum {
+                limit
+            } else {
+                style
+                    .text
+                    .wrapped_lines(value, width, usize::from(limit))
+                    .and_then(|n| u16::try_from(n).ok())
+                    .unwrap_or_else(|| {
+                        super::conversation::review_lines(value, width, font_size, limit)
+                    })
+                    .max(minimum)
+            };
+            let base = (font_size * 11).div_ceil(8) * minimum;
+            let height = chrome + (line_height * lines).max(base).max(22);
+            let editor = if lines == limit && lines > minimum {
+                let field = editor.control_style(ControlStyle {
+                    text_padding: Some((5, 1)),
+                    ..style
+                });
+                column([spacer().height(7), field, spacer().height(7)]).gap(0)
+            } else {
+                editor
+            };
+            (editor, height)
+        };
         let theme = crate::appearance::theme_for(self.mode);
         let actions = row(actions).gap(4).height(44);
         let body = if inline {
@@ -460,16 +530,6 @@ impl Inbox {
             .padding(1)
             .background(overlay(theme.surface, ring, 15))
             .corner_radius(24);
-        let expanded = bounds.height >= 480.
-            || (self.pages.tab == pages::Tab::Create && bounds.height >= 360.);
-        let lines = if font_size > 20 && expanded { 2 } else { 1 };
-        let extra = (font_size * 11).div_ceil(8) * lines;
-        let height = if inline {
-            let room = bounds.height.to_u16_saturating().saturating_sub(101);
-            (14 + (font_size * 6).div_ceil(5)).min(room).max(58)
-        } else {
-            96 + extra.saturating_sub(22)
-        };
         row([spacer().width(12), body, spacer().width(12)])
             .gap(0)
             .height(height)

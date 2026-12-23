@@ -698,3 +698,100 @@ fn settings_providers_kiro_preserves_command_drafts_and_inherits_the_driver_defa
         AcpInstance::kiro("kiro_my-team".into(), "My team".into(), "/fixtures/kiro")
     );
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn settings_providers_review_variables_before_saving_ordered_command_environment() {
+    use bruhs_models::agent_extensions::AcpVariable;
+    let host = Arc::new(Host::default());
+    let mut ui = open(&host);
+    run(&mut ui);
+    assert!(ui.input("acp-add-provider", Input::Activate));
+    assert!(ui.input("acp-command", Input::Edit("/fixtures/orchard".into())));
+    assert!(
+        ui.input("acp-add-variable", Input::Activate),
+        "Custom provider setup must offer Add variable"
+    );
+    assert_eq!(ui.take_focus(), Some("acp-variable-name"));
+    assert!(ui.input("acp-variable-plain", Input::Activate));
+    assert!(ui.input("acp-variable-name", Input::Edit("12-invalid".into())));
+    assert!(ui.input(
+        "acp-variable-value",
+        Input::Edit("  literal $HOME  ".into())
+    ));
+    assert!(ui.input("acp-variable-done", Input::Activate));
+    assert!(ui.node("acp-variable-error").is_some());
+    assert!(ui.input("acp-variable-name", Input::Edit("PROJECT".into())));
+    assert!(ui.input("acp-variable-done", Input::Activate));
+    assert!(ui.input("acp-add-variable", Input::Activate));
+    assert!(ui.input("acp-variable-plain", Input::Activate));
+    assert!(ui.input("acp-variable-name", Input::Edit("PROJECT".into())));
+    assert!(ui.input("acp-variable-value", Input::Edit("second".into())));
+    assert!(ui.input("acp-variable-done", Input::Activate));
+    assert!(ui.node("acp-variable-error").is_some());
+    assert!(ui.input("acp-variable-name", Input::Edit("BASE".into())));
+    assert!(ui.input("acp-variable-done", Input::Activate));
+    assert!(ui.input("acp-source-kiro", Input::Activate));
+    assert!(ui.node("acp-add-variable").is_none());
+    assert!(ui.input("acp-source-command", Input::Activate));
+    assert!(ui.input("acp-next", Input::Activate));
+    assert!(host.instance.lock().unwrap().is_none());
+    assert!(ui.input("acp-save", Input::Activate));
+    run(&mut ui);
+    let saved = host.instance.lock().unwrap().clone().unwrap();
+    assert_eq!(
+        saved
+            .environment
+            .keys()
+            .map(String::as_str)
+            .collect::<Vec<_>>(),
+        ["PROJECT", "BASE"]
+    );
+    assert_eq!(
+        saved.environment["PROJECT"],
+        AcpVariable::Plain {
+            value: "  literal $HOME  ".into()
+        }
+    );
+    assert_eq!(
+        saved.environment["BASE"],
+        AcpVariable::Plain {
+            value: "second".into()
+        }
+    );
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn settings_providers_configure_native_acp_selectors_and_follow_the_edited_name() {
+    use bruhs_models::agent::PermissionMode;
+    let host = Arc::new(Host::default());
+    let mut ui = open(&host);
+    run(&mut ui);
+    assert!(ui.input("acp-add-provider", Input::Activate));
+    assert!(ui.input("acp-command", Input::Edit("/fixtures/orchard".into())));
+    assert!(ui.input("acp-next", Input::Activate));
+    assert!(
+        ui.input("acp-modes", Input::Activate),
+        "Custom providers need native ACP model and mode selectors"
+    );
+    assert!(ui.input("acp-plan", Input::Edit(" inspect ".into())));
+    assert!(ui.input("acp-mode-option", Input::Edit("agent-mode".into())));
+    assert!(ui.input("acp-model-option", Input::Edit("model-name".into())));
+    assert!(ui.input("acp-modes", Input::Activate));
+    assert!(ui.input("acp-name", Input::Edit("Pear Team".into())));
+    let Control::Field { value, .. } = &ui.node("acp-id").unwrap().control else {
+        panic!()
+    };
+    assert_eq!(value, "pear-team");
+    assert!(ui.input("acp-id", Input::Edit("pear-cli".into())));
+    assert!(ui.input("acp-name", Input::Edit("Pear".into())));
+    assert!(ui.input("acp-save", Input::Activate));
+    run(&mut ui);
+    let saved = host.instance.lock().unwrap().clone().unwrap();
+    assert_eq!(saved.id, "pear-cli");
+    assert_eq!(saved.modes.len(), 1);
+    assert_eq!(saved.modes[PermissionMode::Plan.as_str()], "inspect");
+    assert_eq!(saved.mode_config_id.as_deref(), Some("agent-mode"));
+    assert_eq!(saved.model_config_id.as_deref(), Some("model-name"));
+}

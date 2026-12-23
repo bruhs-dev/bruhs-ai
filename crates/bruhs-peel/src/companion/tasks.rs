@@ -4,6 +4,7 @@ use std::{collections::BTreeMap, sync::Arc};
 
 mod form;
 mod page;
+mod style;
 pub(super) use page::Board;
 pub use page::Edit;
 

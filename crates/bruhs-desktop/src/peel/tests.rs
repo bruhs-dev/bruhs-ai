@@ -292,18 +292,7 @@ fn peel_provider_lifecycle() {
     assert!(ui.input("draft", Input::Edit("FIXTURE_CASE=success".into())));
     assert!(ui.input("project-crumb", Input::Activate));
     assert!(ui.input("browse-project", Input::Activate));
-    complete_folder_read(&mut ui);
-    let old_folder = ui.node("folders").unwrap().selected.unwrap();
-    assert!(ui.input("project-path", Input::Edit("~/other".into())));
-    assert!(ui.take_requests().is_empty(), "refilter in memory");
-    assert!(ui.input("project-path", Input::Activate));
-    complete_folder_read(&mut ui);
-    assert!(!ui.input("folders", Input::Open(old_folder)));
-    assert!(ui.take_requests().is_empty());
-    assert!(ui.input("use-folder", Input::Activate));
-    let stale = ui.take_requests().pop().unwrap().run().unwrap();
-    assert!(ui.input("project-path", Input::Cancel));
-    assert!(!ui.complete(stale));
+    reads::cancel_folder_change(&mut ui);
     assert_eq!(ui.node("project-crumb").unwrap().control.name(), "project");
     assert!(ui.input("project-crumb", Input::Activate));
     assert!(ui.input("browse-project", Input::Activate));
@@ -695,13 +684,17 @@ fn captured_window(runtime: &tokio::runtime::Runtime, app: Arc<AppState>) {
             assert!(!ui.input("send", Input::Activate));
         }
     }
-    assert_eq!(
-        ui.node("file-status")
-            .expect("capture status")
-            .control
-            .name(),
-        "Ready"
-    );
+    fn assert_ready(ui: &Session<impl App>) {
+        for (key, name) in [
+            ("file-name", "Open window.png"),
+            ("file-name-2", "Open window-text.txt"),
+        ] {
+            let button = &ui.node(key).expect("capture attachment").control;
+            assert!(matches!(button, Control::Button { .. }));
+            assert_eq!(button.accessibility_label(), Some(name));
+        }
+    }
+    assert_ready(&ui);
     drop(ui);
 
     let mut ui = Session::new(
@@ -717,13 +710,7 @@ fn captured_window(runtime: &tokio::runtime::Runtime, app: Arc<AppState>) {
     );
     wait_setup(&mut ui, None);
     assert_eq!(calls(), before);
-    assert_eq!(
-        ui.node("file-status")
-            .expect("restored capture status")
-            .control
-            .name(),
-        "Ready"
-    );
+    assert_ready(&ui);
     assert!(ui.input("send", Input::Activate));
     let visible = wait_for(&mut ui, |title, text| {
         title == "Send" && text.contains("Verified final answer")

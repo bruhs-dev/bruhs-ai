@@ -12,6 +12,7 @@ mod projects;
 #[cfg(test)]
 mod records;
 mod removal;
+mod source;
 mod view;
 use bruhs_models::{
     EpochMs, Priority, TaskViewMode, Uuid, WorkItemPlanning, WorkItemSource,
@@ -58,7 +59,7 @@ impl Task {
         }
     }
 
-    fn status(&self) -> Status {
+    pub(super) fn status(&self) -> Status {
         self.status.parse().unwrap_or(Status::Backlog)
     }
     pub(super) fn unscheduled(&self) -> bool {
@@ -142,6 +143,7 @@ pub(crate) enum Edit {
     Filter(String),
     HideDone,
     Select(u64),
+    Source(source::Change),
     Reveal(u64),
     Set(u64, Status),
     Drop(u64, Status),
@@ -155,6 +157,8 @@ fn edit(value: Edit) -> Action {
 #[derive(Default)]
 pub(crate) struct Board {
     keys: Keys,
+    source: Option<Arc<source::Preview>>,
+    source_loading: bool,
     confirmation: Option<Confirmation>,
     planning: Option<planning::Sheet>,
     menu: Option<panel::OpenMenu>,
@@ -578,10 +582,7 @@ impl Sidebar {
         if matches.next().is_some() {
             return Err("Multiple tasks have this ID. Open Tasks to choose one.".into());
         }
-        self.show_tasks(cx);
-        self.dock
-            .board
-            .reveal(u64::try_from(index).expect("task index"), cx);
+        self.show_task_by_index(u64::try_from(index).expect("task index"), cx);
         cx.focus("task-detail-title");
         Ok(())
     }
@@ -720,6 +721,7 @@ impl Sidebar {
                 return;
             }
             Edit::Reveal(key) => return self.reveal_open_task(key, cx),
+            Edit::Source(change) => return self.task_source(change, cx),
             Edit::Select(key) => {
                 if board.rows.position(key).is_some() {
                     board.selected = if board.selected == Some(key) {
@@ -727,6 +729,7 @@ impl Sidebar {
                     } else {
                         Some(key)
                     };
+                    self.read_task_source(cx);
                 }
                 return;
             }
