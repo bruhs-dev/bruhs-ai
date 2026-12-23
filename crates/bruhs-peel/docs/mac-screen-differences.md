@@ -49,6 +49,17 @@ shortcuts**. They make GPUI's compact Environments page taller.
 
 ## Half points
 
-Peel lays out whole points and GPUI lays out fractions. Rows on a long Settings page
-can sit half a point from their GPUI position, and the section gaps are chosen to
-keep that error from adding up.
+GPUI lays out fractions of a point. A 13-point heading is 19.5 points tall, and a
+control can start on a half point. On a Retina display that is one whole pixel. The
+Settings pages use the same heights through `View::exact_height`, and labels and
+button titles with a `line_height` are centered on the font's exact metrics.
+
+Give a new row its real height. Do not add a spacer to make up for a rounded one.
+
+These still sit 1 or 2 pixels from their GPUI position:
+
+- the slash in the header and in the Settings search hint
+- the group labels in the Settings sidebar
+- agent names in the Providers list
+
+The compact Providers page is 3 points taller than GPUI's above **Advanced**.
