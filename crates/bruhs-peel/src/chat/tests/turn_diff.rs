@@ -966,6 +966,42 @@ fn panel_turn_diff_auto_open_counts_changed_lines_and_excludes_failures_and_old_
     }
 }
 
+#[cfg(target_os = "macos")]
+#[test]
+fn panel_turn_diff_inline_card_keeps_its_border_through_the_last_row() {
+    let (mut ui, log) = window();
+    send(&mut ui, "Review");
+    for id in ["one", "two", "three"] {
+        let path = format!("/repo/src/{id}.rs");
+        deliver(
+            &mut ui,
+            &log,
+            [edit(id, &path, "old", "new"), output(id, false)],
+        );
+    }
+    deliver(&mut ui, &log, [Event::Done]);
+    let Control::Document { text, .. } = &ui.node("reply").unwrap().control else {
+        panic!("missing transcript")
+    };
+    let line = |label| {
+        let at = text.text().find(label).expect(label);
+        let runs = text.runs();
+        let run = runs.iter().find(|run| run.bytes.contains(&at)).unwrap();
+        run.paragraph.expect(label)
+    };
+    let (first, last) = (line("3 changed files"), line("Show 1 more"));
+    let bordered = matches!(
+        first.decoration,
+        Some(peel::TextDecoration::Background {
+            border: Some(_),
+            ..
+        })
+    );
+    assert!(bordered, "changed files have no card");
+    assert!(last.decoration == first.decoration && last.inset == first.inset);
+    assert!(first.before > 0 && last.after > 0 && first.after == 0);
+}
+
 #[test]
 fn panel_turn_diff_inline_totals_use_light_theme_ink() {
     let (mut app, log) = test_model(None);
