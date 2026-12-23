@@ -15,7 +15,7 @@ use std::{
 };
 
 #[derive(Default, Clone)]
-struct Fixture(Arc<Mutex<Vec<(u16, u16)>>>, Arc<Mutex<Vec<bool>>>);
+pub(super) struct Fixture(Arc<Mutex<Vec<(u16, u16)>>>, Arc<Mutex<Vec<bool>>>);
 impl MaintenanceHost for Fixture {
     fn prevent_idle_sleep(&self) -> Box<dyn FnOnce()> {
         unreachable!("no running turns")

@@ -83,56 +83,94 @@ fn write_records(directory: &Path, panel: f32) -> Result<(), String> {
     Ok(())
 }
 
-fn save(directory: &Path, name: &str, window: &mut Window, cx: &mut App) {
-    for _ in 0..3 {
-        window.draw(cx).clear(cx);
-    }
-    window
-        .render_to_image()
-        .expect("render reference screen")
-        .save(directory.join(format!("{name}.png")))
-        .expect("save reference screen");
+struct Driver<'a> {
+    handle: AnyWindowHandle,
+    workspace: &'a Entity<Workspace>,
+    directory: &'a Path,
 }
 
-fn capture(
-    scenes: &Scenes,
-    directory: &Path,
-    workspace: &Entity<Workspace>,
-    window: &mut Window,
-    cx: &mut App,
-) {
-    window.dispatch_event(
-        PlatformInput::MouseMove(MouseMoveEvent {
-            position: point(px(-1.), px(-1.)),
-            modifiers: Modifiers::default(),
-            pressed_button: None,
-        }),
-        cx,
-    );
-    crate::motion::set_reduced_motion(true, cx);
-    assert_eq!(
-        window.viewport_size(),
-        size(px(scenes.width), px(scenes.height)),
-        "the display has no room for this window"
-    );
+impl Driver<'_> {
+    fn update<T>(
+        &self,
+        cx: &mut AsyncApp,
+        change: impl FnOnce(&mut Workspace, &mut Window, &mut Context<'_, Workspace>) -> T,
+    ) -> T {
+        self.handle
+            .update(cx, |_, window, cx| {
+                self.workspace.update(cx, |ws, cx| change(ws, window, cx))
+            })
+            .expect("screen fixture")
+    }
+
+    fn save(&self, cx: &mut AsyncApp, name: &str) {
+        for _ in 0..4 {
+            self.handle
+                .update(cx, |_, window, cx| window.draw(cx).clear(cx))
+                .expect("settle deferred layout");
+        }
+        self.handle
+            .update(cx, |_, window, _| {
+                window
+                    .render_to_image()
+                    .expect("render reference screen")
+                    .save(self.directory.join(format!("{name}.png")))
+                    .expect("save reference screen");
+            })
+            .expect("screen fixture");
+    }
+
+    async fn saved(&self, cx: &mut AsyncApp) {
+        for _ in 0..200 {
+            if self.update(cx, |ws, _, _| ws.screen_saved()) {
+                return;
+            }
+            cx.background_executor()
+                .timer(Duration::from_millis(20))
+                .await;
+        }
+        panic!("the synthetic workspace did not save");
+    }
+}
+
+async fn capture(scenes: &Scenes, driver: Driver<'_>, cx: &mut AsyncApp) {
+    driver
+        .handle
+        .update(cx, |_, window, cx| {
+            window.dispatch_event(
+                PlatformInput::MouseMove(MouseMoveEvent {
+                    position: point(px(-1.), px(-1.)),
+                    modifiers: Modifiers::default(),
+                    pressed_button: None,
+                }),
+                cx,
+            );
+            crate::motion::set_reduced_motion(true, cx);
+            assert_eq!(
+                window.viewport_size(),
+                size(px(scenes.width), px(scenes.height)),
+                "the display has no room for this window"
+            );
+        })
+        .expect("screen fixture");
     if scenes.review {
-        workspace.update(cx, |ws, cx| ws.native_toggle_panel(window, cx));
+        driver.update(cx, |ws, window, cx| ws.native_toggle_panel(window, cx));
         for (name, viewed, query, working) in REVIEW {
-            workspace.update(cx, |ws, cx| ws.screen_review(viewed, query, working, cx));
-            save(directory, name, window, cx);
+            driver.update(cx, |ws, _, cx| ws.screen_review(viewed, query, working, cx));
+            driver.save(cx, name);
         }
         return;
     }
     for page in SETTINGS {
-        workspace.update(cx, |ws, cx| ws.screen_settings(Some(page), cx));
-        save(directory, &format!("settings-{page}"), window, cx);
+        driver.update(cx, |ws, _, cx| ws.screen_settings(Some(page), cx));
+        driver.save(cx, &format!("settings-{page}"));
     }
-    workspace.update(cx, |ws, cx| ws.screen_settings(None, cx));
+    driver.update(cx, |ws, _, cx| ws.screen_settings(None, cx));
     for name in TASKS {
-        workspace.update(cx, |ws, cx| ws.screen_task(name, window, cx));
-        save(directory, name, window, cx);
+        driver.update(cx, |ws, window, cx| ws.screen_task(name, window, cx));
+        driver.saved(cx).await;
+        driver.save(cx, name);
     }
-    workspace.update(cx, |ws, cx| ws.screen_task_done(window, cx));
+    driver.update(cx, |ws, window, cx| ws.screen_task_done(window, cx));
 }
 
 pub(super) fn run(args: &[String]) -> Result<(), String> {
@@ -173,9 +211,14 @@ pub(super) fn run(args: &[String]) -> Result<(), String> {
                 cx.background_executor()
                     .timer(Duration::from_millis(500))
                     .await;
+                let driver = Driver {
+                    handle,
+                    workspace: &workspace,
+                    directory: &config.directory,
+                };
+                capture(&scenes, driver, cx).await;
                 handle
                     .update(cx, |_, window, cx| {
-                        capture(&scenes, &config.directory, &workspace, window, cx);
                         *finished.borrow_mut() = true;
                         println!("SCREENS_CAPTURED");
                         window.remove_window();

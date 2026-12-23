@@ -29,7 +29,7 @@ use std::{
 
 const VALUE: &str = "orchard-synthetic-token";
 #[derive(Clone)]
-struct Fake(Arc<Mutex<AppsListing>>);
+pub(super) struct Fake(pub(super) Arc<Mutex<AppsListing>>);
 impl Host for Fake {
     fn list(&self) -> Result<AppsListing, Failure> {
         Ok(self.0.lock().expect("fake").clone())

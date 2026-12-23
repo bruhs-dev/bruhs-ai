@@ -18,6 +18,10 @@ pub(crate) fn screen_tasks() -> Value {
 }
 
 impl Workspace {
+    pub(crate) fn screen_saved(&self) -> bool {
+        self.save_status.is_saved()
+    }
+
     pub(crate) fn screen_settings(&mut self, page: Option<&str>, cx: &mut Context<'_, Self>) {
         if page == Some("appearance") {
             self.open_overlay(Overlay::Settings {

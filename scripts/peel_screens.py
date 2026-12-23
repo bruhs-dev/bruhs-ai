@@ -77,9 +77,10 @@ def reference(binary, output, name):
 
 def candidate(binary, output, name, snapshot):
     width, height, panel, _ = RUNS[name]
-    scroll = ["-AppleShowScrollBars", "WhenScrolling"]
+    # Draw into sRGB, like the GPUI renderer. Eight-bit display colors would shift by a step.
+    scroll = ["--srgb", "-AppleShowScrollBars", "WhenScrolling"]
     if name.startswith("review"):
-        command = [binary, "--capture-review", output, *(["--narrow"] if panel == 360 else []), *scroll]
+        command = [binary, "--capture-review", output, "--diff-only", *(["--narrow"] if panel == 360 else []), *scroll]
     else:
         command = [binary, "--capture", output, str(height), snapshot,
                    "--screens", str(width), str(height), *scroll]

@@ -640,30 +640,7 @@ fn main() -> std::io::Result<()> {
             return stream::run();
         }
         assert_eq!(option, "--capture");
-        let directory = std::path::PathBuf::from(args.next().expect("capture directory"));
-        let height = args
-            .next()
-            .expect("expected viewport height")
-            .to_str()
-            .expect("UTF-8 height")
-            .parse()
-            .expect("valid height");
-        mac::schedule_driver(true, move || {
-            let result = std::panic::catch_unwind(|| mac::capture(&directory));
-            std::process::exit(i32::from(result.is_err()));
-        });
-        let snapshot = std::path::PathBuf::from(args.next().expect("desktop workspace"));
-        #[cfg(feature = "test-support")]
-        let model = bruhs_peel::open_snapshot_with_runtimes(
-            &snapshot,
-            voice::Microphones,
-            runtimes::Fixture::default(),
-            workbench::Fixture,
-            code::Fixture,
-        )?;
-        #[cfg(not(feature = "test-support"))]
-        let model = bruhs_peel::open_snapshot_with_voice(&snapshot, voice::Microphones)?;
-        return peel::run("Peel checks", 1280, height, model);
+        return mac::run_capture(args);
     }
     dispatch2::DispatchQueue::main().exec_async(|| {
         if std::panic::catch_unwind(mac::check).is_err() {
@@ -697,7 +674,7 @@ mod mac {
     mod setup;
 
     pub use activity::{activity, chat, permission, quit_during_save};
-    pub use capture::capture;
+    pub use capture::{capture, run as run_capture};
     pub use checks::check;
     pub(super) use panel::{commands, drag_panel};
     pub use panel::{panel, terminal};
@@ -902,6 +879,12 @@ mod mac {
         let rep = view
             .bitmapImageRepForCachingDisplayInRect(bounds)
             .expect("bitmap");
+        let rep = if std::env::args_os().any(|arg| arg == "--srgb") {
+            rep.bitmapImageRepByRetaggingWithColorSpace(&NSColorSpace::sRGBColorSpace())
+                .expect("sRGB bitmap")
+        } else {
+            rep
+        };
         view.cacheDisplayInRect_toBitmapImageRep(bounds, &rep);
         // SAFETY: An empty dictionary contains no incorrectly typed properties.
         let data = unsafe {
