@@ -4,7 +4,7 @@ use super::*;
 pub(super) enum Widget {
     Divider(Retained<divider::Divider>),
     Editor(editor::Editor),
-    Document(document::Document),
+    Document(Box<document::Document>),
     Canvas(metal::Surface),
     Drawing(Retained<drawing::Canvas>),
     #[cfg(feature = "webview")]
@@ -117,7 +117,7 @@ impl Mounted {
                 let doc = document::Document::new(mtm, scrollbars);
                 doc.view
                     .setDelegate(Some(ProtocolObject::from_ref(&*target)));
-                Widget::Document(doc)
+                Widget::Document(Box::new(doc))
             }
             Role::Canvas
                 if matches!(
