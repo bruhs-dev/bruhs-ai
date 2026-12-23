@@ -107,6 +107,8 @@ pub(super) struct Dock {
     pub(crate) simlock_hosts: bool,
     pub(crate) simlock_configured: bool,
     pub(crate) maintenance: settings::maintenance::State,
+    pub(crate) vault: settings::vault::State,
+    pub(crate) environments: settings::environments::State,
     pub(crate) backup: settings::backup::State,
     pub(crate) meetings: settings::meetings::Capture,
     pub(crate) code: settings::code::Code,
@@ -486,6 +488,7 @@ impl Sidebar {
             self.dock.keyboard = None;
         }
         if !matches!(self.dock.overlay, Overlay::Settings(_)) {
+            self.dock.settings.environments = None;
             self.dock.settings.devices = None;
         }
         self.dock.stop_diagnostics_if_hidden(cx);

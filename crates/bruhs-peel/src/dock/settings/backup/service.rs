@@ -39,7 +39,7 @@ pub trait BackupHost: Send + Sync {
 impl crate::chat::DesktopServices {
     #[must_use]
     pub fn with_backup(mut self, host: impl BackupHost + 'static) -> Self {
-        self.backup = Some(std::sync::Arc::new(host));
+        self.owner.backup = Some(std::sync::Arc::new(host));
         self
     }
 }

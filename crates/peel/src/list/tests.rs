@@ -247,3 +247,31 @@ fn static_headings_are_skipped_by_selection_navigation_and_search() {
     assert_eq!(restored.next_header(None, false), Some(1));
     assert!(restored.selectable(3));
 }
+
+#[test]
+fn dynamic_type_limits_are_per_snapshot_and_leave_measured_rows_unscaled() {
+    let rows = Rows::new([Item::new(1, "Group").heading(), Item::new(2, "Thread")])
+        .unwrap()
+        .with_variable_cells(
+            73,
+            |item| if item.is_header() { 44 } else { 73 },
+            |_, _| crate::spacer(),
+        );
+    let larger = rows.clone().with_dynamic_type_limit(220);
+    let scale = 2.183333333333333;
+    assert!(!larger.same_snapshot(&rows));
+    assert!(rows.same_snapshot(&larger.clone().with_dynamic_type_limit(180)));
+    assert_eq!(rows.scaled_cell_height(73, scale), 132.);
+    assert_eq!(larger.scaled_cell_height(73, scale), 160.);
+    assert_eq!(larger.scaled_cell_height(73, 3.), 161.);
+    assert_eq!(larger.scaled_cell_height(73, 0.8), 73.);
+    assert_eq!(larger.scaled_cell_height(44, scale), 97.);
+    assert_eq!(larger.cell_height_at(0), Some(44));
+    assert_eq!(larger.cell_height_at(1), Some(73));
+    assert_eq!(
+        larger
+            .with_dynamic_type_limit(0)
+            .scaled_cell_height(73, scale),
+        73.
+    );
+}

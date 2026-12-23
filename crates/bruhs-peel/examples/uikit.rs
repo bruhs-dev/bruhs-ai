@@ -152,26 +152,15 @@ mod projects;
 mod sidebar;
 
 #[cfg(target_os = "ios")]
+#[path = "uikit/control.rs"]
+mod control;
+
+#[cfg(target_os = "ios")]
 mod ios {
+    pub(super) use super::control::{control, press};
     use super::sidebar::{check_switch, check_thread_sidebar, select_thread, SWITCHING};
-    use objc2::rc::Retained;
     use objc2_foundation::{MainThreadMarker, NSIndexPath, NSRange, NSString};
     use objc2_ui_kit::*;
-
-    pub(super) fn control(view: &UIView, key: &str) -> Option<Retained<UIView>> {
-        view.subviews().to_vec().into_iter().find(|v| {
-            v.accessibilityIdentifier()
-                .is_some_and(|id| id.to_string() == key)
-        })
-    }
-
-    pub(super) fn press(view: &UIView, key: &str) {
-        control(view, key)
-            .expect("visible button")
-            .downcast::<UIButton>()
-            .expect("button")
-            .sendActionsForControlEvents(UIControlEvents::TouchUpInside);
-    }
 
     fn fold(table: &UITableView, name: &str, expected_state: &str) {
         let prefix = format!("{name} (");

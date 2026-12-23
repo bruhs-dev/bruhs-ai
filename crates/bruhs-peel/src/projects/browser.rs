@@ -15,6 +15,7 @@ pub(crate) const READ: &str = "project-directory";
 
 #[derive(Clone)]
 pub(crate) enum Event {
+    Linked(super::links::Change),
     Browse,
     Edit(String),
     Enter(u64),
@@ -199,6 +200,9 @@ impl Browser {
 
 impl Sidebar {
     pub(crate) fn folder(&mut self, event: Event, cx: &mut Context<Action>) {
+        if let Event::Linked(change) = event {
+            return self.linked_event(change, cx);
+        }
         let Some(picker) = self.picker.as_mut() else {
             return;
         };
@@ -223,7 +227,7 @@ impl Sidebar {
             return;
         };
         match event {
-            Event::Browse => unreachable!(),
+            Event::Browse | Event::Linked(_) => unreachable!(),
             Event::Edit(path) => browser.edit(path, cx),
             Event::Listed(Ok(list)) => {
                 browser.listing = Some(list);

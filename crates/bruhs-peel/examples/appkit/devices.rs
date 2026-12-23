@@ -4,25 +4,81 @@ use super::{
 };
 use bruhs_models::{
     environment_parity::{SimlockHostSpec, SimlockPoolSnapshot, SimlockProbeResult},
+    ids::ThreadId,
     local_tools::*,
+    reactive::{LinkedThreadMessage, LinkedThreadPage, ScheduledThreadLink},
+    Uuid,
 };
 use bruhs_peel::chat::{
     desktop_with_files,
-    devices::{Host, Remote},
+    devices::{
+        links::{Content, Inventory, Project, Request, Source, Thread},
+        Host, Remote,
+    },
     DesktopServices, FileStore,
 };
 use dispatch2::{DispatchQueue, DispatchTime};
-use objc2_app_kit::{NSEventModifierFlags as Mod, NSTableView};
+use objc2_app_kit::{NSEventModifierFlags as Mod, NSTableView, NSTextView};
 use std::{
     fs,
     path::{Path, PathBuf},
-    sync::Mutex,
+    sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
 
 #[derive(Default)]
 struct Fake(Mutex<Option<ToolGrant>>);
 impl Host for Fake {
+    fn linked_sources(&self) -> Arc<[Source]> {
+        Arc::from([Source {
+            id: Uuid::from_u128(1),
+            title: "Orchard Lab".into(),
+            address: "https://orchard.invalid".into(),
+        }])
+    }
+    fn read_link(&self, id: Uuid, request: Request) -> Result<Content, String> {
+        assert_eq!(id, Uuid::from_u128(1));
+        match request {
+            Request::Inventory => Ok(Content::Inventory(Inventory {
+                projects: vec![Project {
+                    path: "/lab/Orchard".into(),
+                    title: "Orchard".into(),
+                    threads: vec![Thread::Scheduled {
+                        task: "schedule".into(),
+                        title: "Nightly build".into(),
+                        thread: ScheduledThreadLink {
+                            id: ThreadId::new_v4(),
+                            title: "Build report".into(),
+                        },
+                    }],
+                }],
+            })),
+            Request::Open {
+                path,
+                thread: Thread::Scheduled { thread, .. },
+                before,
+            } => {
+                assert_eq!(path, "/lab/Orchard");
+                assert!(before.is_none() || before.as_deref() == Some("history"));
+                let earlier = before.is_some();
+                Ok(Content::Scheduled(LinkedThreadPage {
+                    thread,
+                    messages: vec![LinkedThreadMessage {
+                        key: if earlier { "1" } else { "2" }.into(),
+                        assistant: !earlier,
+                        text: if earlier {
+                            "Check the simulator build."
+                        } else {
+                            "Build passed on Orchard iPhone."
+                        }
+                        .into(),
+                    }],
+                    before: (!earlier).then(|| "history".into()),
+                }))
+            }
+            _ => unreachable!(),
+        }
+    }
     fn tools(&self) -> Result<LocalToolsSnapshot, String> {
         Ok(LocalToolsSnapshot {
             grants: self
@@ -90,6 +146,9 @@ enum Step {
     Access,
     Granted,
     Inventory,
+    Projects,
+    History,
+    Earlier,
 }
 fn advance(step: Step, directory: &Path) -> Option<Step> {
     let window = test_window();
@@ -100,6 +159,8 @@ fn advance(step: Step, directory: &Path) -> Option<Step> {
         Step::Access => "settings-agent-device-access",
         Step::Granted => "device-status",
         Step::Inventory => "device-list",
+        Step::Projects => "linked-list",
+        Step::History | Step::Earlier => "linked-history",
     };
     if find_control(window, ready).is_none() {
         return Some(step);
@@ -154,6 +215,40 @@ fn advance(step: Step, directory: &Path) -> Option<Step> {
             capture(window, directory, "policy");
             esc();
             esc();
+            press(window, "linked-projects");
+            capture(window, directory, "sources");
+            open("linked-list", "Orchard Lab");
+            press(window, "linked-refresh");
+            Some(Step::Projects)
+        }
+        Step::Projects => {
+            capture(window, directory, "linked-projects");
+            open("linked-list", "Orchard");
+            capture(window, directory, "linked-threads");
+            open("linked-list", "Nightly build");
+            Some(Step::History)
+        }
+        Step::History => {
+            capture(window, directory, "linked-history");
+            press(window, "linked-earlier");
+            Some(Step::Earlier)
+        }
+        Step::Earlier => {
+            let history = control(window, "linked-history")
+                .downcast::<NSTextView>()
+                .expect("history")
+                .string()
+                .to_string();
+            assert!(
+                history.contains("Check the simulator build.")
+                    && history.contains("Build passed on Orchard iPhone.")
+            );
+            assert!(find_control(window, "linked-earlier").is_none());
+            capture(window, directory, "linked-earlier");
+            for _ in 0..4 {
+                esc();
+            }
+            assert!(find_control(window, "linked-projects").is_some());
             esc();
             assert!(find_control(window, "settings-devices").is_none());
             None

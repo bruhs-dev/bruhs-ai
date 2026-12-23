@@ -409,6 +409,13 @@ pub fn button(view: &UIButton, name: &str, style: &ControlStyle) {
     unsafe {
         view.setTintColor(Some(&ink));
         if let Some(label) = view.titleLabel() {
+            if style.wrap_label {
+                label.setNumberOfLines(0);
+                label.setLineBreakMode(NSLineBreakMode::ByWordWrapping);
+            } else if label.numberOfLines() == 0 {
+                label.setNumberOfLines(1);
+                label.setLineBreakMode(NSLineBreakMode::ByTruncatingMiddle);
+            }
             label.setFont(Some(&font(style.text)));
         }
     }

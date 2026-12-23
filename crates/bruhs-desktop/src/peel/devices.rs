@@ -1,3 +1,5 @@
+#[path = "devices/links.rs"]
+mod links;
 use super::automations::owner;
 use bruhs_models::{
     environment_parity::{SimlockPoolSnapshot, SimlockProbeResult},
@@ -7,9 +9,27 @@ use bruhs_peel::chat::devices::{self, Remote};
 
 const UNAVAILABLE: &str = "Couldn’t read device access. Check the local service and refresh.";
 const CHANGED: &str = "Couldn’t confirm this change. Refresh before trying again.";
-pub(super) struct Host(pub tokio::runtime::Handle);
+pub(super) struct Host(tokio::runtime::Handle, links::Sources);
+impl Host {
+    pub(super) fn new(
+        runtime: tokio::runtime::Handle,
+        projects: Option<serde_json::Value>,
+    ) -> Self {
+        Self(runtime, links::Sources::restore(projects))
+    }
+}
 
 impl devices::Host for Host {
+    fn linked_sources(&self) -> std::sync::Arc<[devices::links::Source]> {
+        self.1.displayed.clone()
+    }
+    fn read_link(
+        &self,
+        id: bruhs_models::Uuid,
+        request: devices::links::Request,
+    ) -> Result<devices::links::Content, String> {
+        self.1.read(&self.0, id, request)
+    }
     fn tools(&self) -> Result<LocalToolsSnapshot, String> {
         self.0
             .block_on(owner()?.tool_snapshot())

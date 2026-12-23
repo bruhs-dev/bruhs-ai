@@ -49,6 +49,9 @@ mod dock;
 #[path = "appkit/embedded.rs"]
 mod embedded;
 #[cfg(target_os = "macos")]
+#[path = "appkit/environments.rs"]
+mod environments;
+#[cfg(target_os = "macos")]
 #[path = "appkit/fields.rs"]
 mod fields;
 #[cfg(target_os = "macos")]
@@ -138,6 +141,9 @@ mod turn_diff;
 #[path = "appkit/turns.rs"]
 mod turns;
 #[cfg(target_os = "macos")]
+#[path = "appkit/vault.rs"]
+mod vault;
+#[cfg(target_os = "macos")]
 #[path = "appkit/voice.rs"]
 mod voice;
 #[cfg(target_os = "macos")]
@@ -197,6 +203,10 @@ fn main() -> std::io::Result<()> {
             }
             Some("--maintenance") => {
                 return maintenance::run(args.next().expect("capture directory").into())
+            }
+            Some("--vault") => return vault::run(args.next().expect("capture directory").into()),
+            Some("--environments") => {
+                return environments::run(args.next().expect("capture directory").into())
             }
             Some("--backup") => return backup::run(args.next().expect("capture directory").into()),
             Some("--meetings") => {

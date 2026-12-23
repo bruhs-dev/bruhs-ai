@@ -1,4 +1,8 @@
-use super::{phone::scaled, *};
+use super::{
+    phone::{display, scaled},
+    *,
+};
+use crate::appearance::{small_action_width, theme_for};
 use pages::{Event, Tab};
 
 fn inset(view: View<Action>) -> View<Action> {
@@ -12,8 +16,13 @@ impl Inbox {
             return self.new_thread(bounds);
         }
         let p = crate::appearance::prose_for(self.mode);
+        let stacked = display(10) >= 15 && bounds.height >= 480.;
         let text = |index| TextStyle {
-            size: scaled(p.body.size).min(18),
+            size: if stacked {
+                display(p.body.size)
+            } else {
+                scaled(p.body.size).min(18)
+            },
             foreground: Some(Rgb::from_hex(p.palette.text[index])),
             ..p.body
         };
@@ -72,7 +81,7 @@ impl Inbox {
                 };
                 top.push(heading("directory", title).control_style(ControlStyle {
                     text: TextStyle {
-                        size: scaled(22).min(34),
+                        size: scaled(22).min(32),
                         font: p.strong,
                         ..text(0)
                     },
@@ -84,6 +93,7 @@ impl Inbox {
                         .control_style(ControlStyle {
                             text: text(2),
                             image: Some(asset!("search")),
+                            svg_size: Some(display(16)),
                             icon_only: true,
                             ..Default::default()
                         }),
@@ -102,6 +112,7 @@ impl Inbox {
                                 ..p.body
                             },
                             image: Some(asset!("square-pen")),
+                            svg_size: Some(display(16)),
                             icon_only: true,
                             radius: 22,
                             fill: Some(Rgb::from_hex(p.palette.accent[4])),
@@ -112,6 +123,12 @@ impl Inbox {
             }
             views.push(inset(row(top.into_iter().map(|v| v.height(44))).gap(8)).height(44));
             views.push(spacer().height(4));
+            let face = text(2);
+            let selector_height = if stacked {
+                (face.size * 2 + 10).max(44)
+            } else {
+                44
+            };
             let mut filters = vec![];
             if self.read_only {
                 let host = self
@@ -119,47 +136,75 @@ impl Inbox {
                     .connection
                     .as_ref()
                     .map_or("Computer", |c| c.host.as_str());
-                filters.push(
-                    button(
-                        "disconnect",
-                        host,
-                        Action::Connection(paired::Event::Disconnect),
-                    )
-                    .enabled(!self.commands.busy())
-                    .control_style(ControlStyle {
-                        text: text(2),
-                        image: Some(asset!("monitor")),
-                        leading: true,
-                        accessibility_label: Some(format!("{host}, Connected")),
-                        ..Default::default()
+                let glyph = cfg!(target_os = "ios");
+                let title = if glyph {
+                    format!("\u{fffc} {host}")
+                } else {
+                    host.to_owned()
+                };
+                let connection = button(
+                    "disconnect",
+                    title,
+                    Action::Connection(paired::Event::Disconnect),
+                )
+                .height(selector_height)
+                .enabled(!self.commands.busy())
+                .control_style(ControlStyle {
+                    image: Some(if glyph {
+                        asset!("chevron-down")
+                    } else {
+                        asset!("monitor")
                     }),
-                );
-            } else {
-                filters.push(spacer());
+                    accessory: glyph.then_some((asset!("monitor").png, 16)),
+                    trailing: glyph,
+                    leading: !glyph,
+                    text: face,
+                    accessibility_label: Some(format!("{host}, Connected")),
+                    ..Default::default()
+                });
+                let width = small_action_width(host, face.size).saturating_add(48);
+                filters.push(if stacked {
+                    row([connection.width(width), spacer()])
+                        .gap(0)
+                        .height(selector_height)
+                } else if glyph {
+                    connection.width(width)
+                } else {
+                    connection
+                });
             }
             let project = self.project.as_deref().map_or("All projects", project_name);
-            let width = u16::try_from(project.chars().count()).unwrap_or(18).min(18)
-                * scaled(8).min(12)
-                + 24;
-            filters.push(
-                button("filter", project, Action::ChooseProject)
-                    .width(width)
-                    .control_style(ControlStyle {
-                        text: text(2),
-                        image: Some(if self.choosing_project {
-                            asset!("chevron-right")
-                        } else {
-                            asset!("chevron-down")
-                        }),
-                        trailing: true,
-                        accessibility_label: Some(format!("Filter projects, {project}")),
-                        ..Default::default()
+            let width = small_action_width(project, face.size).saturating_add(22);
+            let filter = button("filter", project, Action::ChooseProject)
+                .expanded(self.choosing_project)
+                .height(selector_height)
+                .control_style(ControlStyle {
+                    text: face,
+                    image: Some(if self.choosing_project {
+                        asset!("chevron-right")
+                    } else {
+                        asset!("chevron-down")
                     }),
-            );
-            views.push(inset(row(filters.into_iter().map(|v| v.height(44))).gap(16)).height(44));
+                    trailing: true,
+                    accessibility_label: Some(format!("Filter projects, {project}")),
+                    ..Default::default()
+                });
+            if stacked {
+                filters.push(
+                    row([filter.width(width), spacer()])
+                        .gap(0)
+                        .height(selector_height),
+                );
+                let height = u16::try_from(filters.len()).unwrap_or(2) * selector_height;
+                views.push(inset(column(filters).gap(0)).height(height));
+            } else {
+                filters.push(spacer());
+                filters.push(filter.width(width.min(180)));
+                views.push(inset(row(filters).gap(0)).height(selector_height));
+            }
             views.extend(self.queue_summary().map(|view| inset(view).height(44)));
             if self.choosing_project {
-                views.push(inset(self.choices()));
+                views.push(inset(self.choices(bounds)));
             } else {
                 views.push(inset(self.thread_list(bounds)));
             }
@@ -211,52 +256,208 @@ impl Inbox {
         row([spacer(), column(views).gap(0).width(760), spacer()]).gap(0)
     }
 
-    fn choices(&self) -> View<Action> {
-        let mut choices = vec![heading("view-section", "Thread view").height(32)];
-        for (key, name, filter) in [
-            ("recent", "Recent", Filter::Recent),
-            ("active", "Active", Filter::Active),
-            ("context", "Context", Filter::Context),
-            ("projects", "Group by project", Filter::Projects),
+    fn choices(&self, bounds: Rect) -> View<Action> {
+        let theme = theme_for(self.mode);
+        let mobile = cfg!(target_os = "ios");
+        let size = display(13);
+        let text = TextStyle { size, ..theme.body };
+        let section = |key, title: &str| {
+            let view = heading(
+                key,
+                if mobile {
+                    title.to_uppercase()
+                } else {
+                    title.to_owned()
+                },
+            )
+            .height(display(24).max(22));
+            if !mobile {
+                return view.height(32);
+            }
+            view.control_style(ControlStyle {
+                text: TextStyle {
+                    size: display(11),
+                    ..theme.secondary
+                },
+                accessibility_label: Some(title.to_owned()),
+                ..Default::default()
+            })
+        };
+        let mut choices = vec![section("view-section", "Thread view")];
+        let icon_size = display(16);
+        let selection = |key, name: &str, action, icon, selected: bool, spoken: String| {
+            let wrap = f64::from(small_action_width(name, size) + 2 * icon_size + 78)
+                > bounds.width.min(760.);
+            let height = if mobile {
+                if name.contains('\n') {
+                    (size * 3 + 16).max(56)
+                } else {
+                    (size * if wrap { 3 } else { 2 } + 16).max(44)
+                }
+            } else {
+                44
+            };
+            let caption = if mobile && wrap && !name.contains('\n') {
+                name.rsplit_once(' ')
+                    .map(|(first, last)| format!("{first}\n {last}"))
+            } else {
+                None
+            };
+            let button = button(key, caption.unwrap_or_else(|| name.to_owned()), action)
+                .toggled(selected)
+                .height(height);
+            let check = asset!("check");
+            if !mobile {
+                return button.control_style(ControlStyle {
+                    text,
+                    leading: true,
+                    image: selected.then_some(check),
+                    accessibility_label: Some(spoken),
+                    ..Default::default()
+                });
+            }
+            let item = button.control_style(ControlStyle {
+                text,
+                leading: true,
+                wrap_label: true,
+                image: Some(icon),
+                svg_size: Some(icon_size),
+                trailing_caption: selected.then_some((String::new(), text)),
+                accessory: selected.then_some((check.png, icon_size)),
+                accessibility_label: Some(spoken),
+                ..Default::default()
+            });
+            let item = row([spacer().width(8), item, spacer().width(8)])
+                .gap(0)
+                .height(height);
+            if selected {
+                item.background(theme.selection).corner_radius(10)
+            } else {
+                item
+            }
+        };
+        for (key, name, filter, icon) in [
+            ("recent", "Recent", Filter::Recent, asset!("clock")),
+            ("active", "Active", Filter::Active, asset!("activity")),
+            ("context", "Context", Filter::Context, asset!("gauge")),
+            (
+                "projects",
+                "Group by project",
+                Filter::Projects,
+                asset!("folder-tree"),
+            ),
         ] {
-            choices.push(
-                button(key, name, Action::Filter(filter))
-                    .height(44)
+            choices.push(selection(
+                key,
+                name,
+                Action::Filter(filter),
+                icon,
+                self.filter == filter,
+                name.to_owned(),
+            ));
+        }
+        choices.push(section("project-section", "Projects"));
+        let count = |n| {
+            if n == 1 {
+                "1 thread".to_owned()
+            } else {
+                format!("{n} threads")
+            }
+        };
+        let total = count(self.threads.len());
+        let all = if mobile {
+            format!("All projects\n {total}")
+        } else {
+            "All projects".to_owned()
+        };
+        choices.push(selection(
+            "all",
+            &all,
+            Action::AllProjects,
+            asset!("folder"),
+            self.project.is_none(),
+            "Show All projects".to_owned(),
+        ));
+        let mut counts = HashMap::new();
+        for thread in &self.threads {
+            *counts.entry(thread.project.as_str()).or_insert(0usize) += 1;
+        }
+        let selected = self
+            .project
+            .as_ref()
+            .and_then(|project| self.projects.iter().position(|p| p == project))
+            .and_then(|index| u64::try_from(index).ok());
+        let rows = Rows::new((0u64..).zip(&self.projects).map(|(id, name)| {
+            let mut item = Item::new(id, format!("Show {}", project_name(name)));
+            if mobile {
+                item = item.detail(count(
+                    counts.get(name.as_str()).copied().unwrap_or_default(),
+                ));
+                if Some(id) == selected {
+                    item = item.trailing("Selected");
+                }
+            }
+            item
+        }))
+        .expect("unique project choices")
+        .with_cells(if mobile { 56 } else { 48 }, move |item, theme| {
+            let name = item.label.trim_start_matches("Show ");
+            if !mobile {
+                return label("project", name)
+                    .height(48)
                     .control_style(ControlStyle {
-                        text: crate::appearance::prose_for(self.mode).body,
-                        leading: true,
-                        image: (self.filter == filter).then_some(asset!("check")),
+                        text: theme.body,
+                        ..Default::default()
+                    });
+            }
+            let icon = |name, asset| {
+                label(name, "")
+                    .height(icon_size)
+                    .width(icon_size)
+                    .control_style(ControlStyle {
+                        image: Some(asset),
+                        text,
+                        ..Default::default()
+                    })
+            };
+            let labels = column([
+                label("project", name)
+                    .height(display(20))
+                    .control_style(ControlStyle {
+                        text,
                         ..Default::default()
                     }),
-            );
-        }
-        choices.push(heading("project-section", "Projects").height(32));
-        choices.push(
-            button("all", "All projects", Action::AllProjects)
-                .height(44)
-                .control_style(ControlStyle {
-                    text: crate::appearance::prose_for(self.mode).body,
-                    leading: true,
-                    accessibility_label: Some("Show All projects".into()),
-                    ..Default::default()
-                }),
-        );
-        let rows = Rows::new(
-            (0u64..)
-                .zip(&self.projects)
-                .map(|(id, name)| Item::new(id, format!("Show {}", project_name(name)))),
-        )
-        .expect("unique project choices")
-        .with_cells(48, |item, theme| {
-            label("project", item.label.trim_start_matches("Show "))
-                .height(48)
-                .control_style(ControlStyle {
-                    text: theme.body,
-                    ..Default::default()
-                })
+                label("count", item.detail.as_deref().unwrap_or(""))
+                    .height(display(18))
+                    .control_style(ControlStyle {
+                        text: TextStyle {
+                            size: display(12),
+                            ..theme.secondary
+                        },
+                        ..Default::default()
+                    }),
+            ])
+            .gap(0)
+            .height(display(38));
+            let mut content = vec![icon("folder", asset!("folder")), labels];
+            if Some(item.id) == selected {
+                content.push(icon("check", asset!("check")));
+            }
+            row(content).gap(8).center_items().padding_xy(8, 0)
         });
-        choices.push(list_box("project-list", "Projects", rows, Action::Project));
-        column(choices).gap(0)
+        let projects = list_box("project-list", "Projects", rows, Action::Project);
+        if !mobile {
+            choices.push(projects);
+            return column(choices).gap(0);
+        }
+        let visible = u16::try_from(self.projects.len().min(8)).unwrap_or(8);
+        if visible > 0 {
+            choices.push(projects.height(visible * (scaled(56) + 1)));
+        }
+        column(choices)
+            .gap(4)
+            .scroll_y_fit("project-choices")
+            .scroll_label("Thread view and projects")
     }
 
     fn thread_list(&self, bounds: Rect) -> View<Action> {
@@ -296,6 +497,7 @@ impl Inbox {
                     },
                     Action::ToggleWorking,
                 )
+                .expanded(!self.working_collapsed)
                 .height(44)
                 .control_style(ControlStyle {
                     text: TextStyle {
@@ -315,7 +517,7 @@ impl Inbox {
                 }),
             );
             if !self.working_collapsed {
-                let row_height = scaled(73);
+                let row_height = display(73);
                 let max = if bounds.height < 520. || (row_height > 100 && bounds.height < 700.) {
                     row_height
                 } else if bounds.height < 700. || (row_height > 100 && bounds.height < 980.) {

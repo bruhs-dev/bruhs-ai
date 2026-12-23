@@ -113,6 +113,10 @@ impl Page {
         .height(176)
     }
     fn local(&self, parts: &mut Vec<View<Action>>, sidebar: &Sidebar, writable: bool) {
+        if sidebar.has_linked_projects() {
+            parts.push(heading("device-sources", "Device sources").height(28));
+            parts.push(button("linked-projects", "Linked projects", links::start()).height(34));
+        }
         let labs = sidebar.dock.simlock_hosts;
         let granted = self.grant().is_some();
         let ready = writable && self.loaded.is_some();
@@ -228,6 +232,9 @@ impl Page {
         }
     }
     pub(in crate::dock::settings) fn view(&self, sidebar: &Sidebar) -> View<Action> {
+        if let Some(page) = &self.links {
+            return page.view();
+        }
         let writable = self.allowed(sidebar);
         if self.pending.is_some() {
             return note("device-loading", "Checking device access…").height(48);

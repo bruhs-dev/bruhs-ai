@@ -52,7 +52,12 @@ pub(super) fn enabled() -> bool {
     std::env::args().any(|arg| {
         matches!(
             arg.as_str(),
-            "--live" | "--recovery" | "--sizing" | "--creation" | "--history"
+            "--live"
+                | "--recovery"
+                | "--sizing"
+                | "--creation"
+                | "--history"
+                | "--grouped-directory"
         )
     })
 }
@@ -61,7 +66,7 @@ pub(super) fn catalog() -> Catalog {
     if history::enabled() {
         return history::catalog();
     }
-    if creation::enabled() {
+    if creation::enabled() || super::projects::paired() {
         return creation::catalog();
     }
     if sizing::enabled() {
@@ -146,6 +151,9 @@ struct Probe {
 pub(super) fn check(root: &UIView) -> Option<&'static str> {
     if history::enabled() {
         return history::check(root);
+    }
+    if super::projects::paired() {
+        return super::projects::check_paired(root);
     }
     if creation::enabled() {
         return creation::check(root);

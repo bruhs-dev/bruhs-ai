@@ -584,3 +584,35 @@ fn companion_docks_working_below_results_and_preserves_touch_targets() {
         assert!(b.height >= 44. && b.width >= 44., "{key}: {b:?}");
     }
 }
+
+#[test]
+fn companion_project_filter_exposes_disclosure_and_current_selection() {
+    let mut ui = Session::new(catalog::sample(), 402., 804.);
+    let filter = |ui: &Session<Inbox>| ui.node("filter").unwrap().control.expanded();
+    assert_eq!(
+        filter(&ui),
+        Some(false),
+        "project filter has no disclosure state"
+    );
+    assert!(ui.input("filter", Input::Activate));
+    assert_eq!(filter(&ui), Some(true));
+    assert_eq!(ui.node("recent").unwrap().control.toggled(), Some(true));
+    assert_eq!(ui.node("projects").unwrap().control.toggled(), Some(false));
+    assert_eq!(ui.node("all").unwrap().control.toggled(), Some(true));
+    assert!(ui.input("projects", Input::Activate));
+    assert_eq!(filter(&ui), Some(false));
+    assert!(ui.input("filter", Input::Activate));
+    assert_eq!(ui.node("projects").unwrap().control.toggled(), Some(true));
+    assert_eq!(ui.node("recent").unwrap().control.toggled(), Some(false));
+    assert!(ui.input("project-list", Input::Open(2)));
+    assert_eq!(filter(&ui), Some(false));
+    assert_eq!(
+        ui.node("filter").unwrap().control.accessibility_label(),
+        Some("Filter projects, Garden")
+    );
+    assert!(ui.input("filter", Input::Activate));
+    assert_eq!(ui.node("all").unwrap().control.toggled(), Some(false));
+    assert!(ui.input("search-inbox", Input::Activate));
+    assert_eq!(filter(&ui), Some(false));
+    assert!(ui.node("project-list").is_none());
+}

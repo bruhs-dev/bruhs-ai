@@ -112,8 +112,10 @@ impl Settings {
                     && self.notifications.is_none()
                     && self.labs.is_none()
                     && self.maintenance.is_none()
+                    && self.vault.is_none()
                     && self.backup.is_none()
                     && self.meetings.is_none()
+                    && self.environments.is_none()
                     && self.devices.is_none()
                     && self.browser.is_none()
                     && !self.providers
@@ -219,6 +221,15 @@ impl Settings {
                 content.push(group("settings-connections", "Connections"));
             }
             content.push(link("settings-inbox", "Inbox", icons::INBOX, INBOX, inbox));
+            if Offered::of(dock).has(ENVIRONMENTS) {
+                content.push(link(
+                    "settings-environments",
+                    "Environments",
+                    icons::MONITOR,
+                    ENVIRONMENTS,
+                    self.environments.is_some(),
+                ));
+            }
             if phone || dock.trusted.available() {
                 content.push(link(
                     sharing::LINK,
@@ -226,6 +237,15 @@ impl Settings {
                     icons::SMARTPHONE,
                     SHARING,
                     self.sharing.is_some(),
+                ));
+            }
+            if Offered::of(dock).has(VAULT) {
+                content.push(link(
+                    "settings-vault",
+                    "Vault",
+                    icons::LOCK_KEYHOLE,
+                    VAULT,
+                    self.vault.is_some(),
                 ));
             }
             if !rail && height >= 410. {

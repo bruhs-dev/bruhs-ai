@@ -21,6 +21,8 @@ pub struct Preferences {
     pub keybinding_schema: u8,
     pub snapshots: Option<snapshots::Preferences>,
     pub dictation_prefs: Option<DictationPreferences>,
+    #[cfg(target_os = "macos")]
+    pub project_links: Option<serde_json::Value>,
     pub project_start_folder: Option<String>,
     pub diff_preferences: Option<serde_json::Value>,
     text_generation_model: Option<String>,

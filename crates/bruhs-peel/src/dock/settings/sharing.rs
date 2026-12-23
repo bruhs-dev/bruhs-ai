@@ -781,6 +781,10 @@ mod tests {
                 "missing sharing page with available service"
             );
             assert!(ui.input("settings-inbox", Input::Down));
+            if cfg!(target_os = "macos") {
+                assert_eq!(ui.take_focus(), Some("settings-environments"));
+                assert!(ui.input("settings-environments", Input::Down));
+            }
             assert_eq!(ui.take_focus(), Some("settings-sharing"));
             assert!(ui.shortcut(
                 Shortcut::character('f', false, false),

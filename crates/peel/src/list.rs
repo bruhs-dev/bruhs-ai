@@ -480,6 +480,7 @@ pub struct Rows {
     cells: Option<Arc<Cells>>,
     pub(crate) check_style: Option<CheckStyle>,
     leading: u16,
+    dynamic_type_limit: Option<u16>,
     pub(crate) leading_buttons: usize,
     pub(crate) hover_fill: Option<crate::Rgb>,
     menu_mark: Option<(u16, u16)>,
@@ -607,6 +608,7 @@ impl Rows {
             cells: None,
             check_style: None,
             leading: 0,
+            dynamic_type_limit: None,
             leading_buttons: 0,
             hover_fill: None,
             menu_mark: None,
@@ -979,6 +981,7 @@ impl Rows {
     pub fn same_snapshot(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.data, &other.data)
             && self.check_style == other.check_style
+            && self.dynamic_type_limit == other.dynamic_type_limit
             && self.leading == other.leading
             && self.leading_buttons == other.leading_buttons
             && self.hover_fill == other.hover_fill
