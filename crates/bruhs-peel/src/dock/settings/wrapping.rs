@@ -55,7 +55,7 @@ impl Sidebar {
                 .expect("wrap mode")
                 .1;
             let caption = column([
-                label("wrap-heading", "Word wrap").height(22),
+                parts::title("wrap-heading", "Word wrap"),
                 label("wrap-description", name)
                     .height(20)
                     .control_style(ControlStyle {
@@ -66,7 +66,7 @@ impl Sidebar {
                         ..Default::default()
                     }),
             ])
-            .gap(0)
+            .gap(2)
             .height(42);
             let selection = row(choices).gap(4).height(36);
             return if width >= 540. {

@@ -201,7 +201,7 @@ fn card(choices: &Choices, index: usize, compact: bool) -> View<Action> {
                 },
                 action(key, Kind::Use(Some(mode))),
             )
-            .height(30)
+            .height(HALF)
             .background(fill)
             .corner_radius(6)
             .control_style(ControlStyle {
@@ -217,13 +217,9 @@ fn card(choices: &Choices, index: usize, compact: bool) -> View<Action> {
             }),
         )
     });
-    content.push(row(halves).gap(4).height(30));
-    column(content)
-        .gap(6)
-        .padding(8)
-        .height(if compact { 114 } else { 80 })
-        .background(fill)
-        .corner_radius(8)
+    content.push(row(halves).gap(4).height(HALF));
+    let view = column(content).gap(if compact { 6 } else { 10 }).padding(8);
+    ringed(view.height(height(compact) - 2).background(fill), fill)
 }
 
 pub(super) fn append(

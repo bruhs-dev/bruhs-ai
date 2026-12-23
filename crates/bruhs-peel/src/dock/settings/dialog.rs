@@ -41,7 +41,7 @@ impl Sidebar {
         });
         let mut sections = Vec::new();
         if cfg!(target_os = "macos") {
-            let heading = label("width-heading", "Chat width").height(28);
+            let heading = parts::title("width-heading", "Chat width");
             let widths = if width >= 500. {
                 row([heading, row(buttons).gap(4).width(390)])
                     .gap(8)
@@ -59,29 +59,20 @@ impl Sidebar {
                         row([label("interface-heading", "Interface")])
                             .padding_xy(14, 0)
                             .height(22),
-                        themes::sized(
-                            column([
-                                self.contrast_settings(width),
-                                #[cfg(target_os = "macos")]
-                                self.zoom_settings(width),
-                                self.wrap_settings(width),
-                            ])
-                            .padding(12)
-                            .gap(8)
-                            .background(theme.surface)
-                            .corner_radius(10),
-                        ),
+                        parts::ruled(vec![
+                            (self.contrast_settings(width - 8.), 6),
+                            #[cfg(target_os = "macos")]
+                            (self.zoom_settings(width - 32.), 8),
+                            (self.wrap_settings(width - 32.), 6),
+                        ]),
                     ])
-                    .gap(8),
+                    .gap(3),
                     self.font_settings(width),
-                    column([widths])
-                        .padding(12)
-                        .background(theme.surface)
-                        .corner_radius(10),
+                    parts::ruled(vec![(widths, 12)]),
                 ]
                 .map(themes::sized),
             )
-            .gap(18);
+            .gap(24);
         }
         sections.extend([
             label("width-heading", "Chat width").height(28),
