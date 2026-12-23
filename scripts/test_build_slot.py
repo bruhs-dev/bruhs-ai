@@ -1,3 +1,4 @@
+import json
 import os
 from pathlib import Path
 import shutil
@@ -78,6 +79,22 @@ class BuildSlotTests(unittest.TestCase):
             self.assertFalse((cwd / "target").exists())
             if index:
                 self.assertNotIn("Compiling dep ", result.stderr)
+        # Targeted fast checks must keep their normal local evidence and use
+        # the same dependency cache without ever running the other tree's test.
+        for index, cwd in enumerate((self.main, self.linked)):
+            for name in ("check.sh", "local_checks.py", "feature_tests.py",
+                         "check_coordinator.py", "target_budget.py"):
+                shutil.copy(Path(SLOT).with_name(name), cwd / "scripts")
+            (cwd / ".gitignore").write_text("target/\n__pycache__/\n")
+            result = subprocess.run([sys.executable, SLOT, "--shared", "--adaptive", "scripts/check.sh",
+                                     "--fast", "-p", "fixture", "--lib", "--test", f"from_tree_{index}", "--json"],
+                                    cwd=cwd, env=env, text=True, capture_output=True, timeout=60)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            report = json.loads(result.stdout)
+            self.assertEqual(report["tests_passed"], 1)
+            self.assertTrue((cwd / report["report"]).is_file())
+            self.assertFalse((cwd / "target/debug").exists())
+            self.assertNotIn("Compiling dep ", (cwd / report["steps"]["test"]["log"]).read_text())
         deps = self.main / ".git" / build_cache.CACHE_NAME / "target/debug/deps"
         self.assertEqual(len(list(deps.glob("libdep-*.rlib"))), 1)
         self.assertEqual(len(list(deps.glob("fixture-*.d"))), 2)

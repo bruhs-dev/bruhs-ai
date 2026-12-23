@@ -588,6 +588,46 @@ Two one-job builds side by side took 60.4 s and peaked at 5.2 GiB. One build wit
 the new settings peaked at 2.8 GiB. Eight jobs without incremental took 28.7 s.
 A real `bruhs-peel` proof took 214 s with `--cold` and 63 to 67 s in the warm folder.
 
+### Focused builds in parallel
+
+When several worktrees are iterating, run these from the root of each checkout.
+Choose the targets that contain the tests you need. A name filter alone still
+builds every test binary. For instance, the second command builds the library
+tests and the `dock` integration test together.
+
+```sh
+python3 scripts/build_slot.py --adaptive scripts/check.sh --fast -p bruhs-peel --lib --test dock::
+python3 scripts/build_slot.py --adaptive cargo test --offline --locked -p bruhs-peel --lib --test dock -- dock::
+python3 scripts/build_slot.py --adaptive cargo build --offline --locked -p bruhs-peel --example appkit --features test-support
+```
+
+The raw Cargo command is for iteration. Check the test count and use the
+usual focused or affected checks for verification. Use the same features
+between edits so Cargo can reuse the previous build.
+
+`--adaptive` gives focused commands up to 15 seconds of priority in the queue.
+A running build keeps its place. Eligible commands select one package and
+one or more explicit test or build targets, or run a single-package
+`cargo check`. Other commands, including gates and release builds, stay
+exclusive. Older worktrees use the same exclusive lock.
+
+Up to two eligible commands can run together on a Mac with at least eight
+cores, 32 GiB of RAM, 32 GiB free disk and normal memory pressure. Each
+reserves a third of the cores for Cargo, even when the other slot is empty.
+Use the regular wrapper when working alone. The scheduler checks pressure at
+admission and lets running jobs finish. If it cannot verify capacity, it
+runs one build at a time. Jobs in the same worktree, shared-cache builds
+and explicit job counts or target directory overrides cannot overlap.
+The wrapper prints wait time, mode and Cargo job count.
+
+Run `python3 scripts/bench_build_queue.py` directly to compare two warm
+worktrees with a small offline fixture. It times all targets, explicit
+targets and explicit targets with adaptive scheduling. Each sample changes
+the library in both worktrees and checks that both matching tests ran in
+each. Check the printed modes for fallback to exclusive operation. The
+fixture has its own temporary repository and queue. Use a quiet machine
+to estimate the effect of scheduling.
+
 ### Share dependency builds across short-lived worktrees
 
 From the root of a worktree, opt in for a development check or test.
@@ -595,7 +635,14 @@ From the root of a worktree, opt in for a development check or test.
 ```sh
 python3 scripts/build_slot.py --shared cargo check --offline --locked -p bruhs-peel
 python3 scripts/build_slot.py --shared cargo test --offline --locked -p bruhs-peel --lib sidebar
+python3 scripts/build_slot.py --shared scripts/check.sh --fast -p bruhs-peel --lib --test sidebar
 ```
+
+Targeted `--fast` checks keep the test logs and source report in the calling
+worktree. They require a package, a test filter and an explicit `--lib`,
+`--integration` or `--bin` target. Use private targets for snapshots and
+isolated checks. Combining `--adaptive` and `--shared` enables queue priority
+while keeping cache access exclusive.
 
 All participating worktrees reuse one Cargo target under the Git common
 directory, behind the same build lock. Cargo decides which dependencies
@@ -606,7 +653,7 @@ Custom target directories and workspace wrappers conflict with this mode.
 
 The shared cache is disposable. The wrapper clears its target if it exceeds
 `BRUHS_SHARED_CACHE_GIB` (32 GiB by default) before or after a shared run.
-After seven days of inactivity the next build slot invocation removes the
+After seven days of inactivity the next exclusive build removes the
 managed cache. Other worktrees' private targets and verification records
 are left alone. Existing commands continue to use private targets.
 

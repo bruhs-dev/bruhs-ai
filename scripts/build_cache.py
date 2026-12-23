@@ -2,6 +2,7 @@
 import shutil
 import time
 
+from build_queue import focused
 from check_coordinator import enforce_budget
 from target_budget import GIB, _env_gib
 
@@ -29,8 +30,9 @@ def expire(common, now=None):
 
 
 def prepare(common, workspace, command, env):
-    if command[:2] not in (["cargo", "check"], ["cargo", "test"]):
-        raise ValueError("--shared requires cargo check or cargo test")
+    fast = command[:1] in (["scripts/check.sh"], ["./scripts/check.sh"]) and focused(command)
+    if not fast and command[:2] not in (["cargo", "check"], ["cargo", "test"]):
+        raise ValueError("--shared requires cargo check, cargo test or a targeted scripts/check.sh --fast")
     if any(key in env for key in ("CARGO_TARGET_DIR", "CARGO_BUILD_TARGET_DIR", "CARGO_BUILD_BUILD_DIR",
                                   "RUSTC_WORKSPACE_WRAPPER", "CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER")):
         raise ValueError("Shared cache conflicts with existing target or workspace wrapper settings")
