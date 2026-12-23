@@ -381,7 +381,7 @@ impl Crew {
                 } else {
                     format!("{name} ({n})")
                 };
-                let control = button(id, title, edit(Edit::Tab(tab)));
+                let control = button(id, title, edit(Edit::Tab(tab))).toggled(self.tab == tab);
                 if self.tab == tab {
                     control
                         .background(appearance::theme().selection)

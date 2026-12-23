@@ -1118,3 +1118,32 @@ fn panel_file_reader_keeps_both_html_notices_visible_in_the_narrow_panel() {
     assert_eq!(note.control.name(), message);
     assert!(ui.node("panel-content").expect("source").bounds.height > 128.);
 }
+
+#[test]
+fn review_filters_report_the_selected_one() {
+    let host = Arc::new(Host::default());
+    let mut ui = diff(&host);
+    ui.dispatch(Action::Panel(Event::Patch(Arc::new(
+        crate::panel::review::Patch::working(
+            &folder("worktree"),
+            "diff --git a/src/lib.rs b/src/lib.rs\n@@ -7 +7 @@\n-old\n+new\n".into(),
+            1,
+            false,
+        ),
+    ))));
+    let filters = ["panel-all", "panel-code", "panel-tests", "panel-docs"];
+    for width in [1280., 767.] {
+        ui.resize(width, 740.);
+        for key in ["panel-code", "panel-all"] {
+            assert!(ui.input(key, Input::Activate));
+            let on: Vec<_> = filters
+                .into_iter()
+                .filter(|key| {
+                    ui.node(key)
+                        .is_some_and(|node| node.control.toggled() == Some(true))
+                })
+                .collect();
+            assert_eq!(on, [key], "selected review filter");
+        }
+    }
+}

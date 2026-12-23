@@ -123,6 +123,8 @@ fn advance(dir: &Path, step: u8) -> Option<u8> {
             enter(w);
             assert!(focused("search-return"));
             if step == 1 {
+                let button = control(w, "record-overview");
+                assert!(button.downcast::<NSButton>().is_ok_and(|b| b.isBordered()));
                 inspect(
                     "Scheduling link: Orchard inspections",
                     "27 minutes",
@@ -134,6 +136,9 @@ fn advance(dir: &Path, step: u8) -> Option<u8> {
                     .expect("query")
                     .currentEditor()
                     .is_some());
+                let filters = ["search-filter-all", "search-filter-chat"];
+                super::semantics::check_selected(w, &filters, filters[0]);
+                capture(w, dir, "search");
                 w.setContentSize(NSSize::new(480., 540.));
                 query("Harvest fund");
             }

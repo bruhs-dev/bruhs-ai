@@ -906,3 +906,31 @@ fn meeting_transcript_clear_keeps_the_recording_open_and_its_text_selectable() {
     assert_eq!(ui.take_focus(), Some("meeting-history"));
     assert_eq!(fs::read(path).unwrap(), bytes);
 }
+
+#[test]
+fn search_filters_report_the_selected_one_and_stay_reachable() {
+    let dir = bruhs_os::temp::tempdir().unwrap();
+    let path = dir.path().join("workspace.json");
+    saved(&path);
+    let mut ui = start(&path);
+    complete(&mut ui);
+    for width in [390., 1200.] {
+        ui.resize(width, 780.);
+        for key in [
+            "search-filter-tasks",
+            "search-filter-life",
+            "search-filter-all",
+        ] {
+            assert!(ui.input(key, Input::Activate));
+            assert_eq!(ui.take_focus(), Some(QUERY));
+            let on: Vec<_> = ui
+                .nodes()
+                .iter()
+                .filter(|n| n.key.starts_with("search-filter-"))
+                .filter(|n| n.control.toggled() == Some(true))
+                .map(|n| n.key)
+                .collect();
+            assert_eq!(on, [key], "selected search filter");
+        }
+    }
+}

@@ -364,6 +364,7 @@ impl Panel {
         let theme = appearance::theme();
         let chip = |key, filter: Filter| {
             let view = panel_button(key, filter.label(), Event::Filter(filter))
+                .toggled(filter == self.changes.filter)
                 .height(24)
                 .control_style(ControlStyle {
                     text: appearance::small_action(),

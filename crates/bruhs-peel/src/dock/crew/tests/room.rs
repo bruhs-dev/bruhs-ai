@@ -492,3 +492,27 @@ fn room_lead_check_tracks_the_value_instead_of_the_keyboard_cursor() {
     }
     assert!(host.writes.lock().unwrap().is_empty());
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn crew_profile_tabs_already_report_the_selected_page() {
+    let (mut ui, _) = open(data(), false);
+    for key in ["crew-memory", "crew-access"] {
+        press(&mut ui, key);
+        let on: Vec<_> = ui
+            .nodes()
+            .iter()
+            .filter(|n| {
+                matches!(
+                    n.control,
+                    Control::Button {
+                        radio: Some(("crew-tabs", true)),
+                        ..
+                    }
+                )
+            })
+            .map(|n| n.key)
+            .collect();
+        assert_eq!(on, [key]);
+    }
+}

@@ -94,6 +94,7 @@ impl Search {
             name.to_owned()
         };
         let control = button(key, label, edit(Edit::Filter(filter)))
+            .toggled(self.filter == filter)
             .height(30)
             .control_style(ControlStyle {
                 text: if sidebar {

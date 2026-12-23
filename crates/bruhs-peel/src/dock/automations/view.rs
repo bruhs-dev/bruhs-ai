@@ -85,7 +85,8 @@ impl Sidebar {
             .map(|tab| {
                 let (key, title, icon) = tab.info();
                 let control = button(key, title, edit(Edit::Tab(tab)))
-                    .height(32)
+                    .toggled(tab == page.tab)
+                    .height(if sidebar { 30 } else { 32 })
                     .enabled(!page.loading)
                     .control_style(ControlStyle {
                         text: if sidebar {
