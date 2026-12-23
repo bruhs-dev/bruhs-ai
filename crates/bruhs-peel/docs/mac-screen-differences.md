@@ -17,22 +17,22 @@ image or raise a limit to make a comparison pass. Chat has
 | Task sidebar | No link back | A **Chat** link | Chat stays one press away |
 | Review toolbar | No whitespace button | A **¶** button | Whitespace changes can be shown |
 | Vault while loading | **Secret providers** opens | The row waits | Its settings need the loaded vault |
-| Diff rows | Color starts at the panel edge | Color starts 4 points in | The resize handle needs that strip. A full-width diff covers it |
+| Settings links in a short window | Stop at the row's edge | Scroll 4 points further | The focus ring stays visible |
 
 ## Pages with a different design
 
-- **Appearance:** Peel adds menus for the color scheme and each theme, contrast
-  buttons, **Manage themes**, visible word-wrap choices and **Chat width**. GPUI uses
-  a contrast slider and a word-wrap menu.
-- **Environments:** Peel adds a refresh button and a hint while there are no remotes.
+- **Appearance:** Peel adds menus for the color scheme and each theme, **Manage
+  themes** and **Chat width**.
+- **Environments:** Peel adds a refresh button, and a sentence under **Sharing**
+  while nothing is linked.
+- **Browser:** Peel shows the chosen search engine's mark. GPUI leaves a gap in
+  these captures because its image has not loaded.
 
 ## Missing from Peel
 
-GPUI offers these and Peel does not. Each moves the rows below it.
-
-- **Browser:** **Agent browser access**, and the search engine's logo.
-- **Environments:** **Environment icon** and the **Sharing** section.
-- **Vault:** **Connected accounts**.
+GPUI offers these in **Sharing** and Peel has nothing behind them yet: **Share
+favorite models**, linking another computer's projects, and **Shared keyboard
+shortcuts**. They make GPUI's compact Environments page taller.
 
 ## Limits of the captures
 
@@ -40,15 +40,15 @@ GPUI offers these and Peel does not. Each moves the rows below it.
   still names the last app, and GPUI's shows **Apps** and a selected gear.
 - Vault is captured while it loads in both apps, because its entries come from a
   running owner app. Environments uses an empty synthetic list.
-- GPUI shows **Review agent work** in task details. Peel shows it only when a
-  workbench is connected, so the fields below it are higher in Peel.
 - Providers are captured during the first check. Peel offers **Add provider** after
   that check finishes.
 - With nothing saved, Peel starts dark and GPUI follows the system. The fixture saves
   **System** for both.
+- The Keyboard shortcuts file button is disabled in Peel's fixture, which has no
+  shortcuts file.
 
-## Still to fix
+## Half points
 
-These come from the diff renderer that Review shares with chat: the + and −
-signs sit about 5 points closer to the code, lines with emoji sit up to 2 points
-higher, and row color stops about 9 points before the right edge.
+Peel lays out whole points and GPUI lays out fractions. Rows on a long Settings page
+can sit half a point from their GPUI position, and the section gaps are chosen to
+keep that error from adding up.
