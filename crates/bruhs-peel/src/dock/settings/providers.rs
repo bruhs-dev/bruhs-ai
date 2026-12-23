@@ -5,6 +5,7 @@ use std::{collections::HashSet, time::Duration};
 
 pub(super) const LINK: Key = "settings-providers";
 pub(super) const TITLE: &str = "Providers";
+mod setup;
 const CHECK: Key = "providers-check";
 const TIMER: Key = "providers-timer";
 const SAVE: Key = "providers-save";
@@ -86,6 +87,22 @@ pub trait RuntimeHost: Send + Sync {
     fn set_enabled(&self, provider: AgentProvider, enabled: bool) -> std::io::Result<()>;
     /// Probe every built-in runtime. Runs on a worker and may block.
     fn check(&self) -> Vec<RuntimeCheck>;
+    /// Whether this host supports explicit local setup actions in Settings.
+    fn offers_setup(&self) -> bool {
+        false
+    }
+    /// Open the built-in install guide on a worker after an explicit request.
+    fn open_guide(&self, _provider: AgentProvider) -> bool {
+        false
+    }
+    /// Resolve a trusted command for a fresh terminal without executing it.
+    fn setup_command(&self, _provider: AgentProvider, _login: bool) -> Option<String> {
+        None
+    }
+    /// Run the built-in provider's interactive login on a worker and verify it.
+    fn sign_in(&self, _provider: AgentProvider) -> bool {
+        false
+    }
 }
 
 impl crate::chat::DesktopServices {
@@ -112,6 +129,7 @@ pub(crate) struct Checked {
 
 #[derive(Clone)]
 pub(crate) enum Change {
+    Setup(setup::Event),
     Check,
     Tick,
     Checked(Arc<Checked>),
@@ -128,6 +146,7 @@ fn change(event: Change) -> Action {
 }
 
 pub(crate) struct Runtimes {
+    setup: setup::State,
     pub(crate) host: Option<Arc<dyn RuntimeHost>>,
     pub(crate) disabled: HashSet<AgentProvider>,
     pub(crate) interval: u32,
@@ -146,6 +165,7 @@ impl Default for Runtimes {
     fn default() -> Self {
         Self {
             host: None,
+            setup: Default::default(),
             disabled: HashSet::new(),
             interval: DEFAULT_INTERVAL,
             checks: Vec::new(),
@@ -217,7 +237,7 @@ impl Runtimes {
         let Some(host) = self.host.clone() else {
             return;
         };
-        if self.checking || self.saving {
+        if self.checking || self.saving || self.setup.busy(self.selected) {
             return;
         }
         self.checking = true;
@@ -279,7 +299,7 @@ impl Runtimes {
         facts
     }
 
-    pub(super) fn view(&self, width: f64) -> View<Action> {
+    pub(super) fn view(&self, width: f64, terminal: bool) -> View<Action> {
         let theme = appearance::theme();
         let palette = appearance::prose().palette;
         let controls = appearance::controls();
@@ -414,6 +434,7 @@ impl Runtimes {
                 .background(fill)
                 .height(SWITCH_ROW),
         );
+        self.setup_controls(&mut detail, width, terminal);
         detail.push(spacer());
         let detail = column(detail).gap(0).padding_xy(DETAIL_INSET - 2, 0);
         let divider = spacer().width(1).background(rule);
@@ -510,10 +531,15 @@ impl Runtimes {
         .corner_radius(CARD_RADIUS)
         .height(height + 2);
         let mut page = vec![toolbar];
-        if let Some(error) = self.write_error.as_ref().or(self.read_error.as_ref()) {
+        if let Some(error) = self
+            .write_error
+            .as_deref()
+            .or(self.read_error.as_deref())
+            .or(self.setup.notice)
+        {
             let dark = theme.dark;
             page.push(
-                label("provider-error", error.as_str())
+                label("provider-error", error)
                     .control_style(ControlStyle {
                         wrap_label: true,
                         text: TextStyle {
@@ -586,6 +612,7 @@ impl Sidebar {
         };
         self.dock.overlay = Overlay::Settings(origin);
         self.dock.roles.reopen();
+        self.dock.runtimes.setup.leave();
         self.dock.runtimes.check(cx);
         cx.focus(LINK);
     }
@@ -621,6 +648,7 @@ impl Sidebar {
             return;
         };
         match event {
+            Change::Setup(event) => self.provider_setup(event, cx),
             Change::Check => runtimes.check(cx),
             Change::Tick => {
                 runtimes.check(cx);
@@ -642,6 +670,12 @@ impl Sidebar {
                             .collect();
                         runtimes.disabled.clone_from(disabled);
                         runtimes.read_error = None;
+                        if matches!(
+                            runtimes.state(runtimes.selected),
+                            Some(RuntimeState::Ready | RuntimeState::Disabled)
+                        ) {
+                            runtimes.setup.leave();
+                        }
                         for provider in changed {
                             self.recheck_account(provider, cx);
                         }
@@ -653,7 +687,8 @@ impl Sidebar {
                 }
             }
             Change::Select(provider) => {
-                if RUNTIMES.contains(&provider) {
+                if RUNTIMES.contains(&provider) && runtimes.selected != provider {
+                    runtimes.setup.leave();
                     runtimes.selected = provider;
                 }
             }
@@ -661,7 +696,7 @@ impl Sidebar {
                 let provider = runtimes.selected;
                 let enabled = runtimes.enabled(provider);
                 let next = desired.unwrap_or(!enabled);
-                if runtimes.saving || next == enabled {
+                if runtimes.saving || runtimes.setup.busy(provider) || next == enabled {
                     return;
                 }
                 runtimes.saving = true;

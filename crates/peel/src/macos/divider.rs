@@ -8,8 +8,9 @@ use objc2_foundation::{MainThreadMarker, NSRect};
     clippy::cast_possible_truncation,
     reason = "Window points are rounded and saturated to the signed coordinate range"
 )]
-fn x(event: &NSEvent) -> i32 {
-    event.locationInWindow().x.round() as i32
+fn point(event: &NSEvent, horizontal: bool) -> i32 {
+    let at = event.locationInWindow();
+    (if horizontal { -at.y } else { at.x }).round() as i32
 }
 
 define_class!(
@@ -17,14 +18,15 @@ define_class!(
     #[unsafe(super=NSView)]
     #[thread_kind=MainThreadOnly]
     #[name="PeelVerticalDivider"]
-    #[ivars=Key]
+    #[ivars=(Key,bool)]
     pub(super) struct Divider;
 
     impl Divider {
         #[unsafe(method(resetCursorRects))]
         fn cursors(&self) {
             #[expect(deprecated, reason="columnResizeCursor requires macOS 15")]
-            self.addCursorRect_cursor(self.bounds(), &NSCursor::resizeLeftRightCursor());
+            let cursor=if self.ivars().1 { NSCursor::resizeUpDownCursor() } else { NSCursor::resizeLeftRightCursor() };
+            self.addCursorRect_cursor(self.bounds(), &cursor);
         }
         #[unsafe(method(acceptsFirstMouse:))]
         fn accepts_first_mouse(&self, _event:Option<&NSEvent>)->bool { true }
@@ -33,17 +35,17 @@ define_class!(
         #[unsafe(method(mouseExited:))]
         fn exited(&self, _event:&NSEvent) {self.emit(DividerEvent::Hover(false));}
         #[unsafe(method(mouseDown:))]
-        fn down(&self,event:&NSEvent) { self.emit(DividerEvent::Press(x(event))); }
+        fn down(&self,event:&NSEvent) { self.emit(DividerEvent::Press(point(event,self.ivars().1))); }
         #[unsafe(method(mouseDragged:))]
-        fn dragged(&self,event:&NSEvent) { self.emit(DividerEvent::Move(x(event))); }
+        fn dragged(&self,event:&NSEvent) { self.emit(DividerEvent::Move(point(event,self.ivars().1))); }
         #[unsafe(method(mouseUp:))]
         fn up(&self,_event:&NSEvent) { self.emit(DividerEvent::Release); }
     }
 );
 
 impl Divider {
-    pub(super) fn make(mtm: MainThreadMarker, key: Key) -> Retained<Self> {
-        let this = Self::alloc(mtm).set_ivars(key);
+    pub(super) fn make(mtm: MainThreadMarker, key: Key, horizontal: bool) -> Retained<Self> {
+        let this = Self::alloc(mtm).set_ivars((key, horizontal));
         // SAFETY: NSView accepts init and the initialized object owns its tracking area.
         let view: Retained<Self> = unsafe { msg_send![super(this), init] };
         // SAFETY: The owner implements both tracking selectors and outlives the area.
@@ -63,7 +65,7 @@ impl Divider {
     }
     fn emit(&self, event: DividerEvent) {
         if self.window().is_some() {
-            send(Event::Input(self.ivars(), Input::Divider(event)));
+            send(Event::Input(self.ivars().0, Input::Divider(event)));
         }
     }
 }

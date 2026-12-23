@@ -128,7 +128,7 @@ impl Sidebar {
         &self,
         width: f64,
     ) -> (View<Action>, Option<(&'static str, &'static str)>) {
-        let runtimes = self.dock.runtimes.view(width);
+        let runtimes = self.dock.runtimes.view(width, self.terminal.available());
         let Some((card, height)) = self.roles_card() else {
             return (runtimes, None);
         };

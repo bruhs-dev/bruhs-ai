@@ -239,6 +239,19 @@ pub(super) fn key_input(event: &objc2_app_kit::NSEvent) -> Option<crate::Documen
     let shift = flags.contains(Mod::Shift);
     let chars = event.charactersIgnoringModifiers()?.to_string();
     if flags.contains(Mod::Command) {
+        if !control && !alt && shift && matches!(event.keyCode(), 115 | 119) {
+            return Some(DocumentKey::Key {
+                name: if event.keyCode() == 115 {
+                    "scrolltop"
+                } else {
+                    "scrollbottom"
+                }
+                .into(),
+                shift,
+                control,
+                alt,
+            });
+        }
         if !control && !alt && !shift && chars == "v" {
             // SAFETY: AppKit exports this pasteboard string constant. Read
             // only on explicit Paste into a focused, opted-in document.
@@ -577,6 +590,9 @@ impl Document {
         frame: NSRect,
     ) -> Option<usize> {
         self.view.setAccessibilityLabel(Some(name));
+        if let Some((fill, ink)) = style.and_then(|s| Some((s.selection?, s.text.foreground?))) {
+            super::style::select_with(&self.view, fill, &color(ink));
+        }
         let mut shown = self.shown.borrow_mut();
         let text: &NSText = &self.view;
         let recolor = self.recolor.replace(false);

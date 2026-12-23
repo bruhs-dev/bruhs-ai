@@ -327,3 +327,92 @@ fn working_and_first_project_disclosures_have_separate_identities() {
         "first project reused the working disclosure identity"
     );
 }
+
+fn usage_session(allowed: bool) -> Session<Inbox> {
+    let mut inbox = Inbox::new(vec![], Default::default()).unwrap();
+    let mut conn = phone(vec![], None)
+        .model()
+        .pages
+        .connection
+        .clone()
+        .unwrap();
+    if allowed {
+        conn.device.scopes.insert(MobileScope::Usage);
+    }
+    conn.read = Arc::new(move |request| {
+        assert!(allowed);
+        assert!(matches!(request, Request::Limits(None)));
+        let limit = |account_number, used_percent, resets_at| MobileLimit {
+            pool_left: 39,
+            pool_refill: 15,
+            pace: None,
+            provider: "Codex".into(),
+            account_number,
+            name: "Session".into(),
+            used_percent,
+            resets_at,
+            observed_at: 0,
+        };
+        Ok(Data::Limits(MobileLimits {
+            rows: vec![
+                limit(1, 93, None),
+                limit(2, 29, None),
+                MobileLimit {
+                    name: "Expired".into(),
+                    ..limit(3, 99, Some(1))
+                },
+            ],
+            ..Default::default()
+        }))
+    });
+    inbox.pages.connection = Some(conn);
+    let mut ui = Session::new(inbox, 390., 844.);
+    assert!(ui.input("usage", Input::Activate));
+    ui
+}
+
+#[test]
+fn usage_without_a_grant_never_reads_or_displays_account_data() {
+    let mut denied = usage_session(false);
+    assert!(denied.take_requests().is_empty());
+    assert!(denied.node("usage-access").is_some());
+    assert!(denied.node("refresh-usage").is_none());
+    assert!(denied.node("usage-data").is_none());
+}
+
+#[test]
+fn usage_limits_show_the_pool_once_without_expired_windows() {
+    let mut ui = usage_session(true);
+    finish(&mut ui);
+    let Control::List { rows, .. } = &ui.node("usage-data").unwrap().control else {
+        panic!("missing usage readings")
+    };
+    let labels: Vec<_> = rows
+        .items()
+        .iter()
+        .map(|item| item.label.as_ref())
+        .collect();
+    assert_eq!(
+        labels,
+        ["Codex, Session, 39% left"],
+        "usage reported individual accounts or expired limits instead of the shared pool"
+    );
+    assert!(ui.input("usage-data", Input::Open(0)));
+    assert!(ui.node("reset").is_some());
+}
+
+#[test]
+fn usage_refresh_stays_disabled_while_reading_and_never_bypasses_access() {
+    let mut ui = usage_session(true);
+    assert!(
+        !ui.node("refresh-usage").unwrap().control.is_enabled(),
+        "refresh stayed available during a pending Usage read"
+    );
+    finish(&mut ui);
+    assert!(ui.input("refresh-usage", Input::Activate));
+    assert!(!ui.node("refresh-usage").unwrap().control.is_enabled());
+    let pending = read(&mut ui);
+    assert!(ui.input("threads", Input::Activate));
+    assert!(!ui.complete(pending));
+    assert!(ui.node("usage-data").is_none());
+}

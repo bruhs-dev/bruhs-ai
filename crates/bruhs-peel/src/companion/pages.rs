@@ -299,6 +299,12 @@ impl Pages {
                 }
             }
             Event::Usage(edit) => {
+                if self.tab != Tab::Usage
+                    || !self.allowed(MobileScope::Usage)
+                    || (self.loading && matches!(edit, usage::Edit::Refresh))
+                {
+                    return false;
+                }
                 if self.usage.update(edit) {
                     self.load(self.usage.request(), cx);
                 }
@@ -491,7 +497,9 @@ impl Pages {
         } else {
             match self.tab {
                 Tab::Settings => self.settings(&mut children, can_disconnect),
-                Tab::Usage if self.allowed(MobileScope::Usage) => self.usage.view(&mut children),
+                Tab::Usage if self.allowed(MobileScope::Usage) => {
+                    self.usage.view(&mut children, self.loading)
+                }
                 Tab::Usage => children.push(label(
                     "usage-access",
                     "Usage isn’t shared by this computer.",

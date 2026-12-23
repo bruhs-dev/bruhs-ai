@@ -215,6 +215,7 @@ pub enum Control<A> {
     },
     Divider {
         name: String,
+        horizontal: bool,
         change: fn(DividerEvent) -> A,
     },
     Document {

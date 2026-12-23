@@ -125,3 +125,150 @@ fn panel_keeps_task_row_and_log_identity_when_other_tasks_change() {
     assert!(ui.node("panel-log").is_none());
     assert!(!ui.input("panel-task-list", Input::Open(row)));
 }
+
+#[cfg(target_os = "macos")]
+struct FixtureTerminal;
+#[cfg(target_os = "macos")]
+impl crate::terminal::Shell for FixtureTerminal {
+    fn poll(
+        &mut self,
+        _: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<Result<crate::terminal::Status, String>> {
+        std::task::Poll::Pending
+    }
+    fn input(&mut self, _: peel::DocumentKey) -> Result<(), String> {
+        panic!("unexpected shell input")
+    }
+    fn resize(&mut self, _: u16, _: u16) -> Result<(), String> {
+        Ok(())
+    }
+    fn screen(&self) -> peel::TextSnapshot {
+        let mut screen = peel::TextBuffer::default();
+        screen.push("ready 🍊\nsecond line");
+        screen.snapshot()
+    }
+    fn title(&self) -> String {
+        "Orchard".into()
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn active_terminal() -> Session<Sidebar> {
+    let mut app = Sidebar::fixture();
+    app.panel.service = Some(Arc::new(TestPanel));
+    let launched = std::cell::Cell::new(false);
+    app.terminal.launch = Some(Box::new(move |location| {
+        assert!(
+            !launched.replace(true),
+            "Moving a terminal started another shell"
+        );
+        assert!(location.script.is_none() && location.prefill.is_none());
+        Box::new(FixtureTerminal)
+    }));
+    let mut ui = Session::new(app, 1280., 860.);
+    assert!(ui.input("draft", Input::Edit("Keep this 🍊 ".into())));
+    assert!(ui.input("terminal-toggle", Input::Activate));
+    ui
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn terminal_drawer_moves_between_docks_without_relaunching_or_losing_resized_height() {
+    use peel::DividerEvent::*;
+    let mut ui = active_terminal();
+    let height = |ui: &Session<Sidebar>| ui.node("terminal").unwrap().bounds.height;
+    let initial = height(&ui);
+    assert!(
+        ui.node("terminal-resize").is_some(),
+        "The terminal drawer has no resize handle"
+    );
+    for event in [Press(481), Move(391), Release] {
+        assert!(ui.input("terminal-resize", Input::Divider(event)));
+    }
+    assert_eq!(height(&ui), initial + 90.);
+    assert!(ui.input("terminal-move", Input::Activate));
+    assert!(ui.node("terminal-resize").is_none());
+    assert!(ui.node("panel-resize").is_some());
+    assert!(height(&ui) > initial + 90.);
+    assert_eq!(ui.take_focus(), Some("terminal"));
+    assert!(ui.input("terminal-move", Input::Activate));
+    assert_eq!(height(&ui), initial + 90.);
+    assert!(ui.node("panel-resize").is_none());
+    assert_eq!(
+        ui.model().threads[&ui.model().current].draft,
+        "Keep this 🍊 "
+    );
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn terminal_cites_only_the_current_native_unicode_selection_without_sending() {
+    let mut ui = active_terminal();
+    assert!(
+        ui.node("terminal-cite").is_some(),
+        "Terminal selections cannot be cited in chat"
+    );
+    for (text, range) in [
+        ("older 🍊\nsecond line", 6..10),
+        ("ready 🍊\nsecond line", 6..7),
+    ] {
+        assert!(
+            !ui.input_with_selection("terminal-cite", Input::Activate, |_| Some((
+                text.into(),
+                range
+            )))
+        );
+    }
+    assert!(
+        ui.input_with_selection("terminal-cite", Input::Activate, |key| {
+            assert_eq!(key, "terminal");
+            Some(("ready 🍊\nsecond line".into(), 6..10))
+        })
+    );
+    assert_eq!(ui.take_focus(), Some("draft"));
+    let thread = &ui.model().threads[&ui.model().current];
+    assert!(thread.draft.starts_with("Keep this 🍊 "));
+    assert_eq!(thread.chips.len(), 1);
+    assert!(
+        matches!(&thread.chips[0].kind,bruhs_models::logic::context_chip::ChipKind::Terminal{label,excerpt} if label=="Terminal excerpt, Orchard" && excerpt=="🍊")
+    );
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn terminal_move_keeps_the_empty_drawer_empty_until_an_explicit_launch() {
+    let mut ui = active_terminal();
+    assert!(ui.input("terminal-close", Input::Activate));
+    assert!(ui.node("terminal-start").is_some());
+    assert!(ui.input("terminal-move", Input::Activate));
+    assert!(ui.node("terminal-start").is_some());
+    assert!(ui.node("terminal").is_none());
+    assert_eq!(ui.take_focus(), Some("terminal-new"));
+    assert!(ui.input("terminal-move", Input::Activate));
+    assert!(ui.node("terminal-start").is_some());
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn terminal_minimum_side_panel_keeps_every_action_and_tab_visible() {
+    let mut ui = active_terminal();
+    assert!(ui.input("terminal-move", Input::Activate));
+    ui.resize(768., 740.);
+    for key in [
+        "terminal-tab",
+        "terminal-close",
+        "terminal-cite",
+        "terminal-new",
+        "terminal-move",
+        "terminal-hide",
+    ] {
+        let bounds = ui.node(key).unwrap().bounds;
+        assert!(
+            bounds.x >= 608. && bounds.width >= 24. && bounds.x + bounds.width <= 768.,
+            "terminal header clipped {key} at the minimum width: {bounds:?}"
+        );
+    }
+    let height = ui.node("terminal").unwrap().bounds.height;
+    ui.resize(1280., 740.);
+    assert_eq!(ui.node("terminal").unwrap().bounds.height, height + 32.);
+}

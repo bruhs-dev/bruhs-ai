@@ -2,6 +2,9 @@
 //! Closing a tab cancels its wakeup and drops the shell, even during startup.
 use super::{appearance, dock, icons, Action, Sidebar};
 mod page;
+mod screen;
+pub(crate) use screen::Colors;
+mod workspace;
 use bruhs_models::{
     mobile::{MobileConsole, TerminalInput, RESPONSE_BYTES},
     Uuid,
@@ -55,6 +58,20 @@ pub trait Shell {
     fn phone_input(&mut self, _session: Uuid, _input: &TerminalInput) -> Result<(), String> {
         Err(UNAVAILABLE.into())
     }
+    fn scrollback(&self) -> Option<(u16, u16)> {
+        None
+    }
+    fn set_colors(
+        &mut self,
+        _dark: bool,
+        _background: peel::Rgb,
+        _foreground: peel::Rgb,
+        _cursor: peel::Rgb,
+    ) {
+    }
+    fn background(&self) -> Option<peel::Rgb> {
+        None
+    }
     fn set_font_family(&mut self, _family: Option<peel::FontFamily>) {}
     fn screen(&self) -> TextSnapshot;
     fn title(&self) -> String;
@@ -94,6 +111,7 @@ impl Tab {
 #[derive(Clone)]
 pub(super) enum Event {
     Toggle,
+    Workspace(workspace::Change),
     Show,
     Hide,
     New,
@@ -116,6 +134,10 @@ pub(super) struct Drawer {
     serial: u64,
     grid: (u16, u16),
     side: bool,
+    drawer: workspace::Height,
+    pub(crate) movable: bool,
+    scroll_binding: peel::ButtonBinding,
+    scroll_id: u64,
 }
 
 impl Drawer {
@@ -233,6 +255,7 @@ impl Drawer {
             return;
         }
         match event {
+            Event::Workspace(_) => return,
             Event::Hide | Event::Toggle if self.open => {
                 self.open = false;
                 cx.focus("draft");
@@ -282,11 +305,11 @@ impl Drawer {
             }
             Event::Input(_) | Event::Scroll(_) => {
                 if self.open || standalone {
-                    if let Some(tab) = self
-                        .tabs
-                        .get_mut(self.active)
-                        .filter(|t| t.status != Status::Ended)
-                    {
+                    if let Some(tab) = self.tabs.get_mut(self.active).filter(|t| {
+                        t.status != Status::Ended
+                            || (matches!(event, Event::Scroll(_))
+                                && t.shell.borrow().scrollback().is_some())
+                    }) {
                         let mut shell = tab.shell.borrow_mut();
                         tab.error = match event {
                             Event::Input(key) => shell.input(key),
@@ -326,7 +349,15 @@ impl Drawer {
         if self.side {
             (bounds.height - 44.).max(56.).to_u16_saturating()
         } else {
-            (bounds.height - 260.).clamp(120., 300.).to_u16_saturating()
+            self.drawer.visible(bounds)
+        }
+    }
+
+    fn extra_header(&self, width: f64) -> u16 {
+        if cfg!(target_os = "macos") && width < 300. && !self.tabs.is_empty() {
+            32
+        } else {
+            0
         }
     }
 
@@ -343,12 +374,19 @@ impl Drawer {
 
     fn fit(&mut self, bounds: Rect, width: f64, side: bool, visible: bool) -> bool {
         self.side = side;
+        if side {
+            self.cancel_resize_if_covered(true);
+        }
         use bruhs_models::num::ToIntSaturating;
         let cols = ((width - 48.) / 7.2)
             .floor()
             .clamp(2., 1000.)
             .to_u16_saturating();
-        let rows = ((self.height(bounds) - 54) / 17).max(1);
+        let rows = (self
+            .height(bounds)
+            .saturating_sub(54 + self.extra_header(width))
+            / 17)
+            .max(1);
         self.grid = (cols, rows);
         if !visible {
             return false;
@@ -356,12 +394,26 @@ impl Drawer {
         let Some(tab) = self.tabs.get_mut(self.active) else {
             return false;
         };
+        if self.scroll_id != tab.id {
+            self.scroll_id = tab.id;
+            self.scroll_binding = peel::ButtonBinding::default();
+        }
         let changed = (tab.location.cols, tab.location.rows) != self.grid;
-        (tab.location.cols, tab.location.rows) = self.grid;
         let mut shell = tab.shell.borrow_mut();
+        let colors = appearance::Desktop::current().terminal;
+        shell.set_colors(
+            colors.dark,
+            colors.background,
+            colors.foreground,
+            colors.cursor,
+        );
         shell.set_font_family(appearance::terminal_font());
-        if let Err(error) = shell.resize(cols, rows) {
-            tab.error = Some(error);
+        if changed {
+            if let Err(error) = shell.resize(cols, rows) {
+                tab.error = Some(error);
+                return false;
+            }
+            (tab.location.cols, tab.location.rows) = self.grid;
         }
         changed && tab.status == Status::Live
     }
@@ -374,6 +426,7 @@ impl Drawer {
         let theme = appearance::theme();
         let action = Action::Terminal;
         let mut header = Vec::new();
+        let mut tabs = None;
         let mut contents = Vec::new();
         if let Some(tab) = self.tabs.get(self.active) {
             let shell = tab.shell.borrow();
@@ -398,20 +451,29 @@ impl Drawer {
                         "Previous terminal",
                         action(Event::Select(self.tabs[self.active - 1].id)),
                     )
-                    .width(72)
+                    .width(28)
                     .height(24)
                     .icon(appearance::icon(icons::CHEVRON_LEFT, "").bytes),
                 );
             }
-            for (key, item) in keys
+            for (index, (key, item)) in keys
                 .into_iter()
                 .zip(self.tabs.iter().skip(start).take(count))
+                .enumerate()
             {
                 let mut b = button(
                     key,
                     item.shell.borrow().title(),
                     action(Event::Select(item.id)),
                 )
+                .radio_group("terminal-tabs", item.id == tab.id)
+                .accessibility(format!(
+                    "{}, terminal {} of {}, {}",
+                    item.shell.borrow().title(),
+                    start + index + 1,
+                    self.tabs.len(),
+                    item.status.label()
+                ))
                 .height(24);
                 if item.id == tab.id {
                     b = b.background(theme.selection).corner_radius(4);
@@ -425,7 +487,7 @@ impl Drawer {
                         "Next terminal",
                         action(Event::Select(self.tabs[self.active + 1].id)),
                     )
-                    .width(52)
+                    .width(28)
                     .height(24)
                     .icon(appearance::icon(icons::CHEVRON_RIGHT, "").bytes),
                 );
@@ -436,35 +498,45 @@ impl Drawer {
                     "Close terminal",
                     action(Event::Close(tab.id)),
                 )
-                .width(62)
+                .width(28)
                 .height(24)
                 .icon(appearance::icon(icons::CLOSE, "").bytes),
             );
+            if self.extra_header(width) > 0 {
+                tabs = Some(std::mem::take(&mut header));
+            }
+            if cfg!(target_os = "macos") {
+                header.push(workspace::cite_button());
+            }
             if width >= 580. {
                 header.push(
-                    label(
-                        "terminal-status",
-                        match tab.status {
-                            Status::Live => "Live",
-                            Status::Starting => "Starting…",
-                            Status::Ended => "Session ended",
-                        },
+                    label("terminal-status", tab.status.label())
+                        .width(116)
+                        .control_style(ControlStyle {
+                            text: theme.secondary,
+                            ..Default::default()
+                        }),
+                );
+            }
+            if tab.status == Status::Ended && width >= 680. {
+                header.push(
+                    button(
+                        "terminal-restart-here",
+                        "New shell here",
+                        action(Event::Repeat),
                     )
-                    .width(116)
-                    .control_style(ControlStyle {
-                        text: theme.secondary,
-                        ..Default::default()
-                    }),
+                    .width(132)
+                    .height(24),
                 );
             }
             if let Some(reason) = &tab.error {
                 contents.push(label("terminal-error", reason.as_str()).height(24));
             }
-            contents.push(
-                document("terminal", "Terminal", shell.screen())
-                    .on_document_key(|key| Action::Terminal(Event::Input(key)))
-                    .on_document_scroll(17, |lines| Action::Terminal(Event::Scroll(lines))),
-            );
+            let height = self
+                .height(bounds)
+                .saturating_sub(self.extra_header(width))
+                .saturating_sub(if tab.error.is_some() { 57 } else { 33 });
+            contents.push(self.screen_view(&**shell, height));
         } else {
             header.push(label("terminal-title", "Terminal"));
             contents.push(spacer());
@@ -473,32 +545,39 @@ impl Drawer {
         }
         header.push(
             button("terminal-new", "New terminal here", action(Event::Repeat))
-                .width(62)
+                .width(28)
                 .height(24)
                 .icon(appearance::icon(icons::PLUS, "").bytes),
         );
         if !standalone {
+            if cfg!(target_os = "macos") {
+                self.workspace_actions(&mut header, bounds, width);
+            }
             header.push(
                 button("terminal-hide", "Hide terminal", action(Event::Hide))
-                    .width(54)
+                    .width(28)
                     .height(24)
                     .icon(appearance::icon(icons::CHEVRON_DOWN, "").bytes),
             );
         }
-        column([
-            spacer().height(1).background(theme.surface),
-            row(header).padding(4).gap(4).center_items().height(32),
-            column(contents).gap(0),
-        ])
-        .gap(0)
-        .height(self.height(bounds))
-        .background(theme.window)
+        let bar = |items: Vec<View<Action>>| row(items).padding(4).gap(4).center_items().height(32);
+        let mut body = vec![self.drawer.edge(!self.side && !standalone, theme.surface)];
+        body.extend(tabs.map(bar));
+        body.push(bar(header));
+        body.push(column(contents).gap(0));
+        column(body)
+            .gap(0)
+            .height(self.height(bounds))
+            .background(theme.window)
     }
 }
 
 impl Sidebar {
     pub(super) fn terminal_event(&mut self, event: Event, cx: &mut Context<Action>) {
         let standalone = self.dock.page == dock::Page::Terminal;
+        if let Event::Workspace(change) = event {
+            return self.terminal_workspace(change, cx);
+        }
         let event = match event {
             Event::Toggle if standalone => Event::Show,
             Event::Hide if standalone => return,

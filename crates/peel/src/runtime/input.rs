@@ -275,7 +275,22 @@ impl<M: App> Session<M> {
                 },
                 Input::Activate,
             ) => {
-                let Some(range) = self.editor_range(binding.editor, read) else {
+                let range = if let Some(Control::Document {
+                    text,
+                    key_input: Some(_),
+                    ..
+                }) = self.node(binding.editor).map(|n| &n.control)
+                {
+                    let Some((source, range)) = read(binding.editor) else {
+                        return false;
+                    };
+                    if source != text.text() || source.get(range.clone()).is_none() {
+                        return false;
+                    }
+                    range
+                } else if let Some(range) = self.editor_range(binding.editor, read) {
+                    range
+                } else {
                     return false;
                 };
                 self.dispatch_button(

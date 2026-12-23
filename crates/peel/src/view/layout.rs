@@ -270,14 +270,22 @@ impl<A> View<A> {
                     );
                     return;
                 }
-                let hit = if matches!(control, Control::Divider { .. }) {
-                    Rect {
+                let hit = match &control {
+                    Control::Divider {
+                        horizontal: true, ..
+                    } => Rect {
+                        y: area.y - 4.,
+                        height: area.height + 8.,
+                        ..area
+                    },
+                    Control::Divider {
+                        horizontal: false, ..
+                    } => Rect {
                         x: area.x - 4.,
                         width: area.width + 8.,
                         ..area
-                    }
-                } else {
-                    area
+                    },
+                    _ => area,
                 };
                 if let Control::Button {
                     style: Some(style), ..

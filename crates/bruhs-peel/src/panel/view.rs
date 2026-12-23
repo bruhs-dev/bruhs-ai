@@ -789,6 +789,10 @@ impl Sidebar {
         } else {
             self.pane_width(bounds)
         };
+        self.terminal.movable = self.panel.available();
+        self.terminal.cancel_resize_if_covered(
+            side || !self.terminal.open || self.dock.open() || self.panel.overlay,
+        );
         if self.terminal.prepare(bounds, width, side) {
             self.phone_terminal_changed();
         }

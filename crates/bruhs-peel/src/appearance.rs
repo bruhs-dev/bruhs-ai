@@ -46,6 +46,7 @@ pub(crate) struct Desktop {
     floating: Option<Rgb>,
     bubble: Option<Rgb>,
     code: Option<Rgb>,
+    pub(crate) terminal: crate::terminal::Colors,
     sidebar_label: Option<Rgb>,
     sidebar_selection: Option<Rgb>,
     fields: FieldRoles,
@@ -133,6 +134,7 @@ impl Desktop {
         Self {
             mode,
             palette,
+            terminal: crate::terminal::Colors::resolve(mode, palette, roles),
             sidebar: sidebar.map(Rgb::from_hex),
             floating: color(Role::SurfaceFloating, canvas).map(Rgb::from_hex),
             bubble: color(Role::ChatBubble, canvas).map(Rgb::from_hex),

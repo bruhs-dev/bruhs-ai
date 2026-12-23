@@ -50,6 +50,8 @@ struct Workspace {
     task_linked: BTreeSet<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     right_panel_width: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    terminal_drawer_height: Option<u16>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     diff_viewed: Arc<bruhs_models::logic::review::ViewedBook>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -267,6 +269,7 @@ impl Workspace {
             hidden_inline_thread_details: sidebar.layout.hidden.clone(),
             task_linked: sidebar.task_linked.clone(),
             right_panel_width: sidebar.panel.preferred_width,
+            terminal_drawer_height: sidebar.terminal.preferred_height(),
             diff_viewed: sidebar.panel.viewed.clone(),
             diff_collapsed: sidebar.panel.collapsed,
             editor_id: sidebar.panel.editor_id.clone(),
@@ -484,6 +487,9 @@ impl Workspace {
             .panel
             .scripts
             .restore(self.project_actions, self.thread_preferred_scripts);
+        sidebar
+            .terminal
+            .restore_height(self.terminal_drawer_height.map(f64::from));
         sidebar.panel.preferred_width = self.right_panel_width.filter(|width| {
             width.is_finite() && *width >= bruhs_models::logic::layout::RIGHT_PANEL_MIN_WIDTH
         });

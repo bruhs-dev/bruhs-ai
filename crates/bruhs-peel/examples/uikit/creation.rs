@@ -71,6 +71,9 @@ fn advance(stage: Stage) {
 
 pub(super) fn catalog() -> Catalog {
     let mut conn = read_only();
+    if crate::projects::usage::allowed() {
+        conn.device.scopes.insert(MobileScope::Usage);
+    }
     conn.device
         .scopes
         .extend([MobileScope::Prompt, MobileScope::LinkedDrafts]);
@@ -94,6 +97,7 @@ pub(super) fn catalog() -> Catalog {
         save: Arc::new(|_, _| Ok(())),
     });
     conn.read = Arc::new(|request| match request {
+        Request::Limits(None) => Ok(Data::Limits(crate::projects::usage::limits())),
         Request::CheckCreation if REVOKED.load(Ordering::Acquire) => Err(Failure::Access),
         Request::CheckCreation => Ok(Data::CreationAllowed),
         Request::Projects => Ok(Data::Projects(vec![MobileProject {

@@ -4,6 +4,8 @@ use objc2_app_kit::NSTextInputClient;
 use objc2_app_kit::{NSEventModifierFlags as Mod, NSText, NSTextField, NSTextView};
 use objc2_foundation::{NSRange, NSString};
 
+#[path = "dock/booking.rs"]
+mod booking;
 #[path = "dock/hours.rs"]
 mod hours;
 #[path = "dock/inbox.rs"]
@@ -898,32 +900,7 @@ fn check(folder: Option<&std::path::Path>) {
     control(&window, "calendar-rail-empty");
     assert!(find_control(&window, "calendar-find-0").is_none());
     press(&window, "calendar-week");
-    if find_control(&window, "booking-title").is_none() {
-        press(&window, "booking-toggle");
-    }
-    let field = control(&window, "booking-title")
-        .downcast::<NSTextField>()
-        .expect("link title");
-    assert!(window.makeFirstResponder(Some(&field)));
-    let input = field
-        .currentEditor()
-        .expect("empty booking title editor")
-        .downcast::<NSTextView>()
-        .expect("field editor");
-    // SAFETY: The fixture just focused its empty title field on the main thread.
-    unsafe {
-        input.insertText_replacementRange(&NSString::from_str("Local demo"), NSRange::new(0, 0));
-    }
-    press(&window, "booking-create");
-    let links = control(&window, "booking-links");
-    assert!(window.makeFirstResponder(Some(&links)));
-    send_key(&window, "\u{f701}", 125, Mod::Function);
-    enter(&window);
-    control(&window, "booking-name");
-    press(&window, "booking-slot-0");
-    control(&window, "booking-status");
-    assert!(find_control(&window, "booking-slot-0").is_none());
-    press(&window, "booking-back");
+    booking::check(&window, folder);
     press(&window, "agenda-meetings");
     press(&window, "meeting-folder-new");
     let folder = control(&window, "meeting-folder-name")

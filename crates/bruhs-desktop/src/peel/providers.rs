@@ -18,6 +18,32 @@ const BUILT_IN: [AgentProvider; 6] = [
 pub(super) struct Host(pub Handle);
 
 impl RuntimeHost for Host {
+    fn offers_setup(&self) -> bool {
+        cfg!(target_os = "macos")
+    }
+
+    fn open_guide(&self, provider: AgentProvider) -> bool {
+        bruhs_models::logic::cli_login::CliSetup::for_provider(provider)
+            .is_some_and(|setup| self.0.block_on(super::open_browser(setup.install_guide)))
+    }
+
+    fn setup_command(&self, provider: AgentProvider, login: bool) -> Option<String> {
+        health::setup_terminal_command(provider, login)
+    }
+
+    fn sign_in(&self, provider: AgentProvider) -> bool {
+        self.0.block_on(async move {
+            let result = match provider {
+                AgentProvider::Codex => {
+                    auth::run_codex_login_with("codex", auth::LoginTiming::default()).await
+                }
+                AgentProvider::Claude => auth::run_claude_login_and_fetch_status().await,
+                _ => return false,
+            };
+            matches!(result, DesktopAuthStatus::SignedIn(_))
+        })
+    }
+
     fn disabled(&self) -> io::Result<HashSet<AgentProvider>> {
         let prefs = ProviderAvailability::load()?;
         Ok(BUILT_IN

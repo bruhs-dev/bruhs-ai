@@ -72,6 +72,7 @@ struct Workspace {
     #[serde(default)]
     google_events: Vec<bruhs_models::CalendarEvent>,
     chat_width: Option<super::details::ChatWidth>,
+    terminal_drawer_height: Option<serde_json::Value>,
     health_interval: Option<u32>,
     #[serde(default)]
     thread_notifications: Option<serde_json::Value>,
@@ -666,6 +667,7 @@ pub(super) fn decode_selecting(
         meeting_folders,
         google_events,
         chat_width,
+        terminal_drawer_height,
         thread_notifications,
         dictation_prefs,
         project_start_folder,
@@ -875,6 +877,9 @@ pub(super) fn decode_selecting(
     }
     sidebar.dock.agenda.load_provider(google_events);
     sidebar.layout.width = chat_width.unwrap_or_default();
+    sidebar
+        .terminal
+        .restore_height(terminal_drawer_height.and_then(|v| v.as_f64()));
     if let Some(saved) = &thread_notifications {
         sidebar.alerts.prefs = crate::alerts::Preferences::from_saved(saved);
     }

@@ -20,6 +20,9 @@ pub(super) fn preference_bytes(
     raw: Option<&RawValue>,
     edits: &serde_json::Value,
 ) -> serde_json::Result<Vec<u8>> {
+    if edits.is_u64() {
+        return serde_json::to_vec(edits);
+    }
     let mut fields: BTreeMap<String, Box<RawValue>> = raw
         .map(|value| serde_json::from_str::<Option<_>>(value.get()))
         .transpose()?
@@ -72,6 +75,14 @@ impl CopyWriter {
             .preferences
             .entry("fonts")
             .or_insert_with(|| serde_json::json!({}))["wrap"] = serde_json::json!(wrap);
+        self.schedule(cx);
+    }
+
+    pub fn save_terminal_height(&mut self, height: u16, cx: &mut Context<Action>) {
+        self.pending
+            .get_or_insert_default()
+            .preferences
+            .insert("terminal_drawer_height", height.into());
         self.schedule(cx);
     }
 
