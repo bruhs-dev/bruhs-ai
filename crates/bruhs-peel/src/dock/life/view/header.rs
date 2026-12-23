@@ -172,7 +172,7 @@ impl Sidebar {
         } else {
             self.dock_back(false)
         };
-        let mut bar = vec![back, heading("life-title", title).height(20)];
+        let mut bar = vec![back, appearance::page_title("life-title", title)];
         let domains = || controls.segmented_fit("life-domain", canvas, life.domains());
         if life.ready() {
             if !sidebar && !separate {

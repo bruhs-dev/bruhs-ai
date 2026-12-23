@@ -784,3 +784,49 @@ fn contrast_percentage_editor_accepts_saved_intermediate_values_and_blocks_stale
     ui.dispatch(stale);
     assert_eq!(ui.model().theme().unwrap().window, Rgb::from_hex(0x141210));
 }
+
+/// A page title uses the size GPUI's `page_title` does, not the larger heading
+/// the empty chat shows.
+pub(crate) fn check_page_title<A>(control: &Control<A>) {
+    let Control::Label {
+        heading: true,
+        style: Some(style),
+        ..
+    } = control
+    else {
+        panic!(
+            "a page title keeps its heading role and its own size: {}",
+            control.name()
+        )
+    };
+    assert_eq!((style.text.size, style.line_height), (15, Some(20.)));
+}
+
+/// Eight points under a sidebar's tabs, which inset their choices by four.
+/// `row` starts the key of the first row.
+pub(crate) fn check_tab_gap(ui: &Session<crate::Sidebar>, tab: &str, row: &str) {
+    let tab = ui.node(tab).unwrap().bounds;
+    let row = ui.nodes().iter().find(|n| n.key.starts_with(row)).unwrap();
+    let row = row.bounds;
+    assert_eq!(row.y - tab.y - tab.height, 12., "space under the tabs");
+}
+
+/// The Usage reports name themselves in the body face, centered on their tools.
+pub(crate) fn check_usage_title(
+    title: &peel::Node<crate::Action>,
+    tool: &peel::Node<crate::Action>,
+) {
+    let Control::Label {
+        style: Some(style), ..
+    } = &title.control
+    else {
+        panic!("Usage title style")
+    };
+    let (title, tool) = (title.bounds, tool.bounds);
+    assert_eq!(
+        (title.height, style.line_height),
+        (20., Some(20.)),
+        "the title draws at the top of its box"
+    );
+    assert_eq!(title.y * 2. + title.height, tool.y * 2. + tool.height);
+}

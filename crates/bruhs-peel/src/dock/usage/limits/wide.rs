@@ -181,7 +181,7 @@ impl Usage {
         let height = (bounds.height - 84.).clamp(260., 808.);
         let [env, provider] = limits.selectors();
         let toolbar = row([
-            line("dock-title", "Usage", theme.body, 28).width(60),
+            super::super::bar_title().width(60),
             env.width(170),
             provider.width(152),
             spacer(),

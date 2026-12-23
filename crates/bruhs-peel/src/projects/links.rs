@@ -318,7 +318,7 @@ impl Page {
             button("linked-back", "Back", back())
                 .width(72)
                 .enabled(!self.draft.sending()),
-            heading("linked-title", title).height(20),
+            appearance::page_title("linked-title", title),
         ];
         let enabled = self.pending.is_none() && !self.choosing_host() && !self.draft.sending();
         if matches!(self.level, Level::Threads) && self.controls.can_start {

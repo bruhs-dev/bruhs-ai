@@ -1313,6 +1313,7 @@ fn life_sidebar_rows_match_the_inbox_and_the_title_is_centered() {
         "sidebar rows: {rows:?}"
     );
     assert_eq!(rows[1].y - rows[0].y, 34.);
+    crate::appearance::tests::check_page_title(&ui.node("life-title").unwrap().control);
     let title = ui.node("life-title").unwrap().bounds;
     let chat = ui.node("life-chat").unwrap().bounds;
     assert!(title.height <= 20., "title fills the bar: {title:?}");

@@ -244,7 +244,7 @@ impl Sidebar {
             );
         }
         if !compact || workbench.task.is_none() {
-            buttons.push(heading("workbench-title", "Workbench").height(20));
+            buttons.push(appearance::page_title("workbench-title", "Workbench"));
         } else {
             buttons.push(spacer());
         }

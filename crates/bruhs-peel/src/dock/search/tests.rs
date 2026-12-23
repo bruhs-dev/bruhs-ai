@@ -955,6 +955,7 @@ fn search_sidebar_rows_match_the_inbox_and_the_title_is_centered() {
         "sidebar rows: {rows:?}"
     );
     assert!(rows.windows(2).all(|r| r[1].y - r[0].y == 34.));
+    crate::appearance::tests::check_page_title(&ui.node("search-title").unwrap().control);
     let title = ui.node("search-title").unwrap().bounds;
     let chat = ui.node("search-chat").unwrap().bounds;
     assert!(title.height < chat.height, "title fills the bar: {title:?}");

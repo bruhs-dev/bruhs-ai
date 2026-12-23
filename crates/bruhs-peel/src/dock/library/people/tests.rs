@@ -189,7 +189,12 @@ fn people_and_knowledge_sidebar_rows_match_the_inbox_and_titles_are_centered() {
         ),
         (
             5,
-            vec!["knowledge-all", "knowledge-documents", "knowledge-sources"],
+            vec![
+                "knowledge-all",
+                "knowledge-documents",
+                "knowledge-sources",
+                "knowledge-folder",
+            ],
         ),
     ] {
         let mut model = crate::Sidebar::fixture();
@@ -207,6 +212,7 @@ fn people_and_knowledge_sidebar_rows_match_the_inbox_and_titles_are_centered() {
             "sidebar rows: {rows:?}"
         );
         assert!(rows.windows(2).all(|r| r[1].y - r[0].y == 34.));
+        crate::appearance::tests::check_page_title(&ui.node("library-title").unwrap().control);
         let title = ui.node("library-title").unwrap().bounds;
         let chat = ui.node("library-chat").unwrap().bounds;
         assert!(title.height <= 20., "title fills the bar: {title:?}");

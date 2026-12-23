@@ -111,6 +111,17 @@ impl Dock {
     }
 }
 
+/// The wide reports' name, centered on the tools beside it.
+fn bar_title() -> View<Action> {
+    label("dock-title", "Usage")
+        .height(20)
+        .control_style(ControlStyle {
+            text: appearance::theme().body,
+            line_height: Some(20.),
+            ..Default::default()
+        })
+}
+
 impl Usage {
     pub(super) fn dismiss(&self) -> Action {
         if self.prices.open {

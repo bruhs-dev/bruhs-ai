@@ -459,7 +459,7 @@ impl Usage {
         let height = (bounds.height - 84.).min(808.);
         let inner = (width - 48.).min(976.).to_u16_saturating();
         let (periods, providers, refresh) = self.selectors();
-        let mut tools = vec![styled("dock-title", "Usage", theme.body).width(56)];
+        let mut tools = vec![super::super::bar_title().width(56)];
         if self.history.load.is_some() {
             tools.push(self.history.button().width(158));
         }

@@ -133,7 +133,7 @@ impl Sidebar {
         let sidebar = self.visible && !compact;
         let bar = row([
             self.dock_back(compact),
-            heading("search-title", "Search").height(20),
+            appearance::page_title("search-title", "Search"),
             button("search-refresh", "Refresh", edit(Edit::Refresh))
                 .width(72)
                 .enabled(!search.pool.loading),

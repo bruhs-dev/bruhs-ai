@@ -363,6 +363,7 @@ fn workflow_sidebar_rows_match_the_inbox_and_the_title_is_centered() {
         "sidebar rows: {rows:?}"
     );
     assert!(rows.windows(2).all(|r| r[1].y - r[0].y == 34.));
+    crate::appearance::tests::check_page_title(&ui.node("automation-heading").unwrap().control);
     let title = ui.node("automation-heading").unwrap().bounds;
     let chat = ui.node("automation-chat").unwrap().bounds;
     assert!(title.height < chat.height, "title fills the bar: {title:?}");

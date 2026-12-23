@@ -535,7 +535,7 @@ impl Sidebar {
         } else {
             let settings = button("mail-settings", "Accounts", open("mail-settings")).width(96);
             let refresh = button(REFRESH, "Refresh", change(Change::Refresh)).width(82);
-            header.push(heading("mail-title", "Email").height(20));
+            header.push(appearance::page_title("mail-title", "Email"));
             if local {
                 header.push(
                     button(

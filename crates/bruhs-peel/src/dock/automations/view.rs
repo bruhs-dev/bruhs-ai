@@ -112,7 +112,7 @@ impl Sidebar {
     pub(crate) fn automation_sidebar(&self) -> View<Action> {
         let controls = column(self.automation_tabs(true).into_iter().chain([spacer()])).gap(4);
         if let Some(tabs) = self.agents_tabs() {
-            column([tabs, controls]).gap(4)
+            column([tabs, controls]).gap(8)
         } else {
             controls
         }
@@ -130,7 +130,7 @@ impl Sidebar {
         let narrow = compact || (cfg!(target_os = "macos") && self.visible && bounds.width < 840.);
         let mut children = vec![row([
             self.dock_back(compact),
-            heading("automation-heading", page.tab.info().1).height(20),
+            appearance::page_title("automation-heading", page.tab.info().1),
             button("automation-reload", "Refresh", edit(Edit::Reload)).width(74),
             button("automation-chat", "Chat", action(Event::Chat)).width(48),
         ])

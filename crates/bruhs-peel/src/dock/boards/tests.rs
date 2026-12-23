@@ -982,6 +982,7 @@ fn apple_whiteboards_library_restores_each_saved_kind_and_protects_unsaved_edito
         }
         assert!(ui.node("knowledge-search").is_some());
     }
+    crate::appearance::tests::check_tab_gap(&ui, "board-library", "knowledge-all");
     press(&mut ui, "knowledge-folder");
     assert!(ui.input("projects", Input::Open(grove)));
     assert_eq!(ui.model().new_board_project(), Some(SECOND));

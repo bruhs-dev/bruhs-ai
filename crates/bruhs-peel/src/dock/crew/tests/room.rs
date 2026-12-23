@@ -553,6 +553,7 @@ fn crew_refresh_keeps_focus_through_a_load() {
 #[test]
 fn crew_title_is_centered_in_its_bar() {
     let (ui, _) = open(data(), false);
+    crate::appearance::tests::check_page_title(&ui.node("crew-heading").unwrap().control);
     let title = ui.node("crew-heading").unwrap().bounds;
     let chat = ui.node("crew-chat").unwrap().bounds;
     assert!(title.height < chat.height, "title fills the bar: {title:?}");
