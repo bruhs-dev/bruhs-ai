@@ -295,3 +295,77 @@ fn scheduled_cards_give_wrapped_calendar_text_its_full_badge_height() {
         trigger.bounds.y + trigger.bounds.height <= card.node("schedule-state").unwrap().bounds.y
     );
 }
+
+#[test]
+fn workflow_tabs_report_the_selected_page() {
+    let host = Arc::new(Host::default());
+    let mut ui = open(&host);
+    for width in [1200., 390.] {
+        ui.resize(width, 800.);
+        for key in ["automation-tab-agents", "automation-tab-scheduled"] {
+            press(&mut ui, key);
+            let on: Vec<_> = ui
+                .nodes()
+                .iter()
+                .filter(|n| n.key.starts_with("automation-tab-"))
+                .filter(|n| n.control.toggled() == Some(true))
+                .map(|n| n.key)
+                .collect();
+            assert_eq!(on, [key], "selected workflow tab");
+        }
+    }
+}
+
+#[test]
+fn workflow_refresh_keeps_focus_through_a_load() {
+    let host = Arc::new(Host::default());
+    let mut ui = ui(&host, false);
+    press(&mut ui, "settings-scheduled");
+    for (moved, result) in [
+        (None, None),
+        (Some("automation-chat"), None),
+        (None, Some("Synthetic failure")),
+    ] {
+        let key = ui.take_focus().unwrap();
+        assert_eq!(key, "automation-reload");
+        let enabled = |ui: &Session<Sidebar>| ui.node(key).unwrap().control.is_enabled();
+        assert!(enabled(&ui), "focus landed on a disabled control");
+        ui.set_focus(moved.or(Some(key)));
+        press(&mut ui, key);
+        if let Some(error) = result {
+            assert_eq!(ui.take_requests().len(), 1, "one read at a time");
+            ui.dispatch(edit(Edit::Loaded(Arc::new(service::Data {
+                error: Some(error.into()),
+                ..Default::default()
+            }))));
+        } else {
+            finish(&mut ui);
+        }
+        assert_eq!(ui.take_focus(), None, "the load moved focus");
+        assert!(enabled(&ui));
+        press(&mut ui, key);
+    }
+}
+
+#[test]
+fn workflow_sidebar_rows_match_the_inbox_and_the_title_is_centered() {
+    let host = Arc::new(Host::default());
+    let ui = open(&host);
+    let rows: Vec<_> = ui
+        .nodes()
+        .iter()
+        .filter(|n| n.key.starts_with("automation-tab-"))
+        .map(|n| n.bounds)
+        .collect();
+    assert!(rows.len() > 1);
+    assert!(
+        rows.iter().all(|r| (r.x, r.height) == (8., 30.)),
+        "sidebar rows: {rows:?}"
+    );
+    assert!(rows.windows(2).all(|r| r[1].y - r[0].y == 34.));
+    crate::appearance::tests::check_page_title(&ui.node("automation-heading").unwrap().control);
+    let title = ui.node("automation-heading").unwrap().bounds;
+    let chat = ui.node("automation-chat").unwrap().bounds;
+    assert!(title.height < chat.height, "title fills the bar: {title:?}");
+    assert_eq!(title.y * 2. + title.height, chat.y * 2. + chat.height);
+}

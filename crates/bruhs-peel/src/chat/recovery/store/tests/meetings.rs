@@ -1274,6 +1274,8 @@ fn saved_note_inline_folder_creation_and_history_do_not_checkpoint_the_draft() {
         panic!()
     };
     assert_eq!(rows.items()[0].checked, Some(true));
+    let delete = &ui.node("agenda-delete").unwrap().control;
+    assert_eq!(delete.accessibility_label(), Some("Delete meeting note"));
     press(&mut ui, "agenda-delete");
     press(&mut ui, "agenda-cancel");
     assert_eq!(ui.take_focus(), Some("agenda-title"));

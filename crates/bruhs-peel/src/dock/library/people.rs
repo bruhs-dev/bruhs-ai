@@ -478,7 +478,7 @@ impl State {
                         theme.surface
                     })
                     .corner_radius(7)
-                    .height(36);
+                    .height(30);
             }
             let name = count.map_or_else(|| title.to_owned(), |n| format!("{title}  {n}"));
             button(FILTERS[i].0, &name, change(Edit::Filter(i)))
@@ -507,10 +507,7 @@ impl State {
         }
         parts.extend(self.filters(true));
         parts.push(spacer());
-        column(parts)
-            .gap(4)
-            .padding(8)
-            .background(appearance::theme().surface)
+        column(parts).gap(4).background(appearance::theme().surface)
     }
 
     fn search(&self, native: bool) -> View<Action> {

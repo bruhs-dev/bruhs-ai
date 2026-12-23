@@ -341,6 +341,7 @@ impl Panel {
             let active = filter == self.changes.filter;
             let caption = filter.label();
             let view = panel_button(key, caption, Event::Filter(filter))
+                .toggled(active)
                 .height(24)
                 .width(mono_width(caption.chars().count(), 75) + if compact { 11 } else { 18 })
                 .control_style(ControlStyle {

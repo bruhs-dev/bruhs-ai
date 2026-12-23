@@ -170,3 +170,52 @@ fn people_filters_combine_with_unicode_search_and_clear_no_matches() {
     assert_eq!(list(&ui).items().len(), 2);
     assert!(ui.take_requests().is_empty());
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn people_and_knowledge_sidebar_rows_match_the_inbox_and_titles_are_centered() {
+    let dir = bruhs_os::temp::tempdir().unwrap();
+    let path = dir.path().join("workspace.json");
+    std::fs::write(&path, r#"{"threads":[]}"#).unwrap();
+    for (app, keys) in [
+        (
+            6,
+            vec![
+                "people-all",
+                "people-tracked",
+                "people-not-tracked",
+                "people-voice",
+            ],
+        ),
+        (
+            5,
+            vec![
+                "knowledge-all",
+                "knowledge-documents",
+                "knowledge-sources",
+                "knowledge-folder",
+            ],
+        ),
+    ] {
+        let mut model = crate::Sidebar::fixture();
+        model.dock.library.source = Some(path.clone());
+        model.dock.library.writable = true;
+        let mut ui = Session::new(model, 1280., 820.);
+        ui.take_requests();
+        assert!(ui.input("apps", Input::Activate));
+        assert!(ui.input("apps-list", Input::Open(app)));
+        let job = ui.take_requests().pop().unwrap();
+        assert!(ui.complete(job.run().unwrap()));
+        let rows: Vec<_> = keys.iter().map(|k| ui.node(k).unwrap().bounds).collect();
+        assert!(
+            rows.iter().all(|r| (r.x, r.height) == (8., 30.)),
+            "sidebar rows: {rows:?}"
+        );
+        assert!(rows.windows(2).all(|r| r[1].y - r[0].y == 34.));
+        crate::appearance::tests::check_page_title(&ui.node("library-title").unwrap().control);
+        let title = ui.node("library-title").unwrap().bounds;
+        let chat = ui.node("library-chat").unwrap().bounds;
+        assert!(title.height <= 20., "title fills the bar: {title:?}");
+        assert_eq!(title.y * 2. + title.height, chat.y * 2. + chat.height);
+    }
+}

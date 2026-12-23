@@ -472,10 +472,7 @@ pub(super) fn day_dialog(
             row([
                 heading("month-list-heading", "Calendar day"),
                 button("grid-events-close", "×", close.clone())
-                    .control_style(ControlStyle {
-                        accessibility_label: Some("Close".into()),
-                        ..Default::default()
-                    })
+                    .control_style(appearance::frameless("Close"))
                     .width(32),
             ])
             .height(32),

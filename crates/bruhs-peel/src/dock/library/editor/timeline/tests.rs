@@ -169,3 +169,22 @@ fn timeline_fits_narrow_dialog_and_rejects_ambiguous_or_wrong_profiles() {
         assert!(!ui.model().0.dirty());
     }
 }
+
+#[test]
+fn timeline_choices_report_the_selected_kind_and_due_date() {
+    let mut ui = session(None);
+    let kinds = ["timeline-commitment", "timeline-reminder", "timeline-note"];
+    for key in kinds {
+        assert!(ui.input(key, Input::Activate));
+        let on: Vec<_> = kinds
+            .into_iter()
+            .filter(|key| ui.node(key).unwrap().control.toggled() == Some(true))
+            .collect();
+        assert_eq!(on, [key], "selected timeline kind");
+    }
+    assert!(ui.input("timeline-reminder", Input::Activate));
+    for due in [false, true, false] {
+        assert_eq!(ui.node(DUE).unwrap().control.toggled(), Some(due));
+        assert!(ui.input(DUE, Input::Activate));
+    }
+}

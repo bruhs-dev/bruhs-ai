@@ -107,7 +107,8 @@ fn row_style(icon: &str) -> ControlStyle {
 
 fn folder(compact: bool) -> View<Action> {
     let title = "Choose project folder…";
-    let button = button("knowledge-folder", title, Action::Projects).height(34);
+    let button =
+        button("knowledge-folder", title, Action::Projects).height(if compact { 34 } else { 30 });
     if compact {
         button
             .icon(appearance::icon(icons::FOLDER, "").bytes)
@@ -147,18 +148,19 @@ impl Sidebar {
 
     pub(super) fn knowledge_navigation(&self) -> View<Action> {
         let library = &self.dock.library;
-        let mut controls = Vec::new();
-        if self.dock.boards.storage.is_some() {
-            controls.push(self.board_sections());
-        }
-        controls.extend(library.knowledge.filters(true));
+        let mut rows = Vec::from(library.knowledge.filters(true));
         if library.writable {
-            controls.push(folder(false));
-            controls.push(library.project.view());
+            rows.push(folder(false));
+            rows.push(library.project.view());
         } else {
-            controls.push(spacer());
+            rows.push(spacer());
         }
-        column(controls).gap(2).padding_xy(2, 4)
+        let rows = column(rows).gap(4);
+        if self.dock.boards.storage.is_some() {
+            column([self.board_sections(), rows]).gap(8)
+        } else {
+            rows
+        }
     }
 
     pub(super) fn compact_knowledge_navigation(&self) -> Option<View<Action>> {
@@ -242,9 +244,10 @@ impl Sidebar {
             heading("library-title", "Knowledge")
                 .control_style(ControlStyle {
                     text: peel::TextStyle {
-                        size: if width < 380. { 13 } else { 16 },
+                        size: if width < 380. { 13 } else { 15 },
                         ..theme.heading
                     },
+                    line_height: Some(20.),
                     truncate_tail: true,
                     ..Default::default()
                 })

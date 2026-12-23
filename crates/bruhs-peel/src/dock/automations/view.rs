@@ -85,7 +85,8 @@ impl Sidebar {
             .map(|tab| {
                 let (key, title, icon) = tab.info();
                 let control = button(key, title, edit(Edit::Tab(tab)))
-                    .height(32)
+                    .toggled(tab == page.tab)
+                    .height(if sidebar { 30 } else { 32 })
                     .enabled(!page.loading)
                     .control_style(ControlStyle {
                         text: if sidebar {
@@ -109,11 +110,9 @@ impl Sidebar {
             .collect()
     }
     pub(crate) fn automation_sidebar(&self) -> View<Action> {
-        let controls = column(self.automation_tabs(true).into_iter().chain([spacer()]))
-            .gap(4)
-            .padding(8);
+        let controls = column(self.automation_tabs(true).into_iter().chain([spacer()])).gap(4);
         if let Some(tabs) = self.agents_tabs() {
-            column([tabs, controls]).gap(4)
+            column([tabs, controls]).gap(8)
         } else {
             controls
         }
@@ -131,10 +130,8 @@ impl Sidebar {
         let narrow = compact || (cfg!(target_os = "macos") && self.visible && bounds.width < 840.);
         let mut children = vec![row([
             self.dock_back(compact),
-            heading("automation-heading", page.tab.info().1),
-            button("automation-reload", "Refresh", edit(Edit::Reload))
-                .width(74)
-                .enabled(!page.loading),
+            appearance::page_title("automation-heading", page.tab.info().1),
+            button("automation-reload", "Refresh", edit(Edit::Reload)).width(74),
             button("automation-chat", "Chat", action(Event::Chat)).width(48),
         ])
         .height(if compact { 44 } else { 32 })
@@ -414,10 +411,7 @@ impl Editor {
                             let day = u8::try_from(index + 1).expect("weekday");
                             let selected = self.weekdays.is_empty() || self.weekdays.contains(&day);
                             let cell = button(key, title, edit(Edit::Day(day)))
-                                .control_style(ControlStyle {
-                                    accessibility_label: Some(label.into()),
-                                    ..Default::default()
-                                })
+                                .control_style(appearance::frameless(label))
                                 .toggled(selected)
                                 .focus_group("automation-days");
                             if selected {

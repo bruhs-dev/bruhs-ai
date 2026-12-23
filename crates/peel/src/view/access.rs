@@ -1,4 +1,4 @@
-use super::{Control, Key, Kind, View};
+use super::{Control, ControlStyle, Key, Kind, View};
 
 /// A container's meaning for assistive technology. It draws nothing and
 /// never takes input or focus.
@@ -9,6 +9,14 @@ pub struct AccessGroup {
     /// An important message whose contents are read when it appears,
     /// like ARIA `role="alert"`, instead of a plain named group.
     pub alert: bool,
+}
+
+pub(super) fn keep_name(replaced: &Option<Box<ControlStyle>>, value: &mut ControlStyle) {
+    if value.accessibility_label.is_none() {
+        value.accessibility_label = replaced
+            .as_ref()
+            .and_then(|style| style.accessibility_label.clone());
+    }
 }
 
 impl<A> Control<A> {

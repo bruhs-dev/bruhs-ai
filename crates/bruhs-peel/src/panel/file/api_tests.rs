@@ -497,3 +497,31 @@ fn apple_api_tree_exposes_expansion_and_keeps_attach_aligned_with_the_response()
     }
     assert_eq!(service.sent.lock().unwrap().len(), 1);
 }
+
+#[test]
+fn api_tabs_report_the_selected_page_and_keep_moving_focus_to_it() {
+    let (mut ui, _, _) = window(false);
+    let on = |ui: &Session<Sidebar>, keys: &[Key]| {
+        keys.iter()
+            .copied()
+            .filter(|key| ui.node(key).unwrap().control.toggled() == Some(true))
+            .collect::<Vec<_>>()
+    };
+    let pages = [
+        "api-request",
+        "api-collection",
+        "api-approvals",
+        "api-result",
+    ];
+    for (key, focus) in [("api-collection", LIST), ("api-request", "api-url")] {
+        press(&mut ui, key);
+        assert_eq!(ui.take_focus(), Some(focus));
+        assert_eq!(on(&ui, &pages), [key], "selected API page");
+    }
+    let parts = ["api-headers", "api-body", "api-values", "api-secrets"];
+    for key in parts {
+        press(&mut ui, key);
+        assert_eq!(ui.take_focus(), Some("api-content"));
+        assert_eq!(on(&ui, &parts), [key], "selected request part");
+    }
+}

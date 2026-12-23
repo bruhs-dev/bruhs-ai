@@ -717,15 +717,19 @@ impl<A> View<A> {
         self
     }
 
-    /// Customize a label, button, document surface, field or editor.
-    pub fn control_style(mut self, value: ControlStyle) -> Self {
+    /// Customize a label, button, document surface, field or editor. A name set
+    /// earlier stays unless `value` has its own.
+    pub fn control_style(mut self, mut value: ControlStyle) -> Self {
         match &mut self.kind {
             Kind::Leaf(
                 _,
                 Control::Label { style, .. }
                 | Control::Button { style, .. }
                 | Control::Document { style, .. },
-            ) => *style = Some(Box::new(value)),
+            ) => {
+                access::keep_name(style, &mut value);
+                *style = Some(Box::new(value));
+            }
             Kind::Leaf(_, Control::Field { style, .. } | Control::Editor { style, .. }) => {
                 *style = Some(Rc::new(value))
             }

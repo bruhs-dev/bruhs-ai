@@ -555,7 +555,7 @@ impl State {
                 kind.label().to_owned()
             };
             let control = button(key, &title, change(Edit::Filter(kind)))
-                .height(if native_sidebar { 36 } else { 32 })
+                .height(if native_sidebar { 30 } else { 32 })
                 .radio_group("knowledge-kind-filter", kind == self.kind)
                 .control_style(ControlStyle {
                     text: if sidebar {
@@ -590,9 +590,7 @@ impl State {
     }
 
     pub(super) fn sidebar(&self) -> View<Action> {
-        column(self.filters(true).into_iter().chain([spacer()]))
-            .gap(4)
-            .padding(8)
+        column(self.filters(true).into_iter().chain([spacer()])).gap(4)
     }
 
     fn search_field(&self) -> View<Action> {

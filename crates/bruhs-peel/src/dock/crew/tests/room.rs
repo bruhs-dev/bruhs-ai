@@ -492,3 +492,70 @@ fn room_lead_check_tracks_the_value_instead_of_the_keyboard_cursor() {
     }
     assert!(host.writes.lock().unwrap().is_empty());
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn crew_profile_tabs_already_report_the_selected_page() {
+    let (mut ui, _) = open(data(), false);
+    for key in ["crew-memory", "crew-access"] {
+        press(&mut ui, key);
+        let on: Vec<_> = ui
+            .nodes()
+            .iter()
+            .filter(|n| {
+                matches!(
+                    n.control,
+                    Control::Button {
+                        radio: Some(("crew-tabs", true)),
+                        ..
+                    }
+                )
+            })
+            .map(|n| n.key)
+            .collect();
+        assert_eq!(on, [key]);
+    }
+}
+
+#[test]
+fn crew_refresh_keeps_focus_through_a_load() {
+    let (mut ui, _) = open(data(), false);
+    let enabled = |ui: &Session<Sidebar>| ui.node("crew-refresh").unwrap().control.is_enabled();
+    ui.take_focus();
+    press(&mut ui, "crew-refresh");
+    assert_eq!(ui.take_focus(), Some("crew-refresh"));
+    assert!(enabled(&ui), "focus landed on a disabled control");
+    ui.set_focus(Some("crew-refresh"));
+    press(&mut ui, "crew-refresh");
+    finish(&mut ui);
+    let landed = ui.take_focus().expect("a loaded crew takes focus");
+    assert_ne!(landed, "crew-refresh");
+    assert!(ui.node(landed).unwrap().control.is_enabled());
+    finish(&mut ui);
+
+    press(&mut ui, "crew-refresh");
+    ui.take_focus();
+    ui.set_focus(Some("crew-chat"));
+    finish(&mut ui);
+    assert_eq!(ui.take_focus(), Some("crew-chat"), "the load moved focus");
+    finish(&mut ui);
+
+    press(&mut ui, "crew-refresh");
+    ui.take_focus();
+    ui.set_focus(Some("crew-refresh"));
+    assert_eq!(ui.take_requests().len(), 1);
+    ui.dispatch(edit(Edit::Loaded(Err("Offline".into()), false)));
+    assert!(ui.node("crew-error").is_some());
+    assert!(matches!(ui.take_focus(), None | Some("crew-refresh")));
+    assert!(enabled(&ui));
+}
+
+#[test]
+fn crew_title_is_centered_in_its_bar() {
+    let (ui, _) = open(data(), false);
+    crate::appearance::tests::check_page_title(&ui.node("crew-heading").unwrap().control);
+    let title = ui.node("crew-heading").unwrap().bounds;
+    let chat = ui.node("crew-chat").unwrap().bounds;
+    assert!(title.height < chat.height, "title fills the bar: {title:?}");
+    assert_eq!(title.y * 2. + title.height, chat.y * 2. + chat.height);
+}

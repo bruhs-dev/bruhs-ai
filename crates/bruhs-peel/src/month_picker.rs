@@ -55,13 +55,10 @@ pub(super) fn rows(
                     return spacer();
                 };
                 let cell = button(KEYS[day as usize - 1], day.to_string(), pick(day))
-                    .control_style(ControlStyle {
-                        accessibility_label: Some(format!(
-                            "{year:04}-{month:02}-{day:02}{}",
-                            if selected == *date { ", selected" } else { "" }
-                        )),
-                        ..Default::default()
-                    });
+                    .control_style(appearance::frameless(format!(
+                        "{year:04}-{month:02}-{day:02}{}",
+                        if selected == *date { ", selected" } else { "" }
+                    )));
                 if selected == *date {
                     cell.background(appearance::theme().selection)
                         .corner_radius(4)

@@ -13,6 +13,7 @@ fn note(key: Key, value: impl Into<String>) -> View<Action> {
     })
 }
 fn mark(view: View<Action>, active: bool) -> View<Action> {
+    let view = view.toggled(active);
     if active {
         view.background(appearance::theme().selection)
             .corner_radius(7)

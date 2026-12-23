@@ -364,6 +364,7 @@ impl Panel {
         let theme = appearance::theme();
         let chip = |key, filter: Filter| {
             let view = panel_button(key, filter.label(), Event::Filter(filter))
+                .toggled(filter == self.changes.filter)
                 .height(24)
                 .control_style(ControlStyle {
                     text: appearance::small_action(),
@@ -512,10 +513,7 @@ impl Panel {
             panel_button(key, caption, Event::Find(event))
                 .height(24)
                 .width(24)
-                .control_style(ControlStyle {
-                    accessibility_label: Some(name.into()),
-                    ..Default::default()
-                })
+                .control_style(appearance::frameless(name))
         };
         let field = if cfg!(target_os = "macos") && self.width >= 320 {
             field.plain_field().height(20)
@@ -543,7 +541,10 @@ impl Panel {
                 .height(22),
             button("panel-find-prev", "↑", "Previous match", Find::Step(false)),
             button("panel-find-next", "↓", "Next match", Find::Step(true)),
-            button("panel-find-close", "×", "Close find", Find::Close)
+            panel_button("panel-find-close", "×", Event::Find(Find::Close))
+                .accessibility("Close find")
+                .width(24)
+                .height(24)
                 .icon(appearance::icon(icons::CLOSE, "").bytes),
         ]);
         body.push(

@@ -310,6 +310,10 @@ fn usage_limits_wide_view_groups_accounts_and_preserves_disclosure_focus() {
         ui.node("usage-pool-total-0").is_some(),
         "wide view omitted the shared pool summary"
     );
+    crate::appearance::tests::check_usage_title(
+        ui.node("dock-title").unwrap(),
+        ui.node("usage-limit-provider").unwrap(),
+    );
     assert!(ui.node("usage-pool-total-1").is_none());
     let first = ui.node("usage-account-0").unwrap();
     let second = ui.node("usage-account-1").unwrap();

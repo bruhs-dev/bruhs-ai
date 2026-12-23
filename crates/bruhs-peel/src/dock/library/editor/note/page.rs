@@ -275,9 +275,9 @@ impl Sidebar {
             .width(320)
         });
         let content = column([
-            heading("library-title", "Knowledge")
+            appearance::page_title("library-title", "Knowledge")
                 .height(44)
-                .padding_xy(16, 10),
+                .padding_xy(16, 12),
             row(prior.into_iter().chain([detail])).gap(0),
         ])
         .gap(0);

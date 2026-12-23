@@ -609,12 +609,14 @@ impl Sidebar {
             || (cfg!(target_os = "macos") && reading && local.writable && width - leading >= 508.);
         let ask = self.can_append_workspace_prompt();
         let title = if cfg!(target_os = "macos") && header && !split {
-            label("local-title", "Inbox").control_style(ControlStyle {
-                text: appearance::small_action(),
-                ..Default::default()
-            })
+            label("local-title", "Inbox")
+                .control_style(ControlStyle {
+                    text: appearance::small_action(),
+                    ..Default::default()
+                })
+                .height(20)
         } else {
-            heading("local-title", "Inbox")
+            appearance::page_title("local-title", "Inbox")
         };
         let mut bar = vec![self.dock_back(compact), title];
         let chat = || button("local-chat", "Chat", action(Event::Chat)).enabled(!busy);

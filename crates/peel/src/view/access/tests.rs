@@ -434,3 +434,41 @@ fn reused_area_forgets_old_axis_and_nested_strips_still_wrap() {
         ui.node("a").unwrap().bounds.y
     );
 }
+
+#[test]
+fn a_name_survives_a_style_set_after_it() {
+    use crate::{ControlStyle, View};
+    struct Page;
+    impl App for Page {
+        type Action = ();
+        fn view(&self) -> View<()> {
+            let quiet = || ControlStyle {
+                leading: true,
+                ..Default::default()
+            };
+            column([
+                button("delete", "Delete", ())
+                    .accessibility("Delete meeting note")
+                    .control_style(quiet()),
+                label("count", "3")
+                    .accessibility("3 linked records")
+                    .control_style(quiet()),
+                button("rename", "Rename", ())
+                    .accessibility("Old name")
+                    .control_style(ControlStyle {
+                        accessibility_label: Some("New name".into()),
+                        ..quiet()
+                    }),
+            ])
+        }
+        fn update(&mut self, _: (), _: &mut Context<()>) {}
+    }
+    let ui = Session::new(Page, 300., 300.);
+    let named = |key| {
+        let node = ui.nodes().iter().find(|node| node.key == key).unwrap();
+        node.control.accessibility_label().map(str::to_owned)
+    };
+    assert_eq!(named("delete").as_deref(), Some("Delete meeting note"));
+    assert_eq!(named("count").as_deref(), Some("3 linked records"));
+    assert_eq!(named("rename").as_deref(), Some("New name"));
+}

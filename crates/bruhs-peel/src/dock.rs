@@ -433,7 +433,7 @@ impl Sidebar {
             },
             body: column([
                 row([
-                    heading("dock-title", title),
+                    heading("dock-title", title).height(20),
                     button("usage-close", "Close", action(Event::Close))
                         .enabled(self.dock.usage.can_close())
                         .width(70),

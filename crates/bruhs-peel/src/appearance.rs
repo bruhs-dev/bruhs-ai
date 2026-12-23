@@ -17,7 +17,7 @@ pub(crate) mod fixture;
 #[cfg(all(test, target_os = "macos"))]
 mod palette_tests;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 #[derive(Clone, Copy, serde::Serialize, serde::Deserialize)]
 pub(crate) struct Wrapping {
@@ -648,6 +648,27 @@ fn colors(mode: ThemeMode, style: Prose) -> Theme {
             foreground: Some(Rgb::from_hex(style.palette.text[0])),
             ..style.body
         },
+    }
+}
+
+pub(crate) fn page_title<A>(key: peel::Key, text: impl Into<peel::Caption>) -> peel::View<A> {
+    peel::heading(key, text)
+        .height(20)
+        .control_style(peel::ControlStyle {
+            text: TextStyle {
+                size: 15,
+                ..theme().heading
+            },
+            line_height: Some(20.),
+            ..Default::default()
+        })
+}
+
+pub(crate) fn frameless(name: impl Into<String>) -> peel::ControlStyle {
+    peel::ControlStyle {
+        text: theme().body,
+        accessibility_label: Some(name.into()),
+        ..Default::default()
     }
 }
 

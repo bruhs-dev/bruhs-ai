@@ -988,6 +988,7 @@ fn crew_and_workflows_tabs_share_the_agents_sidebar_and_keep_drafts_when_switchi
     );
     assert!(ui.node("automation-reload").is_some());
     finish(&mut ui);
+    crate::appearance::tests::check_tab_gap(&ui, "agents-workflows", "automation-tab-");
     assert!(ui.node("crew-list").is_none());
     ui.resize(390., 720.);
     press(&mut ui, "agents-crew");

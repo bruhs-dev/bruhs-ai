@@ -570,19 +570,13 @@ impl Sidebar {
             )
             .accessibility("Return to conversation in Inbox")
         });
-        let mut title = heading("library-title", if people { "People" } else { "Knowledge" });
+        let title =
+            appearance::page_title("library-title", if people { "People" } else { "Knowledge" });
         let mut refresh = button("library-reload", "Refresh", edit(Edit::Reload))
             .enabled(!matches!(library.status, Status::Reading(_)));
         let mut chat = button("library-chat", "Chat", action(Event::Chat));
         let native_title = people && cfg!(target_os = "macos");
         if native_title {
-            title = title.control_style(ControlStyle {
-                text: peel::TextStyle {
-                    size: 16,
-                    ..appearance::theme().heading
-                },
-                ..Default::default()
-            });
             refresh = refresh
                 .icon(appearance::icon(icons::REFRESH, "").bytes)
                 .width(30);

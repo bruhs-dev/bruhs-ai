@@ -94,6 +94,7 @@ impl Search {
             name.to_owned()
         };
         let control = button(key, label, edit(Edit::Filter(filter)))
+            .toggled(self.filter == filter)
             .height(30)
             .control_style(ControlStyle {
                 text: if sidebar {
@@ -124,7 +125,6 @@ impl Sidebar {
                 .map(|app| self.dock.search.filter(app, true))
                 .chain([spacer()]),
         )
-        .padding(8)
         .gap(4)
     }
 
@@ -133,7 +133,7 @@ impl Sidebar {
         let sidebar = self.visible && !compact;
         let bar = row([
             self.dock_back(compact),
-            heading("search-title", "Search"),
+            appearance::page_title("search-title", "Search"),
             button("search-refresh", "Refresh", edit(Edit::Refresh))
                 .width(72)
                 .enabled(!search.pool.loading),

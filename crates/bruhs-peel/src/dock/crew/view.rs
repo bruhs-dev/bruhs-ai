@@ -381,7 +381,7 @@ impl Crew {
                 } else {
                     format!("{name} ({n})")
                 };
-                let control = button(id, title, edit(Edit::Tab(tab)));
+                let control = button(id, title, edit(Edit::Tab(tab))).toggled(self.tab == tab);
                 if self.tab == tab {
                     control
                         .background(appearance::theme().selection)
@@ -771,9 +771,7 @@ impl Sidebar {
             };
             return column([tabs, page.toolbar(enabled), body]).gap(4);
         }
-        column([page.controls(enabled), page.list(), page.stop_all(enabled)])
-            .padding(8)
-            .gap(6)
+        column([page.controls(enabled), page.list(), page.stop_all(enabled)]).gap(6)
     }
     pub(in crate::dock) fn crew_view(&self, compact: bool, bounds: Rect) -> View<Action> {
         let page = &self.dock.crew;
@@ -788,10 +786,8 @@ impl Sidebar {
         let narrow = cfg!(target_os = "macos") && pane_width < 690.;
         let mut parts = vec![row([
             self.dock_back(compact),
-            heading("crew-heading", "Crew"),
-            button("crew-refresh", "Refresh", edit(Edit::Reload))
-                .width(74)
-                .enabled(!page.loading),
+            appearance::page_title("crew-heading", "Crew"),
+            button("crew-refresh", "Refresh", edit(Edit::Reload)).width(74),
             button("crew-chat", "Chat", action(Event::Chat)).width(50),
         ])
         .height(if compact { 42 } else { 32 })

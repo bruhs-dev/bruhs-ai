@@ -285,7 +285,13 @@ fn advance(step: Step, directory: &Path, host: &Host) -> Option<Step> {
         Step::Workflows => {
             press(window, "automation-tab-grants");
             assert!(find_control(window, "automation-detail").is_some());
-            press(window, "automation-tab-scheduled");
+            let tabs = ["automation-tab-grants", "automation-tab-scheduled"];
+            super::limits::semantics::check_selected(window, &tabs, tabs[0]);
+            press(window, tabs[1]);
+            super::limits::semantics::check_selected(window, &tabs, tabs[1]);
+            let refresh = control(window, "automation-reload");
+            assert!(window.makeFirstResponder(Some(&refresh)));
+            capture(window, directory, "workflows");
             Some(Step::List)
         }
         Step::List => {

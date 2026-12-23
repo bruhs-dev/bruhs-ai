@@ -467,13 +467,13 @@ impl Drawer {
                     action(Event::Select(item.id)),
                 )
                 .radio_group("terminal-tabs", item.id == tab.id)
-                .accessibility(format!(
+                .control_style(appearance::frameless(format!(
                     "{}, terminal {} of {}, {}",
                     item.shell.borrow().title(),
                     start + index + 1,
                     self.tabs.len(),
                     item.status.label()
-                ))
+                )))
                 .height(24);
                 if item.id == tab.id {
                     b = b.background(theme.selection).corner_radius(4);

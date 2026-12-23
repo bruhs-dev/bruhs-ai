@@ -906,3 +906,58 @@ fn meeting_transcript_clear_keeps_the_recording_open_and_its_text_selectable() {
     assert_eq!(ui.take_focus(), Some("meeting-history"));
     assert_eq!(fs::read(path).unwrap(), bytes);
 }
+
+#[test]
+fn search_filters_report_the_selected_one_and_stay_reachable() {
+    let dir = bruhs_os::temp::tempdir().unwrap();
+    let path = dir.path().join("workspace.json");
+    saved(&path);
+    let mut ui = start(&path);
+    complete(&mut ui);
+    for width in [390., 1200.] {
+        ui.resize(width, 780.);
+        for key in [
+            "search-filter-tasks",
+            "search-filter-life",
+            "search-filter-all",
+        ] {
+            assert!(ui.input(key, Input::Activate));
+            assert_eq!(ui.take_focus(), Some(QUERY));
+            let on: Vec<_> = ui
+                .nodes()
+                .iter()
+                .filter(|n| n.key.starts_with("search-filter-"))
+                .filter(|n| n.control.toggled() == Some(true))
+                .map(|n| n.key)
+                .collect();
+            assert_eq!(on, [key], "selected search filter");
+        }
+    }
+}
+
+#[test]
+fn search_sidebar_rows_match_the_inbox_and_the_title_is_centered() {
+    let dir = bruhs_os::temp::tempdir().unwrap();
+    let path = dir.path().join("workspace.json");
+    saved(&path);
+    let mut ui = start(&path);
+    complete(&mut ui);
+    ui.resize(1200., 780.);
+    let rows: Vec<_> = ui
+        .nodes()
+        .iter()
+        .filter(|n| n.key.starts_with("search-filter-"))
+        .map(|n| n.bounds)
+        .collect();
+    assert_eq!(rows.len(), 9);
+    assert!(
+        rows.iter().all(|r| (r.x, r.height) == (8., 30.)),
+        "sidebar rows: {rows:?}"
+    );
+    assert!(rows.windows(2).all(|r| r[1].y - r[0].y == 34.));
+    crate::appearance::tests::check_page_title(&ui.node("search-title").unwrap().control);
+    let title = ui.node("search-title").unwrap().bounds;
+    let chat = ui.node("search-chat").unwrap().bounds;
+    assert!(title.height < chat.height, "title fills the bar: {title:?}");
+    assert_eq!(title.y * 2. + title.height, chat.y * 2. + chat.height);
+}

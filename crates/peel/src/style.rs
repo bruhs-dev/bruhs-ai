@@ -297,4 +297,18 @@ impl ControlStyle {
             ..self.clone()
         } == Self::default()
     }
+
+    pub(crate) fn text_or(style: Option<&Self>, theme: Option<TextStyle>) -> Option<TextStyle> {
+        let own = style.map(|style| style.text);
+        own.filter(|text| *text != TextStyle::default())
+            .or(theme)
+            .or(own)
+    }
+
+    pub(crate) fn keeps_frame(&self, title: &str) -> bool {
+        !title.is_empty() && self.leaves_look_to_app()
+    }
 }
+
+#[cfg(test)]
+mod tests;

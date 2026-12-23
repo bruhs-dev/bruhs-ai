@@ -63,8 +63,8 @@ pub(crate) fn snap(bounds: Rect, scale: f64) -> Result<Rect, Error> {
 pub(crate) fn button_candidate<A>(node: &Node<A>) -> bool {
     node.scroll.is_none()
         && matches!(&node.control,
-            Control::Button { binding: None, range: None, selection: None, style: Some(_), icon: None, title, .. }
-                if !title.is_empty()
+            Control::Button { binding: None, range: None, selection: None, style: Some(style), icon: None, title, .. }
+                if !title.is_empty() && !style.keeps_frame(title)
         )
 }
 
@@ -163,7 +163,9 @@ impl Renderer {
                 icon: None,
                 enabled,
                 ..
-            } => (title, Some(style.as_ref()), true, *enabled, theme.body),
+            } if !style.keeps_frame(title) => {
+                (title, Some(style.as_ref()), true, *enabled, theme.body)
+            }
             Control::Label {
                 text,
                 style,
@@ -178,11 +180,16 @@ impl Renderer {
             ),
             _ => return false,
         };
-        let default = ControlStyle {
-            text: base,
-            ..Default::default()
+        let unset = match style {
+            Some(style) if style.text != Default::default() => None,
+            style => Some(ControlStyle {
+                text: base,
+                ..style.cloned().unwrap_or_default()
+            }),
         };
-        let style = style.unwrap_or(&default);
+        let Some(style) = unset.as_ref().or(style) else {
+            return false;
+        };
         if style.svg.is_some()
             || style.image.is_some()
             || style.accessory.is_some()

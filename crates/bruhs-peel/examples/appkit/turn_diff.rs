@@ -608,6 +608,11 @@ fn check(step: usize, attempts: usize) {
                 press(&window, "panel-tests");
                 assert!(find_control(&window, "panel-content").is_none());
                 press(&window, "panel-code");
+                super::limits::semantics::check_selected(
+                    &window,
+                    &["panel-all", "panel-code", "panel-tests", "panel-docs"],
+                    "panel-code",
+                );
                 assert_eq!(count(), "0 of 1 viewed");
                 press(&window, "panel-all");
                 let list = control(&window, "panel-review")

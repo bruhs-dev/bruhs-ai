@@ -153,6 +153,10 @@ fn usage_chart_inspects_provider_prices_and_never_fabricates_unpriced_samples() 
         ui.node("usage-chart").is_some(),
         "usage dashboard omitted the provider timeline"
     );
+    crate::appearance::tests::check_usage_title(
+        ui.node("dock-title").unwrap(),
+        ui.node("usage-providers").unwrap(),
+    );
     let snapshot = |ui: &Session<Sidebar>| match &ui.node("usage-chart").unwrap().control {
         Control::Canvas {
             drawing: Some(layer),

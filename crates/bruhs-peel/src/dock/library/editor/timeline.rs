@@ -412,9 +412,10 @@ impl Panel {
 fn choice(key: Key, title: &'static str, action: Field, selected: bool) -> View<Action> {
     if selected {
         button(key, format!("✓ {title}"), field(action))
+            .toggled(true)
             .background(appearance::theme().selection)
             .corner_radius(7)
     } else {
-        button(key, title, field(action))
+        button(key, title, field(action)).toggled(false)
     }
 }
