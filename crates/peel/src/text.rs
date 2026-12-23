@@ -11,6 +11,8 @@ mod actions;
 pub use actions::{InlineButton, TextAction};
 mod numbers;
 pub use numbers::NumberedLook;
+mod fill;
+pub use fill::LineFill;
 
 /// Layout hints in points for a paragraph of styled text on UIKit and AppKit.
 /// A line height is exact; an empty paragraph with one is a fixed gap.
@@ -48,6 +50,8 @@ pub struct Paragraph {
     pub guides: [Option<Guide>; 2],
     /// A line AppKit draws across the column near the paragraph's first line.
     pub separator: Option<Separator>,
+    /// A band AppKit draws behind the paragraph, inside its card.
+    pub fill: Option<LineFill>,
 }
 
 /// A horizontal line one point thick, from `inset` to `end_inset` points

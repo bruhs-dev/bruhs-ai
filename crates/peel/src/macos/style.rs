@@ -1,5 +1,7 @@
+mod baseline;
 mod mark;
 use crate::{Font, Rgb, TextStyle};
+pub(super) use baseline::scale;
 pub(super) use mark::mark;
 use objc2::rc::Retained;
 use objc2_app_kit::{NSColor, NSFont, NSFontDescriptor};
@@ -137,6 +139,49 @@ pub(super) fn button_title(
     button.setAttributedTitle(&title);
 }
 
+pub(super) fn center_title(button: &objc2_app_kit::NSButton, height: f64) {
+    use objc2::AnyThread;
+    use objc2_app_kit::{
+        NSBaselineOffsetAttributeName, NSMutableParagraphStyle, NSParagraphStyleAttributeName,
+    };
+    use objc2_foundation::{NSMutableAttributedString, NSNumber, NSRange};
+    let title = button.attributedTitle();
+    let Some(font) = button.font().filter(|_| title.length() > 0) else {
+        return;
+    };
+    // SAFETY: The title is not empty. AppKit stores a paragraph style under this key.
+    let existing = unsafe {
+        title.attribute_atIndex_effectiveRange(
+            NSParagraphStyleAttributeName,
+            0,
+            std::ptr::null_mut(),
+        )
+    }
+    .and_then(|style| style.downcast::<objc2_app_kit::NSParagraphStyle>().ok());
+    let paragraph = NSMutableParagraphStyle::new();
+    if let Some(existing) = &existing {
+        paragraph.setParagraphStyle(existing);
+    }
+    paragraph.setMinimumLineHeight(height);
+    paragraph.setMaximumLineHeight(height);
+    let raise = baseline::raise(&font, height, scale(button)).max(0.);
+    let title = NSMutableAttributedString::initWithAttributedString(
+        NSMutableAttributedString::alloc(),
+        &title,
+    );
+    let range = NSRange::new(0, title.length());
+    // SAFETY: The attribute values match their AppKit keys and the range covers the copied title.
+    unsafe {
+        title.addAttribute_value_range(NSParagraphStyleAttributeName, &paragraph, range);
+        title.addAttribute_value_range(
+            NSBaselineOffsetAttributeName,
+            &NSNumber::new_f64(raise),
+            range,
+        );
+    }
+    button.setAttributedTitle(&title);
+}
+
 pub fn template(bytes: &'static [u8]) -> Option<Retained<objc2_app_kit::NSImage>> {
     svg(bytes, true, 16, 0, 0)
 }
@@ -193,8 +238,8 @@ pub fn svg(
 }
 
 /// `text` in `font` and `ink` with every line `height` points tall and
-/// its glyphs centered in the line, keeping the label's alignment and
-/// line breaking.
+/// its glyphs centered in the line to the nearest device pixel, keeping
+/// the label's alignment and line breaking.
 pub fn spaced(
     text: &objc2_foundation::NSString,
     font: &NSFont,
@@ -216,7 +261,7 @@ pub fn spaced(
     paragraph.setAlignment(label.alignment());
     paragraph.setLineBreakMode(label.lineBreakMode());
     let range = NSRange::new(0, text.length());
-    let raise = ((height - font.ascender() + font.descender()) / 2.).max(0.);
+    let raise = baseline::raise(font, height, scale(label)).max(0.);
     // SAFETY: Each value has the type its AppKit attribute declares, and the
     // range covers the whole UTF-16 string just copied into this storage.
     unsafe {

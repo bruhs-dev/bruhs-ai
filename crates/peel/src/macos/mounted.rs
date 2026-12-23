@@ -64,6 +64,7 @@ const CAPTION_TEXT_INSET: f64 = 2.;
 
 pub(super) struct Mounted {
     pub(super) presentation: Option<u64>,
+    pub(super) scale: f64,
     pub(super) hover_area: Option<Retained<NSTrackingArea>>,
     pub(super) accessory: Option<Retained<Accessory>>,
     pub(super) caption: Option<Retained<Caption>>,
@@ -268,6 +269,7 @@ impl Mounted {
         };
         let mounted = Self {
             presentation: None,
+            scale: 0.,
             hover_area,
             accessory: None,
             caption: None,
@@ -419,7 +421,9 @@ impl Mounted {
             return;
         }
         let resized = self.view().frame() != frame;
+        let scale = style::scale(self.view());
         if !resized
+            && self.scale == scale
             && self.presentation == Some(node.presentation_revision)
             && matches!(
                 node.control,
@@ -430,6 +434,7 @@ impl Mounted {
         }
         let restyled = self.presentation.is_none();
         self.presentation = Some(node.presentation_revision);
+        self.scale = scale;
         if resized {
             self.view().setFrame(frame);
         }
@@ -682,6 +687,13 @@ impl Mounted {
                         tint.as_deref(),
                         subtitle,
                     );
+                }
+                if let Some(height) = hints
+                    .as_ref()
+                    .and_then(|s| s.line_height)
+                    .filter(|_| subtitle.is_none() && !compact)
+                {
+                    style::center_title(widget, height);
                 }
                 if let Some((bytes, size)) = accessory {
                     let accessory=self.accessory.get_or_insert_with(||{

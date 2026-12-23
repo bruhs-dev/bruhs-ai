@@ -12,6 +12,7 @@ use objc2_foundation::{
     NSString,
 };
 
+mod fills;
 mod guides;
 mod separators;
 
@@ -205,6 +206,7 @@ fn decode(value: &str) -> Option<Shape> {
 }
 
 pub(super) fn mark(storage: &NSTextStorage, range: NSRange, layout: &Paragraph) {
+    fills::mark(storage, range, layout);
     guides::mark(storage, range, layout);
     separators::mark(storage, range, layout);
     let Some(value) = encode(layout) else { return };
@@ -644,16 +646,31 @@ pub(super) fn draw(view: &NSTextView, dirty: NSRect) {
     }) else {
         return;
     };
+    let geometry = Geometry {
+        storage: &storage,
+        layout: &layout,
+        container: &container,
+        origin: view.textContainerOrigin(),
+    };
+    paint(&geometry, dirty);
+}
+
+fn paint(geometry: &Geometry<'_>, dirty: NSRect) {
+    let Geometry {
+        storage,
+        layout,
+        container,
+        origin,
+    } = *geometry;
     let length = storage.length();
     if length == 0 {
         return;
     }
-    let origin = view.textContainerOrigin();
     let local = NSRect::new(
         NSPoint::new(dirty.origin.x - origin.x, dirty.origin.y - origin.y),
         dirty.size,
     );
-    let glyphs = layout.glyphRangeForBoundingRect_inTextContainer(local, &container);
+    let glyphs = layout.glyphRangeForBoundingRect_inTextContainer(local, container);
     // SAFETY: A null actual-range pointer is allowed for this glyph range.
     let visible = unsafe {
         layout.characterRangeForGlyphRange_actualGlyphRange(glyphs, std::ptr::null_mut())
@@ -661,19 +678,13 @@ pub(super) fn draw(view: &NSTextView, dirty: NSRect) {
     let start = visible.location.saturating_sub(WINDOW);
     let end = (visible.location + visible.length + WINDOW).min(length);
     let start_line = visible.location.saturating_sub(1).max(start);
-    let geometry = Geometry {
-        storage: &storage,
-        layout: &layout,
-        container: &container,
-        origin,
-    };
-    guides::draw(&geometry, visible, dirty);
-    for (range, shape) in runs(&storage, NSRange::new(start, end - start)) {
+    guides::draw(geometry, visible, dirty);
+    for (range, shape) in runs(storage, NSRange::new(start, end - start)) {
         if range.location + range.length < start_line {
             continue;
         }
         if let Shape::Image { index, fill, .. } = shape {
-            let Some((rect, radius)) = geometry.rect(shape, content(&storage, range)) else {
+            let Some((rect, radius)) = geometry.rect(shape, content(storage, range)) else {
                 continue;
             };
             if intersects(rect, dirty) {
@@ -682,7 +693,7 @@ pub(super) fn draw(view: &NSTextView, dirty: NSRect) {
             continue;
         }
         if let Shape::Icon { index, size, .. } = shape {
-            for line in paragraphs(&storage, content(&storage, range)) {
+            for line in paragraphs(storage, content(storage, range)) {
                 let Some((rect, _)) = geometry.rect(shape, line) else {
                     continue;
                 };
@@ -692,7 +703,7 @@ pub(super) fn draw(view: &NSTextView, dirty: NSRect) {
             }
             continue;
         }
-        let Some((rect, radius)) = geometry.rect(shape, content(&storage, range)) else {
+        let Some((rect, radius)) = geometry.rect(shape, content(storage, range)) else {
             continue;
         };
         if !intersects(rect, dirty) {
@@ -713,6 +724,9 @@ pub(super) fn draw(view: &NSTextView, dirty: NSRect) {
         } else {
             NSBezierPath::fillRect(rect);
         }
+        if matches!(shape, Shape::Fill { .. }) {
+            fills::draw(geometry, range, dirty, (rect, radius));
+        }
         if let Some(border) = border {
             let inner = NSRect::new(
                 NSPoint::new(rect.origin.x + 0.5, rect.origin.y + 0.5),
@@ -728,8 +742,8 @@ pub(super) fn draw(view: &NSTextView, dirty: NSRect) {
             path.stroke();
         }
     }
-    separators::draw(&geometry, NSRange::new(start, end - start), dirty);
-    for (range, fill, padding) in chips(&storage, NSRange::new(start, end - start)) {
+    separators::draw(geometry, NSRange::new(start, end - start), dirty);
+    for (range, fill, padding) in chips(storage, NSRange::new(start, end - start)) {
         if range.location + range.length < start_line {
             continue;
         }

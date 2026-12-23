@@ -15,10 +15,7 @@ pub(super) const CANCEL: Key = "settings-restore-device-cancel";
 pub(super) const CONFIRM: Key = "settings-restore-device-confirm";
 const KEYWORDS: &str =
     "thread notifications desktop alerts sound in-app system notifications questions";
-const HEADING_LINE: u16 = 20;
 const HEADING_GAP: u16 = 2;
-const CARD_GAP: u16 = 6;
-const TEXT_DROP: u16 = 2;
 const TEXT_INSET: u16 = 13;
 const BLANK: &[u8] =
     b"<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"1\" height=\"1\" viewBox=\"0 0 1 1\"/>";
@@ -106,16 +103,9 @@ fn changed(prefs: Preferences, width: ChatWidth) -> Vec<&'static str> {
 }
 
 fn centered(view: View<Action>, height: u16, row: u16) -> View<Action> {
-    dropped(view, height, row, 0)
-}
-
-fn dropped(view: View<Action>, height: u16, row: u16, drop: u16) -> View<Action> {
-    column([
-        spacer().height((row - height) / 2 + drop),
-        view.height(height),
-    ])
-    .gap(0)
-    .height(row)
+    column([spacer().height((row - height) / 2), view.height(height)])
+        .gap(0)
+        .height(row)
 }
 
 pub(super) fn prompt(bounds: Rect, names: &[&str]) -> Dialog<Action> {
@@ -314,15 +304,7 @@ impl Sidebar {
                     foreground: Some(Rgb::from_hex(palette.text[0])),
                     ..theme.body
                 },
-                ..Default::default()
-            })
-        };
-        let section = |key, text: &str| {
-            label(key, text.to_owned()).control_style(ControlStyle {
-                text: TextStyle {
-                    foreground: Some(Rgb::from_hex(palette.text[0])),
-                    ..theme.body
-                },
+                line_height: Some(f64::from(LINE)),
                 ..Default::default()
             })
         };
@@ -333,7 +315,7 @@ impl Sidebar {
                     ..theme.body
                 },
                 wrap_label: cfg!(target_os = "macos"),
-                line_height: compact.then_some(f64::from(LINE)),
+                line_height: Some(f64::from(LINE)),
                 ..Default::default()
             })
         };
@@ -363,14 +345,14 @@ impl Sidebar {
             .width(select_width);
         let mut rows = vec![if compact {
             column([
-                spacer().height(ROW_PADDING + TEXT_DROP),
+                spacer().height(ROW_PADDING),
                 row([
                     spacer().width(TEXT_INSET),
                     strong("settings-desktop-alerts", "Desktop alerts"),
                 ])
                 .gap(0)
                 .height(LINE),
-                spacer().height(STACK_GAP - TEXT_DROP),
+                spacer().height(STACK_GAP),
                 row([spacer().width(ROW_INSET), select, spacer()])
                     .gap(0)
                     .height(SELECT_HEIGHT),
@@ -381,11 +363,10 @@ impl Sidebar {
         } else {
             row([
                 spacer().width(TEXT_INSET),
-                dropped(
+                centered(
                     strong("settings-desktop-alerts", "Desktop alerts"),
                     LINE,
                     SELECT_ROW,
-                    TEXT_DROP,
                 ),
                 centered(select, SELECT_HEIGHT, SELECT_ROW).width(select_width),
                 spacer().width(ROW_INSET + 1),
@@ -460,17 +441,13 @@ impl Sidebar {
             )
             .height(LINE),
         ])
-        .gap(if compact {
-            LINE_GAP - TEXT_DROP
-        } else {
-            LINE_GAP
-        });
+        .gap(LINE_GAP);
         rows.push(if compact {
             column([
-                spacer().height(ROW_PADDING + TEXT_DROP),
+                spacer().height(ROW_PADDING),
                 row([spacer().width(TEXT_INSET), words])
                     .gap(0)
-                    .height(text_height - TEXT_DROP),
+                    .height(text_height),
                 spacer().height(STACK_GAP - SWITCH_SLACK),
                 row([
                     spacer().width(ROW_INSET),
@@ -486,7 +463,7 @@ impl Sidebar {
         } else {
             row([
                 spacer().width(TEXT_INSET),
-                dropped(words, text_height, switch_row, TEXT_DROP),
+                centered(words, text_height, switch_row),
                 centered(switch, SWITCH_WIDTH, switch_row).width(SWITCH_WIDTH),
                 spacer().width(ROW_INSET),
             ])
@@ -502,32 +479,32 @@ impl Sidebar {
         .background(overlay(fill, ink, 5))
         .corner_radius(CARD_RADIUS)
         .height(inner + 2);
-        let detail = if compact { 2 * LINE } else { HEADING_LINE };
+        let detail = if compact { 2 * LINE } else { LINE };
+        let title = TextStyle {
+            foreground: Some(Rgb::from_hex(palette.text[0])),
+            ..theme.body
+        };
         column([
             row([
                 spacer().width(TEXT_INSET + 1),
                 column([
-                    spacer().height(TEXT_DROP),
-                    column([
-                        section(
-                            "settings-thread-notifications-title",
-                            "Thread notifications",
-                        )
-                        .height(HEADING_LINE),
-                        muted(
-                            "settings-thread-notifications-detail",
-                            "Alerts when a thread is done, hits an error or is waiting on you.",
-                        )
-                        .height(detail),
-                    ])
-                    .gap(if compact { 0 } else { HEADING_GAP }),
+                    super::voice::heading(
+                        "settings-thread-notifications-title",
+                        "Thread notifications",
+                        title,
+                    ),
+                    muted(
+                        "settings-thread-notifications-detail",
+                        "Alerts when a thread is done, hits an error or is waiting on you.",
+                    )
+                    .height(detail),
                 ])
-                .gap(0),
+                .gap(HEADING_GAP),
                 spacer().width(if compact { TEXT_INSET + 1 } else { 0 }),
             ])
             .gap(0)
-            .height(TEXT_DROP + HEADING_LINE + detail + HEADING_GAP),
-            spacer().height(CARD_GAP),
+            .exact_height(super::voice::TITLE_LINE + f64::from(HEADING_GAP + detail)),
+            spacer().height(super::voice::TITLE_GAP),
             card,
             #[cfg(target_os = "macos")]
             spacer().height(24),

@@ -1,0 +1,28 @@
+use objc2::runtime::AnyObject;
+use objc2_app_kit::{NSAttributedStringNSStringDrawing, NSFont, NSFontAttributeName, NSView};
+use objc2_foundation::{ns_string, NSAttributedString, NSDictionary, NSSize};
+
+/// Device pixels per point of `view`, including the zoom of its parents.
+pub fn scale(view: &NSView) -> f64 {
+    view.window().map_or(2., |_| {
+        view.convertSizeToBacking(NSSize::new(1., 1.)).height.abs()
+    })
+}
+
+fn line(font: &NSFont) -> f64 {
+    let font: &AnyObject = font;
+    // SAFETY: The font matches its attribute key.
+    unsafe {
+        let attributes = NSDictionary::from_slices(&[NSFontAttributeName], &[font]);
+        NSAttributedString::new_with_attributes(ns_string!("x"), &attributes)
+    }
+    .size()
+    .height
+}
+
+pub(super) fn raise(font: &NSFont, height: f64, scale: f64) -> f64 {
+    let exact = (height + font.ascender() + font.descender()) / 2.;
+    let baseline = (exact * scale - 0.5).ceil() / scale;
+    let descent = line(font) - font.ascender().round();
+    height - descent - baseline + 0.25 / scale
+}

@@ -97,7 +97,7 @@ impl Sidebar {
                 34,
             )
         };
-        let mut parts = vec![head];
+        let mut parts = vec![unnamed(head)];
         if let Some(error) = d.error.as_deref().or_else(|| {
             if d.icon.as_ref().is_some_and(|icon| icon.loading) {
                 None
@@ -116,7 +116,7 @@ impl Sidebar {
             let lines = lines(error, CONTENT).max(1);
             parts.push((
                 text("settings-project-error", error, s.muted, lines),
-                lines.saturating_mul(LINE),
+                f64::from(lines.saturating_mul(LINE)),
             ));
         }
         let name = field(
@@ -158,7 +158,7 @@ impl Sidebar {
                 s,
             ));
         } else {
-            parts.push(card(project_rows, s));
+            parts.push(unnamed(card(project_rows, s)));
         }
 
         let mut commands = vec![];

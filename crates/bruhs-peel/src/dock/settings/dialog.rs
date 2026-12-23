@@ -6,9 +6,8 @@ fn lowered(crumb: View<Action>) -> View<Action> {
         .height(BREADCRUMB_LINE + CRUMB_DROP)
 }
 
-fn sized(view: View<Action>) -> (View<Action>, u16) {
-    use bruhs_models::num::ToIntSaturating;
-    let height = view.natural_height().to_u16_saturating();
+fn sized(view: View<Action>) -> (View<Action>, f64) {
+    let height = view.natural_height();
     (view, height)
 }
 
@@ -73,7 +72,7 @@ impl Sidebar {
                     parts::card(interface, s),
                     s,
                 ),
-                self.font_settings(width, s),
+                parts::unnamed(self.font_settings(width, s)),
                 sized(parts::ruled(vec![
                     (self.theme_defaults(width - 32.), 12),
                     (themes::palette::manage(), 12),

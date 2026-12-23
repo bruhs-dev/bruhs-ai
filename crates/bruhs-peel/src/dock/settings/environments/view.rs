@@ -1,7 +1,7 @@
 use super::*;
 use crate::dock::settings::parts::{
-    button_row, buttons, card, choices, content, dropdown, even_page, field as entry, icon_button,
-    inset, note, page, page_style, small, text, tinted, Setting, Style, CONTROL_WIDTH,
+    button_row, buttons, card, choices, content, dropdown, field as entry, icon_button, inset,
+    note, page, page_style, small, text, tinted, unnamed, Setting, Style, CONTROL_WIDTH,
     FIELD_HEIGHT, LINE, ROW_INSET, SELECT_HEIGHT, SMALL,
 };
 use bruhs_ui::controls::{ButtonStyle, Controls};
@@ -367,10 +367,10 @@ impl Page {
     pub(in crate::dock::settings) fn view(&self, dock: &Dock, width: f64) -> View<Action> {
         let s = &page_style(width);
         if let Some(form) = &self.editing {
-            return page(vec![card(self.form(form, s), s)]);
+            return page(vec![unnamed(card(self.form(form, s), s))]);
         }
         if let Some(host) = &self.deleting {
-            return page(vec![card(self.removal(host, s), s)]);
+            return page(vec![unnamed(card(self.removal(host, s), s))]);
         }
         let mut parts = Vec::new();
         let mut local = Vec::new();
@@ -393,10 +393,10 @@ impl Page {
         }
         self.icon(&dock.environments, s, &mut local);
         if !local.is_empty() {
-            parts.push(card(local, s));
+            parts.push(unnamed(card(local, s)));
         }
-        parts.push(card(self.remotes(s), s));
-        parts.extend(self.sharing(dock, s));
-        even_page(parts)
+        parts.push(unnamed(card(self.remotes(s), s)));
+        parts.extend(self.sharing(dock, s).map(unnamed));
+        page(parts)
     }
 }

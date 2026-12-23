@@ -3,8 +3,8 @@ use super::*;
 use crate::dock::settings::parts::button_row;
 use crate::dock::settings::parts::{
     card, choices, content, described, dropdown, field, inset, marked_dropdown, note, page,
-    page_style, section, small, switch_with, tinted, Setting, Style, CONTROL_WIDTH, FIELD_HEIGHT,
-    SELECT_HEIGHT,
+    page_style, section, small, switch_with, tinted, unnamed, Setting, Style, CONTROL_WIDTH,
+    FIELD_HEIGHT, SELECT_HEIGHT,
 };
 use bruhs_ui::controls::{ButtonStyle, SWITCH_WIDTH};
 
@@ -155,7 +155,7 @@ impl Page {
         .view(Some(control), (width, FIELD_HEIGHT), s)
     }
 
-    fn profiles(&self, prefs: &Prefs, s: &Style) -> Row {
+    fn profiles(&self, prefs: &Prefs, s: &Style) -> (View<Action>, f64) {
         let mut rows = Vec::new();
         if !prefs.profiles.is_empty() {
             self.choice(&mut rows, Field::Profile, prefs, s);
@@ -201,7 +201,7 @@ impl Page {
         )
     }
 
-    fn recording(&self, prefs: &Prefs, s: &Style) -> Row {
+    fn recording(&self, prefs: &Prefs, s: &Style) -> (View<Action>, f64) {
         let mut rows = Vec::new();
         self.choice(&mut rows, Field::FrameRate, prefs, s);
         rows.push(switch(
@@ -231,7 +231,7 @@ impl Page {
 
     #[cfg(target_os = "macos")]
     fn confirmation(name: &str, id: bruhs_models::Uuid, s: &Style) -> View<Action> {
-        page(vec![card(
+        page(vec![unnamed(card(
             vec![
                 note(
                     "browser-profile-heading",
@@ -264,12 +264,12 @@ impl Page {
                 ]),
             ],
             s,
-        )])
+        ))])
     }
 
     pub(in crate::dock::settings) fn view(&self, sidebar: &Sidebar, width: f64) -> View<Action> {
         let s = &page_style(width);
-        let message = |key, value: &str| page(vec![card(vec![note(key, value, s)], s)]);
+        let message = |key, value: &str| page(vec![unnamed(card(vec![note(key, value, s)], s))]);
         let prefs = match sidebar.panel.browser_settings() {
             Ok(prefs) => prefs,
             Err("Pending") => return message("browser-read-error", "Loading browser settings…"),
@@ -288,7 +288,7 @@ impl Page {
         }
         let mut parts = Vec::new();
         if let Some(problem) = self.problem {
-            parts.push(card(vec![note("browser-problem", problem, s)], s));
+            parts.push(unnamed(card(vec![note("browser-problem", problem, s)], s)));
         }
         let mut general = Vec::new();
         self.choice(&mut general, Field::Engine, prefs, s);
@@ -299,7 +299,7 @@ impl Page {
         if let Some(access) = &self.access {
             general.extend(access.rows(sidebar, s));
         }
-        parts.push(card(general, s));
+        parts.push(unnamed(card(general, s)));
         parts.push(self.profiles(prefs, s));
         let mut preview = Vec::new();
         self.choice(&mut preview, Field::Viewport, prefs, s);

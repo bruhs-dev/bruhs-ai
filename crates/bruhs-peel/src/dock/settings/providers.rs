@@ -30,7 +30,7 @@ const DETAIL_INSET: u16 = 16;
 const HEADING_LINE: u16 = 28;
 const FACTS_LINE: u16 = 20;
 const SWITCH_ROW: u16 = 42;
-const ADVANCED_ROW: u16 = 39;
+const ADVANCED_ROW: u16 = 40;
 const INTERVAL_ROW: u16 = 72;
 const TOOLBAR: u16 = 32;
 const ICON: u16 = 12;
@@ -535,6 +535,7 @@ impl Runtimes {
                 },
                 leading: true,
                 svg: Some(appearance::icon(chevron, "").bytes),
+                line_height: Some(20.),
                 svg_size: Some(ICON),
                 svg_spacing: 10,
                 text_padding: Some((15, 0)),

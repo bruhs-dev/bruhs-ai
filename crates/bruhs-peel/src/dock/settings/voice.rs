@@ -20,8 +20,8 @@ const SWITCHES: Key = "voice-switches";
 const TERMS: Key = "voice-terms";
 const BACK: Key = "voice-back";
 const SECTION_GAP: u16 = 24;
-const TITLE_LINE: u16 = 20;
-const TITLE_GAP: u16 = 7;
+pub(super) const TITLE_LINE: f64 = 19.5;
+pub(super) const TITLE_GAP: u16 = 8;
 const TITLE_INSET: u16 = 14;
 const ROW_INSET: u16 = 15;
 const TEXT_INSET: u16 = 13;
@@ -462,6 +462,16 @@ pub(super) fn stacked_width(page: f64) -> Option<u16> {
         .then(|| bruhs_models::num::ToIntSaturating::to_u16_saturating(content))
 }
 
+pub(super) fn heading(key: Key, value: &str, style: TextStyle) -> View<Action> {
+    label(key, value)
+        .control_style(ControlStyle {
+            text: style,
+            line_height: Some(TITLE_LINE),
+            ..Default::default()
+        })
+        .exact_height(TITLE_LINE)
+}
+
 fn text(key: Key, value: &str, style: TextStyle, lines: u16) -> View<Action> {
     label(key, value)
         .control_style(ControlStyle {
@@ -505,7 +515,7 @@ pub(super) fn wrapped(value: &str, per_line: u16) -> u16 {
 
 fn vcenter(view: View<Action>, height: u16, outer: u16) -> View<Action> {
     column([
-        spacer().height(outer.saturating_sub(height) / 2),
+        spacer().exact_height(f64::from(outer.saturating_sub(height)) / 2.),
         view.height(height),
     ])
     .gap(0)
@@ -543,39 +553,24 @@ pub(super) fn section(
     title: &str,
     card: (View<Action>, u16),
     s: &Style,
-) -> (View<Action>, u16) {
-    section_with(key, title, card, TITLE_GAP, s)
-}
-
-pub(super) fn lowered_section(
-    key: Key,
-    title: &str,
-    card: (View<Action>, u16),
-    s: &Style,
-) -> (View<Action>, u16) {
-    section_with(key, title, card, TITLE_GAP + 1, s)
-}
-
-fn section_with(
-    key: Key,
-    title: &str,
-    card: (View<Action>, u16),
-    gap: u16,
-    s: &Style,
-) -> (View<Action>, u16) {
-    let height = TITLE_LINE + gap + card.1;
+) -> (View<Action>, f64) {
+    let height = TITLE_LINE + f64::from(TITLE_GAP + card.1);
     (
         column([
-            row([spacer().width(TITLE_INSET), text(key, title, s.text, 1)])
+            row([spacer().width(TITLE_INSET), heading(key, title, s.text)])
                 .gap(0)
-                .height(TITLE_LINE),
-            spacer().height(gap),
+                .exact_height(TITLE_LINE),
+            spacer().height(TITLE_GAP),
             card.0,
         ])
         .gap(0)
-        .height(height),
+        .exact_height(height),
         height,
     )
+}
+
+pub(super) fn unnamed((card, height): (View<Action>, u16)) -> (View<Action>, f64) {
+    (card, height.into())
 }
 
 fn setting(

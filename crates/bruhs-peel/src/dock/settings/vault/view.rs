@@ -1,7 +1,7 @@
 use super::*;
 use crate::dock::settings::parts::{
-    card, field, icon_button, lines, page, page_style, small, text, tinted, Style, FIELD_HEIGHT,
-    LINE, ROW_INSET, SELECT_HEIGHT,
+    card, field, icon_button, lines, page, page_style, small, text, tinted, unnamed, Style,
+    FIELD_HEIGHT, LINE, ROW_INSET, SELECT_HEIGHT,
 };
 use bruhs_ui::controls::ButtonStyle;
 
@@ -50,6 +50,7 @@ fn disclosure(
         svg_size: Some(14),
         svg_spacing: 7,
         text_padding: Some((2, 0)),
+        line_height: Some(f64::from(LINE)),
         ..Default::default()
     })
 }
@@ -72,7 +73,7 @@ impl Page {
         }
         if overview {
             let s = &page_style(width);
-            return page(vec![self.list(wait, state.accounts.is_some(), s)]);
+            return page(vec![unnamed(self.list(wait, state.accounts.is_some(), s))]);
         }
         let mut body = Vec::new();
         if let Some(message) = self.notice {

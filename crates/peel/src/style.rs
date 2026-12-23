@@ -209,8 +209,8 @@ pub struct ControlStyle {
     pub search_line: Option<Rgb>,
     #[cfg(target_os = "macos")]
     pub search_passage: Option<SearchOutline>,
-    /// Line height on UIKit labels and AppKit plain labels, whose glyphs sit
-    /// centered in each line, and minimum numbered row height on AppKit.
+    /// Line height on UIKit labels, AppKit plain labels and AppKit button
+    /// titles without a subtitle, whose glyphs sit centered in each line, and minimum numbered row height on AppKit.
     /// AppKit editors apply this height to every line, including soft wraps.
     pub line_height: Option<f64>,
     /// Maximum visible lines of a UIKit or AppKit table label. Defaults to one.

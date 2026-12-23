@@ -251,6 +251,7 @@ impl Voice {
                     svg_size: Some(14),
                     svg_spacing: 7,
                     text_padding: Some((ROW_INSET + 2, 0)),
+                    line_height: Some(f64::from(LINE)),
                     accessibility_label: Some(title.into()),
                     ..Default::default()
                 });
@@ -280,11 +281,7 @@ impl Voice {
                 s,
             ),
         ];
-        column([
-            spacer().height(1),
-            column(parts.into_iter().map(|(view, h)| view.height(h))).gap(SECTION_GAP),
-        ])
-        .gap(0)
+        column(parts.into_iter().map(|(view, h)| view.exact_height(h))).gap(SECTION_GAP)
     }
 
     fn header(&self, title: &str, s: &Style) -> View<Action> {

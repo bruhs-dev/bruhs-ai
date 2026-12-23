@@ -46,6 +46,8 @@ const MARK: u16 = 16;
 const CHECK: u16 = 12;
 const CARD_GAP: u16 = 8;
 const LIBRARY_PADDING: u16 = 12;
+const PREVIEW_LINE: f64 = 19.5;
+const ANSWER_LINE: u16 = 21;
 const SCHEME_WIDTHS: [u16; 3] = [93, 85, 77];
 const SCHEME_WIDTH: u16 = 271;
 
@@ -65,7 +67,7 @@ fn heading(view: View<Action>, tools: Vec<View<Action>>) -> View<Action> {
     row(std::iter::once(view).chain(tools))
         .gap(4)
         .center_items()
-        .height(28)
+        .height(30)
 }
 
 fn heading_style(label: String) -> ControlStyle {
@@ -174,8 +176,8 @@ impl Card {
                 self.duplicate,
             ))),
         )
-        .width(26)
-        .height(26)
+        .width(30)
+        .height(30)
         .background(fill)
         .corner_radius(6)
         .control_style(ControlStyle {
@@ -216,7 +218,7 @@ impl Card {
         } else {
             row(halves).gap(HALF_GAP).height(HALF)
         };
-        let view = column([heading, options]).gap(10).padding(CARD_PADDING);
+        let view = column([heading, options]).gap(8).padding(CARD_PADDING);
         ringed(view.height(height(compact) - 2).background(fill))
     }
 }
@@ -224,17 +226,19 @@ impl Card {
 pub(super) fn preview(width: f64) -> View<Action> {
     let theme = appearance::theme();
     let small = width < 356.;
+    let lines = if small { 2. } else { 1. };
     let bubble = label("theme-preview-question", "What changed in this branch?")
-        .height(if small { 42 } else { 22 })
+        .exact_height(PREVIEW_LINE * lines)
         .control_style(ControlStyle {
             text: theme.body,
             wrap_label: small,
-            line_height: Some(if small { 21. } else { 22. }),
+            line_height: Some(PREVIEW_LINE),
             ..Default::default()
         });
+    let tall = PREVIEW_LINE * lines + 16.;
     let bubble = column([bubble])
-        .padding_xy(10, 7)
-        .height(if small { 56 } else { 36 })
+        .padding_xy(10, 8)
+        .exact_height(tall)
         .background(appearance::bubble(Rgb::from_hex(
             appearance::prose().palette.surface[2],
         )))
@@ -242,7 +246,7 @@ pub(super) fn preview(width: f64) -> View<Action> {
     let question = if small {
         bubble
     } else {
-        row([spacer(), bubble.width(250)]).gap(0).height(36)
+        row([spacer(), bubble.width(250)]).gap(0).exact_height(tall)
     };
     let logo = label("theme-preview-mark", "")
         .width(28)
@@ -253,43 +257,44 @@ pub(super) fn preview(width: f64) -> View<Action> {
             )),
             ..Default::default()
         });
+    let answer = if small { 3 * ANSWER_LINE } else { ANSWER_LINE };
     let response = column([
         label("theme-preview-speaker", "Bruhs")
-            .height(22)
+            .height(ANSWER_LINE)
             .control_style(ControlStyle {
                 text: TextStyle {
                     font: appearance::medium(),
                     size: 14,
                     ..theme.body
                 },
-                line_height: Some(21.),
+                line_height: Some(ANSWER_LINE.into()),
                 ..Default::default()
             }),
         label(
             "theme-preview-answer",
             "Search now remembers recent queries.",
         )
-        .height(if small { 60 } else { 22 })
+        .height(answer)
         .control_style(ControlStyle {
             text: TextStyle {
                 size: 14,
                 ..theme.body
             },
             wrap_label: small,
-            line_height: Some(if small { 20. } else { 23. }),
+            line_height: Some(ANSWER_LINE.into()),
             ..Default::default()
         }),
     ])
-    .gap(2);
+    .gap(4);
     column([
         question,
         row([logo, response])
             .gap(6)
-            .height(if small { 86 } else { 48 }),
+            .height(ANSWER_LINE + 4 + answer),
     ])
     .gap(12)
-    .padding_xy(16, 15)
-    .height(if small { 184 } else { 126 })
+    .padding(16)
+    .exact_height(tall + f64::from(12 + ANSWER_LINE + 4 + answer + 32))
     .background(theme.window)
 }
 
@@ -404,6 +409,7 @@ impl Sidebar {
                         svg_spacing: 5,
                         leading: true,
                         text_padding: Some((11, 0)),
+                        line_height: Some(20.),
                         border: active.then(|| appearance::surface_ring(raised, 10)),
                         radius: 4,
                         accessibility_label: Some(format!("Use {name} appearance{state}")),

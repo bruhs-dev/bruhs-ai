@@ -1,6 +1,6 @@
 use super::*;
 use crate::dock::settings::voice::{
-    card, lowered_section, section, stacked_lines, stacked_width, style, tinted, wrapped, Style,
+    card, section, stacked_lines, stacked_width, style, tinted, unnamed, wrapped, Style,
 };
 use bruhs_ui::controls::{ButtonStyle, Controls, SWITCH_WIDTH};
 use peel::{editor, input, Item, Rgb, Rows, TextStyle};
@@ -44,7 +44,7 @@ const SCOPED_TITLE: u16 = 28;
 pub(in crate::dock::settings) const CONTROL_WIDTH: u16 = 320;
 const STACK_GAP: u16 = 12;
 const SWITCH_HEIGHT: u16 = 20;
-const FIELD_HEIGHT: u16 = 33;
+const FIELD_HEIGHT: u16 = 32;
 pub(in crate::dock::settings) const SELECT_HEIGHT: u16 = 32;
 const SELECT_INSET: u16 = 10;
 const FOLDER_INSET: u16 = 8;
@@ -53,7 +53,7 @@ const ICON: u16 = 16;
 pub(in crate::dock::settings) const SMALL: u16 = 28;
 const FOLDER_WIDTH: u16 = 400;
 pub(in crate::dock::settings) const OPTION_HEIGHT: u16 = 30;
-pub(in crate::dock::settings) const DISCLOSURE: u16 = 39;
+pub(in crate::dock::settings) const DISCLOSURE: u16 = 40;
 const STATUS_LINE: u16 = 21;
 const CHAR_TENTHS: u16 = 81;
 const STATUS_TENTHS: u16 = 87;
@@ -86,7 +86,7 @@ pub(in crate::dock::settings) fn text(
         .control_style(ControlStyle {
             text: style,
             wrap_label: lines > 1,
-            line_height: Some(f64::from(if lines > 1 { LINE } else { LINE + 1 })),
+            line_height: Some(f64::from(LINE)),
             ..Default::default()
         })
         .height(LINE * lines.max(1))
@@ -98,7 +98,7 @@ pub(in crate::dock::settings) fn vcenter(
     outer: u16,
 ) -> View<Action> {
     column([
-        spacer().height(outer.saturating_sub(height) / 2),
+        spacer().exact_height(f64::from(outer.saturating_sub(height)) / 2.),
         view.height(height),
     ])
     .gap(0)
@@ -307,7 +307,12 @@ fn status(key: Key, value: &str, s: &Style) -> (View<Action>, u16) {
         size: SELECT_TEXT,
         ..s.muted
     };
-    (text(key, value, style, 1).width(width), width)
+    let line = label(key, value).control_style(ControlStyle {
+        text: style,
+        line_height: Some(f64::from(STATUS_LINE)),
+        ..Default::default()
+    });
+    (line.height(STATUS_LINE).width(width), width)
 }
 
 fn select(select: Select, caption: &str, s: &Style) -> View<Action> {
@@ -365,19 +370,8 @@ fn disclosure(open: bool, s: &Style) -> (View<Action>, u16) {
     )
 }
 
-pub(in crate::dock::settings) fn page(parts: Vec<(View<Action>, u16)>) -> View<Action> {
-    let parts = (0u16..).zip(parts).map(|(index, (view, height))| {
-        let extra = u16::from(index > 0 && index % 2 == 0);
-        (
-            column([spacer().height(extra), view.height(height)]).gap(0),
-            height + extra,
-        )
-    });
-    even_page(parts.collect())
-}
-
-pub(in crate::dock::settings) fn even_page(parts: Vec<(View<Action>, u16)>) -> View<Action> {
-    column(parts.into_iter().map(|(view, h)| view.height(h))).gap(SECTION_GAP)
+pub(in crate::dock::settings) fn page(parts: Vec<(View<Action>, f64)>) -> View<Action> {
+    column(parts.into_iter().map(|(view, h)| view.exact_height(h))).gap(SECTION_GAP)
 }
 
 impl Sidebar {
@@ -479,7 +473,7 @@ impl Sidebar {
         }
         let new_projects = card(options, s);
         page(vec![
-            card(rows, s),
+            unnamed(card(rows, s)),
             section("settings-new-projects", "New projects", new_projects, s),
         ])
     }
@@ -714,9 +708,9 @@ impl Sidebar {
                 .view(control, size, s),
             );
         }
-        even_page(vec![
-            checkout,
-            lowered_section("settings-merging", "Merging", card(merging, s), s),
+        page(vec![
+            unnamed(checkout),
+            section("settings-merging", "Merging", card(merging, s), s),
             section(
                 "settings-git-writing",
                 "Git writing and review",
@@ -812,17 +806,17 @@ impl Sidebar {
         creation.extend(self.worktree_creation_rows(s));
         let mut parts: Vec<_> = self
             .worktree_scope_rows(s)
-            .map(|rows| card(rows, s))
+            .map(|rows| unnamed(card(rows, s)))
             .into_iter()
             .collect();
         parts.extend([
-            lowered_section(
+            section(
                 "settings-worktree-creation",
                 "Creation",
                 card(creation, s),
                 s,
             ),
-            lowered_section(
+            section(
                 "settings-worktree-branches",
                 "Branches",
                 card(self.worktree_branch_rows(s), s),
@@ -835,6 +829,6 @@ impl Sidebar {
                 s,
             ),
         ]);
-        even_page(parts)
+        page(parts)
     }
 }
