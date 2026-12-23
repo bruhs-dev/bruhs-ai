@@ -233,7 +233,7 @@ impl Driver {
                 );
                 if !long {
                     save("progress");
-                    snippet::check(w, &view, true);
+                    snippet::check(w, &view);
                     let thought = action("Thought process, expand activity");
                     let frame = thought.convertRect_toView(thought.bounds(), Some(&view));
                     let previous = self.thinking_y.get().expect("pending row");
@@ -271,7 +271,7 @@ impl Driver {
                     return Some(6);
                 }
                 save("activity");
-                snippet::check(w, &view, true);
+                snippet::check(w, &view);
                 if resize {
                     assert!(w.makeFirstResponder(Some(&view)));
                     view.setSelectedRange(select());
@@ -488,7 +488,7 @@ impl Driver {
             10..=12 => {
                 assert_eq!(view.selectedRange(), select());
                 assert_eq!(label("wrap-snippet-0"), "Unwrap Rust code");
-                snippet::check(w, &view, i != 11);
+                snippet::check(w, &view);
                 if i == 12 {
                     #[cfg(feature = "test-support")]
                     snippet::copy(w, &view);
@@ -496,7 +496,7 @@ impl Driver {
                     save("restored");
                     return None;
                 }
-                save(if i == 10 { "before-resize" } else { "stacked" });
+                save(if i == 10 { "before-resize" } else { "narrow" });
                 w.setContentSize(objc2_foundation::NSSize::new(
                     if i == 10 { 680. } else { 1280. },
                     720.,

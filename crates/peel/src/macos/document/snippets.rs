@@ -7,6 +7,7 @@ use std::time::{Duration, Instant};
 
 mod fit;
 pub(in crate::macos) use fit::fit_snippets;
+pub(super) use fit::reserved;
 
 const WRAP_WIDTH: f64 = 62.;
 

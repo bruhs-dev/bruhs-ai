@@ -4,7 +4,32 @@ use objc2_app_kit::{NSMutableParagraphStyle, NSParagraphStyleAttributeName, NSTe
 use objc2_foundation::NSMutableCopying;
 
 const CLEARANCE: f64 = 12.;
+const MIN_BESIDE: f64 = 96.;
 const MAX_FIRST_LINE: usize = 128;
+
+fn reads_left_to_right(storage: &NSTextStorage, block: &Snippet) -> bool {
+    let source = storage.string();
+    let units = block.utf16.clone().take(MAX_FIRST_LINE);
+    units
+        .map(|i| source.characterAtIndex(i))
+        .take_while(|unit| *unit != 10)
+        .all(|unit| {
+            !matches!(
+                unit,
+                0..=8
+                    | 11..=31
+                    | 0x7f..=0x9f
+                    | 0x590..=0x8ff
+                    | 0x200e..=0x200f
+                    | 0x2028..=0x202e
+                    | 0x2066..=0x2069
+                    | 0xd802..=0xd803
+                    | 0xd83a..=0xd83b
+                    | 0xfb1d..=0xfdff
+                    | 0xfe70..=0xfeff
+            )
+        })
+}
 
 fn first_line(storage: &NSTextStorage, block: &Snippet) -> Option<NSRange> {
     let start = block.utf16.start;
@@ -35,13 +60,29 @@ fn widest_actions(block: &Snippet) -> f64 {
 
 fn spacing(storage: &NSTextStorage, block: &Snippet, width: f64) -> f64 {
     let room = width - f64::from(block.inset) - f64::from(block.end_inset);
-    let fits = first_line(storage, block).is_some_and(|line| {
-        decoration::natural(storage, line) + CLEARANCE + widest_actions(block) <= room
-    });
+    let free = room - CLEARANCE - widest_actions(block);
+    let fits = (free >= MIN_BESIDE && reads_left_to_right(storage, block))
+        || first_line(storage, block)
+            .is_some_and(|line| decoration::natural(storage, line) <= free);
     if fits {
         0.
     } else {
         f64::from(Snippet::HEADER_HEIGHT)
+    }
+}
+
+fn is_beside(storage: &NSTextStorage, at: usize) -> bool {
+    at < storage.length()
+        && decoration::style_at(storage, at)
+            .is_some_and(|style| style.paragraphSpacingBefore() == 0.)
+}
+
+pub(in crate::macos::document) fn reserved(storage: &NSTextStorage, block: &Snippet) -> f64 {
+    let at = block.utf16.start;
+    if is_beside(storage, at) && decoration::snippet_background(storage, at) {
+        widest_actions(block) + CLEARANCE
+    } else {
+        0.
     }
 }
 
@@ -104,11 +145,7 @@ pub(super) fn toolbar(
     let header = button.ivars();
     let at = block.utf16.start;
     // SAFETY: The document owns its text storage on the AppKit thread.
-    let compact = unsafe { view.textStorage() }.is_some_and(|storage| {
-        at < storage.length()
-            && decoration::style_at(&storage, at)
-                .is_some_and(|style| style.paragraphSpacingBefore() == 0.)
-    });
+    let compact = unsafe { view.textStorage() }.is_some_and(|storage| is_beside(&storage, at));
     if !compact {
         if let Some(field) = header.caption.get() {
             field.setHidden(true);
