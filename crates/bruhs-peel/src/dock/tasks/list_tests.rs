@@ -200,3 +200,116 @@ fn task_planning_fields_show_examples_and_keep_their_names() {
         assert_eq!(control.name(), example);
     }
 }
+
+#[cfg(target_os = "macos")]
+const LONG_TITLE: &str =
+    "Compare the imported irrigation schedule with last season's notes and write down what changed";
+
+#[cfg(target_os = "macos")]
+fn mac_board(width: f64) -> Session<Sidebar> {
+    let mut ui = Session::with_scroll_areas(Sidebar::fixture(), 1280., 900.);
+    assert!(ui.input("apps", Input::Activate));
+    assert!(ui.input("apps-list", Input::Open(1)));
+    for title in ["Review", LONG_TITLE] {
+        assert!(ui.input("task-new", Input::Activate));
+        assert!(ui.input("task-title", Input::Edit(title.into())));
+        assert!(ui.input("task-create", Input::Activate));
+    }
+    assert!(ui.input("task-mode-board", Input::Activate));
+    ui.resize(width, 900.);
+    ui
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn mac_board_columns_widen_for_long_titles_and_keep_one_width() {
+    for width in [800., 1280.] {
+        let ui = mac_board(width);
+        let widths = COLUMN_KEYS
+            .iter()
+            .filter_map(|key| ui.node(key))
+            .map(|node| node.bounds.width)
+            .collect::<Vec<_>>();
+        assert!(!widths.is_empty());
+        assert!(
+            widths
+                .iter()
+                .all(|column| (column - widths[0]).abs() < 1. && (280. ..=400.).contains(column)),
+            "columns should follow their titles: {widths:?} at {width}"
+        );
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn mac_board_scrolls_to_the_window_edge() {
+    for width in [800., 1280.] {
+        let ui = mac_board(width);
+        let board = ui
+            .scroll_areas()
+            .iter()
+            .find(|area| area.key == "task-columns")
+            .expect("a board that scrolls")
+            .viewport;
+        assert!(
+            (board.x + board.width - width).abs() < 1.,
+            "the board should end at the window: {board:?} at {width}"
+        );
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn mac_board_cards_are_only_as_tall_as_their_own_title() {
+    let ui = mac_board(1280.);
+    let mut heights = COLUMN_KEYS
+        .iter()
+        .filter_map(|key| ui.node(key))
+        .flat_map(|node| {
+            let Control::List { rows, .. } = &node.control else {
+                panic!("expected cards")
+            };
+            (0..rows.items().len())
+                .map(|index| rows.cell_height_at(index).expect("a card height"))
+                .collect::<Vec<_>>()
+        })
+        .collect::<Vec<_>>();
+    heights.sort_unstable();
+    assert_eq!(heights.len(), 2);
+    assert_eq!(
+        heights[1] - heights[0],
+        18,
+        "only the long title needs a second line: {heights:?}"
+    );
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn compact_mac_task_search_sits_in_the_toolbar_when_it_fits() {
+    let mut ui = mac_board(800.);
+    let search = ui.node("task-search").unwrap().bounds;
+    let create = ui.node("task-new").unwrap().bounds;
+    assert!(
+        search.y < create.y + create.height,
+        "search should share the toolbar: {search:?} {create:?}"
+    );
+    for step in 0..60 {
+        let width = 420. + f64::from(step) * 10.;
+        ui.resize(width, 700.);
+        let search = ui.node("task-search").unwrap().bounds;
+        let create = ui.node("task-new").unwrap().bounds;
+        let title = ui.node("tasks-heading").unwrap().bounds;
+        if search.y < create.y + create.height && search.width < 148. {
+            assert!(search.width >= 120., "{search:?} at {width}");
+            assert!(title.width >= 9. * 9.3, "{title:?} at {width}");
+            assert!(title.x + title.width <= search.x, "{title:?} {search:?}");
+        }
+    }
+    ui.resize(420., 700.);
+    let search = ui.node("task-search").unwrap().bounds;
+    let create = ui.node("task-new").unwrap().bounds;
+    assert!(
+        search.y >= create.y + create.height,
+        "{search:?} {create:?}"
+    );
+}

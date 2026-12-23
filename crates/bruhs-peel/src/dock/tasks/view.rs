@@ -1,8 +1,67 @@
 use super::*;
+use bruhs_models::num::ToIntSaturating;
 
 const BESIDE_WIDTH: f64 = 540.;
 const LIST_COLUMNS_WIDTH: f64 = 480.;
 const CHECK_SIZE: u16 = 16;
+const COLUMN_GAP: u16 = 12;
+const BOARD_INSET: u16 = 16;
+const SEARCH_WIDTH: u16 = 148;
+const SEARCH_HINT_WIDTH: u16 = 120;
+const HEADING_ADVANCE: f64 = 9.3;
+const BAR_MARGINS: u16 = 28;
+const BAR_BACK: u16 = 32;
+const BAR_GAP: u16 = 4;
+const HEADING_MARGINS: u16 = 6;
+
+struct Strip {
+    columns: u16,
+    minimum: u16,
+    shared: u16,
+    title_width: u16,
+}
+
+impl Board {
+    fn visible_columns(&self) -> usize {
+        if self.hide_done {
+            Status::board_columns().len() - 1
+        } else {
+            Status::board_columns().len()
+        }
+    }
+
+    fn strip(&self, width: f64, narrow: bool) -> Option<Strip> {
+        let detail = if self.selected.is_none() || narrow {
+            0.
+        } else {
+            f64::from(panel::WIDTH) + if self.docked { 0. } else { 10. }
+        };
+        let room = width - detail - f64::from(2 * BOARD_INSET);
+        let visible = &self.columns.as_ref()?[..self.visible_columns()];
+        let columns = u16::try_from(visible.len()).expect("at most four columns");
+        let scrolls = cfg!(target_os = "macos");
+        let column = if scrolls && !self.compact_mode {
+            let widest = room.to_u16_saturating().max(cards::COLUMN_MIN);
+            cards::column_width(visible).min(widest)
+        } else {
+            cards::COLUMN_MIN
+        };
+        let gaps = |count: u16| (count - 1) * COLUMN_GAP;
+        let minimum = columns * column + gaps(columns);
+        let shared = if !scrolls && (narrow || room < f64::from(minimum)) {
+            2
+        } else {
+            columns
+        };
+        let share = (room - f64::from(gaps(shared))) / f64::from(shared);
+        Some(Strip {
+            columns,
+            minimum,
+            shared,
+            title_width: cards::title_width(share.max(f64::from(column))),
+        })
+    }
+}
 
 impl Sidebar {
     fn task_pane_width(&self, bounds: Rect) -> f64 {
@@ -46,14 +105,7 @@ impl Sidebar {
             section,
         );
         let compact_mode = cfg!(target_os = "macos") && width < 480.;
-        if board.compact_mode != compact_mode {
-            board.compact_mode = compact_mode;
-            if let Some(columns) = board.columns.take() {
-                let day = board.today();
-                board.columns =
-                    Some(columns.map(|rows| cards::fit_column(rows, compact_mode, day)));
-            }
-        }
+        board.compact_mode = compact_mode;
         board.docked = fit.docked;
         board.detail_only = !wide
             && if embedded {
@@ -64,6 +116,16 @@ impl Sidebar {
         board.handoff_room = fit.handoff;
         board.inline_planning =
             fit.inline_planning || (cfg!(target_os = "macos") && board.detail_only);
+        if let Some(strip) = board.strip(width, !wide) {
+            if board.title_width != strip.title_width {
+                board.title_width = strip.title_width;
+                if let Some(columns) = board.columns.take() {
+                    let day = board.today();
+                    board.columns =
+                        Some(columns.map(|rows| cards::fit_column(rows, strip.title_width, day)));
+                }
+            }
+        }
     }
 
     pub(crate) fn tasks_view(&self, compact: bool, bounds: Rect) -> View<Action> {
@@ -75,8 +137,7 @@ impl Sidebar {
             || (cfg!(target_os = "macos")
                 && narrow
                 && width >= LIST_COLUMNS_WIDTH
-                && board.selected.is_none()
-                && board.columns.is_none());
+                && board.selected.is_none());
         let tasks = &self.components(narrow, board.hide_done).tasks;
         let mac_bar = cfg!(target_os = "macos") && narrow;
         let icons_only = board.compact_mode;
@@ -243,9 +304,30 @@ impl Sidebar {
             })
             .navigates(board.target())
         };
-        let inline_search = !narrow;
+        let toolbar_room = width
+            - f64::from(
+                BAR_MARGINS + BAR_BACK + HEADING_MARGINS + MODES_WIDTH + HIDE_WIDTH + 4 * BAR_GAP,
+            )
+            - f64::from(if new_icon { 28 } else { tasks.new_width })
+            - HEADING_ADVANCE
+                * f64::from(u16::try_from(board.title().chars().count()).unwrap_or(u16::MAX));
+        let bar_search = mac_bar
+            && !inline_project
+            && roomy
+            && !icons_only
+            && toolbar_room >= f64::from(SEARCH_HINT_WIDTH);
+        let inline_search = !narrow || bar_search;
         if inline_search && !board.items.is_empty() {
-            bar.push(search().width(148).height(28));
+            let room = toolbar_room.max(0.).to_u16_saturating();
+            bar.push(
+                search()
+                    .width(if bar_search {
+                        room.min(SEARCH_WIDTH)
+                    } else {
+                        SEARCH_WIDTH
+                    })
+                    .height(28),
+            );
         }
         if mode_below {
             filters.push(controls.remove(0));
@@ -356,14 +438,13 @@ impl Sidebar {
             }
         };
         let list = if let Some(columns) = &board.columns {
-            let detail_width = if board.selected.is_none() || narrow {
-                0.
-            } else {
-                f64::from(panel::WIDTH) + if board.docked { 0. } else { 10. }
-            };
-            let count = if board.hide_done { 3 } else { 4 };
-            let minimum = count * 190 + (count - 1) * 12;
-            let wrap = width - detail_width - 32. < f64::from(minimum);
+            let short = narrow && !edge;
+            let Strip {
+                columns: count,
+                minimum,
+                shared,
+                ..
+            } = board.strip(width, narrow).expect("a board has columns");
             let mut cards = Status::board_columns()
                 .iter()
                 .enumerate()
@@ -373,9 +454,9 @@ impl Sidebar {
                     let name = status.label();
                     let heading = cards::heading(i, *status, rows.items().len());
                     let mut card =
-                        vec![heading.height(if narrow { 24 } else { cards::HEADING_HEIGHT })];
+                        vec![heading.height(if short { 24 } else { cards::HEADING_HEIGHT })];
                     if rows.items().is_empty() {
-                        if !narrow {
+                        if !short {
                             card.push(spacer().height(EMPTY_COLUMN_DROP));
                         }
                         let ink = cards::column_ink(*status, palette.text[0]);
@@ -395,7 +476,7 @@ impl Sidebar {
                                 .center_items()
                                 .height(20 + EMPTY_COLUMN_GAP + 28),
                         );
-                    } else if !narrow {
+                    } else if !short {
                         card.push(spacer().height(CARDS_DROP));
                     }
                     card.push(list(COLUMN_KEYS[i], name, rows).on_row_drop(
@@ -410,28 +491,29 @@ impl Sidebar {
                     ));
                     column(card)
                         .drop_zone(COLUMN_KEYS[i])
-                        .padding(8)
+                        .padding(cards::COLUMN_PADDING)
                         .gap(4)
                         .background(cards::column_fill(*status))
                         .corner_radius(8)
                 });
-            if cfg!(target_os = "macos") && (narrow || wrap) {
-                let grid = row(cards)
-                    .gap(12)
-                    .scroll_x_or_wrap("task-columns", minimum, 2)
-                    .scroll_label("Task board columns");
-                if narrow {
-                    grid
-                } else {
-                    column([spacer().height(16), grid, spacer().height(10)]).gap(0)
-                }
+            if cfg!(target_os = "macos") {
+                let inset = if short { 0 } else { BOARD_INSET };
+                row(cards)
+                    .gap(COLUMN_GAP)
+                    .padding(inset)
+                    .scroll_x_or_wrap("task-columns", minimum + 2 * inset, 2)
+                    .scroll_label("Task board columns")
             } else if narrow {
                 column([row(cards.by_ref().take(2)), row(cards)])
             } else {
-                let grid = if wrap {
-                    column([row(cards.by_ref().take(2)).gap(12), row(cards).gap(12)]).gap(12)
+                let grid = if shared < count {
+                    column([
+                        row(cards.by_ref().take(2)).gap(COLUMN_GAP),
+                        row(cards).gap(COLUMN_GAP),
+                    ])
+                    .gap(COLUMN_GAP)
                 } else {
-                    row(cards).gap(12)
+                    row(cards).gap(COLUMN_GAP)
                 };
                 column([spacer().height(16), grid, spacer().height(10)]).gap(0)
             }
@@ -503,7 +585,6 @@ impl Sidebar {
             .filter(|_| (!narrow || split) && board.docked);
         body.push(match board.selected {
             Some(key) if narrow && board.docked && board.detail_only => {
-                use bruhs_models::num::ToIntSaturating;
                 let panel_width = panel::WIDTH.min((width - 32.).to_u16_saturating());
                 let section_width = panel_width.saturating_sub(panel::WIDTH - panel::CONTENT);
                 let detail =
@@ -523,7 +604,7 @@ impl Sidebar {
             }
             _ => list,
         });
-        let bleed = cfg!(target_os = "macos") && (!narrow || edge) && board.columns.is_none();
+        let bleed = cfg!(target_os = "macos") && (!narrow || edge);
         if let Some(copy) = &self.workspace_copy {
             let notice = copy.notice().height(32);
             body.push(if bleed {
@@ -563,6 +644,7 @@ impl Sidebar {
                         ),
                     ])
                     .gap(0),
+                    None if bleed && board.columns.is_some() => content,
                     None => column([content, spacer().height(6)]).gap(0),
                 },
             ])
