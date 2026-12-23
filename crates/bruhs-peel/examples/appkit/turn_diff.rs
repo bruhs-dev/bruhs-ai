@@ -317,10 +317,22 @@ fn check(step: usize, attempts: usize) {
                 .boundingRectForGlyphRange_inTextContainer(NSRange::new(glyph, 1), &container)
                 .origin
                 .x;
-            assert!(
-                x >= if option("--split") { 40. } else { 80. },
-                "missing old and new line columns, text starts at {x}"
-            );
+            if option("--split") {
+                assert!(x >= 40., "missing line columns, text starts at {x}");
+            } else {
+                let glyph = layout.glyphIndexForCharacterAtIndex(start + 1);
+                let text = layout
+                    .boundingRectForGlyphRange_inTextContainer(NSRange::new(glyph, 1), &container)
+                    .origin
+                    .x;
+                assert!(
+                    x >= 75. && text >= 88. && text - x >= 12.,
+                    "missing line columns or sign gap, sign at {x} and text at {text}"
+                );
+                if git {
+                    check_resize(&window, &doc);
+                }
+            }
             if git {
                 if !option("--split") {
                     super::chat::check_git_review(&patch);
@@ -541,8 +553,21 @@ fn check(step: usize, attempts: usize) {
                     .expect("patch");
                 assert_eq!(
                     text.textContainerInset(),
-                    objc2_foundation::NSSize::new(0., 0.),
-                    "diff uses the panel gutter"
+                    objc2_foundation::NSSize::new(4., 0.),
+                    "diff text keeps the panel gutter"
+                );
+                let shown = text.convertRect_toView(text.visibleRect(), None);
+                let right = window
+                    .contentView()
+                    .expect("window content")
+                    .frame()
+                    .size
+                    .width;
+                let handle = control(&window, "panel-resize").frame();
+                assert!(
+                    (shown.origin.x - handle.origin.x - 5.).abs() <= 1.
+                        && (shown.origin.x + shown.size.width - right).abs() <= 1.,
+                    "row fills cannot reach the panel edges, {shown:?} beside {handle:?}"
                 );
                 let center = |key| {
                     let frame = control(&window, key).frame();
@@ -809,4 +834,24 @@ fn check(step: usize, attempts: usize) {
         _ => unreachable!(),
     }
     schedule(step + 1, 0);
+}
+
+fn check_resize(window: &NSWindow, doc: &NSTextView) {
+    let handle = control(window, "panel-resize");
+    let edge = handle.frame().origin.x;
+    let grab = edge + handle.frame().size.width - 1.;
+    let inside = doc.convertRect_toView(doc.visibleRect(), None).origin.x;
+    assert!(
+        inside < grab,
+        "the diff at {inside} no longer reaches under the handle at {grab}"
+    );
+    super::mac::drag_panel(window, grab, grab - 20.);
+    assert_eq!(
+        handle.frame().origin.x,
+        edge - 20.,
+        "the diff blocks resizing"
+    );
+    super::mac::drag_panel(window, grab - 20., grab);
+    assert_eq!(handle.frame().origin.x, edge);
+    println!("AppKit panel resizes from inside the diff edge");
 }

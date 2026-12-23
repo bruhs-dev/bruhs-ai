@@ -1,4 +1,5 @@
 use super::super::*;
+use bruhs_models::connections::{ConnectionAttempt, ServiceConnection, ServiceProvider};
 use bruhs_models::{
     environment_parity::{SimlockPoolSnapshot, SimlockProbeResult},
     ids::ThreadId,
@@ -11,7 +12,7 @@ use bruhs_peel::{
         devices::{Host, Remote},
         About, DesktopServices, FileStore, WorkbenchHost,
     },
-    VaultHost, VaultProblem, VaultReply, VaultRequest,
+    AccountHost, VaultHost, VaultProblem, VaultReply, VaultRequest,
 };
 use objc2_foundation::NSSize;
 use std::{path::PathBuf, sync::Arc};
@@ -63,6 +64,24 @@ impl VaultHost for Loading {
     }
 }
 
+struct Accounts;
+
+impl AccountHost for Accounts {
+    fn list(&self) -> Result<Vec<ServiceConnection>, String> {
+        unreachable!("the screens keep Connected accounts closed")
+    }
+    fn sign_in(&self, _: ServiceProvider, _: Option<&str>) -> Result<String, String> {
+        unreachable!("the screens sign in to nothing")
+    }
+    fn attempt(&self, _: &str) -> Result<ConnectionAttempt, String> {
+        unreachable!("the screens sign in to nothing")
+    }
+    fn cancel(&self, _: &str) {}
+    fn disconnect(&self, _: ServiceProvider, _: &str) -> Result<(), String> {
+        unreachable!("the screens disconnect nothing")
+    }
+}
+
 struct Workbench;
 
 impl WorkbenchHost for Workbench {
@@ -100,6 +119,7 @@ pub(super) fn run(
         .with_environments(crate::environments::Synthetic::default())
         .with_phone_host(|_| Box::<crate::sharing::Fixture>::default())
         .with_vault(Loading)
+        .with_accounts(Accounts)
         .with_plugins(crate::plugins::Fake(Arc::default()))
         .with_maintenance(crate::maintenance::Fixture::default())
         .with_about(About {

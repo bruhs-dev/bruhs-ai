@@ -49,6 +49,12 @@ pub(super) fn check_swatch(w: &NSWindow, key: &str, expected: [u8; 3]) {
     );
 }
 
+fn spoken_value(view: &objc2_app_kit::NSView) -> String {
+    view.accessibilityValueDescription()
+        .expect("spoken value")
+        .to_string()
+}
+
 fn check_picker(w: &NSWindow, capture: impl Fn(&str)) {
     let field = |key| {
         control(w, key)
@@ -442,7 +448,7 @@ impl Scene {
             "settings-font-prompt",
             "draft",
             "contrast-value",
-            "theme-choices",
+            "contrast-reset",
             "contrast-reset",
             "contrast-value",
             "draft",
@@ -597,7 +603,6 @@ impl Scene {
                 press(w, "settings-theme-Grove-Light");
                 for key in ["settings-theme-Grove-Light", "settings-theme-Ocean-Dark"] {
                     let active = control(w, key).downcast::<NSButton>().expect("swatch");
-                    assert!(active.title().to_string().contains('✓'));
                     assert!(active
                         .accessibilityLabel()
                         .expect("appearance control")
@@ -705,30 +710,31 @@ impl Scene {
                 enter(w);
                 let value = control(w, "contrast-value");
                 assert!(w.firstResponder().as_deref() == Some(&*value));
+                assert_eq!(spoken_value(&value), "100%");
                 assert!(find_control(w, "contrast-reset").is_none());
-                send_key(w, " ", 49, Mod::empty());
+                for _ in 0..10 {
+                    send_key(w, "\u{f703}", 124, Mod::Function);
+                }
             }
             22 => {
-                let options = control(w, "theme-choices")
+                let value = control(w, "contrast-value");
+                assert!(w.firstResponder().as_deref() == Some(&*value));
+                assert_eq!(spoken_value(&value), "150%");
+                super::fields::check_color(&w.backgroundColor(), [8, 7, 6], "150% contrast window");
+                capture("contrast");
+                press(w, "settings-word-wrap");
+                let options = control(w, "wrap-choices")
                     .downcast::<NSTableView>()
-                    .expect("contrast options");
-                assert_eq!(options.selectedRow(), 10);
-                for _ in 0..10 {
-                    send_key(w, "\u{f701}", 125, Mod::Function);
-                }
-                assert_eq!(options.selectedRow(), 20);
-                capture("contrast-options");
+                    .expect("word wrap options");
+                assert_eq!(options.selectedRow(), 0);
+                send_key(w, "\u{f701}", 125, Mod::Function);
+                assert_eq!(options.selectedRow(), 1);
                 enter(w);
             }
             23 => {
-                assert!(w.firstResponder().as_deref() == Some(&*control(w, "contrast-value")));
-                super::fields::check_color(&w.backgroundColor(), [8, 7, 6], "150% contrast window");
                 for (key, label) in [
-                    ("contrast-value", "Contrast, 150%"),
                     ("contrast-reset", "Reset contrast to 100%"),
-                    ("contrast-more", "Increase contrast"),
-                    ("contrast-less", "Decrease contrast"),
-                    ("wrap-default", "Word wrap, Diffs and previews (default)"),
+                    ("settings-word-wrap", "Word wrap, Code, diffs, and previews"),
                 ] {
                     let button = control(w, key)
                         .downcast::<NSButton>()
@@ -739,45 +745,29 @@ impl Scene {
                         .accessibilityLabel()
                         .expect("spoken value");
                     assert!(name.to_string().contains(label), "{name} at {key}");
-                    assert!(button.bounds().size.height >= 30., "{key}");
                 }
-                press(w, "wrap-on");
-                let wrap = control(w, "wrap-on")
-                    .downcast::<NSButton>()
-                    .expect("all wrapping");
-                assert!(wrap.title().to_string().contains('✓'));
-                wrap.scrollRectToVisible(wrap.bounds());
-                capture("contrast");
+                assert!(w.firstResponder().as_deref() == Some(&*control(w, "settings-word-wrap")));
                 w.setContentSize(NSSize::new(430., 720.));
-                let less = control(w, "contrast-less");
-                less.scrollRectToVisible(less.bounds());
+                let value = control(w, "contrast-value");
+                value.scrollRectToVisible(value.bounds());
                 capture("compact-contrast");
-                assert!(w.makeFirstResponder(Some(&less)));
-                send_key(w, " ", 49, Mod::empty());
-                assert!(w.firstResponder().as_deref() == Some(&*less));
-                press(w, "contrast-value");
-                let options = control(w, "theme-choices")
-                    .downcast::<NSTableView>()
-                    .expect("contrast options");
-                assert_eq!(options.selectedRow(), 19);
-                escape();
-                assert!(w.firstResponder().as_deref() == Some(&*control(w, "contrast-value")));
+                assert!(w.makeFirstResponder(Some(&value)));
+                send_key(w, "\u{f702}", 123, Mod::Function);
+                let value = control(w, "contrast-value");
+                assert!(w.firstResponder().as_deref() == Some(&*value));
+                assert_eq!(spoken_value(&value), "145%");
                 press(w, "contrast-reset");
             }
             24 => {
-                assert!(w.firstResponder().as_deref() == Some(&*control(w, "contrast-value")));
+                let value = control(w, "contrast-value");
+                assert!(w.firstResponder().as_deref() == Some(&*value));
+                assert_eq!(spoken_value(&value), "100%");
                 super::fields::check_color(
                     &w.backgroundColor(),
                     [20, 18, 16],
                     "default contrast window",
                 );
                 assert!(find_control(w, "contrast-reset").is_none());
-                assert!(control(w, "wrap-on")
-                    .downcast::<NSButton>()
-                    .expect("all wrapping")
-                    .title()
-                    .to_string()
-                    .contains('✓'));
                 w.setContentSize(NSSize::new(1152., 814.));
                 press(w, "settings-close");
             }

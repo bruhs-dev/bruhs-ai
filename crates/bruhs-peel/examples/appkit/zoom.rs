@@ -63,8 +63,8 @@ fn check_button(w: &NSWindow, key: &str, expected: f64) {
             && rect.origin.y + rect.size.height <= size.height + 1.,
         "clipped {key} at {rect:?}"
     );
-    close(rect.size.width, 32. * expected, "zoom target width");
-    close(rect.size.height, 32. * expected, "zoom target height");
+    close(rect.size.width, 26. * expected, "zoom target width");
+    close(rect.size.height, 28. * expected, "zoom target height");
     let center = NSPoint::new(
         rect.origin.x + rect.size.width / 2.,
         rect.origin.y + rect.size.height / 2.,

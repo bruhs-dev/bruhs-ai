@@ -24,6 +24,9 @@ use std::{
 #[derive(Clone, Default)]
 pub(super) struct Synthetic(Arc<Mutex<(Snapshot, Vec<&'static str>)>>);
 impl EnvironmentHost for Synthetic {
+    fn manages_access(&self) -> bool {
+        true
+    }
     fn environments(&self, command: Option<&Command>) -> Result<Snapshot, String> {
         let mut state = self.0.lock().expect("environment fixture");
         let (s, log) = &mut *state;
@@ -101,7 +104,7 @@ impl Scene {
             "environment-keep",
             "environment-remove",
             "environment-confirm",
-            "environment-empty",
+            "environment-add",
             "draft",
         ];
         if find_control(w, ready[step]).is_none() {
@@ -156,7 +159,12 @@ impl Scene {
             }
             10 => press(w, "environment-remove"),
             11 => press(w, "environment-confirm"),
-            12 => press(w, "settings-close"),
+            12 => {
+                if find_control(w, "environment-remove").is_some() {
+                    return Some(step);
+                }
+                press(w, "settings-close");
+            }
             13 => {
                 assert_eq!(
                     self.host.0.lock().expect("environment fixture").1,
