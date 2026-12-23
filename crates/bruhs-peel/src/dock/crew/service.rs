@@ -309,6 +309,14 @@ pub(super) fn commit(
 }
 
 #[cfg(target_os = "macos")]
+pub(super) fn same_plugins(before: &ReactiveSnapshot, now: &ReactiveSnapshot, id: &str) -> bool {
+    let old = before.bruhs.iter().find(|b| b.agent_id == id);
+    let current = now.bruhs.iter().find(|b| b.agent_id == id);
+    old.zip(current)
+        .is_some_and(|(a, b)| a.apps == b.apps && a.mail == b.mail)
+}
+
+#[cfg(target_os = "macos")]
 pub(super) fn finish_settings(
     host: &dyn AutomationHost,
     before: &ReactiveSnapshot,
@@ -335,6 +343,7 @@ pub(super) fn finish_settings(
         .ok_or(partial)?;
     if before.protocol != fresh.protocol
         || old.project_path != agent.project_path
+        || !same_plugins(before, fresh, agent_id)
         || current_settings(fresh, agent_id).as_ref() != Some(expected)
     {
         return Err(partial.into());

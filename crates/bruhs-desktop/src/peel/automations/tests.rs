@@ -28,6 +28,21 @@ fn crew_private_work_requires_an_owned_real_folder_for_the_selected_bruh() {
 #[test]
 fn crew_changes_restrict_resume_all_to_mac_and_reject_vault() {
     use super::{supported, ReactiveCommand};
+    assert_eq!(
+        supported(&ReactiveCommand::RunScheduledTask {
+            id: "orchard".into(),
+            run_id: bruhs_models::Uuid::new_v4().to_string(),
+        }),
+        cfg!(target_os = "macos")
+    );
+    assert_eq!(
+        supported(&ReactiveCommand::Apply {
+            change: bruhs_models::reactive::ReactiveChange::DeleteSubscription {
+                id: "orchard".into()
+            }
+        }),
+        cfg!(target_os = "macos")
+    );
     assert!(supported(&ReactiveCommand::SetBruh {
         agent_id: "ada".into(),
         look: Default::default(),
@@ -153,4 +168,166 @@ async fn crew_vault_requires_a_local_owner_and_sends_only_the_reviewed_ids() {
     assert!(client.vault_listing().await.unwrap().entries.is_empty());
     set_vault(&client, "ada", entries).await.unwrap();
     assert_eq!(server.received_requests().await.unwrap().len(), 2);
+}
+
+#[cfg(target_os = "macos")]
+#[tokio::test]
+async fn crew_plugin_and_mailbox_grants_change_only_the_named_account_then_reload() {
+    use super::{plugin_accounts, ReactiveCommand, ServerClient};
+    use bruhs_mock_http::{
+        matchers::{body_json, method, path},
+        Mock, MockServer, ResponseTemplate,
+    };
+    use bruhs_models::{
+        apps::AppsListing,
+        crew::{AppGrant, CREW_PROTOCOL},
+    };
+    let server = MockServer::start().await;
+    let client = ServerClient::new(server.uri(), server.uri())
+        .unwrap()
+        .local_owner_client()
+        .unwrap();
+    let expected = AppsListing {
+        protocol: CREW_PROTOCOL,
+        ..Default::default()
+    };
+    Mock::given(method("GET"))
+        .and(path("/api/apps"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(&expected))
+        .expect(3)
+        .mount(&server)
+        .await;
+    assert_eq!(plugin_accounts(&client, None).await.unwrap(), expected);
+    for (grant, on) in [
+        (
+            AppGrant::Token {
+                entry_id: "v1-figma".into(),
+            },
+            true,
+        ),
+        (
+            AppGrant::Mailbox {
+                mailbox_id: "mailbox-v1-gmail".into(),
+            },
+            false,
+        ),
+    ] {
+        Mock::given(method("POST"))
+            .and(path("/api/reactive/commands"))
+            .and(body_json(ReactiveCommand::SetAppGrant {
+                agent_id: "ada".into(),
+                grant: grant.clone(),
+                granted: on,
+            }))
+            .respond_with(ResponseTemplate::new(200))
+            .expect(1)
+            .mount(&server)
+            .await;
+        assert_eq!(
+            plugin_accounts(&client, Some(("ada", &grant, on)))
+                .await
+                .unwrap(),
+            expected
+        );
+    }
+    let requests = server.received_requests().await.unwrap();
+    let paths: Vec<_> = requests.iter().map(|request| request.url.path()).collect();
+    assert_eq!(
+        paths,
+        [
+            "/api/apps",
+            "/api/reactive/commands",
+            "/api/apps",
+            "/api/reactive/commands",
+            "/api/apps"
+        ]
+    );
+}
+
+#[cfg(target_os = "macos")]
+#[tokio::test]
+async fn scheduled_conversation_host_scopes_both_history_pages_and_the_reply() {
+    use super::{AutomationHost, Host, ReactiveCommand, ReactiveSnapshot};
+    use bruhs_mock_http::{
+        matchers::{body_json, method, path, query_param, query_param_is_missing},
+        Mock, MockServer, ResponseTemplate,
+    };
+    use std::{env, process::Command};
+    let reply = ReactiveCommand::ChatInTaskThread {
+        task_id: "harvest".into(),
+        thread_id: bruhs_models::ids::ThreadId::try_from("orchard-report").unwrap(),
+        message: "Which trees need attention first?".into(),
+    };
+    const CHILD: &str = "BRUHS_SCHEDULE_HISTORY_TEST";
+    if let Ok(origin) = env::var(CHILD) {
+        assert!(origin.starts_with("http://127.0.0.1:"));
+        assert_eq!(env::var("BRUHS_SERVER_URL").unwrap(), origin);
+        let host = Host(tokio::runtime::Handle::current());
+        tokio::task::spawn_blocking(move || {
+            for (before, expected) in [(None, "second"), (Some("second"), "first")] {
+                let runs = host
+                    .scheduled_thread_runs("scout", "orchard-report", before)
+                    .unwrap();
+                assert_eq!(runs.len(), 1);
+                assert_eq!(runs[0].id, expected);
+            }
+            assert!(host
+                .scheduled_thread_runs("scout", "orchard-report", Some(".."))
+                .is_err());
+            host.change(reply).unwrap();
+        })
+        .await
+        .unwrap();
+        return;
+    }
+    let server = MockServer::start().await;
+    let page = || {
+        Mock::given(method("GET"))
+            .and(path("/api/reactive/agents/scout/runs"))
+            .and(query_param("thread", "orchard-report"))
+    };
+    let response = |id: &str| {
+        ResponseTemplate::new(200).set_body_json(serde_json::json!([{
+            "id": id, "agent_id": "scout", "subscription_id": "harvest",
+            "thread_id": "orchard-report", "status": "completed", "prompt": "Report",
+            "created_at": 1000, "not_before": 1000, "updated_at": 2000
+        }]))
+    };
+    page()
+        .and(query_param_is_missing("before"))
+        .respond_with(response("second"))
+        .expect(1)
+        .mount(&server)
+        .await;
+    page()
+        .and(query_param("before", "second"))
+        .respond_with(response("first"))
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/api/reactive/commands"))
+        .and(body_json(reply))
+        .respond_with(ResponseTemplate::new(200).set_body_json(ReactiveSnapshot::default()))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let root = bruhs_os::temp::tempdir().unwrap();
+    let origin = server.uri();
+    let mut probe = Command::new(env::current_exe().unwrap());
+    let test =
+        "automations::tests::scheduled_conversation_host_scopes_both_history_pages_and_the_reply";
+    probe
+        .args(["--exact", test, "--nocapture"])
+        .env(CHILD, &origin)
+        .env("BRUHS_SERVER_URL", &origin)
+        .env("BRUHS_SERVER_TOKEN_FILE", root.path().join("missing"))
+        .env("BRUHS_CAPTURE_URL", "http://127.0.0.1:0")
+        .env("NO_PROXY", "127.0.0.1")
+        .env("HOME", root.path());
+    let status = tokio::task::spawn_blocking(move || probe.status().unwrap())
+        .await
+        .unwrap();
+    assert!(status.success());
+    server.verify().await;
 }

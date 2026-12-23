@@ -94,6 +94,30 @@ impl Storage {
 }
 
 impl BoardStorage for Storage {
+    #[cfg(target_os = "macos")]
+    fn agent_board(&self, project: &str, id: &str) -> Result<BoardDocument, String> {
+        identity(id)?;
+        let board = self
+            .store(project)?
+            .load(id)
+            .map_err(|_| "This board is unavailable.")?;
+        check_project(project, &board)?;
+        bruhs_models::whiteboard::shared_board(&board, project).map_err(|e| e.to_string())?;
+        Ok(board)
+    }
+    #[cfg(target_os = "macos")]
+    fn agent_source(&self, project: &str, path: &str) -> Result<String, String> {
+        let root = std::path::Path::new(project);
+        if !root.is_absolute()
+            || !root.canonicalize().is_ok_and(|p| p == root && p.is_dir())
+            || !bruhs_core::workspace_trust::is_trusted(root)
+        {
+            return Err("Source proposals require a trusted project folder.".into());
+        }
+        bruhs_core::whiteboard::source_fingerprint(root, path)
+            .map_err(|_| "The proposed source is unavailable.".into())
+    }
+
     fn png(&self, data: &PortableBoard) -> Result<Vec<u8>, String> {
         png::encode(data)
     }

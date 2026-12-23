@@ -70,15 +70,14 @@ impl Sidebar {
     }
 
     pub(super) fn move_source(&mut self, down: bool, cx: &mut Context<Action>) {
+        if self.uses_workspace_picker() {
+            return;
+        }
         let sources = self.sources();
         let Some(picker) = self.picker.as_mut() else {
             return;
         };
-        if picker.hero.is_some()
-            || picker.links.is_some()
-            || picker.browser.is_some()
-            || self.dock.page == crate::dock::Page::Tasks
-        {
+        if picker.hero.is_some() || picker.links.is_some() || picker.browser.is_some() {
             return;
         }
         let rows = picker.rows.items();

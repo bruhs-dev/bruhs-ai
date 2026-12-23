@@ -1,6 +1,9 @@
 use super::*;
 use bruhs_models::mobile::REFRESH_MS;
 
+#[path = "resume.rs"]
+mod resume;
+
 const FALLBACK: &str = "Recovered with a snapshot.";
 const RESUMED: &str = "Following the thread after resume.";
 
@@ -11,7 +14,7 @@ thread_local! {
 }
 
 pub(super) fn enabled() -> bool {
-    std::env::args().any(|arg| arg == "--recovery")
+    resume::enabled() || std::env::args().any(|arg| arg == "--recovery")
 }
 
 fn update(page: &mut MobileThreadSnapshot, text: &str) {
@@ -22,6 +25,9 @@ fn update(page: &mut MobileThreadSnapshot, text: &str) {
 }
 
 pub(super) fn catalog() -> Catalog {
+    if resume::enabled() {
+        return resume::catalog();
+    }
     let mut thread = crate::catalog::threads().remove(0);
     thread.last_turn = None;
     let mut catalog = Catalog::new(
@@ -74,7 +80,24 @@ impl Drop for Connection {
     }
 }
 
+pub(super) fn select_running(root: &UIView) -> Option<()> {
+    let table = control(root, "working")
+        .or_else(|| control(root, "results"))?
+        .downcast::<UITableView>()
+        .expect("working threads");
+    let count = table.numberOfRowsInSection(0);
+    assert!((1..=2).contains(&count));
+    let row = objc2_foundation::NSIndexPath::indexPathForRow_inSection(count - 1, 0);
+    table
+        .delegate()?
+        .tableView_didSelectRowAtIndexPath(&table, &row);
+    Some(())
+}
+
 pub(super) fn check(root: &UIView) -> Option<&'static str> {
+    if resume::enabled() {
+        return resume::check(root);
+    }
     let reads = READS.load(Ordering::SeqCst);
     assert!(reads <= 2, "unexpected poll after resume");
     if control(root, "directory").is_some() {
@@ -85,11 +108,7 @@ pub(super) fn check(root: &UIView) -> Option<&'static str> {
             println!("PEEL_RECOVERY reads={reads} subscriptions=2 closed=true");
             return Some("paired-recovery");
         }
-        select_first(
-            &control(root, "working")?
-                .downcast::<UITableView>()
-                .expect("running table"),
-        );
+        select_running(root)?;
         return None;
     }
     let history = control(root, "history")?

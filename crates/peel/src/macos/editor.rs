@@ -92,6 +92,22 @@ define_class!(
     struct EditorText;
 
     impl EditorText {
+        #[unsafe(method(updateDragTypeRegistration))]
+        fn update_drag_type_registration(&self) {
+            if let Some(delegate) = self.delegate() {
+                let object: &objc2::runtime::AnyObject = (*delegate).as_ref();
+                if object
+                    .downcast_ref::<Delegate>()
+                    .is_some_and(|editor| editor.ivars().passes_drops.get())
+                {
+                    self.unregisterDraggedTypes();
+                    return;
+                }
+            }
+            // SAFETY: Forward AppKit's registration update to NSTextView outside file drop zones.
+            unsafe { msg_send![super(self), updateDragTypeRegistration] }
+        }
+
         #[unsafe(method(resignFirstResponder))]
         fn resign_first_responder(&self) -> bool {
             let marked = self.hasMarkedText();
@@ -157,6 +173,7 @@ struct State {
     key: Key,
     command: Cell<Option<CommandHandler>>,
     observe_cursor: Cell<bool>,
+    passes_drops: Cell<bool>,
     undo: Retained<NSUndoManager>,
     view: Retained<NSTextView>,
 }
@@ -408,7 +425,6 @@ pub(super) struct Editor {
     default_fill: Option<crate::Rgb>,
     default_hint: Option<crate::Rgb>,
     surface: Cell<Surface>,
-    passes_drops: Cell<bool>,
 }
 
 impl Editor {
@@ -436,6 +452,7 @@ impl Editor {
             key,
             command: Cell::new(None),
             observe_cursor: Cell::new(false),
+            passes_drops: Cell::new(false),
             undo: NSUndoManager::new(mtm),
             view: view.clone(),
         });
@@ -468,7 +485,6 @@ impl Editor {
             default_fill: theme.map(|t| t.surface),
             default_hint: theme.and_then(|t| t.secondary.foreground),
             surface: Cell::default(),
-            passes_drops: Cell::new(false),
         }
     }
 
@@ -595,7 +611,7 @@ impl Editor {
     }
 
     pub fn pass_file_drops(&self, pass: bool) {
-        let passed = self.passes_drops.replace(pass);
+        let passed = self.delegate.ivars().passes_drops.replace(pass);
         if pass {
             if self.view.registeredDraggedTypes().count() > 0 {
                 self.view.unregisterDraggedTypes();

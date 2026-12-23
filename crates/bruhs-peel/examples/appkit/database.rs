@@ -20,7 +20,22 @@ use std::{
 
 const DRAFT: &str = "Orchard report";
 #[derive(Clone)]
-struct Fake;
+struct Fake(PathBuf);
+
+const QUERY: &str = "SELECT variety, crates FROM apples WHERE crates IS NOT NULL";
+
+fn sqlite() -> std::process::Command {
+    let mut program = std::process::Command::new("/usr/bin/sqlite3");
+    program.args(["-batch", "-init", "/dev/null", "-bail"]);
+    program
+}
+
+#[derive(serde::Deserialize)]
+struct Harvest {
+    variety: String,
+    crates: Option<u32>,
+}
+
 impl bruhs_peel::chat::WorkspaceTrustHost for Fake {
     fn inspect(&self, path: &Path) -> WorkspaceTrustStatus {
         WorkspaceTrustStatus {
@@ -45,6 +60,14 @@ impl Backend for Fake {
         true
     }
     fn database(&self, project: &str, request: Command) -> Result<Reply, String> {
+        assert_eq!(
+            self.0
+                .parent()
+                .expect("fixture project")
+                .canonicalize()
+                .expect("fixture directory"),
+            Path::new(project).canonicalize().expect("query directory")
+        );
         let c = DatabaseConnection {
             id: Uuid::from_u128(7),
             revision: 1,
@@ -54,7 +77,7 @@ impl Backend for Fake {
             password_saved: false,
             credential_version: Uuid::nil(),
             target: DatabaseTarget::Sqlite {
-                path: "/synthetic/Orchard/harvest.sqlite".into(),
+                path: self.0.to_str().expect("SQLite path").into(),
             },
         };
         Ok(match request {
@@ -67,8 +90,28 @@ impl Backend for Fake {
                     kind: "table".into(),
                 }])
             }
-            Command::Browse(q) => {
-                assert_eq!(q.table, "apples");
+            Command::Browse(_) | Command::Query(_) => {
+                let statement = match request {
+                    Command::Query(q) => {
+                        assert_eq!((q.id, q.revision), (c.id, c.revision));
+                        assert_eq!(q.sql, QUERY);
+                        QUERY
+                    }
+                    Command::Browse(q) => {
+                        assert_eq!(q.table, "apples");
+                        "SELECT variety, crates FROM apples ORDER BY rowid"
+                    }
+                    _ => unreachable!(),
+                };
+                let output = sqlite()
+                    .args(["-readonly", "-json"])
+                    .arg(&self.0)
+                    .arg(statement)
+                    .output()
+                    .expect("run SQLite query");
+                assert!(output.status.success(), "{output:?}");
+                let harvest: Vec<Harvest> =
+                    serde_json::from_slice(&output.stdout).expect("harvest rows");
                 Reply::Rows(DatabaseResult {
                     connection_id: c.id,
                     revision: 1,
@@ -85,10 +128,10 @@ impl Backend for Fake {
                             data_type: "INT".into(),
                         },
                     ],
-                    rows: vec![
-                        vec![Some("Gala".into()), Some("22".into())],
-                        vec![Some("Fuji".into()), None],
-                    ],
+                    rows: harvest
+                        .into_iter()
+                        .map(|r| vec![Some(r.variety), r.crates.map(|count| count.to_string())])
+                        .collect(),
                 })
             }
             _ => panic!("unexpected database operation"),
@@ -117,6 +160,7 @@ enum Step {
     Chat,
     Connections,
     Tables,
+    Queried,
     Result,
     Draft,
 }
@@ -128,7 +172,7 @@ fn advance(step: Step, directory: &Path) -> Option<Step> {
         Step::Chat => "draft",
         Step::Connections => "database-connect",
         Step::Tables => "database-sql",
-        Step::Result => "database-attach",
+        Step::Queried | Step::Result => "database-attach",
         Step::Draft => "database-notice",
     };
     if find_control(window, ready).is_none() || find_control(window, "database-loading").is_some() {
@@ -169,6 +213,20 @@ fn advance(step: Step, directory: &Path) -> Option<Step> {
         }
         Step::Tables => {
             assert!(row_name(&list(), 0).contains("apples"));
+            press(window, "database-edit");
+            type_field(window, "database-name", "Connection name", "Weather");
+            press(window, "database-review");
+            assert!(control(window, "database-review-text")
+                .downcast::<NSTextView>()
+                .expect("review text")
+                .string()
+                .to_string()
+                .contains("Weather"));
+            capture(window, directory, "edit-review");
+            esc();
+            esc();
+            press(window, "database-confirm");
+            assert!(find_control(window, "database-name").is_none());
             press(window, "database-grant");
             capture(window, directory, "grant");
             esc();
@@ -183,8 +241,24 @@ fn advance(step: Step, directory: &Path) -> Option<Step> {
                 "Read-only SQL"
             );
             assert!(window.makeFirstResponder(Some(&editor)));
-            replace(&editor, "SELECT variety, crates FROM apples");
+            replace(&editor, QUERY);
             capture(window, directory, "query");
+            press(window, "database-run");
+            Some(Step::Queried)
+        }
+        Step::Queried => {
+            assert_eq!(list().numberOfRows(), 1);
+            assert!(row_name(&list(), 0).contains("Gala"));
+            capture(window, directory, "query-result");
+            press(window, "database-back");
+            assert_eq!(
+                control(window, "database-query")
+                    .downcast::<NSTextView>()
+                    .expect("SQL editor")
+                    .string()
+                    .to_string(),
+                QUERY
+            );
             press(window, "database-back");
             open();
             capture(window, directory, "table");
@@ -253,11 +327,14 @@ pub(super) fn run(directory: PathBuf) -> std::io::Result<()> {
     let root = bruhs_os::temp::tempdir()?;
     let project = root.path().join("Orchard");
     fs::create_dir(&project)?;
+    let client = Fake(project.join("harvest.sqlite"));
+    let setup = sqlite().arg(&client.0).arg("CREATE TABLE apples(variety TEXT, crates INT); INSERT INTO apples VALUES ('Gala',22),('Fuji',NULL);").output()?;
+    assert!(setup.status.success(), "{setup:?}");
     fs::create_dir_all(&directory)?;
     let services = DesktopServices::from(FileStore::new(|_, _| unreachable!(), |_| false))
         .with_desktop_workspace(root.path().join("desktop.json"))
-        .with_panel(Fake)
-        .with_workspace_trust(Fake);
+        .with_panel(client.clone())
+        .with_workspace_trust(client);
     let model = desktop_with_files(
         None,
         Some(&project),

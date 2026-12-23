@@ -43,6 +43,8 @@ fn action_icon(text: TextStyle, image: Raster) -> ControlStyle {
         text,
         image: Some(image),
         icon_only: true,
+        svg_size: (crate::companion::phone::text_scale() > 1.)
+            .then(|| crate::companion::phone::display(16)),
         ..Default::default()
     }
 }

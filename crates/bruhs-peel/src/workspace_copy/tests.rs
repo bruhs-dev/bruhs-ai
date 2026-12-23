@@ -790,6 +790,8 @@ fn agenda_copy_keeps_links_precise_raw_values_and_read_only_invitations() {
     assert!(ui.input("apps", Input::Activate));
     assert!(ui.input("apps-list", Input::Open(2)));
     assert!(ui.input("calendar-day", Input::Activate));
+    #[cfg(target_os = "macos")]
+    assert!(ui.input("calendar-grid-events", Input::Activate));
     let peel::Control::List { rows, .. } = &ui.node("agenda-list").unwrap().control else {
         panic!()
     };
@@ -801,9 +803,13 @@ fn agenda_copy_keeps_links_precise_raw_values_and_read_only_invitations() {
     assert!(ui.node("agenda-save").is_none());
     assert!(ui.node("agenda-delete").is_none());
     assert!(ui.input("agenda-cancel", Input::Activate));
+    #[cfg(target_os = "macos")]
+    assert!(ui.input("calendar-grid-events", Input::Activate));
     assert!(ui.input("agenda-list", Input::Open(id("Before"))));
     assert!(ui.input("agenda-title", Input::Edit("After".into())));
     assert!(ui.input("agenda-save", Input::Activate));
+    #[cfg(target_os = "macos")]
+    assert!(ui.input("calendar-grid-events", Input::Activate));
     assert!(!ui.input("agenda-list", Input::Open(id("Before"))));
     assert!(ui.input("agenda-list", Input::Activate));
     assert!(ui.node("task-body").is_some());
@@ -815,7 +821,13 @@ fn agenda_copy_keeps_links_precise_raw_values_and_read_only_invitations() {
     assert!(ui.input("agenda-list", Input::Activate));
     assert!(ui.input("agenda-body", Input::Edit("two 🍊".into())));
     assert!(ui.input("agenda-save", Input::Activate));
-    finish(&mut ui);
+    let (timers, mut writes): (Vec<_>, Vec<_>) = ui
+        .take_requests()
+        .into_iter()
+        .partition(|r| r.key() == Some("task-midnight") && r.delay().is_some());
+    assert_eq!(timers.len(), usize::from(cfg!(target_os = "macos")));
+    assert_eq!(writes.len(), 1);
+    assert!(ui.complete(writes.pop().unwrap().run().unwrap()));
     finish(&mut ui);
     drop(ui);
     let raw = fs::read_to_string(copy).unwrap();
@@ -848,6 +860,13 @@ fn dock_copy_preserves_unknown_task_fields_and_coalesces_recurrence() {
     assert!(ui.input("usage-close", Input::Activate));
     assert!(ui.input("apps", Input::Activate));
     assert!(ui.input("apps-list", Input::Open(1)));
+    #[cfg(target_os = "macos")]
+    {
+        let timers = ui.take_requests();
+        assert_eq!(timers.len(), 1);
+        assert_eq!(timers[0].key(), Some("task-midnight"));
+        assert!(timers[0].delay().is_some());
+    }
     assert!(ui.input("task-list", Input::Check(0, true)));
     assert!(ui.input("task-hide", Input::Activate));
     assert!(ui.input("task-list", Input::Open(1)));

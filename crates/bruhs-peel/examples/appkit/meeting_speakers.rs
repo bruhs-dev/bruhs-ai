@@ -5,7 +5,8 @@ use super::{
 };
 use bruhs_peel::chat::{desktop_with_files, DesktopServices, FileStore};
 use dispatch2::{DispatchQueue, DispatchTime};
-use objc2_app_kit::{NSAccessibility, NSTableView, NSTextView};
+use objc2_app_kit::{NSAccessibility, NSTableView, NSTextField, NSTextView, NSWindow};
+use objc2_foundation::{NSRange, NSSize};
 use std::{
     fs,
     path::PathBuf,
@@ -49,6 +50,9 @@ impl Scene {
     fn advance(&self, step: usize) -> Option<usize> {
         let window = test_window();
         let w = &*window;
+        if step >= 20 {
+            return Some(self.check_search(w, step));
+        }
         let ready = [
             "draft",
             "search-results",
@@ -132,7 +136,8 @@ impl Scene {
                 assert!(before.ends_with("1:05  "));
                 assert_eq!(view.selectedRange().location, before.encode_utf16().count());
                 snap("transcript");
-                press(w, "meeting-speakers");
+                w.setContentSize(NSSize::new(390., 570.));
+                return Some(20);
             }
             3 => {
                 let list = table("speaker-list");
@@ -224,6 +229,106 @@ impl Scene {
             _ => unreachable!(),
         }
         Some(step + 1)
+    }
+
+    fn check_search(&self, w: &NSWindow, step: usize) -> usize {
+        let found = |name: &str| {
+            let heading = control(w, "meeting-transcript-heading")
+                .downcast::<NSTextField>()
+                .expect("Transcript heading");
+            let required = heading.intrinsicContentSize().width;
+            let available = heading.visibleRect().size.width;
+            assert!(
+                required > 0. && required <= available,
+                "Transcript heading needs {required} points, only {available} visible"
+            );
+            let position = control(w, "meeting-find-position");
+            assert_eq!(
+                NSAccessibility::accessibilityLabel(&*position)
+                    .expect("result time")
+                    .to_string(),
+                name
+            );
+            assert!(position.visibleRect().size.width >= 110.);
+        };
+        let view = control(w, "meeting-transcript")
+            .downcast::<NSTextView>()
+            .expect("transcript");
+        let search = control(w, "meeting-find")
+            .downcast::<NSTextField>()
+            .expect("find field");
+        let snap = |name| capture(w, &self.dir, name);
+        let manual = NSRange::new(0, 7);
+        match step {
+            20 => {
+                found("2 of 2, 1:05 · Me");
+                snap("located-narrow");
+                assert!(w.makeFirstResponder(Some(&view)));
+                view.setSelectedRange(manual);
+                snap("manual-selection-narrow");
+                w.setContentSize(NSSize::new(1280., 820.));
+            }
+            21 => {
+                found("2 of 2, 1:05 · Me");
+                assert_eq!(view.selectedRange(), manual);
+                snap("manual-selection");
+                press(w, "meeting-transcript-tab");
+            }
+            22 => {
+                assert!(find_control(w, "meeting-find-position").is_none());
+                assert_eq!(view.selectedRange(), manual);
+                assert!(search.currentEditor().is_some());
+                assert_eq!(search.stringValue().to_string(), "");
+                snap("cleared");
+                local_inbox::type_field(w, "meeting-find", "trellis");
+            }
+            23 => {
+                found("1 of 2, 0:05 · Me");
+                snap("first");
+                enter(w);
+            }
+            24 => {
+                found("2 of 2, 1:05 · Me");
+                let body = view.string().to_string();
+                let (prefix, _) = body.rsplit_once("trellis").expect("second trellis");
+                assert_eq!(
+                    view.selectedRange(),
+                    NSRange::new(prefix.encode_utf16().count(), 7)
+                );
+                snap("second");
+                press(w, "meeting-find-previous");
+            }
+            25 => {
+                found("1 of 2, 0:05 · Me");
+                assert!(search.currentEditor().is_some());
+                super::mac::send_key(
+                    w,
+                    "\u{f701}",
+                    125,
+                    objc2_app_kit::NSEventModifierFlags::empty(),
+                );
+            }
+            26 => {
+                found("2 of 2, 1:05 · Me");
+                let clear = control(w, "meeting-find-clear");
+                assert_eq!(
+                    NSAccessibility::accessibilityLabel(&*clear)
+                        .expect("clear label")
+                        .to_string(),
+                    "Clear transcript search"
+                );
+                press(w, "meeting-find-clear");
+            }
+            27 => {
+                assert!(find_control(w, "meeting-find-position").is_none());
+                assert!(search.currentEditor().is_some());
+                println!("AppKit Meeting timestamp, selection and keyboard checks passed");
+                press(w, "meeting-speakers");
+                return 3;
+            }
+            _ => unreachable!(),
+        }
+        step + 1
     }
 
     fn drive(self, step: usize) {

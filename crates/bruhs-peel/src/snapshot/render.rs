@@ -469,6 +469,7 @@ impl History {
                 }
                 starts.push(super::find::Placed {
                     start: turn_start,
+                    end: buffer.snapshot().utf16_len(),
                     body,
                 });
             }
@@ -559,7 +560,7 @@ const ERROR_PADDING_Y: u16 = 9;
 const ERROR_GAP: u16 = 8;
 const USER_SHARE: u8 = 15;
 
-fn user_bubble(prose: &bruhs_ui::text::Prose) -> (TextStyle, Paragraph) {
+pub(crate) fn user_bubble(prose: &bruhs_ui::text::Prose) -> (TextStyle, Paragraph) {
     (
         TextStyle {
             foreground: Some(Rgb::from_hex(prose.palette.text[0])),
@@ -583,7 +584,7 @@ fn user_bubble(prose: &bruhs_ui::text::Prose) -> (TextStyle, Paragraph) {
     )
 }
 
-pub(super) fn error_row(note: TextStyle, window: Rgb) -> (TextStyle, Paragraph) {
+pub(crate) fn error_row(note: TextStyle, window: Rgb) -> (TextStyle, Paragraph) {
     (
         TextStyle {
             font: appearance::small_label().font,

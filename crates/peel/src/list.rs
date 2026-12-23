@@ -512,7 +512,7 @@ impl CardStyle {
 }
 
 /// A flat selection that fills the whole row, for template rows that sit
-/// edge to edge. AppKit draws it without a ring; other hosts keep their own.
+/// edge to edge. AppKit and UIKit draw it without a ring.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SelectionStyle {
     pub fill: crate::Rgb,
@@ -775,7 +775,8 @@ impl Rows {
 
     /// Keep plain checked-row behavior on AppKit when a cell template only
     /// restyles the row: an outlined selection and a checkbox named by the
-    /// row label. Requires a cell template set earlier.
+    /// row label. Styled switches keep their native trailing control beside
+    /// the template. Requires a cell template set earlier.
     ///
     /// # Panics
     /// Without a cell template.

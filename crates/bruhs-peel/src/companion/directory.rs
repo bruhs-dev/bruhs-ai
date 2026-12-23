@@ -197,12 +197,14 @@ impl Inbox {
                     .pages
                     .connection
                     .as_ref()
-                    .map_or("Computer", |c| c.host.as_str());
+                    .map_or("Computer", |c| paired::display_name(&c.host));
+                let status = self.access_status(false);
+                let visible = if status == "Read only" { status } else { host };
                 let glyph = cfg!(target_os = "ios");
                 let title = if glyph {
-                    format!("\u{fffc} {host}")
+                    format!("\u{fffc} {visible}")
                 } else {
-                    host.to_owned()
+                    visible.to_owned()
                 };
                 let connection = button(
                     "disconnect",
@@ -221,10 +223,11 @@ impl Inbox {
                     trailing: glyph,
                     leading: !glyph,
                     text: face,
-                    accessibility_label: Some(format!("{host}, Connected")),
+                    accessibility_label: Some(format!("{host}, {status}")),
                     ..Default::default()
                 });
-                let width = small_action_width(host, face.size).saturating_add(48);
+                let spacing = small_action_width("  ", face.size);
+                let width = small_action_width(visible, face.size).saturating_add(32 + spacing);
                 filters.push(if stacked {
                     row([connection.width(width), spacer()])
                         .gap(0)
@@ -265,6 +268,9 @@ impl Inbox {
                 filters.push(spacer());
                 filters.push(filter.width(width.min(180)).no_shrink());
                 views.push(inset(row(filters).gap(0)).height(selector_height));
+            }
+            if self.offline() {
+                views.push(self.offline_line(bounds));
             }
             views.extend(self.queue_summary().map(|view| inset(view).height(44)));
             if self.choosing_project {
@@ -321,10 +327,20 @@ impl Inbox {
     }
 
     fn choices(&self, bounds: Rect) -> View<Action> {
-        let theme = theme_for(self.mode);
+        let theme = self.theme().expect("companion theme");
         let mobile = cfg!(target_os = "ios");
         let size = display(13);
         let text = TextStyle { size, ..theme.body };
+        let highlight = SelectionStyle {
+            fill: theme.selection,
+            radius: display(8),
+        };
+        let mark = TextStyle {
+            foreground: Some(Rgb::from_hex(
+                crate::appearance::prose_for(self.mode).palette.accent[1],
+            )),
+            ..text
+        };
         let section = |key, title: &str| {
             let view = heading(
                 key,
@@ -386,7 +402,7 @@ impl Inbox {
                 wrap_label: true,
                 image: Some(icon),
                 svg_size: Some(icon_size),
-                trailing_caption: selected.then_some((String::new(), text)),
+                trailing_caption: selected.then_some((String::new(), mark)),
                 accessory: selected.then_some((check.png, icon_size)),
                 accessibility_label: Some(spoken),
                 ..Default::default()
@@ -395,7 +411,8 @@ impl Inbox {
                 .gap(0)
                 .height(height);
             if selected {
-                item.background(theme.selection).corner_radius(10)
+                item.background(highlight.fill)
+                    .corner_radius(highlight.radius)
             } else {
                 item
             }
@@ -457,9 +474,6 @@ impl Inbox {
                 item = item.detail(count(
                     counts.get(name.as_str()).copied().unwrap_or_default(),
                 ));
-                if Some(id) == selected {
-                    item = item.trailing("Selected");
-                }
             }
             item
         }))
@@ -474,7 +488,7 @@ impl Inbox {
                         ..Default::default()
                     });
             }
-            let icon = |name, asset| {
+            let icon = |name, asset, text| {
                 label(name, "")
                     .height(icon_size)
                     .width(icon_size)
@@ -503,20 +517,32 @@ impl Inbox {
             ])
             .gap(0)
             .height(display(38));
-            let mut content = vec![icon("folder", asset!("folder")), labels];
+            let mut content = vec![icon("folder", asset!("folder"), text), labels];
             if Some(item.id) == selected {
-                content.push(icon("check", asset!("check")));
+                content.push(icon("check", asset!("check"), mark));
             }
-            row(content).gap(8).center_items().padding_xy(8, 0)
+            row(content)
+                .gap(display(8))
+                .center_items()
+                .padding_xy(display(8), 0)
         });
+        let rows = if mobile {
+            rows.with_selection(highlight).with_dynamic_type_limit(220)
+        } else {
+            rows
+        };
         let projects = list_box("project-list", "Projects", rows, Action::Project);
+        let projects = match selected {
+            Some(id) => projects.active_row(id),
+            None => projects.without_default_selection(),
+        };
         if !mobile {
             choices.push(projects);
             return column(choices).gap(0);
         }
         let visible = u16::try_from(self.projects.len().min(8)).unwrap_or(8);
         if visible > 0 {
-            choices.push(projects.height(visible * (scaled(56) + 1)));
+            choices.push(projects.height(visible * (display(56) + 1)));
         }
         column(choices)
             .gap(4)
@@ -626,5 +652,153 @@ pub(super) fn project_name(name: &str) -> &str {
         "Without project"
     } else {
         name
+    }
+}
+
+impl Inbox {
+    pub(super) fn access_status(&self, sharing: bool) -> &'static str {
+        if self.offline() {
+            "Offline"
+        } else if !sharing
+            && self.pages.connection.as_ref().is_some_and(|c| {
+                c.device.scopes.len() == 1
+                    && c.device
+                        .scopes
+                        .contains(&bruhs_models::mobile::MobileScope::Read)
+            })
+        {
+            "Read only"
+        } else {
+            "Connected"
+        }
+    }
+
+    pub(super) fn offline(&self) -> bool {
+        self.pages.connection.is_some()
+            && (self.thread_offline() || self.opened.is_none() && self.catalog.offline)
+    }
+
+    pub(super) fn thread_offline(&self) -> bool {
+        self.outbox
+            .as_ref()
+            .map_or(self.read_offline, |queue| queue.offline)
+    }
+
+    fn can_reconnect(&self) -> bool {
+        self.foreground
+            && self.offline()
+            && !self.commands.busy()
+            && self.reconnecting.is_none()
+            && self.opened.is_none()
+            && self.pages.tab == Tab::Threads
+    }
+
+    pub(super) fn cancel_reconnect(&mut self, cx: &mut Context<Action>) {
+        if self.reconnecting.take().is_some() {
+            cx.cancel("directory-reconnect");
+        }
+    }
+
+    pub(super) fn check_connection(&mut self, key: &Arc<()>, cx: &mut Context<Action>) {
+        if !Arc::ptr_eq(key, &self.connection_key) || !self.can_reconnect() {
+            return;
+        }
+        let Some(connection) = self.pages.connection.as_ref() else {
+            return;
+        };
+        let read = connection.read.clone();
+        self.reconnecting = Some(std::time::Instant::now());
+        cx.latest("directory-reconnect", move || {
+            Action::ConnectionChecked(match read(pages::Request::CheckConnection) {
+                Ok(pages::Data::Connected) => Ok(()),
+                Ok(_) => Err(paired::Failure::Access),
+                Err(e) => Err(e),
+            })
+        });
+    }
+
+    pub(super) fn connection_checked(
+        &mut self,
+        result: Result<(), paired::Failure>,
+        cx: &mut Context<Action>,
+    ) {
+        let Some(start) = self.reconnecting else {
+            return;
+        };
+        match result {
+            Ok(()) => {
+                self.read_offline = false;
+                if let Some(queue) = &mut self.outbox {
+                    queue.set_offline(false);
+                }
+                self.catalog.offline = false;
+                cx.announce(self.access_status(false));
+            }
+            Err(paired::Failure::Unavailable) => {
+                cx.announce("Computer offline");
+                if let Some(delay) = std::time::Duration::from_secs(1).checked_sub(start.elapsed())
+                {
+                    cx.after("directory-reconnect", delay, Action::RetryAvailable);
+                    return;
+                }
+            }
+            Err(reason) => cx.emit(Action::Connection(paired::Event::Failed(reason))),
+        }
+        self.reconnecting = None;
+        if result.is_ok() {
+            self.sync_catalog(true, cx);
+        }
+    }
+
+    fn offline_line(&self, bounds: Rect) -> View<Action> {
+        let p = crate::appearance::prose_for(self.mode);
+        let stacked = display(10) >= 15 && bounds.height >= 520.;
+        let size = display(14).min(if stacked {
+            28
+        } else if bounds.width < 340. {
+            14
+        } else {
+            18
+        });
+        let style = |ink| TextStyle {
+            size,
+            foreground: Some(Rgb::from_hex(ink)),
+            ..p.body
+        };
+        let status = label("offline", "Offline")
+            .height(if stacked { size + 10 } else { 44 })
+            .control_style(ControlStyle {
+                text: style(p.palette.text[3]),
+                ..Default::default()
+            });
+        let caption = if self.reconnecting.is_some() {
+            "Reconnecting…"
+        } else {
+            "Reconnect"
+        };
+        let edge = 16;
+        let width = small_action_width(caption, size).saturating_add(edge + 12);
+        let height = if stacked { size * 2 + 10 } else { 44 };
+        let retry = button(
+            "reconnect",
+            caption,
+            Action::CheckConnection(self.connection_key.clone()),
+        )
+        .enabled(self.can_reconnect())
+        .width(width)
+        .height(height)
+        .control_style(ControlStyle {
+            text: style(p.palette.accent[4]),
+            image: Some(asset!("refresh-cw")),
+            svg_size: Some(edge),
+            leading: true,
+            ..Default::default()
+        });
+        if stacked {
+            let panel = column([status, row([retry, spacer()]).gap(0).height(height)]).gap(0);
+            inset(panel.padding_xy(0, 6)).height(size + 22 + height)
+        } else {
+            inset(row([status, retry]).gap(4)).height(height)
+        }
     }
 }

@@ -263,7 +263,10 @@ fn proposals_require_a_separate_explicit_decision_and_reject_changed_contents() 
             choice.into_iter().collect::<Vec<_>>()
         );
         assert_eq!(ui.node("api-error").is_some(), choice.is_none());
-        assert_eq!(ui.node("api-response").is_some(), choice == Some(true));
+        assert_eq!(
+            ui.node("api-response-status").is_some(),
+            choice == Some(true)
+        );
         assert!(service.sent.lock().unwrap().is_empty());
     }
 }
@@ -281,7 +284,7 @@ fn cancellation_discards_late_replies_and_preserves_the_remote_delivery_warning(
         service.cancelled.lock().unwrap()[0]
     );
     assert!(ui.node("api-notice").is_some());
-    assert!(ui.node("api-response").is_none());
+    assert!(ui.node("api-response-status").is_none());
 }
 #[test]
 fn send_requires_the_original_trust_and_current_response_id() {
@@ -293,7 +296,7 @@ fn send_requires_the_original_trust_and_current_response_id() {
         service.mismatch.store(!revoke, Ordering::SeqCst);
         run(&mut ui, API);
         assert!(ui.node("api-error").is_some());
-        assert!(ui.node("api-response").is_none());
+        assert!(ui.node("api-response-status").is_none());
         assert_eq!(service.sent.lock().unwrap().is_empty(), revoke);
     }
 }
@@ -413,4 +416,84 @@ fn leaving_api_before_the_worker_runs_cancels_the_send_and_reopening_keeps_the_d
     run(&mut ui, API);
     press(&mut ui, "api-send");
     assert!(review(&ui).contains("Local changes"));
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn apple_api_response_starts_in_the_tree_and_remembers_the_selected_tab() {
+    let (mut ui, service, _) = window(false);
+    for tab in [
+        None,
+        Some("api-response-headers"),
+        Some("api-response-body"),
+    ] {
+        if let Some(tab) = tab {
+            press(&mut ui, tab);
+            press(&mut ui, "api-request");
+        }
+        press(&mut ui, "api-send");
+        press(&mut ui, "api-confirm");
+        run(&mut ui, API);
+        if let Some(tab) = tab {
+            let Control::Document { text, .. } = &ui.node("api-response").expect("view").control
+            else {
+                panic!("expected selectable response");
+            };
+            if tab == "api-response-headers" {
+                assert!(
+                    text.text().contains("application/json"),
+                    "A new response changed the selected tab"
+                );
+            } else {
+                assert!(text.text().contains("Gala"));
+            }
+        } else {
+            assert!(
+                ui.node(LIST).is_some(),
+                "Expected the JSON tree on first response"
+            );
+            assert!(ui.node("api-response-redacted").is_some());
+            open_row(&mut ui);
+            for (from, to) in [
+                ("api-json", "api-response-body"),
+                ("api-response-body", "api-response-headers"),
+                ("api-response-headers", "api-json"),
+            ] {
+                assert!(ui.input(from, Input::Right));
+                assert_eq!(ui.take_focus(), Some(to));
+            }
+        }
+    }
+    assert_eq!(service.sent.lock().unwrap().len(), 3);
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn apple_api_tree_exposes_expansion_and_keeps_attach_aligned_with_the_response() {
+    let (mut ui, service, _) = window(false);
+    press(&mut ui, "api-send");
+    press(&mut ui, "api-confirm");
+    run(&mut ui, API);
+    for expanded in [false, true, false] {
+        let list = ui.node(LIST).expect("JSON tree");
+        let Control::List { rows, .. } = &list.control else {
+            panic!("Expected the API tree")
+        };
+        let fruit = &rows.items()[1];
+        let name = fruit.display_text(", ");
+        let state = if expanded { "Expanded" } else { "Collapsed" };
+        assert!(
+            name.contains("fruit") && name.ends_with(state),
+            "JSON property is missing its expansion state: {name}"
+        );
+        assert_eq!(rows.items().len(), if expanded { 3 } else { 2 });
+        if expanded {
+            assert_eq!(rows.items()[2].trailing, None);
+        }
+        let attach = ui.node("api-attach").unwrap().bounds;
+        assert_eq!(list.bounds.x, attach.x);
+        assert_eq!(list.bounds.width, attach.width);
+        assert!(ui.input(LIST, Input::Open(fruit.id)));
+    }
+    assert_eq!(service.sent.lock().unwrap().len(), 1);
 }

@@ -217,3 +217,52 @@ fn regenerated_row_ids_only_preserve_a_unique_opted_in_selection() {
         assert!(!ui.input("list", Input::Open(11)));
     }
 }
+
+#[test]
+fn resizing_only_rebuilds_the_covered_view_for_an_anchored_popover() {
+    struct Popover {
+        opted_in: bool,
+        opener: crate::ButtonBinding,
+        anchor: Option<(Key, Rect)>,
+        layouts: std::cell::Cell<usize>,
+    }
+    impl App for Popover {
+        type Action = ();
+        fn view(&self) -> View<()> {
+            self.layouts.set(self.layouts.get() + 1);
+            crate::button("opener", "Open", ()).button_binding(&self.opener)
+        }
+        fn update(&mut self, _: (), _: &mut Context<()>) {}
+        fn dialog(&self, bounds: Rect) -> Option<Dialog<()>> {
+            Some(Dialog {
+                bounds,
+                body: crate::button("close", "Close", ()),
+                dismiss: (),
+            })
+        }
+        fn dialog_anchor(&mut self) -> Option<crate::ButtonBinding> {
+            self.opted_in.then(|| self.opener.clone())
+        }
+        fn reanchor_dialog(&mut self, opener: Option<(Key, Rect)>) {
+            self.anchor = opener;
+        }
+    }
+    for opted_in in [true, false] {
+        let mut ui = Session::new(
+            Popover {
+                opted_in,
+                opener: Default::default(),
+                anchor: None,
+                layouts: Default::default(),
+            },
+            300.,
+            240.,
+        );
+        ui.resize(512., 420.);
+        ui.resize(512., 420.);
+        assert_eq!(ui.model().layouts.get(), usize::from(opted_in));
+        assert_eq!(ui.model().anchor, opted_in.then(|| ("opener", ui.bounds())));
+        assert!(ui.node("opener").is_none());
+        assert!(ui.node("close").is_some());
+    }
+}

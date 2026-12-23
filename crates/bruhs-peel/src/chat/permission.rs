@@ -87,6 +87,7 @@ enum Content {
         tool: String,
         summary: String,
         input: TextSnapshot,
+        review_height: u16,
         deliver: Respond<bool>,
     },
     Question(Box<Form>),
@@ -135,17 +136,30 @@ impl Conversation {
             } => {
                 let mut text = TextBuffer::default();
                 let prose = appearance::prose();
-                text.push_styled(
-                    &input,
-                    TextStyle {
-                        font: prose.code,
-                        size: 12,
-                        ..prose.body
-                    },
-                );
+                let plain = TextStyle {
+                    font: prose.code,
+                    size: 12,
+                    ..prose.body
+                };
+                let layout = cfg!(target_os = "macos")
+                    .then(|| appearance::transcript().layout)
+                    .flatten();
+                if let Some(layout) = layout.filter(|_| input.len() <= 64 * 1024) {
+                    layout
+                        .code
+                        .append_highlighted(&mut text, "json", &input, plain);
+                } else {
+                    text.push_styled(&input, plain);
+                }
                 Content::Tool {
                     tool,
                     summary,
+                    review_height: match input.lines().take(6).count() {
+                        0..=3 => 78,
+                        4 => 92,
+                        5 => 110,
+                        _ => 120,
+                    },
                     input: text.snapshot().start_at_top(true),
                     deliver,
                 }
@@ -193,9 +207,14 @@ impl Live {
 
     pub(crate) fn permission(&self, key: u64, compact: bool, height: f64) -> Option<View<Action>> {
         let review = self.conversations.get(&key)?.reviews.front()?;
-        let (summary, input) = match &review.content {
+        let (summary, input, review_height) = match &review.content {
             Content::Question(form) => return Some(form.view(key, review, compact, height)),
-            Content::Tool { summary, input, .. } => (summary, input),
+            Content::Tool {
+                summary,
+                input,
+                review_height,
+                ..
+            } => (summary, input, *review_height),
         };
         let theme = crate::appearance::theme();
         let prose = crate::appearance::prose();
@@ -228,6 +247,7 @@ impl Live {
                 svg: Some(
                     appearance::icon(if approve { icons::CHECK } else { icons::CLOSE }, "").bytes,
                 ),
+                centered: cfg!(target_os = "macos"),
                 accessibility_label: Some(format!("{title} permission")),
                 ..Default::default()
             })
@@ -284,24 +304,39 @@ impl Live {
             choice("permission-approve", "Approve", true),
         ])
         .height(if compact { 44 } else { 32 });
-        let body = column([
-            title,
-            spacer().height(1).background(divider),
-            summary,
-            json,
-            spacer().height(1).background(divider),
-            controls,
-        ])
-        .padding(8)
-        .gap(4)
-        .background(fill)
-        .corner_radius(7);
+        let (body, card_height) = if cfg!(target_os = "macos") && !compact && height >= 540. {
+            let divider = || spacer().height(1).background(divider);
+            let body = column([
+                column([title]).padding_xy(12, 7).height(34),
+                divider(),
+                column([summary, spacer()]).padding_xy(12, 8).height(50),
+                column([json.background(theme.surface).corner_radius(12)]).padding_xy(12, 0),
+                spacer().height(8),
+                divider(),
+                controls.height(34),
+            ])
+            .gap(0);
+            (body, 130 + review_height)
+        } else {
+            let body = column([
+                title,
+                spacer().height(1).background(divider),
+                summary,
+                json,
+                spacer().height(1).background(divider),
+                controls,
+            ])
+            .padding(8)
+            .gap(4);
+            (body, if compact { 202 } else { 190 })
+        };
+        let body = body.background(fill).corner_radius(7);
         Some(
             column([body])
                 .padding(1)
                 .background(border)
                 .corner_radius(8)
-                .height(if compact { 202 } else { 190 }),
+                .height(card_height),
         )
     }
 }

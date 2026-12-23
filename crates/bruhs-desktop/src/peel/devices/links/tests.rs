@@ -94,7 +94,7 @@ async fn task_history_rechecks_read_access_and_identity_on_a_private_fixture_soc
     let other =
         json!({"thread":{"title":"Other","id":ThreadId::new_v4()},"messages":[]}).to_string();
     let mock = tokio::spawn(async move {
-        let permitted = "x-bruhs-read-scheduled-tasks: true\r\nx-bruhs-read-task-threads: true\r\n";
+        let permitted = "x-bruhs-start-project-threads: true\r\nx-bruhs-read-scheduled-tasks: true\r\nx-bruhs-read-task-threads: true\r\n";
         for (url, access, body) in [
             ("/api/projects", permitted, &projects),
             ("/api/projects/scheduled-tasks", "", &tasks),
@@ -110,10 +110,7 @@ async fn task_history_rechecks_read_access_and_identity_on_a_private_fixture_soc
         ] {
             let (mut client, _) = mock.accept().await.expect("connection");
             let mut lines = BufReader::new(&mut client).lines();
-            assert_eq!(
-                lines.next_line().await.expect("request"),
-                Some(format!("GET {url} HTTP/1.1"))
-            );
+            let request = lines.next_line().await.expect("request");
             let mut bearer = false;
             while let Some(line) = lines.next_line().await.expect("header") {
                 if line.is_empty() {
@@ -122,6 +119,15 @@ async fn task_history_rechecks_read_access_and_identity_on_a_private_fixture_soc
                 bearer |= line.eq_ignore_ascii_case("authorization: Bearer synthetic-grant");
             }
             assert!(bearer);
+            if request.as_deref() == Some("GET /api/projects/threads HTTP/1.1") {
+                let unavailable = b"HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+                client
+                    .write_all(unavailable)
+                    .await
+                    .expect("project list unavailable");
+                return;
+            }
+            assert_eq!(request, Some(format!("GET {url} HTTP/1.1")));
             let response = format!(
                 "HTTP/1.1 200 OK\r\n{access}Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
                 body.len()
@@ -138,10 +144,10 @@ async fn task_history_rechecks_read_access_and_identity_on_a_private_fixture_soc
         },
         before: Some("a/b".into()),
     };
-    assert!(matches!(
-        connection.fetch(request()).await,
-        Ok(Content::Scheduled(_))
-    ));
+    assert!(
+        matches!(connection.fetch(request()).await, Ok(Content::Scheduled(_))),
+        "Opening a scheduled conversation must not depend on the project thread list"
+    );
     assert_eq!(
         connection.fetch(request()).await.err().as_deref(),
         Some(STALE)

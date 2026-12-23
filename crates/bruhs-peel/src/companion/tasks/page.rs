@@ -31,6 +31,7 @@ pub enum Edit {
 
 #[derive(Clone)]
 pub struct Submission {
+    document_id: u64,
     snapshot: Arc<TaskSnapshot>,
     id: ThreadId,
     operation: Operation,
@@ -47,6 +48,9 @@ enum Operation {
     BringBack,
     Decide(usize, bool),
 }
+
+const MESSAGE_ACCEPTED: &str = "Send message accepted by the host.";
+const PROPOSAL_ACCEPTED: &str = "Guest proposal accepted by the host.";
 
 enum Job {
     Observe,
@@ -236,7 +240,19 @@ impl Board {
                 self.online = false;
                 self.notice = Some("Task host unavailable. Refresh before continuing.");
             }
-            Ok(Outcome::Rejected) => self.notice = Some("The host declined this request."),
+            Ok(Outcome::Rejected) => {
+                self.notice = Some("The host declined this request.");
+                if cfg!(target_os = "ios")
+                    && self.foreground
+                    && matches!(job, Job::Write { sent: Some(_) })
+                {
+                    cx.focus(if self.state.snapshot.can_control {
+                        "task-send"
+                    } else {
+                        "task-propose"
+                    });
+                }
+            }
             Ok(Outcome::Uncertain(marker)) => {
                 self.state.pending = Some(marker.clone());
                 self.review = None;
@@ -293,6 +309,8 @@ impl Board {
                         return;
                     }
                     self.form = None;
+                    let submitted =
+                        cfg!(target_os = "ios") && sent.is_some() && self.selected.is_some();
                     if let Some((id, text)) = sent {
                         if self
                             .drafts
@@ -302,7 +320,18 @@ impl Board {
                             self.save_draft(&id, String::new(), cx);
                         }
                     }
-                    self.notice.get_or_insert("Accepted by the host.");
+                    if submitted && self.notice.is_none() {
+                        self.notice = Some(if self.state.snapshot.can_control {
+                            MESSAGE_ACCEPTED
+                        } else {
+                            PROPOSAL_ACCEPTED
+                        });
+                        if self.foreground {
+                            cx.focus("task-notice");
+                        }
+                    } else {
+                        self.notice.get_or_insert("Accepted by the host.");
+                    }
                 }
             }
         }
@@ -423,7 +452,8 @@ impl Board {
         let Some(task) = self.task() else { return };
         let id = submission.id;
         let op = submission.operation;
-        if task.id != id
+        if self.document_id != submission.document_id
+            || task.id != id
             || !Arc::ptr_eq(&self.state.snapshot, &submission.snapshot)
             || self.state.snapshot.can_control == matches!(op, Propose)
             || self.review.is_some() != matches!(op, Decide(..))

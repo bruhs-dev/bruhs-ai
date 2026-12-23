@@ -275,6 +275,7 @@ fn typefaces(window: &NSWindow, folder: Option<&std::path::Path>) {
     );
     assert!(super::super::mac::shortcut(window, ",", 43, false));
     press(window, "settings-appearance");
+    press(window, "appearance-advanced-fonts");
     for key in [
         "settings-font-interface",
         "settings-font-prompt",

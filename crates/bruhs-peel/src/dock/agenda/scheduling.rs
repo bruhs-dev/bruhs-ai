@@ -71,7 +71,7 @@ impl Rail {
             return agenda.links.panel(&agenda.preferences);
         }
         if !compact {
-            return self.full(agenda, None);
+            return self.full(agenda, None, None);
         }
         let planning_only = compact && self.planning;
         if !planning_only {
@@ -163,6 +163,7 @@ impl Rail {
         &self,
         agenda: &Agenda,
         sources: Option<(View<Action>, Vec<View<Action>>)>,
+        conflict: Option<View<Action>>,
     ) -> View<Action> {
         use style::{
             heading, note, small_button, small_width, wrap, Kind, LABEL_INSET, RAIL_CONTENT,
@@ -281,7 +282,7 @@ impl Rail {
             );
         }
         body.push(spacer().height(18));
-        let scroll = calendars.is_some();
+        let scroll = calendars.is_some() || conflict.is_some();
         if let Some(views) = calendars {
             body.extend(views);
             body.push(spacer().height(18));
@@ -442,6 +443,9 @@ impl Rail {
         for next in rows {
             body.push(spacer().height(6));
             body.push(next);
+        }
+        if let Some(review) = conflict {
+            body.extend([spacer().height(12), review]);
         }
         if let Some(error) = self.error {
             body.push(spacer().height(18));

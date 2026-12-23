@@ -1,6 +1,8 @@
 use bruhs_models::whiteboard::{BoardDocument, BoardSummary, PortableBoard};
 use std::sync::Arc;
 
+#[cfg(target_os = "macos")]
+mod agent;
 mod commands;
 mod destinations;
 mod links;
@@ -8,6 +10,16 @@ mod render;
 
 /// Local project board storage. All methods run on background workers.
 pub trait BoardStorage: Send + Sync {
+    /// Load a board without acquiring a writer or opening its assets.
+    #[cfg(target_os = "macos")]
+    fn agent_board(&self, _project: &str, _id: &str) -> Result<BoardDocument, String> {
+        Err("The whiteboard profile is unavailable.".into())
+    }
+    /// Fingerprint an existing source inside a trusted project for a proposed edit.
+    #[cfg(target_os = "macos")]
+    fn agent_source(&self, _project: &str, _path: &str) -> Result<String, String> {
+        Err("The whiteboard source is unavailable.".into())
+    }
     fn png(&self, _data: &PortableBoard) -> Result<Vec<u8>, String> {
         Err("PNG export is unavailable.".into())
     }
@@ -40,7 +52,9 @@ use board::{BoardAction as Op, BoardCommand as Tool, BoardTool};
 use bruhs_models::whiteboard as board;
 use peel::{Dialog, DrawEvent, Item, Rect, Rows, Shortcut, ShortcutKey, View};
 use std::path::PathBuf;
+mod folders;
 mod jobs;
+mod shell;
 #[cfg(test)]
 mod tests;
 mod update;
@@ -48,6 +62,7 @@ use std::collections::BTreeMap;
 
 mod controls;
 mod files;
+mod preview;
 mod prompt;
 
 const SURFACE: Key = "board-surface";
@@ -57,12 +72,19 @@ pub(crate) struct Edit(Command);
 
 #[derive(Clone)]
 enum Command {
+    #[cfg(target_os = "macos")]
+    Agent(agent::Change),
     New,
     Refresh,
     Open(u64),
     Back,
     Tools,
+    Files,
+    Library,
+    Index,
+    Folder(folders::Change),
     Links,
+    Selection(Arc<controls::Selection>, Op),
     Follow(board::BoardLink),
     WebOpened(bool),
     Run(board::BoardCommand),
@@ -79,9 +101,15 @@ fn edit(cmd: Command) -> Action {
 
 #[derive(Default)]
 pub(crate) struct Boards {
+    #[cfg(target_os = "macos")]
+    agent: Box<agent::State>,
     pub(crate) title_inset: u16,
     pub(crate) storage: Option<Arc<dyn BoardStorage>>,
+    show_toggle: bool,
+    show_rail: bool,
     project: String,
+    folders: folders::Folders,
+    library: Option<Box<super::library::BoardPosition>>,
     rows: Rows,
     ids: BTreeMap<u64, String>,
     next: u64,
@@ -90,10 +118,18 @@ pub(crate) struct Boards {
     notice: String,
     seat: Option<Seat>,
     prompt: Option<prompt::Prompt>,
+    inline_files: bool,
     pending_import: Option<PortableBoard>,
     fault: Option<String>,
 }
+struct PointerLayout {
+    selected: bool,
+    anchor: Option<board::Point>,
+    height: f64,
+}
+
 struct Seat {
+    pointer: Option<PointerLayout>,
     input: board::BoardInput,
     writer: Option<Arc<dyn BoardSave>>,
     saved: u64,
@@ -111,10 +147,36 @@ fn now() -> i64 {
 
 impl Boards {
     pub(crate) fn editing(&self) -> bool {
+        #[cfg(target_os = "macos")]
+        if self.agent.review.is_some() {
+            return true;
+        }
         self.prompt.is_some()
     }
+    fn file_panel(&self) -> Option<&prompt::Prompt> {
+        self.prompt
+            .as_ref()
+            .filter(|p| !self.blocked && self.inline_files && p.is_files())
+    }
+    pub(crate) fn cancel_files(&self) -> Option<Action> {
+        self.file_panel()
+            .map(|_| edit(Command::Prompt(prompt::Change::Cancel)))
+    }
     pub(super) fn dialog(&self, bounds: Rect) -> Option<Dialog<Action>> {
-        self.prompt.as_ref().map(|p| p.view(bounds))
+        #[cfg(target_os = "macos")]
+        if let Some(review) = &self.agent.review {
+            return Some(review.dialog(self, bounds));
+        }
+        if self.file_panel().is_some() {
+            return None;
+        }
+        let p = self.prompt.as_ref()?;
+        let area = if p.in_panel() {
+            shell::panel_bounds(bounds, self.show_rail)
+        } else {
+            bounds
+        };
+        Some(p.view(area))
     }
     pub(crate) fn shortcut(&self, key: Shortcut) -> Option<Action> {
         (key.primary && !key.shift && !key.alt && key.key == ShortcutKey::Enter)
@@ -128,6 +190,8 @@ impl Boards {
             return;
         }
         let size = controls::size(self, bounds);
+        self.inline_files =
+            cfg!(target_os = "macos") && self.seat.is_some() && size.0 >= 300. && size.1 >= 168.;
         let Some(seat) = self.seat.as_mut() else {
             return;
         };
@@ -160,6 +224,10 @@ impl Boards {
             p.focus()
         } else if self.seat.is_some() {
             SURFACE
+        } else if self.project.is_empty() && self.can_choose() {
+            folders::CHOOSE
+        } else if self.project.is_empty() || self.storage.is_none() {
+            "board-chat"
         } else if self.rows.items().is_empty() {
             "board-new"
         } else {
@@ -167,7 +235,14 @@ impl Boards {
         });
     }
 
-    pub(crate) fn leave(&mut self, _cx: &mut Context<Action>) {
+    pub(crate) fn leave(&mut self, cx: &mut Context<Action>) {
+        self.cancel_choice(cx);
+        #[cfg(target_os = "macos")]
+        {
+            self.agent.review.take();
+            self.agent.defer_review = false;
+        }
+        self.library = None;
         if let Some(seat) = &mut self.seat {
             seat.input.cancel();
             seat.drawing = None;
@@ -184,15 +259,34 @@ impl Boards {
 }
 
 impl Sidebar {
+    fn boards_destination(&self) -> &str {
+        if cfg!(target_os = "macos") {
+            if self.dock.page == Page::Knowledge {
+                if let Some(folder) = self.dock.board.knowledge_checkout() {
+                    return if self.projects.iter().any(|p| p.path == folder) {
+                        folder
+                    } else {
+                        ""
+                    };
+                }
+            } else if self.dock.page == Page::Boards && self.dock.boards.library.is_some() {
+                return if self.dock.boards.blocked {
+                    ""
+                } else {
+                    &self.dock.boards.project
+                };
+            }
+        }
+        self.board_folder()
+    }
+
     pub(crate) fn new_board_project(&self) -> Option<&str> {
         let boards = &self.dock.boards;
-        let thread = &self.threads[&self.current];
-        let project = thread.reply.project_path();
+        let project = self.boards_destination();
         (boards.storage.is_some()
             && !self.dock.open()
             && !boards.busy
             && boards.can_replace()
-            && thread.project.is_some()
             && !project.trim().is_empty())
         .then_some(project)
     }
@@ -211,12 +305,8 @@ impl Sidebar {
         self.details = None;
         self.dock.agenda.drawer = false;
         self.compact_detail = true;
+        let project = self.boards_destination().to_owned();
         self.dock.page = Page::Boards;
-        let thread = &self.threads[&self.current];
-        let project = thread
-            .project
-            .map(|_| thread.reply.project_path())
-            .unwrap_or_default();
         let boards = &mut self.dock.boards;
         boards.blocked = boards.project != project && (boards.busy || !boards.can_replace());
         if boards.blocked {
@@ -227,26 +317,70 @@ impl Sidebar {
             cx.focus("board-chat");
             return;
         }
-        if boards.project != project {
-            boards.project = project.into();
-            boards.seat = None;
-            boards.rows = Rows::default();
-            boards.ids.clear();
-            boards.fault = None;
-        }
-        if create {
-            cx.focus("board-chat");
-            boards.update(Command::New, cx);
-        } else if boards.seat.is_none() {
-            boards.list(cx);
-        } else {
-            boards.focus(cx);
-        }
+        boards.present(project, create, cx);
     }
 
     pub(super) fn board_event(&mut self, Edit(command): Edit, cx: &mut Context<Action>) {
         let visible = self.dock.page == Page::Boards && !self.dock.boards.blocked;
         let focus = visible && (!self.dock.open() || self.dock.boards.editing());
+        #[cfg(target_os = "macos")]
+        if let Command::Agent(event) = command {
+            self.board_agent_event(event, visible && !self.dock.overlay_open(), cx);
+            return;
+        }
+        #[cfg(target_os = "macos")]
+        if self.dock.boards.agent.review.is_some()
+            && !matches!(
+                command,
+                Command::Finished(_) | Command::Saved(..) | Command::Selected(..)
+            )
+        {
+            return;
+        }
+        if visible
+            && !self.dock.overlay_open()
+            && self.dock.boards.file_panel().is_some()
+            && !matches!(
+                command,
+                Command::Prompt(_)
+                    | Command::Folder(_)
+                    | Command::Saved(..)
+                    | Command::Finished(_)
+                    | Command::Selected(..)
+                    | Command::WebOpened(_)
+                    | Command::Follow(_)
+            )
+        {
+            self.dock.boards.prompt = None;
+            if matches!(command, Command::Files | Command::Draw(_)) {
+                self.dock.boards.focus(cx);
+                return;
+            }
+        }
+        if matches!(command, Command::Index) {
+            if self.dock.page == Page::Knowledge
+                && !self.dock.open()
+                && self.dock.boards.storage.is_some()
+            {
+                let position = self.dock.library.board_position();
+                self.open_boards(cx);
+                self.dock.boards.library = position.map(Box::new);
+            }
+            return;
+        }
+        if matches!(command, Command::Library) {
+            if self.dock.page == Page::Boards && !self.dock.open() && !self.dock.boards.busy {
+                self.open_library(Page::Knowledge, cx);
+                if let Some(mark) = self.dock.boards.library.take() {
+                    self.dock.library.resume_board_position(*mark);
+                }
+            }
+            return;
+        }
+        if let Command::Folder(change) = command {
+            self.board_folder_event(change, focus, cx);
+            return;
+        }
         let boards = &mut self.dock.boards;
         match command {
             Command::WebOpened(success) => {

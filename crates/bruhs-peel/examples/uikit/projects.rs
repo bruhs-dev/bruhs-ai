@@ -4,7 +4,7 @@ mod answers;
 #[path = "connections.rs"]
 pub(crate) mod connections;
 #[path = "keys.rs"]
-mod keys;
+pub(crate) mod keys;
 #[path = "linked.rs"]
 mod linked;
 #[path = "models.rs"]
@@ -254,6 +254,112 @@ pub(super) fn paired() -> bool {
     std::env::args().any(|arg| arg == "--grouped-directory")
 }
 
+fn project_choices(root: &UIView) -> Retained<UITableView> {
+    let projects = control(root, "project-list")
+        .expect("project choices")
+        .downcast::<UITableView>()
+        .expect("project choices list");
+    let viewport = projects
+        .superview()
+        .expect("picker container")
+        .downcast::<UIScrollView>()
+        .expect("scrollable project choices");
+    viewport.scrollRectToVisible_animated(projects.frame(), false);
+    let hit = viewport.convertPoint_toView(projects.center(), Some(root));
+    assert!(
+        root.hitTest_withEvent(hit, None)
+            .is_some_and(|v| v.isDescendantOfView(&projects)),
+        "project is not reachable by scrolling"
+    );
+    projects.layoutIfNeeded();
+    projects
+}
+
+fn check_choice_style(root: &UIView, cell: &UITableViewCell, chosen: bool) {
+    use bruhs_ui::tokens::{ThemeFamily, ThemeMode};
+
+    let frame = cell.convertRect_toView(cell.bounds(), Some(root));
+    assert!(frame.size.height >= 44.);
+    for inset in [2., frame.size.height - 2.] {
+        let mut point = frame.origin;
+        point.x += frame.size.width / 2.;
+        point.y += inset;
+        assert!(
+            root.hitTest_withEvent(point, None)
+                .is_some_and(|v| v.isDescendantOfView(cell)),
+            "project choice clipped at {frame:?}"
+        );
+    }
+    let icons = cell.contentView().subviews().to_vec();
+    let mut images = icons.iter().filter_map(|v| v.downcast_ref::<UIImageView>());
+    let folder = images.next().expect("project folder");
+    assert!(folder.image().is_some());
+    if !chosen {
+        assert!(images.next().is_none(), "stale project checkmark");
+        return;
+    }
+    let mark = images.next().expect("project checkmark");
+    assert!(mark.image().is_some() && images.next().is_none());
+    let selection = cell.selectedBackgroundView().expect("selection fill");
+    let radius = selection.layer().cornerRadius();
+    println!(
+        "PROJECT_STYLE height={} radius={radius} tint={:?}",
+        frame.size.height,
+        mark.tintColor()
+    );
+    let expected = (8. * peel::ios_text_scale().clamp(1., 2.2)).round();
+    assert_eq!(radius, expected, "project selection corners");
+    // SAFETY: UIKit supplies the root view’s current trait collection.
+    let mode =
+        if unsafe { root.traitCollection().userInterfaceStyle() } == UIUserInterfaceStyle::Dark {
+            ThemeMode::Dark
+        } else {
+            ThemeMode::Light
+        };
+    let peel::Rgb(r, g, b) = peel::Rgb::from_hex(ThemeFamily::Bruhs.palette(mode).accent[1]);
+    let accent = UIColor::colorWithRed_green_blue_alpha(
+        f64::from(r) / 255.,
+        f64::from(g) / 255.,
+        f64::from(b) / 255.,
+        1.,
+    );
+    assert_eq!(mark.tintColor().as_ref(), Some(&accent));
+    let recent = control(root, "recent").expect("current view");
+    let tick = recent.viewWithTag(104).expect("view checkmark");
+    assert_eq!(tick.tintColor().as_ref(), Some(&accent));
+}
+
+fn check_choices(root: &UIView, projects: &UITableView, chosen: Option<isize>) {
+    let mtm = root.mtm();
+    // SAFETY: UIKit owns the process-lifetime selected trait.
+    let selected = unsafe { UIAccessibilityTraitSelected };
+    let all = control(root, "all").expect("All projects");
+    assert_eq!(
+        all.accessibilityTraits(mtm) & selected != 0,
+        chosen.is_none()
+    );
+    let current = projects.indexPathForSelectedRow().map(|path| path.row());
+    println!("PROJECT_SELECTED actual={current:?} expected={chosen:?}");
+    assert_eq!(projects.numberOfRowsInSection(0), 2);
+    for (index, name) in [(0, "Q"), (1, "Trail")] {
+        let choice = row(projects, index);
+        let on = choice.accessibilityTraits(mtm) & selected != 0;
+        let label = choice
+            .accessibilityLabel(mtm)
+            .expect("project name")
+            .to_string();
+        println!("PROJECT_CHOICE {name} selected={on} label={label}");
+        assert!(choice.isAccessibilityElement(mtm));
+        assert_eq!(on, Some(index) == chosen, "project selection trait");
+        assert_eq!(choice.isSelected(), on);
+        assert_eq!(label, format!("Show {name}, 1 thread"));
+        visible_label(&choice, name);
+        visible_label(&choice, "1 thread");
+        check_choice_style(root, &choice, on);
+    }
+    assert_eq!(current, chosen);
+}
+
 pub(super) fn check_paired(root: &UIView) -> Option<&'static str> {
     use std::{
         cell::Cell,
@@ -269,6 +375,15 @@ pub(super) fn check_paired(root: &UIView) -> Option<&'static str> {
     if usage::enabled() {
         return usage::check(root);
     }
+    if keys::catalog_refresh::enabled() {
+        return keys::catalog_refresh::check(root);
+    }
+    if keys::directory() {
+        return keys::navigate(root);
+    }
+    if keys::pin() {
+        return keys::check_pin(root);
+    }
     if working::enabled() {
         return working::check(root);
     }
@@ -278,38 +393,64 @@ pub(super) fn check_paired(root: &UIView) -> Option<&'static str> {
     let stage = STAGE.get();
     let filter = control(root, "filter")?;
     if std::env::args().any(|arg| arg == "--short-project") {
-        for name in ["All projects", "Q"] {
-            let chosen = control(root, "filter").expect("project filter");
-            let size = chosen.bounds().size;
-            assert_eq!(
-                chosen
-                    .accessibilityLabel(root.mtm())
-                    .expect("project name")
-                    .to_string(),
-                format!("Filter projects, {name}")
-            );
-            assert!(
-                size.width >= 44. && size.height >= 44.,
-                "project filter {name} has a small target {size:?}"
-            );
-            let point = chosen
-                .superview()
-                .expect("filter container")
-                .convertPoint_toView(chosen.center(), Some(root));
-            assert!(
-                root.hitTest_withEvent(point, None)
-                    .is_some_and(|view| view.isDescendantOfView(&chosen)),
-                "project filter is unreachable"
-            );
-            if name == "All projects" {
+        if stage == 0 {
+            for name in ["All projects", "Q"] {
+                let chosen = control(root, "filter").expect("project filter");
+                let size = chosen.bounds().size;
+                assert_eq!(
+                    preferences::spoken(root, "filter"),
+                    format!("Filter projects, {name}")
+                );
+                assert!(
+                    size.width >= 44. && size.height >= 44.,
+                    "project filter {name} has a small target {size:?}"
+                );
+                let point = chosen
+                    .superview()
+                    .expect("filter container")
+                    .convertPoint_toView(chosen.center(), Some(root));
+                assert!(
+                    root.hitTest_withEvent(point, None)
+                        .is_some_and(|view| view.isDescendantOfView(&chosen)),
+                    "project filter is unreachable"
+                );
                 press(root, "filter");
-                let projects = control(root, "project-list")
-                    .expect("project choices")
-                    .downcast::<UITableView>()
-                    .expect("project choices list");
-                super::ios::select_first(&projects);
+                let projects = project_choices(root);
+                if name == "All projects" {
+                    check_choices(root, &projects, None);
+                    super::ios::select_first(&projects);
+                } else {
+                    connections::select(&projects, 1);
+                }
             }
+            assert_eq!(
+                preferences::spoken(root, "filter"),
+                "Filter projects, Trail"
+            );
+            press(root, "filter");
+            STAGE.set(1);
+            return None;
         }
+        let projects = project_choices(root);
+        if crate::live::review::hold_at("chosen") {
+            return None;
+        }
+        check_choices(root, &projects, Some(1));
+        press(root, "filter");
+        assert!(control(root, "project-list").is_none());
+        assert_eq!(
+            preferences::spoken(root, "filter"),
+            "Filter projects, Trail"
+        );
+        press(root, "filter");
+        check_choices(root, &project_choices(root), Some(1));
+        press(root, "all");
+        assert_eq!(
+            preferences::spoken(root, "filter"),
+            "Filter projects, All projects"
+        );
+        press(root, "filter");
+        check_choices(root, &project_choices(root), None);
         return Some("paired-short-project");
     }
     let name = ["paired-directory", "project-filter", "grouped", "collapsed"][stage];
@@ -405,22 +546,7 @@ pub(super) fn check_paired(root: &UIView) -> Option<&'static str> {
                 assert_eq!(item.accessibilityTraits(mtm) & selected != 0, active);
                 assert!(item.bounds().size.height >= 44.);
             }
-            let projects = control(root, "project-list")
-                .expect("project choices")
-                .downcast::<UITableView>()
-                .expect("project choices list");
-            let viewport = projects
-                .superview()
-                .expect("picker container")
-                .downcast::<UIScrollView>()
-                .expect("scrollable project choices");
-            viewport.scrollRectToVisible_animated(projects.frame(), false);
-            let hit = viewport.convertPoint_toView(projects.center(), Some(root));
-            assert!(
-                root.hitTest_withEvent(hit, None)
-                    .is_some_and(|v| v.isDescendantOfView(&projects)),
-                "project is not reachable by scrolling"
-            );
+            let projects = project_choices(root);
             let first = row(&projects, 0);
             visible_label(&first, "2 threads");
             super::ios::select_first(&projects);

@@ -11,12 +11,18 @@ impl Agenda {
             return Some(dialog);
         }
         if !self.link.editing() {
-            if let Some(dialog) = self.history.dialog(bounds, writable && self.form.is_none()) {
+            if let Some(dialog) = self.history.dialog(
+                bounds,
+                writable && self.form.is_none() && !self.viewing_note(),
+            ) {
                 return Some(dialog);
             }
         }
         if self.folder_open() {
             return self.folder_dialog(bounds);
+        }
+        if self.grid_list.is_some() {
+            return Some(self.grid_dialog(bounds));
         }
         if self.drawer {
             let width = 264_f64.min(bounds.width);
@@ -31,7 +37,10 @@ impl Agenda {
                 body: column([
                     row([
                         spacer(),
-                        button("calendar-drawer-close", "Close", close.clone()).width(76),
+                        conflicts::navigation(
+                            button("calendar-drawer-close", "Close", close.clone()).width(76),
+                            !sidebar.calendar_reviews().is_empty(),
+                        ),
                     ])
                     .height(32),
                     sidebar.calendar_panel(bounds, bounds.height - 32.),
@@ -39,6 +48,9 @@ impl Agenda {
                 .background(appearance::theme().surface),
                 dismiss: close,
             });
+        }
+        if self.inline_note() {
+            return None;
         }
         let form = self.form.as_ref()?;
         if let Form::Event(f) = form {
@@ -50,6 +62,9 @@ impl Agenda {
             if let Some(anchor) = f.quick {
                 return Some(f.quick_dialog(bounds, anchor, self.error));
             }
+            if cfg!(target_os = "macos") && !self.confirm {
+                return Some(f.event_dialog(self, sidebar, bounds));
+            }
         }
         let (name, title, body, existing, read_only) = match form {
             Form::Note(n) => (
@@ -57,7 +72,7 @@ impl Agenda {
                 n.title.as_str(),
                 n.body.as_str(),
                 n.expected.is_some(),
-                !writable && n.recording_id.is_some(),
+                !writable && (n.expected.is_some() || n.recording_id.is_some()),
             ),
             Form::Event(f) => (
                 "Event",
@@ -71,7 +86,7 @@ impl Agenda {
         let cancel = button(
             "agenda-cancel",
             if read_only { "Close" } else { "Cancel" },
-            edit(Edit::Cancel),
+            self.deletion_decision(false),
         );
         let mut actions = vec![];
         if read_only {
@@ -99,7 +114,7 @@ impl Agenda {
             fields.push(label("agenda-question", format!("Delete “{title}”?")));
             actions.extend([
                 cancel,
-                button("agenda-confirm", "Delete", edit(Edit::Confirm)),
+                button("agenda-confirm", "Delete", self.deletion_decision(true)),
             ]);
         } else {
             if let Form::Note(note) = form {
@@ -183,7 +198,18 @@ impl Agenda {
             if existing {
                 actions.push(button("agenda-delete", "Delete", edit(Edit::Delete)));
             }
-            actions.extend([cancel, button("agenda-save", "Save", edit(Edit::Save))]);
+            actions.push(cancel);
+            if !writable && matches!(form, Form::Note(_)) {
+                fields.push(
+                    label(
+                        "note-read-only",
+                        "Read-only workspace. Copy this draft before closing.",
+                    )
+                    .height(22),
+                );
+            } else {
+                actions.push(button("agenda-save", "Save", edit(Edit::Save)));
+            }
         }
         if let Some(err) = self.error {
             fields.push(label("agenda-error", err).height(46));
@@ -202,7 +228,7 @@ impl Agenda {
                 .padding(16)
                 .background(appearance::theme().surface)
                 .corner_radius(14),
-            dismiss: edit(Edit::Cancel),
+            dismiss: self.deletion_decision(false),
         })
     }
 }

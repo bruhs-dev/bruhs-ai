@@ -245,11 +245,11 @@ pub(in crate::panel) fn file_cell(item: &Item, colors: Colors) -> View<()> {
 }
 
 impl Panel {
-    fn scope_chip(&self) -> View<Action> {
+    fn scope_chip(&self, reserved: u16) -> View<Action> {
         let chars = self.review.label.chars().take(60).count();
         let width = (mono_width(chars, 77) + 34)
             .min(256)
-            .min(self.width.saturating_sub(230));
+            .min(self.width.saturating_sub(reserved));
         panel_button("panel-scope", &self.review.label, Event::Scopes)
             .height(24)
             .width(width)
@@ -265,7 +265,14 @@ impl Panel {
     }
 
     fn diff_toolbar(&self, totals: bool) -> View<Action> {
-        let mut items = vec![self.scope_chip()];
+        let gap = if self.width < 496 { 4 } else { 8 };
+        let counts_width = if totals {
+            mono_width(self.changes.totals.chars().count().saturating_sub(1), 77) + 10
+        } else {
+            0
+        };
+        let reserved = 2 * INSET + 3 * 28 + 5 * gap + counts_width;
+        let mut items = vec![self.scope_chip(reserved)];
         if totals {
             let totals = &self.changes.totals;
             items.push(lowered(
@@ -276,7 +283,7 @@ impl Panel {
                     tracked,
                     6,
                 ),
-                mono_width(totals.chars().count().saturating_sub(1), 77) + 10,
+                counts_width,
             ));
         }
         items.push(spacer());
@@ -322,19 +329,20 @@ impl Panel {
         row(items)
             .height(TOOLBAR)
             .padding_xy(INSET, 0)
-            .gap(8)
+            .gap(gap)
             .center_items()
     }
 
     fn review_bar(&self) -> View<Action> {
         use bruhs_models::logic::review::DiffReviewFilter as Filter;
         let theme = appearance::theme();
+        let compact = self.width < 496;
         let chip = |key, filter: Filter| {
             let active = filter == self.changes.filter;
             let caption = filter.label();
             let view = panel_button(key, caption, Event::Filter(filter))
                 .height(24)
-                .width(mono_width(caption.chars().count(), 75) + 18)
+                .width(mono_width(caption.chars().count(), 75) + if compact { 11 } else { 18 })
                 .control_style(ControlStyle {
                     text: argon(ink(if active { 0 } else { 3 })),
                     ..Default::default()
@@ -366,20 +374,28 @@ impl Panel {
                 argon(ink(3)),
                 mono_width(viewed.chars().count(), 75),
             ));
-            items.push(
-                panel_button("panel-fold", fold, Event::FoldAll)
-                    .height(24)
-                    .width(mono_width(fold.chars().count(), 75) + 18)
-                    .control_style(ControlStyle {
-                        text: argon(ink(3)),
-                        ..Default::default()
-                    }),
-            );
+            let button = panel_button("panel-fold", fold, Event::FoldAll)
+                .height(24)
+                .control_style(ControlStyle {
+                    text: argon(ink(3)),
+                    accessibility_label: compact.then(|| fold.into()),
+                    ..Default::default()
+                });
+            items.push(if compact {
+                let icon = if self.changes.expand {
+                    icons::CHEVRON_RIGHT
+                } else {
+                    icons::CHEVRON_DOWN
+                };
+                button.icon(appearance::icon(icon, "").bytes).width(26)
+            } else {
+                button.width(mono_width(fold.chars().count(), 75) + 18)
+            });
         }
         row(items)
             .height(REVIEW_BAR)
             .padding_xy(INSET, 0)
-            .gap(4)
+            .gap(if compact { 2 } else { 4 })
             .center_items()
     }
 
@@ -519,6 +535,8 @@ impl Panel {
             .text_actions(self.changes.links.clone())
             .control_style(ControlStyle {
                 search_match: self.changes.match_range(),
+                #[cfg(target_os = "macos")]
+                search_line: Some(Rgb::from_hex(appearance::prose().palette.accent[3])),
                 horizontal_scroll: self.unwrapped,
                 line_height: Some(20.),
                 text_padding: Some((0, 0)),

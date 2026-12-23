@@ -53,6 +53,7 @@ impl Sidebar {
             Command::Loaded(result) if life.pending == Pending::Loading => {
                 life.pending = Pending::Idle;
                 life.data = result;
+                self.dock.search.resolve_life(path, life);
                 if life.data.is_some() {
                     self.show_life_records();
                 } else {

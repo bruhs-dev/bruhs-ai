@@ -77,6 +77,10 @@ impl Crew {
             if !new && vault_ready(self.snapshot.protocol) {
                 create::vault::request(host.clone(), self.rev, cx);
             }
+            #[cfg(target_os = "macos")]
+            if !new && apps_ready(self.snapshot.protocol) {
+                create::plugins::request(host.clone(), self.rev, id.clone(), cx);
+            }
             let check = path.clone();
             let agent = id.clone();
             let rev = self.rev;
@@ -315,6 +319,22 @@ impl Crew {
         let agent_id = b.agent_id.clone();
         let who = format!("{} · {}", b.name, b.access.level.label());
         match intent {
+            Intent::Answer(rev, slot) if self.rev == rev && self.tab == Tab::Chat => {
+                let item = self.inline.get(slot).ok_or(unavailable)?;
+                let message = self
+                    .answers
+                    .get(&item.id)
+                    .filter(|s| !s.trim().is_empty())
+                    .ok_or(unavailable)?;
+                Ok(Review::new(
+                    "Answer",
+                    format!("{who}\n\n{}\n\nReply\n{message}", record::card(item)),
+                    AnswerOutbox {
+                        id: item.id.clone(),
+                        message: message.clone(),
+                    },
+                ))
+            }
             Intent::Stop => {
                 if b.status == BruhStatus::Paused {
                     Ok(Review::new(
@@ -435,6 +455,8 @@ impl Crew {
         cx.cancel(MODELS);
         #[cfg(target_os = "macos")]
         cx.cancel(create::vault::READ_VAULT);
+        #[cfg(target_os = "macos")]
+        cx.cancel(create::plugins::READ_APPS);
         self.review = None;
         self.form = None;
         self.dialog_error = None;

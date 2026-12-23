@@ -644,6 +644,15 @@ fn sidebar_drafts_follow_thread_identity_through_filtering_and_folding() {
     );
 }
 
+#[test]
+fn desktop_session_keeps_room_for_nested_phone_requests_on_the_default_stack() {
+    let bytes = std::mem::size_of::<crate::Sidebar>();
+    assert!(
+        bytes <= 16 * 1024,
+        "desktop session exceeds the stack budget at {bytes} bytes"
+    );
+}
+
 #[cfg(target_os = "macos")]
 #[test]
 fn transcript_scrolls_at_the_pane_edge_with_centered_reading_width() {
@@ -691,13 +700,4 @@ fn transcript_scrolls_at_the_pane_edge_with_centered_reading_width() {
         assert!(ui.node("panel-resize").is_some());
         check(&ui, 1280. - f64::from(ui.model().panel.docked()));
     }
-}
-
-#[test]
-fn desktop_session_keeps_room_for_nested_phone_requests_on_the_default_stack() {
-    let bytes = std::mem::size_of::<crate::Sidebar>();
-    assert!(
-        bytes <= 16 * 1024,
-        "desktop session exceeds the stack budget at {bytes} bytes"
-    );
 }

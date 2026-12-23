@@ -67,6 +67,30 @@ pub(super) fn meta_details(message: &StoredMessage) -> Vec<String> {
         .collect()
 }
 
+fn reply_action(
+    action: TextAction<crate::Action>,
+    icon: &'static str,
+    style: TextStyle,
+) -> TextAction<crate::Action> {
+    if !cfg!(target_os = "macos") {
+        return action;
+    }
+    let Some(ink) = style.foreground else {
+        return action;
+    };
+    action.button(peel::InlineButton {
+        trailing: false,
+        offset: 0,
+        width: None,
+        style: peel::ControlStyle {
+            svg: Some(appearance::tinted_icon(icon, ink)),
+            svg_size: Some(14),
+            icon_only: true,
+            ..Default::default()
+        },
+    })
+}
+
 impl History {
     pub(super) fn append_meta(
         &self,
@@ -129,10 +153,18 @@ impl History {
                 ("Copy", muted)
             };
             let range = item(buffer, title, style, "  ");
-            actions.push(TextAction::new(
-                range,
-                if copied { "Copied" } else { "Copy response" },
-                crate::Action::Meta(MetaEvent::Copy(index)),
+            actions.push(reply_action(
+                TextAction::new(
+                    range,
+                    if copied { "Copied" } else { "Copy response" },
+                    crate::Action::Meta(MetaEvent::Copy(index)),
+                ),
+                if copied {
+                    bruhs_ui::icons::CHECK
+                } else {
+                    bruhs_ui::icons::COPY
+                },
+                style,
             ));
         }
         if cfg!(any(
@@ -142,18 +174,26 @@ impl History {
         )) && self.exportable(index)
         {
             let range = item(buffer, "Export", muted, "  ");
-            actions.push(TextAction::new(
-                range,
-                "Export reply",
-                crate::Action::Meta(MetaEvent::Export(index)),
+            actions.push(reply_action(
+                TextAction::new(
+                    range,
+                    "Export reply",
+                    crate::Action::Meta(MetaEvent::Export(index)),
+                ),
+                bruhs_ui::icons::DOWNLOAD,
+                muted,
             ));
         }
         if self.can_fork(index) {
             let range = item(buffer, "Fork", muted, "  ");
-            actions.push(TextAction::new(
-                range,
-                "Fork from this response",
-                crate::Action::Meta(MetaEvent::Fork(index)),
+            actions.push(reply_action(
+                TextAction::new(
+                    range,
+                    "Fork from this response",
+                    crate::Action::Meta(MetaEvent::Fork(index)),
+                ),
+                bruhs_ui::icons::GIT_BRANCH,
+                muted,
             ));
         }
         for (at, detail) in meta_details(message).iter().enumerate() {

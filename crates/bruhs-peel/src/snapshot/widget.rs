@@ -58,6 +58,7 @@ pub(crate) enum Command {
     Close(u64),
     Expand(u64, Presentation),
     Reload(u64),
+    ReloadNow(u64),
     Reset(u64),
     Source(u64),
     Export(u64),
@@ -128,6 +129,8 @@ struct Page {
     source: bool,
     height: u16,
     state: WidgetState,
+    ready: bool,
+    reload_pending: bool,
 }
 
 impl History {
@@ -247,7 +250,15 @@ impl Open {
                 Command::Expand(open.id, Presentation::FullScreen),
             );
         }
-        link(buffer, "Reload", Command::Reload(open.id));
+        if page.reload_pending {
+            link(buffer, "Reload now", Command::ReloadNow(open.id));
+            buffer.push_styled(
+                "  Waiting for widget state. Reload now uses the latest captured values.\n",
+                note,
+            );
+        } else {
+            link(buffer, "Reload", Command::Reload(open.id));
+        }
         link(buffer, "Reset saved values", Command::Reset(open.id));
         link(buffer, "Save HTML", Command::Export(open.id));
         link(
@@ -283,6 +294,9 @@ impl Open {
             format!("Close widget · {title}"),
             Action::Widget(Command::Close(open.id)),
         ));
+        if page.reload_pending {
+            buffer.request_widget_state("reply", open.id);
+        }
         if page.source {
             buffer.push_styled("\n", note);
             crate::appearance::prose().append_code_block(buffer, Some("html"), &page.html);
@@ -309,6 +323,41 @@ impl Loaded {
 }
 
 impl Widgets {
+    fn restart(
+        &mut self,
+        open: &mut Open,
+        reset: bool,
+        appearance: crate::appearance::Desktop,
+        cx: &mut Context<Action>,
+    ) {
+        let Some(page) = open.page.take() else { return };
+        self.generation = self.generation.wrapping_add(1);
+        open.id = self.generation;
+        open.nonce = bruhs_models::Uuid::new_v4().to_string();
+        open.error = None;
+        open.proposal = None;
+        let id = open.id;
+        let state = if reset {
+            self.pending = Some(Write {
+                id,
+                key: page.key.clone(),
+                state: WidgetState::default(),
+            });
+            self.flush(cx);
+            WidgetState::default()
+        } else {
+            page.state
+        };
+        let nonce = open.nonce.clone();
+        cx.latest(LOAD, move || {
+            let _theme = appearance.enter();
+            Action::Widget(Command::Loaded(
+                id,
+                Loaded::prepare(page.html, page.key, state, &nonce),
+            ))
+        });
+    }
+
     fn flush(&mut self, cx: &mut Context<Action>) {
         if self.writing {
             return;
@@ -517,35 +566,23 @@ impl Sidebar {
                 };
                 page.source = !page.source;
             }
-            Command::Reload(id) | Command::Reset(id) if open.id == id => {
-                let Some(page) = open.page.take() else { return };
-                let reset = matches!(command, Command::Reset(_));
-                widgets.generation = widgets.generation.wrapping_add(1);
-                open.id = widgets.generation;
-                open.nonce = bruhs_models::Uuid::new_v4().to_string();
-                open.error = None;
-                open.proposal = None;
-                let id = open.id;
-                let state = if reset {
-                    widgets.pending = Some(Write {
-                        id,
-                        key: page.key.clone(),
-                        state: WidgetState::default(),
-                    });
-                    widgets.flush(cx);
-                    WidgetState::default()
-                } else {
-                    page.state
+            Command::Reload(id) if open.id == id => {
+                let Some(page) = open.page.as_mut() else {
+                    return;
                 };
-                let appearance = self.appearance;
-                let nonce = open.nonce.clone();
-                cx.latest(LOAD, move || {
-                    let _theme = appearance.enter();
-                    Action::Widget(Command::Loaded(
-                        id,
-                        Loaded::prepare(page.html, page.key, state, &nonce),
-                    ))
-                });
+                if page.ready {
+                    page.reload_pending = true;
+                } else {
+                    widgets.restart(open, false, self.appearance, cx);
+                }
+            }
+            Command::ReloadNow(id)
+                if open.id == id && open.page.as_ref().is_some_and(|p| p.reload_pending) =>
+            {
+                widgets.restart(open, false, self.appearance, cx);
+            }
+            Command::Reset(id) if open.id == id => {
+                widgets.restart(open, true, self.appearance, cx);
             }
             Command::Export(id) if open.id == id && open.page.is_some() => {
                 if cx.save_file("widget.html", move |paths| {
@@ -597,6 +634,8 @@ impl Sidebar {
                         state: loaded.state.clone(),
                         document: loaded.document.clone(),
                         height: 360,
+                        ready: false,
+                        reload_pending: false,
                     })
                 }
                 Err(error) => open.error = Some(error),
@@ -613,15 +652,24 @@ impl Sidebar {
                         }
                         page.height = next;
                     }
-                    Some(WidgetEvent::State { state }) if page.state != state => {
-                        page.state = state.clone();
-                        widgets.pending = Some(Write {
-                            id,
-                            key: page.key.clone(),
-                            state,
-                        });
-                        widgets.flush(cx);
+                    Some(WidgetEvent::Ready) => {
+                        page.ready = true;
                         return;
+                    }
+                    Some(WidgetEvent::State { state }) => {
+                        if page.state != state {
+                            page.state = state.clone();
+                            widgets.pending = Some(Write {
+                                id,
+                                key: page.key.clone(),
+                                state,
+                            });
+                            widgets.flush(cx);
+                        }
+                        if !page.reload_pending {
+                            return;
+                        }
+                        widgets.restart(open, false, self.appearance, cx);
                     }
                     Some(WidgetEvent::Action { action }) => open.proposal = Some(Arc::new(action)),
                     Some(WidgetEvent::Error { message }) => open.error = Some(message),

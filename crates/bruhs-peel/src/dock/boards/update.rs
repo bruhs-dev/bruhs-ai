@@ -3,8 +3,74 @@ use commands::Effect;
 use jobs::Pick;
 use prompt::{Prompt, ResultKind};
 
+impl Seat {
+    fn pointer_layout(&mut self, event: &mut DrawEvent) {
+        let editor = &self.input.editor;
+        match event {
+            DrawEvent::Press {
+                x,
+                y,
+                shift: false,
+                pan: false,
+                clicks: 2,
+            } if self.input.tool == BoardTool::Select => {
+                if let Some(first) = self.pointer.take() {
+                    let movement = first.height - self.size.1;
+                    if (movement == f64::from(controls::SELECTION_HEIGHT)
+                        || movement
+                            == f64::from(controls::SELECTION_HEIGHT + controls::REVIEW_HEIGHT))
+                        && editor.selection.len() == 1
+                    {
+                        if let Some(anchor) = first.anchor {
+                            let near =
+                                (*x - anchor.x).abs() < 5. && (*y + movement - anchor.y).abs() < 5.;
+                            if near
+                                && editor
+                                    .hit(editor.camera.world(anchor), 6. / editor.camera.zoom)
+                                    .is_some_and(|id| editor.selection.contains(&id))
+                            {
+                                *x = anchor.x;
+                                *y = anchor.y;
+                            }
+                        }
+                    }
+                }
+            }
+            DrawEvent::Press {
+                x,
+                y,
+                pan: false,
+                shift,
+                ..
+            } if self.input.tool == BoardTool::Select => {
+                let selected = !editor.selection.is_empty();
+                self.pointer = Some(PointerLayout {
+                    selected,
+                    anchor: (!selected && !*shift).then_some(board::Point::new(*x, *y)),
+                    height: self.size.1,
+                });
+            }
+            DrawEvent::Drag { .. } => {
+                if let Some(pointer) = &mut self.pointer {
+                    pointer.anchor = None;
+                }
+            }
+            DrawEvent::Release { .. } => {}
+            _ => self.pointer = None,
+        }
+    }
+}
+
 impl Boards {
     pub(super) fn update(&mut self, cmd: Command, cx: &mut Context<Action>) {
+        #[cfg(target_os = "macos")]
+        {
+            self.agent.defer_review = match &cmd {
+                Command::Draw(DrawEvent::Press { .. }) => !self.show_review_action(),
+                Command::Draw(DrawEvent::Drag { .. }) => self.agent.defer_review,
+                _ => false,
+            };
+        }
         let result = match cmd {
             Command::Prompt(change) => self.dialog_change(change, cx),
             _ if self.prompt.is_some() => return,
@@ -19,6 +85,16 @@ impl Boards {
             Command::New => self.run(Tool::Action(Op::NewBoard), cx),
             Command::Back => self.run(Tool::Action(Op::AllBoards), cx),
             Command::Draw(event) => self.draw(event, cx),
+            Command::Selection(selected, op) => {
+                if !self
+                    .seat
+                    .as_ref()
+                    .is_some_and(|seat| selected.current(seat, op))
+                {
+                    return;
+                }
+                self.run(Tool::Action(op), cx)
+            }
             Command::Links => {
                 let Some(seat) = &self.seat else { return };
                 let links = links::selected(&seat.input);
@@ -28,8 +104,8 @@ impl Boards {
                 }
                 return;
             }
-            Command::Tools => {
-                self.tools(cx);
+            Command::Tools | Command::Files => {
+                self.tools(matches!(cmd, Command::Files), cx);
                 return;
             }
             Command::Run(command) => self.run(command, cx),
@@ -46,15 +122,24 @@ impl Boards {
         }
         self.save(cx);
     }
-    fn tools(&mut self, cx: &mut Context<Action>) {
+    fn tools(&mut self, files: bool, cx: &mut Context<Action>) {
         if let Some(s) = &mut self.seat {
             s.input.cancel();
             s.drawing = None;
             let frozen = s.writer.is_none();
-            self.show(Prompt::commands(frozen), cx);
+            self.show(
+                if files {
+                    Prompt::files(frozen)
+                } else {
+                    Prompt::commands(frozen)
+                },
+                cx,
+            );
+        } else if !files && !self.project.is_empty() {
+            self.show(Prompt::catalog(), cx);
         }
     }
-    fn draw(&mut self, event: DrawEvent, cx: &mut Context<Action>) -> Result<(), String> {
+    fn draw(&mut self, mut event: DrawEvent, cx: &mut Context<Action>) -> Result<(), String> {
         let Some(s) = &mut self.seat else {
             return Ok(());
         };
@@ -63,6 +148,9 @@ impl Boards {
             && matches!(&event,DrawEvent::Key{key,primary:false,..} if !matches!(key.as_str(),"h"|"v"|"tab"|"escape"))
         {
             return Ok(());
+        }
+        if cfg!(target_os = "macos") && !frozen {
+            s.pointer_layout(&mut event);
         }
         let selecting = matches!(event, DrawEvent::Press { pan: false, .. })
             && s.input.tool == BoardTool::Select;
@@ -77,7 +165,7 @@ impl Boards {
             }
         }
         match effect {
-            Effect::Commands => self.tools(cx),
+            Effect::Commands => self.tools(false, cx),
             Effect::Image => return self.run(Tool::Tool(BoardTool::Image), cx),
             Effect::Action(op) => return self.run(Tool::Action(op), cx),
             Effect::None => {}
@@ -125,7 +213,12 @@ impl Boards {
             }
             Tool::Action(Op::Import) => return self.choose(Pick::Import, cx),
             Tool::Action(Op::ImportMermaid) => {
-                self.show(Prompt::form(Op::ImportMermaid, String::new()), cx);
+                let source = if cfg!(target_os = "macos") {
+                    "flowchart LR\n  Browser --> API\n  API --> Database"
+                } else {
+                    ""
+                };
+                self.show(Prompt::form(Op::ImportMermaid, source.into()), cx);
                 return Ok(());
             }
             _ => {}
@@ -214,24 +307,45 @@ impl Boards {
             }
             ResultKind::Confirm => {
                 if let Some(data) = self.pending_import.take() {
-                    self.create(data, cx)
+                    if self.can_replace()
+                        && self.project == data.board.project_path
+                        && !data.board.agent_read
+                    {
+                        self.create(data, cx);
+                    } else {
+                        self.notice = "The board changed. Review the import again.".into();
+                    }
                 }
             }
             ResultKind::Apply(Op::ImportMermaid, text) => {
                 let board = board::import_mermaid(
                     &text,
                     self.project.clone(),
-                    "Mermaid diagram".into(),
+                    if cfg!(target_os = "macos") {
+                        "Mermaid board"
+                    } else {
+                        "Mermaid diagram"
+                    }
+                    .into(),
                     now(),
                 )
                 .map_err(|e| e.to_string())?;
-                self.create(
-                    PortableBoard {
-                        board,
-                        payloads: BTreeMap::new(),
-                    },
-                    cx,
-                );
+                let portable = PortableBoard {
+                    board,
+                    payloads: BTreeMap::new(),
+                };
+                if cfg!(target_os = "macos") {
+                    self.review_import(
+                        board::BoardImport {
+                            portable,
+                            warnings: Vec::new(),
+                        },
+                        BTreeMap::new(),
+                    )?;
+                    self.focus(cx);
+                    return Ok(());
+                }
+                self.create(portable, cx);
             }
             ResultKind::Follow(link) => cx.emit(edit(Command::Follow(link))),
             ResultKind::Link(link) => {

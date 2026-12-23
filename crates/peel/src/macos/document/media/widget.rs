@@ -82,9 +82,22 @@ define_class!(
 pub(super) struct Page {
     pub(super) view: Retained<WKWebView>,
     controller: Retained<WKUserContentController>,
+    requested: Cell<bool>,
 }
 
 impl Page {
+    pub(super) fn request_state(&self) {
+        if self.requested.replace(true) {
+            return;
+        }
+        let script = NSString::from_str("window.dispatchEvent(new Event('peel-request-state'))");
+        // SAFETY: The main-thread widget only receives a fixed event in its trusted outer frame.
+        unsafe {
+            self.view
+                .evaluateJavaScript_completionHandler(&script, None)
+        };
+    }
+
     pub(super) fn new(
         mtm: MainThreadMarker,
         frame: NSRect,
@@ -117,7 +130,11 @@ impl Page {
                 WKWebView::initWithFrame_configuration(WKWebView::alloc(mtm), frame, &config);
             view.setNavigationDelegate(Some(ProtocolObject::from_ref(&*bridge)));
             view.loadHTMLString_baseURL(&html, None);
-            Some(Self { view, controller })
+            Some(Self {
+                view,
+                controller,
+                requested: Cell::new(false),
+            })
         }
     }
 }

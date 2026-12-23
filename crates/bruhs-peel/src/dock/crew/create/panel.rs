@@ -242,6 +242,7 @@ impl Profile {
             section([title("crew-how", "How it runs"), controls]),
             self.permissions(f, crew.snapshot.protocol, narrow),
             self.vault_section(&f.model, narrow),
+            self.plugins_section(&f.model, narrow),
             section([title("crew-face-label", "Face"), self.face_editor(narrow)]),
         ];
         if let Some(message) = &crew.dialog_error {
@@ -250,7 +251,7 @@ impl Profile {
         parts.push(
             row([
                 button("crew-review", "Review", submit)
-                    .enabled(f.dirty)
+                    .enabled(f.dirty && !self.saving_plugin())
                     .width(96)
                     .height(32)
                     .background(theme.selection)

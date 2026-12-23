@@ -50,7 +50,7 @@ impl Host for Fake {
             return Err("Access revoked".into());
         }
         match request {
-            Request::Inventory => Ok(Content::Inventory(Inventory {
+            Request::Inventory | Request::ScheduledInventory => Ok(Content::Inventory(Inventory {
                 projects: vec![Project {
                     title: "Orchard".into(),
                     path: "/remote".into(),
@@ -337,4 +337,218 @@ fn linked_scheduled_refresh_keeps_earlier_messages_when_the_new_page_overlaps() 
     finish(&mut ui);
     assert!(ui.node("linked-history").is_none());
     assert!(ui.node("linked-error").is_some());
+}
+
+#[test]
+fn linked_task_history_opens_at_the_latest_reply_and_prepend_reveals_earlier_rows() {
+    let (mut ui, _) = picker(false);
+    threads(&mut ui);
+    open(&mut ui, 1);
+    finish(&mut ui);
+    let Control::Document { text, .. } = &ui.node("linked-history").unwrap().control else {
+        panic!()
+    };
+    assert!(
+        !text.starts_at_top(),
+        "Opening a shared task must reveal its latest reply"
+    );
+    assert!(ui.input("linked-earlier", Input::Activate));
+    finish(&mut ui);
+    let Control::Document { text, .. } = &ui.node("linked-history").unwrap().control else {
+        panic!()
+    };
+    assert!(text.starts_at_top());
+    assert!(text.text().contains("Check builds"));
+}
+
+#[test]
+fn linked_task_idle_update_reuses_selected_text_and_never_reflows_earlier_pages() {
+    let (mut ui, _) = picker(false);
+    threads(&mut ui);
+    open(&mut ui, 1);
+    finish(&mut ui);
+    assert!(ui.input("linked-earlier", Input::Activate));
+    finish(&mut ui);
+    let Control::Document { text, .. } = &ui.node("linked-history").unwrap().control else {
+        panic!()
+    };
+    let before = text.clone();
+    for _ in 0..2 {
+        let pending = ui
+            .take_requests()
+            .into_iter()
+            .find(|r| r.key() == Some("linked-follow"))
+            .expect("follow shared history");
+        assert!(ui.complete(pending.run().unwrap()));
+    }
+    let Control::Document { text, .. } = &ui.node("linked-history").unwrap().control else {
+        panic!()
+    };
+    assert_eq!(text.text(), before.text());
+    assert_eq!(
+        text.appended_since(&before),
+        Some(before.byte_len()),
+        "Unchanged task history must keep its native document"
+    );
+}
+
+#[test]
+fn linked_scheduled_tasks_open_from_settings_without_accessing_unrelated_project_threads() {
+    struct EmptySchedule;
+    impl crate::AutomationHost for EmptySchedule {
+        fn snapshot(&self) -> Result<bruhs_models::reactive::ReactiveSnapshot, String> {
+            Ok(Default::default())
+        }
+        fn runs(&self, _: &str) -> Result<Vec<bruhs_models::reactive::ReactiveRun>, String> {
+            unreachable!()
+        }
+        fn trusted(&self, _: &str) -> bool {
+            false
+        }
+        fn models(
+            &self,
+            _: &str,
+        ) -> Result<bruhs_models::delivery::writer_catalog::WriterCatalog, String> {
+            unreachable!()
+        }
+        fn change(
+            &self,
+            _: bruhs_models::reactive::ReactiveCommand,
+        ) -> Result<bruhs_models::reactive::ReactiveSnapshot, String> {
+            unreachable!()
+        }
+    }
+
+    let fake = Arc::new(Fake::default());
+    let mut model = crate::chat::build(
+        "Local".into(),
+        Some("/fixture".into()),
+        "synthetic".into(),
+        Box::new(|_| unreachable!()),
+    );
+    model.dock.devices = Some(fake.clone());
+    model.dock.automations.host = Some(Arc::new(EmptySchedule));
+    let mut ui = Session::new(model, 1250., 810.);
+    ui.take_requests();
+    assert!(ui.shortcut(peel::Shortcut::character(',', false, false), Some("draft")));
+    assert!(ui.input("settings-scheduled", Input::Activate));
+    let job = ui
+        .take_requests()
+        .into_iter()
+        .find(|r| r.key() == Some("automation-read"))
+        .unwrap();
+    assert!(ui.complete(job.run().unwrap()));
+    assert!(
+        ui.input("automation-linked", Input::Activate),
+        "Scheduled tasks must offer shared task conversations on configured hosts"
+    );
+    assert_eq!(fake.reads.load(Ordering::Relaxed), 0);
+    assert!(ui.input("linked-refresh", Input::Activate));
+    finish(&mut ui);
+    let Control::List { rows, .. } = &ui.node(LIST).unwrap().control else {
+        panic!("expected scheduled task list")
+    };
+    assert_eq!(rows.items().len(), 1);
+    assert_eq!(rows.items()[0].label.as_ref(), "Nightly");
+    assert!(rows.items()[0].detail.as_ref().unwrap().contains("Updates"));
+    assert!(ui.node("linked-new-thread").is_none());
+    open(&mut ui, 0);
+    finish(&mut ui);
+    assert!(history(&ui).contains("Builds passed"));
+    assert_eq!(ui.node("linked-title").unwrap().control.name(), "Updates");
+    assert_eq!(
+        ui.node("linked-read-only").unwrap().control.name(),
+        "Read-only conversation"
+    );
+    assert_eq!(
+        ui.node("linked-back").unwrap().control.name(),
+        "Back to Scheduled tasks"
+    );
+    assert!(!history(&ui).contains("Updates"));
+    assert!(ui.node("linked-send").is_none());
+    assert!(ui.node("linked-reply").is_none());
+    assert!(ui.dismiss_dialog());
+    assert_eq!(ui.take_focus(), Some(LIST));
+    open(&mut ui, 0);
+    let late = ui
+        .take_requests()
+        .into_iter()
+        .find(|r| r.key() == Some(READ))
+        .unwrap()
+        .run()
+        .unwrap();
+    assert!(ui.dismiss_dialog());
+    assert!(!ui.complete(late));
+    assert!(ui.node("linked-history").is_none());
+    assert!(ui.dismiss_dialog());
+    assert_eq!(ui.take_focus(), Some("automation-linked"));
+    assert!(ui.node("automation-heading").is_some());
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn linked_project_reader_starts_at_the_latest_output() {
+    let (mut ui, _) = picker(false);
+    threads(&mut ui);
+    open(&mut ui, 0);
+    finish(&mut ui);
+    let Control::Document { text, .. } = &ui.node("linked-history").unwrap().control else {
+        panic!()
+    };
+    assert!(text.text().ends_with("Reading the build logs"));
+    assert!(
+        !text.starts_at_top(),
+        "A shared project must open at the latest output"
+    );
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn linked_project_history_distinguishes_literal_requests_from_formatted_replies() {
+    use crate::chat::devices::Host;
+    use bruhs_models::coordination::TaskMessage;
+    let (mut ui, host) = picker(false);
+    threads(&mut ui);
+    open(&mut ui, 0);
+    let page = ui.model().picker.as_ref().unwrap().links.as_ref().unwrap();
+    let token = Arc::downgrade(page.pending.as_ref().unwrap());
+    let Content::Project(mut thread) = host
+        .read_link(page.sources[page.source].id, page.request(None))
+        .unwrap()
+    else {
+        panic!("expected a project")
+    };
+    let request = "**literal** [user label](https://user.invalid)";
+    let answer = "**Reply** with [report](https://example.invalid/build) and [private](file:///invalid).\n\n```rust\nlet city = \"東京\";\n```";
+    for (role, text) in [("user", request), ("assistant", answer)] {
+        thread.messages.push(TaskMessage {
+            role: role.into(),
+            text: text.into(),
+            at: EpochMs::UNIX_EPOCH,
+        });
+    }
+    thread.live_output = "Checking **progress** 🍊".into();
+    ui.dispatch(act(Change::Loaded(
+        token,
+        Ok(Arc::new(Content::Project(thread))),
+    )));
+    let Control::Document { text, actions, .. } = &ui.node("linked-history").unwrap().control
+    else {
+        panic!("shared project reader")
+    };
+    let value = text.text();
+    assert!(value.contains(request));
+    assert!(
+        text.runs()
+            .iter()
+            .any(|run| run.paragraph.is_some_and(|p| p.right_aligned)
+                && value[run.bytes.clone()].contains(request)),
+        "Linked project requests need the shared user bubble"
+    );
+    assert!(value.contains("Reply with report and private."));
+    assert!(value.contains("Checking progress 🍊"));
+    assert!(text.has_snippets());
+    assert_eq!(actions.len(), 1);
+    assert_eq!(actions[0].name, "Open https://example.invalid/build");
+    assert!(!value.contains("file:///"));
 }

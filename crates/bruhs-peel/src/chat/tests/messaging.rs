@@ -299,3 +299,81 @@ fn turning_messaging_off_mid_turn_refuses_the_turns_thread_tools() {
     );
     assert!(ui.model().live.as_ref().unwrap().working(key));
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn apple_board_tool_list_answers_only_with_shared_boards_of_the_calling_project() {
+    use bruhs_models::whiteboard::{BoardDocument, BoardRequest, BoardSummary, PortableBoard};
+    const PROJECT: &str = "/fixture/orchard";
+    struct Catalog;
+    impl BoardStorage for Catalog {
+        fn list(&self, project: &str) -> Result<Vec<BoardSummary>, String> {
+            assert_eq!(project, PROJECT);
+            Ok([
+                (PROJECT, "Shared", true),
+                (PROJECT, "Secret", false),
+                ("/fixture/other", "Other", true),
+            ]
+            .into_iter()
+            .map(|(path, title, shared)| {
+                let mut board = BoardDocument::empty(
+                    bruhs_models::Uuid::new_v4().to_string(),
+                    path.into(),
+                    title.into(),
+                    1,
+                );
+                board.agent_read = shared;
+                board.summary()
+            })
+            .collect())
+        }
+        fn open(&self, _: &str, _: &str) -> Result<OpenedBoard, String> {
+            panic!("listing must not lease or open a board")
+        }
+        fn create(&self, _: &str, _: PortableBoard) -> Result<OpenedBoard, String> {
+            panic!("listing must not write")
+        }
+    }
+
+    let (mut model, log) = test_model(None);
+    let thread = model.threads.get_mut(&model.current).unwrap();
+    thread.reply.set_project_path(Some(PROJECT.into()));
+    thread.project = Some(model.projects.len());
+    model.projects.push(crate::projects::Project {
+        name: "Orchard".into(),
+        path: PROJECT.into(),
+    });
+    model.dock.boards.storage = Some(Arc::new(Catalog));
+    let mut ui = Session::new(model, 1280., 740.);
+    let list = ThreadOperation::Whiteboard {
+        turn_id: "turn-1".into(),
+        request: BoardRequest::List,
+    };
+    send(&mut ui, "First turn");
+    let caller = log.borrow()[0].clone();
+    let denied = ask(&mut ui, &caller, list.clone());
+    assert!(!denied.lock().unwrap()[0].ok);
+    finish(&mut ui, &caller, "First response");
+    enable(&mut ui);
+    send(&mut ui, "List shared boards");
+    let caller = log.borrow()[1].clone();
+    let replies = ask(&mut ui, &caller, list);
+    for request in ui.take_requests() {
+        if request.key() == Some("board-agent-request") {
+            assert!(ui.complete(request.run().unwrap()));
+        }
+    }
+    let result = replies.lock().unwrap().clone();
+    let [reply] = result.as_slice() else {
+        panic!("expected one reply");
+    };
+    assert!(
+        reply.ok,
+        "An enabled project turn must be able to list shared boards"
+    );
+    let value: serde_json::Value = serde_json::from_str(&reply.text).unwrap();
+    assert_eq!(value["boards"].as_array().unwrap().len(), 1);
+    assert_eq!(value["boards"][0]["title"], "Shared");
+    assert!(!reply.text.contains("Secret"));
+    assert!(!reply.text.contains("Other"));
+}

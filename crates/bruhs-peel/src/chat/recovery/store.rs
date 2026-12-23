@@ -18,6 +18,7 @@ mod view;
 pub(super) struct Extras {
     titles: BTreeMap<String, crate::titles::Pending>,
     ranks: BTreeMap<String, (Option<i64>, Option<i64>)>,
+    artwork: crate::projects::art::Saved,
     placement: crate::chat::placement::Saved,
     pulls: crate::panel::lifecycle::Observations,
     collapsed: Option<Arc<std::collections::BTreeSet<String>>>,
@@ -49,6 +50,7 @@ impl Extras {
                 .as_ref()
                 .map(|state| state.observations.clone())
                 .unwrap_or_default(),
+            artwork: sidebar.project_marks.saved.clone(),
             placement: crate::chat::placement::Saved::capture(sidebar),
             roles: sidebar.live.as_ref().map(|live| live.roles.saved()),
             labs: sidebar.dock.labs.flags.map(|mut p| {
@@ -181,13 +183,13 @@ pub(in crate::chat) fn open(
     let recovery = Recovery {
         root: path.display().to_string(),
         provider: bruhs_models::agent::AgentProvider::for_model(&initial_model),
-        disk: Arc::new(Mutex::new(Disk::Store(Writer {
+        disk: Arc::new(Mutex::new(Disk::Store(Box::new(Writer {
             path: path.to_owned(),
             phone: directory.join("desktop.connect"),
             written: 0,
             baseline: view::View::default(),
             _lease: lease,
-        }))),
+        })))),
         dirty: false,
         phase: Phase::Idle,
         generation: 0,

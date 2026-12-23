@@ -228,6 +228,7 @@ pub(in crate::dock::crew) fn save(
     if now.protocol != before.protocol
         || !vault_ready(now.protocol)
         || agent.project_path != original.project_path
+        || !service::same_plugins(before, &now, id)
         || current_settings(&now, id).as_ref() != Some(expected)
         || vault_unavailable(
             expected.access.level,

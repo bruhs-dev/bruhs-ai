@@ -24,12 +24,22 @@ use std::{
     time::{Duration, Instant},
 };
 
+#[path = "tasks/writes.rs"]
+mod writes;
+
 static READS: AtomicUsize = AtomicUsize::new(0);
 
 pub(super) fn mode() -> Option<&'static str> {
-    ["task-board", "task-guest", "task-pending", "task-live"]
-        .into_iter()
-        .find(|name| std::env::args().any(|a| a.strip_prefix("--") == Some(*name)))
+    [
+        "task-board",
+        "task-guest",
+        "task-pending",
+        "task-live",
+        "task-message",
+        "task-proposal",
+    ]
+    .into_iter()
+    .find(|name| std::env::args().any(|a| a.strip_prefix("--") == Some(*name)))
 }
 
 fn state(mode: &str) -> State {
@@ -62,6 +72,9 @@ fn state(mode: &str) -> State {
 
 fn host(mode: &'static str) -> Computer {
     Computer::task_host("Test server".into(), move || {
+        if writes::enabled(mode) {
+            return Ok(writes::connection(mode));
+        }
         Ok(Connection {
             name: "Test server".into(),
             initial: state(mode),
@@ -186,6 +199,9 @@ fn approval(root: &UIView, tool: &str, position: u8, file: &str) {
 }
 
 pub(super) fn check(root: &UIView, mode: &'static str) -> Option<&'static str> {
+    if writes::enabled(mode) {
+        return writes::check(root, mode);
+    }
     if mode == "task-live" {
         return lifecycle(root);
     }
@@ -398,6 +414,14 @@ fn lifecycle(root: &UIView) -> Option<&'static str> {
         }
         Step::Edit => {
             write(root, "task-draft", "Message");
+            let field = editor(root, "task-draft");
+            let range = field
+                .textRangeFromPosition_toPosition(
+                    &field.beginningOfDocument(),
+                    &field.endOfDocument(),
+                )
+                .expect("draft selection");
+            field.setSelectedTextRange(Some(&range));
             Step::Watch
         }
         Step::Watch => {
@@ -412,6 +436,10 @@ fn lifecycle(root: &UIView) -> Option<&'static str> {
                 Step::Watch
             } else {
                 assert_eq!(reads, 1);
+                let range = crate::ios::selected(&draft);
+                assert_eq!(range.location, 0);
+                assert_eq!(range.length, DRAFT.encode_utf16().count());
+                println!("TASK_FOCUS selection={} focused=true", range.length);
                 delegate.sceneWillResignActive(&scene);
                 Step::Inactive(Instant::now())
             }

@@ -10,7 +10,7 @@ pub fn run(capture: bool) -> std::io::Result<()> {
         let preferences = serde_json::json!({ "blue_orange": option("--blue-orange"), "split": option("--split") });
         let fonts = option("--no-wrap").then(|| serde_json::json!({"wrap": false}));
         services
-            .with_appearance(&serde_json::json!({ "scheme": scheme }))
+            .with_appearance(&serde_json::json!({ "scheme": scheme, "contrast": if option("--high-contrast"){200} else {100} }))
             .with_diff_preferences(Some(&preferences))
             .with_saved_fonts(fonts.as_ref())
     })?;
@@ -68,6 +68,51 @@ fn schedule(step: usize, attempts: usize) {
         .expect("schedule turn diff");
 }
 
+fn check_match_frame(text: &NSTextView, active: bool) {
+    let rect = text.visibleRect();
+    let bitmap = text
+        .bitmapImageRepForCachingDisplayInRect(rect)
+        .expect("diff bitmap");
+    text.cacheDisplayInRect_toBitmapImageRep(rect, &bitmap);
+    let h = bitmap.pixelsHigh();
+    for x in [0, bitmap.pixelsWide() - 1] {
+        let height = (0..h)
+            .filter(|y| {
+                bitmap.colorAtX_y(x, *y).is_some_and(|c| {
+                    c.redComponent() > 0.65 && c.redComponent() - c.blueComponent() > 0.35
+                })
+            })
+            .count();
+        use bruhs_models::num::ToFloatLossy;
+        let points = height.to_f64_lossy() * rect.size.height / h.to_f64_lossy();
+        println!("Diff match outline at {x} covers {points:.1} pt");
+        if active {
+            assert!((18.0..=24.0).contains(&points), "missing line frame");
+        } else {
+            assert_eq!(height, 0, "match frame remained after Escape");
+        }
+    }
+}
+
+fn click_reply(window: &NSWindow, needle: &str) {
+    let doc = control(window, "reply")
+        .downcast::<NSTextView>()
+        .expect("reply view");
+
+    let value = doc.string().to_string();
+    let at = value[..value.rfind(needle).expect("inline change summary")]
+        .encode_utf16()
+        .count();
+    // SAFETY: The index is in the mounted text view's UTF-16 storage.
+    unsafe {
+        let storage = doc.textStorage().expect("reply storage");
+        let link = storage
+            .attribute_atIndex_effectiveRange(NSLinkAttributeName, at, std::ptr::null_mut())
+            .expect("inline action");
+        doc.clickedOnLink_atIndex(&link, at);
+    }
+}
+
 fn check(step: usize, attempts: usize) {
     let window = test_window();
     let directory = std::env::args_os()
@@ -76,7 +121,10 @@ fn check(step: usize, attempts: usize) {
         .map(|_| std::path::PathBuf::from(std::env::args_os().nth(2).expect("review output")));
     let save = |name: &str| {
         if let Some(path) = &directory {
-            assert_eq!(control(&window, "panel-resize").frame().origin.x, 636.);
+            assert_eq!(
+                control(&window, "panel-resize").frame().origin.x,
+                if option("--narrow") { 916. } else { 636. }
+            );
             super::mac::save_window(&window, &path.join(name));
         }
     };
@@ -112,6 +160,7 @@ fn check(step: usize, attempts: usize) {
         "panel-editor-choices",
         "panel-editor-status",
         "panel-editor-status",
+        "panel-viewed",
     ][step];
     if find_control(&window, key).is_none()
         || (step == 1
@@ -150,29 +199,16 @@ fn check(step: usize, attempts: usize) {
                     press(&window, "panel-toggle");
                     send_key(&window, "t", 17, NSEventModifierFlags::empty());
                     control(&window, "panel-no-tasks");
-                    super::mac::drag_panel(&window, 742., 642.);
+                    super::mac::drag_panel(
+                        &window,
+                        742.,
+                        if option("--narrow") { 922. } else { 642. },
+                    );
                 }
                 let doc = control(&window, "reply")
                     .downcast::<NSTextView>()
                     .expect("reply view");
-                let click = |needle: &str| {
-                    let value = doc.string().to_string();
-                    let at = value[..value.rfind(needle).expect("inline change summary")]
-                        .encode_utf16()
-                        .count();
-                    // SAFETY: The index is in the mounted text view's UTF-16 storage.
-                    unsafe {
-                        let storage = doc.textStorage().expect("reply storage");
-                        let link = storage
-                            .attribute_atIndex_effectiveRange(
-                                NSLinkAttributeName,
-                                at,
-                                std::ptr::null_mut(),
-                            )
-                            .expect("inline action");
-                        doc.clickedOnLink_atIndex(&link, at);
-                    }
-                };
+                let click = |needle| click_reply(&window, needle);
                 click("changed file");
                 assert!(doc.string().to_string().contains("›"));
                 click("changed file");
@@ -254,7 +290,8 @@ fn check(step: usize, attempts: usize) {
                     "review-split-turn.png"
                 });
                 assert!(
-                    (left.y - right.y).abs() < 2. && right.x - left.x > 250.,
+                    (left.y - right.y).abs() < 2.
+                        && right.x - left.x > if option("--narrow") { 140. } else { 250. },
                     "misaligned split cells {left:?} {right:?}"
                 );
                 if !git {
@@ -381,12 +418,17 @@ fn check(step: usize, attempts: usize) {
                 doc.scrollPoint(before);
                 let divider = control(&window, "panel-resize").frame().origin.x + 5.;
                 let width = doc.visibleRect().size.width;
-                super::mac::drag_panel(&window, divider, divider + 80.);
-                assert!(doc.visibleRect().size.width < width);
+                let resized = divider + if option("--narrow") { -80. } else { 80. };
+                super::mac::drag_panel(&window, divider, resized);
+                if option("--narrow") {
+                    assert!(doc.visibleRect().size.width > width);
+                } else {
+                    assert!(doc.visibleRect().size.width < width);
+                }
                 check_gap();
                 assert_eq!(NSTextInputClient::selectedRange(&*doc), range);
                 assert_eq!(pos(last).y, pos(first).y);
-                super::mac::drag_panel(&window, divider + 80., divider);
+                super::mac::drag_panel(&window, resized, divider);
                 doc.scrollRangeToVisible(range);
                 let visible = doc.visibleRect();
                 assert!(
@@ -407,13 +449,13 @@ fn check(step: usize, attempts: usize) {
                 doc.setSelectedRange(NSRange::new(0, 0));
                 doc.scrollPoint(objc2_foundation::NSPoint::new(150., 0.));
                 assert_eq!(doc.visibleRect().origin.x, 150.);
-                super::mac::drag_panel(&window, divider, divider + 80.);
+                super::mac::drag_panel(&window, divider, resized);
                 assert_eq!(
                     doc.visibleRect().origin.x,
                     150.,
                     "lost horizontal reading position on resize"
                 );
-                super::mac::drag_panel(&window, divider + 80., divider);
+                super::mac::drag_panel(&window, resized, divider);
                 press(&window, "panel-wrap");
                 assert_eq!(doc.visibleRect().origin.x, 0.);
                 println!("AppKit diff wrap, selection and horizontal scroll passed");
@@ -510,6 +552,22 @@ fn check(step: usize, attempts: usize) {
                     (center("panel-scope") - center("panel-refresh")).abs() < 2.,
                     "scope and refresh should share one row"
                 );
+                if option("--narrow") {
+                    let fold = control(&window, "panel-fold");
+                    assert_eq!(
+                        fold.accessibilityLabel().expect("fold label").to_string(),
+                        "Collapse all"
+                    );
+                    assert!(fold.visibleRect().size.width >= 24.);
+                    assert_eq!(
+                        control(&window, "panel-note")
+                            .downcast::<NSTextField>()
+                            .expect("additions")
+                            .stringValue()
+                            .to_string(),
+                        "+1"
+                    );
+                }
                 save("review-open.png");
                 if directory.is_some() {
                     assert!(window.makeFirstResponder(Some(&text)));
@@ -542,8 +600,10 @@ fn check(step: usize, attempts: usize) {
                         .expect("file list");
                     assert_eq!(files.selectedRow(), -1, "text hit selected the file");
                     save("review-find.png");
+                    check_match_frame(&text, true);
                     send_key(&window, "\u{1b}", 53, NSEventModifierFlags::empty());
                     assert!(window.firstResponder().as_deref() == Some(&*text));
+                    check_match_frame(&text, false);
                 }
                 press(&window, "panel-tests");
                 assert!(find_control(&window, "panel-content").is_none());
@@ -640,6 +700,12 @@ fn check(step: usize, attempts: usize) {
                 println!("AppKit file review filters, marks, keyboard folds and focus passed");
             }
             if step == 4 {
+                let list = control(&window, "panel-review")
+                    .downcast::<NSTableView>()
+                    .expect("review table");
+                assert!(window.makeFirstResponder(Some(&list)));
+                send_key(&window, " ", 49, NSEventModifierFlags::empty());
+                assert_eq!(count(), "1 of 1 viewed");
                 press(&window, "panel-close");
                 let editor = draft(&window);
                 assert_eq!(editor.string().to_string(), "keep 🍊");
@@ -649,8 +715,8 @@ fn check(step: usize, attempts: usize) {
                 );
                 assert!(window.firstResponder().as_deref() == Some(&*editor));
                 println!("AppKit recorded turn, working tree, keyboard scope, draft selection and focus passed");
-                window.close();
-                return;
+                click_reply(&window, "Open diff");
+                return schedule(8, 0);
             }
             let open = control(&window, "panel-open-editor")
                 .downcast::<NSButton>()
@@ -720,6 +786,16 @@ fn check(step: usize, attempts: usize) {
             assert_eq!(table.selectedRow(), if git { 1 } else { 0 });
             enter(&window);
             return schedule(if git { 4 } else { 3 }, 0);
+        }
+        8 => {
+            let count = control(&window, key)
+                .downcast::<NSTextField>()
+                .expect("reopened count");
+            assert_eq!(count.stringValue().to_string(), "1 of 1 viewed");
+            save("review-reopened.png");
+            println!("AppKit reopened the same turn with its viewed mark");
+            window.close();
+            return;
         }
         _ => unreachable!(),
     }

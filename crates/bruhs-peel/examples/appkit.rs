@@ -8,11 +8,17 @@ mod appearance;
 #[path = "appkit/automations.rs"]
 mod automations;
 #[cfg(target_os = "macos")]
+#[path = "appkit/background_tasks.rs"]
+mod background_tasks;
+#[cfg(target_os = "macos")]
 #[path = "appkit/backup.rs"]
 mod backup;
 #[cfg(target_os = "macos")]
 #[path = "support/boards.rs"]
 mod board_fixture;
+#[cfg(target_os = "macos")]
+#[path = "appkit/board_library.rs"]
+mod board_library;
 #[cfg(target_os = "macos")]
 #[path = "appkit/boards.rs"]
 mod boards;
@@ -21,6 +27,9 @@ mod branch;
 #[cfg(target_os = "macos")]
 #[path = "appkit/calendar_card.rs"]
 mod calendar_card;
+#[cfg(target_os = "macos")]
+#[path = "appkit/calendar_conflict.rs"]
+mod calendar_conflict;
 #[cfg(target_os = "macos")]
 #[path = "appkit/calendar_sources.rs"]
 mod calendar_sources;
@@ -70,6 +79,12 @@ mod environments;
 #[path = "appkit/fields.rs"]
 mod fields;
 #[cfg(target_os = "macos")]
+#[path = "appkit/file_browser.rs"]
+mod file_browser;
+#[cfg(target_os = "macos")]
+#[path = "appkit/find_thread.rs"]
+mod find_thread;
+#[cfg(target_os = "macos")]
 #[path = "appkit/folders.rs"]
 mod folders;
 #[cfg(target_os = "macos")]
@@ -78,6 +93,9 @@ mod inbox_split;
 #[cfg(target_os = "macos")]
 #[path = "appkit/knowledge.rs"]
 mod knowledge;
+#[cfg(target_os = "macos")]
+#[path = "appkit/launcher.rs"]
+mod launcher;
 #[cfg(target_os = "macos")]
 #[path = "appkit/library.rs"]
 mod library;
@@ -162,6 +180,9 @@ mod runtimes;
 #[path = "appkit/scrollbars.rs"]
 mod scrollbars;
 #[cfg(target_os = "macos")]
+#[path = "appkit/search_details.rs"]
+mod search_details;
+#[cfg(target_os = "macos")]
 #[path = "appkit/secret.rs"]
 mod secret;
 #[cfg(target_os = "macos")]
@@ -174,8 +195,14 @@ mod shelves;
 #[path = "appkit/shortcuts.rs"]
 mod shortcuts;
 #[cfg(target_os = "macos")]
+#[path = "appkit/steering.rs"]
+mod steering;
+#[cfg(target_os = "macos")]
 #[path = "appkit/task_details.rs"]
 mod task_details;
+#[cfg(target_os = "macos")]
+#[path = "appkit/task_planning.rs"]
+mod task_planning;
 #[cfg(target_os = "macos")]
 #[path = "appkit/task_scroll.rs"]
 mod task_scroll;
@@ -306,6 +333,18 @@ fn main() -> std::io::Result<()> {
             Some("--calendar-card") => {
                 return calendar_card::run(args.next().expect("capture directory").into())
             }
+            Some("--search-details") => {
+                return search_details::run(args.next().expect("capture directory").into())
+            }
+            Some("--calendar-conflict") => {
+                return calendar_conflict::run(
+                    args.next().expect("capture directory").into(),
+                    args.next()
+                        .expect("review action")
+                        .into_string()
+                        .expect("action"),
+                )
+            }
             Some("--calendar-sources") => {
                 return calendar_sources::run(args.next().expect("capture directory").into())
             }
@@ -368,8 +407,20 @@ fn main() -> std::io::Result<()> {
             Some("--task-details") => {
                 return task_details::run(args.next().expect("capture directory").into())
             }
+            Some("--task-planning") => {
+                return task_planning::run(args.next().expect("capture directory").into())
+            }
             Some("--task-scroll") => {
                 return task_scroll::run(args.next().expect("capture directory").into())
+            }
+            Some("--board-proposals" | "--board-reject") => {
+                return board_library::proposals::run(
+                    args.next().expect("capture directory").into(),
+                    option == "--board-reject",
+                )
+            }
+            Some("--board-library") => {
+                return board_library::run(args.next().expect("capture directory").into())
             }
             Some("--boards") => return boards::run(),
             Some("--preview") => return preview::run(true),
@@ -416,6 +467,9 @@ fn main() -> std::io::Result<()> {
             let directory = std::path::PathBuf::from(args.next().expect("capture directory"));
             let workspace = std::path::PathBuf::from(args.next().expect("desktop workspace"));
             return shelves::run(directory, &workspace);
+        }
+        if option == "--thread-find" {
+            return find_thread::run(args.next().expect("output directory").into());
         }
         if option == "--queue" {
             return mac::queue(args.next().map(Into::into));
@@ -464,6 +518,18 @@ fn main() -> std::io::Result<()> {
         }
         if option == "--rename" {
             return rename::run(args.next().expect("capture directory").into());
+        }
+        if option == "--file-browser" {
+            return file_browser::run(args.next().expect("capture directory").into());
+        }
+        if option == "--launcher" {
+            return launcher::run(args.next().expect("capture directory").into());
+        }
+        if option == "--background-tasks" {
+            return background_tasks::run(args.next().expect("capture directory").into());
+        }
+        if option == "--steering" {
+            return steering::run(args.next().expect("capture directory").into());
         }
         if option == "--picker" {
             return picker::run(args.next().expect("capture directory").into());

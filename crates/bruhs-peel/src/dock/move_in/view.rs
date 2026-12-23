@@ -68,6 +68,31 @@ impl Form {
                 looked_in_line(&scan.looked_in),
             ));
             if let Some(candidate) = self.selected() {
+                if cfg!(target_os = "macos") && scan.personas.len() > 1 {
+                    let rows =
+                        Rows::new(scan.personas.iter().enumerate().map(|(index, persona)| {
+                            let name = without_hidden_chars(&persona.name);
+                            let path = without_hidden_chars(&persona.folder);
+                            let row = Item::new(pane.first + index as u64, name)
+                                .detail(path.clone())
+                                .tooltip(path.as_str());
+                            if pane.index == index {
+                                row.trailing("Selected")
+                            } else {
+                                row
+                            }
+                        }))
+                        .expect("distinct persona rows")
+                        .with_row_tab_stops();
+                    let height = if scan.personas.len() == 2 { 144 } else { 192 };
+                    body.push(
+                        list_box(PERSONAS, "Detected personas", rows, |id| {
+                            edit(Edit::ChoosePersona(id))
+                        })
+                        .active_row(pane.first + pane.index as u64)
+                        .height(height),
+                    );
+                }
                 let mut text = format!("{}\n{}\n\n", candidate.name, candidate.folder);
                 text.push_str(&persona_lines(candidate).join("\n"));
                 text.push_str("\n\nJob\n");
@@ -276,6 +301,24 @@ impl Form {
             .width(78)
             .enabled(!self.saving),
         );
+        if cfg!(target_os = "macos")
+            && self.source().is_some()
+            && self.creation.is_none()
+            && self.receipt.is_none()
+            && self
+                .pane()
+                .scan
+                .as_ref()
+                .is_some_and(|scan| scan.personas.len() > 1)
+        {
+            let content = body.split_off(1);
+            body.push(
+                column(content)
+                    .gap(8)
+                    .scroll_y("move-in-options", 448)
+                    .scroll_label("Review detected personas"),
+            );
+        }
         body.push(row(actions).gap(7).height(34));
         body
     }

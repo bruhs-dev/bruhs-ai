@@ -195,6 +195,8 @@ enum Step {
     Returned,
     Reloaded,
     Second,
+    Back,
+    Forward,
 }
 
 struct Probe {
@@ -209,6 +211,21 @@ struct Probe {
 }
 
 impl Probe {
+    fn navigate_history(&self, window: &NSWindow, back: bool) {
+        let view = page(window);
+        assert_eq!(std::ptr::from_ref(&*view).addr(), self.identity);
+        // SAFETY: page checked the WKWebView class on the main thread. Each navigation
+        // selector returns a nullable WKNavigation and takes no arguments.
+        let navigation: Option<Retained<objc2::runtime::AnyObject>> = unsafe {
+            if back {
+                msg_send![&*view, goBack]
+            } else {
+                msg_send![&*view, goForward]
+            }
+        };
+        assert!(navigation.is_some(), "WebKit did not begin navigation");
+    }
+
     fn check_source(&self) {
         assert_eq!(
             std::fs::read_to_string(self.root.path().join(SOURCE)).expect("source workspace"),
@@ -350,6 +367,34 @@ impl Probe {
                 }
                 assert_eq!(self.visits[0].load(Ordering::SeqCst), 2);
                 assert_eq!(self.visits[1].load(Ordering::SeqCst), 1);
+                self.navigate_history(&window, true);
+                (Step::Back, 40)
+            }
+            Step::Back | Step::Forward => {
+                let back = matches!(self.step, Step::Back);
+                let index = usize::from(!back);
+                let path = if back { "first" } else { "second" };
+                let expected = format!("{path}-{}", self.visits[index].load(Ordering::SeqCst));
+                if !loaded(&window, &expected, 90, Dark, Viewport::Saved) {
+                    return Some(40);
+                }
+                let view = page(&window);
+                assert_eq!(std::ptr::from_ref(&*view).addr(), self.identity);
+                // SAFETY: The mounted WKWebView returns its current URL as a nullable NSURL.
+                let url: Option<Retained<objc2_foundation::NSURL>> =
+                    unsafe { msg_send![&*view, URL] };
+                assert_eq!(
+                    url.and_then(|u| u.absoluteString())
+                        .expect("history URL")
+                        .to_string(),
+                    format!("{}/{path}", self.origin)
+                );
+                if back {
+                    self.navigate_history(&window, false);
+                    self.step = Step::Forward;
+                    return Some(40);
+                }
+                println!("WebKit Back and Forward kept the same preview, zoom and appearance");
                 press(&window, "panel-close");
                 assert_hidden(&window);
                 assert_draft(&window, selection);

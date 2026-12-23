@@ -12,6 +12,21 @@ fn line(buffer: &mut TextBuffer, label: &str, text: &str) {
     buffer.push("\n\n");
 }
 
+fn owner(buffer: &mut TextBuffer, name: &str, text: &str) {
+    if cfg!(target_os = "macos") {
+        prose::owner(buffer, name, text)
+    } else {
+        line(buffer, name, text)
+    }
+}
+fn answer(buffer: &mut TextBuffer, name: &str, text: &str, failed: bool) {
+    if cfg!(target_os = "macos") {
+        prose::answer(buffer, name, text, failed)
+    } else {
+        line(buffer, name, text)
+    }
+}
+
 pub(super) fn card(item: &OutboxItem) -> String {
     let mut text = format!("{}\n{}", item.title, item.message);
     if let Some(a) = &item.approval {
@@ -24,6 +39,76 @@ pub(super) fn card(item: &OutboxItem) -> String {
         }
     }
     text
+}
+
+fn chat_card(
+    buffer: &mut TextBuffer,
+    links: &mut Vec<peel::TextAction<Action>>,
+    item: &OutboxItem,
+    rev: u64,
+) {
+    let theme = appearance::theme();
+    let padding = 12;
+    buffer.set_paragraph(Some(peel::Paragraph {
+        inset: padding,
+        end_inset: padding,
+        line_height: 21,
+        decoration: Some(peel::TextDecoration::Background {
+            color: theme.surface,
+            radius: 7,
+            padding_x: padding,
+            padding_y: 10,
+            border: Some(appearance::card_ring(theme.surface)),
+        }),
+        ..Default::default()
+    }));
+    if item.approval.is_some() {
+        buffer.push_styled(&card(item), theme.body);
+    } else {
+        buffer.push_styled(&item.title, theme.body);
+        if !item.message.is_empty() {
+            buffer.push_styled("\n", theme.body);
+            buffer.push_styled(&item.message, theme.secondary);
+        }
+    }
+    if item.resolved_at.is_some() && item.approval.is_none() {
+        buffer.push_styled("\n", theme.body);
+        let answer = item
+            .answer
+            .as_ref()
+            .map_or_else(|| "Dismissed".to_owned(), |a| format!("You answered: {a}"));
+        buffer.push_styled(&answer, theme.secondary);
+    }
+    if item.is_open_question()
+        && item
+            .approval
+            .as_ref()
+            .is_none_or(|a| a.state == ApprovalState::Waiting)
+    {
+        let (label, verb) = if item.approval.is_some() {
+            ("Review", "Review")
+        } else {
+            ("Reply", "Reply to")
+        };
+        buffer.push_styled("\n", theme.body);
+        let start = buffer.snapshot().utf16_len();
+        buffer.push_styled(
+            label,
+            peel::TextStyle {
+                underline: true,
+                ..theme.body
+            },
+        );
+        let end = buffer.snapshot().utf16_len();
+        links.push(peel::TextAction::new(
+            start..end,
+            format!("{verb} {}", item.title),
+            edit(Edit::Request(rev, item.id.clone())),
+        ));
+    }
+    buffer.push_styled("\n", theme.body);
+    buffer.set_paragraph(None);
+    buffer.push("\n\n");
 }
 
 impl Crew {
@@ -78,13 +163,29 @@ impl Crew {
         }
     }
     pub(super) fn render_record(&mut self) {
+        let mut links = Vec::new();
+        let mut inline = Vec::new();
         self.detail = if let Some(agent) = self.agent() {
-            Some(self.bruh_record(agent))
+            Some(self.bruh_record(agent, &mut links, &mut inline))
         } else {
             self.room().map(|room| self.room_record(room))
         };
+        if cfg!(target_os = "macos") && self.tab == Tab::Chat {
+            if let Some(text) = &self.detail {
+                crate::panel::append_links(text, &mut links, |url| {
+                    edit(Edit::Link(prose::Link::Open(url)))
+                });
+            }
+        }
+        self.links = links.into();
+        self.inline = inline;
     }
-    fn bruh_record(&self, a: &ReactiveAgent) -> TextSnapshot {
+    fn bruh_record(
+        &self,
+        a: &ReactiveAgent,
+        links: &mut Vec<peel::TextAction<Action>>,
+        inline: &mut Vec<OutboxItem>,
+    ) -> TextSnapshot {
         let mut buffer = TextBuffer::default();
         match self.tab {
             #[cfg(target_os = "macos")]
@@ -128,7 +229,7 @@ impl Crew {
                 None => buffer.push("No open requests."),
             },
             Tab::Chat => {
-                let lines = transcript(&a.id, &self.runs, &self.snapshot.outbox);
+                let mut lines = transcript(&a.id, &self.runs, &self.snapshot.outbox);
                 if lines.is_empty() && cfg!(target_os = "macos") {
                     buffer.push_styled("Nothing here yet. Say hi.", appearance::theme().secondary);
                 } else if lines.is_empty() {
@@ -138,6 +239,9 @@ impl Crew {
                         "Send a message to start a conversation.",
                     )
                 }
+                if cfg!(target_os = "macos") {
+                    *inline = replies::trailing(&mut lines);
+                }
                 for item in lines {
                     match item {
                         TranscriptItem::Owner {
@@ -145,15 +249,14 @@ impl Crew {
                             caption,
                             pending,
                             ..
-                        } => line(
-                            &mut buffer,
-                            caption.as_deref().unwrap_or(if pending {
+                        } => {
+                            let label = caption.as_deref().unwrap_or(if pending {
                                 "You · Pending"
                             } else {
                                 "You"
-                            }),
-                            &text,
-                        ),
+                            });
+                            owner(&mut buffer, label, &text);
+                        }
                         TranscriptItem::Bruh {
                             text,
                             trigger,
@@ -167,10 +270,13 @@ impl Crew {
                             } else {
                                 a.name.clone()
                             };
-                            line(&mut buffer, &name, &text);
+                            answer(&mut buffer, &name, &text, failed);
                         }
                         TranscriptItem::Review { prompt, .. } => {
                             line(&mut buffer, "Waiting for review · Open Requests", &prompt)
+                        }
+                        TranscriptItem::Card { item } if cfg!(target_os = "macos") => {
+                            chat_card(&mut buffer, links, &item, self.rev);
                         }
                         TranscriptItem::Card { item } => line(&mut buffer, &a.name, &card(&item)),
                     }
@@ -201,7 +307,7 @@ impl Crew {
         }
         for item in lines {
             match item {
-                RoomLine::Owner { text, .. } => line(&mut buffer, "You", &text),
+                RoomLine::Owner { text, .. } => owner(&mut buffer, "You", &text),
                 RoomLine::Bruh {
                     agent_id,
                     text,
@@ -212,7 +318,7 @@ impl Crew {
                     if failed {
                         who.push_str(" · Failed")
                     }
-                    line(&mut buffer, &who, &text);
+                    answer(&mut buffer, &who, &text, failed);
                 }
                 RoomLine::System { text, .. } => line(&mut buffer, "Room", &text),
                 RoomLine::Card { agent_id, item, .. } => line(

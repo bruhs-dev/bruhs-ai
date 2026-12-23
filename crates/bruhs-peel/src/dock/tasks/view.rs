@@ -10,7 +10,12 @@ impl Sidebar {
     }
 
     pub(crate) fn prepare_tasks(&mut self, bounds: Rect) {
-        let wide = self.task_pane_width(bounds) >= 820.;
+        if cfg!(target_os = "macos") {
+            self.update_task_day(self.dock.agenda.planning_now().as_millis());
+        }
+        let width = self.task_pane_width(bounds);
+        let wide = width >= 820.;
+        let embedded = !wide && self.workbench_available() && self.dock.board.selected.is_some();
         let height = bounds.height.to_bits();
         let selected = self.dock.board.selected;
         let section = match (selected, self.dock.board.handoff_fit) {
@@ -28,9 +33,28 @@ impl Sidebar {
         } else {
             0.
         };
-        let fit = panel::fit(panel::SCROLLS, wide, bounds.height - source_height, section);
+        let fit = panel::fit(
+            panel::SCROLLS,
+            wide || embedded,
+            bounds.height - source_height,
+            section,
+        );
+        let compact_mode = cfg!(target_os = "macos") && width < 480.;
+        if board.compact_mode != compact_mode {
+            board.compact_mode = compact_mode;
+            if let Some(columns) = board.columns.take() {
+                let day = board.today();
+                board.columns =
+                    Some(columns.map(|rows| cards::fit_column(rows, compact_mode, day)));
+            }
+        }
         board.docked = fit.docked;
-        board.detail_only = !wide && bounds.height < 560.;
+        board.detail_only = !wide
+            && if embedded {
+                width < 600. || board.columns.is_some()
+            } else {
+                bounds.height < 560.
+            };
         board.handoff_room = fit.handoff;
         board.inline_planning = fit.inline_planning;
     }
@@ -39,8 +63,13 @@ impl Sidebar {
         let board = &self.dock.board;
         let width = self.task_pane_width(bounds);
         let narrow = width < 820.;
+        let split = narrow && board.docked && !board.detail_only && board.selected.is_some();
         let tasks = &self.components(narrow, board.hide_done).tasks;
-        let modes = if width < 435. {
+        let mac_bar = cfg!(target_os = "macos") && narrow;
+        let icons_only = board.compact_mode;
+        let modes = if icons_only {
+            board.mode_trigger()
+        } else if width < 435. {
             let (key, mode) = if board.columns.is_some() {
                 ("task-mode-list", TaskViewMode::List)
             } else {
@@ -99,11 +128,22 @@ impl Sidebar {
         } else {
             hide
         };
+        let back = if mac_bar && compact {
+            let threads = button("back", "Threads", Action::Back)
+                .icon(appearance::icon(icons::PANEL_LEFT, "").bytes)
+                .width(28);
+            row([spacer().width(self.title_inset), threads])
+                .gap(0)
+                .width(self.title_inset + 28)
+        } else {
+            self.dock_back(compact)
+        };
         let mut bar = vec![
-            self.dock_back(compact),
+            back,
             column([
                 spacer().height(9),
                 heading("tasks-heading", board.title()).control_style(ControlStyle {
+                    truncate_tail: mac_bar,
                     text: peel::TextStyle {
                         font: components.prose.heading,
                         size: 15,
@@ -116,30 +156,49 @@ impl Sidebar {
             .gap(0)
             .padding_xy(if narrow { 1 } else { 0 }, 0),
         ];
-        let wide_controls = width >= 700.;
+        let hide = if mac_bar && width - f64::from(self.title_inset) < 300. {
+            hide.icon(appearance::icon(icons::EYE, "").bytes).width(28)
+        } else if mac_bar {
+            hide.width(79)
+        } else {
+            hide
+        };
+        let wide_controls = width >= 700. && !split && !mac_bar;
         let mut controls = if wide_controls {
             vec![row([modes, hide.width(HIDE_WIDTH)])
                 .gap(0)
                 .width(MODES_WIDTH + HIDE_WIDTH)]
+        } else if split && !mac_bar {
+            vec![modes, hide.width(76)]
         } else {
             vec![modes, hide]
         };
         if !self.visible || compact {
-            controls.push(
-                button(
-                    "task-project-menu",
-                    "Projects",
-                    edit(Edit::PickProject(Picker::Scope)),
-                )
-                .width(78),
-            );
-            controls.push(
-                button("tasks-chat", "Chat", action(Event::Chat)).width(if width < 350. {
-                    48
+            let project = button(
+                "task-project-menu",
+                "Projects",
+                edit(Edit::PickProject(Picker::Scope)),
+            )
+            .width(78);
+            if mac_bar {
+                bar.push(if icons_only {
+                    project
+                        .icon(appearance::icon(icons::FOLDER, "").bytes)
+                        .width(28)
                 } else {
-                    58
-                }),
-            );
+                    project
+                });
+            } else {
+                let controls = if split { &mut bar } else { &mut controls };
+                controls.push(project);
+                controls.push(
+                    button("tasks-chat", "Chat", action(Event::Chat)).width(if width < 350. {
+                        48
+                    } else {
+                        58
+                    }),
+                );
+            }
         }
         let mut body = Vec::new();
         let search = || {
@@ -152,7 +211,7 @@ impl Sidebar {
         if inline_search && !board.items.is_empty() {
             bar.push(search().width(148).height(28));
         }
-        if wide_controls {
+        if wide_controls || mac_bar {
             bar.append(&mut controls);
         }
         let palette = components.prose.palette;
@@ -161,36 +220,69 @@ impl Sidebar {
             peel::Rgb::from_hex(palette.accent[4]),
             if theme.dark { 16 } else { 14 },
         );
-        bar.push(
-            button(
-                "task-new",
-                &tasks.new_task,
-                edit(Edit::New(Status::Backlog, "task-new")),
-            )
-            .background(tint)
-            .corner_radius(8)
-            .control_style(ControlStyle {
-                text: peel::TextStyle {
-                    foreground: Some(peel::Rgb::from_hex(palette.accent[1])),
-                    ..appearance::small_action()
-                },
-                border: Some(appearance::overlay(
-                    tint,
-                    peel::Rgb::from_hex(palette.accent[3]),
-                    20,
-                )),
-                radius: 8,
-                ..Default::default()
-            })
-            .width(tasks.new_width)
-            .height(28),
+        let new = button(
+            "task-new",
+            &tasks.new_task,
+            edit(Edit::New(Status::Backlog, "task-new")),
+        )
+        .background(tint)
+        .corner_radius(8)
+        .control_style(ControlStyle {
+            text: peel::TextStyle {
+                foreground: Some(peel::Rgb::from_hex(palette.accent[1])),
+                ..appearance::small_action()
+            },
+            border: Some(appearance::overlay(
+                tint,
+                peel::Rgb::from_hex(palette.accent[3]),
+                20,
+            )),
+            radius: 8,
+            ..Default::default()
+        })
+        .width(tasks.new_width)
+        .height(28);
+        bar.push(if mac_bar && width < 600. {
+            new.icon(appearance::icon(icons::PLUS, "").bytes).width(28)
+        } else {
+            new
+        });
+        body.push(
+            row(bar)
+                .gap(if mac_bar { 4 } else { tasks.gap })
+                .height(32)
+                .center_items(),
         );
-        body.push(row(bar).gap(tasks.gap).height(32).center_items());
         if !controls.is_empty() {
-            body.push(row(controls).gap(2).height(32).center_items());
+            let controls = row(controls).gap(2).height(32).center_items();
+            body.push(if split {
+                column([controls]).padding_xy(4, 0).height(32)
+            } else {
+                controls
+            });
         }
-        if !board.items.is_empty() && !inline_search {
-            body.push(search().height(34));
+        if mac_bar && (!self.visible || compact) {
+            let row = row([
+                if board.items.is_empty() {
+                    spacer()
+                } else {
+                    search()
+                },
+                button("tasks-chat", "Chat", action(Event::Chat)).width(52),
+            ])
+            .center_items()
+            .gap(6);
+            body.push(if split {
+                column([row]).padding_xy(8, 0).height(30)
+            } else {
+                row.height(34)
+            });
+        } else if !board.items.is_empty() && !inline_search {
+            body.push(if split {
+                column([search()]).padding_xy(8, 0).height(30)
+            } else {
+                search().height(34)
+            });
         }
         let list = |key, name: &str, rows: &Rows| {
             let list = list_box(key, name, rows.clone(), |key| edit(Edit::Select(key)));
@@ -216,8 +308,9 @@ impl Sidebar {
             } else {
                 f64::from(panel::WIDTH) + if board.docked { 0. } else { 10. }
             };
-            let count = if board.hide_done { 3. } else { 4. };
-            let wrap = width - detail_width - 32. < count * 190. + (count - 1.) * 12.;
+            let count = if board.hide_done { 3 } else { 4 };
+            let minimum = count * 190 + (count - 1) * 12;
+            let wrap = width - detail_width - 32. < f64::from(minimum);
             let mut cards = Status::board_columns()
                 .iter()
                 .enumerate()
@@ -269,7 +362,17 @@ impl Sidebar {
                         .background(cards::column_fill(*status))
                         .corner_radius(8)
                 });
-            if narrow {
+            if cfg!(target_os = "macos") && (narrow || wrap) {
+                let grid = row(cards)
+                    .gap(12)
+                    .scroll_x_or_wrap("task-columns", minimum, 2)
+                    .scroll_label("Task board columns");
+                if narrow {
+                    grid
+                } else {
+                    column([spacer().height(16), grid, spacer().height(10)]).gap(0)
+                }
+            } else if narrow {
                 column([row(cards.by_ref().take(2)), row(cards)])
             } else {
                 let grid = if wrap {
@@ -326,16 +429,35 @@ impl Sidebar {
             parts.push(spacer());
             column(parts).gap(0)
         } else {
-            list("task-list", board.title(), &board.rows).background(theme.window)
+            list(
+                "task-list",
+                board.title(),
+                if split {
+                    &board.title_rows
+                } else {
+                    &board.rows
+                },
+            )
+            .background(theme.window)
         };
-        let list = if cfg!(target_os = "macos") && board.columns.is_none() && !narrow {
-            column([cards::list_header(), list]).gap(4)
+        let list = if cfg!(target_os = "macos") && board.columns.is_none() && (!narrow || split) {
+            column([cards::list_header(split), list]).gap(4)
         } else {
             list
         };
-        let docked = board.selected.filter(|_| !narrow && board.docked);
+        let docked = board
+            .selected
+            .filter(|_| (!narrow || split) && board.docked);
         body.push(match board.selected {
-            Some(key) if narrow => {
+            Some(key) if narrow && board.docked && board.detail_only => {
+                use bruhs_models::num::ToIntSaturating;
+                let panel_width = panel::WIDTH.min((width - 32.).to_u16_saturating());
+                let section_width = panel_width.saturating_sub(panel::WIDTH - panel::CONTENT);
+                let detail =
+                    board.panel(key, panel_width, self.handoff_section(key, section_width));
+                row([spacer(), detail, spacer()]).gap(0)
+            }
+            Some(key) if narrow && !board.docked => {
                 let detail = board.details(key, width - 32.);
                 if board.detail_only {
                     detail
@@ -348,7 +470,7 @@ impl Sidebar {
             }
             _ => list,
         });
-        let bleed = cfg!(target_os = "macos") && !narrow && board.columns.is_none();
+        let bleed = cfg!(target_os = "macos") && (!narrow || split) && board.columns.is_none();
         if let Some(copy) = &self.workspace_copy {
             let notice = copy.notice().height(32);
             body.push(if bleed {
@@ -357,7 +479,7 @@ impl Sidebar {
                 notice
             });
         }
-        let pane = if narrow {
+        let pane = if narrow && !split {
             column(body).padding_xy(16, 6)
         } else {
             let mut body = body.into_iter();
@@ -380,6 +502,7 @@ impl Sidebar {
                         content,
                         board.panel(
                             key,
+                            panel::WIDTH,
                             board
                                 .handoff_room
                                 .then(|| self.handoff_section(key, panel::CONTENT))

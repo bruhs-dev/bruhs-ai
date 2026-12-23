@@ -35,6 +35,7 @@ enum Shape {
         end_inset: f64,
         percent: f64,
         right: bool,
+        fit: bool,
         header: f64,
     },
     Rule {
@@ -92,7 +93,7 @@ fn encode(layout: &Paragraph) -> Option<String> {
             padding_y,
             border,
         } => format!(
-            "b,{},{radius},{padding_x},{padding_y},{},{},{},{},{},{}",
+            "b,{},{radius},{padding_x},{padding_y},{},{},{},{},{},{},{}",
             hex(color),
             border.map_or(-1, |c| i64::from(hex(c))),
             layout.inset,
@@ -100,6 +101,7 @@ fn encode(layout: &Paragraph) -> Option<String> {
             layout.inset_percent,
             u8::from(layout.right_aligned),
             layout.header_height,
+            u8::from(layout.fit_background),
         ),
         TextDecoration::Rule { color, gap } => format!("r,{},{gap}", hex(color)),
         TextDecoration::Disclosure {
@@ -153,6 +155,7 @@ fn decode(value: &str) -> Option<Shape> {
                 percent,
                 right,
                 header: float(number()?),
+                fit: number()? == 1,
             })
         }
         "r" => {
@@ -407,6 +410,30 @@ impl Geometry<'_> {
         Some(baseline - font.capHeight() * 0.5)
     }
 
+    fn fitted_end(&self, chars: NSRange, limit: f64, pad: f64) -> f64 {
+        // SAFETY: The range belongs to this layout's storage. No actual range is needed.
+        let glyphs = unsafe {
+            self.layout
+                .glyphRangeForCharacterRange_actualCharacterRange(chars, std::ptr::null_mut())
+        };
+        let mut at = glyphs.location;
+        let mut end: f64 = 0.;
+        while at < glyphs.location + glyphs.length {
+            let mut line = NSRange::new(0, 0);
+            // SAFETY: The index is within the glyph run and line is writable until the call returns.
+            let used = unsafe {
+                self.layout
+                    .lineFragmentUsedRectForGlyphAtIndex_effectiveRange(at, &mut line)
+            };
+            end = end.max(used.origin.x + used.size.width.ceil() + pad);
+            if end >= limit || line.location + line.length <= at {
+                return limit;
+            }
+            at = line.location + line.length;
+        }
+        end
+    }
+
     fn rect(&self, shape: Shape, chars: NSRange) -> Option<(NSRect, f64)> {
         let (first, last, bounds, used) = self.lines(chars)?;
         let padding = self.container.lineFragmentPadding();
@@ -419,6 +446,7 @@ impl Geometry<'_> {
                 end_inset,
                 percent,
                 right,
+                fit,
                 header,
                 ..
             } => {
@@ -428,7 +456,12 @@ impl Geometry<'_> {
                 } else {
                     padding + inset - px
                 };
-                let end = width - padding - end_inset + px;
+                let limit = width - padding - end_inset + px;
+                let end = if fit && !right {
+                    self.fitted_end(chars, limit, px)
+                } else {
+                    limit
+                };
                 let before = style_at(self.storage, chars.location)
                     .map_or(0., |style| style.paragraphSpacingBefore());
                 let top = first.origin.y + (before - header).max(0.) - py;
@@ -837,147 +870,4 @@ pub(super) fn fit(view: &NSTextView, from: usize) -> bool {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn decorations_round_trip_through_the_storage_attribute() {
-        let layout = Paragraph {
-            right_aligned: true,
-            inset: 40,
-            end_inset: 12,
-            inset_percent: 15,
-            decoration: Some(TextDecoration::Background {
-                color: Rgb(47, 41, 34),
-                radius: 14,
-                padding_x: 12,
-                padding_y: 8,
-                border: Some(Rgb(1, 2, 3)),
-            }),
-            ..Paragraph::default()
-        };
-        assert_eq!(
-            decode(&encode(&layout).unwrap()),
-            Some(Shape::Fill {
-                color: Rgb(47, 41, 34),
-                radius: 14.,
-                padding: (12., 8.),
-                border: Some(Rgb(1, 2, 3)),
-                inset: 40.,
-                end_inset: 12.,
-                percent: 15.,
-                right: true,
-                header: 0.,
-            })
-        );
-        let rule = Paragraph {
-            decoration: Some(TextDecoration::Rule {
-                color: Rgb(9, 8, 7),
-                gap: 12,
-            }),
-            ..Paragraph::default()
-        };
-        assert_eq!(
-            decode(&encode(&rule).unwrap()),
-            Some(Shape::Rule {
-                color: Rgb(9, 8, 7),
-                gap: 12.
-            })
-        );
-        let fold = Paragraph {
-            decoration: Some(TextDecoration::Disclosure {
-                color: Rgb(4, 5, 6),
-                gap: 4,
-                size: 12,
-                open: true,
-            }),
-            ..Paragraph::default()
-        };
-        assert_eq!(
-            decode(&encode(&fold).unwrap()),
-            Some(Shape::Disclosure {
-                color: Rgb(4, 5, 6),
-                gap: 4.,
-                size: 12.,
-                open: true,
-            })
-        );
-        static SVG: &[u8] = b"<svg xmlns='http://www.w3.org/2000/svg'/>";
-        let icon = Paragraph {
-            decoration: Some(TextDecoration::Icon {
-                svg: SVG,
-                size: 14,
-                gap: 11,
-            }),
-            ..Paragraph::default()
-        };
-        let encoded = encode(&icon).unwrap();
-        assert_eq!(encode(&icon).unwrap(), encoded, "one registry slot per SVG");
-        let Some(Shape::Icon { index, size, gap }) = decode(&encoded) else {
-            panic!("icon round trip")
-        };
-        assert_eq!((size, gap), (14, 11.));
-        assert!(ICONS.with_borrow(|icons| std::ptr::eq(icons[index], SVG)));
-        assert_eq!(encode(&Paragraph::default()), None);
-    }
-
-    #[test]
-    fn images_round_trip_and_fit_their_box_like_object_fit_contain() {
-        let image =
-            crate::DocumentImage::new(std::sync::Arc::from(&b"macos-image"[..])).expect("image");
-        let layout = Paragraph {
-            inset: 4,
-            end_inset: 8,
-            decoration: Some(TextDecoration::Image {
-                image,
-                height: 360,
-                gap: 6,
-                fill: Some(Rgb(1, 2, 3)),
-            }),
-            ..Paragraph::default()
-        };
-        assert_eq!(
-            decode(&encode(&layout).unwrap()),
-            Some(Shape::Image {
-                index: image.index(),
-                height: 360.,
-                gap: 6.,
-                fill: Some(Rgb(1, 2, 3)),
-                inset: 4.,
-                end_inset: 8.,
-            })
-        );
-        let frame = NSRect::new(NSPoint::new(10., 20.), NSSize::new(400., 360.));
-        let wide = fitted(NSSize::new(800., 400.), frame).expect("wide");
-        assert_eq!(
-            (
-                wide.origin.x,
-                wide.origin.y,
-                wide.size.width,
-                wide.size.height
-            ),
-            (10., 100., 400., 200.)
-        );
-        let small = fitted(NSSize::new(100., 50.), frame).expect("small");
-        assert_eq!(
-            (
-                small.origin.x,
-                small.origin.y,
-                small.size.width,
-                small.size.height
-            ),
-            (10., 100., 400., 200.)
-        );
-        let tall = fitted(NSSize::new(10., 40.), frame).expect("tall");
-        assert_eq!(
-            (
-                tall.origin.x,
-                tall.origin.y,
-                tall.size.width,
-                tall.size.height
-            ),
-            (165., 20., 90., 360.)
-        );
-        assert!(fitted(NSSize::new(0., 10.), frame).is_none());
-    }
-}
+mod tests;

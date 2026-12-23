@@ -631,3 +631,42 @@ fn phone_pairing_guide_grows_and_scrolls_with_accessibility_text() {
         }
     }
 }
+
+#[test]
+fn phone_recovery_keeps_the_pairing_instructions_readable_on_a_narrow_screen() {
+    let mut ui = Session::with_scroll_areas(Paired::new(|| panic!("unexpected list")), 320., 180.);
+    ui.dispatch(Action::Connection(Event::Failed(Failure::Access)));
+    let message = ui.node("error").unwrap();
+    assert_eq!(
+        message.control.name(),
+        "Access changed. Check the pairing on your computer."
+    );
+    assert!(
+        message.bounds.height >= 40.,
+        "pairing instructions have room for only one line"
+    );
+    let Control::Label {
+        style: Some(style), ..
+    } = &message.control
+    else {
+        panic!("unformatted access instructions");
+    };
+    assert!(style.wrap_label);
+    let scroll = ui
+        .scroll_areas()
+        .iter()
+        .find(|s| Some(s.key) == message.scroll)
+        .unwrap();
+    let mut bottom = 0.;
+    for key in ["connections", "error", "computers", "disconnect"] {
+        let node = ui.node(key).unwrap();
+        assert_eq!(node.scroll, Some(scroll.key));
+        assert!(node.bounds.y >= bottom, "overlap above {key}");
+        bottom = node.bounds.y + node.bounds.height;
+        assert!(bottom <= scroll.content_height + 1., "unreachable {key}");
+    }
+    assert!(scroll.content_height > scroll.viewport.height);
+    assert!(ui.take_requests().is_empty());
+    assert!(ui.input("disconnect", Input::Activate));
+    assert!(ui.node("error").is_none());
+}

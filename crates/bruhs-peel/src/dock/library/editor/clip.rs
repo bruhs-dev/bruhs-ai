@@ -1,6 +1,8 @@
 use super::*;
 use peel::input;
 
+mod page;
+
 #[cfg(test)]
 mod tests;
 
@@ -44,7 +46,7 @@ struct Draft {
 pub(super) struct Form {
     original: Option<Arc<SourceClip>>,
     editor_id: u64,
-    record_id: String,
+    pub(super) record_id: String,
     initial_tags: String,
     draft: Draft,
     details: bool,

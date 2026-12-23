@@ -6,7 +6,9 @@ use bruhs_models::{
 use peel::{document, input, TextBuffer, TextSnapshot, TextStyle};
 use std::collections::HashMap;
 
+mod cards;
 mod related;
+mod selection;
 
 #[cfg(test)]
 mod tests;
@@ -71,6 +73,7 @@ impl Section {
                     .width(58),
             ])
             .height(32)
+            .no_shrink()
             .gap(4)
             .center_items(),
         )
@@ -89,6 +92,8 @@ struct Detail {
     text: TextSnapshot,
     has_history: bool,
     has_files: bool,
+    original: Option<Arc<str>>,
+    link_error: Option<&'static str>,
 }
 
 #[derive(Default)]
@@ -96,6 +101,7 @@ pub(super) struct Access {
     pub(super) writable: bool,
     pub(super) files: bool,
     pub(super) ask: bool,
+    pub(super) links: bool,
 }
 
 #[derive(Default)]
@@ -106,8 +112,10 @@ pub(super) struct State {
     documents: Section,
     sources: Section,
     rows: Option<Rows>,
+    compact_rows: Option<Box<Rows>>,
     targets: Vec<Target>,
-    next: u64,
+    pub(super) next: u64,
+    split_visible: std::cell::Cell<bool>,
     detail: Option<Detail>,
     related: Option<related::Panel>,
     trail: Vec<related::Origin>,
@@ -119,6 +127,40 @@ enum Record<'a> {
 }
 
 impl State {
+    pub(super) fn board_position(&self, source: PathBuf) -> BoardPosition {
+        BoardPosition {
+            source,
+            query: self.query.clone(),
+            filter: self.kind,
+            pages: [self.documents.page, self.sources.page],
+            selection: self
+                .detail
+                .as_ref()
+                .map(|d| (d.target.kind, d.target.id.clone())),
+        }
+    }
+    pub(super) fn resume_position(&mut self, mark: BoardPosition) {
+        self.kind = mark.filter;
+        self.query = mark.query;
+        [self.documents.page, self.sources.page] = mark.pages;
+    }
+    #[cfg(target_os = "macos")]
+    pub(super) fn reopen(
+        &mut self,
+        content: Arc<Content>,
+        mut mark: BoardPosition,
+        cx: &mut Context<Action>,
+    ) {
+        let selected = mark.selection.take().map(|(kind, id)| Target { kind, id });
+        self.resume_position(mark);
+        if let Some(index) = self.index_content(content, selected) {
+            if let Some(item) = self.rows.as_ref().and_then(|rows| rows.items().get(index)) {
+                cx.select(LIST, item.id);
+            }
+        }
+        cx.focus(SEARCH);
+    }
+
     pub(super) fn focus_after_edit(&self) -> Key {
         if self.detail.is_some() {
             DETAIL
@@ -156,6 +198,31 @@ impl State {
             Record::Document(doc, _) => editor::Original::Document(Arc::new(doc.clone())),
             Record::Source(source) => editor::Original::Source(Arc::new(source.clone())),
         })
+    }
+
+    pub(super) fn contains_row(&self, id: u64) -> bool {
+        self.rows
+            .as_ref()
+            .is_some_and(|rows| rows.position(id).is_some())
+    }
+
+    pub(super) fn inline_target(&self) -> Option<(Kind, &str)> {
+        let target = &self.detail.as_ref()?.target;
+        self.related
+            .is_none()
+            .then_some((target.kind, target.id.as_str()))
+    }
+
+    pub(super) fn original(&self) -> Option<Arc<str>> {
+        self.detail.as_ref()?.original.clone()
+    }
+
+    pub(super) fn link_error(&self) -> Option<&'static str> {
+        self.detail.as_ref()?.link_error
+    }
+
+    pub(super) fn backlinks(&self, kind: Kind) -> View<Action> {
+        related::button_for(kind)
     }
 
     pub(super) fn agent_prompt(&self) -> Option<String> {
@@ -202,6 +269,11 @@ impl State {
         cx: &mut Context<Action>,
     ) {
         let target = Target { kind, id };
+        if self.detail.as_ref().is_some_and(|d| d.target == target)
+            && self.refresh_hidden(&content, cx)
+        {
+            return;
+        }
         if self.detail.as_ref().is_none_or(|d| d.target != target) {
             self.leave_related();
         }
@@ -220,6 +292,9 @@ impl State {
     }
 
     pub(super) fn load(&mut self, content: Arc<Content>, cx: &mut Context<Action>) {
+        if self.refresh_hidden(&content, cx) {
+            return;
+        }
         let panel = self.related.take();
         let selected = self.detail.take().map(|d| d.target);
         self.select_content(content, selected, cx);
@@ -236,8 +311,16 @@ impl State {
         selected: Option<Target>,
         cx: &mut Context<Action>,
     ) {
+        if let Some(index) = self.index_content(content, selected) {
+            self.open(index, cx);
+        } else {
+            cx.focus(SEARCH);
+        }
+    }
+
+    fn index_content(&mut self, content: Arc<Content>, selected: Option<Target>) -> Option<usize> {
         let Content::Knowledge(data) = content.as_ref() else {
-            return;
+            return None;
         };
         let retain = |kind| {
             selected
@@ -251,13 +334,7 @@ impl State {
             .search(&data.source_index, &self.query, retain(Kind::Sources));
         self.data = Some(content);
         self.refresh();
-        if let Some(index) =
-            selected.and_then(|target| self.targets.iter().position(|t| *t == target))
-        {
-            self.open(index, cx);
-        } else {
-            cx.focus(SEARCH);
-        }
+        selected.and_then(|target| self.targets.iter().position(|t| *t == target))
     }
 
     fn refresh(&mut self) {
@@ -275,14 +352,33 @@ impl State {
             if self.kind != Kind::All && self.kind != kind {
                 continue;
             }
-            for card in index.page(&section.matches, section.page) {
+            for (position, card) in index
+                .page(&section.matches, section.page)
+                .into_iter()
+                .enumerate()
+            {
                 let id = self.next;
                 self.next += 1;
-                items.push(card_item(id, kind, &card));
+                items.push(if cfg!(target_os = "macos") {
+                    cards::item(
+                        id,
+                        kind,
+                        &card,
+                        (position == 0).then_some(section.matches.len()),
+                    )
+                } else {
+                    card_item(id, kind, &card)
+                });
                 self.targets.push(Target { kind, id: card.id });
             }
         }
-        self.rows = Some(Rows::new(items).expect("distinct knowledge row identifiers"));
+        let rows = Rows::new(items).expect("distinct knowledge row identifiers");
+        self.rows = Some(if cfg!(target_os = "macos") {
+            self.compact_rows = Some(Box::new(cards::styled::<true>(rows.clone())));
+            cards::styled::<false>(rows)
+        } else {
+            rows
+        });
     }
 
     fn open(&mut self, index: usize, cx: &mut Context<Action>) {
@@ -296,19 +392,54 @@ impl State {
             return;
         };
         if self.detail.as_ref().is_none_or(|d| d.row != item.id) {
-            let Some((text, has_history, has_files)) = snapshot(data, target) else {
+            let Some(detail) = Detail::render(data, target, item.id) else {
                 return;
             };
-            self.detail = Some(Detail {
-                target: target.clone(),
-                row: item.id,
-                text,
-                has_history,
-                has_files,
-            });
+            self.detail = Some(detail);
         }
         cx.select(LIST, item.id);
         cx.focus(DETAIL);
+    }
+
+    fn current_link(&mut self, url: &Arc<str>) -> Option<&mut Detail> {
+        if self.related.is_some() {
+            return None;
+        }
+        self.detail.as_mut().filter(|detail| {
+            detail
+                .original
+                .as_ref()
+                .is_some_and(|current| Arc::ptr_eq(current, url))
+        })
+    }
+
+    pub(super) fn visit(
+        &mut self,
+        url: Arc<str>,
+        host: &Arc<dyn crate::panel::Backend>,
+        cx: &mut Context<Action>,
+    ) {
+        let Some(detail) = self.current_link(&url) else {
+            return;
+        };
+        let host = host.clone();
+        if cx.submit("knowledge-open", move || {
+            let ok = host.open_preview(&url).is_ok();
+            edit(super::Edit::OriginalOpened(url, ok))
+        }) {
+            detail.link_error = None;
+        } else {
+            cx.announce("A link is already opening.");
+        }
+    }
+
+    pub(super) fn opened(&mut self, url: &Arc<str>, ok: bool, cx: &mut Context<Action>) {
+        if let Some(detail) = self.current_link(url) {
+            detail.link_error = (!ok).then_some("Couldn’t open the original link.");
+            if let Some(message) = detail.link_error {
+                cx.announce(message);
+            }
+        }
     }
 
     pub(super) fn cancel(&self) -> Option<Action> {
@@ -334,7 +465,7 @@ impl State {
                 self.documents
                     .search(&data.document_index, &self.query, None);
                 self.sources.search(&data.source_index, &self.query, None);
-                self.refresh();
+                self.refine(cx);
                 if self.query.is_empty() {
                     cx.focus(SEARCH)
                 }
@@ -343,8 +474,8 @@ impl State {
                 self.leave_related();
                 if self.kind != kind {
                     self.kind = kind;
-                    self.refresh();
-                } else {
+                    self.refine(cx);
+                } else if !self.split_visible.get() {
                     self.detail = None;
                 }
                 cx.focus(SEARCH);
@@ -363,7 +494,7 @@ impl State {
                 }
                 section.page = page;
                 self.leave_related();
-                self.refresh();
+                self.refine(cx);
                 if let Some(index) = self.targets.iter().position(|target| target.kind == kind) {
                     if let Some(item) = self.rows.as_ref().and_then(|rows| rows.items().get(index))
                     {
@@ -385,30 +516,46 @@ impl State {
                 } else if !self.trail.is_empty() {
                     self.return_to_origin(cx);
                 } else if let Some(detail) = self.detail.take() {
-                    cx.select(LIST, detail.row);
-                    cx.focus(LIST);
+                    if self
+                        .rows
+                        .as_ref()
+                        .is_some_and(|rows| rows.position(detail.row).is_some())
+                    {
+                        cx.select(LIST, detail.row);
+                        cx.focus(LIST);
+                    } else {
+                        cx.focus(SEARCH);
+                    }
                 }
             }
         }
     }
 
-    fn filters(&self, sidebar: bool) -> [View<Action>; 3] {
+    pub(super) fn has_detail(&self) -> bool {
+        self.detail.is_some()
+    }
+    pub(super) fn filters(&self, sidebar: bool) -> [View<Action>; 3] {
         let theme = appearance::theme();
-        let docs = self.documents.matches.len();
-        let sources = self.sources.matches.len();
+        let native_sidebar = cfg!(target_os = "macos") && sidebar;
+        let (docs, sources) = match self.data.as_deref() {
+            Some(Content::Knowledge(data)) if native_sidebar => {
+                (data.documents.len(), data.sources.len())
+            }
+            _ => (self.documents.matches.len(), self.sources.matches.len()),
+        };
         Kind::ALL.map(|kind| {
             let (key, icon, count) = match kind {
                 Kind::All => ("knowledge-all", icons::BOOK_OPEN, docs + sources),
                 Kind::Documents => ("knowledge-documents", icons::FILE_TEXT, docs),
                 Kind::Sources => ("knowledge-sources", icons::BOOKMARK, sources),
             };
-            let title = if sidebar {
+            let title = if sidebar && !native_sidebar {
                 format!("{}   {count}", kind.label())
             } else {
                 kind.label().to_owned()
             };
-            let control = button(key, title, change(Edit::Filter(kind)))
-                .height(32)
+            let control = button(key, &title, change(Edit::Filter(kind)))
+                .height(if native_sidebar { 36 } else { 32 })
                 .radio_group("knowledge-kind-filter", kind == self.kind)
                 .control_style(ControlStyle {
                     text: if sidebar {
@@ -416,6 +563,17 @@ impl State {
                     } else {
                         appearance::small_action()
                     },
+                    accessibility_label: (native_sidebar && count > 0)
+                        .then(|| format!("{title}, {count}")),
+                    trailing_caption: (native_sidebar && count > 0).then(|| {
+                        (
+                            count.to_string(),
+                            TextStyle {
+                                size: 12,
+                                ..theme.secondary
+                            },
+                        )
+                    }),
                     leading: sidebar,
                     centered: !sidebar,
                     svg: sidebar.then(|| appearance::icon(icon, "").bytes),
@@ -437,14 +595,50 @@ impl State {
             .padding(8)
     }
 
+    fn search_field(&self) -> View<Action> {
+        input(SEARCH, "Search knowledge or #tag", &self.query, |text| {
+            change(Edit::Query(text))
+        })
+        .navigates(LIST)
+        .height(34)
+    }
+
+    fn match_count(&self) -> String {
+        let count = |n: usize, noun: &str| format!("{n} {noun}{}", if n == 1 { "" } else { "s" });
+        let documents = count(self.documents.matches.len(), "document");
+        let sources = count(self.sources.matches.len(), "source");
+        match self.kind {
+            Kind::All => format!("{documents} · {sources}"),
+            Kind::Documents => documents,
+            Kind::Sources => sources,
+        }
+    }
+
+    fn append_pagers(&self, views: &mut Vec<View<Action>>) {
+        if self.kind != Kind::Sources {
+            views.extend(self.documents.pager(
+                Kind::Documents,
+                [
+                    "knowledge-document-prev",
+                    "knowledge-document-page",
+                    "knowledge-document-next",
+                ],
+            ));
+        }
+        if self.kind != Kind::Documents {
+            views.extend(self.sources.pager(
+                Kind::Sources,
+                [
+                    "knowledge-source-prev",
+                    "knowledge-source-page",
+                    "knowledge-source-next",
+                ],
+            ));
+        }
+    }
+
     fn browse(&self, with_sidebar: bool, writable: bool) -> View<Action> {
-        let mut views = vec![
-            input(SEARCH, "Search knowledge or #tag", &self.query, |text| {
-                change(Edit::Query(text))
-            })
-            .navigates(LIST)
-            .height(34),
-        ];
+        let mut views = vec![self.search_field()];
         if writable {
             views.push(
                 row([
@@ -459,17 +653,8 @@ impl State {
             views.push(row(self.filters(false)).gap(4).height(32));
         }
         if !self.query.trim().is_empty() {
-            let count =
-                |n: usize, noun: &str| format!("{n} {noun}{}", if n == 1 { "" } else { "s" });
-            let documents = count(self.documents.matches.len(), "document");
-            let sources = count(self.sources.matches.len(), "source");
-            let total = match self.kind {
-                Kind::All => format!("{documents} · {sources}"),
-                Kind::Documents => documents,
-                Kind::Sources => sources,
-            };
             views.push(
-                label("knowledge-match-count", total)
+                label("knowledge-match-count", self.match_count())
                     .height(20)
                     .control_style(ControlStyle {
                         text: appearance::small_label(),
@@ -487,26 +672,7 @@ impl State {
             } else {
                 list
             });
-            if self.kind != Kind::Sources {
-                views.extend(self.documents.pager(
-                    Kind::Documents,
-                    [
-                        "knowledge-document-prev",
-                        "knowledge-document-page",
-                        "knowledge-document-next",
-                    ],
-                ));
-            }
-            if self.kind != Kind::Documents {
-                views.extend(self.sources.pager(
-                    Kind::Sources,
-                    [
-                        "knowledge-source-prev",
-                        "knowledge-source-page",
-                        "knowledge-source-next",
-                    ],
-                ));
-            }
+            self.append_pagers(&mut views);
         } else {
             let message = if !self.query.trim().is_empty() {
                 "No matching documents or sources"
@@ -575,6 +741,19 @@ impl State {
         let commands = row(std::iter::once(
             button("knowledge-ask", "Ask agent", edit(super::Edit::Ask)).enabled(access.ask),
         )
+        .chain(
+            selected
+                .original
+                .as_ref()
+                .filter(|_| access.links)
+                .map(|url| {
+                    button(
+                        "knowledge-original",
+                        "Open original",
+                        edit(super::Edit::VisitOriginal(url.clone())),
+                    )
+                }),
+        )
         .chain((tools && access.files).then(|| {
             button(
                 "knowledge-files",
@@ -592,10 +771,16 @@ impl State {
         })))
         .height(32)
         .gap(6);
-        let reader = column(std::iter::once(header).chain(actions).chain([
-            commands,
-            document(DETAIL, "Knowledge details", selected.text.clone()),
-        ]))
+        let error = selected
+            .link_error
+            .map(|message| label("knowledge-open-error", message).height(24));
+        let reader = column(
+            std::iter::once(header)
+                .chain(actions)
+                .chain([commands])
+                .chain(error)
+                .chain([document(DETAIL, "Knowledge details", selected.text.clone())]),
+        )
         .gap(6);
         self.split(width, with_sidebar, writable, reader)
     }
@@ -607,8 +792,15 @@ impl State {
         writable: bool,
         reader: View<Action>,
     ) -> View<Action> {
-        if width >= 660. {
-            row([self.browse(with_sidebar, writable).width(320), reader]).gap(16)
+        let split = width >= 660.;
+        self.split_visible
+            .set(cfg!(target_os = "macos") && split && self.related.is_none());
+        if split {
+            if cfg!(target_os = "macos") {
+                row([self.browser_column(with_sidebar), reader]).gap(16)
+            } else {
+                row([self.browse(with_sidebar, writable).width(320), reader]).gap(16)
+            }
         } else {
             reader
         }

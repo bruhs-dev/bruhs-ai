@@ -452,7 +452,7 @@ fn patch(bytes: &[u8], changes: &Changes, written: u64) -> serde_json::Result<Ve
     if let Some(prefs) = &changes.scheduling {
         add(
             "scheduling_preferences",
-            scheduling_bytes(fields.get("scheduling_preferences").copied(), prefs)?,
+            agenda::scheduling_bytes(fields.get("scheduling_preferences").copied(), prefs)?,
         );
     }
     if let Some(rules) = &changes.shortcuts {
@@ -759,53 +759,6 @@ struct RecordEdit {
     id: String,
     value: Option<Box<RawValue>>,
     append: bool,
-}
-
-fn scheduling_bytes(
-    raw: Option<&RawValue>,
-    prefs: &bruhs_models::SchedulingPreferences,
-) -> serde_json::Result<Vec<u8>> {
-    use serde_json::value::to_raw_value;
-    type Object = std::collections::BTreeMap<String, Box<RawValue>>;
-    let Some(raw) = raw else {
-        return serde_json::to_vec(prefs);
-    };
-    let mut fields: Object = serde_json::from_str(raw.get())?;
-    let field = |key: &str| {
-        fields.get(key).map(|v| v.get()).ok_or_else(|| {
-            <serde_json::Error as serde::de::Error>::custom("Missing scheduling field")
-        })
-    };
-    let mut focus: Object = serde_json::from_str(field("focus")?)?;
-    let mut rules: Vec<Box<RawValue>> = serde_json::from_str(field("availability")?)?;
-    let mut links: Vec<Box<RawValue>> = serde_json::from_str(field("links")?)?;
-    if let Some(new) = prefs
-        .links
-        .len()
-        .checked_sub(links.len())
-        .filter(|&n| n > 0)
-    {
-        let mut inserted = prefs.links[..new]
-            .iter()
-            .map(to_raw_value)
-            .collect::<serde_json::Result<Vec<_>>>()?;
-        inserted.append(&mut links);
-        fields.insert("links".into(), to_raw_value(&inserted)?);
-    }
-    if let Some(rule) = prefs.availability.first() {
-        let current = rules.first_mut().ok_or_else(|| {
-            <serde_json::Error as serde::de::Error>::custom("Missing working hours")
-        })?;
-        let mut first: Object = serde_json::from_str(current.get())?;
-        first.insert("start_minute".into(), to_raw_value(&rule.start_minute)?);
-        first.insert("end_minute".into(), to_raw_value(&rule.end_minute)?);
-        *current = to_raw_value(&first)?;
-        fields.insert("availability".into(), to_raw_value(&rules)?);
-    }
-    focus.insert("enabled".into(), to_raw_value(&prefs.focus.enabled)?);
-    fields.insert("focus".into(), to_raw_value(&focus)?);
-    fields.insert("updated_at_ms".into(), to_raw_value(&prefs.updated_at_ms)?);
-    serde_json::to_vec(&fields)
 }
 
 fn remove_by_id(

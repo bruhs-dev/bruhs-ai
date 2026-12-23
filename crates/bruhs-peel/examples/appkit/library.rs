@@ -35,7 +35,7 @@ pub(super) fn navigate(window: &objc2_app_kit::NSWindow, destination: &str) {
 }
 
 pub fn run(probe: Probe) -> std::io::Result<()> {
-    let root = bruhs_os::temp::tempdir()?;
+    let root = std::sync::Arc::new(bruhs_os::temp::tempdir()?);
     let source = root.path().join("saved.json");
     let mut saved = serde_json::json!({
         "threads": [],
@@ -62,7 +62,11 @@ pub fn run(probe: Probe) -> std::io::Result<()> {
     }
     let bytes = serde_json::to_vec(&saved)?;
     fs::write(&source, &bytes)?;
-    let files = FileStore::new(|_, _| unreachable!(), |_| false);
+    let workspace = root.clone();
+    let files = FileStore::new(
+        move |_, _| unreachable!("unexpected file write in {}", workspace.path().display()),
+        |_| false,
+    );
     let services = DesktopServices::from(files);
     let services = if probe == Probe::Licenses {
         services.with_about(bruhs_peel::chat::About {
@@ -212,7 +216,7 @@ pub fn run(probe: Probe) -> std::io::Result<()> {
                 begin_revision,
                 move || {
                     wait(
-                        "knowledge-edit",
+                        "knowledge-body",
                         Instant::now(),
                         check_revision,
                         move || {
@@ -272,7 +276,10 @@ fn wait(key: &'static str, start: Instant, step: fn(), done: impl FnOnce() + Sen
     DispatchQueue::main()
         .after(delay, move || {
             let window = test_window();
-            if find_control(&window, key).is_none() && start.elapsed() < Duration::from_secs(5) {
+            if (find_control(&window, key).is_none()
+                || find_control(&window, "knowledge-saving").is_some())
+                && start.elapsed() < Duration::from_secs(5)
+            {
                 return wait(key, start, step, done);
             }
             let ok = std::panic::catch_unwind(step).is_ok();
@@ -347,15 +354,6 @@ fn begin_revision() {
     assert!(window.makeFirstResponder(Some(&rows)));
     send_key(&window, "\u{f729}", 115, Mod::Function);
     enter(&window);
-    let selected = control(&window, "knowledge-detail")
-        .downcast::<NSTextView>()
-        .expect("selected document");
-    assert!(
-        selected.string().to_string().contains("Orchard notes"),
-        "wrong detail: {}",
-        selected.string()
-    );
-    press(&window, "knowledge-edit");
     let title = control(&window, "knowledge-title")
         .downcast::<NSTextField>()
         .expect("document title");
@@ -410,7 +408,7 @@ fn begin_revision() {
 
 fn check_revision() {
     let window = test_window();
-    let detail = control(&window, "knowledge-detail")
+    let detail = control(&window, "knowledge-body")
         .downcast::<NSTextView>()
         .expect("document detail");
     assert!(detail.string().to_string().contains(REVISED));
@@ -440,8 +438,11 @@ fn check_revision() {
     assert_eq!(cited.numberOfRows(), 1);
     press(&window, "knowledge-cancel");
     press(&window, "knowledge-discard");
-    let restored_detail = control(&window, "knowledge-detail");
-    assert!(window.firstResponder().as_deref() == Some(&*restored_detail));
+    assert!(control(&window, "knowledge-title")
+        .downcast::<NSTextField>()
+        .expect("document title")
+        .currentEditor()
+        .is_some());
     press(&window, "knowledge-links");
 }
 
@@ -463,18 +464,19 @@ fn check_links() {
     assert_eq!(linked.numberOfRows(), 1);
     press(&window, "knowledge-cancel");
     press(&window, "knowledge-discard");
-    press(&window, "knowledge-edit");
     let body = control(&window, "knowledge-body")
         .downcast::<NSTextView>()
         .expect("reopened editor");
     assert_eq!(body.string().to_string(), REVISED);
-    press(&window, "knowledge-cancel");
     press(&window, "knowledge-delete");
     let cancel = control(&window, "knowledge-cancel");
     assert!(window.firstResponder().as_deref() == Some(&*cancel));
     send_key(&window, "\u{1b}", 53, Mod::empty());
-    let detail = control(&window, "knowledge-detail");
-    assert!(window.firstResponder().as_deref() == Some(&*detail));
+    assert!(control(&window, "knowledge-title")
+        .downcast::<NSTextField>()
+        .expect("document title")
+        .currentEditor()
+        .is_some());
     press(&window, "knowledge-ask");
     let restored = draft(&window);
     assert!(window.firstResponder().as_deref() == Some(&*restored));

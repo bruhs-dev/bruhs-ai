@@ -100,6 +100,11 @@ impl Sidebar {
                 )),
                 ..Default::default()
             });
+        let model = if cfg!(target_os = "macos") {
+            model.button_binding(&self.models.opener)
+        } else {
+            model
+        };
         controls.push(chip(model));
         if let Some(effort) = effort {
             controls.push(chip(
@@ -127,11 +132,49 @@ const RAIL_WIDTH: u16 = if cfg!(any(target_os = "macos", target_os = "ios")) {
 } else {
     132
 };
-const SETTINGS_WIDTH: u16 = 210;
+const SETTINGS_WIDTH: u16 = if cfg!(target_os = "macos") { 192 } else { 210 };
 const PANEL_GAP: u16 = 8;
 const DIALOG_PADDING: u16 = 12;
 
 impl Models {
+    pub(crate) fn opener(&self) -> Option<peel::ButtonBinding> {
+        (cfg!(target_os = "macos") && self.is_open()).then(|| self.opener.clone())
+    }
+
+    pub(crate) fn reanchor(&mut self, opener: Option<(peel::Key, Rect)>) {
+        if let Some(picker) = &mut self.picker {
+            picker.anchor = opener.map(|(_, bounds)| bounds);
+        }
+    }
+
+    fn placement(bounds: Rect, anchor: Option<Rect>, preferred: f64) -> Rect {
+        let width = (bounds.width - 24.).clamp(0., preferred);
+        let height = (bounds.height - 36.).clamp(0., 440.);
+        let centered = Rect {
+            x: (bounds.width - width) / 2.,
+            y: (bounds.height - height) / 2.,
+            width,
+            height,
+        };
+        let Some(button) = anchor else {
+            return centered;
+        };
+        let top = 54.;
+        let bottom = (button.y - 9.).min(bounds.height - 12.);
+        let room = bottom - top;
+        let minimum = if width < preferred { 356. } else { 264. };
+        if room < minimum || width < 320. {
+            return centered;
+        }
+        let height = room.min(390.);
+        Rect {
+            x: (button.x + button.width - width).clamp(12., (bounds.width - width - 12.).max(12.)),
+            y: bottom - height,
+            width,
+            height,
+        }
+    }
+
     pub(crate) fn dialog(&self, bounds: Rect) -> Option<Dialog<Action>> {
         let picker = self.picker.as_ref()?;
         let rail = if picker.tabs.items().is_empty() {
@@ -147,9 +190,14 @@ impl Models {
         let needed = picker.inline.as_ref().map_or(0., |inline| {
             inline.min_width + rail + f64::from(2 * DIALOG_PADDING)
         });
-        let width = (bounds.width - 24.).clamp(0., (needed + settings).max(610.));
+        let minimum = if cfg!(target_os = "macos") {
+            552.
+        } else {
+            610.
+        };
+        let placement = Self::placement(bounds, picker.anchor, (needed + settings).max(minimum));
+        let width = placement.width;
         let stacked = width < 510. || width < needed + settings;
-        let height = (bounds.height - 36.).clamp(0., 440.);
         let close = Action::Model(Event::Close);
         let query = input(
             "model-query",
@@ -237,12 +285,7 @@ impl Models {
         .enabled(picker.catalog.is_some())
         .width(110);
         Some(Dialog {
-            bounds: Rect {
-                x: (bounds.width - width) / 2.,
-                y: (bounds.height - height) / 2.,
-                width,
-                height,
-            },
+            bounds: placement,
             dismiss: close.clone(),
             body: column([
                 row([

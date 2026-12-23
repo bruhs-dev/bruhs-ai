@@ -1,7 +1,58 @@
-use super::{App, Control, Node, Session};
+use super::{App, Control, Node, Rect, Session};
 
 impl<M: App> Session<M> {
+    pub(crate) fn begin_resize(
+        &mut self,
+        width: f64,
+        height: f64,
+        full_screen: bool,
+    ) -> Option<crate::ButtonBinding> {
+        let bounds = Rect {
+            width: width.max(0.),
+            height: height.max(0.),
+            ..Rect::default()
+        };
+        let transition = full_screen != self.full_screen;
+        self.full_screen = full_screen;
+        if transition {
+            if let Some(bar) = self.title_bar {
+                self.model
+                    .set_title_bar_inset(if full_screen { 0 } else { bar.leading });
+            }
+        }
+        if bounds != self.bounds || (transition && self.title_bar.is_some()) {
+            self.bounds = bounds;
+            let anchor = self
+                .dialog
+                .as_ref()
+                .and_then(|_| self.model.dialog_anchor());
+            self.commit_layer(anchor.is_none());
+            return anchor;
+        }
+        None
+    }
+
+    pub(crate) fn finish_resize(&mut self, binding: &crate::ButtonBinding) {
+        let mut matching = self
+            .nodes
+            .iter()
+            .filter(|n| n.control.button_binding() == Some(binding));
+        let opener = matching.next().and_then(|node| {
+            if matching.next().is_some() {
+                return None;
+            }
+            self.window_rect(node.scroll, node.bounds)
+                .map(|rect| (node.key, rect))
+        });
+        self.model.reanchor_dialog(opener);
+        self.commit();
+    }
+
     pub(crate) fn commit(&mut self) {
+        self.commit_layer(true);
+    }
+
+    fn commit_layer(&mut self, foreground: bool) {
         #[cfg(all(feature = "native", target_os = "macos"))]
         let _anchor = crate::edit::measure::Anchor::enter(self.editor_anchor);
         self.model.prepare_view(self.bounds);
@@ -11,7 +62,11 @@ impl<M: App> Session<M> {
                 selections.entry(key).or_insert((id, true));
             }
         }
-        let dialog = self.model.dialog(self.bounds);
+        let dialog = if foreground {
+            self.model.dialog(self.bounds)
+        } else {
+            None
+        };
         if self.dialog.is_some() != dialog.is_some() {
             if dialog.is_some() {
                 self.covered_selections.extend(
@@ -167,12 +222,12 @@ impl<M: App> Session<M> {
         );
         self.input_styles.finish();
         let areas = scrolls.as_deref().unwrap_or_default();
-        self.scroll_offsets.retain(|key, offset| {
+        self.scroll_offsets.retain(|key, (horizontal, offset)| {
             let Some(area) = areas.iter().find(|area| area.key == *key) else {
                 return false;
             };
-            *offset = offset.min((area.content_height - area.viewport.height).max(0.));
-            true
+            *offset = offset.min(area.limit());
+            *horizontal == area.horizontal()
         });
         self.scrolls = scrolls;
         self.viewports = viewports;

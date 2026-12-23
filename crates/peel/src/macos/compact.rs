@@ -1,7 +1,7 @@
 use super::*;
 use crate::CompactPanel;
 use dispatch2::{DispatchQueue, DispatchTime};
-use std::time::Duration;
+use std::{sync::Arc, time::Duration};
 
 const WIDTH: f64 = 280.;
 const HEIGHT: f64 = 52.;
@@ -127,7 +127,6 @@ impl Window {
 #[derive(Default)]
 pub(super) struct State {
     shown: Option<Panel>,
-    scheduled: bool,
 }
 
 struct Panel {
@@ -138,6 +137,7 @@ struct Panel {
     _targets: [Retained<Target>; 2],
     descriptor: CompactPanel,
     minimized: bool,
+    lifetime: Arc<()>,
 }
 
 fn rect(x: f64, y: f64, w: f64, h: f64) -> NSRect {
@@ -281,6 +281,7 @@ impl Panel {
             _targets: [expand_target, action_target],
             descriptor: d,
             minimized,
+            lifetime: Arc::new(()),
         };
         panel.update(d);
         panel.time();
@@ -307,31 +308,36 @@ impl Panel {
     }
 }
 
-impl State {
-    fn schedule(&mut self) {
-        if !self.scheduled && self.shown.is_some() {
-            self.scheduled = true;
-            DispatchQueue::main()
-                .after(
-                    DispatchTime::try_from(Duration::from_secs(1)).expect("one second"),
-                    || {
+impl Panel {
+    fn schedule(&self) {
+        let lifetime = Arc::downgrade(&self.lifetime);
+        DispatchQueue::main()
+            .after(
+                DispatchTime::try_from(Duration::from_secs(1)).expect("one second"),
+                move || {
+                    if lifetime.upgrade().is_some() {
                         send(Event::CompactTick);
-                    },
-                )
-                .expect("compact clock");
-        }
+                    }
+                },
+            )
+            .expect("compact clock");
     }
-    pub(super) fn tick(&mut self, owner: &NSWindow) -> bool {
-        self.scheduled = false;
+}
+
+impl State {
+    pub(super) fn tick(&self, owner: &NSWindow) -> bool {
         if let Some(panel) = &self.shown {
             if panel.minimized && !owner.isMiniaturized() {
                 let key = panel.descriptor.expand;
+                let lifetime = Arc::downgrade(&panel.lifetime);
                 DispatchQueue::main().exec_async(move || {
-                    send(Event::Input(key, Input::Activate));
+                    if lifetime.upgrade().is_some() {
+                        send(Event::Input(key, Input::Activate));
+                    }
                 });
             } else {
                 panel.time();
-                self.schedule();
+                panel.schedule();
             }
         }
         true
@@ -349,8 +355,9 @@ impl State {
                         panel.update(d);
                     }
                 } else {
-                    self.shown = Some(Panel::new(owner, d, theme));
-                    self.schedule();
+                    let panel = Panel::new(owner, d, theme);
+                    panel.schedule();
+                    self.shown = Some(panel);
                 }
             }
             None => {

@@ -3,13 +3,20 @@ use bruhs_models::{reactive::*, AutomationState, EpochMs};
 use peel::TextSnapshot;
 use std::sync::Arc;
 mod service;
+mod threads;
 pub use service::AutomationHost;
 #[cfg(target_os = "macos")]
 pub use service::{ComputerFeed, FeedConnector, ScreenUpdate};
 use service::{Data, Intent};
+mod branches;
+mod checkout;
+mod conversation;
+mod destination;
 mod editor;
 use editor::{Editor, Field, Timing};
+mod cards;
 mod record;
+mod scheduled;
 mod view;
 
 pub(super) const READ: Key = "automation-read";
@@ -33,18 +40,28 @@ pub(crate) enum Edit {
     Loaded(Arc<Data>),
     Tab(Tab),
     Open(u64),
+    Row(u64, Key),
     Back,
     History,
     Runs(String, Result<Arc<[ReactiveRun]>, String>),
     New,
     Modify,
     Toggle,
+    Run,
+    Delete,
+    Conversation(conversation::Change),
     Models(u64, Result<Arc<Vec<String>>, String>),
     Field(Field, String),
     Timing(Timing),
+    Day(u8),
+    Branch(branches::Change),
+    Thread(threads::Change),
+    Workspace(checkout::Change),
+    ChooseDestination,
+    SetDestination(u64),
     NextModel,
     Review,
-    Confirm,
+    Confirm(u64),
     Saved(u64, Result<Arc<ReactiveSnapshot>, String>),
     Cancel,
     Discard,
@@ -62,6 +79,8 @@ pub(crate) struct Automations {
     loading: bool,
     tab: Tab,
     rows: Rows,
+    scheduled_cards: Option<Box<cards::Cards>>,
+    from_list: bool,
     targets: Vec<usize>,
     first: u64,
     active: Option<usize>,
@@ -70,13 +89,18 @@ pub(crate) struct Automations {
     fetching: bool,
     error: Option<String>,
     editor: Option<Editor>,
+    conversations: conversation::Conversations,
+    pub(crate) linked: Option<Box<crate::projects::links::Page>>,
     sequence: u64,
 }
 
 impl Automations {
     pub(super) fn cancel(&self) -> Option<Action> {
+        if let Some(back) = self.conversations.back() {
+            return Some(back);
+        }
         self.active.map(|_| {
-            edit(if self.history {
+            edit(if self.history && !self.from_list {
                 Edit::History
             } else {
                 Edit::Back
@@ -84,7 +108,17 @@ impl Automations {
         })
     }
     pub(super) fn editing(&self) -> bool {
-        self.editor.is_some()
+        self.editor.is_some() || self.linked.is_some()
+    }
+
+    pub(crate) fn offers_linked_tasks(&self) -> bool {
+        self.tab == Tab::Scheduled
+            && self.host.is_some()
+            && self.routine.is_none()
+            && self.editor.is_none()
+            && self.active.is_none()
+            && !self.loading
+            && !self.conversations.visible()
     }
     fn task(&self) -> Option<AutomationSetup> {
         let snapshot = self.data.remote.as_ref()?;
@@ -96,12 +130,15 @@ impl Automations {
         self.tab = tab;
         self.active = None;
         self.history = false;
+        self.from_list = false;
         self.fetching = false;
         self.error = None;
         self.detail = (tab == Tab::Grants && self.data.local_loaded)
             .then(|| record::grants(&self.data.local));
         self.first += self.targets.len() as u64 + 1;
         self.targets.clear();
+        let scheduled =
+            cfg!(target_os = "macos") && tab == Tab::Scheduled && self.routine.is_none();
         let mut rows = Vec::new();
         if tab == Tab::Local {
             for (i, w) in self.data.local.workflows.iter().enumerate() {
@@ -126,16 +163,26 @@ impl Automations {
                     {
                         continue;
                     }
-                    rows.push(
-                        Item::new(self.first + rows.len() as u64, task.title())
+                    let key = self.first + rows.len() as u64;
+                    rows.push(if scheduled {
+                        scheduled::item(key, &task, snapshot)
+                    } else {
+                        Item::new(key, task.title())
                             .detail(record::schedule(&task.source.kind))
-                            .trailing(if task.enabled() { "Active" } else { "Paused" }),
-                    );
+                            .trailing(if task.enabled() { "Active" } else { "Paused" })
+                    });
                     self.targets.push(i);
                 }
             }
         }
-        self.rows = view::rows(rows);
+        self.scheduled_cards = None;
+        if scheduled {
+            let switches = Rows::new(rows).expect("unique scheduled task rows");
+            self.rows = scheduled::read_only(&switches);
+            self.scheduled_cards = Some(Box::new(cards::Cards::new(switches)));
+        } else {
+            self.rows = view::rows(rows);
+        }
         if !self.targets.is_empty() {
             cx.select(LIST, self.first);
         }
@@ -160,7 +207,7 @@ impl Automations {
                 }
                 record::history(&task, &snapshot.runs)
             } else {
-                record::task(snapshot, &task, false)
+                record::task(snapshot, &task, None, None)
             });
         }
         cx.focus(if history {
@@ -174,36 +221,81 @@ impl Automations {
         let Some(form) = self.editor.take() else {
             return;
         };
+        if std::mem::take(&mut self.from_list) {
+            if let Some(index) = self.active.take() {
+                self.focus_task(index, cx);
+                return;
+            }
+        }
         cx.focus(if form.new {
             "automation-new"
         } else if matches!(form.plan, Some(Intent::Toggle(_))) {
             "automation-toggle"
+        } else if matches!(form.plan, Some(Intent::Run(_))) {
+            "automation-run"
+        } else if matches!(form.plan, Some(Intent::Delete)) {
+            "automation-delete"
         } else {
             "automation-edit"
         });
     }
     fn form_event(&mut self, event: Edit, cx: &mut Context<Action>) {
         let Some(form) = &mut self.editor else { return };
+        if !matches!(event, Edit::Models(..)) {
+            if form.thread_picker.is_some() || matches!(event, Edit::Thread(_)) {
+                return self.thread_event(event, cx);
+            }
+            if form.choosing_destination {
+                form.destination_event(event, cx);
+                return;
+            }
+            if form.branches.is_some() || matches!(event, Edit::Branch(_)) {
+                return self.branch_event(event, cx);
+            }
+        }
         if let Edit::Saved(id, result) = event {
             if form.id != id || !form.saving {
                 return;
             }
             form.saving = false;
             match result {
-                Err(error) => form.error = Some(error),
+                Err(error) => {
+                    if matches!(form.plan, Some(Intent::Run(_) | Intent::Delete)) {
+                        cx.announce(&error);
+                    }
+                    form.error = Some(error);
+                }
                 Ok(snapshot) => {
+                    if let Some(Intent::Run(run_id)) = &form.plan {
+                        if let Some(run) = snapshot.runs.iter().find(|r| &r.id == run_id) {
+                            cx.announce(&format!("Manual run. {}", run_label(run.status)));
+                        }
+                    }
                     let id = &form.original.subscription.id;
                     let index = snapshot.subscriptions.iter().position(|sub| sub.id == *id);
                     self.editor = None;
                     self.data = Arc::new(Data {
+                        zone: self.data.zone.clone(),
                         local: self.data.local.clone(),
                         local_loaded: self.data.local_loaded,
                         remote: Some(Arc::unwrap_or_clone(snapshot)),
                         error: self.data.error.clone(),
                     });
+                    let from_list = self.from_list;
                     self.browse(self.tab, cx);
                     if let Some(index) = index {
-                        self.open(index, false, cx);
+                        if from_list {
+                            self.focus_task(index, cx);
+                        } else {
+                            self.open(index, false, cx);
+                        }
+                    } else {
+                        cx.announce("Scheduled task deleted.");
+                        cx.focus(if self.targets.is_empty() {
+                            "automation-new"
+                        } else {
+                            LIST
+                        });
                     }
                 }
             }
@@ -226,7 +318,7 @@ impl Automations {
                 }
             }
             Edit::Cancel => {
-                if matches!(form.plan, Some(Intent::Save(_))) {
+                if matches!(form.plan, Some(Intent::Save(..))) {
                     form.plan = None;
                     form.error = None;
                     cx.focus("automation-title");
@@ -242,7 +334,7 @@ impl Automations {
             }
             Edit::Discard if form.discard => self.close_editor(cx),
             _ if form.discard => {}
-            Edit::Confirm => {
+            Edit::Confirm(review) if review == form.id => {
                 let (Some(intent), Some(host)) = (form.plan.clone(), self.host.clone()) else {
                     return;
                 };
@@ -263,13 +355,24 @@ impl Automations {
             }
             _ if form.plan.is_some() => {}
             Edit::Field(field, text) => form.change(field, text),
+            Edit::Day(day) if form.timing == Timing::Daily && (1..=7).contains(&day) => {
+                form.toggle_day(day)
+            }
             Edit::Timing(timing) => {
+                if timing == Timing::Once && form.instant.is_none() {
+                    form.seed_once();
+                }
                 form.dirty |= form.timing != timing;
                 form.timing = timing;
                 form.error = None;
                 if timing != Timing::Keep {
                     cx.focus("automation-time");
                 }
+            }
+            Edit::Workspace(action) => form.change_workspace(action),
+            Edit::ChooseDestination if form.can_change_destination => {
+                form.choosing_destination = true;
+                cx.focus(destination::LIST);
             }
             Edit::NextModel => form.next_model(),
             Edit::Review => match form.build() {
@@ -322,6 +425,7 @@ impl Sidebar {
         self.load_automations(cx);
     }
     pub(super) fn load_automations(&mut self, cx: &mut Context<Action>) {
+        self.dock.automations.leave_conversation(cx);
         let routine = self.dock.automations.routine.clone();
         let path = if routine.is_some() {
             None
@@ -351,11 +455,32 @@ impl Sidebar {
         });
     }
     pub(super) fn automation_event(&mut self, event: Edit, cx: &mut Context<Action>) {
+        if self.dock.automations.linked.is_some() {
+            return;
+        }
+        if let Edit::Conversation(ref change) = event {
+            if self.dock.automations.returned(change, cx) {
+                return;
+            }
+        }
         let routine = self.dock.page == Page::Crew
             && self.dock.crew.routine_agent().is_some()
             && self.dock.crew.routine_agent() == self.dock.automations.routine.as_ref();
         if self.dock.page != Page::Automations && !routine {
             return;
+        }
+        if let Edit::Conversation(change) = event {
+            if !routine {
+                self.scheduled_chat(change, cx);
+            }
+            return;
+        }
+        if self.dock.automations.conversations.visible() {
+            if matches!(event, Edit::Tab(_)) {
+                self.dock.automations.leave_conversation(cx);
+            } else {
+                return;
+            }
         }
         let writable =
             self.can_change_automations() && (!routine || self.dock.crew.routines_writable());
@@ -374,6 +499,14 @@ impl Sidebar {
             }
             return;
         }
+        let event = if let Edit::Row(key, command) = event {
+            let Some(change) = page.scheduled_action(key, command, writable, cx) else {
+                return;
+            };
+            change
+        } else {
+            event
+        };
         match event {
             Edit::Loaded(data) if page.loading => {
                 page.loading = false;
@@ -400,19 +533,15 @@ impl Sidebar {
                     page.open(index, false, cx);
                 }
             }
-            Edit::Back if page.active.is_some() => {
-                let index = page.active.take();
-                let row = page
-                    .targets
-                    .iter()
-                    .position(|i| Some(*i) == index)
-                    .unwrap_or_default();
-                page.browse(page.tab, cx);
-                cx.select(LIST, page.first + row as u64);
-                cx.focus(LIST);
+            Edit::Back => {
+                if let Some(index) = page.active {
+                    page.browse(page.tab, cx);
+                    page.focus_task(index, cx);
+                }
             }
             Edit::History => {
                 if let Some(index) = page.active {
+                    page.from_list = false;
                     page.open(index, !page.history, cx);
                 }
             }
@@ -425,7 +554,7 @@ impl Sidebar {
                     }
                 }
             }
-            Edit::New | Edit::Modify | Edit::Toggle
+            Edit::New | Edit::Modify | Edit::Toggle | Edit::Run | Edit::Delete
                 if writable && page.tab == Tab::Scheduled && !page.history =>
             {
                 let (Some(snapshot), Some(host)) = (&page.data.remote, page.host.clone()) else {
@@ -433,6 +562,16 @@ impl Sidebar {
                 };
                 let task = page.task();
                 if matches!(event, Edit::New) != task.is_none() {
+                    return;
+                }
+                if matches!(event, Edit::Delete)
+                    && (routine || !task.as_ref().is_some_and(service::can_delete))
+                {
+                    return;
+                }
+                if matches!(event, Edit::Run)
+                    && (routine || !task.as_ref().is_some_and(service::can_run))
+                {
                     return;
                 }
                 if matches!(event, Edit::Modify)
@@ -456,10 +595,21 @@ impl Sidebar {
                     thread.reply.project_path().to_owned(),
                     thread.model.id.clone(),
                 );
+                if !matches!(form.original.source.kind, SourceKind::Calendar { .. })
+                    && !page.data.zone.is_empty()
+                {
+                    form.zone.clone_from(&page.data.zone);
+                }
                 if let Some(owner) = page.routine.as_ref().filter(|_| form.new) {
                     form.bind_routine(owner);
                 }
-                if matches!(event, Edit::Toggle) {
+                if matches!(event, Edit::Delete) {
+                    form.plan = Some(Intent::Delete);
+                    cx.focus("automation-cancel");
+                } else if matches!(event, Edit::Run) {
+                    form.plan = Some(Intent::Run(bruhs_models::Uuid::new_v4().to_string()));
+                    cx.focus("automation-cancel");
+                } else if matches!(event, Edit::Toggle) {
                     form.plan = Some(Intent::Toggle(!form.original.enabled()));
                     cx.focus("automation-cancel");
                 } else {

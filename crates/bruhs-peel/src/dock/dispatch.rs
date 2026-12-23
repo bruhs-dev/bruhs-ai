@@ -135,6 +135,9 @@ impl Sidebar {
         if previous != self.dock.page {
             self.visit_page();
             cx.cancel(crew::STOP_REVIEW);
+            if previous == Page::Automations {
+                self.dock.automations.leave_conversation(cx);
+            }
             #[cfg(target_os = "macos")]
             if previous == Page::Crew {
                 self.dock.crew.reset_computer(cx);

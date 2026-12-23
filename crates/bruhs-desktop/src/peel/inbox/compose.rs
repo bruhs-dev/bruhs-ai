@@ -74,6 +74,22 @@ fn ongoing(state: MailDispatchState) -> bool {
     )
 }
 
+fn visible_receipt(value: &DeviceDraft) -> Option<&MailSendStatus> {
+    let status = value.latest_send.as_ref()?;
+    if let Some(pending) = &value.pending_send {
+        if pending.host_id != value.scope.host_id
+            || status.host_id != value.scope.host_id
+            || status.mailbox_id != value.scope.mailbox_id
+            || status.operation_id != pending.operation_id
+            || status.draft_revision != pending.revision
+            || status.draft_id.is_empty()
+        {
+            return None;
+        }
+    }
+    Some(status)
+}
+
 fn check_draft(value: &DeviceDraft) -> Result<(), String> {
     if !value
         .files
@@ -220,6 +236,7 @@ impl Worker<'_> {
             .files
             .iter()
             .map(|file| mail::Attachment {
+                uploaded: file.server.is_some(),
                 id: file.id.clone(),
                 name: file.file_name.clone(),
                 size: file.size_bytes,
@@ -236,7 +253,7 @@ impl Worker<'_> {
                 || v.files.iter().any(|file| file.server.is_none()),
             pending: v.pending_send.is_some(),
             consumed: v.consumed(),
-            latest: v.latest_send.clone(),
+            latest: visible_receipt(v).cloned(),
         });
     }
 
@@ -306,10 +323,16 @@ impl Worker<'_> {
     async fn open(&mut self, id: String) -> Result<(), String> {
         let local = self.load(&id).await?;
         if let Some(record) = &local {
-            if record.value.dirty
-                || !record.value.pending_remove.is_empty()
-                || record.value.pending_send.is_some()
-            {
+            if record.value.pending_send.is_some() {
+                self.show(record);
+                if visible_receipt(&record.value)
+                    .is_none_or(|s| s.state == MailDispatchState::Dispatching)
+                {
+                    return self.status(record.clone(), None, None).await;
+                }
+                return Ok(());
+            }
+            if record.value.dirty || !record.value.pending_remove.is_empty() {
                 self.show(record);
                 return Ok(());
             }
@@ -524,6 +547,13 @@ impl Worker<'_> {
             .pending_send
             .as_ref()
             .ok_or_else(|| CHANGED.to_owned())?;
+        if pending.host_id != self.scope.host_id
+            || pending.operation_id.is_empty()
+            || pending.revision <= 0
+            || pending.revision > record.value.server_revision
+        {
+            return Err(CHANGED.into());
+        }
         let status = match reply {
             Some(status) => status,
             None => self
@@ -540,7 +570,14 @@ impl Worker<'_> {
             || status.mailbox_id != self.scope.mailbox_id
             || status.operation_id != pending.operation_id
             || status.draft_revision != pending.revision
+            || status.draft_id.is_empty()
             || draft.is_some_and(|id| id != status.draft_id)
+            || record.value.latest_send.as_ref().is_some_and(|previous| {
+                previous.draft_id != status.draft_id
+                    || (previous.operation_id == status.operation_id
+                        && previous.state == MailDispatchState::Accepted
+                        && status.state != MailDispatchState::Accepted)
+            })
         {
             return Err(UNCONFIRMED.into());
         }

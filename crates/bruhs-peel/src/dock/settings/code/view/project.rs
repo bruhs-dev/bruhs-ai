@@ -1,10 +1,37 @@
 use super::super::projects::{action, Detail, Event, ACTIONS, ADD, BACK, GROUP, PROJECT_NAME};
 use super::super::projects::{OPTIONS as RULE_LIST, RULES};
 use super::*;
+mod commands;
+mod icon;
+
+impl Setting<'_> {
+    fn project(
+        self,
+        control: View<Action>,
+        dimensions: (u16, u16),
+        s: &Style,
+        narrow: bool,
+    ) -> (View<Action>, u16) {
+        if !narrow {
+            return self.view(Some(control), dimensions, s);
+        }
+        let (width, height) = dimensions;
+        let mut parts = vec![text(self.keys.0, self.title, s.title, 1)];
+        if !self.description.is_empty() {
+            parts.push(text(self.keys.1, self.description, s.muted, 2));
+        }
+        parts.push(row([control.width(width), spacer()]).gap(0).height(height));
+        let view = column(parts).padding_xy(ROW_INSET, ROW_PADDING).gap(8);
+        let h = bruhs_models::num::ToIntSaturating::to_u16_saturating(view.natural_height());
+        (view, h)
+    }
+}
 
 impl Sidebar {
-    pub(super) fn checkout_page(&self, d: &Detail, s: &Style) -> View<Action> {
-        let enabled = d.writable(self) && !d.busy();
+    pub(super) fn checkout_page(&self, d: &Detail, s: &Style, width: f64) -> View<Action> {
+        let narrow = cfg!(target_os = "macos") && width < 624.;
+        let enabled =
+            d.writable(self) && !d.busy() && !d.icon.as_ref().is_some_and(|icon| icon.loading);
         let scripts = enabled && d.scripts_ready(self);
         let button = |key, title: &str, event, active, primary| {
             appearance::controls()
@@ -22,24 +49,59 @@ impl Sidebar {
                 )
                 .enabled(active)
         };
-        let head = row([
-            button(BACK, "All projects", Event::Back, true, false).width(114),
-            text(
-                "settings-project-heading",
-                if d.title.is_empty() {
-                    &d.name
-                } else {
-                    &d.title
-                },
-                s.title,
-                1,
-            ),
-        ])
-        .center_items()
-        .gap(12);
-        let mut parts = vec![(head, 34)];
+        let back = if cfg!(target_os = "macos") {
+            appearance::controls().small_button(
+                BACK,
+                "All projects",
+                Some(appearance::icon(icons::CHEVRON_LEFT, "").bytes),
+                action(Event::Back),
+                ButtonStyle::Ghost,
+                s.fill,
+            )
+        } else {
+            button(BACK, "All projects", Event::Back, true, false).width(114)
+        };
+        let title = if d.title.is_empty() {
+            &d.name
+        } else {
+            &d.title
+        };
+        let head = if cfg!(target_os = "macos") {
+            let mark = self.project_marks.folder(&d.path);
+            let title = label("settings-project-heading", title.as_str())
+                .height(32)
+                .control_style(ControlStyle {
+                    text: TextStyle {
+                        size: 21,
+                        ..s.title
+                    },
+                    truncate_tail: true,
+                    ..Default::default()
+                });
+            (
+                column([
+                    row([back, spacer()]).height(SMALL),
+                    row([icon::tile("project-heading-icon", mark, 34), title])
+                        .gap(12)
+                        .center_items()
+                        .height(34),
+                ])
+                .gap(8),
+                SMALL + 8 + 34,
+            )
+        } else {
+            (
+                row([back, text("settings-project-heading", title, s.title, 1)])
+                    .center_items()
+                    .gap(12),
+                34,
+            )
+        };
+        let mut parts = vec![head];
         if let Some(error) = d.error.as_deref().or_else(|| {
-            if d.busy() {
+            if d.icon.as_ref().is_some_and(|icon| icon.loading) {
+                None
+            } else if d.busy() {
                 Some("Checking checkout trust…")
             } else if !d.current(self) {
                 Some("Checkout changed. Return to All projects and try again.")
@@ -51,7 +113,11 @@ impl Sidebar {
                 None
             }
         }) {
-            parts.push(status("settings-project-error", error, s));
+            let lines = lines(error, CONTENT).max(1);
+            parts.push((
+                text("settings-project-error", error, s.muted, lines),
+                lines.saturating_mul(LINE),
+            ));
         }
         let name = field(
             PROJECT_NAME,
@@ -74,22 +140,32 @@ impl Sidebar {
             .width(72),
         ])
         .gap(8);
-        parts.push(card(
-            vec![Setting::new(
-                (
-                    "settings-project-name-title",
-                    "settings-project-name-detail",
-                ),
-                "Project name",
-                "Clear the name to use the folder name.",
-            )
-            .view(Some(controls), (348, FIELD_HEIGHT), s)],
-            s,
-        ));
+        let mut project_rows = vec![Setting::new(
+            (
+                "settings-project-name-title",
+                "settings-project-name-detail",
+            ),
+            "Project name",
+            "Clear the name to use the folder name.",
+        )
+        .project(controls, (348, FIELD_HEIGHT), s, narrow)];
+        if cfg!(target_os = "macos") {
+            project_rows.push(icon::picker(self, d, s, narrow));
+            parts.push(section(
+                "settings-project-title",
+                "Project",
+                card(project_rows, s),
+                s,
+            ));
+        } else {
+            parts.push(card(project_rows, s));
+        }
 
         let mut commands = vec![];
         let count = d.all().count();
-        if count > 0 {
+        if d.keys(0).is_some() {
+            commands = commands::direct(self, d, s, width, scripts && !d.choosing);
+        } else if count > 0 {
             let local = d.local().len();
             let rows = Rows::new(d.all().enumerate().map(|(i, item)| {
                 let title = if i < local {
@@ -114,7 +190,16 @@ impl Sidebar {
             .active_row(d.key())
             .height(h);
             commands.push((list, h));
-            let mut buttons = vec![button(
+            let heading = d.all().nth(d.selected).map_or("", |a| a.name.as_str());
+            let command_button = |key, title: &str, event, active, primary| {
+                let view = button(key, title, event, active, primary);
+                if cfg!(target_os = "macos") {
+                    view.accessibility(format!("{title} {heading}"))
+                } else {
+                    view
+                }
+            };
+            let mut buttons = vec![command_button(
                 "settings-project-run",
                 "Run",
                 Event::Run(d.key()),
@@ -122,7 +207,7 @@ impl Sidebar {
                 false,
             )];
             if d.can_preview(self) {
-                buttons.push(button(
+                buttons.push(command_button(
                     "settings-project-preview",
                     "Preview",
                     Event::Preview(d.key()),
@@ -131,7 +216,7 @@ impl Sidebar {
                 ));
             }
             if d.selected < local {
-                buttons.push(button(
+                buttons.push(command_button(
                     "settings-project-edit",
                     "Edit",
                     Event::Edit(d.key()),
@@ -139,23 +224,30 @@ impl Sidebar {
                     false,
                 ));
             }
-            let heading = d.all().nth(d.selected).map_or("", |a| a.name.as_str());
             let width = 88 * u16::try_from(buttons.len()).expect("at most three commands");
-            commands.push(
-                Setting::new(
-                    (
-                        "settings-project-selected",
-                        "settings-project-selected-detail",
-                    ),
-                    heading,
-                    if d.selected >= local {
-                        "Inherited environment action"
-                    } else {
-                        ""
-                    },
-                )
-                .view(Some(row(buttons).gap(6)), (width, SMALL), s),
-            );
+            if cfg!(target_os = "macos") {
+                commands.push((
+                    row([row(buttons).gap(6).width(width), spacer()])
+                        .padding_xy(ROW_INSET, ROW_PADDING),
+                    SMALL + 2 * ROW_PADDING,
+                ));
+            } else {
+                commands.push(
+                    Setting::new(
+                        (
+                            "settings-project-selected",
+                            "settings-project-selected-detail",
+                        ),
+                        heading,
+                        if d.selected >= local {
+                            "Inherited environment action"
+                        } else {
+                            ""
+                        },
+                    )
+                    .view(Some(row(buttons).gap(6)), (width, SMALL), s),
+                );
+            }
         }
         commands.push(
             Setting::new(
@@ -170,16 +262,24 @@ impl Sidebar {
                     ""
                 },
             )
-            .view(
-                Some(button(
+            .project(
+                button(
                     ADD,
                     "Add action",
                     Event::Add(d.first),
-                    scripts,
-                    true,
-                )),
-                (114, SMALL),
+                    scripts && !d.choosing,
+                    !cfg!(target_os = "macos"),
+                ),
+                (
+                    if cfg!(target_os = "macos") {
+                        Controls::small_width("Add action", false)
+                    } else {
+                        114
+                    },
+                    SMALL,
+                ),
                 s,
+                narrow,
             ),
         );
         parts.push(section(
@@ -277,7 +377,7 @@ pub(super) fn project_row(item: &Item, theme: peel::Theme) -> View<()> {
     if let Some(key) = &item.trailing {
         head.push(label("checkout-extra", key.to_string()).width(135));
     }
-    column([
+    let info = column([
         row(head).height(18),
         label(
             "checkout-detail",
@@ -289,6 +389,13 @@ pub(super) fn project_row(item: &Item, theme: peel::Theme) -> View<()> {
         })
         .height(16),
     ])
-    .gap(3)
-    .padding_xy(12, 6)
+    .gap(3);
+    if let Some(mark) = &item.detail_mark {
+        row([icon::tile("checkout-icon", Some(mark.clone()), 27), info])
+            .gap(12)
+            .center_items()
+            .padding_xy(12, 6)
+    } else {
+        info.padding_xy(12, 6)
+    }
 }

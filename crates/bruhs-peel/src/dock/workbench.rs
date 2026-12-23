@@ -9,6 +9,7 @@ const CREATE: Key = "workbench-create";
 #[derive(Clone)]
 pub(crate) enum Edit {
     Refresh,
+    Task(u64),
     Cancel,
     Confirm,
     Created(u64, Result<(), String>),
@@ -23,6 +24,7 @@ pub(super) struct Workbench {
     #[cfg(target_os = "macos")]
     session: peel::WebSession,
     address: String,
+    task: Option<(u64, String)>,
     revision: u64,
     review: Option<Review>,
 }
@@ -136,7 +138,7 @@ fn address(mut base: Url, project: &str) -> String {
 }
 
 impl Sidebar {
-    fn workbench_url(&self) -> Option<Url> {
+    pub(super) fn workbench_url(&self) -> Option<Url> {
         if !cfg!(target_os = "macos")
             || self
                 .live
@@ -166,6 +168,16 @@ impl Sidebar {
         let Some(base) = self.workbench_url().filter(|_| !self.dock.open()) else {
             return;
         };
+        let project = project_folder(&self.threads[&self.current]).unwrap_or_default();
+        self.show_workbench(address(base, project), None, cx);
+    }
+
+    pub(super) fn show_workbench(
+        &mut self,
+        address: String,
+        task: Option<(u64, String)>,
+        cx: &mut Context<Action>,
+    ) {
         if self.panel.overlay {
             self.close_panel(cx);
         }
@@ -173,24 +185,48 @@ impl Sidebar {
         self.dock.agenda.drawer = false;
         self.compact_detail = true;
         self.dock.page = Page::Workbench;
-        self.dock.workbench.address = address(
-            base,
-            project_folder(&self.threads[&self.current]).unwrap_or_default(),
-        );
-        cx.focus("workbench-refresh");
+        let workbench = &mut self.dock.workbench;
+        #[cfg(target_os = "macos")]
+        if task.is_some() || workbench.task.is_some() {
+            workbench.session = peel::WebSession::default();
+            workbench.revision += 1;
+        }
+        workbench.address = address;
+        workbench.task = task;
+        cx.focus(if workbench.task.is_some() {
+            "workbench-task"
+        } else {
+            "workbench-refresh"
+        });
     }
 
     pub(super) fn workbench_view(&self, compact: bool) -> View<Action> {
-        let bar = row([
-            self.dock_back(compact),
-            heading("workbench-title", "Workbench"),
-            button("workbench-refresh", "Refresh", edit(Edit::Refresh)).width(76),
-            button("workbench-chat", "Chat", action(Event::Chat)).width(52),
-        ])
-        .center_items()
-        .gap(6)
-        .padding_xy(12, 4)
-        .height(if compact { 48 } else { 40 });
+        let mut buttons = vec![self.dock_back(compact)];
+        let workbench = &self.dock.workbench;
+        if workbench.task.is_some() {
+            buttons.push(
+                button(
+                    "workbench-task",
+                    "Back to task",
+                    edit(Edit::Task(workbench.revision)),
+                )
+                .width(110),
+            );
+        }
+        if !compact || workbench.task.is_none() {
+            buttons.push(heading("workbench-title", "Workbench"));
+        } else {
+            buttons.push(spacer());
+        }
+        buttons.push(button("workbench-refresh", "Refresh", edit(Edit::Refresh)).width(76));
+        if !compact || workbench.task.is_none() {
+            buttons.push(button("workbench-chat", "Chat", action(Event::Chat)).width(52));
+        }
+        let bar = row(buttons)
+            .center_items()
+            .gap(6)
+            .padding_xy(12, 4)
+            .height(if compact { 48 } else { 40 });
         let body = column([bar, self.dock.workbench.surface()]).gap(0);
         row((self.visible && !compact)
             .then(|| self.sidebar(false))
@@ -288,6 +324,18 @@ impl Sidebar {
     }
 
     pub(super) fn workbench_event(&mut self, change: Edit, cx: &mut Context<Action>) {
+        if let Edit::Task(revision) = change {
+            if self.dock.page == Page::Workbench
+                && !self.dock.open()
+                && self.dock.workbench.revision == revision
+            {
+                if let Some((key, id)) = self.dock.workbench.task.take() {
+                    self.enter_tasks(cx);
+                    self.return_to_handoff(key, &id, cx);
+                }
+            }
+            return;
+        }
         if matches!(change, Edit::Refresh) && self.dock.page == Page::Workbench && !self.dock.open()
         {
             self.dock.workbench.revision += 1;

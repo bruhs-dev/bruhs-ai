@@ -151,6 +151,8 @@ impl Inbox {
                 },
                 image: Some(icon),
                 icon_only: true,
+                svg_size: (text_scale() > 1. && matches!(id, "back" | "refresh"))
+                    .then(|| display(16)),
                 ..Default::default()
             })
     }
@@ -158,7 +160,7 @@ impl Inbox {
     pub(super) fn phone_header(&self, thread: &MobileThread, bounds: Rect) -> Vec<View<Action>> {
         let p = crate::appearance::prose_for(self.mode);
         let theme = crate::appearance::theme_for(self.mode);
-        let offline = self.outbox.as_ref().is_some_and(|q| q.offline);
+        let offline = self.thread_offline();
         let subtitle = if offline {
             "Offline"
         } else if thread.state != MobileThreadState::Idle || thread.needs_answer {
@@ -169,23 +171,25 @@ impl Inbox {
             &thread.project
         };
         let inline = inline_composer(bounds);
+        let large = self.has_read_only_footer() && !inline && text_scale() > 1.;
+        let size = if large { display } else { scaled };
         let labels = [
             heading("title", &thread.title)
-                .height(scaled(21))
+                .height(size(21))
                 .control_style(ControlStyle {
                     text: TextStyle {
-                        size: scaled(p.body.size),
+                        size: size(p.body.size),
                         font: p.strong,
                         ..p.body
                     },
                     ..Default::default()
                 }),
             label("status", subtitle)
-                .height(scaled(19))
+                .height(size(19))
                 .control_style(ControlStyle {
                     text: TextStyle {
                         foreground: Some(Rgb::from_hex(p.palette.text[3])),
-                        size: scaled(theme.secondary.size),
+                        size: size(theme.secondary.size),
                         ..theme.secondary
                     },
                     ..Default::default()
@@ -197,14 +201,12 @@ impl Inbox {
             if inline {
                 row(labels).gap(12).center_items()
             } else {
-                column(labels).gap(0).padding(4)
+                column(labels)
+                    .gap(0)
+                    .padding_xy(if large { 0 } else { 4 }, 4)
             },
         ];
-        let height = if inline {
-            44
-        } else {
-            8 + scaled(21) + scaled(19)
-        };
+        let height = if inline { 44 } else { 8 + size(21) + size(19) };
         if self
             .pages
             .connection
@@ -220,6 +222,7 @@ impl Inbox {
                     .control_style(ControlStyle {
                         text: p.body,
                         image: Some(asset!("pin")),
+                        svg_size: Some(display(16)),
                         icon_only: true,
                         fill: pinned.then_some(theme.selection),
                         radius: 22,
@@ -541,24 +544,51 @@ impl Inbox {
         self.pages.connection.is_some() && !self.pages.allowed(MobileScope::Prompt)
     }
 
-    pub(super) fn access_footer(&self, key: u64) -> View<Action> {
+    pub(super) fn access_footer(&self, key: u64, bounds: Rect) -> View<Action> {
         let p = crate::appearance::prose_for(self.mode);
-        let details = button("reply-access", "Read only", Action::ThreadAccess(key))
-            .height(44)
+        let unavailable = "Reply unavailable";
+        let title = if self.offline() {
+            unavailable
+        } else {
+            "Read only"
+        };
+        let size = display(14);
+        let caption = display(13);
+        let width = (bounds.width.min(760.) - 96.).max(1.);
+        let stacked = self.phone_layout()
+            && f64::from(
+                crate::appearance::small_action_width(title, size)
+                    + crate::appearance::small_action_width("Details", caption)
+                    + 8,
+            ) > width;
+        let text = TextStyle { size, ..p.body };
+        let height = if stacked {
+            let lines = text
+                .wrapped_lines(title, width, 3)
+                .and_then(|n| u16::try_from(n).ok())
+                .unwrap_or(2);
+            lines * (size + 6) + caption + size / 2 + 14
+        } else {
+            (size + 12).max(44)
+        };
+        let details = button("reply-access", title, Action::ThreadAccess(key))
+            .height(height)
             .control_style(ControlStyle {
-                text: TextStyle { size: 14, ..p.body },
+                text,
+                wrap_label: stacked,
+                svg_spacing: 8,
                 image: Some(asset!("lock-keyhole")),
                 leading: true,
                 trailing_caption: Some((
                     "Details".into(),
                     TextStyle {
-                        size: 13,
+                        size: caption,
                         foreground: Some(Rgb::from_hex(p.palette.text[3])),
                         ..p.body
                     },
                 )),
                 accessory: cfg!(target_os = "ios").then_some((asset!("chevron-right").png, 16)),
-                accessibility_label: Some("Read only. View connection details".into()),
+                accessibility_label: Some(format!("{title}. View connection details")),
                 ..Default::default()
             });
         column([
@@ -568,13 +598,32 @@ impl Inbox {
             spacer().height(8),
             row([spacer().width(24), details, spacer().width(24)])
                 .gap(0)
-                .height(44),
+                .height(height),
         ])
         .gap(0)
-        .height(53)
+        .height(height + 9)
     }
 
-    pub(super) fn thread_access_view(&self) -> View<Action> {
+    pub(super) fn reviewing_thread_access(&self) -> bool {
+        self.thread_access
+            && self.has_read_only_footer()
+            && self.opened().is_some()
+            && self
+                .pages
+                .connection
+                .as_ref()
+                .is_some_and(|c| c.can_read_at(bruhs_models::EpochMs::now().as_millis()))
+    }
+
+    pub(super) fn thread_access_view(&self, bounds: Rect) -> View<Action> {
+        if let Some(conn) = self
+            .pages
+            .connection
+            .as_ref()
+            .filter(|_| self.phone_layout())
+        {
+            return self.connection_details(bounds, conn);
+        }
         let mut rows = Vec::new();
         self.pages.access_rows(&mut rows);
         let header = row([

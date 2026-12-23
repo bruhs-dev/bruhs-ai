@@ -74,7 +74,14 @@ impl BoardStorage for Store {
     }
 
     fn open(&self, project: &str, id: &str) -> Result<OpenedBoard, String> {
-        let data = self.0.lock().unwrap().boards[id].clone();
+        let data = self
+            .0
+            .lock()
+            .unwrap()
+            .boards
+            .get(id)
+            .cloned()
+            .ok_or("Board removed")?;
         assert_eq!(project, data.board.project_path);
         Ok(OpenedBoard {
             data: Arc::new(data),
@@ -381,6 +388,8 @@ fn file_dialog_roundtrip_creates_a_private_copy_only_after_confirmation() {
         assert!(ui.complete(prompt.finish(Ok(vec![path.clone()])).unwrap()));
         finish(&mut ui);
         assert_eq!(ui.take_focus(), Some("board-import-cancel"));
+        #[cfg(target_os = "macos")]
+        assert!(ui.node("board-import-preview").is_some());
         assert_eq!(&original, document(&ui));
         assert_eq!(store.0.lock().unwrap().boards.len(), 1);
         if accept {
@@ -701,4 +710,778 @@ fn apple_palette_create_whiteboard_requires_a_stable_project_and_saved_edits() {
         assert_eq!(document(&ui), &dirty);
     }
     assert_eq!(store.0.lock().unwrap().boards.len(), 1);
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn apple_whiteboards_project_selection_reopens_the_active_board_and_keeps_the_chat() {
+    let (mut ui, store) = open();
+    let current = document(&ui).clone();
+    assert!(
+        ui.input("board-choose-project", Input::Activate),
+        "Whiteboards needs a project chooser on the board"
+    );
+    let chooser = ui.take_file_prompt().unwrap();
+    assert!(chooser.folder);
+    assert!(ui.complete(chooser.finish(Ok(vec![])).unwrap()));
+    assert_eq!(document(&ui), &current);
+    assert_eq!(ui.take_focus(), Some(SURFACE));
+
+    let root = bruhs_os::temp::tempdir().unwrap();
+    let project = root.path().canonicalize().unwrap();
+    press(&mut ui, "board-choose-project");
+    let chooser = ui.take_file_prompt().unwrap();
+    assert!(ui.complete(chooser.finish(Ok(vec![project.clone()])).unwrap()));
+    finish(&mut ui);
+    finish(&mut ui);
+    assert_eq!(ui.model().dock.boards.project, project.to_str().unwrap());
+    assert!(ui.node("board-empty-new").is_some());
+    press(&mut ui, "board-empty-new");
+    finish(&mut ui);
+    let created = document(&ui).clone();
+    assert_eq!(created.project_path, project.to_str().unwrap());
+    assert_ne!(created.id, current.id);
+    assert_eq!(ui.model().threads["thread-0"].reply.project_path(), FIRST);
+    press(&mut ui, "board-chat");
+    launch(&mut ui);
+    assert_eq!(document(&ui), &created);
+    press(&mut ui, "board-chat");
+    ui.dispatch(Action::Open(8));
+    launch(&mut ui);
+    finish(&mut ui);
+    assert_eq!(document(&ui), &current);
+    assert_eq!(store.0.lock().unwrap().boards.len(), 2);
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn apple_whiteboards_refuses_a_different_board_returned_by_the_project_store() {
+    let (mut ui, store) = open();
+    let current = document(&ui).clone();
+    press(&mut ui, "board-back");
+    finish(&mut ui);
+    let different = bruhs_models::Uuid::new_v4().to_string();
+    store
+        .0
+        .lock()
+        .unwrap()
+        .boards
+        .get_mut(&current.id)
+        .unwrap()
+        .board
+        .id = different;
+    press(&mut ui, "board-list");
+    finish(&mut ui);
+    assert!(
+        ui.node(SURFACE).is_none(),
+        "Whiteboards must verify the selected board ID"
+    );
+    assert!(ui.node("board-notice").is_some());
+    assert_eq!(ui.take_focus(), Some("board-list"));
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn apple_whiteboards_empty_chat_offers_local_folder_and_ignores_a_late_selection() {
+    let store = Store::default();
+    let mut model = Sidebar::fixture();
+    model.threads.get_mut(&model.current).unwrap().project = None;
+    model.dock.boards.storage = Some(Arc::new(store.clone()));
+    let mut ui = Session::new(model, 610., 570.);
+    launch(&mut ui);
+    assert!(
+        ui.node("board-choose-project").is_some(),
+        "Whiteboards must offer a folder on an empty chat"
+    );
+    assert_eq!(ui.take_focus(), Some("board-choose-project"));
+    assert!(!ui.input("board-new", Input::Activate));
+    press(&mut ui, "board-choose-project");
+    let prompt = ui.take_file_prompt().unwrap();
+    let temp = bruhs_os::temp::tempdir().unwrap();
+    press(&mut ui, "board-chat");
+    press(&mut ui, "back");
+    launch(&mut ui);
+    if let Some(done) = prompt.finish(Ok(vec![temp.path().to_owned()])) {
+        ui.complete(done);
+    }
+    assert!(ui.model().dock.boards.project.is_empty());
+    assert!(ui
+        .take_requests()
+        .into_iter()
+        .all(|job| job.delay().is_some()));
+    assert!(store.0.lock().unwrap().lists.is_empty());
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn apple_whiteboards_file_menu_filters_to_portable_actions_and_returns_to_canvas() {
+    let (mut ui, _) = open();
+    let original = document(&ui).clone();
+    ui.resize(610., 570.);
+    assert!(
+        ui.input("board-file", Input::Activate),
+        "Whiteboards needs its board file actions"
+    );
+    assert_eq!(ui.take_focus(), Some("board-command-search"));
+    let peel::Control::List { rows, .. } = &ui.node("board-commands").unwrap().control else {
+        panic!()
+    };
+    assert_eq!(rows.items().len(), Op::FILE_ACTIONS.len());
+    for op in Op::FILE_ACTIONS {
+        assert!(
+            rows.items().iter().any(|r| r.label.as_ref() == op.label()),
+            "{}",
+            op.label()
+        );
+    }
+    assert!(ui.input("board-command-search", Input::Edit("Import Mermaid".into())));
+    press(&mut ui, "board-command-search");
+    assert_eq!(ui.take_focus(), Some("board-dialog-editor"));
+    assert!(ui.dismiss_dialog());
+    assert_eq!(ui.take_focus(), Some(SURFACE));
+    assert_eq!(document(&ui), &original);
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn apple_whiteboards_save_failure_and_late_folder_validation_cannot_move_the_board() {
+    let (mut ui, store) = failed();
+    let unsaved = document(&ui).clone();
+    assert!(!ui.input("board-choose-project", Input::Activate));
+    assert!(ui.take_file_prompt().is_none());
+    assert_eq!(document(&ui), &unsaved);
+    assert_eq!(store.0.lock().unwrap().attempts, [1]);
+    let (mut ui, store) = open();
+    let original = document(&ui).clone();
+    press(&mut ui, "board-chat");
+    assert!(ui.input("draft", Input::Edit("Private draft".into())));
+    launch(&mut ui);
+    let root = bruhs_os::temp::tempdir().unwrap();
+    let file = root.path().join("not-a-project");
+    std::fs::write(&file, b"").unwrap();
+    press(&mut ui, "board-choose-project");
+    let chooser = ui.take_file_prompt().unwrap();
+    assert!(ui.complete(chooser.finish(Ok(vec![file])).unwrap()));
+    finish(&mut ui);
+    assert_eq!(document(&ui), &original);
+    assert_eq!(ui.take_focus(), Some(SURFACE));
+    assert_eq!(store.0.lock().unwrap().lists, [FIRST]);
+    press(&mut ui, "board-choose-project");
+    let chooser = ui.take_file_prompt().unwrap();
+    assert!(ui.complete(chooser.finish(Ok(vec![root.path().to_owned()])).unwrap()));
+    let result = ui
+        .take_requests()
+        .into_iter()
+        .find(|job| job.delay().is_none())
+        .unwrap()
+        .run()
+        .unwrap();
+    press(&mut ui, "board-chat");
+    assert_eq!(ui.model().threads["thread-0"].draft, "Private draft");
+    launch(&mut ui);
+    let _ = ui.complete(result);
+    assert_eq!(document(&ui), &original);
+    assert_eq!(ui.model().threads["thread-0"].draft, "Private draft");
+    assert_eq!(ui.model().threads["thread-0"].reply.project_path(), FIRST);
+    assert_eq!(store.0.lock().unwrap().lists, [FIRST]);
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn apple_whiteboards_return_to_a_removed_board_shows_the_current_catalog() {
+    let (mut ui, store) = open();
+    let current = document(&ui).clone();
+    press(&mut ui, "board-chat");
+    ui.dispatch(Action::Open(4));
+    launch(&mut ui);
+    finish(&mut ui);
+    assert_eq!(ui.model().dock.boards.project, SECOND);
+    store.0.lock().unwrap().boards.remove(&current.id);
+    press(&mut ui, "board-chat");
+    ui.dispatch(Action::Open(0));
+    launch(&mut ui);
+    finish(&mut ui);
+    assert_eq!(ui.model().dock.boards.project, FIRST);
+    assert!(ui.node(SURFACE).is_none());
+    assert!(ui
+        .node("board-notice")
+        .unwrap()
+        .control
+        .name()
+        .contains("unavailable"));
+    assert_eq!(ui.take_focus(), Some("board-new"));
+    assert_eq!(store.0.lock().unwrap().lists, [FIRST, SECOND, FIRST]);
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn apple_whiteboards_library_restores_each_saved_kind_and_protects_unsaved_editors() {
+    let root = bruhs_os::temp::tempdir().unwrap();
+    let path = root.path().join("desktop.json");
+    let note = bruhs_models::KnowledgeDocument::new("Citrus", "Orchard plan", 1);
+    let mut clip =
+        bruhs_models::SourceClip::new("Weather", "https://forecast.invalid", "Forecast", 2);
+    clip.id.clone_from(&note.id);
+    let bytes = serde_json::to_vec(
+        &serde_json::json!({"threads":[],"knowledge_documents":[note],"source_clips":[clip]}),
+    )
+    .unwrap();
+    std::fs::write(&path, &bytes).unwrap();
+    let mut model = Sidebar::fixture();
+    model.dock.library.source = Some(path.clone());
+    model.dock.library.writable = true;
+    model.dock.boards.storage = Some(Arc::new(Store::default()));
+    let thread = model.threads.get_mut("thread-0").unwrap();
+    thread.project = Some(model.projects.len());
+    thread.reply.set_project_path(Some(FIRST.into()));
+    model.projects.push(crate::projects::Project {
+        name: "Orchard".into(),
+        path: FIRST.into(),
+    });
+    let grove = model.projects.len() as u64;
+    model.projects.push(crate::projects::Project {
+        name: "Grove".into(),
+        path: SECOND.into(),
+    });
+    let mut ui = Session::new(model, 1280., 900.);
+    press(&mut ui, "apps");
+    assert!(ui.input("apps-list", Input::Open(5)));
+    finish(&mut ui);
+    for (name, key) in [("Citrus", "knowledge-title"), ("Weather", "clip-title")] {
+        assert!(ui.input("knowledge-search", Input::Edit(name.into())));
+        press(&mut ui, "knowledge-list");
+        let inline = cfg!(target_os = "macos");
+        let focus = if inline { key } else { "knowledge-detail" };
+        assert_eq!(ui.take_focus(), Some(focus));
+        assert!(
+            ui.input("board-index", Input::Activate),
+            "Knowledge must link to Whiteboards"
+        );
+        finish(&mut ui);
+        press(&mut ui, "board-library");
+        finish(&mut ui);
+        assert_eq!(ui.take_focus(), Some(focus));
+        if !inline {
+            press(&mut ui, "knowledge-edit");
+        }
+        let read = |ui: &Session<Sidebar>| match &ui.node(key).unwrap().control {
+            peel::Control::Field { value, .. } => value.to_string(),
+            _ => panic!("missing title"),
+        };
+        assert_eq!(read(&ui), name);
+        assert!(ui.input(key, Input::Edit("Unsaved title".into())));
+        assert!(!ui.input("board-index", Input::Activate));
+        assert_eq!(read(&ui), "Unsaved title");
+        press(
+            &mut ui,
+            if inline {
+                "knowledge-back"
+            } else {
+                "knowledge-cancel"
+            },
+        );
+        press(&mut ui, "knowledge-discard");
+        if !inline {
+            press(&mut ui, "knowledge-back");
+        }
+        assert!(ui.node("knowledge-search").is_some());
+    }
+    press(&mut ui, "knowledge-folder");
+    assert!(ui.input("projects", Input::Open(grove)));
+    assert_eq!(ui.model().new_board_project(), Some(SECOND));
+    ui.resize(540., 640.);
+    press(&mut ui, "board-index");
+    finish(&mut ui);
+    assert_eq!(ui.model().dock.boards.project, SECOND);
+    assert_eq!(ui.model().new_board_project(), Some(SECOND));
+    press(&mut ui, "board-library");
+    finish(&mut ui);
+    press(&mut ui, "library-chat");
+    assert_eq!(ui.model().new_board_project(), Some(FIRST));
+    assert_eq!(std::fs::read(path).unwrap(), bytes);
+}
+
+#[test]
+fn whiteboards_without_a_chooser_directs_users_back_to_chat() {
+    for project in ["", FIRST] {
+        let mut model = Sidebar::fixture();
+        model.dock.page = Page::Boards;
+        model.dock.boards.project = project.into();
+        model.dock.boards.storage = None;
+        let mut ui = Session::new(model, 1280., 820.);
+        ui.dispatch(edit(Command::Refresh));
+        assert_eq!(
+            ui.take_focus(),
+            Some("board-chat"),
+            "Unavailable board storage needs an enabled focus target"
+        );
+        if project.is_empty() {
+            assert_eq!(
+                ui.model().dock.boards.notice,
+                "Open a project chat to use Whiteboard."
+            );
+        }
+        assert!(!ui.input("board-choose-project", Input::Activate));
+        assert!(!ui.input("board-new", Input::Activate));
+        assert!(ui.take_file_prompt().is_none());
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn apple_canvas_mermaid_preview_never_creates_before_explicit_confirmation() {
+    let (mut ui, store) = open();
+    let original = document(&ui).clone();
+    let mut stale = None;
+    for accept in [false, true] {
+        command(&mut ui, Op::ImportMermaid);
+        assert!(ui.input("board-dialog-editor", Input::Edit("unsupported".into())));
+        press(&mut ui, "board-dialog-apply");
+        assert!(ui.node("board-dialog-error").is_some());
+        assert_eq!(store.0.lock().unwrap().boards.len(), 1);
+        assert!(ui.input(
+            "board-dialog-editor",
+            Input::Edit("flowchart LR\n  Browser --> API\n  API --> Database".into())
+        ));
+        press(&mut ui, "board-dialog-apply");
+        if ui.node("board-import-preview").is_none() {
+            finish(&mut ui);
+        }
+        assert!(
+            ui.node("board-import-preview").is_some(),
+            "Pasted Mermaid must show the diagram before saving"
+        );
+        assert_eq!(&original, document(&ui));
+        assert_eq!(store.0.lock().unwrap().boards.len(), 1);
+        assert_eq!(ui.take_focus(), Some("board-import-cancel"));
+        if accept {
+            ui.dispatch(stale.take().unwrap());
+            assert!(ui.node("board-import-preview").is_some());
+            press(&mut ui, "board-import-accept");
+            finish(&mut ui);
+        } else {
+            let peel::Control::Button { action, .. } =
+                &ui.node("board-import-accept").unwrap().control
+            else {
+                panic!()
+            };
+            stale = Some(action.clone());
+            press(&mut ui, "board-import-cancel");
+            assert_eq!(ui.take_focus(), Some(SURFACE));
+        }
+    }
+    assert_eq!(store.0.lock().unwrap().boards.len(), 2);
+    let imported = document(&ui);
+    assert_eq!(imported.project_path, FIRST);
+    assert_eq!(imported.title, "Mermaid board");
+    assert!(!imported.agent_read);
+    assert_eq!(imported.shapes.len(), 5);
+    assert_eq!(store.0.lock().unwrap().boards[&original.id].board, original);
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn apple_canvas_selection_edits_connects_and_links_without_moving_the_surface() {
+    let (mut ui, store) = open();
+    store.0.lock().unwrap().refuse_save = false;
+    let mut bounds = ui.node(SURFACE).unwrap().bounds;
+    draw(&mut ui, 32.);
+    finish(&mut ui);
+    bounds.y += 36.;
+    bounds.height -= 36.;
+    assert_eq!(ui.node(SURFACE).unwrap().bounds, bounds);
+    assert!(
+        ui.input("board-edit", Input::Activate),
+        "A selected shape needs an Edit text action"
+    );
+    assert_eq!(ui.take_focus(), Some("board-dialog-editor"));
+    assert!(ui.input("board-dialog-editor", Input::Edit("Collect".into())));
+    press(&mut ui, "board-dialog-apply");
+    assert_eq!(ui.take_focus(), Some(SURFACE));
+    finish(&mut ui);
+    let peel::Control::Button { action, .. } = &ui.node("board-edit").unwrap().control else {
+        panic!()
+    };
+    let stale = action.clone();
+    press(&mut ui, "board-connect");
+    assert!(ui.input("board-dialog-field", Input::Edit("Next".into())));
+    press(&mut ui, "board-dialog-field");
+    finish(&mut ui);
+    assert_eq!(document(&ui).shapes.len(), 3);
+    ui.dispatch(stale);
+    assert!(ui.node("board-dialog-editor").is_none());
+    press(&mut ui, "board-link");
+    assert_eq!(ui.take_focus(), Some("board-link-types"));
+    assert!(ui.input("board-link-types", Input::Down));
+    press(&mut ui, "board-link-types");
+    assert!(ui.input("board-dialog-field", Input::Edit("thread-4".into())));
+    press(&mut ui, "board-dialog-field");
+    finish(&mut ui);
+    let shapes = &document(&ui).shapes;
+    assert!(shapes
+        .values()
+        .any(|s| s.text == "Collect" && s.links.is_empty()));
+    assert!(shapes
+        .values()
+        .any(|s| s.text == "Next" && s.links == [thread_link("thread-4")]));
+    assert_eq!(ui.node(SURFACE).unwrap().bounds, bounds);
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn apple_canvas_file_preview_preserves_warnings_and_excludes_stale_confirmations() {
+    let (mut ui, store) = open();
+    let original = document(&ui).clone();
+    let dir = bruhs_os::temp::tempdir().unwrap();
+    let path = dir.path().join("legacy.excalidraw");
+    std::fs::write(&path,r#"{"type":"excalidraw","version":2,"elements":[{"id":"r","type":"rectangle","width":30,"height":40}]}"#).unwrap();
+    command(&mut ui, Op::Import);
+    let picker = ui.take_file_prompt().unwrap();
+    assert!(ui.complete(picker.finish(Ok(vec![path])).unwrap()));
+    finish(&mut ui);
+    let Some(preview) = ui.node("board-import-preview") else {
+        panic!("Imported files must show the converted shapes")
+    };
+    assert!(preview.control.name().contains("1 editable shape"));
+    assert!(ui.node("board-import-warning").unwrap().bounds.height >= 60.);
+    for (width, height) in [(610., 570.), (320., 238.), (1280., 900.)] {
+        ui.resize(width, height);
+        let area = ui.node("board-import-preview").unwrap().bounds;
+        assert!(area.width >= 300. && area.height >= 90.);
+        assert!(area.y + area.height <= ui.node("board-import-accept").unwrap().bounds.y);
+        assert_eq!(document(&ui), &original);
+    }
+    let peel::Control::Button { action, .. } = &ui.node("board-import-accept").unwrap().control
+    else {
+        panic!()
+    };
+    let stale = action.clone();
+    assert!(ui.dismiss_dialog());
+    ui.dispatch(stale);
+    assert_eq!(ui.take_focus(), Some(SURFACE));
+    assert!(ui.take_requests().into_iter().all(|j| j.delay().is_some()));
+    assert_eq!(store.0.lock().unwrap().boards.len(), 1);
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn apple_canvas_sharing_requires_the_displayed_board_and_permission() {
+    fn event(ui: &Session<Sidebar>, label: &str) -> Action {
+        let Some(button) = ui.node("board-share") else {
+            panic!("Whiteboard needs an explicit agent sharing action")
+        };
+        assert_eq!(button.control.name(), label);
+        let peel::Control::Button { action, .. } = &button.control else {
+            panic!()
+        };
+        action.clone()
+    }
+    let (mut ui, store) = open();
+    store.0.lock().unwrap().refuse_save = false;
+    let id = document(&ui).id.clone();
+    let revoke = event(&ui, "Stop agent sharing");
+    press(&mut ui, "board-share");
+    assert_eq!(ui.take_focus(), Some(SURFACE));
+    finish(&mut ui);
+    assert!(!store.0.lock().unwrap().boards[&id].board.agent_read);
+    ui.dispatch(revoke);
+    assert!(!document(&ui).agent_read);
+    let old = event(&ui, "Share with agents");
+    draw(&mut ui, 32.);
+    finish(&mut ui);
+    ui.dispatch(old);
+    assert!(!document(&ui).agent_read);
+    ui.resize(610., 570.);
+    press(&mut ui, "board-share");
+    finish(&mut ui);
+    {
+        let db = store.0.lock().unwrap();
+        let saved = &db.boards[&id].board;
+        assert!(board::shared_board(saved, FIRST).is_ok());
+        assert!(board::shared_board(saved, SECOND).is_err());
+        drop(db);
+    }
+    press(&mut ui, "board-undo");
+    finish(&mut ui);
+    assert!(!document(&ui).agent_read);
+    let stale = event(&ui, "Share with agents");
+    press(&mut ui, "board-new");
+    finish(&mut ui);
+    assert_ne!(document(&ui).id, id);
+    ui.dispatch(stale);
+    assert!(!document(&ui).agent_read);
+    assert_eq!(store.0.lock().unwrap().attempts, [1, 2, 3, 4]);
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn apple_canvas_selection_and_status_rows_keep_hints_and_redo_reachable() {
+    let (mut ui, store) = open();
+    store.0.lock().unwrap().refuse_save = false;
+    ui.resize(610., 570.);
+    let area = |ui: &Session<Sidebar>, key| ui.node(key).unwrap().bounds;
+    let initial = area(&ui, SURFACE);
+    let status = area(&ui, "board-status");
+    assert!(
+        status.y > area(&ui, "board-share").y,
+        "Save status belongs below the drawing tools"
+    );
+    assert!(status.y + status.height <= initial.y);
+    assert!(ui.node("board-redo").is_none());
+    draw(&mut ui, 32.);
+    finish(&mut ui);
+    let selected = area(&ui, SURFACE);
+    assert_eq!(selected.y, initial.y + 36.);
+    assert_eq!(selected.height, initial.height - 36.);
+    assert_eq!(area(&ui, "board-status").y, status.y + 36.);
+    assert!(area(&ui, "board-edit").y < area(&ui, "board-status").y);
+    press(&mut ui, "board-undo");
+    finish(&mut ui);
+    assert_eq!(area(&ui, SURFACE), initial);
+    assert!(area(&ui, "board-redo").y < initial.y);
+    press(&mut ui, "board-redo");
+    finish(&mut ui);
+    assert_eq!(document(&ui).shapes.len(), 1);
+    assert!(ui.node("board-redo").is_none());
+    for width in [610., 600., 834., 1200.] {
+        ui.resize(width, 570.);
+        let surface = area(&ui, SURFACE);
+        for (key, label) in [
+            ("board-hint-next", "Tab: next shape"),
+            ("board-hint-move", "Arrows: move"),
+            ("board-hint-connect", "C: connect next"),
+            ("board-hint-edit", "Enter: edit"),
+            ("board-hint-create", "R then Enter: create"),
+        ] {
+            let hint = ui.node(key).expect("visible keyboard hint");
+            assert_eq!(hint.control.name(), label);
+            assert!(hint.bounds.y >= surface.y + surface.height);
+            assert!(hint.bounds.x + hint.bounds.width <= width);
+            assert!(hint.bounds.y + hint.bounds.height <= 570.);
+        }
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn apple_canvas_retains_the_pressed_shape_during_drag_and_double_click() {
+    let (mut ui, store) = open();
+    store.0.lock().unwrap().refuse_save = false;
+    ui.resize(610., 570.);
+    let initial = ui.node(SURFACE).unwrap().bounds;
+    draw(&mut ui, 32.);
+    finish(&mut ui);
+    press(&mut ui, "board-select");
+    let pointer = |ui: &mut Session<Sidebar>, event| ui.dispatch(edit(Command::Draw(event)));
+    let down = |x, y, clicks| DrawEvent::Press {
+        x,
+        y,
+        shift: false,
+        pan: false,
+        clicks,
+    };
+    let up = |x, y| DrawEvent::Release { x, y };
+    let clear = |ui: &mut Session<Sidebar>| {
+        pointer(ui, down(220., 80., 1));
+        pointer(ui, up(220., 80.));
+        assert_eq!(ui.node(SURFACE).unwrap().bounds, initial);
+    };
+    clear(&mut ui);
+    pointer(&mut ui, down(40., 42., 1));
+    assert_eq!(ui.node(SURFACE).unwrap().bounds, initial);
+    pointer(&mut ui, DrawEvent::Drag { x: 72., y: 58. });
+    assert_eq!(ui.node(SURFACE).unwrap().bounds, initial);
+    pointer(&mut ui, up(72., 58.));
+    finish(&mut ui);
+    let shape = document(&ui).shapes.values().next().unwrap();
+    assert_eq!((shape.rect.x, shape.rect.y), (64., 48.));
+    assert_eq!(
+        ui.node(SURFACE).unwrap().bounds.y,
+        initial.y + 36.,
+        "Selection controls appear after the drag"
+    );
+    clear(&mut ui);
+    pointer(&mut ui, down(72., 58., 1));
+    pointer(&mut ui, up(72., 58.));
+    pointer(&mut ui, down(72., 22., 2));
+    assert_eq!(ui.take_focus(), Some("board-dialog-editor"));
+    assert!(ui.input("board-dialog-editor", Input::Edit("Moved".into())));
+    press(&mut ui, "board-dialog-apply");
+    finish(&mut ui);
+    assert_eq!(document(&ui).shapes.values().next().unwrap().text, "Moved");
+    clear(&mut ui);
+    pointer(&mut ui, down(150., 120., 1));
+    pointer(&mut ui, DrawEvent::Drag { x: 40., y: 24. });
+    assert_eq!(ui.node(SURFACE).unwrap().bounds, initial);
+    pointer(&mut ui, up(40., 24.));
+    assert_eq!(ui.node(SURFACE).unwrap().bounds.y, initial.y + 36.);
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn apple_canvas_toolbar_and_commands_cross_the_sidebar_breakpoints() {
+    let (mut ui, _) = open();
+    for width in [
+        320., 480., 540., 581., 582., 595., 596., 639., 640., 700., 829., 830., 834., 843., 844.,
+        1081., 1082., 1239., 1240., 1407., 1408.,
+    ] {
+        ui.resize(width, 570.);
+        let surface = ui.node(SURFACE).unwrap().bounds;
+        let command = ui.node("board-tools").unwrap().bounds;
+        assert!(
+            command.width >= 28. && command.x + command.width <= width,
+            "Commands at {width}"
+        );
+        if surface.width >= 582. {
+            for key in [
+                "board-select",
+                "board-hand",
+                "board-rectangle",
+                "board-ellipse",
+                "board-arrow",
+                "board-text",
+                "board-note",
+                "board-frame",
+                "board-draw",
+                "board-image",
+                "board-fit",
+                "board-undo",
+                "board-zoom",
+                "board-share",
+            ] {
+                let item = ui
+                    .node(key)
+                    .unwrap_or_else(|| panic!("{key} missing at {width}"));
+                let r = item.bounds;
+                assert!(
+                    r.x >= surface.x && r.x + r.width <= width && r.height >= 28.,
+                    "{key} at {width}: {r:?}"
+                );
+            }
+        }
+        press(&mut ui, "board-tools");
+        let peel::Control::List { rows, .. } = &ui.node("board-commands").unwrap().control else {
+            panic!()
+        };
+        assert!(rows
+            .items()
+            .iter()
+            .map(|i| i.label.as_ref())
+            .eq(Tool::all().map(Tool::label)));
+        assert!(ui.dismiss_dialog());
+        assert_eq!(ui.take_focus(), Some(SURFACE));
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn apple_file_panel_reflows_with_filtered_board_actions() {
+    let (mut ui, _) = open();
+    let surface = ui.node(SURFACE).unwrap().bounds;
+    press(&mut ui, "board-file");
+    assert!(
+        ui.node("board-file").is_some(),
+        "Board files must retain the board header"
+    );
+    assert_eq!(ui.take_focus(), Some("board-command-search"));
+    assert!(ui.dialog_bounds().is_none());
+    let list = ui.node("board-commands").unwrap().bounds;
+    assert_eq!(list.x, surface.x + 12.);
+    assert_eq!(list.width, surface.width - 24.);
+    assert_eq!(list.height, 196.);
+    let expanded = ui.node(SURFACE).unwrap().bounds;
+    assert_eq!(expanded.y, surface.y + 325.);
+    assert!(ui.input("board-command-search", Input::Edit("export".into())));
+    let exports = ui.node("board-commands").unwrap().bounds;
+    assert_eq!(exports.height, 112.);
+    assert_eq!(ui.node(SURFACE).unwrap().bounds.y, expanded.y - 84.);
+    assert!(ui.input("board-commands", Input::Cancel));
+    assert_eq!(ui.take_focus(), Some(SURFACE));
+    assert_eq!(ui.node(SURFACE).unwrap().bounds, surface);
+    let (mut ui, store) = open();
+    store.0.lock().unwrap().refuse_save = false;
+    ui.resize(610., 570.);
+    draw(&mut ui, 32.);
+    finish(&mut ui);
+    let tools = ui.node("board-select").unwrap().bounds;
+    press(&mut ui, "board-file");
+    assert_eq!(ui.node("board-select").unwrap().bounds.y, tools.y + 325.);
+    assert!(ui.node(SURFACE).is_none());
+    let state = ui.node("board-status").unwrap().bounds;
+    let hint = ui.node("board-hint-next").unwrap().bounds;
+    let create = ui.node("board-hint-create").unwrap().bounds;
+    assert!(state.y + state.height <= hint.y);
+    assert!(hint.y + hint.height <= create.y);
+    assert!(create.y + create.height <= 570.);
+    press(&mut ui, "board-dialog-cancel");
+    assert_eq!(ui.take_focus(), Some(SURFACE));
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn apple_file_menus_reject_delayed_copy_from_another_opening() {
+    let (mut ui, store) = open();
+    let original = document(&ui).clone();
+    press(&mut ui, "board-file");
+    let peel::Control::List { rows, activate, .. } = &ui.node("board-commands").unwrap().control
+    else {
+        panic!()
+    };
+    let row = rows
+        .items()
+        .iter()
+        .find(|r| r.label.as_ref() == Op::SaveCopy.label())
+        .unwrap();
+    let stale = activate(row.id);
+    press(&mut ui, "board-dialog-cancel");
+    press(&mut ui, "board-file");
+    ui.dispatch(stale);
+    assert!(
+        ui.node("board-command-search").is_some(),
+        "A dismissed File menu must not start another copy"
+    );
+    assert!(ui.take_requests().into_iter().all(|j| j.delay().is_some()));
+    assert!(ui.input(
+        "board-command-search",
+        Input::Edit(Op::SaveCopy.label().into())
+    ));
+    press(&mut ui, "board-command-search");
+    finish(&mut ui);
+    assert_ne!(document(&ui).id, original.id);
+    assert!(!document(&ui).agent_read);
+    assert_eq!(store.0.lock().unwrap().boards[&original.id].board, original);
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn apple_file_menu_keeps_keyboard_access_when_panel_has_no_room() {
+    let (mut ui, _) = open();
+    let original = document(&ui).clone();
+    ui.resize(610., 570.);
+    press(&mut ui, "board-file");
+    assert!(ui.input("board-command-search", Input::Edit("export".into())));
+    ui.dispatch(edit(Command::Folder(folders::Change::Choose)));
+    assert!(ui.take_file_prompt().is_none());
+    assert!(ui.node("board-command-search").is_some());
+    ui.resize(320., 238.);
+    assert!(ui.dialog_bounds().is_some());
+    assert!(ui.input("board-command-search", Input::Down));
+    press(&mut ui, "board-command-search");
+    let chooser = ui.take_file_prompt().unwrap();
+    assert_eq!(
+        chooser.suggested_name.as_deref(),
+        Some("whiteboard.bruhs-board.json")
+    );
+    assert!(ui.complete(chooser.finish(Ok(Vec::new())).unwrap()));
+    assert_eq!(ui.take_focus(), Some(SURFACE));
+    ui.resize(610., 570.);
+    press(&mut ui, "board-file");
+    press(&mut ui, "board-file");
+    assert_eq!(ui.take_focus(), Some(SURFACE));
+    press(&mut ui, "board-file");
+    press(&mut ui, "board-tools");
+    assert!(ui.dialog_bounds().is_some());
+    assert!(ui.dismiss_dialog());
+    assert_eq!(ui.take_focus(), Some(SURFACE));
+    assert_eq!(document(&ui), &original);
 }

@@ -321,3 +321,116 @@ fn blur_actions_only_fire_for_editors_that_opt_in() {
     assert!(ui.input("reply", Input::Blur));
     assert_eq!(ui.model().0, [1, 2]);
 }
+
+#[test]
+fn horizontal_rows_wrap_on_flat_hosts_and_keep_vertical_areas_independent() {
+    struct Grid(bool);
+    impl App for Grid {
+        type Action = ();
+        fn view(&self) -> crate::View<()> {
+            column([
+                row(["first", "second", "third", "fourth"].map(|key| button(key, key, ())))
+                    .gap(12)
+                    .column_strip("strip", 796, 2, self.0)
+                    .scroll_label("Columns"),
+                column([button("low", "Lower", ())]).scroll_y("sidebar", 480),
+            ])
+        }
+        fn update(&mut self, (): (), _: &mut Context<()>) {}
+    }
+    let flat = Session::new(Grid(true), 420., 400.);
+    assert!(flat.scroll_areas().is_empty());
+    assert!(flat.node("third").unwrap().bounds.y > flat.node("first").unwrap().bounds.y);
+    assert!(flat.node("fourth").unwrap().bounds.x < 420.);
+    let mut vertical = Session::with_scroll_areas(Grid(false), 420., 400.);
+    assert_eq!(vertical.scroll_areas().len(), 1);
+    assert_eq!(vertical.scroll_areas()[0].key, "sidebar");
+    assert_eq!(
+        vertical.node("third").unwrap().bounds,
+        flat.node("third").unwrap().bounds
+    );
+    vertical.resize(796., 400.);
+    assert_eq!(vertical.node("fourth").unwrap().bounds.x, 606.);
+    let mut native = Session::with_scroll_areas(Grid(true), 420., 400.);
+    assert_eq!(native.scroll_areas().len(), 2);
+    let area = native.scroll_areas()[0];
+    assert_eq!(area.content_width, 796.);
+    assert_eq!(area.content_height, area.viewport.height);
+    assert_eq!(native.node("fourth").unwrap().bounds.x, 606.);
+    assert_eq!(native.node("first").unwrap().bounds.width, 190.);
+    native.set_scroll_offset("strip", 1000.);
+    native.set_scroll_offset("sidebar", 1000.);
+    assert_eq!(native.scroll_offset("strip"), Some(376.));
+    assert_eq!(native.scroll_offset("sidebar"), Some(284.));
+    native.resize(796., 400.);
+    assert_eq!(native.scroll_areas().len(), 1);
+    assert_eq!(native.scroll_offset("strip"), None);
+    assert_eq!(native.scroll_offset("sidebar"), Some(284.));
+}
+
+#[test]
+fn horizontal_and_vertical_areas_translate_button_anchors_on_their_own_axis() {
+    struct Areas(Option<crate::Rect>);
+    impl App for Areas {
+        type Action = ();
+        fn view(&self) -> crate::View<()> {
+            column([
+                row([button("left", "Left", ()), button("right", "Right", ())])
+                    .gap(0)
+                    .column_strip("strip", 600, 1, true),
+                column([
+                    button("top", "Top", ()).height(300),
+                    button("bottom", "Bottom", ()).height(300),
+                ])
+                .gap(0)
+                .scroll_y("plane", 600),
+            ])
+            .gap(0)
+        }
+        fn update(&mut self, (): (), cx: &mut Context<()>) {
+            self.0 = cx.button_anchor();
+        }
+    }
+    let mut ui = Session::with_scroll_areas(Areas(None), 300., 400.);
+    ui.set_scroll_offset("strip", 250.);
+    ui.set_scroll_offset("plane", 275.);
+    assert!(ui.input("right", crate::Input::Activate));
+    let right = ui.model().0.unwrap();
+    assert_eq!((right.x, right.y), (50., 0.));
+    assert!(ui.input("bottom", crate::Input::Activate));
+    let bottom = ui.model().0.unwrap();
+    assert_eq!((bottom.x, bottom.y), (0., 225.));
+}
+
+#[test]
+fn reused_area_forgets_old_axis_and_nested_strips_still_wrap() {
+    struct Grid(bool);
+    impl App for Grid {
+        type Action = ();
+        fn view(&self) -> crate::View<()> {
+            let strip = row(["a", "b", "c", "d"].map(|key| button(key, key, ())))
+                .column_strip("area", 800, 2, true);
+            if self.0 {
+                strip
+            } else {
+                column([strip]).scroll_y("area", 800)
+            }
+        }
+        fn update(&mut self, (): (), _: &mut Context<()>) {
+            self.0 = !self.0
+        }
+    }
+    let mut ui = Session::with_scroll_areas(Grid(true), 400., 400.);
+    ui.set_scroll_offset("area", 125.);
+    assert!(ui.input("a", crate::Input::Activate));
+    assert_eq!(ui.scroll_areas().len(), 1);
+    assert_eq!(ui.scroll_offset("area"), None);
+    assert!(ui.node("c").unwrap().bounds.y > ui.node("a").unwrap().bounds.y);
+    ui.set_scroll_offset("area", 110.);
+    assert!(ui.input("a", crate::Input::Activate));
+    assert_eq!(ui.scroll_offset("area"), None);
+    assert_eq!(
+        ui.node("c").unwrap().bounds.y,
+        ui.node("a").unwrap().bounds.y
+    );
+}

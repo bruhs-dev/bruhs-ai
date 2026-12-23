@@ -60,6 +60,8 @@ pub enum ResultKind {
 }
 
 pub type Save = Arc<dyn Fn(Edit<'_>) -> Result<State, Failure> + Send + Sync>;
+const OFFLINE_NOTICE: &str = "Computer offline. Your replies are saved on this device.";
+
 pub type Probe = Arc<dyn Fn() -> Result<(), Failure> + Send + Sync>;
 pub type Worker = Arc<dyn Fn(&Attempt, &AtomicBool) -> Result<ResultKind, Failure> + Send + Sync>;
 
@@ -70,7 +72,7 @@ pub struct Outbox {
     worker: Worker,
     probe: Probe,
     pub(super) offline: bool,
-    open: bool,
+    pub(super) open: bool,
     selected: Option<Uuid>,
     retry: Option<MobileCommand>,
     held: Option<Uuid>,
@@ -107,14 +109,24 @@ impl Outbox {
         Ok(())
     }
 
+    fn idle(&self) -> bool {
+        self.state.pending.is_none() && self.state.next().is_none()
+    }
+
     pub(super) fn accepts_draft_link(&self) -> bool {
-        !self.open && !self.offline && self.state.pending.is_none() && self.state.next().is_none()
+        !self.open && !self.offline && self.idle()
+    }
+
+    pub(super) fn needs_foreground_read(&self) -> bool {
+        !self.open && self.offline && self.idle()
     }
 
     pub(super) fn set_offline(&mut self, offline: bool) {
         self.offline = offline;
         if offline {
             self.retry = None;
+        } else if self.notice == Some(OFFLINE_NOTICE) {
+            self.notice = None;
         }
     }
 
@@ -185,11 +197,7 @@ impl Inbox {
     }
 
     pub(super) fn can_change_model(&self) -> bool {
-        self.can_queue()
-            && self
-                .outbox
-                .as_ref()
-                .is_none_or(|q| !q.offline && q.state.pending.is_none() && q.state.next().is_none())
+        self.can_queue() && self.outbox.as_ref().is_none_or(|q| !q.offline && q.idle())
     }
 
     fn can_submit(&self, scope: MobileScope) -> bool {
@@ -248,7 +256,7 @@ impl Inbox {
             queue.notice = Some(if error == Failure::Storage {
                 "Couldn’t update the outbox. Check saved replies before continuing."
             } else {
-                "Computer offline. Your replies are saved on this device."
+                OFFLINE_NOTICE
             });
             if error == Failure::Unavailable {
                 queue.set_offline(true);
@@ -412,7 +420,7 @@ impl Inbox {
             Event::Select(key) => {
                 queue.selected = queue
                     .visible(self.opened.map(|i| {
-                        self.threads[usize::try_from(i).expect("thread index")]
+                        self.threads[self.keys.position(i).expect("thread key")]
                             .id
                             .as_str()
                     }))

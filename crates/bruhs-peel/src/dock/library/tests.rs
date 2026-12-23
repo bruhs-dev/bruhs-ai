@@ -117,6 +117,7 @@ fn library_read_only_import_does_not_allow_editing_even_after_navigation() {
     launch(&mut ui, 5);
     finish(&mut ui);
     assert!(ui.node("knowledge-new-source").is_none());
+    assert!(ui.node("knowledge-folder").is_none());
     ui.dispatch(editor::new_note());
     assert!(ui.dialog_bounds().is_none());
     assert!(ui.take_requests().is_empty());
@@ -152,6 +153,10 @@ fn library_write_is_single_flight_and_reopens_new_record_past_stale_filters() {
     let mut ui = editable(&path);
     assert!(ui.input("knowledge-search", Input::Edit("no matches".into())));
     assert!(ui.input("knowledge-new-source", Input::Activate));
+    assert_eq!(
+        ui.node("knowledge-save").unwrap().control.name(),
+        "Save clip"
+    );
     assert!(ui.input("knowledge-save", Input::Activate));
     assert_eq!(ui.take_focus(), Some("clip-title"));
     assert!(ui.node("knowledge-edit-error").is_some());
@@ -169,9 +174,19 @@ fn library_write_is_single_flight_and_reopens_new_record_past_stale_filters() {
     assert!(ui.node("knowledge-saving").is_some());
     assert!(!path.exists());
     finish(&mut ui);
-    assert_eq!(ui.take_focus(), Some("knowledge-detail"));
-    assert!(ui.input("knowledge-edit", Input::Activate));
+    if cfg!(target_os = "macos") {
+        assert_eq!(ui.take_focus(), Some("clip-title"));
+        assert!(ui.dialog_bounds().is_none());
+    } else {
+        assert_eq!(ui.take_focus(), Some("knowledge-detail"));
+        assert!(ui.input("knowledge-edit", Input::Activate));
+    }
     assert_eq!(value(&ui, "clip-title"), "Orchard");
+    assert_eq!(
+        ui.node("knowledge-save").unwrap().control.name(),
+        "Save source"
+    );
+    assert!(!ui.input("knowledge-save", Input::Activate));
     assert_eq!(value(&ui, "clip-excerpt"), "Round trip 🍊");
     assert!(ui.input("clip-author", Input::Edit("Orion".into())));
     assert!(ui.input("knowledge-save", Input::Activate));
@@ -190,7 +205,7 @@ fn library_save_conflict_keeps_both_edits_visible_to_their_owners() {
     assert!(ui.input("knowledge-body", Input::Edit("First".into())));
     assert!(ui.input("knowledge-save", Input::Activate));
     finish(&mut ui);
-    assert!(ui.input("knowledge-edit", Input::Activate));
+    linked::edit_document(&mut ui);
     assert!(!ui.input("knowledge-save", Input::Activate));
     assert!(ui.input("knowledge-body", Input::Edit("My changes".into())));
     let lock = bruhs_os::state_file::acquire_lock(&path).unwrap();
@@ -219,9 +234,9 @@ fn library_save_conflict_keeps_both_edits_visible_to_their_owners() {
         .contains("Changed"));
     assert_eq!(value(&ui, "knowledge-body"), "My changes");
     assert_eq!(std::fs::read(&path).unwrap(), changed);
-    assert!(ui.input("knowledge-cancel", Input::Activate));
+    assert!(ui.input(linked::CLOSE, Input::Activate));
     assert!(ui.input("knowledge-discard", Input::Activate));
-    assert_eq!(ui.take_focus(), Some("knowledge-detail"));
+    assert_eq!(ui.take_focus(), Some(linked::DISCARDED));
 }
 
 #[test]
@@ -241,7 +256,8 @@ fn knowledge_links_cancel_obsolete_reads_and_keep_a_failed_load_read_only() {
     assert!(!ui.input("knowledge-save", Input::Activate));
     let old = ui.take_requests().pop().unwrap().run().unwrap();
     assert!(ui.input("knowledge-cancel", Input::Activate));
-    assert_eq!(ui.take_focus(), Some("knowledge-detail"));
+    assert_eq!(ui.take_focus(), Some(linked::DOCUMENT));
+
     std::fs::write(&path, b"{").unwrap();
     assert!(ui.input("knowledge-links", Input::Activate));
     assert!(!ui.complete(old));
@@ -402,11 +418,12 @@ fn apple_palette_create_document_and_web_clip_use_the_workspace_editor() {
         Some("knowledge-body")
     ));
     finish(&mut ui);
-    assert_eq!(ui.take_focus(), Some("knowledge-detail"));
+    assert_eq!(ui.take_focus(), Some(linked::DOCUMENT));
 
     ui.resize(560., 720.);
     for cancel in [true, false] {
-        assert!(ui.shortcut(palette, Some("knowledge-detail")));
+        assert!(ui.shortcut(palette, Some(linked::DOCUMENT)));
+
         assert!(ui.input("command-query", Input::Edit("Save web clip".into())));
         assert!(
             ui.input("command-query", Input::Activate),
@@ -415,14 +432,21 @@ fn apple_palette_create_document_and_web_clip_use_the_workspace_editor() {
         assert_eq!(ui.take_focus(), Some("clip-title"));
         if cancel {
             assert!(ui.dismiss_dialog());
-            assert_eq!(ui.take_focus(), Some("knowledge-detail"));
+            assert_eq!(ui.take_focus(), Some(linked::DOCUMENT));
         }
     }
     assert!(ui.input("clip-title", Input::Edit("Forecast".into())));
     assert!(ui.input("clip-url", Input::Edit("https://forecast.invalid".into())));
     assert!(ui.input("knowledge-save", Input::Activate));
     finish(&mut ui);
-    assert_eq!(ui.take_focus(), Some("knowledge-detail"));
+    assert_eq!(
+        ui.take_focus(),
+        Some(if cfg!(target_os = "macos") {
+            "clip-title"
+        } else {
+            "knowledge-detail"
+        })
+    );
     let saved: serde_json::Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
     assert_eq!(
         saved["knowledge_documents"][0]["body_markdown"],
@@ -592,7 +616,7 @@ fn knowledge_document_status_and_linked_revision_survive_a_busy_retry() {
     let mut ui = editable(&path);
     assert!(ui.input("knowledge-search", Input::Edit("#spring".into())));
     assert!(ui.input("knowledge-search", Input::Activate));
-    assert!(ui.input("knowledge-edit", Input::Activate));
+    linked::edit_document(&mut ui);
     assert!(
         ui.node("knowledge-save-line").is_some(),
         "The Knowledge editor does not distinguish saved and unsaved changes"
@@ -605,10 +629,11 @@ fn knowledge_document_status_and_linked_revision_survive_a_busy_retry() {
             .to_owned()
     };
     assert_eq!(status(&ui), "Saved locally");
+    #[cfg(not(target_os = "macos"))]
     assert!(ui.input("knowledge-cancel", Input::Activate));
     assert!(ui.input("knowledge-backlinks", Input::Activate));
     assert!(ui.input("knowledge-related-search", Input::Activate));
-    assert!(ui.input("knowledge-edit", Input::Activate));
+    linked::edit_document(&mut ui);
     assert_eq!(value(&ui, "knowledge-body"), "Grafting");
     assert!(ui.input("knowledge-body", Input::Edit("Cuttings 🍊".into())));
     assert_eq!(status(&ui), "Unsaved changes");
@@ -639,8 +664,835 @@ fn knowledge_document_status_and_linked_revision_survive_a_busy_retry() {
         "Cuttings 🍊"
     );
     assert!(ui.input("knowledge-back", Input::Activate));
-    assert_eq!(ui.take_focus(), Some("knowledge-detail"));
+    assert_eq!(ui.take_focus(), Some(linked::DOCUMENT));
+
+    ui.resize(1280., 820.);
     assert_eq!(value(&ui, "knowledge-search"), "#spring");
-    assert!(ui.input("knowledge-edit", Input::Activate));
+    linked::edit_document(&mut ui);
     assert_eq!(value(&ui, "knowledge-title"), "Orchard");
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn apple_knowledge_reopens_the_typed_selection_using_current_workspace_data() {
+    let dir = bruhs_os::temp::tempdir().unwrap();
+    let path = dir.path().join("desktop.json");
+    let mut clip =
+        bruhs_models::SourceClip::new("Weather", "https://forecast.invalid", "Mild overnight", 4);
+    let mut doc = bruhs_models::KnowledgeDocument::new("Forecast", "Unrelated document", 1);
+    doc.id.clone_from(&clip.id);
+    let save = |clips: &[bruhs_models::SourceClip]| {
+        let data =
+            serde_json::json!({"threads":[],"knowledge_documents":[doc],"source_clips":clips});
+        std::fs::write(&path, serde_json::to_vec(&data).unwrap()).unwrap();
+    };
+    save(std::slice::from_ref(&clip));
+    let mut ui = editable(&path);
+    assert!(ui.input("knowledge-sources", Input::Activate));
+    assert!(ui.input("knowledge-search", Input::Edit("forecast".into())));
+    assert!(ui.input("knowledge-search", Input::Activate));
+    assert_eq!(ui.take_focus(), Some("clip-title"));
+    assert!(ui.input("library-chat", Input::Activate));
+    let old = clip.id.clone();
+    clip =
+        bruhs_models::SourceClip::new("Weather", "https://forecast.invalid", "Snow overnight", 5);
+    clip.id = old;
+    let newer =
+        bruhs_models::SourceClip::new("Another forecast", "https://other.invalid", "Wrong row", 9);
+    save(&[newer, clip]);
+    launch(&mut ui, 5);
+    finish(&mut ui);
+    assert_eq!(
+        value(&ui, "knowledge-search"),
+        "forecast",
+        "Reopening Knowledge dropped the previous search"
+    );
+    assert_eq!(ui.take_focus(), Some("knowledge-search"));
+    assert!(ui.node("knowledge-detail").is_none());
+    assert!(ui.input("knowledge-search", Input::Activate));
+    assert_eq!(value(&ui, "clip-excerpt"), "Snow overnight");
+    assert!(ui.input("library-chat", Input::Activate));
+    save(&[]);
+    launch(&mut ui, 5);
+    finish(&mut ui);
+    assert_eq!(ui.take_focus(), Some("knowledge-search"));
+    assert!(ui.node("knowledge-detail").is_none());
+    assert_eq!(
+        ui.node("knowledge-sources-count").unwrap().control.name(),
+        "0"
+    );
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn apple_knowledge_opens_only_an_explicit_current_web_source() {
+    use crate::panel::{Backend, Page as PanelPage, Read, Snapshot};
+    use std::{future::Future, pin::Pin, sync::Mutex};
+    #[derive(Default)]
+    struct Links(Mutex<Vec<String>>);
+    impl Backend for Links {
+        fn read(&self, _: &str, _: Read) -> Result<PanelPage, String> {
+            unreachable!()
+        }
+        fn tasks(&self, _: Option<u64>) -> Pin<Box<dyn Future<Output = Snapshot>>> {
+            Box::pin(std::future::pending())
+        }
+        fn stop(&self, _: &str) -> Result<(), String> {
+            unreachable!()
+        }
+        fn dismiss(&self, _: &str) -> Result<(), String> {
+            unreachable!()
+        }
+        fn open_preview(&self, url: &str) -> Result<(), String> {
+            let mut opened = self.0.lock().unwrap();
+            opened.push(url.into());
+            if opened.len() != 2 {
+                Err("private service error".into())
+            } else {
+                Ok(())
+            }
+        }
+    }
+    let dir = bruhs_os::temp::tempdir().unwrap();
+    let path = dir.path().join("desktop.json");
+    let url = "https://forecast.invalid/spring?q=orchard#details";
+    let clips = [
+        ("Forecast", url),
+        ("Invalid", "file:///etc/hosts"),
+        ("Credentials", "https://name:pass@forecast.invalid/"),
+    ]
+    .map(|(title, link)| bruhs_models::SourceClip::new(title, link, "Local report", 3));
+    let data = serde_json::to_vec(&serde_json::json!({"threads":[],"source_clips":clips})).unwrap();
+    std::fs::write(&path, &data).unwrap();
+    let service = Arc::new(Links::default());
+    let mut model = Sidebar::fixture();
+    model.dock.library.source = Some(path.clone());
+    model.panel.service = Some(service.clone());
+    let mut ui = Session::new(model, 1140., 730.);
+    ui.take_requests();
+    launch(&mut ui, 5);
+    finish(&mut ui);
+    let show = |ui: &mut Session<Sidebar>, query: &str| {
+        assert!(ui.input("knowledge-search", Input::Edit(query.into())));
+        assert!(ui.input("knowledge-search", Input::Activate));
+        assert!(ui.node("knowledge-detail").is_some());
+    };
+    show(&mut ui, "orchard");
+    assert!(service.0.lock().unwrap().is_empty());
+    assert!(
+        ui.input("knowledge-original", Input::Activate),
+        "A saved web clip needs Open original"
+    );
+    finish(&mut ui);
+    assert_eq!(
+        ui.node("knowledge-open-error").unwrap().control.name(),
+        "Couldn’t open the original link."
+    );
+    assert!(ui.input("knowledge-original", Input::Activate));
+    finish(&mut ui);
+    assert!(ui.node("knowledge-open-error").is_none());
+    assert!(ui.input("knowledge-original", Input::Activate));
+    let pending = ui.take_requests().pop().unwrap();
+    assert!(ui.input("knowledge-back", Input::Activate));
+    assert_eq!(value(&ui, "knowledge-search"), "orchard");
+    assert!(ui.input("knowledge-search", Input::Activate));
+    assert!(ui.node("knowledge-detail").is_some());
+    assert!(ui.complete(pending.run().unwrap()));
+    assert!(ui.node("knowledge-open-error").is_none());
+    assert_eq!(*service.0.lock().unwrap(), [url, url, url]);
+    for query in ["etc/hosts", "Credentials"] {
+        assert!(ui.input("knowledge-back", Input::Activate));
+        show(&mut ui, query);
+        assert!(ui.node("knowledge-original").is_none());
+    }
+    assert!(ui.take_requests().is_empty());
+    assert_eq!(std::fs::read(path).unwrap(), data);
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn saved_clip_page_edits_the_typed_record_inline_and_can_save_again() {
+    let dir = bruhs_os::temp::tempdir().unwrap();
+    let path = dir.path().join("desktop.json");
+    let clip =
+        bruhs_models::SourceClip::new("Weather", "https://forecast.invalid", "Mild overnight", 4);
+    let other = bruhs_models::SourceClip::new("Weather", "https://second.invalid", "Different", 6);
+    let mut doc = bruhs_models::KnowledgeDocument::new("Weather", "Different document", 1);
+    doc.id.clone_from(&clip.id);
+    let mut data =
+        serde_json::json!({"threads":[],"source_clips":[other,clip],"knowledge_documents":[doc]});
+    data["source_clips"][1]["extension"] = serde_json::json!({"retain": true});
+    std::fs::write(&path, serde_json::to_vec(&data).unwrap()).unwrap();
+    let mut ui = editable(&path);
+    assert!(ui.input("knowledge-search", Input::Edit("forecast.invalid".into())));
+    assert!(ui.input("knowledge-search", Input::Activate));
+    assert!(
+        ui.node("clip-title").is_some() && !ui.model().dock.open(),
+        "Opening a saved source still required a separate Edit dialog"
+    );
+    assert_eq!(ui.take_focus(), Some("clip-title"));
+    assert_eq!(value(&ui, "clip-excerpt"), "Mild overnight");
+    assert!(!ui.input("knowledge-save", Input::Activate));
+    for (key, text) in [
+        ("clip-source-name", "Journal"),
+        ("clip-author", "Farmer"),
+        ("clip-published", "Today"),
+        ("clip-tags", "sky, soil"),
+        ("clip-excerpt", "Sunny"),
+    ] {
+        assert!(ui.input(key, Input::Edit(text.into())));
+    }
+    assert!(ui.dialog_bounds().is_none());
+    let peel::Control::Button { action, .. } = &ui.node("knowledge-save").unwrap().control else {
+        panic!("missing source save")
+    };
+    let stale = action.clone();
+    assert!(ui.shortcut(
+        peel::Shortcut::character('s', false, false),
+        Some("clip-excerpt")
+    ));
+    finish(&mut ui);
+    assert_eq!(value(&ui, "clip-author"), "Farmer");
+    assert_eq!(value(&ui, "clip-excerpt"), "Sunny");
+    assert!(ui.input("clip-title", Input::Edit("Forecast".into())));
+    ui.dispatch(stale);
+    assert!(ui.take_requests().is_empty());
+    assert!(ui.input("knowledge-save", Input::Activate));
+    finish(&mut ui);
+    assert!(ui.input("knowledge-back", Input::Activate));
+    assert_eq!(value(&ui, "knowledge-search"), "forecast.invalid");
+    let saved: serde_json::Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+    assert_eq!(saved["knowledge_documents"], data["knowledge_documents"]);
+    assert_eq!(saved["source_clips"][0], data["source_clips"][0]);
+    let result = &saved["source_clips"][1];
+    assert_eq!(result["extension"], data["source_clips"][1]["extension"]);
+    assert_eq!(result["id"], clip.id);
+    assert_eq!(result["title"], "Forecast");
+    assert_eq!(result["source_name"], "Journal");
+    assert_eq!(result["published_on"], "Today");
+    assert_eq!(result["author"], "Farmer");
+    assert_eq!(result["tags"], serde_json::json!(["sky", "soil"]));
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn saved_clip_page_ignores_a_previous_source_delete_confirmation() {
+    let dir = bruhs_os::temp::tempdir().unwrap();
+    let path = dir.path().join("desktop.json");
+    let clips = ["One", "Two"]
+        .map(|name| bruhs_models::SourceClip::new(name, "https://example.invalid", "Excerpt", 1));
+    let data = serde_json::to_vec(&serde_json::json!({"threads":[],"source_clips":clips})).unwrap();
+    std::fs::write(&path, &data).unwrap();
+    let mut ui = editable(&path);
+    let remove = |ui: &mut Session<Sidebar>, title: &str| {
+        assert!(ui.input("knowledge-search", Input::Edit(title.into())));
+        assert!(ui.input("knowledge-search", Input::Activate));
+        assert!(ui.input("knowledge-delete", Input::Activate));
+    };
+    remove(&mut ui, "One");
+    let peel::Control::Button { action, .. } =
+        &ui.node("knowledge-confirm-delete").unwrap().control
+    else {
+        panic!("missing confirmation")
+    };
+    let stale = action.clone();
+    assert!(ui.dismiss_dialog());
+    assert!(ui.input("knowledge-back", Input::Activate));
+    remove(&mut ui, "Two");
+    ui.dispatch(stale);
+    assert!(
+        ui.take_requests().is_empty(),
+        "A stale delete confirmation targeted a different saved source"
+    );
+    assert_eq!(std::fs::read(&path).unwrap(), data);
+    assert!(ui.input("knowledge-confirm-delete", Input::Activate));
+    finish(&mut ui);
+    let saved: serde_json::Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+    assert_eq!(saved["source_clips"], serde_json::json!([clips[0]]));
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn saved_clip_page_guards_dirty_navigation_and_preserves_conflicting_changes() {
+    let dir = bruhs_os::temp::tempdir().unwrap();
+    let path = dir.path().join("desktop.json");
+    let clip = bruhs_models::SourceClip::new("Weather", "https://forecast.invalid", "Mild", 4);
+    let mut data = serde_json::json!({"threads":[],"source_clips":[clip]});
+    std::fs::write(&path, serde_json::to_vec(&data).unwrap()).unwrap();
+    let mut ui = editable(&path);
+    assert!(ui.input("knowledge-search", Input::Activate));
+    ui.resize(350., 380.);
+    assert!(
+        ui.input("clip-excerpt", Input::Edit("Draft".into())),
+        "A saved excerpt was not editable directly"
+    );
+    assert!(!ui.input("library-chat", Input::Activate));
+    assert!(!ui.input("knowledge-delete", Input::Activate));
+    assert!(ui.input("knowledge-back", Input::Activate));
+    assert!(ui.input("knowledge-resume", Input::Activate));
+    assert_eq!(value(&ui, "clip-excerpt"), "Draft");
+    data["source_clips"][0]["title"] = serde_json::json!("External change");
+    let external = serde_json::to_vec(&data).unwrap();
+    std::fs::write(&path, &external).unwrap();
+    assert!(ui.input("knowledge-save", Input::Activate));
+    finish(&mut ui);
+    assert!(ui.node("knowledge-edit-error").is_some());
+    assert_eq!(value(&ui, "clip-excerpt"), "Draft");
+    assert_eq!(std::fs::read(&path).unwrap(), external);
+    assert!(ui.input("knowledge-back", Input::Activate));
+    assert!(ui.input("knowledge-discard", Input::Activate));
+    assert!(ui.node("knowledge-search").is_some());
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn saved_clip_page_receives_calendar_updates_without_allowing_stale_navigation() {
+    let dir = bruhs_os::temp::tempdir().unwrap();
+    let path = dir.path().join("desktop.json");
+    let clip = bruhs_models::SourceClip::new("Forecast", "https://forecast.invalid", "Mild", 1);
+    let bytes =
+        serde_json::to_vec(&serde_json::json!({"threads":[],"source_clips":[clip]})).unwrap();
+    std::fs::write(&path, &bytes).unwrap();
+    let mut ui = editable(&path);
+    assert!(ui.input("knowledge-search", Input::Activate));
+    if ui.node("clip-excerpt").is_none() {
+        assert!(ui.input("knowledge-edit", Input::Activate));
+    }
+    assert!(ui.input("clip-excerpt", Input::Edit("New forecast".into())));
+    let event = serde_json::from_value(serde_json::json!({
+        "id":"appointment","title":"Visit","calendar_id":"primary:a","source":"google",
+        "google_event_id":"visit","start_at_ms":100000,"end_at_ms":200000,
+        "all_day":false,"created_at":0,"updated_at":110
+    }))
+    .unwrap();
+    let update = inbox::CalendarUpdates {
+        events: vec![bruhs_models::CalendarSyncEvent::EventUpserted {
+            event: Box::new(event),
+        }],
+        unreadable: false,
+    };
+    ui.dispatch(action(Event::Inbox(inbox::Edit::Events(Some(Arc::new(
+        update,
+    ))))));
+    assert_eq!(
+        ui.model().dock.agenda.google_events.len(),
+        1,
+        "Editing a saved source dropped a calendar subscription update"
+    );
+    assert_eq!(ui.model().dock.agenda.google_events[0].id, "appointment");
+    for navigation in [
+        Action::Back,
+        Action::Open(ui.model().threads[&ui.model().current].key),
+        Action::Alert(crate::alerts::Event::Banner(ui.model().current.clone())),
+        action(Event::OpenSearch),
+        action(Event::Chat),
+        action(Event::Apps),
+        action(Event::Pick(6)),
+        Action::NewThread {
+            inherit_project: false,
+        },
+    ] {
+        ui.dispatch(navigation);
+        assert!(
+            ui.node("clip-excerpt").is_some(),
+            "Stale navigation abandoned unsaved source changes"
+        );
+        assert_eq!(value(&ui, "clip-excerpt"), "New forecast");
+    }
+    assert_eq!(std::fs::read(&path).unwrap(), bytes);
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn knowledge_nav_counts_saved_records_while_filtering_and_opening_a_source() {
+    let dir = bruhs_os::temp::tempdir().unwrap();
+    let path = dir.path().join("desktop.json");
+    let clip = SourceClip::new("Weather", "https://forecast.invalid", "Mild", 4);
+    let first = KnowledgeDocument::new("Garden", "Spring", 1);
+    let second = KnowledgeDocument::new("Orchard", "Plans", 3);
+    let data = serde_json::json!({"threads":[],"source_clips":[clip],"knowledge_documents":[first,second]});
+    std::fs::write(&path, serde_json::to_vec(&data).unwrap()).unwrap();
+    let mut ui = editable(&path);
+    assert!(ui.input("knowledge-search", Input::Edit("forecast.invalid".into())));
+    let totals = |ui: &Session<Sidebar>| {
+        for (key, title, count) in [
+            ("knowledge-all", "All", "3"),
+            ("knowledge-documents", "Documents", "2"),
+            ("knowledge-sources", "Sources", "1"),
+        ] {
+            let control = &ui.node(key).unwrap().control;
+            assert_eq!(
+                control.accessibility_label(),
+                Some(format!("{title}, {count}").as_str()),
+                "The Knowledge sidebar reported matches instead of saved totals"
+            );
+            let peel::Control::Button {
+                style: Some(style), ..
+            } = control
+            else {
+                panic!("sidebar style")
+            };
+            assert_eq!(style.trailing_caption.as_ref().unwrap().0, count);
+        }
+    };
+    totals(&ui);
+    assert_eq!(
+        ui.node("knowledge-list").unwrap().control.name(),
+        "Knowledge results, 0 documents · 1 source"
+    );
+    assert!(ui.input("knowledge-sources", Input::Activate));
+    assert!(ui.input("knowledge-search", Input::Activate));
+    assert_eq!(ui.take_focus(), Some("clip-title"));
+    totals(&ui);
+    assert!(ui.node("clip-title").unwrap().bounds.width <= 720.);
+    assert!(ui.input("knowledge-all", Input::Activate));
+    assert_eq!(ui.take_focus(), Some("knowledge-search"));
+    assert_eq!(value(&ui, "knowledge-search"), "forecast.invalid");
+    let empty = serde_json::json!({"threads":[],"knowledge_documents":[first]});
+    std::fs::write(&path, serde_json::to_vec(&empty).unwrap()).unwrap();
+    assert!(ui.input("library-reload", Input::Activate));
+    finish(&mut ui);
+    assert_eq!(
+        ui.node("knowledge-sources").unwrap().control.name(),
+        "Sources"
+    );
+    assert!(ui
+        .node("knowledge-sources")
+        .unwrap()
+        .control
+        .accessibility_label()
+        .is_none());
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn knowledge_nav_project_picker_links_documents_without_retargeting_chat() {
+    let dir = bruhs_os::temp::tempdir().unwrap();
+    let path = dir.path().join("desktop.json");
+    let mut doc = KnowledgeDocument::new("Plan", "Citrus", 1);
+    doc.links.push(bruhs_models::KnowledgeLink {
+        kind: bruhs_models::KnowledgeLinkKind::Project,
+        target_id: "p".into(),
+        label: "Former title".into(),
+    });
+    let mut other = KnowledgeDocument::new("Plan", "Unrelated", 3);
+    other.links.push(bruhs_models::KnowledgeLink {
+        kind: bruhs_models::KnowledgeLinkKind::Task,
+        target_id: "p".into(),
+        label: "Task".into(),
+    });
+    let data = serde_json::json!({"threads":[],"projects":[{"id":"p","name":"Grove"}],"knowledge_documents":[other,doc]});
+    std::fs::write(&path, serde_json::to_vec(&data).unwrap()).unwrap();
+    let mut model = Sidebar::fixture();
+    model.dock.library.source = Some(path.clone());
+    model.dock.library.writable = true;
+    let previous = model.threads[&model.current].project;
+    model.projects = vec![crate::projects::Project {
+        name: "Grove".into(),
+        path: "/not-mounted/Grove".into(),
+    }];
+    model
+        .dock
+        .board
+        .checkout_preferences()
+        .entries
+        .push(crate::dock::Checkout {
+            path: "/not-mounted/Grove".into(),
+            project_id: "p".into(),
+            name: "Grove".into(),
+            ..Default::default()
+        });
+    let mut ui = Session::new(model, 1280., 820.);
+    ui.take_requests();
+    assert!(ui.input("draft", Input::Edit("Leave my chat alone".into())));
+    launch(&mut ui, 5);
+    finish(&mut ui);
+    assert!(
+        ui.input("knowledge-folder", Input::Activate),
+        "Knowledge had no workspace project picker"
+    );
+    assert_eq!(ui.take_focus(), Some("project-filter"));
+    assert!(ui.dismiss_dialog());
+    assert_eq!(ui.take_focus(), Some("knowledge-folder"));
+    assert!(ui.input("knowledge-folder", Input::Activate));
+    assert!(ui.input("projects", Input::Open(0)));
+    assert_eq!(
+        ui.node("knowledge-project-name").unwrap().control.name(),
+        "Grove"
+    );
+    let peel::Control::List { rows, .. } = &ui.node("knowledge-project-docs").unwrap().control
+    else {
+        panic!("linked docs")
+    };
+    assert_eq!(rows.items().len(), 1);
+    assert!(ui.input("knowledge-search", Input::Edit("Unrelated".into())));
+    assert!(ui.input("knowledge-project-docs", Input::Activate));
+    assert_eq!(value(&ui, "knowledge-body"), "Citrus");
+    ui.resize(540., 640.);
+    assert!(ui.input("knowledge-project-menu", Input::Activate));
+    assert_eq!(ui.take_focus(), Some("knowledge-project-back"));
+    assert!(ui.input("knowledge-project-back", Input::Activate));
+    assert_eq!(ui.take_focus(), Some("knowledge-project-menu"));
+    assert!(ui.input("knowledge-project-menu", Input::Activate));
+    assert!(ui.input("knowledge-project-new", Input::Activate));
+    assert!(ui.input("knowledge-title", Input::Edit("Linked".into())));
+    let mut removed = data.clone();
+    removed["projects"] = serde_json::json!([]);
+    let bytes = serde_json::to_vec(&removed).unwrap();
+    std::fs::write(&path, &bytes).unwrap();
+    assert!(ui.input("knowledge-save", Input::Activate));
+    finish(&mut ui);
+    assert!(ui.node("knowledge-edit-error").is_some());
+    assert_eq!(std::fs::read(&path).unwrap(), bytes);
+    assert_eq!(value(&ui, "knowledge-title"), "Linked");
+    std::fs::write(&path, serde_json::to_vec(&data).unwrap()).unwrap();
+    assert!(ui.input("knowledge-save", Input::Activate));
+    finish(&mut ui);
+    let saved: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    let linked = saved["knowledge_documents"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|d| d["title"] == "Linked")
+        .unwrap();
+    assert_eq!(
+        linked["links"],
+        serde_json::json!([{"kind":"project","target_id":"p","label":"Grove"}])
+    );
+    assert!(ui.input("library-chat", Input::Activate));
+    assert_eq!(ui.model().threads[&ui.model().current].project, previous);
+    assert_eq!(value(&ui, "draft"), "Leave my chat alone");
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn knowledge_nav_compact_access_keeps_folder_selection_out_of_chat() {
+    let dir = bruhs_os::temp::tempdir().unwrap();
+    let path = dir.path().join("desktop.json");
+    let mut ui = editable(&path);
+    ui.resize(354., 390.);
+    assert!(
+        ui.input("knowledge-folder", Input::Activate),
+        "Hiding the sidebar removed the Knowledge folder action"
+    );
+    assert!(ui.dismiss_dialog());
+    assert_eq!(ui.take_focus(), Some("knowledge-folder"));
+    assert!(ui.input("knowledge-new-source", Input::Activate));
+    assert!(ui.input("clip-title", Input::Edit("Draft".into())));
+    assert!(!ui.input("knowledge-folder", Input::Activate));
+    assert_eq!(value(&ui, "clip-title"), "Draft");
+    assert!(!path.exists());
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn knowledge_results_keep_document_cards_and_sources_in_one_keyboard_list() {
+    let root = bruhs_os::temp::tempdir().unwrap();
+    let path = root.path().join("workspace.json");
+    let mut doc = KnowledgeDocument::new("Orchard plan", "Prune fruit trees", 8);
+    let source = SourceClip::new("Weather", "https://forecast.invalid", "Mild overnight", 4);
+    doc.id.clone_from(&source.id);
+    doc.tags = vec!["spring".into()];
+    let data =
+        serde_json::json!({"threads":[],"knowledge_documents":[doc],"source_clips":[source]});
+    std::fs::write(&path, serde_json::to_vec(&data).unwrap()).unwrap();
+    let mut ui = editable(&path);
+    let peel::Control::List { rows, .. } = &ui.node("knowledge-list").unwrap().control else {
+        panic!("results")
+    };
+    assert_eq!(rows.items().len(), 2);
+    assert!(
+        rows.header_height_at(0) > 0 && rows.header_height_at(1) > 0,
+        "The result list omitted document or source section headings"
+    );
+    assert!(rows.cell_height_at(0).unwrap() > rows.header_height_at(0) + 60);
+    for (row, expected) in [
+        (
+            0,
+            [
+                "Documents, 1",
+                "Open document Orchard plan",
+                "Prune fruit trees",
+                "#spring",
+            ],
+        ),
+        (
+            1,
+            [
+                "Sources, 1",
+                "Open source Weather",
+                "forecast.invalid",
+                "Mild overnight",
+            ],
+        ),
+    ] {
+        let text = rows.items()[row].display_text(", ");
+        for phrase in expected {
+            assert!(text.contains(phrase), "{text} omitted {phrase}");
+        }
+    }
+    let source_id = rows.items()[1].id;
+    let wide_height = rows.cell_height_at(1).unwrap();
+    assert!(ui.input("knowledge-search", Input::Down));
+    ui.resize(354., 390.);
+    let list = ui.node("knowledge-list").unwrap();
+    assert_eq!(list.selected, Some(source_id));
+    let peel::Control::List { rows, .. } = &list.control else {
+        panic!("compact results")
+    };
+    assert!(rows.cell_height_at(1).unwrap() < wide_height);
+    assert!(f64::from(rows.cell_height_at(1).unwrap()) <= list.bounds.height);
+    assert!(ui.input("knowledge-search", Input::Activate));
+    assert_eq!(ui.take_focus(), Some("clip-title"));
+    assert_eq!(value(&ui, "clip-title"), "Weather");
+    assert!(ui.input("knowledge-back", Input::Activate));
+    assert_eq!(ui.take_focus(), Some("knowledge-list"));
+    assert_eq!(ui.node("knowledge-list").unwrap().selected, Some(source_id));
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn knowledge_results_empty_sections_reflow_without_becoming_keyboard_stops() {
+    let root = bruhs_os::temp::tempdir().unwrap();
+    let path = root.path().join("workspace.json");
+    let doc = KnowledgeDocument::new("Orchard", "Prune fruit trees", 8);
+    let source = SourceClip::new("Weather", "https://forecast.invalid", "Mild overnight", 4);
+    let data =
+        serde_json::json!({"threads":[],"knowledge_documents":[doc],"source_clips":[source]});
+    std::fs::write(&path, serde_json::to_vec(&data).unwrap()).unwrap();
+    let mut ui = editable(&path);
+    assert!(ui.input("knowledge-search", Input::Edit("fruit".into())));
+    let empty = ui
+        .node("knowledge-empty-sources")
+        .expect("A document hit hid the empty Sources section");
+    assert_eq!(empty.control.name(), "Save a web source to cite it later.");
+    assert_eq!(
+        ui.node("knowledge-sources-count").unwrap().control.name(),
+        "0"
+    );
+    let list = ui.node("knowledge-list").unwrap().bounds;
+    assert!(empty.bounds.y >= list.y + list.height);
+    ui.resize(354., 390.);
+    assert!(ui.input("knowledge-search", Input::Edit("forecast".into())));
+    let docs = ui.node("knowledge-empty-documents").unwrap();
+    assert_eq!(docs.control.name(), "No documents match yet.");
+    let list = ui.node("knowledge-list").unwrap();
+    assert!(docs.bounds.y + docs.bounds.height <= list.bounds.y);
+    assert!(list.bounds.height >= 48.);
+    let peel::Control::List { rows, .. } = &list.control else {
+        panic!("results")
+    };
+    assert_eq!(rows.items().len(), 1);
+    assert!(f64::from(rows.cell_height_at(0).unwrap()) <= list.bounds.height);
+    assert!(ui.input("knowledge-search", Input::Activate));
+    assert_eq!(value(&ui, "clip-title"), "Weather");
+    assert!(ui.input("knowledge-back", Input::Activate));
+    assert!(ui.input("knowledge-search", Input::Edit("no match".into())));
+    assert!(ui.node("knowledge-list").is_none());
+    for key in ["knowledge-empty-documents", "knowledge-empty-sources"] {
+        let rect = ui.node(key).unwrap().bounds;
+        assert!(rect.y >= 0. && rect.y + rect.height <= 390. && rect.height >= 20.);
+    }
+    assert!(ui.input("knowledge-documents", Input::Activate));
+    assert!(ui.node("knowledge-empty-sources").is_none());
+    assert!(ui.node("knowledge-empty-documents").is_some());
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn knowledge_results_counts_cover_all_pages_and_reject_old_page_actions() {
+    let root = bruhs_os::temp::tempdir().unwrap();
+    let path = root.path().join("workspace.json");
+    let docs: Vec<_> = (0..27)
+        .map(|n| {
+            let mut doc = KnowledgeDocument::new(format!("Fruit {n}"), "Plan", n);
+            if n != 0 {
+                doc.tags = vec!["orchard".into()];
+            }
+            doc
+        })
+        .collect();
+    let mut clip = SourceClip::new("Weather", "https://forecast.invalid", "Mild overnight", 4);
+    clip.tags = vec!["orchard".into()];
+    let data = serde_json::json!({"threads":[],"knowledge_documents":docs,"source_clips":[clip]});
+    std::fs::write(&path, serde_json::to_vec(&data).unwrap()).unwrap();
+    let mut ui = editable(&path);
+    assert!(ui.input("knowledge-search", Input::Edit("#orchard".into())));
+    let peel::Control::List { rows, .. } = &ui.node("knowledge-list").unwrap().control else {
+        panic!("results")
+    };
+    assert_eq!(
+        rows.items().len(),
+        bruhs_models::logic::knowledge_library::PAGE_SIZE + 1
+    );
+    assert!(
+        rows.items()[0].display_text(", ").contains("Documents, 26"),
+        "The document section did not announce the filtered total across pages"
+    );
+    assert_eq!(rows.header_height_at(1), 0);
+    let old = rows.items()[0].id;
+    assert!(ui.input("knowledge-document-next", Input::Activate));
+    assert_eq!(ui.take_focus(), Some("knowledge-list"));
+    ui.dispatch(edit(Edit::Knowledge(knowledge::Edit::Open(old))));
+    assert!(ui.node("knowledge-detail").is_none());
+    let list = ui.node("knowledge-list").unwrap();
+    let peel::Control::List { rows, .. } = &list.control else {
+        panic!("results")
+    };
+    assert_eq!(rows.items().len(), 3);
+    assert_eq!(list.selected, Some(rows.items()[0].id));
+    assert!(rows.items()[0].display_text(", ").contains("Documents, 26"));
+    assert!(rows.items()[2].display_text(", ").contains("Sources, 1"));
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn people_directory_enter_saves_one_pending_contact_and_resets_the_filter() {
+    let dir = bruhs_os::temp::tempdir().unwrap();
+    let path = dir.path().join("workspace.json");
+    std::fs::write(
+        &path,
+        r#"{"private":42,"people_cache":{"records":[],"future":17}}"#,
+    )
+    .unwrap();
+    let mut ui = editable(&path);
+    launch(&mut ui, 6);
+    finish(&mut ui);
+    assert!(ui.input("people-search", Input::Edit("other".into())));
+    assert!(
+        ui.input("people-create-name", Input::Edit("  Ren García  ".into())),
+        "People has no inline contact name input"
+    );
+    assert!(ui.input("people-create-name", Input::Activate));
+    assert!(!ui.input("people-create", Input::Activate));
+    finish(&mut ui);
+    assert_eq!(value(&ui, "people-create-name"), "");
+    assert_eq!(value(&ui, "people-search"), "");
+    let data: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    let cache = &data["people_cache"];
+    assert_eq!(data["private"], 42);
+    assert_eq!(cache["future"], 17);
+    assert_eq!(cache["records"].as_array().unwrap().len(), 1);
+    assert_eq!(cache["records"][0]["display_name"], "Ren García");
+    assert_eq!(
+        cache["pending_creates"],
+        serde_json::json!([cache["records"][0]["id"]])
+    );
+    assert!(ui.input("people-list", Input::Activate));
+    let people = &ui.model().dock.library.people;
+    assert_eq!(people.selected_person().unwrap().display_name, "Ren García");
+    assert!(ui.node("people-retry").is_none());
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn people_directory_blank_name_and_short_window_keep_drafts_and_reject_read_only_writes() {
+    let dir = bruhs_os::temp::tempdir().unwrap();
+    let path = dir.path().join("workspace.json");
+    std::fs::write(&path, "{}").unwrap();
+    let mut ui = editable(&path);
+    launch(&mut ui, 6);
+    finish(&mut ui);
+    ui.resize(356., 388.);
+    assert!(
+        ui.input("people-create", Input::Activate),
+        "Compact People has no Add person action"
+    );
+    assert_eq!(ui.take_focus(), Some("people-create-name"));
+    assert_eq!(
+        ui.node("people-create-status").unwrap().control.name(),
+        bruhs_models::people_copy::CREATE_BLANK
+    );
+    assert!(ui.take_requests().is_empty());
+    assert!(ui.input("people-create-name", Input::Edit("In progress".into())));
+    ui.resize(1240., 780.);
+    launch(&mut ui, 5);
+    finish(&mut ui);
+    launch(&mut ui, 6);
+    finish(&mut ui);
+    assert_eq!(value(&ui, "people-create-name"), "In progress");
+    let mut viewer = open(&path, 1280.);
+    launch(&mut viewer, 6);
+    finish(&mut viewer);
+    assert!(viewer.node("people-create-name").is_none());
+    assert!(!viewer.input("people-create", Input::Activate));
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "{}");
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn people_directory_pending_retry_rechecks_the_reviewed_identity_before_sync() {
+    struct Offline;
+    impl PeopleHost for Offline {
+        fn change(
+            &self,
+            _: &PersonProfile,
+            _: &PersonChange,
+        ) -> Result<PersonProfile, &'static str> {
+            panic!("Retry must not edit a person")
+        }
+    }
+    let dir = bruhs_os::temp::tempdir().unwrap();
+    let path = dir.path().join("workspace.json");
+    let person = PersonProfile::new("Pending");
+    let mut data =
+        serde_json::json!({"people_cache":{"records":[person],"pending_creates":[person.id]}});
+    std::fs::write(&path, data.to_string()).unwrap();
+    let mut model = Sidebar::fixture();
+    model.dock.library.source = Some(path.clone());
+    model.dock.library.writable = true;
+    model.dock.library.people_host = Some(Arc::new(Offline));
+    let mut ui = Session::new(model, 1280., 720.);
+    ui.take_requests();
+    launch(&mut ui, 6);
+    finish(&mut ui);
+    assert!(ui.input("people-list", Input::Activate));
+    assert!(ui.take_requests().is_empty());
+    assert!(
+        ui.input("people-retry", Input::Activate),
+        "Pending People contact has no explicit retry"
+    );
+    data["people_cache"]["records"][0]["display_name"] = "Changed".into();
+    std::fs::write(&path, data.to_string()).unwrap();
+    finish(&mut ui);
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), data.to_string());
+    assert!(ui
+        .node("people-create-status")
+        .unwrap()
+        .control
+        .name()
+        .contains("Refresh"));
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn people_directory_short_mac_title_fits_with_the_window_buttons_and_paging() {
+    let dir = bruhs_os::temp::tempdir().unwrap();
+    let path = dir.path().join("workspace.json");
+    let people: Vec<_> = (0..26).map(|_| PersonProfile::new("Example")).collect();
+    std::fs::write(
+        &path,
+        serde_json::json!({"people_cache":{"records":people}}).to_string(),
+    )
+    .unwrap();
+    let mut model = Sidebar::fixture();
+    model.title_inset = 88;
+    model.dock.library.source = Some(path);
+    model.dock.library.writable = true;
+    let mut ui = Session::new(model, 1280., 720.);
+    ui.take_requests();
+    launch(&mut ui, 6);
+    finish(&mut ui);
+    ui.resize(354., 390.);
+    assert!(
+        ui.node("library-title").unwrap().bounds.width >= 68.,
+        "Compact People title clips beside the window buttons"
+    );
+    for key in ["library-reload", "library-chat"] {
+        assert!(ui.node(key).unwrap().bounds.width >= 28.);
+    }
+    assert!(ui.input("people-create", Input::Activate));
+    assert!(ui.node("people-list").unwrap().bounds.height >= 52.);
+    assert!(ui.input("people-next", Input::Activate));
+    assert!(ui.input("people-previous", Input::Activate));
 }

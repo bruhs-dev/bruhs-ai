@@ -1,6 +1,16 @@
 use super::*;
 use peel::{document, input};
 
+const DAYS: [(Key, &str, &str); 7] = [
+    ("automation-mon", "Mo", "Monday"),
+    ("automation-tue", "Tu", "Tuesday"),
+    ("automation-wed", "We", "Wednesday"),
+    ("automation-thu", "Th", "Thursday"),
+    ("automation-fri", "Fr", "Friday"),
+    ("automation-sat", "Sa", "Saturday"),
+    ("automation-sun", "Su", "Sunday"),
+];
+
 pub(super) fn rows(items: Vec<Item>) -> Rows {
     Rows::new(items)
         .expect("unique automation rows")
@@ -35,7 +45,7 @@ pub(super) fn rows(items: Vec<Item>) -> Rows {
         })
 }
 
-fn note(key: Key, value: impl Into<String>) -> View<Action> {
+pub(super) fn note(key: Key, value: impl Into<String>) -> View<Action> {
     label(key, value.into()).control_style(ControlStyle {
         text: appearance::theme().secondary,
         wrap_label: true,
@@ -44,7 +54,7 @@ fn note(key: Key, value: impl Into<String>) -> View<Action> {
 }
 
 impl Tab {
-    fn info(self) -> (Key, &'static str, &'static str) {
+    pub(super) fn info(self) -> (Key, &'static str, &'static str) {
         match self {
             Self::Local => ("automation-tab-local", "Workflows", icons::LIST_CHECKS),
             Self::Scheduled => ("automation-tab-scheduled", "Scheduled tasks", icons::CLOCK),
@@ -109,8 +119,16 @@ impl Sidebar {
         }
     }
 
-    pub(in crate::dock) fn automation_view(&self, compact: bool) -> View<Action> {
+    pub(in crate::dock) fn automation_view(&self, compact: bool, bounds: Rect) -> View<Action> {
         let page = &self.dock.automations;
+        if let Some(main) = page.conversations.view() {
+            return row((self.visible && !compact)
+                .then(|| self.sidebar(false))
+                .into_iter()
+                .chain([main]))
+            .gap(0);
+        }
+        let narrow = compact || (cfg!(target_os = "macos") && self.visible && bounds.width < 840.);
         let mut children = vec![row([
             self.dock_back(compact),
             heading("automation-heading", page.tab.info().1),
@@ -132,10 +150,28 @@ impl Sidebar {
         if page.host.is_some() && page.active.is_none() {
             children.push(crate::dock::settings::notifications::agents::shortcut());
         }
-        self.automation_content(&mut children, compact);
-        let main = column(children)
-            .gap(10)
-            .padding(if compact { 10 } else { 18 });
+        if cfg!(target_os = "macos") && page.offers_linked_tasks() && self.has_linked_projects() {
+            children.push(
+                button(
+                    "automation-linked",
+                    "Shared task conversations",
+                    crate::projects::links::scheduled(),
+                )
+                .height(32),
+            );
+        }
+        let pad = if narrow { 10 } else { 18 };
+        let side = if self.visible && !compact {
+            f64::from(bruhs_ui::tokens::SIDEBAR_WIDTH)
+        } else {
+            0.
+        };
+        self.automation_content(
+            &mut children,
+            narrow,
+            bounds.width - side - f64::from(2 * pad),
+        );
+        let main = column(children).gap(10).padding(pad);
         row((self.visible && !compact)
             .then(|| self.sidebar(false))
             .into_iter()
@@ -146,6 +182,7 @@ impl Sidebar {
         &self,
         children: &mut Vec<View<Action>>,
         compact: bool,
+        width: f64,
     ) {
         let page = &self.dock.automations;
         let writable = page.tab == Tab::Scheduled
@@ -180,19 +217,33 @@ impl Sidebar {
                         edit(Edit::History),
                     ),
                 ];
+                controls.extend(page.open_thread_button());
+                let navigation = controls.len();
                 if let Some(task) = page.task().filter(|_| writable && !page.history) {
                     if task.source.kind.is_scheduled_task()
                         && !matches!(task.source.kind, SourceKind::Webhook)
                     {
                         controls.push(button("automation-edit", "Edit", edit(Edit::Modify)));
+                        if page.routine.is_none() && service::can_run(&task) {
+                            controls.push(button("automation-run", "Run now", edit(Edit::Run)));
+                        }
                     }
                     controls.push(button(
                         "automation-toggle",
                         if task.enabled() { "Pause" } else { "Resume" },
                         edit(Edit::Toggle),
                     ));
+                    if page.routine.is_none() && service::can_delete(&task) {
+                        controls.push(button("automation-delete", "Delete", edit(Edit::Delete)));
+                    }
                 }
-                children.push(row(controls).height(34).gap(6));
+                if compact && controls.len() > 4 {
+                    let actions = controls.split_off(navigation);
+                    children.push(row(controls).height(34).gap(6));
+                    children.push(row(actions).height(34).gap(6));
+                } else {
+                    children.push(row(controls).height(34).gap(6));
+                }
             }
             children.push(document(
                 "automation-detail",
@@ -247,13 +298,17 @@ impl Sidebar {
                 }
                 children.push(spacer());
             } else {
-                children.push(
-                    list_box(LIST, page.tab.info().1, page.rows.clone(), |key| {
-                        edit(Edit::Open(key))
-                    })
-                    .initial_selection(page.first)
-                    .wrap_navigation(),
-                );
+                children.push(page.list(writable, width));
+                if page.scheduled_cards.is_some() {
+                    let help = match (writable, compact) {
+                        (true, false) => {
+                            "Return for details   ·   ⇧ Return for history   ·   Space to pause or resume"
+                        }
+                        (true, true) => "⇧ Return for history · Space to toggle",
+                        _ => "Return for details   ·   ⇧ Return for history",
+                    };
+                    children.push(note("automation-list-help", help).height(20));
+                }
             }
         }
     }
@@ -286,7 +341,7 @@ impl Editor {
             .height(34),
             note(
                 "automation-prompt-label",
-                if self.locked {
+                if self.locked || self.selected_thread().is_some() {
                     "Task instructions · shared agent stays unchanged"
                 } else {
                     "Agent instructions"
@@ -308,9 +363,9 @@ impl Editor {
         ];
         let options = [
             (Timing::Keep, "automation-keep", "Keep"),
-            (Timing::Every, "automation-every", "Interval"),
-            (Timing::Daily, "automation-daily", "Daily"),
+            (Timing::Daily, "automation-daily", "At a time"),
             (Timing::Once, "automation-once", "Once"),
+            (Timing::Every, "automation-every", "Every interval"),
         ];
         children.push(
             row(options
@@ -339,9 +394,10 @@ impl Editor {
             );
         } else {
             let caption = match self.timing {
+                Timing::Every if self.seconds => "Every (seconds)",
                 Timing::Every => "Every (minutes)",
-                Timing::Daily => "At (HH:MM)",
-                _ => "UTC (YYYY-MM-DD HH:MM)",
+                Timing::Daily => "Times (HH:MM)",
+                _ => "Local (YYYY-MM-DD HH:MM)",
             };
             let mut timing = vec![
                 note("automation-time-label", caption),
@@ -350,6 +406,30 @@ impl Editor {
                 }),
             ];
             if self.timing == Timing::Daily {
+                children.push(
+                    row(DAYS
+                        .into_iter()
+                        .enumerate()
+                        .map(|(index, (key, title, label))| {
+                            let day = u8::try_from(index + 1).expect("weekday");
+                            let selected = self.weekdays.is_empty() || self.weekdays.contains(&day);
+                            let cell = button(key, title, edit(Edit::Day(day)))
+                                .control_style(ControlStyle {
+                                    accessibility_label: Some(label.into()),
+                                    ..Default::default()
+                                })
+                                .toggled(selected)
+                                .focus_group("automation-days");
+                            if selected {
+                                cell.background(theme.selection).corner_radius(7)
+                            } else {
+                                cell
+                            }
+                        }))
+                    .height(32)
+                    .gap(4)
+                    .accessibility_group("automation-weekdays", "Days"),
+                );
                 timing.push(input("automation-zone", "Time zone", &self.zone, |text| {
                     edit(Edit::Field(Field::Zone, text))
                 }));
@@ -366,28 +446,76 @@ impl Editor {
                 if self.checking {
                     "Loading models…".into()
                 } else {
-                    format!("Model · {}", self.model)
+                    format!("Model · {}", self.selected_model())
                 },
                 edit(Edit::NextModel),
             )
             .enabled(
                 !self.locked
+                    && self.selected_thread().is_none()
                     && !self.models.is_empty()
                     && (self.models.len() > 1 || !self.models.contains(&self.model)),
             )
             .height(32),
         );
+        self.destination_fields(&mut children);
+        if self.selected_thread().is_none()
+            && (!self.destination.is_agent() || !self.can_change_destination)
+        {
+            self.workspace_fields(&mut children);
+        }
         children
     }
 }
 
 impl Automations {
     pub(in crate::dock) fn dialog(&self, bounds: Rect) -> Option<Dialog<Action>> {
+        if let Some(linked) = &self.linked {
+            if let Some(workspace) = linked.scheduled_workspace(bounds) {
+                return Some(workspace);
+            }
+            let width = (bounds.width - 24.).clamp(0., 1050.);
+            let height = (bounds.height - 24.).max(0.);
+            return Some(Dialog {
+                bounds: Rect {
+                    x: (bounds.width - width) / 2.,
+                    y: (bounds.height - height) / 2.,
+                    width,
+                    height,
+                },
+                body: linked
+                    .view(Default::default())
+                    .padding(16)
+                    .background(appearance::theme().window)
+                    .corner_radius(12),
+                dismiss: crate::projects::links::back(),
+            });
+        }
         let form = self.editor.as_ref()?;
+        if let Some(picker) = &form.thread_picker {
+            return Some(picker.dialog(bounds, form.selected_thread().is_some()));
+        }
+        if form.choosing_destination {
+            return Some(form.destination_dialog(bounds));
+        }
+        if let Some(picker) = &form.branches {
+            return Some(picker.dialog(bounds));
+        }
         let snapshot = self.data.remote.as_ref()?;
         let theme = appearance::theme();
-        let width = (bounds.width - 24.).clamp(0., 560.);
-        let height = (bounds.height - 24.).clamp(0., if form.discard { 185. } else { 560. });
+        let width = (bounds.width - 24.).clamp(0., if form.discard { 560. } else { 680. });
+        let height = (bounds.height - 24.).clamp(
+            0.,
+            if form.discard {
+                185.
+            } else if matches!(form.plan, Some(Intent::Delete)) {
+                340.
+            } else if form.plan.is_some() {
+                560.
+            } else {
+                720.
+            },
+        );
         let mut children = Vec::new();
         let (cancel, submit, key, event, enabled) = if form.discard {
             children.push(heading("automation-dialog-title", "Discard changes?").height(32));
@@ -404,7 +532,7 @@ impl Automations {
             )
         } else if let Some(intent) = &form.plan {
             let (task, title, confirm, back) = match intent {
-                Intent::Save(task) => (
+                Intent::Save(task, _) => (
                     task.as_ref(),
                     if task.enabled() {
                         "Review changes to active task"
@@ -414,6 +542,13 @@ impl Automations {
                     "Save task",
                     "Back",
                 ),
+                Intent::Delete => (
+                    &form.original,
+                    "Delete scheduled task?",
+                    "Confirm",
+                    "Cancel",
+                ),
+                Intent::Run(_) => (&form.original, "Run this task once?", "Run now", "Cancel"),
                 Intent::Toggle(true) => {
                     (&form.original, "Resume scheduled task?", "Resume", "Cancel")
                 }
@@ -425,17 +560,37 @@ impl Automations {
             children.push(document(
                 "automation-review-detail",
                 "Review scheduled task",
-                record::task(snapshot, task, true),
+                record::task(
+                    snapshot,
+                    task,
+                    Some(intent),
+                    form.selected_thread().map(|binding| &binding.choice),
+                ),
             ));
-            (back, confirm, "automation-confirm", Edit::Confirm, true)
+            (
+                back,
+                confirm,
+                "automation-confirm",
+                Edit::Confirm(form.id),
+                true,
+            )
         } else {
             children = form.fields();
+            if cfg!(target_os = "macos") && height < 660. {
+                let content = children.split_off(1);
+                children.push(
+                    column(content)
+                        .gap(9)
+                        .scroll_y("automation-fields", 485)
+                        .scroll_label("Schedule details"),
+                );
+            }
             (
                 "Cancel",
                 "Review",
                 "automation-review",
                 Edit::Review,
-                !form.checking && form.models.contains(&form.model),
+                !form.checking && form.model_available(),
             )
         };
         if let Some(error) = form
@@ -446,7 +601,7 @@ impl Automations {
         {
             children.push(note("automation-form-error", error).height(42));
         } else if form.plan.is_none() && !form.discard {
-            let hint = if !form.checking && !form.models.contains(&form.model) {
+            let hint = if !form.checking && !form.model_available() {
                 "Select an available model before saving."
             } else if form.new {
                 "Starts paused. Each event needs approval before it runs."
@@ -461,15 +616,24 @@ impl Automations {
                 button("automation-cancel", cancel, edit(Edit::Cancel))
                     .width(116)
                     .enabled(!form.saving),
-                button(
-                    key,
-                    if form.saving { "Saving…" } else { submit },
-                    edit(event),
-                )
+                if matches!(form.plan, Some(Intent::Delete)) {
+                    appearance::destructive(
+                        key,
+                        if form.saving { "Deleting…" } else { submit },
+                        edit(event),
+                    )
+                } else {
+                    let title = match (&form.plan, form.saving) {
+                        (_, false) => submit,
+                        (Some(Intent::Run(_)), true) => "Starting…",
+                        _ => "Saving…",
+                    };
+                    button(key, title, edit(event))
+                        .background(theme.selection)
+                        .corner_radius(8)
+                }
                 .width(104)
-                .enabled(enabled && !form.saving)
-                .background(theme.selection)
-                .corner_radius(8),
+                .enabled(enabled && !form.saving),
             ])
             .gap(8)
             .height(34),

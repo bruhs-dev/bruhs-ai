@@ -9,6 +9,7 @@ pub(crate) use widget::{Command as WidgetCommand, Widgets};
 mod meta;
 mod phone_transcript;
 mod render;
+pub(crate) use render::{error_row, user_bubble};
 mod rows;
 mod thread_import;
 use super::{
@@ -25,7 +26,7 @@ use bruhs_models::{
         },
     },
 };
-pub(crate) use find::{FindEvent, Search};
+pub(crate) use find::FindEvent;
 pub(crate) use fork::ForkContext;
 pub use media::MediaHost;
 pub(crate) use media::{ImageAction, Loaded, Pictures};
@@ -280,6 +281,7 @@ pub(super) struct History {
     fork: Option<Arc<ForkContext>>,
     copied: Option<usize>,
     tail: std::cell::Cell<usize>,
+    find: Option<Box<find::Search>>,
     starts: std::cell::RefCell<Vec<find::Placed>>,
     pictures: std::cell::RefCell<media::Gallery>,
     widget: widget::Slot,

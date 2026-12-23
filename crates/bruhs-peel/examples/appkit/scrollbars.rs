@@ -45,7 +45,7 @@ fn check(folder: &std::path::Path) {
         .expect("sidebar");
     let scroll = table.enclosingScrollView().expect("sidebar scroll view");
     window.displayIfNeeded();
-    assert_eq!(table.numberOfRows(), 512);
+    super::scroll::check_shelves(&table);
     table.scrollPoint(NSPoint::new(0., 0.));
     save_window(&window, &folder.join("top.png"));
     assert!(
@@ -70,6 +70,14 @@ fn check(folder: &std::path::Path) {
     bar.mouseExited(&pointer(NSEventType::MouseExited));
     assert_eq!(table.visibleRect().origin.y, 0.);
     wheel_down(&bar);
+    use objc2_foundation::{NSDate, NSDefaultRunLoopMode, NSRunLoop};
+    let until = std::time::Instant::now() + std::time::Duration::from_millis(500);
+    while table.visibleRect().origin.y <= 0. && std::time::Instant::now() < until {
+        // SAFETY: AppKit keeps the default run loop mode alive for the process.
+        let mode = unsafe { NSDefaultRunLoopMode };
+        NSRunLoop::currentRunLoop()
+            .runMode_beforeDate(mode, &NSDate::dateWithTimeIntervalSinceNow(0.02));
+    }
     window.displayIfNeeded();
     assert!(
         table.visibleRect().origin.y > 0.,
@@ -82,7 +90,20 @@ fn check(folder: &std::path::Path) {
         let e = NSEvent::mouseEventWithType_location_modifierFlags_timestamp_windowNumber_context_eventNumber_clickCount_pressure(
             kind, point, NSEventModifierFlags::empty(), 0., window.windowNumber(), None, 1, 1, 1.,
         ).expect("scrollbar pointer");
-        window.sendEvent(&e);
+        if std::env::var_os("PEEL_CAPTURE_BACKGROUND").is_none() {
+            window.sendEvent(&e);
+            return;
+        }
+        if kind == NSEventType::LeftMouseDown {
+            let content = window.contentView().expect("window content");
+            let hit = content.hitTest(point).expect("pointer target");
+            assert_eq!(hit, bar);
+            bar.mouseDown(&e);
+        } else if kind == NSEventType::LeftMouseDragged {
+            bar.mouseDragged(&e);
+        } else {
+            bar.mouseUp(&e);
+        }
     };
     event(NSEventType::LeftMouseDown, 12.);
     event(NSEventType::LeftMouseDragged, height * 0.5);

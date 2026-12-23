@@ -81,6 +81,7 @@ pub(crate) enum Edit {
     Show(u64, Screen),
     Select(u64),
     Confirm(u64, bool),
+    Decide(u64, bool),
     Pick(u64),
     Picked(u64, Option<Arc<Vec<PathBuf>>>),
     Finish(Weak<()>, Result<Arc<Update>, String>),
@@ -122,6 +123,7 @@ pub(super) struct Controls {
     state: Option<TaskState>,
     last: Option<EpochMs>,
     approvals: Vec<PendingApproval>,
+    preview: std::sync::OnceLock<(TextSnapshot, u16)>,
     screen: Screen,
     models: WriterCatalog,
     pending: Option<(Arc<()>, Pending)>,
@@ -387,6 +389,19 @@ impl Page {
                         return None;
                     }
                     _ => return None,
+                };
+                self.apply_choice(target, decision, host, cx);
+            }
+            Edit::Decide(k, allow) if k == key && self.controls.screen == Screen::Chat => {
+                let [request] = self.controls.approvals.as_slice() else {
+                    return None;
+                };
+                if self.draft.locked() || target.fresh || request.id.is_empty() {
+                    return None;
+                }
+                let decision = Decision::Approval {
+                    expected: request.clone(),
+                    allow,
                 };
                 self.apply_choice(target, decision, host, cx);
             }

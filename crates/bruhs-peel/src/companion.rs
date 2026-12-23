@@ -26,6 +26,7 @@ macro_rules! asset {
 }
 
 mod approval;
+mod catalog;
 mod changes;
 pub mod commands;
 mod conversation;
@@ -55,7 +56,8 @@ enum History {
 
 pub struct Inbox {
     threads: Vec<MobileThread>,
-    keys: HashMap<String, u64>,
+    keys: catalog::Keys,
+    catalog: catalog::Poll,
     pinned: BTreeSet<String>,
     filter: Filter,
     project: Option<String>,
@@ -73,11 +75,15 @@ pub struct Inbox {
     commands: commands::Commands,
     outbox: Option<outbox::Outbox>,
     prompts: prompts::Prompts,
+    save_link: Option<paired::SaveLink>,
     opening: Option<creation::Opening>,
     creation_access: creation::Access,
     capture: media::Capture,
     media_error: Option<&'static str>,
     foreground: bool,
+    connection_key: Arc<()>,
+    read_offline: bool,
+    reconnecting: Option<std::time::Instant>,
     working_collapsed: bool,
     working: Rows,
     results: Rows,
@@ -99,6 +105,7 @@ pub struct Inbox {
 #[derive(Clone)]
 pub enum Action {
     Connection(paired::Event),
+    Catalog(catalog::Update),
     Page(pages::Event),
     Terminal(pages::terminal::Edit),
     Changes(changes::Change),
@@ -111,6 +118,9 @@ pub enum Action {
     Prompts(prompts::Edit),
     Creation(creation::Event),
     Media(media::Edit),
+    CheckConnection(Arc<()>),
+    ConnectionChecked(Result<(), paired::Failure>),
+    RetryAvailable,
     SearchOpen(bool),
     ChooseProject,
     Project(u64),
@@ -135,15 +145,11 @@ impl Inbox {
     /// Keys are stable across sorting, searching and pinning within a catalog.
     /// Reject duplicate thread IDs instead of pointing at the wrong detail.
     pub fn new(threads: Vec<MobileThread>, pinned: BTreeSet<String>) -> Result<Self, String> {
-        let mut keys = HashMap::with_capacity(threads.len());
-        for (key, thread) in (0u64..).zip(&threads) {
-            if keys.insert(thread.id.clone(), key).is_some() {
-                return Err(thread.id.clone());
-            }
-        }
+        let keys = catalog::Keys::default().updated(&threads)?;
         let mut inbox = Self {
             threads,
             keys,
+            catalog: Default::default(),
             pinned,
             filter: Filter::Recent,
             project: None,
@@ -161,11 +167,15 @@ impl Inbox {
             commands: Default::default(),
             outbox: None,
             prompts: Default::default(),
+            save_link: None,
             opening: None,
             creation_access: Default::default(),
             capture: Default::default(),
             media_error: None,
             foreground: true,
+            connection_key: Arc::new(()),
+            read_offline: false,
+            reconnecting: None,
             working_collapsed: false,
             working: Rows::default(),
             results: Rows::default(),
@@ -312,8 +322,10 @@ impl Inbox {
         snapshot: Arc<MobileThreadSnapshot>,
         cx: &mut Context<Action>,
     ) {
+        self.read_offline = false;
+        self.catalog.offline = false;
         self.commands.revalidate_models(&snapshot, cx);
-        let thread = &mut self.threads[usize::try_from(key).expect("valid catalog index")];
+        let thread = &mut self.threads[self.keys.position(key).expect("valid catalog key")];
         let changed = *thread != snapshot.thread;
         if changed {
             thread.clone_from(&snapshot.thread);
@@ -334,7 +346,7 @@ impl Inbox {
     }
 
     pub fn opened(&self) -> Option<&MobileThread> {
-        self.threads.get(usize::try_from(self.opened?).ok()?)
+        self.threads.get(self.keys.position(self.opened?)?)
     }
 
     pub fn pins(&self) -> &BTreeSet<String> {
@@ -426,7 +438,7 @@ impl App for Inbox {
             return view;
         }
         if let Some(opening) = &self.opening {
-            return opening.view();
+            return opening.view(bounds, self.mode);
         }
         if let Some(view) = self.pages.creation_picker() {
             #[cfg(target_os = "ios")]
@@ -448,7 +460,7 @@ impl App for Inbox {
         }
         if let (Some(thread), Some(key)) = (self.opened(), self.opened) {
             if self.thread_access && self.has_read_only_footer() {
-                return self.thread_access_view();
+                return self.thread_access_view(bounds);
             }
             let wide = if self.phone_layout() {
                 bounds.width >= 720. * phone::text_scale().max(1.)
@@ -464,7 +476,11 @@ impl App for Inbox {
             }
             let mut detail = self.thread_header(thread, bounds);
             if self.pin_failed {
-                detail.push(label("pin-error", "Couldn’t update the pin.").height(32));
+                detail.push(conversation::pin_notice(
+                    self.phone_layout(),
+                    self.mode,
+                    bounds,
+                ));
             }
             let history_index = detail.len();
             if let Some(history) = &self.history {
@@ -476,9 +492,20 @@ impl App for Inbox {
                             "Earlier messages"
                         };
                         let theme = crate::appearance::theme_for(self.mode);
+                        let mut style = crate::appearance::outline(&theme, theme.window);
+                        if phone::text_scale() > 1. {
+                            let room = bounds.width - 60.;
+                            style.text.size = (style.text.size..=phone::scaled(style.text.size))
+                                .rev()
+                                .find(|&size| {
+                                    TextStyle { size, ..style.text }.wrapped_lines(name, room, 2)
+                                        == Some(1)
+                                })
+                                .unwrap_or(style.text.size);
+                        }
                         button("earlier", name, Action::Earlier)
                             .height(44)
-                            .control_style(crate::appearance::outline(&theme, theme.window))
+                            .control_style(style)
                             .enabled(!self.reading && !self.commands.busy())
                     });
                 detail.push(match history {
@@ -568,6 +595,7 @@ impl App for Inbox {
 
     fn update(&mut self, action: Action, cx: &mut Context<Action>) {
         match action {
+            Action::Catalog(event) => return self.catalog_update(event, cx),
             Action::Terminal(event) => return self.terminal_event(event, cx),
             Action::ThreadAccess(key) => {
                 if self.opened == Some(key) && self.has_read_only_footer() {
@@ -578,7 +606,9 @@ impl App for Inbox {
             }
             Action::Back if self.thread_access => {
                 self.thread_access = false;
-                cx.focus("reply-access");
+                if !self.phone_layout() {
+                    cx.focus("reply-access");
+                }
                 return;
             }
             Action::Back if self.terminal.is_some() => {
@@ -659,6 +689,9 @@ impl App for Inbox {
                         return;
                     }
                 }
+                if matches!(event, pages::Event::Switch(_)) {
+                    self.cancel_reconnect(cx);
+                }
                 if self.pages.update(event, self.project.as_deref(), cx) {
                     self.query.clear();
                     self.search_open = false;
@@ -668,6 +701,12 @@ impl App for Inbox {
                     self.system_appearance_changed(self.system_dark);
                     return;
                 }
+            }
+            Action::CheckConnection(key) => return self.check_connection(&key, cx),
+            Action::ConnectionChecked(result) => return self.connection_checked(result, cx),
+            Action::RetryAvailable => {
+                self.reconnecting = None;
+                return;
             }
             Action::SearchOpen(open) => {
                 self.search_open = open;
@@ -729,10 +768,7 @@ impl App for Inbox {
             }
             Action::SwitchThread(key) => {
                 let Some(current) = self.opened else { return };
-                if current == key
-                    || self.commands.busy()
-                    || !usize::try_from(key).is_ok_and(|index| index < self.threads.len())
-                {
+                if current == key || self.commands.busy() || self.keys.position(key).is_none() {
                     cx.select("thread-sidebar", current);
                     return;
                 }
@@ -746,6 +782,7 @@ impl App for Inbox {
                 if self.results.position(key).is_some()
                     || (!self.working_collapsed && self.working.position(key).is_some())
                 {
+                    self.cancel_reconnect(cx);
                     self.opened = Some(key);
                     cx.focus("back");
                     self.history = None;
@@ -796,19 +833,36 @@ impl App for Inbox {
                     return;
                 }
                 let Some(snapshot) = result else {
+                    if unavailable {
+                        if let Some(queue) = &mut self.outbox {
+                            queue.set_offline(true);
+                        } else if let Some(c) =
+                            self.pages.connection.as_ref().filter(|_| self.read_only)
+                        {
+                            if !c.can_read_at(bruhs_models::EpochMs::now().as_millis()) {
+                                cx.emit(Action::Connection(paired::Event::Failed(
+                                    paired::Failure::Access,
+                                )));
+                                return;
+                            }
+                            self.read_offline = true;
+                        }
+                    }
                     self.commands.cancel_loading(cx);
                     if let Some(History::Ready(page)) =
                         self.history.as_mut().filter(|_| unavailable)
                     {
-                        if let Some(queue) = self.outbox.as_mut() {
-                            queue.set_offline(true);
+                        if self.outbox.is_some() {
                             self.commands
                                 .notice
                                 .get_or_insert("Computer offline. You can queue a reply.");
+                        } else {
+                            page.read_failed = true;
+                        }
+                        if self.outbox.is_some() || self.read_offline {
                             self.retry_follow(cx);
                             return;
                         }
-                        page.read_failed = true;
                     }
                     if background {
                         if unavailable {
@@ -854,6 +908,7 @@ impl App for Inbox {
                         }
                         Err(_) => {
                             self.pin_failed = true;
+                            cx.announce(conversation::PIN_FAILURE);
                             return;
                         }
                     }

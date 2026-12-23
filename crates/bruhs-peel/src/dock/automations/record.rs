@@ -7,7 +7,7 @@ use bruhs_models::{
 use bruhs_ui::calendar::{local_offset_minutes_east, wall_clock_from_instant};
 use peel::{TextBuffer, TextSnapshot};
 
-fn time(ms: i64) -> String {
+pub(super) fn time(ms: i64) -> String {
     wall_clock_from_instant(ms, local_offset_minutes_east).map_or_else(
         || "Unknown time".into(),
         |t| t.format("%b %-d, %Y · %H:%M").to_string(),
@@ -126,38 +126,71 @@ pub(super) fn local(data: &AutomationState, index: usize, history: bool) -> Text
 pub(super) fn task(
     snapshot: &ReactiveSnapshot,
     task: &AutomationSetup,
-    review: bool,
+    review: Option<&Intent>,
+    selected: Option<&TaskThreadChoice>,
 ) -> TextSnapshot {
     let mut detail = Detail::new(task.title());
+    if matches!(review, Some(Intent::Delete)) {
+        detail.section(
+            "Delete schedule",
+            "This permanently removes the schedule. The agent and its past runs stay available.",
+        );
+        detail.section("Project", &task.agent.project_path);
+        detail.section("Trigger", &schedule(&task.source.kind));
+        return detail.finish();
+    }
+    let manual = matches!(review, Some(Intent::Run(_)));
+    if manual {
+        let message = if task.enabled() {
+            "Run now without changing the regular schedule."
+        } else {
+            "Run now and leave the schedule paused."
+        };
+        detail.section("One-time run", message);
+    } else if review.is_none() {
+        if let Some(run) = snapshot
+            .runs
+            .iter()
+            .filter(|r| {
+                r.agent_id == task.agent.id
+                    && r.subscription_id.as_ref() == Some(&task.subscription.id)
+                    && r.trigger == Some(RunTrigger::ManualTask)
+            })
+            .max_by_key(|r| r.created_at)
+        {
+            detail.section(
+                "Last manual run",
+                &format!(
+                    "{} · {}",
+                    run_label(run.status),
+                    time(run.created_at.as_millis())
+                ),
+            );
+        }
+    }
     detail.section("Trigger", &schedule(&task.source.kind));
     detail.section("Project", &task.agent.project_path);
     let model = service::model(snapshot, task);
     detail.section("Model", model);
     let level = agent_run_level(Some(snapshot), &task.agent.id, model);
+    if manual {
+        detail.section("Access", bruhs_models::crew::access_summary(level));
+    } else {
+        detail.section(
+            "Access",
+            &event_policy_line(task.subscription.auto_run, level),
+        );
+    }
+    detail.section("Conversation", task.subscription.task_conversation.label());
+    if let Some(choice) = selected.or_else(|| service::destination(snapshot, task)) {
+        detail.section("Thread", threads::title(choice));
+        detail.section("Thread ID", choice.thread_id.as_str());
+    }
     detail.section(
-        "Access",
-        &event_policy_line(task.subscription.auto_run, level),
+        "Task workspace",
+        &bruhs_ui::calendar::schedule::workspace_summary(&task.subscription.task_checkout),
     );
-    detail.section(
-        "Conversation",
-        service::destination(snapshot, task)
-            .map_or(task.subscription.task_conversation.label(), |dest| {
-                dest.title.as_str()
-            }),
-    );
-    let checkout = match &task.subscription.task_checkout {
-        TaskCheckout::Project => "Project folder".to_owned(),
-        TaskCheckout::Existing { path } => path.clone(),
-        TaskCheckout::Worktree {
-            base_branch,
-            start_from_remote,
-        } => format!(
-            "Worktree from {base_branch}{}",
-            if *start_from_remote { " (remote)" } else { "" }
-        ),
-    };
-    detail.section("Checkout", &checkout);
-    if !review {
+    if review.is_none() {
         if let Some(next) = snapshot
             .next_run_by_source
             .as_ref()

@@ -88,7 +88,31 @@ async fn set_vault(
         .map_err(|_| "Couldn’t verify Vault access. Refresh before trying again.".into())
 }
 
+#[cfg(target_os = "macos")]
+async fn plugin_accounts(
+    client: &ServerClient,
+    change: Option<(&str, &bruhs_models::crew::AppGrant, bool)>,
+) -> Result<bruhs_models::apps::AppsListing, String> {
+    if let Some((id, grant, on)) = change {
+        client
+            .set_app_grant(id, grant, on)
+            .await
+            .map_err(|_| "Couldn’t confirm plugin access.")?;
+    }
+    client
+        .apps_listing()
+        .await
+        .map_err(|_| "Couldn’t load plugin accounts.".into())
+}
 impl AutomationHost for Host {
+    #[cfg(target_os = "macos")]
+    fn crew_plugins(
+        &self,
+        change: Option<(&str, &bruhs_models::crew::AppGrant, bool)>,
+    ) -> Result<bruhs_models::apps::AppsListing, String> {
+        self.0
+            .block_on(plugin_accounts(&crew_owner(owner()?)?, change))
+    }
     #[cfg(target_os = "macos")]
     fn crew_vault(&self) -> Result<bruhs_models::vault::VaultListing, String> {
         self.0
@@ -149,6 +173,20 @@ impl AutomationHost for Host {
         self.run_page(agent, None)
     }
 
+    #[cfg(target_os = "macos")]
+    fn scheduled_thread_runs(
+        &self,
+        agent: &str,
+        thread: &str,
+        before: Option<&str>,
+    ) -> Result<Vec<ReactiveRun>, String> {
+        for id in [Some(agent), Some(thread), before].into_iter().flatten() {
+            bruhs_models::ids::validate_id(id).map_err(|_| "Invalid scheduled thread.")?;
+        }
+        self.0
+            .block_on(owner()?.agent_thread_runs(agent, before, Some(thread)))
+            .map_err(|_| "Couldn’t load this scheduled thread.".into())
+    }
     fn room_messages(
         &self,
         room: &str,
@@ -165,6 +203,26 @@ impl AutomationHost for Host {
         self.0
             .block_on(owner()?.agent_runs(agent, before))
             .map_err(|_| "Couldn’t load run history. Showing recent records only.".into())
+    }
+
+    fn task_threads(
+        &self,
+        project: &str,
+        query: &str,
+    ) -> Result<Vec<bruhs_models::reactive::TaskThreadChoice>, String> {
+        if !Path::new(project).is_absolute() || !self.trusted(project) {
+            return Err("Select a trusted project before searching threads.".into());
+        }
+        self.0
+            .block_on(owner()?.task_threads(project, query))
+            .map_err(|_| "Couldn’t load threads. Check the project and try again.".into())
+    }
+
+    fn base_branches(&self, project: &str) -> Result<Vec<String>, String> {
+        self.0
+            .block_on(owner()?.task_base_branches(project))
+            .map(|list| list.branches)
+            .map_err(|_| "Couldn’t list branches. Check the project and try again.".into())
     }
 
     fn models(&self, project: &str) -> Result<WriterCatalog, String> {
@@ -184,14 +242,26 @@ impl AutomationHost for Host {
 }
 
 fn supported(command: &ReactiveCommand) -> bool {
-    if matches!(command, ReactiveCommand::ResumeAll) {
+    if matches!(
+        command,
+        ReactiveCommand::ResumeAll
+            | ReactiveCommand::ChatInTaskThread { .. }
+            | ReactiveCommand::RunScheduledTask { .. }
+            | ReactiveCommand::Apply {
+                change: bruhs_models::reactive::ReactiveChange::DeleteSubscription { .. }
+            }
+    ) {
         return cfg!(target_os = "macos");
     }
     matches!(
         command,
         ReactiveCommand::SaveScheduledTask {
             signing_secret: None,
-            destination: None,
+            destination: None
+                | Some(
+                    bruhs_models::reactive::TaskDestinationEdit::Existing { .. }
+                        | bruhs_models::reactive::TaskDestinationEdit::Desktop { .. }
+                ),
             ..
         } | ReactiveCommand::SetAutomationEnabled { .. }
             | ReactiveCommand::Chat { .. }

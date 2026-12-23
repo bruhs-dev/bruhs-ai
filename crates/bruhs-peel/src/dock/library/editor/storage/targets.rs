@@ -33,6 +33,23 @@ fn append(
     Ok(())
 }
 
+pub(super) fn check_project(workspace: &Fields<'_>, link: &KnowledgeLink) -> Result<(), SaveError> {
+    let mut projects = Vec::new();
+    append(
+        &mut projects,
+        workspace.get("projects").copied(),
+        Kind::Project,
+    )?;
+    let mut matches = projects
+        .iter()
+        .filter(|project| project.target_id == link.target_id);
+    if link.target_id.trim().is_empty() || matches.next() != Some(link) || matches.next().is_some()
+    {
+        return Err(SaveError::Conflict);
+    }
+    Ok(())
+}
+
 fn meetings(cache: &RawValue, links: &mut Vec<KnowledgeLink>) -> Result<(), SaveError> {
     let cache = object(cache.get())?;
     let records = cache.get("records").ok_or(SaveError::Conflict)?;

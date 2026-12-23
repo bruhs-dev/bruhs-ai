@@ -12,6 +12,11 @@ use std::{
     time::{Duration, Instant},
 };
 
+#[path = "project_settings/artwork.rs"]
+mod artwork;
+#[path = "project_settings/commands.rs"]
+mod commands;
+
 struct Scene {
     _root: bruhs_os::temp::TempDir,
     path: PathBuf,
@@ -73,6 +78,7 @@ impl Scene {
             }
             3 => {
                 capture(w, &self.dir, "selected");
+                artwork::check(w, &self.dir);
                 type_field(w, "settings-project-name", "Orchard tools");
                 press(w, "settings-project-name-save");
                 press(w, "settings-project-grouping-override");
@@ -97,10 +103,7 @@ impl Scene {
                 press(w, "script-save");
             }
             6 => {
-                let rows = list("settings-project-actions");
-                assert!(row_name(&rows, 0).contains("Check orchard"));
-                capture(w, &self.dir, "saved");
-                press(w, "settings-project-edit");
+                commands::check(w, &self.dir);
             }
             7 => {
                 assert_eq!(
@@ -132,6 +135,7 @@ impl Scene {
                     return Some(step);
                 }
                 assert_eq!(root["project_list"]["titles"][path], "Orchard tools");
+                assert_eq!(root["project_defaults"][path]["artwork"]["emoji"], "🚀");
                 assert_eq!(
                     root["project_list"]["grouping"]["overrides"][path],
                     "repository"
@@ -268,7 +272,13 @@ impl Scene {
                     .expect("path input");
                 assert_eq!(
                     field.stringValue().to_string(),
-                    format!("{}/Orchard West/", root.display())
+                    format!(
+                        "{}/",
+                        root.join("Orchard West")
+                            .canonicalize()
+                            .expect("selected folder")
+                            .display()
+                    )
                 );
                 capture(w, &self.dir, "entered");
                 type_field(w, key, root.join("Orch").to_str().expect("path"));
@@ -346,7 +356,7 @@ pub(super) fn run(dir: PathBuf) -> std::io::Result<()> {
         "codex/fixture".into(),
         |_: &Path| unreachable!(),
         None,
-        services,
+        super::chat::with_tools(services),
         |_| unreachable!(),
     )?;
     peel::assume_key_window(true);

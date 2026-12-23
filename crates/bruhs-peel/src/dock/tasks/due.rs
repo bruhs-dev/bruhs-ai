@@ -61,7 +61,13 @@ const WIDTH: f64 = if cfg!(target_os = "macos") {
     352.
 };
 
-fn month_grid((year, month): (i32, u32), selected: Option<(i32, u32, u32)>) -> (View<Action>, u16) {
+pub(in crate::dock) fn month_grid(
+    (year, month): (i32, u32),
+    selected: Option<(i32, u32, u32)>,
+    last_year: i32,
+    step: impl Fn(i32) -> Action,
+    pick: impl Fn(u32) -> Action,
+) -> (View<Action>, u16) {
     use bruhs_models::calendar::picker::{month_grid, MONTHS, WEEKDAYS};
     use peel::{Rgb, TextStyle};
     let prose = appearance::prose();
@@ -75,7 +81,7 @@ fn month_grid((year, month): (i32, u32), selected: Option<(i32, u32, u32)>) -> (
     let index = usize::try_from(month.clamp(1, 12) - 1).expect("month index");
     let navigation = |key, name: &str, short: &str, icon, delta: i32, fallback: u16| {
         if !cfg!(target_os = "macos") {
-            return button(key, short, command(Command::Step(delta)))
+            return button(key, short, step(delta))
                 .control_style(ControlStyle {
                     accessibility_label: Some(name.into()),
                     ..Default::default()
@@ -83,7 +89,7 @@ fn month_grid((year, month): (i32, u32), selected: Option<(i32, u32, u32)>) -> (
                 .width(fallback)
                 .height(CELL);
         }
-        button(key, name, command(Command::Step(delta)))
+        button(key, name, step(delta))
             .width(CELL)
             .height(CELL)
             .control_style(ControlStyle {
@@ -124,7 +130,7 @@ fn month_grid((year, month): (i32, u32), selected: Option<(i32, u32, u32)>) -> (
             1,
             72,
         )
-        .enabled((year, month) < (9999, 12)),
+        .enabled((year, month) < (last_year, 12)),
     ])
     .center_items()
     .height(CELL);
@@ -152,7 +158,7 @@ fn month_grid((year, month): (i32, u32), selected: Option<(i32, u32, u32)>) -> (
                 let cell = button(
                     DAY_KEYS[usize::try_from(day - 1).expect("day index")],
                     day.to_string(),
-                    command(Command::Pick(day)),
+                    pick(day),
                 )
                 .width(CELL)
                 .control_style(ControlStyle {
@@ -199,7 +205,13 @@ fn month_grid((year, month): (i32, u32), selected: Option<(i32, u32, u32)>) -> (
 impl Picker {
     pub(super) fn dialog(&self, bounds: Rect, docked: bool) -> Dialog<Action> {
         let dismiss = command(Command::Close);
-        let (grid, height) = month_grid(self.month, self.selected);
+        let (grid, height) = month_grid(
+            self.month,
+            self.selected,
+            9999,
+            |delta| command(Command::Step(delta)),
+            |day| command(Command::Pick(day)),
+        );
         let height = f64::from(height);
         let anchor = match (self.target, self.anchor) {
             (Target::Detail(_), Some(trigger)) if docked => {

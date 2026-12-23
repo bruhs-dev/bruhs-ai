@@ -21,8 +21,10 @@ use bruhs_models::{
 use bruhs_peel::meeting_actions::{Failure, Host};
 use std::sync::atomic::{AtomicBool, Ordering};
 
-#[derive(Default)]
-struct Fixture(AtomicBool);
+struct Fixture {
+    interrupted: AtomicBool,
+    _workspace: bruhs_os::temp::TempDir,
+}
 
 impl Host for Fixture {
     fn delete_recording(&self, m: &Meeting) -> Result<(), &'static str> {
@@ -74,7 +76,7 @@ impl Host for Fixture {
         );
         let mut saved = m.clone();
         if matches!(action, Action::Generate { .. }) {
-            if !self.0.swap(true, Ordering::SeqCst) {
+            if !self.interrupted.swap(true, Ordering::SeqCst) {
                 return Err(Failure {
                     message: "The summary request was interrupted.",
                     expected: None,
@@ -90,7 +92,7 @@ impl Host for Fixture {
 }
 
 struct Scene {
-    root: bruhs_os::temp::TempDir,
+    root: PathBuf,
     dir: PathBuf,
     deadline: Instant,
 }
@@ -314,7 +316,7 @@ impl Scene {
             22 => {
                 assert_eq!(body().string().to_string(), "Check for leaks.");
                 let data: serde_json::Value = serde_json::from_slice(
-                    &fs::read(self.root.path().join("desktop.json")).expect("read workspace"),
+                    &fs::read(self.root.join("desktop.json")).expect("read workspace"),
                 )
                 .expect("workspace JSON");
                 let items = &data["work_items"];
@@ -441,7 +443,7 @@ impl Scene {
                 assert!(editor.string().to_string().is_empty());
                 assert!(w.firstResponder().as_deref() == Some(&*editor));
                 let data: serde_json::Value = serde_json::from_slice(
-                    &fs::read(self.root.path().join("desktop.json")).expect("read workspace"),
+                    &fs::read(self.root.join("desktop.json")).expect("read workspace"),
                 )
                 .expect("workspace JSON");
                 assert_eq!(data["meeting_actions"], serde_json::json!({}));
@@ -512,7 +514,7 @@ impl Scene {
                 assert_eq!(list.numberOfRows(), 1);
                 assert!(w.firstResponder().as_deref() == Some(&*list));
                 let data: serde_json::Value = serde_json::from_slice(
-                    &fs::read(self.root.path().join("desktop.json")).expect("workspace"),
+                    &fs::read(self.root.join("desktop.json")).expect("workspace"),
                 )
                 .expect("saved data");
                 assert!(data["meeting_cache"]["records"].get("walk").is_none());
@@ -589,12 +591,16 @@ pub(super) fn run(dir: PathBuf) -> std::io::Result<()> {
             ]
         }))?,
     )?;
+    let workspace = root.path().to_owned();
     let services = DesktopServices::from(FileStore::new(|_, _| unreachable!(), |_| false))
-        .with_meeting_actions(Fixture::default())
+        .with_meeting_actions(Fixture {
+            interrupted: AtomicBool::new(false),
+            _workspace: root,
+        })
         .with_desktop_workspace(path.clone())
         .with_live_store(path);
     let model = desktop_with_files(
-        Some(root.path()),
+        Some(&workspace),
         Some(&project),
         "codex/fixture".into(),
         |_| unreachable!(),
@@ -605,7 +611,7 @@ pub(super) fn run(dir: PathBuf) -> std::io::Result<()> {
     peel::assume_key_window(true);
     schedule_driver(false, move || {
         Scene {
-            root,
+            root: workspace,
             dir,
             deadline: Instant::now() + Duration::from_secs(16),
         }

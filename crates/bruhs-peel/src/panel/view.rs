@@ -1,4 +1,6 @@
 pub(super) mod patch;
+#[cfg(target_os = "macos")]
+mod tabs;
 use super::{review::Find, Action, Event, Panel, Sidebar, Tool};
 use crate::{appearance, icons};
 use bruhs_models::{
@@ -23,6 +25,7 @@ impl Tool {
             Self::Pull => "panel-pull",
         }
     }
+    #[cfg(not(target_os = "macos"))]
     fn tab_width(self) -> u16 {
         match self {
             Self::Terminal => 96,
@@ -140,6 +143,7 @@ impl Panel {
         };
     }
 
+    #[cfg(not(target_os = "macos"))]
     fn visible_tabs(&self) -> &[Tool] {
         let room = usize::from(self.width.saturating_sub(138) / 86).max(1);
         let end = self
@@ -149,6 +153,21 @@ impl Panel {
             .map_or(0, |i| i + 1);
         let start = end.saturating_sub(room);
         &self.tabs[start..(start + room).min(self.tabs.len())]
+    }
+
+    fn tab_title(&self, tool: Tool) -> &str {
+        if tool == Tool::Pull {
+            self.pull
+                .as_ref()
+                .map_or(tool.name(), |pull| pull.tab.as_str())
+        } else if tool == Tool::File {
+            self.file
+                .as_ref()
+                .and_then(|file| file.label().rsplit('/').next())
+                .unwrap_or("File")
+        } else {
+            tool.name()
+        }
     }
 
     fn tools(&self, terminal: bool) -> impl Iterator<Item = Tool> + '_ {
@@ -171,28 +190,21 @@ impl Panel {
     }
 
     pub(super) fn additional_tools(&self, terminal: bool) -> impl Iterator<Item = Tool> + '_ {
+        #[cfg(target_os = "macos")]
+        let visible = &self.tabs;
+        #[cfg(not(target_os = "macos"))]
         let visible = self.visible_tabs();
         self.tools(terminal)
             .filter(move |tool| !visible.contains(tool))
     }
 
+    #[cfg(not(target_os = "macos"))]
     fn header(&self, terminal: bool) -> View<Action> {
         let theme = appearance::theme();
         let mut tabs = Vec::new();
         if self.active != Tool::Launcher {
             for &tool in self.visible_tabs() {
-                let title = if tool == Tool::Pull {
-                    self.pull
-                        .as_ref()
-                        .map_or(tool.name(), |pull| pull.tab.as_str())
-                } else if tool == Tool::File {
-                    self.file
-                        .as_ref()
-                        .and_then(|file| file.label().rsplit('/').next())
-                        .unwrap_or("File")
-                } else {
-                    tool.name()
-                };
+                let title = self.tab_title(tool);
                 let active = tool == self.active;
                 let palette = appearance::prose().palette;
                 let mut tab = panel_button(tool.key(), title, Event::Open(tool))
@@ -220,7 +232,7 @@ impl Panel {
             if self.width >= 270 {
                 tabs.push(
                     panel_button("panel-remove", "Close tab", Event::Remove(self.active))
-                        .width(if cfg!(target_os = "macos") { 24 } else { 70 })
+                        .width(70)
                         .height(24)
                         .icon(appearance::icon(icons::CLOSE, "").bytes),
                 );
@@ -229,7 +241,7 @@ impl Panel {
         if self.additional_tools(terminal).next().is_some() {
             tabs.push(
                 panel_button("panel-add", "Add tool", Event::Add)
-                    .width(if cfg!(target_os = "macos") { 32 } else { 62 })
+                    .width(62)
                     .height(24)
                     .icon(appearance::icon(icons::PLUS, "").bytes),
             );
@@ -237,7 +249,7 @@ impl Panel {
         tabs.push(spacer());
         tabs.push(
             panel_button("panel-close", "Close panel", Event::Close)
-                .width(if cfg!(target_os = "macos") { 24 } else { 82 })
+                .width(82)
                 .height(24)
                 .icon(appearance::icon(icons::CLOSE, "").bytes),
         );
@@ -247,17 +259,28 @@ impl Panel {
     fn launcher(&self, terminal: bool) -> View<Action> {
         let theme = appearance::theme();
         let palette = appearance::prose().palette;
+        let narrow = cfg!(target_os = "macos") && self.width < 178;
+        let heading = if narrow { 44 } else { 24 };
         let mut tools = vec![
-            label("panel-launcher", "Open a surface")
-                .height(24)
-                .control_style(ControlStyle {
-                    centered: true,
-                    text: TextStyle {
-                        size: 14,
-                        ..theme.body
-                    },
-                    ..Default::default()
-                }),
+            label(
+                "panel-launcher",
+                if narrow {
+                    "Open a\nsurface"
+                } else {
+                    "Open a surface"
+                },
+            )
+            .height(heading)
+            .control_style(ControlStyle {
+                centered: true,
+                wrap_label: narrow,
+                accessibility_label: narrow.then(|| "Open a surface".to_owned()),
+                text: TextStyle {
+                    size: 14,
+                    ..theme.body
+                },
+                ..Default::default()
+            }),
             spacer().height(4),
         ];
         for tool in self.tools(terminal) {
@@ -274,11 +297,14 @@ impl Panel {
             };
             tools.push(
                 row([
-                    spacer().width(4),
+                    spacer().width(if narrow { 14 } else { 4 }),
                     panel_button(tool.key(), tool.name(), Event::Open(tool))
                         .height(32)
                         .access_key("panel-launcher", key)
+                        .focus_group("panel-launcher-options")
                         .control_style(ControlStyle {
+                            #[cfg(target_os = "macos")]
+                            return_activates: true,
                             text: TextStyle {
                                 foreground: Some(Rgb::from_hex(palette.text[2])),
                                 size: 14,
@@ -311,11 +337,16 @@ impl Panel {
             );
         }
         let count = u16::try_from(tools.len() - 2).expect("bounded panel tools");
+        let margin = if cfg!(target_os = "macos") && self.width < 240 {
+            12
+        } else {
+            48
+        };
         column([
             spacer(),
             column(tools)
-                .width(self.width.saturating_sub(48).min(320))
-                .height(32 + count * 36)
+                .width(self.width.saturating_sub(margin).min(320))
+                .height(heading + 8 + count * 36)
                 .gap(4),
             spacer(),
         ])
@@ -374,7 +405,8 @@ impl Panel {
             "Background tasks",
             self.rows.clone(),
             |id| Action::Panel(Event::Expand(id)),
-        )];
+        )
+        .on_context_menu(|row, key| Action::Panel(Event::TaskCommand(row, key)))];
         if let Some(error) = &self.error {
             body.push(label("panel-error", error).height(36));
         }
@@ -388,8 +420,10 @@ impl Panel {
             );
             body.push(if task.running {
                 panel_button("panel-stop", "Stop", Event::Stop(task.id.clone()))
+                    .accessibility(format!("Stop {}", task.label))
             } else {
                 panel_button("panel-dismiss", "Dismiss", Event::Dismiss(task.id.clone()))
+                    .accessibility(format!("Dismiss {}", task.label))
             });
         }
         column(body).gap(4).padding(8)
@@ -592,7 +626,7 @@ impl Panel {
     }
 
     pub(super) fn project(&self) -> View<Action> {
-        if cfg!(target_os = "macos") && self.active == Tool::Diff && self.width >= 496 {
+        if cfg!(target_os = "macos") && self.active == Tool::Diff && self.width >= 360 {
             return self.wide_diff();
         }
         let mut header = Vec::new();
@@ -733,7 +767,15 @@ impl Panel {
             };
             body.push(label("panel-loading", msg).height(32));
         } else if let Some(error) = &self.error {
-            body.push(label("panel-error", error).height(56));
+            let mut message = label("panel-error", error);
+            if cfg!(target_os = "macos") {
+                message = message.control_style(ControlStyle {
+                    text: appearance::theme().body,
+                    wrap_label: true,
+                    ..Default::default()
+                });
+            }
+            body.push(message.height(56));
         } else {
             if self.active == Tool::Diff && self.changes.available() {
                 self.review_controls(&mut body);
@@ -889,7 +931,10 @@ impl Sidebar {
                     panel_button(tool.key(), tool.name(), Event::Open(tool))
                         .height(32)
                         .access_key("panel-tools", tool.letter())
+                        .focus_group("panel-tool-options")
                         .control_style(ControlStyle {
+                            #[cfg(target_os = "macos")]
+                            return_activates: true,
                             text: theme.body,
                             svg: Some(tool.icon()),
                             svg_size: Some(12),
@@ -903,20 +948,24 @@ impl Sidebar {
             let width = bounds.width.min(160.);
             let y = bounds.height.min(40.);
             let height = (bounds.height - y).min(f64::from(count * 32 + 12));
-            let tab_bar = self
-                .panel
-                .visible_tabs()
-                .iter()
-                .map(|tool| tool.tab_width() + 4)
-                .sum::<u16>();
             let left = bounds.width - f64::from(self.panel.width);
-            let edge = left
-                + f64::from(tab_bar)
-                + if tab_bar > 0 && self.panel.width >= 270 {
-                    69.
-                } else {
-                    41.
-                };
+            #[cfg(target_os = "macos")]
+            let edge = left + f64::from(self.panel.add_right_edge());
+            #[cfg(not(target_os = "macos"))]
+            let edge = {
+                let tab_bar = self
+                    .panel
+                    .visible_tabs()
+                    .iter()
+                    .map(|tool| tool.tab_width() + 4)
+                    .sum::<u16>();
+                left + f64::from(tab_bar)
+                    + if tab_bar > 0 && self.panel.width >= 270 {
+                        69.
+                    } else {
+                        41.
+                    }
+            };
             return Some(Dialog {
                 bounds: Rect {
                     x: (edge - width)

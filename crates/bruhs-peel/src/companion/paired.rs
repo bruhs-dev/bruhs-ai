@@ -144,12 +144,20 @@ pub struct Catalog {
     outbox: Option<super::outbox::Outbox>,
     threads: Vec<MobileThread>,
     pins: BTreeSet<String>,
+    directory: Option<super::catalog::Read>,
     read: super::Reader,
     watch: Option<super::live::Watch>,
     connection: Option<super::pages::Connection>,
 }
 
 impl Catalog {
+    pub fn set_directory_reader(
+        &mut self,
+        read: impl Fn(std::sync::Weak<()>) -> Result<Vec<MobileThread>, Failure> + Send + Sync + 'static,
+    ) {
+        self.directory = Some(Arc::new(read));
+    }
+
     pub fn set_link_writer(&mut self, writer: SaveLink) {
         self.save_link = Some(writer);
     }
@@ -228,6 +236,7 @@ impl Catalog {
             origin: None,
             outbox: None,
             pins,
+            directory: None,
             read: Arc::new(read),
             watch: None,
             connection: None,
@@ -276,7 +285,6 @@ pub struct Paired {
     recover_saved: bool,
     link: Option<Box<linked::Review>>,
     link_error: Option<bruhs_models::logic::app_link::PromptLinkError>,
-    save_link: Option<SaveLink>,
     relay: Option<relay::Read>,
     foreground: bool,
     list: Arc<dyn Fn() -> Result<Vec<Computer>, Failure> + Send + Sync>,
@@ -305,6 +313,14 @@ impl Inbox {
                 self.changes(super::changes::Change::Resume, cx);
             } else if self.reading {
                 self.load(self.pending_page, cx);
+            } else if matches!(self.history, Some(super::History::Ready(_)))
+                && (self.read_offline
+                    || self
+                        .outbox
+                        .as_ref()
+                        .is_some_and(|queue| queue.needs_foreground_read()))
+            {
+                cx.emit(Action::Follow);
             } else {
                 self.follow(cx);
             }
@@ -317,12 +333,14 @@ impl Inbox {
             }
             cx.cancel("history");
             cx.cancel("outbox");
+            self.cancel_reconnect(cx);
             self.stop_follow(cx);
             self.live.failed_at = None;
             if !matches!(self.capture, super::media::Capture::Picking) {
                 self.stop_media(cx);
             }
         }
+        self.sync_catalog(active, cx);
     }
 }
 
@@ -336,7 +354,6 @@ impl Paired {
             recover_saved: cfg!(target_os = "ios"),
             link: None,
             link_error: None,
-            save_link: None,
             screen: Screen::Start,
             relay: None,
             present: None,
@@ -419,7 +436,6 @@ impl Paired {
 
     fn reset(&mut self, cx: &mut Context<Action>) {
         self.clear_link(cx);
-        self.save_link = None;
         cx.cancel("outbox");
         if let Screen::Open(inbox) = &mut self.screen {
             inbox.cancel_terminal(cx);
@@ -428,6 +444,8 @@ impl Paired {
             }
         }
         cx.cancel("computers");
+        cx.cancel("directory-reconnect");
+        cx.cancel("directory-refresh");
         cx.cancel("retry-delay");
         cx.cancel("tasks");
         cx.cancel("history");
@@ -525,7 +543,10 @@ impl App for Paired {
         let Screen::Open(inbox) = &self.screen else {
             return None;
         };
-        if !inbox.foreground || inbox.opening.is_some() || inbox.changes.is_none() {
+        if !inbox.foreground || inbox.opening.is_some() {
+            return None;
+        }
+        if inbox.changes.is_none() && !inbox.reviewing_thread_access() {
             return None;
         }
         match inbox.history.as_ref()? {
@@ -607,6 +628,7 @@ impl App for Paired {
         let Action::Connection(event) = action else {
             if let Screen::Open(inbox) = &mut self.screen {
                 inbox.update(action, cx);
+                inbox.sync_catalog(false, cx);
                 if self.incoming.is_some() {
                     inbox.stop_follow(cx);
                     cx.cancel("outbox");
@@ -772,6 +794,7 @@ impl App for Paired {
                     threads,
                     outbox,
                     pins,
+                    directory,
                     read,
                     watch,
                     connection,
@@ -785,7 +808,7 @@ impl App for Paired {
                     inbox.pages.origin = origin;
                     inbox.pages.connection = connection;
                     inbox.outbox = outbox;
-                    self.save_link = save_link;
+                    inbox.save_link = save_link;
                     self.attach_link(&inbox);
                     inbox.foreground = self.foreground && self.link.is_none();
                     if let Some(queue) = &mut inbox.outbox {
@@ -793,6 +816,10 @@ impl App for Paired {
                         inbox.deliver_next(cx);
                     }
                     inbox.refresh();
+                    if self.recover_saved {
+                        inbox.catalog.read = directory;
+                        inbox.sync_catalog(false, cx);
+                    }
                     inbox.read_only = true;
                     self.screen = Screen::Open(Box::new(inbox));
                 } else {
@@ -851,11 +878,7 @@ impl Paired {
                 views.push(label("loading", "Loading…"));
                 views.push(leave("Cancel"));
             }
-            Screen::Error(error) => {
-                views.push(label("error", error.message()));
-                views.push(list("Try again"));
-                views.push(leave("Back"));
-            }
+            Screen::Error(error) => return self.connection_error(*error, bounds),
             Screen::Relay(page) => return page.view(self.mode),
             Screen::Management(page) => return page.view(self.mode, bounds),
             Screen::Choose(hosts, rows)

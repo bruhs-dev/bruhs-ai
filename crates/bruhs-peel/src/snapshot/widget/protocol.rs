@@ -59,6 +59,7 @@ window.ipc = {{postMessage(packet) {{
     if (typeof packet === 'string') window.webkit.messageHandlers.peel.postMessage(packet);
 }}}};
 {host}
+window.addEventListener('peel-request-state', () => window.bruhsHostFlush());
 window.bruhsHostInit(JSON.parse(document.getElementById('widget-init').textContent));
 </script></body></html>"#
     ))

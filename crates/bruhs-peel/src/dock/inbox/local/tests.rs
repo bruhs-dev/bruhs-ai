@@ -1043,3 +1043,43 @@ fn local_inbox_repeated_blur_refuses_a_changed_destination() {
         "Other user's changes"
     );
 }
+
+#[test]
+fn local_inbox_reply_reserves_its_actions_before_and_after_reparenting() {
+    let dir = bruhs_os::temp::tempdir().unwrap();
+    let path = dir.path().join("desktop.json");
+    fs::write(
+        &path,
+        json!({"threads":[],"inbox_conversations":[row("one")]}).to_string(),
+    )
+    .unwrap();
+    let mut ui = Session::with_scroll_areas(sidebar(&path, true), 1280., 900.);
+    ui.take_requests();
+    launch(&mut ui);
+    select(&mut ui, 0);
+    assert!(ui.input(REPLY, Input::Edit("Thursday at noon".into())));
+    for (width, height) in [(1280., 900.), (760., 380.), (1160., 360.), (760., 760.)] {
+        ui.resize(width, height);
+        let reply = ui.node(REPLY).unwrap();
+        let Control::Editor { style, value, .. } = &reply.control else {
+            panic!("Missing reply editor");
+        };
+        assert_eq!(value, "Thursday at noon");
+        let below = f64::from(style.as_ref().unwrap().editor_reveal_below);
+        let log = ui.node("local-log").unwrap();
+        assert_eq!(log.scroll, reply.scroll);
+        let required = log.bounds.y + log.bounds.height - reply.bounds.y - reply.bounds.height;
+        assert!(required > 0.);
+        assert!(
+            below >= required,
+            "The reply lost its action row reveal before moving to a scroll area"
+        );
+    }
+    assert_eq!(
+        read(&path)["inbox_conversations"][0]["messages"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+}

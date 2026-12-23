@@ -473,7 +473,12 @@ impl<M: App> Session<M> {
                     enabled: true,
                     ..
                 },
-                direction @ (Input::Up | Input::Down | Input::Home | Input::End),
+                direction @ (Input::Up
+                | Input::Down
+                | Input::Left
+                | Input::Right
+                | Input::Home
+                | Input::End),
             ) => {
                 let candidate = |n: &&Node<M::Action>| {
                     n.bounds.height > 0.
@@ -481,12 +486,17 @@ impl<M: App> Session<M> {
                         && matches!(&n.control, Control::Button { focus_group: Some(g), enabled: true, .. } if g == group)
                 };
                 let target = match direction {
-                    Input::Up => self.nodes[..index].iter().rev().find(candidate),
-                    Input::Down => self.nodes[index + 1..].iter().find(candidate),
+                    Input::Up | Input::Left => self.nodes[..index].iter().rev().find(candidate),
+                    Input::Down | Input::Right => self.nodes[index + 1..].iter().find(candidate),
                     Input::Home => self.nodes.iter().find(candidate),
                     Input::End => self.nodes.iter().rev().find(candidate),
                     _ => unreachable!(),
                 };
+                if matches!(direction, Input::Left | Input::Right)
+                    && target.is_none_or(|next| next.bounds.y != node.bounds.y)
+                {
+                    return false;
+                }
                 self.context.focus(target.unwrap_or(node).key);
                 return true;
             }

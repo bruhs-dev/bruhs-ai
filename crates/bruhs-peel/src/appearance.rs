@@ -610,6 +610,10 @@ pub fn neon_medium() -> Font {
     face!("Neon-Medium.otf")
 }
 
+pub(crate) fn neon() -> Font {
+    CURRENT.get().fonts.ui(face!("Neon-Regular.otf"), false)
+}
+
 pub fn theme_for(mode: ThemeMode) -> Theme {
     colors(mode, prose_for(mode))
 }

@@ -344,3 +344,70 @@ fn meeting_recording_compact_dock_expands_without_stopping_and_rejects_a_repeate
     assert!(ui.node("meeting-recording-expand").is_none());
     assert!(ui.node("meeting-recording-collapse").is_none());
 }
+
+#[test]
+fn agenda_editor_meeting_requires_review_and_a_matching_saved_event() {
+    fn saved_event(host: &Host) -> (bruhs_os::temp::TempDir, PathBuf, Session<Sidebar>) {
+        use bruhs_ui::calendar as cal;
+        let dir = bruhs_os::temp::tempdir().unwrap();
+        let path = fixture(dir.path());
+        let mut state = read(&path);
+        let date = cal::now().date();
+        state["meeting_prefs"]["audio_mode"] = json!("microphone_only");
+        state["calendar_events"] = json!([{
+            "id":"site-visit","title":"Review the crop","start_at":format!("{date}T10:00:00"),
+            "end_at":format!("{date}T11:00:00"),"all_day":false
+        }]);
+        fs::write(&path, serde_json::to_vec(&state).unwrap()).unwrap();
+        let access = host.clone();
+        let mut ui = launch_with(dir.path(), &path, None, &Sent::default(), |model| {
+            model.dock.library.source = Some(path.clone());
+            model.dock.library.writable = true;
+            model.dock.install_recording(
+                Some(Arc::new(move |request| {
+                    assert!(request.is_none());
+                    access.0.lock().unwrap().calls.push("preflight");
+                    Ok(MeetingAudioAccess {
+                        microphone: true,
+                        system_audio: false,
+                    })
+                })),
+                Some(Arc::new(host.clone())),
+            );
+        })
+        .unwrap();
+        press(&mut ui, "apps");
+        assert!(ui.input("apps-list", Input::Open(2)));
+        press(&mut ui, "calendar-day");
+        press(&mut ui, "calendar-grid-events");
+        press(&mut ui, "agenda-list");
+        (dir, path, ui)
+    }
+
+    let host = Host::default();
+    let (_root, path, mut ui) = saved_event(&host);
+    ui.node("event-record-meeting")
+        .expect("Missing Record meeting on the saved local event");
+    assert!(ui.input("agenda-title", Input::Edit("Unsaved".into())));
+    assert!(!ui.input("event-record-meeting", Input::Activate));
+    assert!(ui.input("agenda-title", Input::Edit("Review the crop".into())));
+    press(&mut ui, "event-record-meeting");
+    assert_eq!(ui.take_focus(), Some("meeting-recording-cancel"));
+    assert_eq!(
+        ui.node("meeting-recording-title").unwrap().control.name(),
+        "Review the crop"
+    );
+    assert!(ui.dismiss_dialog());
+    assert_eq!(ui.take_focus(), Some("event-record-meeting"));
+    assert!(host.0.lock().unwrap().calls.is_empty());
+    press(&mut ui, "event-record-meeting");
+    assert!(host.0.lock().unwrap().calls.is_empty());
+    let mut state = read(&path);
+    state["calendar_events"][0]["title"] = json!("New event with the same id");
+    fs::write(&path, serde_json::to_vec(&state).unwrap()).unwrap();
+    press(&mut ui, "meeting-recording-start");
+    step(&mut ui);
+    assert!(host.0.lock().unwrap().calls.is_empty());
+    assert!(ui.node("meeting-recording-alert").is_some());
+    assert!(ui.node("meeting-recording-stop").is_none());
+}

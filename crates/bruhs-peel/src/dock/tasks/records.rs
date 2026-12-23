@@ -475,3 +475,491 @@ fn task_source_meeting_pages_linked_tasks_and_rejects_a_stale_key() {
     assert!(ui.input("meeting-linked-tasks", Input::Open(last)));
     assert_eq!(text(&ui, "task-body"), "Task t100");
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn task_planning_reveals_and_removes_the_named_dependency_without_losing_scheduled_blocks() {
+    let mut ui = visit(|app, cx| {
+        let task = Arc::make_mut(&mut Arc::make_mut(&mut app.dock.board.items)[1]);
+        task.planning.dependency_ids = vec!["missing".into(), "one".into()];
+        task.planning.time_block_event_ids = vec!["a".into(), "b".into()];
+        app.open_task_record("two", cx).unwrap();
+    });
+    ui.resize(1280., 900.);
+    assert!(
+        ui.node("task-dependency-0").is_some(),
+        "Task details must expose removable dependencies beside the picker"
+    );
+    assert_eq!(
+        ui.node("task-dependency-0").unwrap().control.name(),
+        "Missing task"
+    );
+    assert_eq!(
+        ui.node("task-dependency-1").unwrap().control.name(),
+        "Review"
+    );
+    let first = ui.node("task-dependency-0").unwrap().bounds;
+    let second = ui.node("task-dependency-1").unwrap().bounds;
+    assert_eq!(first.y, second.y);
+    assert!(first.x + first.width <= second.x);
+    assert!(ui.input("task-dependencies", Input::Down));
+    assert_eq!(ui.take_focus(), Some("task-dependency-0"));
+    assert!(ui.input("task-dependency-0", Input::Right));
+    assert_eq!(ui.take_focus(), Some("task-dependency-1"));
+    assert!(ui.input("task-dependency-1", Input::Up));
+    assert_eq!(ui.take_focus(), Some("task-dependency-0"));
+    let blocks = "Scheduled in 2 focus block(s)";
+    assert_eq!(ui.node("task-focus-blocks").unwrap().control.name(), blocks);
+    let Control::Button { action, .. } = &ui.node("task-dependency-0").unwrap().control else {
+        panic!("expected remove button");
+    };
+    let stale = action.clone();
+    assert!(ui.input("task-dependency-0", Input::Activate));
+    assert_eq!(ui.take_focus(), Some("task-dependencies"));
+    ui.dispatch(stale);
+    assert_eq!(
+        ui.node("task-dependency-0").unwrap().control.name(),
+        "Review"
+    );
+    assert!(ui.node("task-dependency-1").is_none());
+    assert_eq!(
+        ui.model().0.dock.board.items[1].planning.dependency_ids,
+        ["one"]
+    );
+    ui.resize(390., 570.);
+    assert!(ui.input("task-planning", Input::Activate));
+    assert_eq!(ui.node("task-focus-blocks").unwrap().control.name(), blocks);
+    assert!(ui.input("task-dependency-0", Input::Activate));
+    assert_eq!(ui.take_focus(), Some("task-dependencies"));
+    assert!(ui.node("task-dependency-0").is_none());
+    let plan = &ui.model().0.dock.board.items[1].planning;
+    assert!(plan.dependency_ids.is_empty());
+    assert_eq!(plan.time_block_event_ids, ["a", "b"]);
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn task_planning_ignores_old_remove_rows_and_cross_task_actions() {
+    let mut ui = visit(|app, cx| {
+        for t in Arc::make_mut(&mut app.dock.board.items) {
+            Arc::make_mut(t).planning.dependency_ids = vec!["missing".into(), "retired".into()];
+        }
+        app.open_task_record("two", cx).unwrap();
+    });
+    ui.resize(1280., 1100.);
+    assert!(ui.node("task-focus-blocks").is_none());
+    let Control::Button { action, .. } = &ui.node("task-dependency-0").unwrap().control else {
+        panic!("remove button")
+    };
+    let stale = action.clone();
+    assert!(ui.input("task-dependencies", Input::Activate));
+    let remove = |ui: &Session<Visit>| {
+        let Control::List { rows, activate, .. } =
+            &ui.node("task-remove-dependency").unwrap().control
+        else {
+            panic!("remove menu")
+        };
+        activate(rows.items()[0].id)
+    };
+    let action = remove(&ui);
+    ui.dispatch(action.clone());
+    assert!(ui.input("task-dependencies", Input::Activate));
+    ui.dispatch(action);
+    assert!(ui.node("task-remove-dependency").is_some());
+    assert_eq!(
+        ui.model().0.dock.board.items[1].planning.dependency_ids,
+        ["retired"]
+    );
+    assert!(ui.dismiss_dialog());
+    assert!(ui.input("board-done", Input::Open(0)));
+    assert_eq!(text(&ui, "task-body"), "Task one");
+    ui.dispatch(stale);
+    assert_eq!(
+        ui.model().0.dock.board.items[0].planning.dependency_ids,
+        ["missing", "retired"]
+    );
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn task_planning_can_reach_all_dependencies_and_cancel_the_picker_without_writing() {
+    let mut ui = visit(|app, cx| {
+        let task = Arc::make_mut(&mut Arc::make_mut(&mut app.dock.board.items)[1]);
+        task.planning.dependency_ids = (0..20).map(|i| format!("outside-{i}")).collect();
+        app.open_task_record("two", cx).unwrap();
+    });
+    ui.resize(1280., 1100.);
+    let original = ui.model().0.dock.board.items[1].clone();
+    assert!(ui.input("task-all-dependencies", Input::Activate));
+    let Control::List { rows, .. } = &ui.node("task-add-dependency").unwrap().control else {
+        panic!("add menu")
+    };
+    let placeholder = rows.items()[0].id;
+    assert_eq!(rows.items()[0].label.as_ref(), "Add dependency…");
+    assert!(ui.input("task-add-dependency", Input::Open(placeholder)));
+    assert!(Arc::ptr_eq(&original, &ui.model().0.dock.board.items[1]));
+    assert!(ui.input("task-all-dependencies", Input::Activate));
+    let Control::List { rows, .. } = &ui.node("task-remove-dependency").unwrap().control else {
+        panic!("remove menu")
+    };
+    assert_eq!(rows.items().len(), 20);
+    let key = rows.items()[19].id;
+    assert!(ui.input("task-remove-dependency", Input::Open(key)));
+    let plan = &ui.model().0.dock.board.items[1].planning;
+    assert_eq!(plan.dependency_ids, original.planning.dependency_ids[..19]);
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn task_recurrence_cannot_leak_to_a_different_selected_task() {
+    let mut ui = visit(|app, cx| {
+        app.dock.board.set_mode(TaskViewMode::List);
+        app.open_task_record("one", cx).unwrap();
+    });
+    let button = |key| {
+        let Control::Button { action, .. } = &ui.node(key).expect(key).control else {
+            panic!("expected planning button")
+        };
+        action.clone()
+    };
+    let repeat = button("task-repeat");
+    let estimate = button("task-estimate");
+    assert!(ui.input("task-list", Input::Open(1)));
+    assert_eq!(text(&ui, "task-body"), "Task two");
+    ui.dispatch(repeat);
+    ui.dispatch(estimate);
+    let board = &ui.model().0.dock.board;
+    assert!(
+        board.items[1].planning.recurrence.is_none(),
+        "A previous task's repeat action must not edit the new selection"
+    );
+    assert_eq!(board.items[1].planning.estimate_minutes, None);
+    assert!(ui.input("task-repeat", Input::Activate));
+    assert_eq!(
+        ui.model().0.dock.board.items[1].planning.recurrence,
+        Some(bruhs_models::RecurrenceRule::Daily)
+    );
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn task_recurrence_compact_view_picker_keeps_the_same_task_on_the_board() {
+    let mut ui = visit(|app, cx| {
+        app.dock.board.set_mode(TaskViewMode::List);
+        app.open_task_record("one", cx).unwrap();
+    });
+    ui.resize(420., 800.);
+    assert!(
+        ui.node("task-mode-menu").is_some(),
+        "Narrow Tasks must expose the current view and a keyboard mode picker"
+    );
+    assert!(ui.input("task-mode-menu", Input::Activate));
+    assert_eq!(ui.take_focus(), Some("task-mode-options"));
+    assert!(ui.dismiss_dialog());
+    assert_eq!(ui.take_focus(), Some("task-mode-menu"));
+    assert!(ui.input("task-mode-menu", Input::Activate));
+    let Control::List { rows, .. } = &ui.node("task-mode-options").unwrap().control else {
+        panic!("mode choice")
+    };
+    let board = rows.items()[1].id;
+    assert!(ui.input("task-mode-options", Input::Open(board)));
+    assert_eq!(ui.take_focus(), Some("task-mode-menu"));
+    assert_eq!(text(&ui, "task-body"), "Task one");
+    assert_eq!(ui.model().0.dock.board.mode(), TaskViewMode::Board);
+    assert_eq!(ui.node("board-done").unwrap().selected, Some(0));
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn task_view_choices_restore_keyboard_focus_after_a_resize_and_reject_stale_actions() {
+    let mut ui = visit(|app, cx| {
+        app.dock.board.set_mode(TaskViewMode::List);
+        app.open_task_record("two", cx).unwrap();
+    });
+    for width in [320., 390., 420., 479., 480., 600., 639., 640., 900., 1280.] {
+        ui.resize(width, 800.);
+        let mode = if ui.node("task-mode-menu").is_some() {
+            "task-mode-menu"
+        } else {
+            "task-mode-board"
+        };
+        for key in [mode, "task-hide", "task-new"] {
+            let bounds = ui.node(key).expect(key).bounds;
+            assert!(
+                bounds.y + bounds.height <= 44.
+                    && bounds.width >= 28.
+                    && bounds.x + bounds.width <= width,
+                "{key} at {width}: {bounds:?}"
+            );
+        }
+    }
+    ui.resize(420., 800.);
+    assert!(ui.input("task-mode-menu", Input::Activate));
+    let Control::List { rows, activate, .. } = &ui.node("task-mode-options").unwrap().control
+    else {
+        panic!("mode choices")
+    };
+    let stale = activate(rows.items()[1].id);
+    assert!(ui.dismiss_dialog());
+    assert!(ui.input("task-mode-menu", Input::Activate));
+    ui.dispatch(stale);
+    assert!(ui.node("task-mode-options").is_some());
+    ui.resize(1280., 800.);
+    assert!(ui.dismiss_dialog());
+    assert_eq!(ui.take_focus(), Some("task-mode-list"));
+    assert_eq!(text(&ui, "task-body"), "Task two");
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn recurring_weekdays_advance_once_and_reopen_the_saved_board_with_both_records() {
+    use serde_json::{json, Value};
+    use std::fs;
+    let root = bruhs_os::temp::tempdir().unwrap();
+    let source = root.path().join("source");
+    let copy = root.path().join("copy");
+    let original = json!({
+        "threads":[{"id":"a","title":"Hello","project_name":"","messages":[]}],
+        "work_items":[
+            {"id":"work","title":"Review","status":"todo","priority":"high","updated_at":1,
+             "planning":{"dependency_ids":["source"],"time_block_event_ids":["keep"],"future":42}},
+            {"id":"source","title":"Notes","status":"done","priority":"low","updated_at":2}
+        ]
+    });
+    fs::write(&source, original.to_string()).unwrap();
+    let mut ui = Session::new(
+        crate::open_workspace_copy(&source, &copy).unwrap(),
+        1280.,
+        900.,
+    );
+    assert!(ui.input("apps", Input::Activate));
+    assert!(ui.input("apps-list", Input::Open(1)));
+    assert!(ui.input("task-list", Input::Open(0)));
+    assert!(ui.input("task-detail-due", Input::Edit("2026-12-18".into())));
+    assert!(ui.input("task-repeat", Input::Activate));
+    ui.resize(420., 800.);
+    assert!(ui.input("task-planning", Input::Activate));
+    assert_eq!(ui.node("task-repeat").unwrap().control.name(), "Daily");
+    assert!(ui.input("task-repeat", Input::Activate));
+    assert!(ui.dismiss_dialog());
+    let Control::Button { action, .. } = &ui.node("task-done").unwrap().control else {
+        panic!("mark done")
+    };
+    let done = action.clone();
+    ui.dispatch(done.clone());
+    ui.dispatch(done);
+    assert!(ui.input("task-mode-menu", Input::Activate));
+    let Control::List { rows, .. } = &ui.node("task-mode-options").unwrap().control else {
+        panic!("view options")
+    };
+    assert!(ui.input("task-mode-options", Input::Open(rows.items()[1].id)));
+    drop(ui);
+    let saved: Value = serde_json::from_slice(&fs::read(&copy).unwrap()).unwrap();
+    let tasks = saved["work_items"].as_array().unwrap();
+    assert_eq!(tasks.len(), 3);
+    assert_eq!(tasks[0]["status"], "done");
+    assert_eq!(tasks[0]["due_date"], "2026-12-18");
+    assert_eq!(tasks[0]["planning"]["future"], 42);
+    assert_eq!(
+        tasks[0]["planning"]["time_block_event_ids"],
+        json!(["keep"])
+    );
+    assert_ne!(tasks[2]["id"], "work");
+    assert_eq!(tasks[2]["status"], "todo");
+    assert_eq!(tasks[2]["planning"]["dependency_ids"], json!(["source"]));
+    assert_eq!(tasks[2]["planning"]["time_block_event_ids"], json!([]));
+    assert_eq!(tasks[1], original["work_items"][1]);
+    assert_eq!(fs::read_to_string(&source).unwrap(), original.to_string());
+    let mut restored = Session::new(
+        crate::open_workspace_copy(&copy, &root.path().join("reopened")).unwrap(),
+        1280.,
+        900.,
+    );
+    assert!(restored.input("apps", Input::Activate));
+    assert!(restored.input("apps-list", Input::Open(1)));
+    assert!(restored.node("task-body").is_none());
+    assert!(restored.input("board-todo", Input::Open(2)));
+    let Control::Field { value, .. } = &restored.node("task-detail-due").unwrap().control else {
+        panic!("due date")
+    };
+    assert_eq!(value.as_str(), "2026-12-21");
+    assert_eq!(
+        restored.node("task-repeat").unwrap().control.name(),
+        "Weekdays"
+    );
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn task_recurrence_narrow_dated_cards_make_room_for_the_wrapped_title() {
+    let mut ui = visit(|app, cx| {
+        let item = Arc::make_mut(&mut Arc::make_mut(&mut app.dock.board.items)[0]);
+        item.title = "Review offline draft".into();
+        item.status = Status::Todo.as_str().into();
+        item.due_date = Some("2026-12-21".into());
+        app.open_task_record("one", cx).unwrap();
+    });
+    let height = |ui: &Session<Visit>| {
+        let node = ui.node("board-todo").expect("Todo");
+        assert_eq!(node.selected, Some(0));
+        let Control::List { rows, .. } = &node.control else {
+            panic!("Todo cards")
+        };
+        rows.cell_height_at(0).expect("card height")
+    };
+    let wide = height(&ui);
+    ui.resize(420., 800.);
+    assert!(
+        height(&ui) >= wide + 18,
+        "Dated compact cards need a second line for the title"
+    );
+    struct Card(Rows);
+    impl App for Card {
+        type Action = ();
+        fn view(&self) -> View<()> {
+            self.0.cell(0, appearance::theme()).unwrap()
+        }
+        fn update(&mut self, (): (), _: &mut Context<()>) {}
+    }
+    let todo = ui.node("board-todo").unwrap();
+    let Control::List { rows, .. } = &todo.control else {
+        panic!("Todo cards")
+    };
+    let card = Session::new(
+        Card(rows.clone()),
+        todo.bounds.width,
+        f64::from(height(&ui)),
+    );
+    let title = card.node("title").unwrap();
+    assert!(
+        title.bounds.height >= 32.,
+        "A taller task row must give the second line to the title"
+    );
+    assert!(
+        matches!(&title.control,Control::Label {style:Some(style),..} if style.wrap_label && style.cell_lines == Some(2))
+    );
+    assert!(ui.input("task-search", Input::Edit("Review offline".into())));
+    assert!(height(&ui) >= wide + 18);
+    ui.resize(1280., 900.);
+    assert_eq!(height(&ui), wide);
+}
+
+#[cfg(target_os = "macos")]
+fn dated_task(mode: TaskViewMode, due: &str, app: &mut Sidebar, cx: &mut Context<Action>) {
+    use bruhs_ui::calendar as cal;
+    let day = cal::Date::parse("2026-12-21", "%Y-%m-%d").unwrap();
+    let noon = cal::instant_from_wall_clock(cal::at_hour(day, 12), cal::local_offset_minutes_east);
+    app.dock.agenda.test_now = Some(EpochMs::new(noon).unwrap());
+    let item = Arc::make_mut(&mut Arc::make_mut(&mut app.dock.board.items)[0]);
+    item.status = Status::Todo.as_str().into();
+    item.due_date = Some(due.into());
+    app.dock.board.set_mode(mode);
+    app.open_task_record("one", cx).unwrap();
+}
+
+#[cfg(target_os = "macos")]
+fn check_date_cell(ui: &Session<Visit>, key: Key, date: &str, expected: &str, color: u32) {
+    struct Cell(Rows);
+    impl App for Cell {
+        type Action = ();
+        fn view(&self) -> View<()> {
+            self.0.cell(0, appearance::theme()).unwrap()
+        }
+        fn update(&mut self, (): (), _: &mut Context<()>) {}
+    }
+    let node = ui.node(key).expect("tasks");
+    let Control::List { rows, .. } = &node.control else {
+        panic!("task rows")
+    };
+    assert_eq!(rows.items()[0].detail.as_deref(), Some(date));
+    let cell = Session::new(
+        Cell(rows.clone()),
+        node.bounds.width,
+        f64::from(rows.cell_height_at(0).unwrap()),
+    );
+    let due = &cell.node("due").expect("visible date").control;
+    assert_eq!(
+        due.name(),
+        expected,
+        "Render relative task dates using the local day"
+    );
+    let Control::Label {
+        style: Some(style), ..
+    } = due
+    else {
+        panic!("styled date")
+    };
+    assert_eq!(style.text.foreground, Some(peel::Rgb::from_hex(color)));
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn task_dates_board_shows_today_and_keeps_the_original_due_value() {
+    let mut ui = visit(|app, cx| dated_task(TaskViewMode::Board, "2026-12-21", app, cx));
+    let color = appearance::prose().palette.accent[3];
+    check_date_cell(&ui, "board-todo", "2026-12-21", "today", color);
+    assert_eq!(text(&ui, "task-detail-due"), "2026-12-21");
+    ui.resize(420., 800.);
+    check_date_cell(&ui, "board-todo", "2026-12-21", "today", color);
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn task_dates_list_shows_tomorrow_and_keeps_the_original_due_value() {
+    let mut ui = visit(|app, cx| dated_task(TaskViewMode::List, "2026-12-22", app, cx));
+    let color = appearance::prose().palette.text[4];
+    check_date_cell(&ui, "task-list", "2026-12-22", "tomorrow", color);
+    assert_eq!(text(&ui, "task-detail-due"), "2026-12-22");
+    assert!(ui.input("task-detail-close", Input::Activate));
+    ui.resize(420., 800.);
+    check_date_cell(&ui, "task-list", "2026-12-22", "tomorrow", color);
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn task_dates_schedule_the_next_local_midnight() {
+    let mut ui = visit(|app, cx| dated_task(TaskViewMode::Board, "2026-12-22", app, cx));
+    assert!(
+        ui.take_requests()
+            .iter()
+            .any(|r| r.key() == Some("task-midnight")),
+        "Update idle task dates at the next local midnight"
+    );
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn task_dates_arm_on_first_due_edit_and_cancel_when_cleared() {
+    let mut ui = visit(|app, cx| app.open_task_record("one", cx).unwrap());
+    assert!(ui
+        .take_requests()
+        .iter()
+        .all(|r| r.key() != Some("task-midnight")));
+    assert!(ui.input("task-detail-due", Input::Edit("2026-12-31".into())));
+    let pending = ui
+        .take_requests()
+        .into_iter()
+        .find(|r| r.key() == Some("task-midnight"))
+        .expect("First dated task should schedule a midnight refresh");
+    assert!(ui.input("task-detail-due", Input::Edit(String::new())));
+    assert!(pending.run().is_none());
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn task_dates_deferred_cells_keep_the_window_palette() {
+    let mut ui = visit(|app, cx| {
+        app.appearance = appearance::Desktop::from_saved(
+            &serde_json::json!({"scheme":"light","light_theme":"ocean"}),
+        );
+        dated_task(TaskViewMode::Board, "2026-12-21", app, cx);
+    });
+    let light = bruhs_ui::tokens::ThemeFamily::Ocean.palette(bruhs_ui::tokens::ThemeMode::Light);
+    check_date_cell(&ui, "board-todo", "2026-12-21", "today", light.accent[3]);
+    ui.resize(420., 800.);
+    check_date_cell(&ui, "board-todo", "2026-12-21", "today", light.accent[3]);
+    ui.resize(1280., 900.);
+    assert!(ui.input("task-mode-list", Input::Activate));
+    assert!(ui.input("task-search", Input::Edit("Task one".into())));
+    check_date_cell(&ui, "task-list", "2026-12-21", "today", light.accent[3]);
+}

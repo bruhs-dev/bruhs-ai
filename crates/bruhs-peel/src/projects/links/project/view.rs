@@ -28,7 +28,75 @@ impl Page {
         rows
     }
 
+    pub(in super::super) fn inline_decision(&self) -> Option<View<Action>> {
+        let c = &self.controls;
+        let [request] = c.approvals.as_slice() else {
+            return None;
+        };
+        if request.id.is_empty() || self.draft.locked() || self.draft.sending() || self.draft.fresh
+        {
+            return None;
+        }
+        let host = &self.sources[self.source].title;
+        let name = format!("Approve {} on {host}?", request.tool);
+        let (text, height) = c.preview.get_or_init(|| {
+            let json = serde_json::to_string_pretty(&request.input)
+                .unwrap_or_else(|_| request.input.to_string());
+            let lines = u16::try_from(json.lines().take(9).count()).unwrap_or(9);
+            let mut body = TextBuffer::default();
+            body.push(&json);
+            (
+                body.snapshot().start_at_top(true),
+                (lines * 18 + 16).clamp(58, 160),
+            )
+        });
+        let action = |id, label: &'static str, allow| {
+            appearance::controls()
+                .small_button(
+                    id,
+                    label,
+                    None,
+                    event(Edit::Decide(c.generation, allow)),
+                    bruhs_ui::controls::ButtonStyle::Outline,
+                    appearance::theme().window,
+                )
+                .accessibility(format!("{label} · {} on {host}", request.tool))
+                .width(if allow { 104 } else { 68 })
+        };
+        let theme = appearance::theme();
+        let card = column([
+            label("linked-decision-tool", name).height(24),
+            document("linked-decision-input", "Requested operation", text.clone()).height(*height),
+            row([
+                action("linked-decision-deny", "Deny", false),
+                action("linked-decision-allow", "Allow once", true),
+                peel::spacer(),
+            ])
+            .gap(8)
+            .height(32),
+        ])
+        .gap(6)
+        .padding(10)
+        .background(theme.window)
+        .corner_radius(8);
+        Some(
+            column([card])
+                .padding(1)
+                .background(appearance::card_ring(theme.window))
+                .corner_radius(9)
+                .height(*height + 90),
+        )
+    }
+
     pub(in super::super) fn project_bar(&self, t: &LinkedThreadSummary) -> View<Action> {
+        self.project_toolbar(t, false).0
+    }
+
+    pub(in super::super) fn project_toolbar(
+        &self,
+        t: &LinkedThreadSummary,
+        compact: bool,
+    ) -> (View<Action>, u16) {
         let c = &self.controls;
         let can_change = !self.draft.sending() && !self.draft.locked();
         let show = |screen| event(Edit::Show(c.generation, screen));
@@ -55,6 +123,7 @@ impl Page {
                 .width(110)
                 .enabled(can_change),
         );
+        let split = buttons.len();
         if !c.approvals.is_empty() {
             buttons.push(
                 button(
@@ -67,16 +136,42 @@ impl Page {
             );
         }
         if c.active() {
-            buttons.push(
-                button("linked-stop", "Stop", show(Screen::Stop))
+            let stop = show(Screen::Stop);
+            buttons.push(if self.project_open() {
+                let control = button("linked-stop", "Interrupt", stop).enabled(can_change);
+                crate::chat::stop_control(control, 32, false)
+                    .0
+                    .accessibility("Interrupt")
+            } else {
+                button("linked-stop", "Stop", stop)
                     .width(72)
-                    .enabled(can_change),
-            )
+                    .enabled(can_change)
+            });
         }
-        row(buttons).height(32).gap(8)
+        if compact && buttons.len() > split {
+            let actions = buttons.split_off(split);
+            return (
+                column([
+                    row(buttons).height(32).gap(4),
+                    row(actions).height(32).gap(4),
+                ])
+                .height(68)
+                .gap(4),
+                68,
+            );
+        }
+        (row(buttons).height(32).gap(if compact { 4 } else { 8 }), 32)
     }
 
     pub(in super::super) fn project_overlay(&self) -> Option<View<Action>> {
+        self.project_review(188, false)
+    }
+
+    pub(in super::super) fn project_review(
+        &self,
+        request_height: u16,
+        compact: bool,
+    ) -> Option<View<Action>> {
         let c = &self.controls;
         if c.busy() {
             let message = match c.pending.as_ref().map(|(_, p)| p) {
@@ -111,9 +206,18 @@ impl Page {
             .center_items(),
             label(
                 "linked-review-host",
-                format!("{} · {} · {}", host.title, host.address, t.checkout.path),
+                if compact {
+                    format!("{} · {}\n{}", host.title, host.address, t.checkout.path)
+                } else {
+                    format!("{} · {} · {}", host.title, host.address, t.checkout.path)
+                },
             )
-            .height(26),
+            .height(if compact { 40 } else { 26 })
+            .control_style(ControlStyle {
+                wrap_label: compact,
+                text: appearance::theme().secondary,
+                ..Default::default()
+            }),
         ];
         let confirm = |allow| event(Edit::Confirm(key, allow));
         match c.screen {
@@ -165,7 +269,7 @@ impl Page {
                         "Requested operation",
                         input.snapshot().start_at_top(true),
                     )
-                    .height(188),
+                    .height(request_height),
                 );
                 let mut actions = vec![
                     button("linked-approval-deny", "Deny", confirm(false)),

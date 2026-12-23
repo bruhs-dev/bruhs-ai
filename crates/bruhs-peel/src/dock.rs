@@ -168,13 +168,29 @@ impl Page {
     }
 }
 impl Dock {
+    pub(super) fn modal_backdrop(&self) -> (peel::Rgb, u8) {
+        if self.board.mode_open() {
+            (appearance::theme().window, 0)
+        } else if self.search.inspecting() {
+            (appearance::theme().window, 255)
+        } else {
+            appearance::controls().modal_backdrop()
+        }
+    }
+
     pub(super) fn archived(&self) -> bool {
         matches!(self.overlay, Overlay::Archived(_))
     }
 
+    #[cfg(target_os = "macos")]
+    pub(crate) fn inline_escape(&self) -> Option<Action> {
+        self.profile_escape()
+            .or_else(|| self.library.inline_escape())
+    }
     pub fn open(&self) -> bool {
         self.overlay != Overlay::Closed
             || self.capture.is_some()
+            || self.search.inspecting()
             || self.recording.reviewing()
             || self.workbench.reviewing()
             || self.imports.open()
@@ -209,13 +225,13 @@ impl Sidebar {
             Page::Chat => return None,
             Page::Workbench => self.workbench_view(compact),
             Page::Crew => self.crew_view(compact, bounds),
-            Page::Automations => self.automation_view(compact),
+            Page::Automations => self.automation_view(compact, bounds),
             Page::Search => self.search_view(compact),
             Page::Terminal => self.terminal_page(compact, bounds),
             Page::Tasks => self.tasks_view(compact, bounds),
             Page::Life => self.life_view(compact, bounds),
             Page::Inbox => self.inbox_view(compact, bounds),
-            Page::Boards => self.dock.boards.view(bounds),
+            Page::Boards => self.board_shell(compact, bounds),
             Page::Knowledge | Page::People => self.library_view(compact, bounds),
             Page::Meetings => self
                 .saved_meeting_page(compact, bounds)
@@ -258,6 +274,9 @@ impl Sidebar {
             Page::Knowledge => ("Knowledge", icons::BOOK_OPEN),
             Page::People => ("People", icons::USERS),
             Page::Life => ("Life", icons::ACTIVITY),
+            Page::Boards if cfg!(target_os = "macos") && self.dock.library.available() => {
+                ("Knowledge", icons::BOOK_OPEN)
+            }
             Page::Boards => ("Whiteboard", icons::PEN_LINE),
             Page::Tasks => ("Tasks", icons::LIST_CHECKS),
             Page::Inbox => ("Inbox", icons::INBOX),
@@ -352,6 +371,9 @@ impl Sidebar {
                 if let Some(dialog) = self.dock.recording.dialog(bounds) {
                     return Some(dialog);
                 }
+                if let Some(dialog) = self.dock.search.record_dialog(bounds) {
+                    return Some(dialog);
+                }
                 if let Some(form) = &self.dock.capture {
                     return Some(form.dialog(bounds));
                 }
@@ -414,6 +436,7 @@ impl Sidebar {
         self.dock.agenda.drawer = false;
         self.details = None;
         self.dock.page = Page::Tasks;
+        self.arm_task_dates(cx);
         self.compact_detail = true;
         cx.focus("task-new");
     }
@@ -428,6 +451,22 @@ impl Sidebar {
         }
     }
     pub(super) fn workspace_action(&mut self, event: Event, cx: &mut Context<Action>) {
+        if self.dock.library.inline_locked()
+            && matches!(
+                event,
+                Event::Apps
+                    | Event::Chat
+                    | Event::Pick(_)
+                    | Event::OpenCrew
+                    | Event::OpenSearch
+                    | Event::Settings(_)
+                    | Event::Usage(_)
+                    | Event::Inbox(inbox::Edit::Open(_))
+            )
+        {
+            cx.announce("Save or discard your changes first.");
+            return;
+        }
         #[cfg(target_os = "macos")]
         if self.dock.page == Page::Crew
             && matches!(

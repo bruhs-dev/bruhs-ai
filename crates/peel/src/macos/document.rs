@@ -10,6 +10,7 @@ mod flow;
 mod jump;
 #[cfg(feature = "webview")]
 mod media;
+pub(super) mod outline;
 mod snippets;
 
 define_class!(
@@ -65,6 +66,10 @@ define_class!(
 
         #[unsafe(method(drawRect:))]
         fn draw(&self, rect: NSRect) {
+            let outline = outline::current(self);
+            if outline.is_some() {
+                objc2_app_kit::NSGraphicsContext::saveGraphicsState_class();
+            }
             // SAFETY: AppKit supplied this dirty rect, and the clip only applies within this draw pass.
             unsafe { let _: () = msg_send![super(self), drawRect: rect]; }
             if let Some(margins) = flow::margins(self, rect) {
@@ -72,6 +77,10 @@ define_class!(
                 margins.addClip();
                 self.drawViewBackgroundInRect(rect);
                 objc2_app_kit::NSGraphicsContext::restoreGraphicsState_class();
+            }
+            if let Some(item) = outline {
+                objc2_app_kit::NSGraphicsContext::restoreGraphicsState_class();
+                outline::draw(self, item);
             }
         }
 
@@ -292,16 +301,26 @@ pub(super) fn key_input(event: &objc2_app_kit::NSEvent) -> Option<crate::Documen
 
 impl Drop for Document {
     fn drop(&mut self) {
+        outline::forget(&self.view);
         snippets::forget(&self.view);
         super::reveal::forget(&self.view);
     }
 }
 
+fn action_icon<A>(action: &crate::TextAction<A>) -> Option<(&'static [u8], u16)> {
+    let style = &action.button.as_ref()?.style;
+    style
+        .icon_only
+        .then_some((style.svg?, style.svg_size.unwrap_or(16)))
+}
+
 struct Anchor {
+    icon: Option<(&'static [u8], u16)>,
     id: u64,
     range: std::ops::Range<usize>,
     name: String,
     expanded: Option<bool>,
+    selected: Option<bool>,
 }
 
 impl Anchor {
@@ -310,6 +329,8 @@ impl Anchor {
             && self.range == action.utf16
             && self.name == action.name
             && self.expanded == action.expanded
+            && self.selected == action.selected
+            && self.icon == action_icon(action)
     }
 }
 
@@ -320,6 +341,7 @@ pub(super) struct Document {
     pub view: Retained<NSTextView>,
     links: RefCell<Vec<Anchor>>,
     presses: RefCell<Vec<Retained<NSButton>>>,
+    icons: RefCell<std::rc::Rc<[super::reveal::Icon]>>,
     jump: RefCell<Option<Retained<jump::Jump>>>,
     #[cfg(feature = "webview")]
     media: media::Previews,
@@ -373,6 +395,7 @@ impl Document {
             view,
             links: RefCell::default(),
             presses: RefCell::default(),
+            icons: RefCell::default(),
             jump: RefCell::default(),
             #[cfg(feature = "webview")]
             media: media::Previews::default(),
@@ -471,7 +494,7 @@ impl Document {
     }
 
     pub fn set_reveals(&self, reveals: &std::rc::Rc<[crate::HoverReveal]>, edited: Option<usize>) {
-        super::reveal::set(&self.view, reveals, edited);
+        super::reveal::set(&self.view, reveals, edited, &self.icons.borrow());
     }
 
     fn line_y(&self, at: usize) -> Option<f64> {
@@ -494,9 +517,19 @@ impl Document {
             let selection = text.selectedRange();
             selection.location..selection.location + selection.length
         });
+        let matched = self.search.borrow().displayed_match();
+        let framed = outline::update(
+            &self.view,
+            style,
+            next.utf16_len(),
+            matched,
+            self.gutter.borrow().as_deref(),
+        );
         if let Some(target) = target {
             let range = NSRange::new(target.start, target.len());
-            text.setSelectedRange(range);
+            if !framed {
+                text.setSelectedRange(range);
+            }
             text.scrollRangeToVisible(range);
             flow::reveal(&self.view, range);
         }
@@ -526,6 +559,11 @@ impl Document {
         if !rebuild && !moved && presses.len() == actions.len() {
             return;
         }
+        if rebuild {
+            for icon in self.icons.borrow().iter() {
+                icon.reset();
+            }
+        }
         let delegate = self.view.delegate();
         let target: Option<&objc2::runtime::AnyObject> = delegate.as_deref().map(AsRef::as_ref);
         while presses.len() < actions.len() {
@@ -545,6 +583,16 @@ impl Document {
             press.setAccessibilityElement(!action.name.is_empty());
             press.setAccessibilitySelected(action.selected.unwrap_or(false));
             press.setAccessibilityExpanded(action.expanded.unwrap_or(false));
+        }
+        if rebuild {
+            *self.icons.borrow_mut() = presses
+                .iter()
+                .zip(actions)
+                .filter_map(|(press, action)| {
+                    let (svg, size) = action_icon(action)?;
+                    super::reveal::Icon::new(press, action.utf16.clone(), svg, size)
+                })
+                .collect();
         }
         // SAFETY: The attached view owns its text system on the main thread.
         let (Some(layout), Some(container)) =
@@ -783,10 +831,12 @@ impl Document {
             if relink {
                 links.clear();
                 links.extend(actions.iter().map(|a| Anchor {
+                    icon: action_icon(a),
                     id: a.id(),
                     range: a.utf16.clone(),
                     name: a.name.clone(),
                     expanded: a.expanded,
+                    selected: a.selected,
                 }));
                 // SAFETY: Text storage and document actions both use UTF-16 offsets.
                 unsafe {

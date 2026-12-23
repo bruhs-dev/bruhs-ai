@@ -68,7 +68,6 @@ pub(super) struct Layout {
     pub(super) hidden: std::collections::BTreeSet<String>,
     pub(super) inline: bool,
     children: std::collections::HashMap<String, Vec<u64>>,
-    pub(super) find: crate::snapshot::Search,
     pub(super) pictures: crate::snapshot::Pictures,
     pub(super) widgets: crate::snapshot::Widgets,
 }
@@ -324,7 +323,40 @@ impl Sidebar {
         }
     }
 
-    pub(super) fn conversation(&self, body: View<Action>) -> View<Action> {
+    pub(super) fn conversation_layers(
+        &self,
+        body: View<Action>,
+        find: Option<View<Action>>,
+        pane_width: f64,
+        reading_width: u16,
+        pane_review: bool,
+    ) -> (View<Action>, Option<View<Action>>) {
+        let (find, pane_find) = if cfg!(target_os = "macos") {
+            (None, find)
+        } else {
+            (find, None)
+        };
+        let body = [
+            (find, 0),
+            (self.fork_source(pane_width), 0),
+            (self.alerts.view(), 8),
+        ]
+        .into_iter()
+        .fold(body, |body, (bar, gap)| match bar {
+            Some(bar) => column([bar.width(reading_width), body])
+                .center_items()
+                .gap(gap),
+            None => body,
+        });
+        let content = if pane_review {
+            body
+        } else {
+            self.conversation(body)
+        };
+        (content, pane_find)
+    }
+
+    fn conversation(&self, body: View<Action>) -> View<Action> {
         let body = column([body]).center_items().padding_xy(0, PADDING);
         let Some(card) = self.inline_card() else {
             return body;

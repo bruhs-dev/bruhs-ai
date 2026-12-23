@@ -1,5 +1,6 @@
 mod editor;
 mod panel;
+pub(super) mod plugins;
 pub(super) mod vault;
 use super::*;
 use bruhs_models::logic::run_place::CLAUDE_EFFORTS;
@@ -34,6 +35,7 @@ pub(super) struct Profile {
     computer: bool,
     protocol: u32,
     pub(super) grants: vault::Grants,
+    plugins: plugins::Plugins,
     look: BruhLook,
     previews: Previews,
 }
@@ -182,6 +184,7 @@ impl Profile {
             computer: false,
             protocol: 0,
             grants: Default::default(),
+            plugins: Default::default(),
             role: None,
             effort,
         }

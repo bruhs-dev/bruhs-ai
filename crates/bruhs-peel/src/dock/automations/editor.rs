@@ -1,6 +1,7 @@
 use super::*;
+use bruhs_models::num::ToFloatLossy;
 use bruhs_models::Uuid;
-use bruhs_ui::calendar::DateTime;
+use bruhs_ui::calendar::{schedule, DateTime};
 
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) enum Field {
@@ -25,9 +26,21 @@ pub(super) struct Editor {
     pub locked: bool,
     pub title: String,
     pub prompt: String,
+    pub destination: TaskConversation,
+    pub choosing_destination: bool,
+    pub can_change_destination: bool,
+    pub delete_with_thread: bool,
+    pub threads_available: bool,
+    pub thread: Option<Arc<threads::Binding>>,
+    pub thread_picker: Option<threads::Picker>,
+    pub branches: Option<branches::Picker>,
+    pub workspace: Option<checkout::Workspace>,
     pub timing: Timing,
     pub interval: String,
     pub once: String,
+    pub instant: Option<EpochMs>,
+    pub seconds: bool,
+    pub weekdays: Vec<u8>,
     pub daily: String,
     pub zone: String,
     pub models: Vec<String>,
@@ -75,7 +88,10 @@ fn blank(project: String, model: String) -> AutomationSetup {
         webhook_dedupe: Default::default(),
         task_title: None,
         task_conversation: TaskConversation::NewThread,
-        task_checkout: TaskCheckout::Project,
+        task_checkout: TaskCheckout::Worktree {
+            base_branch: "main".into(),
+            start_from_remote: true,
+        },
         on_busy: Default::default(),
     };
     AutomationSetup {
@@ -96,11 +112,42 @@ impl Editor {
         let new = setup.is_none();
         let original = setup.unwrap_or_else(|| blank(project, model));
         let locked = service::shared(snapshot, &original);
-        let mut interval = "60".to_owned();
+        let mut interval = "15".to_owned();
+        let mut seconds = false;
+        let mut daily = "09:00".to_owned();
+        let mut weekdays: Vec<u8> = (1..=5).collect();
+        let mut zone = "UTC".to_owned();
+        let mut instant = None;
+        let mut once = String::new();
         let timing = match &original.source.kind {
-            SourceKind::Schedule { every_ms } if every_ms.is_multiple_of(60_000) => {
-                interval = (every_ms / 60_000).to_string();
+            _ if new => Timing::Daily,
+            SourceKind::Schedule { every_ms } => {
+                seconds = !(60_000..=schedule::MAX_EXACT_MS).contains(every_ms);
+                interval = if seconds {
+                    format_interval_seconds(*every_ms)
+                } else {
+                    (every_ms.to_f64_lossy() / 60_000.).to_string()
+                };
                 Timing::Every
+            }
+            SourceKind::Calendar {
+                times,
+                weekdays: days,
+                time_zone,
+            } => {
+                daily = times.join(", ");
+                weekdays.clone_from(days);
+                zone.clone_from(time_zone);
+                Timing::Daily
+            }
+            SourceKind::Once { due_at } => {
+                if let Some(text) = schedule::local_minute(*due_at) {
+                    instant = Some(*due_at);
+                    once = text;
+                    Timing::Once
+                } else {
+                    Timing::Keep
+                }
             }
             _ => Timing::Keep,
         };
@@ -108,6 +155,24 @@ impl Editor {
             id,
             new,
             locked,
+            threads_available: !locked
+                && snapshot.selected_task_threads.is_some()
+                && !snapshot
+                    .task_threads
+                    .contains_key(&original.subscription.id),
+            thread: None,
+            thread_picker: None,
+            branches: None,
+            destination: original.subscription.task_conversation,
+            choosing_destination: false,
+            can_change_destination: service::destination(snapshot, &original).is_none()
+                && !snapshot
+                    .task_threads
+                    .contains_key(&original.subscription.id),
+            delete_with_thread: snapshot.can_delete_task_threads,
+            workspace: (!original.subscription.task_conversation.is_agent()
+                && service::destination(snapshot, &original).is_none())
+            .then(|| checkout::Workspace::new(&original.subscription.task_checkout)),
             title: original.title().to_owned(),
             prompt: if locked {
                 original.subscription.instructions.clone()
@@ -116,9 +181,12 @@ impl Editor {
             },
             timing,
             interval,
-            once: String::new(),
-            daily: "09:00".into(),
-            zone: "UTC".into(),
+            once,
+            instant,
+            seconds,
+            daily,
+            zone,
+            weekdays,
             model: service::model(snapshot, &original).to_owned(),
             models: vec![],
             original,
@@ -134,6 +202,7 @@ impl Editor {
 
     pub(super) fn bind_routine(&mut self, owner: &ReactiveAgent) {
         self.locked = true;
+        self.threads_available = false;
         self.model.clone_from(&owner.model);
         self.original.agent.clone_from(owner);
         self.original.subscription.agent_id.clone_from(&owner.id);
@@ -162,44 +231,58 @@ impl Editor {
             },
         }
     }
+    pub fn seed_once(&mut self) {
+        let next = schedule::next_hour();
+        self.once = schedule::local_minute(next).unwrap_or_default();
+        self.instant = Some(next);
+    }
+
+    pub fn toggle_day(&mut self, day: u8) {
+        if self.weekdays.is_empty() {
+            self.weekdays = (1..=7).collect();
+        }
+        if self.weekdays.as_slice() == [day] {
+            return;
+        }
+        if let Some(index) = self.weekdays.iter().position(|&d| d == day) {
+            self.weekdays.remove(index);
+        } else {
+            self.weekdays.push(day);
+            self.weekdays.sort_unstable();
+            if self.weekdays.len() == 7 {
+                self.weekdays.clear();
+            }
+        }
+        self.dirty = true;
+        self.error = None;
+    }
+
     fn kind(&self) -> Result<SourceKind, String> {
         match self.timing {
             Timing::Keep => Ok(self.original.source.kind.clone()),
             Timing::Every => {
-                let every_ms = self
-                    .interval
-                    .trim()
-                    .parse::<u64>()
-                    .ok()
-                    .and_then(|m| m.checked_mul(60_000))
-                    .filter(|&ms| ms > 0 && i64::try_from(ms).is_ok())
-                    .ok_or("Enter a positive number of minutes.")?;
+                let every_ms = if self.seconds {
+                    parse_interval_millis(&self.interval, false)?
+                } else {
+                    schedule::interval_milliseconds(&self.interval, &self.original.source.kind)?
+                };
                 Ok(SourceKind::Schedule { every_ms })
             }
             Timing::Once => {
                 let time = DateTime::parse(self.once.trim(), "%Y-%m-%d %H:%M")
-                    .map_err(|_| "Enter a UTC date and time as YYYY-MM-DD HH:MM.")?;
-                let due_at =
-                    EpochMs::new(time.assume_utc().as_millis()).map_err(|e| e.to_string())?;
-                if due_at <= EpochMs::now() {
+                    .map_err(|_| "Enter a local date and time as YYYY-MM-DD HH:MM.")?;
+                let kind = schedule::once_at(time, self.instant)?;
+                if matches!(kind,SourceKind::Once{due_at} if due_at<=EpochMs::now()) {
                     return Err("Choose a future time.".into());
                 }
-                Ok(SourceKind::Once { due_at })
+                Ok(kind)
             }
             Timing::Daily => {
-                let time = self.daily.trim();
-                if parse_hhmm(time).is_none() {
-                    return Err("Enter a time as HH:MM.".into());
-                }
                 let zone = self.zone.trim();
-                if zone.is_empty() || zone.len() > 128 || zone.chars().any(char::is_control) {
+                if zone.len() > 128 || zone.chars().any(char::is_control) {
                     return Err("Enter a time zone such as America/Chicago.".into());
                 }
-                Ok(SourceKind::Calendar {
-                    times: vec![time.to_owned()],
-                    weekdays: Vec::new(),
-                    time_zone: zone.to_owned(),
-                })
+                schedule::calendar_kind(&self.daily, &self.weekdays, zone)
             }
         }
     }
@@ -213,7 +296,7 @@ impl Editor {
         {
             return Err("Shorten the title or prompt before saving.".into());
         }
-        if self.checking || !self.models.contains(&self.model) {
+        if self.checking || !self.model_available() {
             return Err("Choose an available model for this project.".into());
         }
         let mut task = self.original.clone();
@@ -231,12 +314,27 @@ impl Editor {
             task.agent.instructions.clone_from(&self.prompt);
         }
         task.source.kind = self.kind()?;
+        task.subscription.task_conversation = self.destination;
+        let binding = self.selected_thread();
+        if let Some(binding) = binding {
+            binding.apply(&mut task, &self.prompt);
+            if self.original.enabled() && !task.agent.enabled {
+                return Err("Pause this task before moving it to an inactive conversation.".into());
+            }
+            if task.subscription.instructions.chars().count() > MAX_TEXT_CHARS {
+                return Err("Shorten the task instructions before saving.".into());
+            }
+        } else if self.destination.is_agent() && self.can_change_destination {
+            task.subscription.task_checkout = TaskCheckout::Project;
+        } else if let Some(workspace) = &self.workspace {
+            task.subscription.task_checkout = workspace.build()?;
+        }
         task.subscription.task_title = Some(title);
-        Ok(Intent::Save(Box::new(task)))
+        Ok(Intent::Save(Box::new(task), binding.cloned()))
     }
 
     pub fn next_model(&mut self) {
-        if self.locked || self.models.is_empty() {
+        if self.locked || self.selected_thread().is_some() || self.models.is_empty() {
             return;
         }
         let index = self

@@ -17,16 +17,22 @@ use std::{
     time::{Duration, Instant},
 };
 
+#[path = "arrivals.rs"]
+pub(crate) mod arrivals;
 #[path = "creation.rs"]
 mod creation;
+#[path = "details.rs"]
+pub(crate) mod details;
 #[path = "drafts.rs"]
 mod drafts;
 #[path = "history.rs"]
 mod history;
 #[path = "recovery.rs"]
 mod recovery;
+#[path = "rendering.rs"]
+mod rendering;
 #[path = "review.rs"]
-mod review;
+pub(crate) mod review;
 #[path = "sizing.rs"]
 mod sizing;
 
@@ -53,22 +59,29 @@ pub(super) fn expect_revoked() -> bool {
 }
 
 pub(super) fn enabled() -> bool {
-    std::env::args().any(|arg| {
-        matches!(
-            arg.as_str(),
-            "--live"
-                | "--recovery"
-                | "--sizing"
-                | "--creation"
-                | "--history"
-                | "--review-return"
-                | "--switch-drafts"
-                | "--grouped-directory"
-        )
-    })
+    details::enabled()
+        || std::env::args().any(|arg| {
+            matches!(
+                arg.as_str(),
+                "--live"
+                    | "--poll"
+                    | "--recovery"
+                    | "--offline-resume"
+                    | "--sizing"
+                    | "--creation"
+                    | "--history"
+                    | "--review-return"
+                    | "--switch-drafts"
+                    | "--rendering"
+                    | "--grouped-directory"
+            )
+        })
 }
 
 pub(super) fn catalog() -> Catalog {
+    if rendering::enabled() {
+        return rendering::catalog();
+    }
     if drafts::enabled() {
         return drafts::catalog();
     }
@@ -89,13 +102,20 @@ pub(super) fn catalog() -> Catalog {
     }
     let mut thread = super::catalog::threads().remove(0);
     thread.last_turn = None;
+    let mut connection = read_only();
+    if details::enabled() {
+        connection.device.expires_at_ms = bruhs_models::EpochMs::now().as_millis() + 86_399_000;
+    }
     let mut catalog = Catalog::new(
         vec![thread.clone()],
         Default::default(),
         move |id, before| {
             assert_eq!(id, thread.id);
             assert_eq!(before, None);
-            READS.fetch_add(1, Ordering::SeqCst);
+            let read = READS.fetch_add(1, Ordering::SeqCst);
+            if read > 0 && details::offline() {
+                return Err(Failure::Unavailable);
+            }
             let mut page = super::catalog::history(thread.clone());
             let previous = &mut page.messages[1];
             previous.text = format!("```rust\n{PRELOADED}\n```");
@@ -118,10 +138,17 @@ pub(super) fn catalog() -> Catalog {
                 reply.text.push_str(&format!("\nRun {i} · {check} passed"));
             }
             reply.full_bytes = reply.text.len();
+            if arrivals::polling() {
+                arrivals::poll(&mut page, read);
+            }
             Ok(page)
         },
     )
-    .with_connection(read_only());
+    .with_connection(connection);
+    catalog.set_pin_writer(Arc::new(|_, _| panic!("unexpected pin write")));
+    if arrivals::polling() {
+        return catalog;
+    }
     catalog.set_thread_watch(Arc::new(|page| {
         PROBE.with_borrow_mut(|p| assert!(p.page.replace((*page).clone()).is_none()));
         Box::new(Stream)
@@ -161,6 +188,12 @@ struct Probe {
 }
 
 pub(super) fn check(root: &UIView) -> Option<&'static str> {
+    if details::enabled() {
+        return details::check(root);
+    }
+    if rendering::enabled() {
+        return rendering::check(root);
+    }
     if drafts::enabled() {
         return drafts::check(root);
     }
@@ -183,15 +216,11 @@ pub(super) fn check(root: &UIView) -> Option<&'static str> {
         return recovery::check(root);
     }
     if control(root, "directory").is_some() {
-        if CLOSED.get() {
-            assert_eq!(READS.load(Ordering::SeqCst), 1);
+        if CLOSED.get() || (arrivals::polling() && PROBE.with_borrow(|p| p.frame == FRAMES.len())) {
             assert!(control(root, "history").is_none());
-            return Some("paired-live");
+            return Some(arrivals::complete());
         }
-        let table = control(root, "working")?
-            .downcast::<UITableView>()
-            .expect("working");
-        select_first(&table);
+        recovery::select_running(root)?;
         return None;
     }
     let history = control(root, "history")?
@@ -202,6 +231,10 @@ pub(super) fn check(root: &UIView) -> Option<&'static str> {
 }
 
 fn reply_action(history: &UITextView, expanded: bool) -> Retained<UIButton> {
+    message_action(history, "Preview checks", expanded)
+}
+
+fn message_action(history: &UITextView, name: &str, expanded: bool) -> Retained<UIButton> {
     let mtm = history.mtm();
     let button = history
         .subviews()
@@ -209,7 +242,7 @@ fn reply_action(history: &UITextView, expanded: bool) -> Retained<UIButton> {
         .into_iter()
         .find(|v| {
             v.accessibilityLabel(mtm)
-                .is_some_and(|s| s.to_string().contains("Preview checks"))
+                .is_some_and(|s| s.to_string().contains(name))
         })
         .expect("reply action")
         .downcast::<UIButton>()
@@ -239,7 +272,7 @@ fn reply_action(history: &UITextView, expanded: bool) -> Retained<UIButton> {
 
 impl Probe {
     fn tick(&mut self, root: &UIView, history: &UITextView) {
-        if self.page.is_none() || WAITER.with_borrow(Option::is_none) {
+        if !arrivals::polling() && (self.page.is_none() || WAITER.with_borrow(Option::is_none)) {
             return;
         }
         if let Some(observed) = self.observed {
@@ -327,11 +360,14 @@ impl Probe {
                             .to_string(),
                         "Copy message"
                     );
-                    assert!(button.imageForState(UIControlState::Normal).is_some());
+                    arrivals::glyph(&button, "copy-message");
                     assert_eq!(button.bounds().size.width, 44.);
                 }
                 println!("PEEL_LIVE preloaded={label} final_code={done}");
                 self.observed = Some(Instant::now());
+                return;
+            }
+            if review::hold_at(["selected", "streaming", "finished"][self.frame]) {
                 return;
             }
             assert_eq!(status, if done { "Atlas" } else { "Working" });
@@ -380,7 +416,7 @@ impl Probe {
                 );
                 assert!(jump.isHidden());
             }
-            if root.bounds().size.width >= 720. {
+            if root.bounds().size.width >= 720. * peel::ios_text_scale().max(1.) {
                 let table = control(root, "thread-sidebar")
                     .expect("wide thread list")
                     .downcast::<UITableView>()
@@ -405,6 +441,7 @@ impl Probe {
             if done {
                 assert!(!text.contains("```rust"));
                 history::copy(history, "copy-snippet-1", NEW_CODE);
+                arrivals::caption(history, "copy-snippet-1");
                 self.previous_action
                     .take()
                     .expect("completed reply")
@@ -413,6 +450,7 @@ impl Probe {
                 println!(
                     "PEEL_LIVE actions=expanded,stale_ignored,collapsed copied=preloaded,final"
                 );
+                self.frame += 1;
                 press(root, "back");
                 return;
             }
@@ -428,6 +466,9 @@ impl Probe {
                 return;
             }
         } else {
+            if arrivals::preloaded(root, history) {
+                return;
+            }
             assert_eq!(status, "Working");
             assert!(text.contains("Working…"));
             reply_action(history, false)
@@ -448,25 +489,34 @@ impl Probe {
             history.setContentOffset(offset);
             self.selected = Some((range, history.contentOffset().y));
             history::copy(history, "copy-snippet-0", PRELOADED);
+            arrivals::caption(history, "copy-snippet-0");
+        }
+        self.sent = Some(Instant::now());
+        if arrivals::polling() {
+            arrivals::release(self.frame);
+            return;
         }
         let page = self.page.as_mut().expect("initial snapshot");
-        let tail = page.messages.last_mut().expect("reply");
-        tail.text.push_str("\n\n");
-        tail.text.push_str(FRAMES[self.frame]);
-        tail.full_bytes = tail.text.len();
-        tail.reference = format!("reply-{}", self.frame);
-        page.queued_prompts = 1;
-        if self.frame + 1 == FRAMES.len() {
-            page.queued_prompts = 0;
-            page.thread.state = MobileThreadState::Idle;
-            page.thread.last_turn = Some(MobileTurn::Finished);
-            tail.streaming = false;
-        }
+        append(page, self.frame);
         FRAME.set(Some(page.clone()));
-        self.sent = Some(Instant::now());
         WAITER
             .with_borrow_mut(Option::take)
             .expect("active subscriber")
             .wake();
+    }
+}
+
+fn append(page: &mut MobileThreadSnapshot, frame: usize) {
+    let tail = page.messages.last_mut().expect("reply");
+    tail.text.push_str("\n\n");
+    tail.text.push_str(FRAMES[frame]);
+    tail.full_bytes = tail.text.len();
+    tail.reference = format!("reply-{}", frame);
+    page.queued_prompts = 1;
+    if frame + 1 == FRAMES.len() {
+        page.queued_prompts = 0;
+        page.thread.state = MobileThreadState::Idle;
+        page.thread.last_turn = Some(MobileTurn::Finished);
+        tail.streaming = false;
     }
 }

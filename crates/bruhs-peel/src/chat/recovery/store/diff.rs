@@ -9,6 +9,8 @@ use std::{
     sync::Arc,
 };
 
+mod artwork;
+mod meeting_notes;
 mod scripts;
 mod shortcuts;
 
@@ -90,10 +92,10 @@ pub(super) fn apply(doc: &str, base: &View, next: &View) -> Result<String, Store
             origins.remove(id);
         }
     }
-    if edit.is_empty() {
-        return Ok(doc);
+    if !edit.is_empty() {
+        doc = store::edit_root(&doc, &edit)?;
     }
-    store::edit_root(&doc, &edit)
+    artwork::write(doc, &base.artwork, &next.artwork)
 }
 
 fn checkout_changes<T: PartialEq + serde::Serialize>(
@@ -264,6 +266,10 @@ fn merge(
             continue;
         }
         let current = present(saved.and_then(|saved| saved.get(name)));
+        if name == "meeting_notes" {
+            edit.set(name, meeting_notes::merge(old, value, current)?);
+            continue;
+        }
         if name == "meeting_folders" {
             let previous: Vec<bruhs_models::MeetingFolder> = old
                 .map(|v| serde_json::from_value(v.clone()))

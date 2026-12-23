@@ -3,6 +3,8 @@ use bruhs_models::{connections::ServiceProvider, mail::*};
 
 mod attachments;
 mod recovery;
+mod retained;
+pub(super) use retained::Retained;
 mod view;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -98,6 +100,7 @@ pub enum FileChange {
 
 #[derive(Clone)]
 pub struct Attachment {
+    pub uploaded: bool,
     pub id: String,
     pub name: String,
     pub size: u64,
@@ -161,8 +164,7 @@ pub(crate) enum Event {
     Recover(Recovery, String),
     Attach(u64),
     Picked(u64, Option<Vec<std::path::PathBuf>>),
-    File(bool),
-    Remove(u64, String),
+    Remove(u64, usize, String),
     Back,
     Done(Arc<InboxData>),
 }
@@ -185,7 +187,6 @@ pub(super) struct Composer {
     error: Option<String>,
     closing: bool,
     files: Vec<Attachment>,
-    file: usize,
     picking: bool,
 }
 
@@ -229,11 +230,15 @@ impl Composer {
     }
 
     pub(super) fn can_leave(&self) -> bool {
-        !self.picking && !self.closing && !self.changed && self.pending.is_none()
+        !self.picking
+            && !self.closing
+            && self.pending.is_none()
+            && (!self.changed || self.unsaved())
     }
 
     fn reviewable(&self) -> bool {
         self.editable()
+            && self.files.iter().all(|file| file.uploaded)
             && self.pending.is_none()
             && !self.changed
             && self
@@ -258,6 +263,7 @@ impl Composer {
     fn finish(
         &mut self,
         data: &InboxData,
+        retained: &Retained,
         service: &InboxService,
         cx: &mut Context<Action>,
         visible: bool,
@@ -267,48 +273,25 @@ impl Composer {
         };
         self.error.clone_from(&data.error);
         let result = data.compose.as_deref();
-        if let Some(list) = result.and_then(|r| r.drafts.as_ref()) {
-            self.generation += 1;
-            self.rows = Rows::new(list.rows.iter().enumerate().map(|(i, row)| {
-                let title = if row.subject.trim().is_empty() {
-                    "(No subject)"
-                } else {
-                    &row.subject
-                };
-                let status = if row.pending {
-                    "Check send"
-                } else if row.device {
-                    "On this device"
-                } else {
-                    "Server"
-                };
-                Item::new(self.generation + i as u64, title)
-                    .detail(format!("{status} · {}", row.recipients))
-            }))
-            .expect("unique draft row");
-            self.generation += list.rows.len() as u64;
-            self.list = Some(Listing {
-                page: list.page,
-                revision: list.revision,
-                more: list.more,
-                rows: list.rows.clone(),
-            });
-            if visible && !list.rows.is_empty() {
-                cx.focus("mail-draft-list");
+        if matches!(sent, Operation::List { .. }) {
+            let list = result.and_then(|r| r.drafts.as_ref());
+            if list.is_none() && self.error.is_none() {
+                self.error = Some("Couldn’t verify the saved drafts. Reload to try again.".into());
             }
+            self.listing(retained, list, visible, cx);
         } else if let Some(draft) = result.and_then(|r| r.draft.as_ref()) {
             let expected = match &sent {
                 Operation::Open(id) => Some(id),
                 _ => self.draft.as_ref().map(|d| &d.client),
             };
             if expected != Some(&draft.client) {
+                self.changed |= matches!(sent, Operation::Save { .. });
                 self.error = Some("The saved draft changed. Reopen it before continuing.".into());
                 self.closing = false;
                 return false;
             }
             if let Some(output) = result {
                 self.files.clone_from(&output.files);
-                self.file = self.file.min(self.files.len().saturating_sub(1));
             }
             let mut next = draft.clone();
             if self.changed {
@@ -327,15 +310,6 @@ impl Composer {
             }
             if matches!(sent, Operation::Open(_)) {
                 self.generation += 1;
-                if visible {
-                    cx.focus(if draft.pending {
-                        "mail-check-send"
-                    } else if draft.consumed {
-                        "mail-write-back"
-                    } else {
-                        "mail-write-body"
-                    });
-                }
             }
             if visible && self.error.is_none() && matches!(sent, Operation::Review { .. }) {
                 let review = result.and_then(|r| r.review.as_ref());
@@ -361,6 +335,35 @@ impl Composer {
             }
             self.error
                 .get_or_insert_with(|| "Couldn’t verify the saved draft. Reopen it.".into());
+        }
+        if visible
+            && !self.closing
+            && matches!(
+                sent,
+                Operation::Open(_) | Operation::Status { .. } | Operation::Recovery { .. }
+            )
+        {
+            if let Some(draft) = &self.draft {
+                cx.focus(if draft.pending {
+                    "mail-check-send"
+                } else if draft.consumed {
+                    "mail-write-back"
+                } else {
+                    "mail-write-body"
+                });
+            }
+        }
+        if visible
+            && self.editable()
+            && matches!(
+                sent,
+                Operation::Files {
+                    change: FileChange::Remove(_),
+                    ..
+                }
+            )
+        {
+            cx.focus("mail-attach");
         }
         let close = self.closing && !self.changed;
         self.closing = false;
@@ -444,16 +447,9 @@ impl Composer {
                     self.error = Some("Close the other file chooser and try again.".into());
                 }
             }
-            Event::File(next) if !self.files.is_empty() => {
-                self.file = if next {
-                    (self.file + 1).min(self.files.len() - 1)
-                } else {
-                    self.file.saturating_sub(1)
-                };
-            }
-            Event::Remove(generation, id)
+            Event::Remove(generation, index, id)
                 if self.generation == generation
-                    && self.files.get(self.file).is_some_and(|f| f.id == id) =>
+                    && self.files.get(index).is_some_and(|f| f.id == id) =>
             {
                 self.files_change(FileChange::Remove(id), service, cx);
             }
@@ -598,7 +594,8 @@ impl Inbox {
             composer.review = None;
             if composer.pending.is_some() {
                 composer.closing = true;
-            } else if !composer.changed {
+            } else if !composer.changed || composer.unsaved() {
+                self.retained.keep(composer);
                 self.composer = None;
             }
         }
@@ -634,7 +631,6 @@ impl Inbox {
                 error: None,
                 closing: false,
                 files: vec![],
-                file: 0,
                 picking: false,
             };
             if matches!(entry, Entry::Drafts) {
@@ -673,11 +669,34 @@ impl Inbox {
             return;
         };
         let close = match event {
-            Event::Done(data) => composer.finish(&data, service, cx, visible),
+            Event::Done(data) => {
+                let closing = composer.closing;
+                composer.finish(&data, &self.retained, service, cx, visible)
+                    || ((closing || !visible) && composer.unsaved())
+            }
+            Event::Open(row) if visible && self.retained.reopen(composer, row, cx) => false,
+            Event::Back if visible && composer.unsaved() => {
+                self.retained.keep(composer);
+                cx.announce("Unsaved changes kept in Drafts until you close the app.");
+                if composer.list.is_some() {
+                    composer.request(
+                        Operation::List {
+                            page: 0,
+                            revision: None,
+                        },
+                        service,
+                        cx,
+                    );
+                    false
+                } else {
+                    true
+                }
+            }
             other if visible => composer.event(other, service, cx),
             _ => false,
         };
         if close {
+            self.retained.keep(composer);
             let origin = composer.origin;
             self.composer = None;
             if visible {

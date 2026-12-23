@@ -52,6 +52,7 @@ pub(super) fn render(
     theme: Theme,
     height: f64,
     shows_selection: bool,
+    selection: Option<crate::SelectionStyle>,
 ) -> Retained<UITableViewCell> {
     let mtm = table.mtm();
     let key = NSString::from_str("PeelTemplate");
@@ -65,11 +66,24 @@ pub(super) fn render(
             )
         });
     if shows_selection && !item.is_header() {
+        const SELECTION: isize = 105;
         cell.setSelectionStyle(UITableViewCellSelectionStyle::Default);
         let selected = cell
             .selectedBackgroundView()
-            .unwrap_or_else(|| UIView::new(mtm));
-        selected.setBackgroundColor(Some(&style::color(theme.selection)));
+            .filter(|view| view.tag() == SELECTION)
+            .unwrap_or_else(|| {
+                let view = UIView::new(mtm);
+                view.setTag(SELECTION);
+                view
+            });
+        let highlight = selection.unwrap_or(crate::SelectionStyle {
+            fill: theme.selection,
+            radius: 0,
+        });
+        selected.setBackgroundColor(Some(&style::color(highlight.fill)));
+        selected
+            .layer()
+            .setCornerRadius(f64::from(highlight.radius));
         cell.setSelectedBackgroundView(Some(&selected));
     } else {
         cell.setSelectionStyle(UITableViewCellSelectionStyle::None);

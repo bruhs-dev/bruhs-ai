@@ -5,6 +5,8 @@ use objc2_app_kit::{NSTextInputClient, NSTextView};
 use objc2_foundation::{NSRange, NSString};
 use std::task::Poll;
 
+#[path = "turns/approval.rs"]
+mod approval;
 #[path = "turns/folders.rs"]
 mod folders;
 #[path = "turns/links.rs"]
@@ -36,6 +38,7 @@ fn script(state: &str) -> Vec<Event> {
             bash("one", "cargo test -p fixture", Some("ok"), false),
             bash("two", "git status --short", None, false),
         ],
+        "approval-decisions" => approval::requests(),
         "approval" => vec![
             bash("one", "ls", Some("Cargo.toml"), false),
             Event::Permission(Permission::new(
@@ -97,7 +100,7 @@ fn finished(context: u64) -> Vec<Event> {
     ]
 }
 
-fn hover_reply(window: &objc2_app_kit::NSWindow, needle: &str) {
+pub(super) fn hover_reply(window: &objc2_app_kit::NSWindow, needle: &str) {
     use objc2_app_kit::{NSEvent, NSEventModifierFlags, NSEventType};
     let reply = control(window, "reply")
         .downcast::<NSTextView>()
@@ -171,7 +174,7 @@ fn copy_check(window: &objc2_app_kit::NSWindow) {
         .downcast::<NSTextView>()
         .expect("transcript");
     let text = reply.string().to_string();
-    let meta = text[..text.find("Copy").expect("meta row")]
+    let meta = text[..text.find("Cite in composer").expect("meta row")]
         .encode_utf16()
         .count();
     assert!(hidden_at(&reply, meta), "the meta row starts hidden");
@@ -180,7 +183,10 @@ fn copy_check(window: &objc2_app_kit::NSWindow) {
     let kind = unsafe { NSPasteboardTypeString };
     let before = board.stringForType(kind);
     assert!(window.makeFirstResponder(Some(&reply)));
-    reply.setSelectedRange(NSRange::new(meta, 0));
+    let copy = text[..text.find("Copy").expect("copy action")]
+        .encode_utf16()
+        .count();
+    reply.setSelectedRange(NSRange::new(copy, 0));
     assert!(
         !hidden_at(&reply, meta),
         "keyboard focus reveals the meta row"
@@ -261,6 +267,9 @@ fn settle(
     if !pending.is_empty() {
         press(&window, pending.remove(0));
         return settle(directory, state, pending, 0);
+    }
+    if state == "approval-decisions" {
+        return approval::check(directory);
     }
     if state == "branch-initial" {
         links::check_branch(&window, 1);

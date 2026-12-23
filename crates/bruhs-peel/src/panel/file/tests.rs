@@ -977,3 +977,75 @@ impl chat::devices::Host for Host {
         unreachable!()
     }
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn panel_files_marks_folders_and_files_and_rechecks_a_removed_checkout() {
+    let host = Arc::new(Host::default());
+    let mut ui = Session::new(model(&host), 1280., 740.);
+    run(&mut ui, "worktree-repo-defaults");
+    assert!(ui.input("draft", Input::Edit("Edit".into())));
+    assert!(ui.input("send", Input::Activate));
+    run(&mut ui, "worktree-place");
+    ui.dispatch(Action::Panel(Event::Open(Tool::Files)));
+    run(&mut ui, READ);
+    for (name, icon) in [
+        ("src", crate::icons::FOLDER),
+        ("lib.rs", crate::icons::FILE),
+    ] {
+        let Control::List { rows, .. } = &ui.node("panel-files-list").unwrap().control else {
+            panic!("missing list")
+        };
+        let item = &rows.items()[0];
+        assert_eq!(item.label.as_ref(), name);
+        assert_eq!(
+            rows.cell_height(),
+            Some(32),
+            "Mac Files lacks the project browser row"
+        );
+        assert_eq!(
+            item.detail_icon.map(|mark| mark.bytes),
+            Some(crate::appearance::icon(icon, "").bytes)
+        );
+        let id = item.id;
+        if name == "lib.rs" {
+            host.removed.store(true, Ordering::Relaxed);
+        }
+        assert!(ui.input("panel-files-list", Input::Open(id)));
+        run(&mut ui, READ);
+        assert!(!ui.input("panel-files-list", Input::Open(id)));
+    }
+    assert!(ui.node("panel-content").is_none());
+    assert!(ui
+        .node("panel-error")
+        .unwrap()
+        .control
+        .name()
+        .contains("removed"));
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn panel_files_wraps_project_errors_at_a_narrow_width() {
+    let host = Arc::new(Host::default());
+    let mut ui = Session::new(model(&host), 820., 740.);
+    run(&mut ui, "worktree-repo-defaults");
+    assert!(ui.input("draft", Input::Edit("Edit".into())));
+    assert!(ui.input("send", Input::Activate));
+    run(&mut ui, "worktree-place");
+    ui.dispatch(Action::Panel(Event::Open(Tool::Files)));
+    run(&mut ui, READ);
+    assert!(ui.node("panel-files-list").is_some());
+    host.deny_project.store(true, Ordering::Relaxed);
+    assert!(ui.input("panel-refresh", Input::Activate));
+    run(&mut ui, READ);
+    let node = ui.node("panel-error").expect("trust message");
+    let Control::Label { style, .. } = &node.control else {
+        panic!("expected error label")
+    };
+    assert!(
+        style.as_ref().is_some_and(|s| s.wrap_label),
+        "The file browser clipped the recovery instruction"
+    );
+    assert!(node.control.name().contains("Trust"));
+}

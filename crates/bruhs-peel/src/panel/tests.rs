@@ -88,6 +88,18 @@ fn panel_add_menu_dismissal_preserves_tasks_and_keyboard_focus() {
     }
 }
 
+fn task_row(ui: &Session<Sidebar>, index: usize) -> u64 {
+    ui.model()
+        .panel
+        .rows
+        .items()
+        .iter()
+        .filter(|item| !item.is_header())
+        .nth(index)
+        .expect("task row")
+        .id
+}
+
 #[test]
 fn panel_keeps_task_row_and_log_identity_when_other_tasks_change() {
     let mut ui = window();
@@ -108,11 +120,11 @@ fn panel_keeps_task_row_and_log_identity_when_other_tasks_change() {
         })))
     };
     ui.dispatch(update(1, &["a", "b"]));
-    let row = ui.model().panel.rows.items()[1].id;
+    let row = task_row(&ui, 1);
     assert!(ui.input("panel-task-list", Input::Open(row)));
     let log = ui.model().panel.log.as_ref().expect("open log").snapshot();
     ui.dispatch(update(2, &["b", "c"]));
-    assert_eq!(ui.model().panel.rows.items()[0].id, row);
+    assert_eq!(task_row(&ui, 0), row);
     assert!(ui
         .model()
         .panel
@@ -271,4 +283,134 @@ fn terminal_minimum_side_panel_keeps_every_action_and_tab_visible() {
     let height = ui.node("terminal").unwrap().bounds.height;
     ui.resize(1280., 740.);
     assert_eq!(ui.node("terminal").unwrap().bounds.height, height + 32.);
+}
+
+#[test]
+fn panel_task_commands_require_the_expanded_job_and_its_current_state() {
+    #[derive(Default)]
+    struct Commands(std::sync::Mutex<Vec<String>>);
+    impl Backend for Commands {
+        fn read(&self, _: &str, _: Read) -> Result<Page, String> {
+            panic!("unexpected file read")
+        }
+        fn tasks(&self, _: Option<u64>) -> Pin<Box<dyn Future<Output = Snapshot>>> {
+            Box::pin(std::future::pending())
+        }
+        fn stop(&self, id: &str) -> Result<(), String> {
+            self.0.lock().unwrap().push(format!("stop {id}"));
+            Ok(())
+        }
+        fn dismiss(&self, id: &str) -> Result<(), String> {
+            self.0.lock().unwrap().push(format!("dismiss {id}"));
+            Ok(())
+        }
+    }
+    let mut app = Sidebar::fixture();
+    let commands = Arc::new(Commands::default());
+    app.panel.service = Some(commands.clone());
+    let mut ui = Session::new(app, 1280., 740.);
+    ui.dispatch(Action::Panel(Event::Open(Tool::Tasks)));
+    let update = |version, jobs: &[(&str, bool)]| {
+        Action::Panel(Event::Changed(Arc::new(Snapshot {
+            version,
+            tasks: jobs
+                .iter()
+                .map(|&(id, running)| Task {
+                    id: id.into(),
+                    label: "Preview".into(),
+                    status: if running { "Running" } else { "Stopped" }.into(),
+                    running,
+                    log: format!("{id} output 🍊"),
+                })
+                .collect(),
+        })))
+    };
+    ui.dispatch(update(1, &[("a", true), ("b", true)]));
+    let row = task_row(&ui, 1);
+    assert!(ui.input("panel-task-list", Input::Open(row)));
+    assert!(ui.node("panel-stop").is_some());
+    ui.dispatch(Action::Panel(Event::Stop("a".into())));
+    ui.dispatch(Action::Panel(Event::Dismiss("b".into())));
+    assert!(
+        commands.0.lock().unwrap().is_empty(),
+        "Inactive task controls reached the background registry"
+    );
+    assert!(ui.input("panel-stop", Input::Activate));
+    ui.dispatch(update(2, &[("b", false), ("a", true)]));
+    assert!(ui.node("panel-stop").is_none());
+    ui.dispatch(Action::Panel(Event::Stop("b".into())));
+    assert!(ui.input("panel-dismiss", Input::Activate));
+    ui.dispatch(update(3, &[("a", true)]));
+    ui.dispatch(Action::Panel(Event::Dismiss("b".into())));
+    assert!(ui.node("panel-log").is_none());
+    assert!(!ui.input("panel-task-list", Input::Open(row)));
+    assert_eq!(*commands.0.lock().unwrap(), ["stop b", "dismiss b"]);
+    #[cfg(target_os = "macos")]
+    {
+        let current = task_row(&ui, 0);
+        let stop = |key| Input::ContextMenu(key, "stop-background-task");
+        let dismiss = |key| Input::ContextMenu(key, "dismiss-background-task");
+        assert!(!ui.input("panel-task-list", dismiss(row)));
+        assert!(!ui.input("panel-task-list", dismiss(current)));
+        assert!(ui.input("panel-task-list", stop(current)));
+        ui.dispatch(update(4, &[("a", false), ("other", true)]));
+        assert!(!ui.input("panel-task-list", stop(current)));
+        assert!(ui.input("panel-task-list", dismiss(current)));
+        assert_eq!(
+            *commands.0.lock().unwrap(),
+            ["stop b", "dismiss b", "stop a", "dismiss a"]
+        );
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn panel_task_sections_skip_headers_and_hide_empty_groups() {
+    let mut ui = window();
+    ui.dispatch(Action::Panel(Event::Open(Tool::Tasks)));
+    let update = |version, tasks: &[(&str, bool)]| {
+        Action::Panel(Event::Changed(Arc::new(Snapshot {
+            version,
+            tasks: tasks
+                .iter()
+                .map(|&(name, running)| Task {
+                    id: name.into(),
+                    label: name.into(),
+                    running,
+                    log: name.into(),
+                    status: if running {
+                        "Shell · Running"
+                    } else {
+                        "Shell · Done"
+                    }
+                    .into(),
+                })
+                .collect(),
+        })))
+    };
+    ui.dispatch(update(1, &[("Build", false), ("Index", true)]));
+    let items = ui.model().panel.rows.items();
+    assert_eq!(
+        items
+            .iter()
+            .map(|row| row.label.as_ref())
+            .collect::<Vec<_>>(),
+        ["Running", "Index", "Recent", "Build"],
+        "Mac tasks lack Running and Recent sections"
+    );
+    let headers = [items[0].id, items[2].id];
+    let build = items[3].id;
+    for id in headers {
+        assert!(!ui.input("panel-task-list", Input::Open(id)));
+    }
+    assert!(ui.input("panel-task-list", Input::Open(build)));
+    assert!(ui.node("panel-dismiss").is_some());
+    ui.dispatch(update(2, &[("Build", false)]));
+    let items = ui.model().panel.rows.items();
+    assert_eq!(items.len(), 2);
+    assert_eq!([items[0].id, items[1].id], [headers[1], build]);
+    assert!(ui.node("panel-log").is_some());
+    ui.dispatch(update(3, &[]));
+    assert!(ui.model().panel.rows.items().is_empty());
+    assert!(ui.node("panel-log").is_none());
 }

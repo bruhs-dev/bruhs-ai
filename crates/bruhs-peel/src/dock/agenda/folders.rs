@@ -10,13 +10,17 @@ pub(super) struct Folders {
     filter: Option<HashSet<String>>,
     rows: Rows,
     pub(super) selected: Option<usize>,
-    filing: Rows,
+    pub(super) filing: Rows,
     prompt: Option<Prompt>,
 }
 
 enum Prompt {
     Choose,
-    Name { index: Option<usize>, value: String },
+    Name {
+        index: Option<usize>,
+        value: String,
+        note: Option<String>,
+    },
     Delete(usize),
 }
 
@@ -121,8 +125,8 @@ impl Agenda {
         .expect("unique folder keys");
     }
 
-    pub(super) fn begin_filing(&mut self, draft: &MeetingNoteDraft) {
-        let item = MeetingFolderItem::Note(draft.id.clone());
+    pub(super) fn begin_filing(&mut self, id: String, new: bool) {
+        let item = MeetingFolderItem::Note(id);
         self.folders.filing = Rows::new(
             self.folders
                 .keys
@@ -133,8 +137,7 @@ impl Agenda {
                 .enumerate()
                 .map(|(i, (key, folder))| {
                     Item::new(key, folder.name.as_str()).checked(
-                        folder.contains(&item)
-                            || (draft.expected.is_none() && self.folders.selected == Some(i)),
+                        folder.contains(&item) || (new && self.folders.selected == Some(i)),
                     )
                 }),
         )
@@ -301,6 +304,21 @@ impl Agenda {
         .height(30)
     }
 
+    pub(super) fn create_note_folder(&mut self, cx: &mut Context<Action>) {
+        let Some(note) = self.saved_note() else {
+            return;
+        };
+        if self.folders.unavailable {
+            return;
+        }
+        self.folders.prompt = Some(Prompt::Name {
+            index: None,
+            value: String::new(),
+            note: Some(note.id.clone()),
+        });
+        cx.focus("meeting-folder-name");
+    }
+
     pub(super) fn folder_dialog(&self, bounds: Rect) -> Option<Dialog<Action>> {
         let prompt = self.folders.prompt.as_ref()?;
         let dismiss = command(Command::Cancel);
@@ -312,11 +330,13 @@ impl Agenda {
                 body.push(cancel.height(32));
                 420.
             }
-            Prompt::Name { index, value } => {
+            Prompt::Name { index, value, note } => {
                 body.push(
                     heading(
                         "meeting-folder-heading",
-                        if index.is_some() {
+                        if note.is_some() {
+                            "New folder for this note"
+                        } else if index.is_some() {
                             "Rename folder"
                         } else {
                             "New folder"
@@ -394,8 +414,11 @@ impl Agenda {
 
 impl Sidebar {
     pub(super) fn edit_folder(&mut self, cmd: Command, cx: &mut Context<Action>) {
+        let can_file = self.local_writable();
         let a = &mut self.dock.agenda;
-        if a.form.is_some() {
+        if a.form.is_some()
+            && (!a.inline_note() || matches!(cmd, Command::File(..) | Command::Toggle(_)))
+        {
             if matches!(a.form, Some(Form::Note(_))) && !a.confirm {
                 match cmd {
                     Command::File(id, desired) => a.file_note(id, Some(desired)),
@@ -405,6 +428,7 @@ impl Sidebar {
             }
             return;
         }
+        let current_note = a.saved_note().map(|n| n.id.clone());
         let folders = &mut a.folders;
         if folders.unavailable && !matches!(cmd, Command::All | Command::Cancel | Command::Choose) {
             return;
@@ -419,7 +443,9 @@ impl Sidebar {
         match cmd {
             Command::Cancel => {
                 if let Some(prompt) = folders.prompt.take() {
-                    if !compact && matches!(prompt, Prompt::Name { index: None, .. }) {
+                    if matches!(prompt, Prompt::Name { note: Some(_), .. }) {
+                        focus = "note-file";
+                    } else if !compact && matches!(prompt, Prompt::Name { index: None, .. }) {
                         focus = "meeting-folder-new";
                     }
                     cx.focus(focus);
@@ -434,12 +460,27 @@ impl Sidebar {
             }
             Command::Save => {
                 match folders.prompt.as_ref() {
-                    Some(Prompt::Name { index, value }) => {
+                    Some(Prompt::Name { index, value, note }) => {
                         let Some(name) = folder_name(value) else {
                             return;
                         };
                         let data = Arc::make_mut(&mut a.meeting_folders);
-                        if let Some(index) = index {
+                        if let Some(note) = note {
+                            if !can_file || current_note.as_ref() != Some(note) {
+                                return;
+                            }
+                            let mut folder = MeetingFolder::new(Uuid::new_v4().to_string(), name);
+                            folder.items.push(MeetingFolderItem::Note(note.clone()));
+                            data.push(folder);
+                            folders.prompt = None;
+                            a.rebuild_folders();
+                            if let Some(Form::Note(draft)) = &a.form {
+                                a.begin_filing(draft.id.clone(), false);
+                            }
+                            cx.focus("note-file");
+                            self.schedule_checkpoint(cx, false);
+                            return;
+                        } else if let Some(index) = index {
                             data[*index].name = name;
                         } else {
                             folders.selected = Some(data.len());
@@ -493,7 +534,11 @@ impl Sidebar {
                 let value = index
                     .map(|i| a.meeting_folders[i].name.clone())
                     .unwrap_or_default();
-                folders.prompt = Some(Prompt::Name { index, value });
+                folders.prompt = Some(Prompt::Name {
+                    index,
+                    value,
+                    note: None,
+                });
                 cx.focus("meeting-folder-name");
                 return;
             }
@@ -507,6 +552,7 @@ impl Sidebar {
         }
         a.history.clear(cx);
         folders.prompt = None;
+        a.dismiss_note_page(cx);
         if changed {
             a.rebuild_folders();
             if let Some(copy) = self.workspace_copy.as_mut() {

@@ -830,3 +830,51 @@ fn task_host_rechecks_keep_form_edits_and_invalidate_replaced_approval_input() {
     ui.dispatch(stale);
     assert!(ui.take_requests().iter().all(|r| r.delay().is_some()));
 }
+
+#[test]
+fn task_returning_to_same_row_invalidates_an_earlier_send() {
+    for owner in [true, false] {
+        let mut ui = window(state(owner), |_| panic!("unexpected write"));
+        assert!(ui.input("tasks-list", Input::Open(0)));
+        assert!(ui.input("task-draft", Input::Edit("Original".into())));
+        let key = if owner { "task-send" } else { "task-propose" };
+        let stale = button_action(&ui, key);
+        press(&mut ui, "tasks-back");
+        assert!(ui.input("tasks-list", Input::Open(0)));
+        assert!(ui.input("task-draft", Input::Edit("Unreviewed replacement".into())));
+        ui.dispatch(stale);
+        assert!(
+            ui.take_requests().is_empty(),
+            "a stale task action submitted the replacement draft"
+        );
+        assert_eq!(draft(&ui).0, "Unreviewed replacement");
+        press(&mut ui, key);
+        assert_eq!(ui.take_requests().len(), 1);
+    }
+}
+
+#[test]
+fn task_declined_write_keeps_wrapped_draft_readable_in_a_compact_view() {
+    for owner in [true, false] {
+        let mut ui = window(state(owner), |_| Ok(Outcome::Rejected));
+        ui.resize(352., 375.);
+        assert!(ui.input("tasks-list", Input::Open(0)));
+        assert_eq!(ui.node("task-draft").unwrap().bounds.height, 44.);
+        let text = "Quarterly review\nCafé checklist\nTokyo notes";
+        assert!(ui.input("task-draft", Input::Edit(text.into())));
+        let submit = if owner { "task-send" } else { "task-propose" };
+        press(&mut ui, submit);
+        complete(&mut ui);
+        assert_eq!(draft(&ui).0, text);
+        let height = ui.node("task-draft").unwrap().bounds.height;
+        assert!(
+            height >= 68.,
+            "declined task draft was clipped at {height} pt"
+        );
+        assert!(ui.take_requests().is_empty());
+        assert!(ui.input("task-draft", Input::Edit("Café note\n".repeat(5000))));
+        assert!(ui.node("task-draft").unwrap().bounds.height <= 120.);
+        assert!(ui.input("task-draft", Input::Edit("Short".into())));
+        assert_eq!(ui.node("task-draft").unwrap().bounds.height, 44.);
+    }
+}

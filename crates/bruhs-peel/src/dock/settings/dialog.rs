@@ -98,7 +98,36 @@ impl Sidebar {
 
     pub(in crate::dock) fn settings_dialog(&self, bounds: Rect) -> Dialog<Action> {
         let theme = appearance::theme();
+        if let Some(dialog) = self
+            .linked_devices_page()
+            .and_then(|page| page.workspace(bounds, self))
+        {
+            return dialog;
+        }
         let compact = bounds.width < 768.;
+        if !(compact && self.dock.settings.expanded) {
+            if let Some(mut dialog) = self
+                .linked_devices_page()
+                .and_then(|page| page.scheduled_workspace(bounds))
+            {
+                let rail = if compact { 56 } else { 240 };
+                let nav = self.dock.settings.navigation(
+                    compact,
+                    &self.dock,
+                    bounds.height - 44.,
+                    self.live.is_some(),
+                );
+                let sidebar = column([spacer().height(44), nav])
+                    .gap(0)
+                    .background(appearance::sidebar())
+                    .width(rail - 1);
+                let divider = spacer()
+                    .width(1)
+                    .background(appearance::pane_border(appearance::sidebar()));
+                dialog.body = row([sidebar, divider, dialog.body]).gap(0);
+                return dialog;
+            }
+        }
         let inset: f64 = if compact { 24. } else { 40. };
         let vertical = if cfg!(target_os = "macos") {
             44.
@@ -109,6 +138,13 @@ impl Sidebar {
         let height = (bounds.height - 2. * vertical).clamp(0., 960.);
         let inbox = matches!(self.dock.overlay, Overlay::Inbox(_));
         let settings = &self.dock.settings;
+        if let Some(editor) = settings
+            .custom_provider
+            .as_ref()
+            .filter(|_| settings.providers && matches!(self.dock.overlay, Overlay::Settings(_)))
+        {
+            return editor.dialog(bounds);
+        }
         if let Some(dialog) = self.project_settings_dialog(bounds) {
             return dialog;
         }
@@ -181,8 +217,6 @@ impl Sidebar {
             detail.back()
         } else if settings.code.is_some() && self.dock.code.choosing() {
             code::change(code::Change::Dismiss)
-        } else if let Some(editor) = &settings.custom_provider {
-            editor.back()
         } else if settings.providers && self.dock.roles.choosing.is_some() {
             roles::change(roles::Change::Dismiss)
         } else if let Some(back) = self.dock.voice.back().filter(|_| voice_page) {
@@ -378,7 +412,7 @@ impl Sidebar {
                 if settings.project.is_some() {
                     lifted = Some(("settings-checkout-scroll", "Project settings"));
                 }
-                self.code_page(page)
+                self.code_page(page, page_width)
             } else {
                 lifted = Some(("appearance-scroll", "Appearance"));
                 self.appearance_settings(page_width)

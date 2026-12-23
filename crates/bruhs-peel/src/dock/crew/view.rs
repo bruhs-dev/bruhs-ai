@@ -178,11 +178,15 @@ impl Crew {
             fill: Some(theme.surface),
             ..appearance::outline(&theme, theme.surface)
         });
-        let send = button("crew-send", "Send", edit(Edit::Review(Intent::Send)))
-            .enabled(enabled && !self.draft().trim().is_empty())
-            .background(peel::Rgb::from_hex(appearance::prose().palette.accent[3]))
-            .corner_radius(8)
-            .height(28);
+        let send = replies::primary(
+            "crew-send",
+            "Send",
+            edit(Edit::Review(Intent::Send)),
+            enabled && !self.draft().trim().is_empty(),
+            theme.window,
+        )
+        .width(50)
+        .height(28);
         reading_column(row([editor, column([spacer(), send]).width(50).gap(0)]).gap(8)).height(56)
     }
     fn list(&self) -> View<Action> {
@@ -348,7 +352,13 @@ impl Crew {
         .enabled(enabled && !self.snapshot.bruhs.is_empty())
         .height(32)
     }
-    fn content(&self, parts: &mut Vec<View<Action>>, enabled: bool, compact: bool) {
+    fn content(
+        &self,
+        parts: &mut Vec<View<Action>>,
+        enabled: bool,
+        compact: bool,
+        pane_width: f64,
+    ) {
         if self.bruh().is_some() && cfg!(target_os = "macos") {
             #[cfg(target_os = "macos")]
             parts.push(self.mac_tabs(enabled, compact));
@@ -418,7 +428,13 @@ impl Crew {
                 },
                 detail.clone(),
             );
+            let transcript = if enabled && !self.links.is_empty() {
+                transcript.text_actions(self.links.clone())
+            } else {
+                transcript
+            };
             if cfg!(target_os = "macos") && self.tab == Tab::Chat && self.bruh().is_some() {
+                let transcript = self.with_replies(transcript, enabled, pane_width);
                 parts.push(reading_column(transcript.control_style(ControlStyle {
                     fill: Some(appearance::theme().window),
                     text_padding: Some((0, 10)),
@@ -849,13 +865,14 @@ impl Sidebar {
                 &mut parts,
                 enabled,
                 compact || narrow || (page.profile_open() && pane_width < 784.),
+                pane_width,
             );
             #[cfg(target_os = "macos")]
             if !page.profile_open() {
                 page.screen(&mut parts, pane_width, bounds.height, compact);
             }
             if page.routine_agent().is_some() && !page.profile_open() {
-                self.automation_content(&mut parts, compact);
+                self.automation_content(&mut parts, compact, pane_width);
             }
         } else if cfg!(target_os = "macos") && page.error.is_none() {
             parts.push(page.welcome(enabled, pane_width));

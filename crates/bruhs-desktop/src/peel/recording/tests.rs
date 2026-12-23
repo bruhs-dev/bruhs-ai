@@ -113,3 +113,49 @@ fn meeting_recording_local_services_preserve_consent_options_and_session_identit
         json!({"ended_at_ms":1200})
     );
 }
+
+#[test]
+fn meeting_recording_local_owner_gets_the_exact_reviewed_event_binding() {
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .unwrap();
+    let owner = runtime.block_on(MockServer::start());
+    let daemon = runtime.block_on(MockServer::start());
+    let mut meeting = Meeting::new("Review the crop", 100.);
+    meeting.id = "meeting-from-event".into();
+    meeting.calendar_event_id = Some("site-visit".into());
+    let response = ResponseTemplate::new(200).set_body_json(&meeting);
+    runtime.block_on(
+        Mock::given(method("POST"))
+            .and(path("/api/meetings"))
+            .respond_with(response)
+            .expect(1)
+            .mount(&owner),
+    );
+    let host = Host {
+        runtime: runtime.handle().clone(),
+        client: ServerClient::new(owner.uri(), daemon.uri())
+            .unwrap()
+            .local_recorder()
+            .unwrap(),
+    };
+    assert!(host
+        .create_for_event("Review the crop", "../outside")
+        .is_err());
+    assert_eq!(
+        host.create_for_event("Review the crop", "site-visit")
+            .unwrap(),
+        meeting
+    );
+    let calls = runtime.block_on(owner.received_requests()).unwrap();
+    assert_eq!(calls.len(), 1);
+    let body: Value = serde_json::from_slice(&calls[0].body).unwrap();
+    assert_eq!(body["title"], "Review the crop");
+    assert_eq!(body["calendar_event_id"], "site-visit");
+    assert!(runtime
+        .block_on(daemon.received_requests())
+        .unwrap()
+        .is_empty());
+}

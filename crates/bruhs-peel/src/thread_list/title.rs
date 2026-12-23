@@ -22,6 +22,17 @@ impl Sidebar {
             return title_field(value);
         }
         let title = label("title", &current.title).height(15);
+        let title = if cfg!(target_os = "macos") {
+            title
+                .control_style(ControlStyle {
+                    text: appearance::theme().body,
+                    truncate_tail: true,
+                    ..ControlStyle::default()
+                })
+                .accessibility(format!("{}\nDouble click to rename", current.title))
+        } else {
+            title
+        };
         let pen = button("rename-title", RENAME_LABEL, Action::RenameTitle)
             .width(if cfg!(target_os = "macos") { PEN } else { 112 })
             .height(PEN)

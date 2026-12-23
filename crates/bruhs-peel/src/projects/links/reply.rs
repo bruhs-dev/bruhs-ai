@@ -6,6 +6,8 @@ use bruhs_models::{
     logic::composer_text::{exceeds_message_limit, MESSAGE_LIMIT_HINT},
     reactive::LinkedThreadReply,
 };
+use bruhs_ui::input::SendShortcut;
+use peel::{Shortcut, ShortcutFocus, ShortcutKey, ShortcutPress};
 
 const FIELD: &str = "linked-reply";
 const SEND: &str = "linked-send";
@@ -37,6 +39,7 @@ fn change(edit: Edit) -> Action {
 #[derive(Default)]
 pub(super) struct Draft {
     id: u64,
+    pub(super) switch: Option<u64>,
     text: String,
     attempted: Option<LinkedThreadReply>,
     attempted_files: Vec<LinkedAttachment>,
@@ -49,6 +52,8 @@ pub(super) struct Draft {
     after_discard: Option<Box<Action>>,
     pub(super) notice: Option<String>,
 }
+
+mod scheduled;
 
 impl Draft {
     pub(super) fn bind(&mut self) {
@@ -80,6 +85,7 @@ impl Draft {
     pub(super) fn confirm(&mut self, cx: &mut Context<Action>) {
         self.discard = !self.discard;
         self.after_discard = None;
+        self.switch = None;
         cx.focus(if self.discard { "linked-keep" } else { FIELD });
     }
     pub(super) fn reviewing(&self) -> bool {
@@ -113,9 +119,21 @@ impl Draft {
         ])
         .gap(10)
     }
-    pub(super) fn composer(&self) -> View<Action> {
-        let mut controls = Vec::new();
-        let hint = if self.sending() {
+    pub(super) fn composer(&self, shortcut: SendShortcut) -> View<Action> {
+        self.reply_controls(shortcut, None)
+    }
+
+    pub(super) fn workspace_composer(
+        &self,
+        shortcut: SendShortcut,
+        bar: View<Action>,
+        height: u16,
+    ) -> View<Action> {
+        self.reply_controls(shortcut, Some((bar, height)))
+    }
+
+    fn hint(&self) -> Option<&str> {
+        if self.sending() {
             Some("Sending reply…")
         } else if exceeds_message_limit(self.text.trim()) {
             Some(MESSAGE_LIMIT_HINT)
@@ -127,7 +145,24 @@ impl Draft {
             Some("The host is working. This thread updates automatically.")
         } else {
             self.notice.as_deref()
-        };
+        }
+    }
+    fn field(&self, shortcut: SendShortcut, name: &str) -> View<Action> {
+        let id = self.id;
+        let field = peel::editor(FIELD, name, id, &self.text, |s| change(Edit::Draft(s)));
+        if shortcut.requires_modifier(&self.text) {
+            field.on_command(crate::chat::composer::plain_newline)
+        } else {
+            field.on_submit(change(Edit::Send(id)))
+        }
+    }
+    fn reply_controls(
+        &self,
+        shortcut: SendShortcut,
+        tools: Option<(View<Action>, u16)>,
+    ) -> View<Action> {
+        let mut controls = Vec::new();
+        let hint = self.hint();
         if let Some(hint) = hint {
             controls.push(label("linked-reply-status", hint).height(28).control_style(
                 ControlStyle {
@@ -137,10 +172,7 @@ impl Draft {
             ));
         }
         let id = self.id;
-        let field = peel::editor(FIELD, "Reply to shared conversation", id, &self.text, |s| {
-            change(Edit::Draft(s))
-        })
-        .on_submit(change(Edit::Send(id)));
+        let field = self.field(shortcut, "Reply to shared conversation");
         let title = if self.retry().is_some() && !self.sending() {
             "Retry"
         } else if self.fresh {
@@ -148,17 +180,54 @@ impl Draft {
         } else {
             "Send"
         };
+        let submit = button(SEND, title, change(Edit::Send(id)))
+            .width(68)
+            .height(32)
+            .enabled(self.ready());
+        if let Some((bar, height)) = tools {
+            let composer = appearance::composer();
+            let radius = crate::tokens::CHAT_COMPOSER_RADIUS;
+            let field = field.control_style(ControlStyle {
+                fill: Some(composer.fill),
+                placeholder: Some(composer.placeholder),
+                caret: Some(composer.caret),
+                selection: Some(composer.selection),
+                text: peel::TextStyle {
+                    foreground: Some(composer.value),
+                    font: appearance::prompt_font(),
+                    size: crate::tokens::APP_INPUT_TEXT_SIZE,
+                    ..appearance::theme().body
+                },
+                text_padding: Some((6, 5)),
+                ..Default::default()
+            });
+            let input = if self.active && self.retry().is_none() {
+                field.height(50)
+            } else {
+                row([field, submit]).gap(6).height(50).center_items()
+            };
+            let card = column([input, bar])
+                .gap(4)
+                .padding(8)
+                .background(composer.fill)
+                .corner_radius(radius - 1);
+            let total = height + 72;
+            controls.push(
+                column([card])
+                    .padding(1)
+                    .background(composer.border)
+                    .corner_radius(radius)
+                    .height(total),
+            );
+            return column(controls)
+                .gap(4)
+                .height(total + if hint.is_some() { 32 } else { 0 });
+        }
         controls.push(
-            row([
-                field,
-                button(SEND, title, change(Edit::Send(id)))
-                    .width(76)
-                    .height(32)
-                    .enabled(self.ready()),
-            ])
-            .height(62)
-            .gap(8)
-            .center_items(),
+            row([field, submit.width(76)])
+                .height(62)
+                .gap(8)
+                .center_items(),
         );
         column(controls)
             .gap(4)
@@ -199,6 +268,13 @@ impl Page {
         match edit {
             Edit::Keep if d.discard => d.confirm(cx),
             Edit::Discard if d.discard => {
+                if let Some(target) = d.switch.take() {
+                    *d = Draft {
+                        fresh: d.fresh,
+                        ..Default::default()
+                    };
+                    return Some(Change::Switch(target));
+                }
                 if let Some(next) = d.after_discard.take() {
                     cx.emit(*next)
                 }
@@ -282,3 +358,46 @@ impl Page {
 
 #[cfg(all(test, target_os = "macos"))]
 mod tests;
+
+impl Sidebar {
+    pub(crate) fn linked_send_shortcut(&self) -> SendShortcut {
+        self.live
+            .as_ref()
+            .filter(|_| cfg!(target_os = "macos"))
+            .map(|live| live.send_shortcut)
+            .unwrap_or_default()
+    }
+
+    pub(crate) fn linked_reply_press(
+        &self,
+        shortcut: Shortcut,
+        focus: Option<ShortcutFocus>,
+    ) -> Option<ShortcutPress<Action>> {
+        if !cfg!(target_os = "macos")
+            || focus?.key != FIELD
+            || shortcut.key != ShortcutKey::Enter
+            || !shortcut.primary
+            || shortcut.shift
+            || shortcut.alt
+        {
+            return None;
+        }
+        let page = if let Some(picker) = &self.picker {
+            picker.links.as_deref()?
+        } else {
+            self.linked_devices_page()?
+        };
+        page.project_target()?;
+        if page.pending.is_some()
+            || page.draft.reviewing()
+            || page.project_overlay().is_some()
+            || !page.draft.ready()
+        {
+            return None;
+        }
+        Some(ShortcutPress::Hold {
+            action: change(Edit::Send(page.draft.id)),
+            release: Box::new(|_| None),
+        })
+    }
+}

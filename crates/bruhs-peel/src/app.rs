@@ -2,8 +2,6 @@ mod keys;
 
 use super::*;
 
-mod steps;
-
 impl App for Sidebar {
     type Action = Action;
     fn compact_panel(&self) -> Option<peel::CompactPanel> {
@@ -29,10 +27,10 @@ impl App for Sidebar {
     }
 
     fn suspended_editor(&self) -> Option<(Key, u64)> {
-        self.dock
-            .page
-            .away()
-            .then(|| ("draft", self.threads[&self.current].key))
+        self.dock.page.away().then(|| {
+            let draft = ("draft", self.threads[&self.current].key);
+            self.dock.library.preview_body().unwrap_or(draft)
+        })
     }
     fn start(&mut self, cx: &mut Context<Action>) {
         let _appearance = self.appearance.enter();
@@ -90,9 +88,14 @@ impl App for Sidebar {
     }
 
     fn cancel(&self, focus: Key) -> Option<Action> {
+        if self.dock.page == dock::Page::Boards && !self.dock.overlay_open() {
+            if let Some(cancel) = self.dock.boards.cancel_files() {
+                return Some(cancel);
+            }
+        }
         if self.dock.open() {
             #[cfg(target_os = "macos")]
-            if let Some(back) = self.dock.profile_escape() {
+            if let Some(back) = self.dock.inline_escape() {
                 return Some(back);
             }
             return self.dock.theme_css_escape(focus);
@@ -135,6 +138,9 @@ impl App for Sidebar {
         focus: Option<ShortcutFocus>,
         selection: &dyn Fn(Key) -> Option<std::ops::Range<usize>>,
     ) -> Option<ShortcutPress<Action>> {
+        if let Some(press) = self.linked_reply_press(shortcut, focus) {
+            return Some(press);
+        }
         if self.picker.is_some() {
             return (cfg!(not(target_os = "macos"))
                 && self.shortcut_command(shortcut, focus) == Some("command.palette"))
@@ -142,11 +148,8 @@ impl App for Sidebar {
         }
         if self.dock.open() {
             if self.dock.boards.editing() {
-                return self
-                    .dock
-                    .boards
-                    .shortcut(shortcut)
-                    .map(ShortcutPress::Action);
+                let action = self.dock.boards.shortcut(shortcut)?;
+                return Some(ShortcutPress::Action(action));
             }
             if self.dock.library.editing() {
                 return self
@@ -247,8 +250,7 @@ impl App for Sidebar {
         self.prepare_inbox(bounds);
         let _appearance = self.appearance.enter();
         if self.dock.page == dock::Page::Boards {
-            self.dock.boards.title_inset = self.title_inset;
-            self.dock.boards.prepare(bounds);
+            self.prepare_boards(bounds);
             return;
         }
         if self.dock.page == dock::Page::Terminal {
@@ -293,15 +295,24 @@ impl App for Sidebar {
             })
     }
 
+    fn dialog_anchor(&mut self) -> Option<peel::ButtonBinding> {
+        if self.dock.page != dock::Page::Calendar {
+            return self.models.opener();
+        }
+        self.dock.agenda.card_anchor()
+    }
+    fn reanchor_dialog(&mut self, opener: Option<(Key, Rect)>) {
+        self.models.reanchor(opener);
+        self.dock.agenda.reanchor_card(opener);
+    }
+
     fn dialog_full_screen(&self) -> bool {
         self.widget_full_screen()
     }
 
     fn dialog_row(&self) -> Option<(Key, u64)> {
-        if self.dock.open() {
-            return None;
-        }
-        self.snooze.anchored_row().map(|id| ("threads", id))
+        let id = self.snooze.anchored_row()?;
+        (!self.dock.open()).then_some(("threads", id))
     }
 
     fn dialog_backdrop(&self) -> Option<(peel::Rgb, u8)> {
@@ -309,6 +320,7 @@ impl App for Sidebar {
         if self.dock.apps()
             || self.languages.is_open()
             || self.hero_picker_open()
+            || (cfg!(target_os = "macos") && self.models.is_open())
             || self.dock.agenda.drawer
             || self.dock.agenda.event_card_open()
             || self.dock.board.calendar_open()
@@ -320,7 +332,7 @@ impl App for Sidebar {
             return Some((appearance::theme().window, 0));
         }
         (self.dock.open() || self.snooze.custom() || self.removing().is_some())
-            .then(|| appearance::controls().modal_backdrop())
+            .then(|| self.dock.modal_backdrop())
     }
 
     fn input_style(&self, multiline: bool, background: Option<peel::Rgb>) -> Option<ControlStyle> {
@@ -569,6 +581,7 @@ impl App for Sidebar {
                 notice_card(icons::INFO, notice, None)
             })
         });
+        let mut pane_review = false;
         let body = if self.prompts.is_open() {
             column([
                 self.prompts
@@ -598,7 +611,27 @@ impl App for Sidebar {
                         .height(if compact { 44 } else { 32 }),
                 );
             }
-            let margin = self.transcript_margin(pane_width, reading_width);
+            let mut review = self.live.as_ref().and_then(|live| {
+                live.permission(
+                    current.key,
+                    compact,
+                    self.terminal.chat_bounds(bounds).height,
+                )
+            });
+            let secret = self
+                .live
+                .as_ref()
+                .and_then(|_| self.secret_card(content_width, bounds.height));
+            pane_review = cfg!(target_os = "macos")
+                && review.is_some()
+                && !answering
+                && !compact
+                && self.details.is_none()
+                && secret.is_none()
+                && trust.is_none();
+            let margin = self
+                .transcript_margin(pane_width, reading_width)
+                .saturating_sub(if pane_review { 16 } else { 0 });
             let transcript = document(
                 "reply",
                 if self.live.is_some() {
@@ -617,6 +650,8 @@ impl App for Sidebar {
                     TRANSCRIPT_TOP_PADDING,
                 )),
                 search_match: self.find_match(found.as_ref()),
+                #[cfg(target_os = "macos")]
+                search_outline: self.find_outline(found.as_ref()),
                 #[cfg(target_os = "macos")]
                 scroll_to_end: Some(&snapshot::History::SCROLL_TO_END),
                 ..ControlStyle::default()
@@ -651,38 +686,32 @@ impl App for Sidebar {
                 );
             }
             body.extend(banner.map(fit));
-            if let Some(live) = &self.live {
-                body.extend(
-                    live.permission(
-                        current.key,
-                        compact,
-                        self.terminal.chat_bounds(bounds).height,
-                    )
-                    .map(fit),
-                );
-                body.extend(self.secret_card(content_width, bounds.height).map(fit));
-            }
-            body.extend(trust.map(fit));
-            body.push(fit(draft));
-            let body = column(body).center_items();
-            if answering {
-                body.gap(4)
+            if let Some(tool) = pane_review.then(|| review.take()).flatten() {
+                column([
+                    column(body).center_items(),
+                    tool,
+                    column([fit(draft)])
+                        .center_items()
+                        .height(draft_height + menu_height),
+                ])
+                .padding_xy(16, 12)
+                .gap(8)
             } else {
-                body
+                body.extend(review.map(fit));
+                body.extend(secret.map(fit));
+                body.extend(trust.map(fit));
+                body.push(fit(draft));
+                let body = column(body).center_items();
+                if answering {
+                    body.gap(4)
+                } else {
+                    body
+                }
             }
         };
-        let body = [
-            (self.find_bar(pane_width, found.as_ref()), 0),
-            (self.fork_source(pane_width), 0),
-            (self.alerts.view(), 8),
-        ]
-        .into_iter()
-        .fold(body, |body, (bar, gap)| match bar {
-            Some(bar) => column([bar.width(reading_width), body])
-                .center_items()
-                .gap(gap),
-            None => body,
-        });
+        let find = self.find_bar(pane_width, found.as_ref());
+        let (content, pane_find) =
+            self.conversation_layers(body, find, pane_width, reading_width, pane_review);
         let leading = if self.visible && !compact {
             0
         } else {
@@ -764,7 +793,64 @@ impl App for Sidebar {
             }
         };
         let details = toggle(details, self.details.is_some());
-        let steps = self.thread_steps(narrow, small, height, can_step, toggle);
+        let steps = [
+            if self.terminal.available() {
+                let button = button(
+                    "terminal-toggle",
+                    self.keybindings.hints.terminal.as_str(),
+                    Action::Terminal(terminal::Event::Toggle),
+                )
+                .width(if narrow { 82 } else { 150 })
+                .height(height)
+                .icon(appearance::icon(icons::PANEL_BOTTOM, "").bytes);
+                toggle(button, self.terminal.open)
+            } else {
+                button(
+                    "previous",
+                    if narrow {
+                        "Previous"
+                    } else {
+                        "Previous thread"
+                    },
+                    Action::Step(-1),
+                )
+                .enabled(can_step)
+                .width(if small {
+                    82
+                } else if narrow {
+                    88
+                } else {
+                    150
+                })
+                .height(height)
+                .icon(appearance::icon(icons::CHEVRON_LEFT, "").bytes)
+            },
+            if self.panel.available() {
+                let button = button(
+                    "panel-toggle",
+                    if narrow && !cfg!(target_os = "macos") {
+                        "Panel"
+                    } else {
+                        self.keybindings.hints.panel.as_str()
+                    },
+                    Action::Panel(panel::Event::Toggle(None)),
+                )
+                .width(if narrow { 60 } else { 120 })
+                .height(height)
+                .icon(appearance::icon(icons::PANEL_RIGHT, "").bytes);
+                toggle(button, self.panel.open)
+            } else {
+                button(
+                    "next",
+                    if narrow { "Next" } else { "Next thread" },
+                    Action::Step(1),
+                )
+                .enabled(can_step)
+                .width(if narrow { 60 } else { 120 })
+                .height(height)
+                .icon(appearance::icon(icons::CHEVRON_RIGHT, "").bytes)
+            },
+        ];
         if icon_group {
             let [previous, next] = steps;
             controls.push(
@@ -800,7 +886,9 @@ impl App for Sidebar {
             std::iter::once(header)
                 .chain(second_row)
                 .chain(self.recording_bar())
-                .chain([spacer().height(1).background(rule), self.conversation(body)])
+                .chain([spacer().height(1).background(rule)])
+                .chain(pane_find)
+                .chain([content])
                 .chain(if self.panel.side_terminal() {
                     None
                 } else {

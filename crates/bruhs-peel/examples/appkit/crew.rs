@@ -27,42 +27,9 @@ use std::{
 
 const DRAFT: &str = "Preserve this chat";
 const MESSAGE: &str = "When should we pick the apples?";
-fn fixture() -> ReactiveSnapshot {
-    let mut s = ReactiveSnapshot {
-        protocol: bruhs_models::crew::CREW_PROTOCOL,
-        ..Default::default()
-    };
-    for (id, name, job) in [
-        (
-            "ada",
-            "Ada",
-            "Summarize field notes and suggest next steps.",
-        ),
-        ("sol", "Sol", "Track the harvest calendar."),
-    ] {
-        s.agents.push(bruhs_models::reactive::ReactiveAgent {
-            id: id.into(),
-            name: name.into(),
-            instructions: job.into(),
-            model: bruhs_models::agent::AgentProvider::Claude
-                .default_model()
-                .expect("Claude model")
-                .into(),
-            project_path: String::new(),
-            enabled: true,
-            memory: "Talk to the orchard manager before setting dates.".into(),
-        });
-        s.bruhs.push(serde_json::from_value(serde_json::json!({"agent_id":id,"name":name,"look":{},"access":{"level":"ask"},"status":"asleep"})).expect("synthetic bruh"));
-    }
-    s.bruhs[0].unread = 137;
-    s.bruhs[0].next_wake_ms = Some(bruhs_models::EpochMs::saturating_from_i64(
-        1_800_000_000_000,
-    ));
-    s.bruhs[1].status = bruhs_models::crew::BruhStatus::Paused;
-    s.rooms.push(serde_json::from_value(serde_json::json!({"room":{"id":"orchard","name":"Harvest","members":["ada","sol"],"lead":"ada"}})).expect("synthetic room"));
-    s.proposals.push(serde_json::from_value(serde_json::json!({"id":"field-note","created_at":1,"status":"pending","change":{"type":"set_memory","agent_id":"ada","memory":"Check the weather before harvesting."}})).expect("synthetic proposal"));
-    s
-}
+#[path = "crew/fixture.rs"]
+mod fixture;
+use fixture::fixture;
 #[derive(Default)]
 struct Page {
     sent: Mutex<Vec<ComputerInput>>,
@@ -101,6 +68,12 @@ struct Host {
 #[path = "crew/grants.rs"]
 mod grants;
 impl AutomationHost for Host {
+    fn crew_plugins(
+        &self,
+        change: Option<(&str, &bruhs_models::crew::AppGrant, bool)>,
+    ) -> Result<bruhs_models::apps::AppsListing, String> {
+        Ok(grants::plugins(self, change))
+    }
     fn crew_vault(&self) -> Result<bruhs_models::vault::VaultListing, String> {
         Ok(grants::orchard_vault())
     }
@@ -147,8 +120,11 @@ impl AutomationHost for Host {
         assert!(project.is_empty() || self.trusted(project));
         Ok(WriterCatalog::saved_model_metadata())
     }
-    fn runs(&self, _agent: &str) -> Result<Vec<ReactiveRun>, String> {
-        Ok(vec![])
+    fn runs(&self, agent: &str) -> Result<Vec<ReactiveRun>, String> {
+        Ok(fixture::answers(
+            agent,
+            &self.saved.lock().expect("saved Crew"),
+        ))
     }
     fn snapshot(&self) -> Result<ReactiveSnapshot, String> {
         Ok(self.saved.lock().expect("synthetic store lock").clone())
@@ -199,7 +175,7 @@ impl AutomationHost for Host {
         _: Option<&str>,
     ) -> Result<Vec<bruhs_models::crew::room::RoomMessage>, String> {
         assert_eq!(room, "orchard");
-        Ok(vec![serde_json::from_value(serde_json::json!({"id":"note","room_id":"orchard","seq":1,"author":{"type":"bruh","agent_id":"sol"},"text":"The first harvest is scheduled for Friday.","created_at":1})).expect("room note")])
+        Ok(vec![fixture::room_answer()])
     }
 }
 
@@ -212,6 +188,10 @@ enum Step {
     Settings,
     SettingsNarrow,
     ProfileReview,
+    Plugin,
+    PluginSaved,
+    PluginNarrow,
+    PluginRestore,
     Room,
     Workflows,
     Returned,
@@ -219,6 +199,10 @@ enum Step {
     Editor,
     Saved,
     Reloaded,
+    Questions,
+    QuestionsNarrow,
+    QuestionsEarlier,
+    Reply,
     Browser(usize),
     NarrowBrowser,
     WideBrowser,
@@ -237,7 +221,13 @@ fn advance(step: Step, directory: &Path, host: &Host) -> Option<Step> {
     let window = &*window;
     let ready = match step {
         Step::Chat => "draft",
-        Step::Settings | Step::SettingsNarrow | Step::ProfileReview => "crew-effort",
+        Step::Settings
+        | Step::SettingsNarrow
+        | Step::ProfileReview
+        | Step::Plugin
+        | Step::PluginSaved
+        | Step::PluginNarrow
+        | Step::PluginRestore => "crew-effort",
         Step::Empty | Step::EmptyNarrow | Step::EmptyRestored => "crew-empty",
         Step::Create
         | Step::CreateNarrow
@@ -286,6 +276,7 @@ fn advance(step: Step, directory: &Path, host: &Host) -> Option<Step> {
             Some(Step::Restore)
         }
         Step::Restore => {
+            fixture::check_answer(&field("crew-transcript"), true);
             capture(window, directory, "narrow");
             let job = control(window, "crew-job-line")
                 .downcast::<NSTextField>()
@@ -451,6 +442,33 @@ fn advance(step: Step, directory: &Path, host: &Host) -> Option<Step> {
             };
             let list = vault.downcast::<NSTableView>().expect("Vault switches");
             grants::review(window, directory, &list);
+            Some(Step::Plugin)
+        }
+        Step::Plugin => {
+            let Some(list) = find_control(window, "crew-plugins") else {
+                return Some(step);
+            };
+            grants::toggle_plugin(
+                window,
+                directory,
+                &list.downcast::<NSTableView>().expect("accounts"),
+            );
+            Some(Step::PluginSaved)
+        }
+        Step::PluginSaved => {
+            if find_control(window, "crew-plugins-pending").is_some() {
+                return Some(step);
+            }
+            grants::assert_plugin(window, directory, host);
+            window.setContentSize(objc2_foundation::NSSize::new(680., 720.));
+            Some(Step::PluginNarrow)
+        }
+        Step::PluginNarrow => {
+            grants::compact(window, directory);
+            window.setContentSize(objc2_foundation::NSSize::new(1280., 820.));
+            Some(Step::PluginRestore)
+        }
+        Step::PluginRestore => {
             let review = control(window, "crew-review");
             review.scrollRectToVisible(review.bounds());
             assert!(review.visibleRect().size.height >= 30.);
@@ -525,8 +543,8 @@ fn advance(step: Step, directory: &Path, host: &Host) -> Option<Step> {
             Some(Step::Room)
         }
         Step::Room => {
-            let transcript = field("crew-transcript").string().to_string();
-            assert!(transcript.contains("scheduled for Friday"), "{transcript}");
+            fixture::check_answer(&field("crew-transcript"), false);
+            fixture::capture_room(window, directory);
             let editor = field("crew-write");
             assert!(window.makeFirstResponder(Some(&editor)));
             replace(&editor, "@");
@@ -622,7 +640,40 @@ fn advance(step: Step, directory: &Path, host: &Host) -> Option<Step> {
             assert!(find_control(window, "crew-computer-open").is_none());
             capture(window, directory, "computer-off");
             press(window, "crew-conversation");
-            host.saved.lock().expect("crew fixture").bruhs[0].computer = true;
+            fixture::add_questions(&mut host.saved.lock().expect("crew fixture"));
+            press(window, "crew-refresh");
+            Some(Step::Questions)
+        }
+        Step::Questions => {
+            assert_eq!(field("crew-write").string().to_string(), MESSAGE);
+            capture(window, directory, "questions");
+            window.setContentSize(objc2_foundation::NSSize::new(680., 720.));
+            Some(Step::QuestionsNarrow)
+        }
+        Step::QuestionsNarrow => {
+            capture(window, directory, "questions-narrow");
+            fixture::type_replies(window, directory, host);
+            press(window, "crew-refresh");
+            Some(Step::QuestionsEarlier)
+        }
+        Step::QuestionsEarlier => {
+            fixture::open_reply(&field("crew-transcript"));
+            Some(Step::Reply)
+        }
+        Step::Reply => {
+            assert!(field("crew-transcript")
+                .string()
+                .to_string()
+                .contains("Orange 🍊"));
+            let reply = field("crew-write");
+            assert!(window.firstResponder().as_deref() == Some(&*reply));
+            assert_eq!(reply.string().to_string(), "West 🍊");
+            replace(&reply, "West");
+            capture(window, directory, "question-reply");
+            press(window, "crew-conversation");
+            assert_eq!(field("crew-write").string().to_string(), MESSAGE);
+            window.setContentSize(objc2_foundation::NSSize::new(1280., 820.));
+            fixture::restore(&mut host.saved.lock().expect("crew fixture"));
             press(window, "crew-refresh");
             Some(Step::Reloaded)
         }

@@ -128,21 +128,29 @@ fn position(view: &UITextView, units: usize) -> Option<Retained<UITextPosition>>
     view.positionFromPosition_offset(&view.beginningOfDocument(), isize::try_from(units).ok()?)
 }
 
-pub(super) fn selected_line(view: &UITextView) -> Option<f64> {
-    let selection = view.selectedTextRange().filter(|s| !s.isEmpty())?;
-    Some(view.caretRectForPosition(&selection.start()).origin.y - view.contentOffset().y)
-}
-
 pub(super) struct Suspended {
     text: TextSnapshot,
     reading: Option<Reading>,
+    restore_focus: bool,
+}
+
+fn has_responder(view: &objc2_ui_kit::UIView) -> bool {
+    view.isFirstResponder() || view.subviews().iter().any(|child| has_responder(&child))
 }
 
 impl Suspended {
     pub(super) fn capture(view: &UITextView, text: &TextSnapshot) -> Self {
         Self {
             text: text.clone(),
-            reading: (!follows_end(view)).then(|| Reading::capture(view, text, text)),
+            reading: (!follows_end(view, None)).then(|| Reading::capture(view, text, text)),
+            restore_focus: false,
+        }
+    }
+
+    pub(super) fn detach(view: &UITextView, text: &TextSnapshot) -> Self {
+        Self {
+            restore_focus: view.isFirstResponder(),
+            ..Self::capture(view, text)
         }
     }
 
@@ -168,6 +176,22 @@ impl Suspended {
                     anchor,
                     offset: saved.offset,
                 };
+                if reading.selection.is_none() {
+                    Reading::set_offset(view, reading.offset);
+                    view.layoutIfNeeded();
+                }
+                if self.restore_focus
+                    && reading
+                        .selection
+                        .as_ref()
+                        .is_some_and(|range| !range.is_empty())
+                    && !view.isEditable()
+                    && view
+                        .window()
+                        .is_some_and(|window| window.isKeyWindow() && !has_responder(&window))
+                {
+                    view.becomeFirstResponder();
+                }
                 reading.restore(view);
                 if anchor.is_some() {
                     view.layoutIfNeeded();
@@ -242,15 +266,42 @@ impl Reading {
                 offset.y = view.caretRectForPosition(&pos).origin.y - dy;
             }
         }
+        Self::set_offset(view, offset);
+    }
+
+    fn set_offset(view: &UITextView, mut offset: CGPoint) {
         let bottom = (view.contentSize().height - view.bounds().size.height).max(0.);
         offset.y = offset.y.clamp(0., bottom);
         view.setContentOffset(offset);
     }
 }
 
-fn follows_end(view: &UITextView) -> bool {
-    view.contentOffset().y + view.bounds().size.height >= view.contentSize().height - 1.
+pub(super) fn follows_end(view: &UITextView, style: Option<&ControlStyle>) -> bool {
+    let threshold = if style.is_some_and(|s| s.scroll_to_end.is_some()) {
+        24.
+    } else {
+        1.
+    };
+    view.contentOffset().y + view.bounds().size.height >= view.contentSize().height - threshold
         && view.selectedTextRange().is_none_or(|s| s.isEmpty())
+}
+
+fn layout_snippets(view: &UITextView, text: &TextSnapshot) {
+    use objc2::{msg_send, runtime::AnyObject, sel};
+    use objc2_foundation::NSObjectProtocol;
+    if !text.has_snippets() || !view.respondsToSelector(sel!(textLayoutManager)) {
+        return;
+    }
+    // SAFETY: UITextView provides the optional TextKit 2 manager on iOS 16+.
+    // The range belongs to this manager's content and is used on the main thread.
+    unsafe {
+        let manager: Option<Retained<AnyObject>> = msg_send![view, textLayoutManager];
+        let Some(manager) = manager else { return };
+        let content: Option<Retained<AnyObject>> = msg_send![&manager, textContentManager];
+        let Some(content) = content else { return };
+        let range: Retained<AnyObject> = msg_send![&content, documentRange];
+        let _: () = msg_send![&manager,ensureLayoutForRange:&*range];
+    }
 }
 
 pub(super) fn fit_buttons<A>(
@@ -291,7 +342,7 @@ pub(super) fn fit_buttons<A>(
     if active == *previous && (!layout_changed || active.is_empty()) {
         return false;
     }
-    let follow = layout_changed && !text.starts_at_top() && follows_end(view);
+    let follow = layout_changed && !text.starts_at_top() && follows_end(view, None);
     let reading = (!follow).then(|| Reading::capture(view, text, text));
     let storage = view.textStorage();
     for &start in previous.union(&active) {
@@ -311,6 +362,7 @@ pub(super) fn fit_buttons<A>(
         );
     }
     *previous = active;
+    layout_snippets(view, text);
     if let Some(reading) = reading {
         reading.restore(view);
     } else {
@@ -357,6 +409,7 @@ pub fn document(
     theme: Option<Theme>,
     restyle: bool,
     rescale: bool,
+    style: Option<&ControlStyle>,
 ) {
     let previous = shown.as_ref().filter(|old| next.same_document(old));
     let preserve = !rescale && restyle && previous.is_some_and(|prev| prev.same_text(next));
@@ -370,7 +423,7 @@ pub fn document(
     }
     let selection = view.selectedTextRange();
     let storage = view.textStorage();
-    let follow = follows_end(view);
+    let follow = follows_end(view, style);
     let reveal_start = next.starts_at_top()
         && previous.is_some_and(|old| next.utf16_len() > old.utf16_len())
         && selection.as_ref().is_none_or(|s| s.isEmpty());
@@ -396,6 +449,9 @@ pub fn document(
     let spans = crate::text::decorated_spans(&next.suffix_runs(start));
     for (range, p) in spans.into_iter().filter(|(_, p)| p.right_aligned) {
         hug(&storage, NSRange::new(range.start, range.len()), width, p);
+    }
+    if delta.is_none() {
+        layout_snippets(view, next);
     }
     if preserve || delta.is_some() {
         view.setSelectedTextRange(selection.as_deref());

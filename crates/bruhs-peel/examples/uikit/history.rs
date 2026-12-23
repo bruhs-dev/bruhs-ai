@@ -3,6 +3,9 @@ use bruhs_models::mobile::MobileScope;
 use bruhs_peel::companion::{media::Device, pages::Drafts};
 use objc2_foundation::NSString;
 
+#[path = "history_reading.rs"]
+mod reading;
+
 const USER: &str = "Share the café guide for 東京 🍊";
 const CODE: &str = "let city = \"京都\";\n";
 const PREVIOUS: &str = "let city = \"東京\";\n";
@@ -53,7 +56,7 @@ pub(super) fn catalog() -> Catalog {
     });
     let mut thread = crate::catalog::threads().remove(3);
     thread.needs_answer = false;
-    Catalog::new(
+    let mut catalog = Catalog::new(
         vec![thread.clone()],
         Default::default(),
         move |id, before| {
@@ -61,6 +64,9 @@ pub(super) fn catalog() -> Catalog {
             let mut page = crate::catalog::history(thread.clone());
             let (first, code) = if let Some(index) = before {
                 assert_eq!(index, 3);
+                if reading::enabled() {
+                    reading::earlier()?;
+                }
                 (0, PREVIOUS)
             } else {
                 page.next_before = Some(3);
@@ -86,7 +92,11 @@ pub(super) fn catalog() -> Catalog {
             Ok(page)
         },
     )
-    .with_connection(conn)
+    .with_connection(conn);
+    if reading::enabled() {
+        reading::watch(&mut catalog);
+    }
+    catalog
 }
 
 pub(super) fn copy(view: &UITextView, key: &str, expected: &str) {
@@ -139,7 +149,7 @@ pub(super) fn copy(view: &UITextView, key: &str, expected: &str) {
     assert_eq!(view.contentOffset(), offset);
 }
 
-fn select(view: &UITextView, at: usize, length: usize) {
+pub(super) fn select(view: &UITextView, at: usize, length: usize) {
     let start = view
         .positionFromPosition_offset(
             &view.beginningOfDocument(),
@@ -161,6 +171,9 @@ fn screen_y(view: &UITextView) -> f64 {
 }
 
 pub(super) fn check(root: &UIView) -> Option<&'static str> {
+    if reading::enabled() {
+        return reading::check(root);
+    }
     let stage = STAGE.get();
     if matches!(stage, Stage::Directory | Stage::Reopen) {
         let list = control(root, "results")?

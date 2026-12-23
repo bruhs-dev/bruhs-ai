@@ -32,13 +32,21 @@ fn target(raw: &str) -> Option<Arc<str>> {
 }
 
 pub(crate) fn reply_links(owner: u64, text: &TextSnapshot, actions: &mut Vec<TextAction<Action>>) {
+    append_links(text, actions, |url| action(Change::Follow(owner, url)));
+}
+
+pub(crate) fn append_links(
+    text: &TextSnapshot,
+    actions: &mut Vec<TextAction<Action>>,
+    follow: impl Fn(Arc<str>) -> Action,
+) {
     let before = actions.len();
     for link in text.links() {
         if let Some(url) = target(&link.target) {
             actions.push(TextAction::new(
                 link.utf16,
                 format!("Open {url}"),
-                action(Change::Follow(owner, url)),
+                follow(url),
             ));
         }
     }

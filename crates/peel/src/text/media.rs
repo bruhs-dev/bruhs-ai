@@ -46,6 +46,7 @@ pub struct MediaAnchor {
     pub media: DocumentMedia,
     pub presentation: MediaPresentation,
     pub accessible_name: Option<Arc<str>>,
+    pub(crate) request_state: bool,
 }
 
 impl TextBuffer {
@@ -75,6 +76,23 @@ impl TextBuffer {
             MediaPresentation::Widget(control, session),
             Some(Arc::from(accessible_name)),
         );
+    }
+
+    /// Ask a live widget to report its state before replacing the document.
+    /// AppKit dispatches one `peel-request-state` event to the trusted shell
+    /// for the session, even if the document is laid out again while waiting.
+    pub fn request_widget_state(&mut self, control: crate::Key, session: u64) {
+        let target = MediaPresentation::Widget(control, session);
+        if let Some(anchor) = self
+            .0
+            .borrow_mut()
+            .media
+            .iter_mut()
+            .rev()
+            .find(|anchor| anchor.presentation == target)
+        {
+            anchor.request_state = true;
+        }
     }
 
     /// Reserve a pannable image viewport on AppKit using the same registration
@@ -137,6 +155,7 @@ impl TextBuffer {
             media,
             presentation,
             accessible_name,
+            request_state: false,
         });
     }
 }

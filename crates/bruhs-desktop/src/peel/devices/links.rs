@@ -255,13 +255,13 @@ impl Session<'_> {
             _ => Err(OFFLINE.into()),
         }
     }
-    async fn inventory(&self) -> Result<(Inventory, bool, bool), String> {
+    async fn inventory(&self, scheduled_only: bool) -> Result<(Inventory, bool, bool), String> {
         let response = self.get(&[], None).await?;
         let permission = |name: &str| {
             let mut values = response.headers().get_all(name).iter();
             values.next().is_some_and(|v| v == "true") && values.next().is_none()
         };
-        let threads = permission("x-bruhs-start-project-threads");
+        let threads = !scheduled_only && permission("x-bruhs-start-project-threads");
         let conversations =
             permission("x-bruhs-read-scheduled-tasks") && permission("x-bruhs-read-task-threads");
         let reply = conversations && permission("x-bruhs-reply-task-threads");
@@ -279,7 +279,15 @@ impl Session<'_> {
         Ok((projects(rows, summaries, tasks)?, reply, threads))
     }
     async fn fetch(&self, request: Request) -> Result<Content, String> {
-        let (inventory, reply, start) = self.inventory().await?;
+        let scheduled_only = matches!(
+            &request,
+            Request::ScheduledInventory
+                | Request::Open {
+                    thread: Thread::Scheduled { .. },
+                    ..
+                }
+        );
+        let (inventory, reply, start) = self.inventory(scheduled_only).await?;
         let Request::Open {
             path,
             thread,

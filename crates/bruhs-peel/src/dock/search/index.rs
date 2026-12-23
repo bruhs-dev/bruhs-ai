@@ -10,7 +10,7 @@ use bruhs_models::{
 };
 use serde::Deserialize;
 use std::{
-    collections::{BTreeMap, HashMap, HashSet},
+    collections::{BTreeMap, HashMap},
     path::Path,
 };
 
@@ -154,14 +154,15 @@ struct Saved {
 #[derive(Default)]
 pub(crate) struct Catalog {
     pub(super) index: SearchIndex,
-    pub(super) captures: HashSet<(Kind, String)>,
+    pub(super) captures: HashMap<(Kind, String), i64>,
+    pub(super) source: std::path::PathBuf,
     pub(super) large: bool,
 }
 
 pub(super) fn read(path: &Path) -> Result<Catalog, ()> {
     let saved: Saved = workspace(path)?;
     let mut docs = Vec::new();
-    let mut captures = HashSet::new();
+    let mut captures = HashMap::new();
     for person in records(saved.people_cache.0.records, |p| &p.id)? {
         let count = person.observations.len();
         docs.push(Record::new(
@@ -187,7 +188,7 @@ pub(super) fn read(path: &Path) -> Result<Catalog, ()> {
             CaptureKind::MessageDraft => (Kind::Conversation, "Message draft"),
             _ => continue,
         };
-        captures.insert((kind, capture.id.clone()));
+        captures.insert((kind, capture.id.clone()), capture.created_at_ms);
         docs.push(Record::new(
             capture.id,
             kind,
@@ -198,7 +199,7 @@ pub(super) fn read(path: &Path) -> Result<Catalog, ()> {
         ));
     }
     for item in records(saved.inbox_conversations, |c| &c.id)? {
-        if captures.contains(&(Kind::Conversation, item.id.clone())) {
+        if captures.contains_key(&(Kind::Conversation, item.id.clone())) {
             return Err(());
         }
         let names = item
@@ -217,7 +218,7 @@ pub(super) fn read(path: &Path) -> Result<Catalog, ()> {
         ));
     }
     for doc in records(saved.knowledge_documents, |d| &d.id)? {
-        if captures.contains(&(Kind::Document, doc.id.clone())) {
+        if captures.contains_key(&(Kind::Document, doc.id.clone())) {
             return Err(());
         }
         docs.push(Record::new(
@@ -255,6 +256,7 @@ pub(super) fn read(path: &Path) -> Result<Catalog, ()> {
         large: super::pool::large(&docs, 0),
         index: SearchIndex::new(docs),
         captures,
+        source: path.to_owned(),
     })
 }
 

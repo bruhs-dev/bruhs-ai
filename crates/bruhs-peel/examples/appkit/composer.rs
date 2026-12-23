@@ -135,6 +135,12 @@ fn rest(directory: PathBuf) {
     );
     editor.setEditable(false);
     editor.setEditable(true);
+    editor.updateDragTypeRegistration();
+    assert_eq!(
+        editor.registeredDraggedTypes().count(),
+        0,
+        "AppKit must not reclaim drops when the draft becomes editable"
+    );
     assert!(window.makeFirstResponder(None));
     later(move || {
         let window = test_window();

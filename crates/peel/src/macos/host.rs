@@ -76,10 +76,18 @@ impl<M: App> Host<M> {
             return false;
         }
         if self.covered.is_none() && !matches!(key, DialogKey::Move(_)) {
-            return false;
+            return self.page_button_key(key, first.as_deref());
         }
-        let Some((&id, control)) = self.mounted.iter().find(|(_, control)| {
+        let Some((&id, control)) = self.mounted.iter().find(|(id, control)| {
             let enabled = match &control.widget {
+                Widget::Editor(editor) if matches!(key, DialogKey::Tab { .. }) => {
+                    !NSTextInputClient::hasMarkedText(&*editor.view) && self.tab_moves_focus(id)
+                }
+                Widget::Field(field, _, _) if matches!(key, DialogKey::Tab { .. }) => {
+                    field.isEnabled()
+                        && self.tab_moves_focus(id)
+                        && !Self::composing(first.as_deref())
+                }
                 Widget::Button(button) => button.isEnabled(),
                 #[cfg(feature = "reference-appkit")]
                 Widget::Drawn(button) => button.enabled(),
@@ -106,15 +114,7 @@ impl<M: App> Host<M> {
             }
             DialogKey::Activate => self.event(Event::Input(id, Input::Activate)),
             DialogKey::Cancel => unreachable!(),
-            DialogKey::Tab { reverse } => {
-                let keys = self.key_views();
-                let Some(index) = keys.iter().position(|view| *view == control.responder()) else {
-                    return false;
-                };
-                let step = if reverse { keys.len() - 1 } else { 1 };
-                self.window
-                    .makeFirstResponder(Some(keys[(index + step) % keys.len()]))
-            }
+            DialogKey::Tab { reverse } => self.tab_from(control, reverse),
         }
     }
 
@@ -619,20 +619,18 @@ impl<M: App> Host<M> {
         changed
     }
 
-    fn sync_areas(&mut self) {
+    fn sync_areas(&mut self) -> Vec<area::Area> {
+        let mut retired = Vec::new();
         let areas = self.ui.scroll_areas();
         let height = self.content.bounds().size.height;
         for area in areas {
-            let view = self.areas.entry(area.key).or_insert_with(|| {
-                area::Area::new(
-                    self.window.mtm(),
-                    area.key,
-                    area.label,
-                    &self.content,
-                    self.scrollbars,
-                )
-            });
-            view.sync(area, height);
+            let create =
+                || area::Area::new(self.window.mtm(), area, &self.content, self.scrollbars);
+            let view = self.areas.entry(area.key).or_insert_with(create);
+            if view.horizontal != area.horizontal() {
+                retired.push(std::mem::replace(view, create()));
+            }
+            view.sync(area, height, self.ui.nodes());
         }
         let mut reading = Reading::default();
         if !areas.is_empty() {
@@ -647,12 +645,7 @@ impl<M: App> Host<M> {
             }
         }
         self.content.ivars().reading.replace(reading);
-    }
-
-    fn report_scroll_offsets(&mut self) {
-        for (key, area) in &self.areas {
-            self.ui.set_scroll_offset(key, area.offset());
-        }
+        retired
     }
 
     pub(super) fn sync(&mut self, initial: bool) {
@@ -676,8 +669,13 @@ impl<M: App> Host<M> {
         }
         self.row_opener = None;
         self.sync_preview();
+        self.sync_controls();
+        self.sync_requests(initial);
+    }
+
+    fn sync_controls(&mut self) {
         let mtm = self.window.mtm();
-        self.sync_areas();
+        let _retired = self.sync_areas();
         let fills_changed = self.sync_fills();
         self.ui.sync_suspended_editor(
             &mut self.suspended,
@@ -852,6 +850,10 @@ impl<M: App> Host<M> {
                 mounted
             });
             let reparented = moved(control.view());
+            let reveal = node
+                .scroll
+                .and_then(|key| self.areas.get(key))
+                .is_some_and(|area| area.reveal_if_focused(control, reparented));
             if reparented {
                 parent.addSubview(control.view());
             }
@@ -865,12 +867,7 @@ impl<M: App> Host<M> {
             if let Widget::Editor(editor) = &control.widget {
                 editor.pass_file_drops(self.ui.in_drop_zone(node.key));
             }
-            if reparented
-                && node.scroll.is_some()
-                && (matches!(control.widget, Widget::Button(_))
-                    || super::editor::reveal_below(control.responder()) > 0)
-                && control.focused(self.window.firstResponder().as_deref())
-            {
+            if reveal && control.focused(self.window.firstResponder().as_deref()) {
                 area::reveal(control.responder());
             }
             #[cfg(feature = "reference-appkit")]
@@ -895,6 +892,9 @@ impl<M: App> Host<M> {
                 editor.link_header_keys();
             }
         }
+    }
+
+    fn sync_requests(&mut self, initial: bool) {
         let request = self.ui.take_editor_selection();
         let focus = request.as_ref().map(|(key, _)| *key).or_else(|| {
             if !initial {

@@ -13,6 +13,8 @@ pub use actions::{InlineButton, TextAction};
 #[derive(Default, Clone, Copy, PartialEq, Eq)]
 pub struct Paragraph {
     pub right_aligned: bool,
+    /// Fit an AppKit paragraph background to the width of its content.
+    pub fit_background: bool,
     pub inset: u16,
     pub first_line_inset: Option<u16>,
     pub end_inset: u16,
@@ -30,9 +32,7 @@ pub struct Paragraph {
     /// the inset, and the next tab starts the item's text at the inset.
     pub marker_gap: Option<u16>,
     pub trailing_tab: Option<u16>,
-    /// Points of horizontal padding inside the background of each run that
-    /// has its own, as an inline code chip has. AppKit draws the padding;
-    /// other hosts keep the background tight around the text.
+    /// AppKit's horizontal padding inside each run background, in points.
     pub run_padding: u16,
 }
 
@@ -567,7 +567,7 @@ impl TextSnapshot {
         Some(start..start + range.len())
     }
 
-    pub(crate) fn identity(&self) -> DocumentId {
+    pub fn identity(&self) -> DocumentId {
         self.data.borrow().identity.clone()
     }
 

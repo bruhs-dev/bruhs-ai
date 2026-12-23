@@ -1408,3 +1408,91 @@ fn switching_threads_rejects_edits_before_the_next_editor_mounts() {
     assert!(ui.node("message").is_none());
     ui.dispatch(Action::Draft("stale".into()));
 }
+
+#[test]
+fn phone_failed_feed_refreshes_pending_questions_without_retrying_the_stream() {
+    use bruhs_models::mobile::{MobileThreadState, REFRESH_MS};
+    for (state, needs_answer) in [
+        (MobileThreadState::Idle, true),
+        (MobileThreadState::NeedsApproval, false),
+        (MobileThreadState::LaptopAction, false),
+    ] {
+        let mut model = inbox(true, "Reply after lunch");
+        let Some(History::Ready(page)) = &model.history else {
+            unreachable!()
+        };
+        let mut page = page.source().clone();
+        page.thread.state = state;
+        page.thread.needs_answer = needs_answer;
+        model.live.watch = Some(Arc::new(|_| panic!("stream retry during cooldown")));
+        model.live.failed_at = Some(std::time::Instant::now());
+        let mut ui = Session::new(model, 390., 844.);
+        for _ in 0..2 {
+            ui.dispatch(Action::Read(0, None, Some(Arc::new(page.clone()))));
+            let mut work = ui.take_requests();
+            assert_eq!(work.len(), 1);
+            assert_eq!(
+                work.pop().unwrap().delay(),
+                Some(Duration::from_millis(REFRESH_MS)),
+                "failed feed delayed an unanswered request"
+            );
+        }
+    }
+}
+
+#[test]
+fn phone_offline_foreground_refreshes_once_and_keeps_the_unsent_draft() {
+    use crate::companion::{
+        outbox::{Outbox, State},
+        paired::Paired,
+    };
+    let mut model = inbox(true, "Reply after lunch");
+    let Some(History::Ready(page)) = &model.history else {
+        unreachable!()
+    };
+    let mut page = page.source().clone();
+    page.messages[1].text = "Changed while away".into();
+    page.messages[1].full_bytes = page.messages[1].text.len();
+    let mut queue = Outbox::new(
+        Arc::new(|_| Ok(State::default())),
+        Arc::new(|| panic!("no queued work")),
+        Arc::new(|_, _| panic!("no delivery")),
+    )
+    .unwrap();
+    queue.set_offline(true);
+    model.outbox = Some(queue);
+    let model = model.with_reader(move |id| {
+        assert_eq!(id, "test");
+        Some(page.clone())
+    });
+    let mut ui = Session::new(Paired::with_test_inbox(model), 390., 844.);
+    ui.set_active(false);
+    assert!(ui.take_requests().is_empty());
+    ui.set_active(true);
+    ui.set_active(true);
+    let mut requests = ui.take_requests();
+    assert_eq!(
+        requests.len(),
+        1,
+        "offline foreground never rechecked the visible conversation"
+    );
+    let request = requests.pop().unwrap();
+    assert!(request.delay().is_none());
+    let stale = request.run().unwrap();
+    ui.set_active(false);
+    assert!(!ui.complete(stale));
+    assert!(ui.take_requests().is_empty());
+    ui.set_active(true);
+    let mut work = ui.take_requests();
+    assert_eq!(work.len(), 1);
+    assert!(ui.complete(work.pop().unwrap().run().unwrap()));
+    assert!(matches!(
+        &ui.node("history").unwrap().control,
+        Control::Document { text, .. } if text.text().contains("Changed while away")
+    ));
+    assert!(matches!(
+        &ui.node("message").unwrap().control,
+        Control::Editor { value, .. } if value == "Reply after lunch"
+    ));
+    assert!(ui.take_requests().is_empty());
+}

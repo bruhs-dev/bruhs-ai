@@ -171,6 +171,17 @@ impl LevelBars {
     }
 }
 
+/// A search result block, including space reserved below its text.
+#[cfg(target_os = "macos")]
+#[derive(Clone, PartialEq)]
+pub struct SearchOutline {
+    /// UTF-16 offsets in the displayed document.
+    pub range: std::ops::Range<usize>,
+    pub ink: Rgb,
+    /// Bottom padding in points.
+    pub after: u16,
+}
+
 /// Native presentation hints for UIKit. Desktop hosts support centered labels.
 /// AppKit also supports editor padding, corner radius and border.
 #[derive(Clone, Default, PartialEq)]
@@ -189,6 +200,15 @@ pub struct ControlStyle {
     /// Reveal a desktop document match without focusing the document.
     /// Offsets count Unicode scalars in the displayed text.
     pub search_match: Option<std::ops::Range<usize>>,
+    /// Outline this UTF-16 block in AppKit while revealing a search match.
+    /// Keeps the user's text selection intact.
+    #[cfg(target_os = "macos")]
+    pub search_outline: Option<SearchOutline>,
+    /// Frame the matching text line in AppKit and select the matching characters.
+    #[cfg(target_os = "macos")]
+    pub search_line: Option<Rgb>,
+    #[cfg(target_os = "macos")]
+    pub search_passage: Option<SearchOutline>,
     /// Line height on UIKit labels and AppKit plain labels, whose glyphs sit
     /// centered in each line, and minimum numbered row height on AppKit.
     /// AppKit editors apply this height to every line, including soft wraps.
@@ -227,6 +247,13 @@ pub struct ControlStyle {
     pub svg_size: Option<u16>,
     /// Extra points between a leading SVG and its button title on AppKit.
     pub svg_spacing: u16,
+    /// AppKit places this button's image above the title.
+    pub svg_above_title: bool,
+    /// Use AppKit focus order for Tab and Shift-Tab in dialog inputs, page editors and buttons.
+    pub tab_moves_focus: bool,
+    /// On AppKit, Return activates this focused page button without making it the window default.
+    #[cfg(target_os = "macos")]
+    pub return_activates: bool,
     /// A decorative trailing template, in points. AppKit uses horizontal
     /// text padding on both sides of a leading image and trailing accessory.
     /// UIKit accepts PNG bytes alongside a trailing caption or in place of the
@@ -245,6 +272,9 @@ pub struct ControlStyle {
     pub leading: bool,
     /// Pin the title to the other end of a button with a trailing icon.
     pub leading_caption: Option<String>,
+    /// A second line inside a leading AppKit button's attributed title.
+    /// Include this information in the accessible label as well.
+    pub button_subtitle: Option<(String, TextStyle)>,
     /// A secondary caption, such as a count, drawn by AppKit and UIKit at the trailing
     /// edge of a button inside its horizontal text padding. It is decorative:
     /// name the button with an accessibility label that includes it.

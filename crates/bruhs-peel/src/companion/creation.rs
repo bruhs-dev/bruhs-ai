@@ -25,7 +25,14 @@ pub enum Event {
         Arc<MobileLinkedDraft>,
         Result<Arc<MobileThreadSnapshot>, Failure>,
     ),
+    Saved(Arc<FirstDraft>, Result<(), Failure>),
     Close,
+}
+
+pub struct FirstDraft {
+    snapshot: Arc<MobileThreadSnapshot>,
+    text: String,
+    send: bool,
 }
 
 #[derive(Default, PartialEq, Eq)]
@@ -75,6 +82,8 @@ pub(super) struct Opening {
     append: bool,
     review: Option<Arc<MobileLinkedDraft>>,
     continuing: bool,
+    saving: Option<Arc<FirstDraft>>,
+    saved_for: Option<String>,
     recovered: bool,
     empty: bool,
     interrupted: bool,
@@ -106,8 +115,37 @@ impl Opening {
             .is_some_and(|current| Arc::ptr_eq(current, link))
     }
 
-    pub fn view(&self) -> View<Action> {
-        let mut controls = vec![heading("opening-title", "New thread").height(44)];
+    pub fn view(&self, bounds: Rect, mode: ThemeMode) -> View<Action> {
+        let progress =
+            cfg!(any(test, target_os = "ios")) && self.review.is_none() && self.pull.is_none();
+        let theme = crate::appearance::theme_for(mode);
+        let title = heading("opening-title", "New thread");
+        let title = if progress {
+            let size = phone::display(18).min(32);
+            title
+                .height((size + 16).max(44))
+                .control_style(ControlStyle {
+                    text: TextStyle {
+                        size,
+                        ..theme.heading
+                    },
+                    ..Default::default()
+                })
+        } else {
+            title.height(44)
+        };
+        let command = |key, name: &'static str, action| {
+            let button = button(key, name, action);
+            if !progress {
+                return button.height(44);
+            }
+            let mut style = crate::appearance::outline(&theme, theme.window);
+            style.text.size = phone::display(14).min(28);
+            button
+                .height((style.text.size + 20).max(44))
+                .control_style(style)
+        };
+        let mut controls = vec![title];
         if let Some(pull) = &self.pull {
             controls.push(label("pull-target", pull.as_str()).height(48));
             controls.push(label("pull-computer", self.computer.as_str()).height(44));
@@ -115,6 +153,18 @@ impl Opening {
         self.controls(
             &mut controls,
             |key, text| {
+                if progress && key == "progress" {
+                    return conversation::phone_notice(
+                        mode,
+                        ("reservation-state", key),
+                        text,
+                        self.error.is_some(),
+                        Rect {
+                            width: bounds.width - 32.,
+                            ..bounds
+                        },
+                    );
+                }
                 let caption = label(key, text);
                 match key {
                     "progress" if self.review.is_none() || self.continuing => caption,
@@ -122,17 +172,27 @@ impl Opening {
                     _ => caption.height(58),
                 }
             },
-            |key, title, action| button(key, title, action).height(44),
+            command,
         );
         if self.can_close() {
-            controls
-                .push(button("close-progress", "Back", Action::Creation(Event::Close)).height(44));
+            controls.push(command(
+                "close-progress",
+                "Back",
+                Action::Creation(Event::Close),
+            ));
         }
-        column(controls).padding(16)
+        let panel = column(controls).padding(16);
+        if progress {
+            panel
+                .scroll_y_fit("reservation-progress")
+                .scroll_label("New thread")
+        } else {
+            panel
+        }
     }
 
     pub(super) fn can_close(&self) -> bool {
-        !self.continuing && (self.link.is_some() || self.error.is_some())
+        !self.continuing && self.saving.is_none() && (self.link.is_some() || self.error.is_some())
     }
 
     pub(super) fn controls(
@@ -222,7 +282,11 @@ impl Opening {
         } else {
             controls.push(message(
                 "progress",
-                self.error.unwrap_or("Preparing thread…"),
+                if self.saving.is_some() {
+                    "Saving draft…"
+                } else {
+                    self.error.unwrap_or("Preparing thread…")
+                },
             ));
         }
         if self.retry {
@@ -350,6 +414,7 @@ impl Inbox {
                         if let Some(opening) = &self.opening {
                             if opening.link.is_some()
                                 && !opening.continuing
+                                && opening.saving.is_none()
                                 && opening.error.is_none()
                             {
                                 cx.emit(Action::Creation(Event::Check));
@@ -361,6 +426,10 @@ impl Inbox {
                     Err(Failure::Unavailable) => self.creation_access = Access::Retry,
                     Err(reason) => cx.emit(Action::Connection(paired::Event::Failed(reason))),
                 }
+                return;
+            }
+            Event::Saved(draft, result) => {
+                self.saved_first_draft(draft, result, cx);
                 return;
             }
             Event::Reserved(_) | Event::Continued(_, _) => {}
@@ -420,11 +489,13 @@ impl Inbox {
         let Some(pending) = &mut self.opening else {
             return;
         };
-        if pending.continuing && !matches!(event, Event::Continued(..)) {
+        if pending.saving.is_some() || pending.continuing && !matches!(event, Event::Continued(..))
+        {
             return;
         }
         match event {
-            Event::Verify | Event::Verified(_) | Event::Start | Event::Empty => {}
+            Event::Verify | Event::Verified(_) | Event::Saved(..) | Event::Start | Event::Empty => {
+            }
             Event::Continue(link, choice) => {
                 if !self.foreground || !pending.reviewing(&link) {
                     return;
@@ -551,6 +622,13 @@ impl Inbox {
             Event::Received(Ok(link)) => {
                 if Some(link.link_id) != pending.link {
                     return;
+                }
+                if let Some(saved) = &pending.saved_for {
+                    if !matches!(&link.state, MobileLinkStatus::Ready{thread_id,..} if thread_id == saved)
+                    {
+                        pending.error = Some("The computer returned a different thread.");
+                        return;
+                    }
                 }
                 match &link.state {
                     MobileLinkStatus::Preparing => cx.after(
@@ -686,8 +764,83 @@ impl Inbox {
             && snapshot.next_before.is_none()
             && snapshot.queued_prompts == 0
             && snapshot.thread.state == MobileThreadState::Idle;
+        if let Some(write) = self.save_link.clone() {
+            let expected = existing.to_owned();
+            let draft = Arc::new(FirstDraft {
+                snapshot,
+                text,
+                send,
+            });
+            let ticket = draft.clone();
+            let opening = self.opening.as_mut().expect("active reservation");
+            if cx.submit("linked-save", move || {
+                let result = write(&ticket.snapshot.thread.id, &expected, &ticket.text);
+                Action::Creation(Event::Saved(ticket, result))
+            }) {
+                opening.saving = Some(draft);
+            } else {
+                opening.error = Some("Another draft is being saved. Try again.");
+            }
+            return;
+        }
         self.show_created(snapshot, cx);
         cx.emit(Action::Draft(text));
+        self.finish_first_prompt(send, cx);
+    }
+
+    fn saved_first_draft(
+        &mut self,
+        draft: Arc<FirstDraft>,
+        result: Result<(), Failure>,
+        cx: &mut Context<Action>,
+    ) {
+        let Some(opening) = self.opening.as_mut().filter(|opening| {
+            opening
+                .saving
+                .as_ref()
+                .is_some_and(|pending| Arc::ptr_eq(pending, &draft))
+        }) else {
+            return;
+        };
+        opening.saving = None;
+        if matches!(result, Err(Failure::Access))
+            || self.opened.is_some()
+            || !self.pages.can_send_first()
+        {
+            cx.emit(Action::Connection(paired::Event::Failed(Failure::Access)));
+            return;
+        }
+        if result.is_err() {
+            opening.error = Some("Couldn’t update the saved draft. Check it before trying again.");
+            return;
+        }
+        let Some(connection) = self.pages.connection.as_mut() else {
+            return;
+        };
+        if connection.device.revoked
+            || connection.device.expires_at_ms <= bruhs_models::EpochMs::now().as_millis()
+        {
+            cx.emit(Action::Connection(paired::Event::Failed(Failure::Access)));
+            return;
+        }
+        let Some(drafts) = connection.drafts.as_mut() else {
+            return;
+        };
+        let id = draft.snapshot.thread.id.clone();
+        drafts.values.insert(id.clone(), draft.text.clone());
+        if opening.interrupted || !self.foreground || self.creation_access != Access::Ready {
+            opening.saved_for = Some(id);
+            opening.recovered = true;
+            if self.foreground && self.creation_access == Access::Ready {
+                cx.emit(Action::Creation(Event::Check));
+            }
+            return;
+        }
+        self.show_created(draft.snapshot.clone(), cx);
+        self.finish_first_prompt(draft.send, cx);
+    }
+
+    fn finish_first_prompt(&mut self, send: bool, cx: &mut Context<Action>) {
         if send {
             cx.emit(Action::Command(commands::Command::Send));
         } else {
@@ -696,11 +849,7 @@ impl Inbox {
     }
 
     pub(super) fn include_thread(&mut self, thread: &MobileThread) -> u64 {
-        *self.keys.entry(thread.id.clone()).or_insert_with(|| {
-            let key = u64::try_from(self.threads.len()).expect("catalog size");
-            self.threads.push(thread.clone());
-            key
-        })
+        self.keys.include(&mut self.threads, thread)
     }
 
     fn show_created(&mut self, snapshot: Arc<MobileThreadSnapshot>, cx: &mut Context<Action>) {

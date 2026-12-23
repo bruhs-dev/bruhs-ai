@@ -68,13 +68,12 @@ impl crate::chat::DesktopServices {
 pub(crate) enum Change {
     Review(u64),
     Check(u64),
-    Open(ThreadId),
+    Open(u64, ThreadId),
     Prepared {
-        source: String,
-        reviewed: Arc<bruhs_models::WorkItem>,
+        pending: Arc<Pending>,
         result: Result<Arc<WorkItemHandoff>, String>,
     },
-    Checked(String, Result<Option<(ThreadId, String)>, String>),
+    Checked(Arc<Lookup>, Result<Option<(ThreadId, String)>, String>),
     Opened(String, Result<(), String>),
 }
 
@@ -82,8 +81,21 @@ fn change(value: Change) -> Action {
     edit(Edit::Handoff(value))
 }
 
-struct LastRun {
+pub(crate) struct Pending {
+    key: u64,
+    request: WorkItemHandoffRequest,
+    endpoint: Option<url::Url>,
+}
+
+pub(crate) struct Lookup {
+    key: u64,
     item: String,
+    returning: bool,
+    endpoint: Option<url::Url>,
+}
+
+struct LastRun {
+    source: Arc<Lookup>,
     run: Option<ThreadId>,
     label: String,
 }
@@ -91,8 +103,8 @@ struct LastRun {
 #[derive(Default)]
 pub(crate) struct Handoff {
     pub(crate) host: Option<Arc<dyn WorkbenchHost>>,
-    pending: Option<String>,
-    checking: bool,
+    pending: Option<Arc<Pending>>,
+    checking: Option<Arc<Lookup>>,
     last_run: Option<LastRun>,
     error: Option<(String, String)>,
 }
@@ -220,7 +232,7 @@ impl Handoff {
         };
         let status = controls.small_button(
             STATUS,
-            if self.checking {
+            if self.checking.is_some() {
                 "Checking…"
             } else {
                 "Check latest agent run"
@@ -230,16 +242,20 @@ impl Handoff {
             ButtonStyle::Ghost,
             surface,
         );
-        let status = if self.checking {
+        let status = if self.checking.is_some() {
             dim(status, "Check latest agent run", None)
         } else {
             status
         };
         let mut parts = vec![
             (full(review.enabled(enabled)), BUTTON),
-            (full(status.enabled(!self.checking)), BUTTON),
+            (full(status.enabled(self.checking.is_none())), BUTTON),
         ];
-        if let Some(last) = self.last_run.as_ref().filter(|last| last.item == item) {
+        if let Some(last) = self
+            .last_run
+            .as_ref()
+            .filter(|last| last.source.item == item && last.source.key == key)
+        {
             parts.push(text(
                 "task-agent-run",
                 &last.label,
@@ -253,7 +269,7 @@ impl Handoff {
                         RESULT,
                         "Open run in Workbench",
                         None,
-                        change(Change::Open(run.clone())),
+                        change(Change::Open(key, run.clone())),
                         ButtonStyle::Outline,
                         surface,
                     )),
@@ -267,7 +283,11 @@ impl Handoff {
             format!("Review the model and access in Workbench before starting in {project_path}.")
         };
         parts.push(text("task-agent-note", &note, NOTE_SIZE, ink(3), width));
-        if self.pending.as_deref() == Some(item) {
+        if self
+            .pending
+            .as_ref()
+            .is_some_and(|p| p.request.item.id == item)
+        {
             parts.push(text(
                 "task-agent-preparing",
                 PREPARING,
@@ -335,7 +355,8 @@ impl Sidebar {
 
     pub(super) fn handoff_section(&self, key: u64, width: u16) -> Option<(View<Action>, u16)> {
         let board = &self.dock.board;
-        if !board.handoff.available() {
+        if !board.handoff.available() || (cfg!(target_os = "macos") && !self.workbench_available())
+        {
             return None;
         }
         let task = board.items.get(board.keys.index(key)?)?;
@@ -364,109 +385,198 @@ impl Sidebar {
             project_path: self.handoff_path(task),
             model: selection.id,
             effort,
-            permission_mode: PermissionMode::Default,
+            permission_mode: if cfg!(target_os = "macos")
+                && self
+                    .threads
+                    .get(&self.current)
+                    .zip(self.live.as_ref())
+                    .is_some_and(|(thread, live)| live.turn_access(thread) == PermissionMode::Plan)
+            {
+                PermissionMode::Plan
+            } else {
+                PermissionMode::Default
+            },
         }
     }
 
-    pub(super) fn handoff(&mut self, event: Change, cx: &mut Context<Action>) {
-        let saved = self.tasks_saved();
+    fn handoff_task(&self, key: u64) -> Option<&Task> {
+        let board = &self.dock.board;
+        if self.dock.page != Page::Tasks
+            || self.dock.open()
+            || board.selected != Some(key)
+            || (cfg!(target_os = "macos") && !self.workbench_available())
+        {
+            return None;
+        }
+        board.items.get(board.keys.index(key)?).map(AsRef::as_ref)
+    }
+
+    fn view_handoff(&mut self, key: u64, source: String, id: ThreadId, cx: &mut Context<Action>) {
+        if cfg!(target_os = "macos") {
+            let Some(mut endpoint) = self.workbench_url() else {
+                return;
+            };
+            let fragment = url::form_urlencoded::Serializer::new(String::new())
+                .append_pair("handoff", id.as_str())
+                .finish();
+            endpoint.set_fragment(Some(&fragment));
+            self.show_workbench(endpoint.into(), Some((key, source)), cx);
+        } else if let Some(host) = self.dock.board.handoff.host.clone() {
+            cx.latest(OPEN, move || change(Change::Opened(source, host.open(&id))));
+        }
+    }
+
+    pub(in crate::dock) fn return_to_handoff(
+        &mut self,
+        key: u64,
+        item: &str,
+        cx: &mut Context<Action>,
+    ) {
+        if self.handoff_task(key).is_some_and(|task| task.id == item) {
+            self.lookup_handoff(key, true, cx);
+        }
+    }
+
+    fn lookup_handoff(&mut self, key: u64, returning: bool, cx: &mut Context<Action>) {
+        let Some(task) = self.handoff_task(key) else {
+            return;
+        };
         let Some(host) = self.dock.board.handoff.host.clone() else {
             return;
         };
+        let request = Arc::new(Lookup {
+            key,
+            item: task.id.clone(),
+            returning,
+            endpoint: self.workbench_url(),
+        });
+        let state = &mut self.dock.board.handoff;
+        if state.checking.is_some() && !returning {
+            return;
+        }
+        state.checking = Some(request.clone());
+        state.last_run = None;
+        if returning {
+            cx.focus("task-detail-close");
+        }
+        cx.latest(CHECK, move || {
+            let result = host.latest_run(&request.item);
+            change(Change::Checked(request, result))
+        });
+    }
+
+    pub(super) fn handoff(&mut self, event: Change, cx: &mut Context<Action>) {
         match event {
             Change::Review(key) => {
-                let board = &self.dock.board;
-                if board.handoff.pending.is_some() || !saved {
+                if self.dock.board.handoff.pending.is_some() || !self.tasks_saved() {
                     return;
                 }
-                let Some(task) = board.keys.index(key).and_then(|i| board.items.get(i)) else {
+                let Some(task) = self.handoff_task(key) else {
                     return;
                 };
-                let task = task.clone();
-                let request = self.handoff_request(&task);
-                let source = task.id.clone();
-                let reviewed = Arc::new(request.item.clone());
-                let job = source.clone();
+                let Some(host) = self.dock.board.handoff.host.clone() else {
+                    return;
+                };
+                let pending = Arc::new(Pending {
+                    key,
+                    request: self.handoff_request(task),
+                    endpoint: self.workbench_url(),
+                });
+                let job = pending.clone();
                 if !cx.submit(PREPARE, move || {
+                    let result = host.prepare(&job.request).map(Arc::new);
                     change(Change::Prepared {
-                        source: job,
-                        reviewed,
-                        result: host.prepare(&request).map(Arc::new),
+                        pending: job,
+                        result,
                     })
                 }) {
                     return;
                 }
                 let state = &mut self.dock.board.handoff;
-                state.pending = Some(source);
+                state.pending = Some(pending);
                 state.error = None;
                 state.last_run = None;
+                state.checking = None;
             }
-            Change::Check(key) => {
-                let board = &self.dock.board;
-                if board.handoff.checking {
+            Change::Check(key) => self.lookup_handoff(key, false, cx),
+            Change::Checked(source, result) => {
+                let state = &mut self.dock.board.handoff;
+                if !state
+                    .checking
+                    .as_ref()
+                    .is_some_and(|p| Arc::ptr_eq(p, &source))
+                {
                     return;
                 }
-                let Some(task) = board.keys.index(key).and_then(|i| board.items.get(i)) else {
+                state.checking = None;
+                if self
+                    .handoff_task(source.key)
+                    .is_none_or(|task| task.id != source.item)
+                    || self.workbench_url() != source.endpoint
+                {
                     return;
-                };
-                let source = task.id.clone();
-                let state = &mut self.dock.board.handoff;
-                state.checking = true;
-                state.last_run = None;
-                cx.latest(CHECK, move || {
-                    let result = host.latest_run(&source);
-                    change(Change::Checked(source, result))
-                });
-            }
-            Change::Checked(item, result) => {
-                let state = &mut self.dock.board.handoff;
-                state.checking = false;
+                }
                 let (run, label) = match result {
                     Ok(Some((run, label))) => (Some(run), label),
                     Ok(None) => (None, NO_RUN.to_owned()),
                     Err(error) => (None, format!("Could not check agent work. {error}")),
                 };
-                state.last_run = Some(LastRun { item, run, label });
-            }
-            Change::Prepared {
-                source,
-                reviewed,
-                result,
-            } => {
-                self.dock.board.handoff.pending = None;
-                match result {
-                    Ok(handoff) => {
-                        let board = &self.dock.board;
-                        let current = board
-                            .selected
-                            .and_then(|key| board.keys.index(key))
-                            .and_then(|i| board.items.get(i))
-                            .filter(|task| {
-                                task.id == source
-                                    && task.planning_record() == *reviewed
-                                    && self.handoff_path(task) == handoff.request.project_path
-                            });
-                        if self.dock.page == Page::Tasks && current.is_some() && saved {
-                            let id = handoff.id.clone();
-                            cx.latest(OPEN, move || change(Change::Opened(source, host.open(&id))));
-                        }
-                    }
-                    Err(error) => self.dock.board.handoff.error = Some((source, error)),
+                if source.returning
+                    && matches!(
+                        cx.focused(),
+                        None | Some("task-detail-close" | "workbench-task")
+                    )
+                {
+                    cx.focus(STATUS);
+                    cx.announce(&label);
                 }
+                self.dock.board.handoff.last_run = Some(LastRun { source, run, label });
             }
-            Change::Open(run) => {
-                let Some(item) = self
-                    .dock
-                    .board
-                    .handoff
-                    .last_run
+            Change::Prepared { pending, result } => {
+                let state = &mut self.dock.board.handoff;
+                if !state
+                    .pending
                     .as_ref()
-                    .filter(|last| last.run.as_ref() == Some(&run))
-                    .map(|last| last.item.clone())
-                else {
+                    .is_some_and(|p| Arc::ptr_eq(p, &pending))
+                {
+                    return;
+                }
+                state.pending = None;
+                let Some(task) = self.handoff_task(pending.key) else {
                     return;
                 };
-                cx.latest(OPEN, move || change(Change::Opened(item, host.open(&run))));
+                if !self.tasks_saved()
+                    || self.handoff_request(task) != pending.request
+                    || self.workbench_url() != pending.endpoint
+                {
+                    return;
+                }
+                let source = task.id.clone();
+                let error = match result {
+                    Ok(handoff) if handoff.request == pending.request => {
+                        self.view_handoff(pending.key, source, handoff.id.clone(), cx);
+                        return;
+                    }
+                    Ok(_) => "Workbench returned a different task. Review the saved changes again."
+                        .into(),
+                    Err(error) => error,
+                };
+                self.dock.board.handoff.error = Some((source, error));
+            }
+            Change::Open(key, run) => {
+                let Some(task) = self.handoff_task(key) else {
+                    return;
+                };
+                let Some(last) = &self.dock.board.handoff.last_run else {
+                    return;
+                };
+                if last.source.key == key
+                    && task.id == last.source.item
+                    && last.run.as_ref() == Some(&run)
+                    && self.workbench_url() == last.source.endpoint
+                {
+                    self.view_handoff(key, task.id.clone(), run, cx);
+                }
             }
             Change::Opened(item, result) => {
                 if let Err(error) = result {

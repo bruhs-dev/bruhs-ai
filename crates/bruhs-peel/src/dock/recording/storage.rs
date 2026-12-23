@@ -22,7 +22,10 @@ pub(super) fn save(path: &Path, meeting: &Meeting) -> Result<(), SaveError> {
             let value = if let Some(raw) = records.get(&saved.id) {
                 let previous: Meeting =
                     serde_json::from_str(raw.get()).map_err(|_| SaveError::Conflict)?;
-                if previous.id != saved.id || previous.started_at_ms != saved.started_at_ms {
+                if previous.id != saved.id
+                    || previous.started_at_ms != saved.started_at_ms
+                    || previous.calendar_event_id != saved.calendar_event_id
+                {
                     return Err(SaveError::Conflict);
                 }
                 if previous.status != MeetingStatus::Live {
@@ -48,4 +51,51 @@ pub(super) fn save(path: &Path, meeting: &Meeting) -> Result<(), SaveError> {
         &mut false,
         || {},
     )
+}
+
+pub(super) fn matches_event(
+    path: &Path,
+    event: &bruhs_ui::calendar::PersistedCalendarEvent,
+    prefs: &bruhs_models::MeetingPrefs,
+) -> bool {
+    use bruhs_ui::calendar::PersistedCalendarEvent;
+    if bruhs_os::state_file::reject_non_file(path).is_err()
+        || bruhs_models::ids::validate_id(&event.id).is_err()
+    {
+        return false;
+    }
+    let Ok(text) = std::fs::read_to_string(path) else {
+        return false;
+    };
+    let Ok(root) = object(&text) else {
+        return false;
+    };
+    let Some(saved) = root
+        .get("meeting_prefs")
+        .and_then(|raw| serde_json::from_str::<bruhs_models::MeetingPrefs>(raw.get()).ok())
+    else {
+        return false;
+    };
+    if &saved != prefs {
+        return false;
+    }
+    let Some(events) = root
+        .get("calendar_events")
+        .and_then(|raw| serde_json::from_str::<Vec<PersistedCalendarEvent>>(raw.get()).ok())
+    else {
+        return false;
+    };
+    let mut found = events.iter().filter(|item| item.id == event.id);
+    let Some(current) = found.next() else {
+        return false;
+    };
+    found.next().is_none()
+        && current.title == event.title
+        && current.notes == event.notes
+        && current.color == event.color
+        && current.all_day == event.all_day
+        && current.start_at == event.start_at
+        && current.end_at == event.end_at
+        && current.start_at_ms == event.start_at_ms
+        && current.end_at_ms == event.end_at_ms
 }

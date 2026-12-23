@@ -71,6 +71,31 @@ pub(super) struct Drag {
 }
 
 impl<M: App> Session<M> {
+    fn drag_area(&self, key: Key) -> Option<&crate::ScrollArea> {
+        self.scroll_areas()
+            .iter()
+            .find(|a| a.key == key && a.horizontal())
+    }
+
+    fn drag_hit(&self, scroll: Option<Key>, bounds: Rect, x: f64, y: f64) -> Option<Rect> {
+        let Some(key) = scroll else {
+            return bounds.contains(x, y).then_some(bounds);
+        };
+        let viewport = self.drag_area(key)?.viewport;
+        if !viewport.contains(x, y) {
+            return None;
+        }
+        let left = viewport.x + bounds.x - self.scroll_offset(key).unwrap_or_default();
+        let top = viewport.y + bounds.y;
+        let rect = Rect {
+            x: left.max(viewport.x),
+            y: top.max(viewport.y),
+            width: (left + bounds.width).min(viewport.x + viewport.width) - left.max(viewport.x),
+            height: (top + bounds.height).min(viewport.y + viewport.height) - top.max(viewport.y),
+        };
+        rect.contains(x, y).then_some(rect)
+    }
+
     fn transferable(&self, key: Key) -> Option<(&Rows, &RowTransfer<M::Action>)> {
         let node = self.node(key)?;
         match &node.control {
@@ -78,7 +103,9 @@ impl<M: App> Session<M> {
                 rows,
                 transfer: Some(binding),
                 ..
-            } if node.scroll.is_none() => Some((rows, &**binding)),
+            } if node.scroll.is_none_or(|key| self.drag_area(key).is_some()) => {
+                Some((rows, &**binding))
+            }
             _ => None,
         }
     }
@@ -117,17 +144,12 @@ impl<M: App> Session<M> {
             .backgrounds
             .iter()
             .rev()
-            .filter(|b| b.scroll.is_none() && b.bounds.contains(x, y))
-            .find_map(|b| Some((b.drop_list?, b.bounds)))
+            .find_map(|b| Some((b.drop_list?, self.drag_hit(b.scroll, b.bounds, x, y)?)))
             .or_else(|| {
                 self.nodes
                     .iter()
-                    .find(|n| {
-                        n.scroll.is_none()
-                            && !matches!(n.control, Control::Group(_))
-                            && n.bounds.contains(x, y)
-                    })
-                    .map(|n| (n.key, n.bounds))
+                    .filter(|n| !matches!(n.control, Control::Group(_)))
+                    .find_map(|n| Some((n.key, self.drag_hit(n.scroll, n.bounds, x, y)?)))
             })?;
         let cross = self.transferable(drag.source)?.1.action.is_some();
         let binding = self.transferable(key)?.1;
@@ -197,12 +219,9 @@ impl<M: App> Session<M> {
             let Some((rows, binding)) = self.transferable(source) else {
                 return false;
             };
+            let node = self.node(source).expect("mounted transfer source");
             if rows.position(id).is_none()
-                || !self
-                    .node(source)
-                    .expect("mounted transfer source")
-                    .bounds
-                    .contains(x, y)
+                || self.drag_hit(node.scroll, node.bounds, x, y).is_none()
             {
                 return false;
             }

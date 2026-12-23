@@ -123,6 +123,7 @@ fn connected_inbox_file_chooser_and_remove_are_bound_to_their_original_editor() 
                 content.attachments.push("server".into());
                 vec![mail::Attachment {
                     id: "local".into(),
+                    uploaded: true,
                     name: "synthetic.txt".into(),
                     size: 7,
                 }]
@@ -187,6 +188,7 @@ fn connected_inbox_edit_during_an_upload_retry_keeps_the_acknowledged_attachment
         };
         let file = mail::Attachment {
             id: "local".into(),
+            uploaded: matches!(&request.operation, mail::Operation::Save { .. }),
             name: "sample.txt".into(),
             size: 12,
         };
@@ -271,4 +273,202 @@ fn connected_inbox_edit_during_an_upload_retry_keeps_the_acknowledged_attachment
     ui.poll_local(|| {});
     ui.poll_local(|| {});
     assert!(ui.node("mail-file-name").is_some());
+}
+
+#[test]
+fn connected_inbox_lists_each_attachment_with_its_own_state_and_guarded_removal() {
+    let removed = Rc::new(RefCell::new(Vec::new()));
+    let log = removed.clone();
+    let reply_to = move |r| {
+        let InboxRequest::Compose(request) = r else {
+            return answer(r);
+        };
+        let mail::Operation::Files {
+            client,
+            local,
+            reply,
+            mut content,
+            change,
+        } = request.operation
+        else {
+            panic!("Only an explicit attachment change was expected")
+        };
+        let mut files = vec![
+            mail::Attachment {
+                uploaded: false,
+                id: "local-1".into(),
+                name: "notes.txt".into(),
+                size: 1,
+            },
+            mail::Attachment {
+                uploaded: true,
+                id: "local-2".into(),
+                name: "notes.txt".into(),
+                size: 12,
+            },
+        ];
+        match change {
+            mail::FileChange::Add(paths) => {
+                assert_eq!(paths.len(), 2);
+                content.attachments.push("remote-2".into());
+            }
+            mail::FileChange::Remove(id) => {
+                log.borrow_mut().push(id.clone());
+                assert_eq!(id, "local-1");
+                files.remove(0);
+            }
+        }
+        InboxData {
+            compose: Some(Box::new(mail::Result {
+                draft: Some(mail::Draft {
+                    client,
+                    local: Some(local.unwrap_or_default() + 1),
+                    revision: 3,
+                    reply,
+                    content,
+                    dirty: files.len() == 2,
+                    pending: false,
+                    consumed: false,
+                    latest: None,
+                }),
+                files,
+                ..Default::default()
+            })),
+            ..Default::default()
+        }
+    };
+    let mut model = Sidebar::fixture();
+    model.dock.inbox.service = Some(InboxService::new(move |r| std::future::ready(reply_to(r))));
+    let mut ui = Session::with_scroll_areas(model, 1280., 760.);
+    launch(&mut ui);
+    assert!(ui.input("mail-new", Input::Activate));
+    assert!(ui.input("mail-attach", Input::Activate));
+    let pick = ui.take_file_prompt().unwrap();
+    assert!(ui.complete(
+        pick.finish(Ok(vec!["one/notes.txt".into(), "two/notes.txt".into()]))
+            .unwrap()
+    ));
+    ui.poll_local(|| {});
+    assert!(
+        ui.node("mail-file-name-2").is_some(),
+        "The composer hid all but one attachment in a pager"
+    );
+    for width in [1280., 410., 320.] {
+        ui.resize(width, 440.);
+        for (name, detail, remove, position, metadata) in [
+            (
+                "mail-file-name",
+                "mail-file-status",
+                "mail-file-remove",
+                "1 of 2",
+                "1 byte  Waiting to upload",
+            ),
+            (
+                "mail-file-name-2",
+                "mail-file-status-2",
+                "mail-file-remove-2",
+                "2 of 2",
+                "12 bytes  Uploaded",
+            ),
+        ] {
+            let filename = ui.node(name).unwrap();
+            assert_eq!(filename.control.name(), "notes.txt");
+            assert_eq!(filename.scroll, Some("mail-compose-scroll"));
+            let status = ui.node(detail).unwrap();
+            assert_eq!(status.control.name(), metadata);
+            let button = ui.node(remove).unwrap();
+            let label = button.control.accessibility_label().unwrap();
+            assert!(label.contains("notes.txt") && label.contains(position));
+            assert!(button.control.is_enabled());
+            assert!(filename.group.is_some());
+            assert_eq!(filename.group, status.group);
+            assert_eq!(filename.group, button.group);
+            assert!(button.bounds.height >= 28.);
+        }
+    }
+    let peel::Control::Button { action: stale, .. } =
+        &ui.node("mail-file-remove-2").unwrap().control
+    else {
+        panic!("Remove button")
+    };
+    let stale = stale.clone();
+    assert!(ui.input("mail-file-remove", Input::Activate));
+    ui.poll_local(|| {});
+    assert_eq!(
+        ui.node("mail-file-status").unwrap().control.name(),
+        "12 bytes  Uploaded"
+    );
+    assert!(ui.node("mail-file-name-2").is_none());
+    ui.dispatch(stale);
+    assert_eq!(&*removed.borrow(), &["local-1"]);
+}
+
+#[test]
+fn connected_inbox_unresolved_send_locks_every_attachment_and_keeps_status_visible() {
+    let mut ui = desktop(|r| {
+        let InboxRequest::Compose(request) = r else {
+            return answer(r);
+        };
+        let result = match request.operation {
+            mail::Operation::List { .. } => mail::Result {
+                drafts: Some(mail::Listing {
+                    page: 0,
+                    revision: None,
+                    more: false,
+                    rows: vec![mail::PageRow {
+                        client: "locked".into(),
+                        recipients: String::new(),
+                        subject: "Locked".into(),
+                        pending: true,
+                        device: true,
+                    }],
+                }),
+                ..Default::default()
+            },
+            mail::Operation::Open(client) => mail::Result {
+                draft: Some(mail::Draft {
+                    client,
+                    local: Some(1),
+                    revision: 1,
+                    content: Default::default(),
+                    dirty: true,
+                    reply: None,
+                    pending: true,
+                    consumed: false,
+                    latest: None,
+                }),
+                files: (1..=20)
+                    .map(|n| mail::Attachment {
+                        uploaded: false,
+                        id: n.to_string(),
+                        name: format!("local {n}.txt"),
+                        size: 0,
+                    })
+                    .collect(),
+                ..Default::default()
+            },
+            _ => panic!("A pending operation must not change attachments or send"),
+        };
+        InboxData {
+            compose: Some(Box::new(result)),
+            ..Default::default()
+        }
+    });
+    launch(&mut ui);
+    for key in ["mail-drafts", "mail-draft-list"] {
+        assert!(ui.input(key, Input::Activate));
+        ui.poll_local(|| {});
+    }
+    assert_eq!(ui.take_focus(), Some("mail-check-send"));
+    assert!(
+        ui.node("mail-file-status-20").is_some(),
+        "The last pending file had no visible upload state"
+    );
+    for key in ["mail-file-remove", "mail-file-remove-20"] {
+        assert!(!ui.node(key).unwrap().control.is_enabled());
+        assert!(!ui.input(key, Input::Activate));
+    }
+    for key in ["mail-attach", "mail-send", "mail-review", "mail-write-body"] {
+        assert!(ui.node(key).is_none());
+    }
 }

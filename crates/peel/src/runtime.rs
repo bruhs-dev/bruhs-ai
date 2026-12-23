@@ -132,9 +132,9 @@ pub trait App: 'static {
     /// Reserve this much space at the leading edge of the first row.
     /// The host releases the space while the window is in full screen.
     fn set_title_bar_inset(&mut self, _leading: u16) {}
-    /// Keep one desktop editor alive while navigating to another page.
-    /// Return its key and document ID only while absent. The editor retains
-    /// selection and undo history, but receives no input on the other page.
+    /// Preserve selection and undo by returning the editor key and document ID
+    /// only while hidden. A second key can suspend a nested editor while the
+    /// first remains covered. Neither editor receives input while hidden.
     fn suspended_editor(&self) -> Option<(Key, u64)> {
         None
     }
@@ -288,6 +288,15 @@ pub trait App: 'static {
     fn dialog_row(&self) -> Option<(Key, u64)> {
         None
     }
+    /// Opt a button popover into reflow of its covered view on window resize.
+    /// Return the unique binding of its opener, preparing it for reveal if needed.
+    fn dialog_anchor(&mut self) -> Option<crate::ButtonBinding> {
+        None
+    }
+
+    /// Update a popover from its opener in the new layout, or detach it if absent.
+    fn reanchor_dialog(&mut self, _opener: Option<(Key, Rect)>) {}
+
     fn view(&self) -> View<Self::Action>;
     /// Override for responsive layouts. Bounds exclude platform insets.
     fn view_for(&self, _bounds: Rect) -> View<Self::Action> {
@@ -606,7 +615,7 @@ pub struct Session<M: App> {
     positions: HashMap<Key, usize>,
     backgrounds: Vec<crate::Background>,
     scrolls: Option<Vec<crate::ScrollArea>>,
-    scroll_offsets: HashMap<Key, f64>,
+    scroll_offsets: HashMap<Key, (bool, f64)>,
     bounds: Rect,
     context: Context<M::Action>,
     revision: u64,
@@ -620,76 +629,14 @@ pub struct Session<M: App> {
     feature = "native",
     any(target_os = "macos", target_os = "linux", target_os = "windows")
 ))]
-pub(crate) struct SuspendedEditors<T> {
-    page: Option<(Key, u64, T)>,
-    dialog: Option<(Key, u64, T)>,
-}
-
+mod suspended;
 #[cfg(all(
     feature = "native",
     any(target_os = "macos", target_os = "linux", target_os = "windows")
 ))]
-impl<T> Default for SuspendedEditors<T> {
-    fn default() -> Self {
-        Self {
-            page: None,
-            dialog: None,
-        }
-    }
-}
+pub(crate) use suspended::SuspendedEditors;
 
 impl<M: App> Session<M> {
-    #[cfg(all(
-        feature = "native",
-        any(target_os = "macos", target_os = "linux", target_os = "windows")
-    ))]
-    pub(crate) fn sync_suspended_editor<T>(
-        &self,
-        editors: &mut SuspendedEditors<T>,
-        mounted: &mut HashMap<Key, T>,
-        editor_id: impl Fn(&T) -> Option<u64>,
-        detach: impl Fn(&T),
-        attach: impl Fn(&mut T),
-    ) {
-        let (slot, requested) = if self.dialog_bounds().is_some() {
-            let mut hidden = mounted.iter().filter_map(|(&key, control)| {
-                let id = editor_id(control)?;
-                self.node(key).is_none().then_some((key, id))
-            });
-            let requested = match (hidden.next(), hidden.next()) {
-                (Some(only), None) => Some(only),
-                _ => editors.dialog.as_ref().map(|(key, id, _)| (*key, *id)),
-            };
-            (&mut editors.dialog, requested)
-        } else {
-            editors.dialog = None;
-            (&mut editors.page, self.model().suspended_editor())
-        };
-        if let Some((key, id, mut control)) = slot.take() {
-            if requested == Some((key, id)) && self.node(key).is_none() {
-                *slot = Some((key, id, control));
-                return;
-            }
-            let returning = matches!(
-                self.node(key).map(|n| &n.control),
-                Some(Control::Editor { document_id, .. }) if *document_id == id
-            );
-            if returning {
-                mounted.entry(key).or_insert_with(|| {
-                    attach(&mut control);
-                    control
-                });
-            }
-        }
-        if let Some((key, id)) = requested {
-            if self.node(key).is_none() && mounted.get(key).and_then(editor_id) == Some(id) {
-                let editor = mounted.remove(key).expect("matched editor");
-                detach(&editor);
-                *slot = Some((key, id, editor));
-            }
-        }
-    }
-
     pub fn new(model: M, width: f64, height: f64) -> Self {
         let title_bar = if cfg!(target_os = "macos") {
             model.title_bar()
@@ -709,24 +656,25 @@ impl<M: App> Session<M> {
     }
 
     /// Record a host's native scroll position for an area, in points from
-    /// the top of its content. Buttons inside a reported area then carry
+    /// its leading edge (left or top). Buttons inside a reported area carry
     /// window anchors. Unknown keys are ignored.
     pub fn set_scroll_offset(&mut self, key: &str, offset: f64) {
         let Some(area) = self.scroll_areas().iter().find(|area| area.key == key) else {
             return;
         };
-        let limit = (area.content_height - area.viewport.height).max(0.);
+        let limit = area.limit();
         let offset = if offset.is_finite() {
             offset.clamp(0., limit)
         } else {
             0.
         };
-        self.scroll_offsets.insert(area.key, offset);
+        self.scroll_offsets
+            .insert(area.key, (area.horizontal(), offset));
     }
 
     /// The last scroll position a host reported for an area.
     pub fn scroll_offset(&self, key: &str) -> Option<f64> {
-        self.scroll_offsets.get(key).copied()
+        self.scroll_offsets.get(key).map(|(_, offset)| *offset)
     }
 
     fn window_rect(&self, scroll: Option<Key>, bounds: Rect) -> Option<Rect> {
@@ -736,8 +684,8 @@ impl<M: App> Session<M> {
         let area = self.scroll_areas().iter().find(|area| area.key == key)?;
         let offset = self.scroll_offset(key)?;
         Some(Rect {
-            x: area.viewport.x + bounds.x,
-            y: area.viewport.y + bounds.y - offset,
+            x: area.viewport.x + bounds.x - if area.horizontal() { offset } else { 0. },
+            y: area.viewport.y + bounds.y - if area.horizontal() { 0. } else { offset },
             ..bounds
         })
     }
@@ -927,22 +875,8 @@ impl<M: App> Session<M> {
     /// Apply size and presentation changes together, including transitions
     /// between equal-sized windowed and full-screen content areas.
     pub fn resize_window(&mut self, width: f64, height: f64, full_screen: bool) {
-        let bounds = Rect {
-            width: width.max(0.),
-            height: height.max(0.),
-            ..Rect::default()
-        };
-        let transition = full_screen != self.full_screen;
-        self.full_screen = full_screen;
-        if transition {
-            if let Some(bar) = self.title_bar {
-                self.model
-                    .set_title_bar_inset(if full_screen { 0 } else { bar.leading });
-            }
-        }
-        if bounds != self.bounds || (transition && self.title_bar.is_some()) {
-            self.bounds = bounds;
-            self.commit();
+        if let Some(anchor) = self.begin_resize(width, height, full_screen) {
+            self.finish_resize(&anchor);
         }
     }
 

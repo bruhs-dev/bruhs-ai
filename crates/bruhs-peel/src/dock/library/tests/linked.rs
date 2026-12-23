@@ -79,7 +79,37 @@ fn fixture(path: &Path) {
     fs::write(path, bytes).unwrap();
 }
 
+pub(super) const DOCUMENT: Key = if cfg!(target_os = "macos") {
+    "knowledge-title"
+} else {
+    "knowledge-detail"
+};
+pub(super) const CLOSE: Key = if cfg!(target_os = "macos") {
+    "knowledge-back"
+} else {
+    "knowledge-cancel"
+};
+pub(super) const DISCARDED: Key = if cfg!(target_os = "macos") {
+    "knowledge-list"
+} else {
+    DOCUMENT
+};
+pub(super) fn edit_document(ui: &mut Session<Sidebar>) {
+    if cfg!(target_os = "macos") {
+        assert!(ui.node("knowledge-body").is_some());
+        assert!(ui.dialog_bounds().is_none());
+    } else {
+        assert!(ui.input("knowledge-edit", Input::Activate));
+    }
+}
+
 fn detail(ui: &Session<Links>, key: Key, phrase: &str) {
+    if cfg!(target_os = "macos") && key == DOCUMENT {
+        assert!(
+            matches!(&ui.node("knowledge-body").unwrap().control,Control::Editor{value,..} if value.contains(phrase))
+        );
+        return;
+    }
     let Control::Document { text, .. } = &ui.node(key).unwrap().control else {
         panic!("Expected a selectable detail");
     };
@@ -95,7 +125,7 @@ fn cold_links_find_later_pages_and_warm_links_reset_excluding_filters() {
     for (id, key, phrase, back, search) in [
         (
             5,
-            "knowledge-detail",
+            DOCUMENT,
             "Full detail",
             "knowledge-back",
             "knowledge-search",
@@ -144,13 +174,13 @@ fn missing_documents_do_not_fall_back_to_sources_and_retry_after_read_failure() 
     assert!(ui.input("library-reload", Input::Activate));
     load(&mut ui);
     assert!(ui.node("library-error").is_some());
-    assert!(ui.node("knowledge-detail").is_none());
+    assert!(ui.node(DOCUMENT).is_none());
     assert_eq!(ui.take_focus(), Some("library-reload"));
     fixture(&path);
     assert!(ui.input("library-reload", Input::Activate));
     load(&mut ui);
-    assert_eq!(ui.take_focus(), Some("knowledge-detail"));
-    detail(&ui, "knowledge-detail", "Full detail");
+    assert_eq!(ui.take_focus(), Some(DOCUMENT));
+    detail(&ui, DOCUMENT, "Full detail");
 }
 
 #[test]

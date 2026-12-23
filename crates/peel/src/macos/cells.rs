@@ -35,6 +35,9 @@ pub(super) fn render(
     palette: Option<crate::CheckStyle>,
 ) -> Option<Retained<NSView>> {
     let key = match (item.checked, palette) {
+        (Some(_), Some(_)) if item.switch => {
+            objc2_foundation::ns_string!("PeelStyledSwitchTemplate")
+        }
         (Some(_), Some(_)) => objc2_foundation::ns_string!("PeelStyledCheckTemplate"),
         (Some(_), None) => objc2_foundation::ns_string!("PeelCheckTemplate"),
         _ if item.cell_commands.is_some() => objc2_foundation::ns_string!("PeelTemplateButtons"),
@@ -81,7 +84,7 @@ pub(super) fn render(
             let view: Retained<Cell> = msg_send![super(Cell::alloc(mtm).set_ivars(RefCell::default())),initWithFrame:frame];
             view.setIdentifier(Some(key));
             if item.checked.is_some() {
-                view.addSubview(&target.make_check(palette, false));
+                view.addSubview(&target.make_check(palette, item.switch));
             } else {
                 view.setAccessibilityElement(true);
                 view.setAccessibilityRole(Some(NSAccessibilityStaticTextRole));
@@ -90,7 +93,10 @@ pub(super) fn render(
         }
     };
     cell.setFrame(frame);
-    cell.setAccessibilityLabel(Some(&NSString::from_str(&item.display_text(", "))));
+    if !item.switch {
+        cell.setAccessibilityLabel(Some(&NSString::from_str(&item.display_text(", "))));
+    }
+    let mut content_end = left + span;
     let mut old = cell.subviews().to_vec().into_iter();
     let inset = if let Some(value) = item.checked {
         let check = old
@@ -99,17 +105,24 @@ pub(super) fn render(
             .downcast::<NSButton>()
             .expect("checkbox");
         Target::sync_check(&check, cell.bounds(), item, value, palette);
-        if item.check_label.is_none() && !rows.plain_checks() {
+        if item.switch {
+            Target::switch_accessibility(&cell, &check, item);
+        } else if item.check_label.is_none() && !rows.plain_checks() {
             check.setAccessibilityLabel(cell.accessibilityLabel().as_deref());
         }
-        super::rows::LEADING + super::rows::CHECK + f64::from(item.indent)
+        if item.switch && palette.is_some() {
+            content_end = content_end.min(check.frame().origin.x - 6.);
+            0.
+        } else {
+            super::rows::LEADING + super::rows::CHECK + f64::from(item.indent)
+        }
     } else {
         0.
     };
     let (left, span) = if shell.is_some() {
         (0., frame.size.width)
     } else {
-        (left, span)
+        (left, content_end - left)
     };
     let bounds = crate::Rect {
         x: left + inset,
@@ -252,7 +265,13 @@ fn populate(
                 .max(1);
             label.setUsesSingleLineMode(lines == 1);
             label.setMaximumNumberOfLines(isize::from(lines));
-            label.setLineBreakMode(NSLineBreakMode::ByTruncatingTail);
+            label.setLineBreakMode(
+                if lines > 1 && hints.as_ref().is_some_and(|s| s.wrap_label) {
+                    NSLineBreakMode::ByWordWrapping
+                } else {
+                    NSLineBreakMode::ByTruncatingTail
+                },
+            );
             label.setAlignment(if hints.as_ref().is_some_and(|s| s.centered) {
                 NSTextAlignment::Center
             } else if hints.as_ref().is_some_and(|s| s.trailing) {

@@ -269,3 +269,55 @@ fn speaker_runs_keep_every_timestamp_and_place_confidence_outside_the_search_res
         "next steps"
     );
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn transcript_passage_wraps_exact_speaker_segment_after_unicode_search_and_rename() {
+    let root = bruhs_os::temp::tempdir().unwrap();
+    let path = root.path().join("workspace.json");
+    let mut data = fixture(&path);
+    data["meeting_cache"]["records"]["m"]["title"] = json!("🍊 Team");
+    data["meeting_cache"]["transcripts"]["m"][0]["text"] = json!("🍊 Review changes first");
+    data["meeting_cache"]["transcripts"]["m"][0]["speaker_confidence"] = json!(0.75);
+    write(&path, &data);
+    let mut ui = open(&path, Some(Arc::new(Host::default())), true);
+    assert!(ui.input("meeting-find", Input::Edit("changes".into())));
+    let verify = |ui: &Session<Sidebar>, who: &str| {
+        let Control::Document { style, text, .. } = &ui.node("meeting-transcript").unwrap().control
+        else {
+            panic!()
+        };
+        let style = style.as_ref().unwrap();
+        let span = style.search_passage.as_ref().unwrap();
+        let units: Vec<_> = text.text().encode_utf16().collect();
+        assert_eq!(
+            String::from_utf16(&units[span.range.clone()]).unwrap(),
+            "0:00  🍊 Review changes first  ·  75% speaker match"
+        );
+        let matched = style.search_match.as_ref().unwrap();
+        assert_eq!(
+            text.text()
+                .chars()
+                .skip(matched.start)
+                .take(matched.len())
+                .collect::<String>(),
+            "changes"
+        );
+        assert_eq!(
+            ui.node("meeting-find-position").unwrap().control.name(),
+            format!("0:00 · {who}")
+        );
+    };
+    verify(&ui, "Taylor");
+    choose(&mut ui, 0);
+    assert!(ui.input(NAME, Input::Edit("Ren 🍊".into())));
+    assert!(ui.input(NAME, Input::Activate));
+    complete(&mut ui);
+    ui.resize(390., 570.);
+    verify(&ui, "Ren 🍊");
+    assert!(ui.input("meeting-find-clear", Input::Activate));
+    let Control::Document { style, .. } = &ui.node("meeting-transcript").unwrap().control else {
+        panic!()
+    };
+    assert!(style.as_ref().unwrap().search_passage.is_none());
+}

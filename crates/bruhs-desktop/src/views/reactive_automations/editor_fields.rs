@@ -10,35 +10,9 @@ pub(super) fn local_zone() -> String {
     bruhs_core::reactive::clock::local_zone_name()
 }
 
-/// `"08:00, 12:30"` → `["08:00", "12:30"]`; blanks between commas are ignored.
-pub(super) fn parse_times(text: &str) -> Vec<String> {
-    text.split(',')
-        .map(str::trim)
-        .filter(|time| !time.is_empty())
-        .map(str::to_string)
-        .collect()
-}
-
-/// Build a calendar source, or the shape error the owner should see.
-pub(super) fn calendar_kind(
-    times: &str,
-    weekdays: &[u8],
-    time_zone: &str,
-) -> Result<SourceKind, String> {
-    let times = parse_times(times);
-    let mut weekdays = weekdays.to_vec();
-    weekdays.sort_unstable();
-    weekdays.dedup();
-    let time_zone = time_zone.trim();
-    if let Some(error) = calendar_shape_error(&times, &weekdays, time_zone) {
-        return Err(error);
-    }
-    Ok(SourceKind::Calendar {
-        times,
-        weekdays,
-        time_zone: time_zone.to_string(),
-    })
-}
+pub(super) use bruhs_ui::calendar::schedule::calendar_kind;
+#[cfg(test)]
+use bruhs_ui::calendar::schedule::parse_times;
 
 pub(super) fn toggle_weekday(weekdays: &mut Vec<u8>, day: u8) {
     if let Some(index) = weekdays.iter().position(|selected| *selected == day) {

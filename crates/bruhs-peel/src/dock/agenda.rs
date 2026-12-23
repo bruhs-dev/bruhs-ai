@@ -9,11 +9,14 @@ use bruhs_ui::calendar::{
 use std::{collections::HashSet, sync::Arc};
 mod booking;
 mod card;
+mod conflicts;
 mod day_plan;
 mod editor;
+use editor::Form;
 mod folders;
 pub(super) mod history;
 mod notes;
+mod picker;
 pub(crate) use day_plan::DayPlanReceipt;
 mod scheduling;
 mod style;
@@ -27,6 +30,7 @@ const STORED: &str = "%Y-%m-%dT%H:%M:%S";
 pub(crate) enum Edit {
     DayPlan(day_plan::Command),
     Booking(booking::Command),
+    Conflict(conflicts::Command),
     Calendar,
     Meetings,
     Folder(folders::Command),
@@ -57,7 +61,9 @@ pub(crate) enum Edit {
     MoreOptions,
     Search(String),
     Open(u64),
-    Block(u64, Key),
+    Block(u64, Key, peel::ButtonBinding),
+    GridList(Key),
+    MonthCreate(Date, Key),
     Card(u64, card::Command),
     New,
     Title(String),
@@ -66,30 +72,13 @@ pub(crate) enum Edit {
     End(String),
     AllDay,
     Color(&'static str),
+    Colors,
+    Picker(picker::Command),
     Save,
     Delete,
     Confirm,
     Cancel,
 }
-impl Sidebar {
-    pub(crate) fn calendar_keys_live(&self) -> bool {
-        self.dock.page == Page::Calendar && !self.dock.agenda.links.visiting()
-    }
-
-    pub(crate) fn calendar_key(command: &str) -> Option<Action> {
-        Some(edit(match command {
-            "calendar.today" => Edit::Today,
-            "calendar.next" => Edit::Shift(1),
-            "calendar.previous" => Edit::Shift(-1),
-            "calendar.view.day" => Edit::Mode(Mode::Day),
-            "calendar.view.week" => Edit::Mode(Mode::Week),
-            "calendar.view.month" => Edit::Mode(Mode::Month),
-            "calendar.newEvent" => Edit::New,
-            _ => return None,
-        }))
-    }
-}
-
 fn edit(e: Edit) -> Action {
     action(Event::Agenda(e))
 }
@@ -119,6 +108,8 @@ pub(crate) struct Agenda {
     reveal_hour: Option<u32>,
     grid_binding: peel::ButtonBinding,
     blocks: Arc<time_grid::Schedule>,
+    grid_list: Option<Key>,
+    grid_return: Option<Key>,
     browsing: Option<Date>,
     pub(crate) rail_hidden: bool,
     pub(crate) drawer: bool,
@@ -128,6 +119,8 @@ pub(crate) struct Agenda {
     #[cfg(any(test, feature = "test-support"))]
     pub(crate) test_now: Option<EpochMs>,
     rail: scheduling::Rail,
+    review: usize,
+    review_binding: peel::ButtonBinding,
     links: booking::Links,
     query: String,
     rows: Rows,
@@ -159,6 +152,8 @@ impl Default for Agenda {
             reveal_hour: None,
             grid_binding: Default::default(),
             blocks: Arc::default(),
+            grid_list: None,
+            grid_return: None,
             browsing: None,
             rail_hidden: false,
             drawer: false,
@@ -176,6 +171,8 @@ impl Default for Agenda {
                 EpochMs::new(ms).expect("planning instant")
             }),
             rail: Default::default(),
+            review: 0,
+            review_binding: Default::default(),
             links: Default::default(),
             query: String::new(),
             rows: Rows::default(),
@@ -190,27 +187,8 @@ impl Default for Agenda {
     }
 }
 
-fn wall(ms: i64) -> Option<DateTime> {
-    cal::wall_clock_from_instant(ms, offset)
-}
-fn instant(dt: DateTime) -> i64 {
-    cal::instant_from_wall_clock(dt, offset)
-}
-
-fn instants(a: &Appointment) -> Option<(i64, i64)> {
-    let (s, e) = match a.start_at_ms.zip(a.end_at_ms) {
-        Some(pair) => pair,
-        None => (
-            instant(DateTime::parse(&a.start_at, STORED).ok()?),
-            instant(DateTime::parse(&a.end_at, STORED).ok()?),
-        ),
-    };
-    (e > s).then_some((s, e))
-}
-fn times(a: &Appointment) -> Option<(DateTime, DateTime)> {
-    let (s, e) = instants(a)?;
-    Some((wall(s)?, wall(e)?))
-}
+mod time;
+use time::{instant, instants, times, wall};
 
 struct EventForm {
     quick: Option<Rect>,
@@ -220,93 +198,21 @@ struct EventForm {
     end: String,
     existing: bool,
     original_all_day: bool,
+    colors: bool,
+    picker: Option<Box<picker::Picker>>,
     read_only: bool,
-}
-
-impl EventForm {
-    fn new(anchor: Date) -> Self {
-        let current = cal::now();
-        let start = if anchor == current.date() {
-            cal::default_event_start(current)
-        } else {
-            cal::at_hour(anchor, 9)
-        };
-        Self::at(start)
-    }
-    fn at(start: DateTime) -> Self {
-        Self {
-            quick: None,
-            card: None,
-            event: Appointment {
-                id: Uuid::new_v4().to_string(),
-                color: Some("persimmon".into()),
-                ..Default::default()
-            },
-            start: cal::format_event_form_datetime(start),
-            end: cal::format_event_form_datetime(start + Span::hours(1)),
-            existing: false,
-            original_all_day: false,
-            read_only: false,
-        }
-    }
-    fn from(event: &Appointment, read_only: bool) -> Option<Self> {
-        let (start, end) = times(event)?;
-        Some(Self {
-            quick: None,
-            card: None,
-            event: event.clone(),
-            start: cal::format_event_form_datetime(start),
-            end: cal::format_event_form_datetime(end),
-            existing: true,
-            original_all_day: event.all_day,
-            read_only,
-        })
-    }
-    fn prepare(&self) -> Result<(Appointment, Date), &'static str> {
-        if self.read_only {
-            return Err("This event is read only.");
-        }
-        let mut a = self.event.clone();
-        a.title = a.title.trim().to_string();
-        if a.title.is_empty() {
-            return Err("Enter an event title.");
-        }
-        let parse = |s: &str| {
-            cal::parse_event_form_datetime(s)
-                .filter(|d| (1..=9998).contains(&d.date().year()))
-                .ok_or("Use a valid date and time in YYYY-MM-DDTHH:MM format.")
-        };
-        let start = parse(&self.start)?;
-        let end = if a.all_day { start } else { parse(&self.end)? };
-        let (start, end) = cal::normalize_event_form_times(start, end, a.all_day);
-        let original = times(&a).filter(|(s, e)| {
-            cal::format_event_form_datetime(*s) == self.start
-                && cal::format_event_form_datetime(*e) == self.end
-                && self.original_all_day == a.all_day
-        });
-        let (start, end) = original.unwrap_or((start, end));
-        if original.is_none() || a.start_at_ms.zip(a.end_at_ms).is_none() {
-            a.start_at_ms = Some(instant(start));
-            a.end_at_ms = Some(instant(end));
-        }
-        let (start, end) = times(&a).ok_or("Choose an end after the start.")?;
-        a.start_at = start.format(STORED).to_string();
-        a.end_at = end.format(STORED).to_string();
-        Ok((a, start.date()))
-    }
-}
-
-enum Form {
-    Event(EventForm),
-    Note(MeetingNoteDraft),
 }
 
 impl Agenda {
     pub fn editing(&self) -> bool {
-        self.form.is_some() || self.drawer || self.folder_open() || self.meeting_modal()
+        self.grid_list.is_some()
+            || (self.form.is_some() && !self.inline_note())
+            || self.drawer
+            || self.folder_open()
+            || self.meeting_modal()
     }
     pub(crate) fn leave_history(&mut self, cx: &mut Context<Action>) {
-        self.link.clear(cx);
+        self.leave_note(cx);
         self.history.clear(cx)
     }
     pub fn load_provider(&mut self, events: Vec<CalendarEvent>) {
@@ -364,15 +270,9 @@ impl Agenda {
             self.provider.push(a);
         }
     }
-    fn range(&self) -> (Date, i64) {
-        match self.mode {
-            Mode::Month => (cal::month_grid_start(self.anchor), 42),
-            Mode::Week => (cal::week_start(self.anchor), 7),
-            Mode::Day => (self.anchor, 1),
-        }
-    }
     pub(super) fn refresh(&mut self, meetings: bool, items: &[Arc<Task>]) {
         self.grid_binding = Default::default();
+        self.review_binding = Default::default();
         if meetings || self.mode == Mode::Month {
             self.time_offset = None;
             self.reveal_hour = None;
@@ -482,7 +382,7 @@ impl Agenda {
             row.id = id;
         }
         self.rows = Rows::new(rows).expect("unique agenda keys");
-        self.rebuild_blocks(meetings);
+        self.rebuild_blocks(meetings, items);
     }
 
     fn retime(
@@ -540,13 +440,11 @@ impl Sidebar {
         if self.dock.open() {
             return Err("Finish the current edit before opening a meeting note.".into());
         }
-        let note = MeetingNote::find_unique(&self.dock.agenda.notes, id)
-            .map_err(|error| error.to_string())?;
-        let draft = MeetingNoteDraft::edit(note);
+        MeetingNote::find_unique(&self.dock.agenda.notes, id).map_err(|error| error.to_string())?;
         self.dock.agenda.query.clear();
+        self.dock.agenda.leave_folder();
         self.enter_agenda(true, cx);
-        self.dock.agenda.begin(Form::Note(draft), cx);
-        self.inspect_note(cx);
+        self.open_note(id, cx);
         Ok(())
     }
 
@@ -562,7 +460,7 @@ impl Sidebar {
             Page::Calendar
         };
         self.dock.agenda.refresh(meetings, &self.dock.board.items);
-        if !meetings {
+        if !meetings && !self.dock.search.inspecting() {
             self.dock.inbox.refresh(false, cx);
         }
         cx.focus("agenda-new");
@@ -583,6 +481,9 @@ impl Sidebar {
         }
         let meetings = self.dock.page == Page::Meetings;
         let a = &mut self.dock.agenda;
+        if a.grid_list.is_some() || matches!(cmd, Edit::GridList(_) | Edit::MonthCreate(_, _)) {
+            return self.grid_command(cmd, cx);
+        }
         if let Edit::Link(command) = cmd {
             if meetings {
                 self.note_link(command, cx);
@@ -619,11 +520,15 @@ impl Sidebar {
         if a.links.visiting() {
             return;
         }
+        a.dismiss_note_navigation(&cmd, cx);
         if a.form.is_some() {
             self.update_form(cmd, meetings, cx);
             return;
         }
         match cmd {
+            Edit::Conflict(command) if !meetings && (a.drawer || !a.rail_hidden) => {
+                return self.resolve_invitation(command, cx)
+            }
             Edit::Retime(key, start, end, offset)
                 if !meetings && !a.drawer && a.mode != Mode::Month =>
             {
@@ -665,6 +570,7 @@ impl Sidebar {
                 });
                 return;
             }
+            Edit::New if meetings && a.retained_note() => return self.resume_note(cx),
             Edit::New => {
                 a.history.clear(cx);
                 let form = if meetings {
@@ -685,16 +591,17 @@ impl Sidebar {
                 if matches.next().is_some() {
                     return;
                 }
-                let Some(form) = EventForm::from(event, read_only) else {
+                let Some(mut form) = EventForm::from(event, read_only) else {
                     return;
                 };
+                form.bind(a, &self.dock.board.items, None, None);
                 a.anchor = times(event).expect("validated event").0.date();
                 a.begin(Form::Event(form), cx);
                 return;
             }
             Edit::Open(key) => return self.open_agenda_row(key, None, meetings, cx),
-            Edit::Block(key, origin) if !meetings && !a.drawer => {
-                return self.open_agenda_row(key, Some(origin), false, cx);
+            Edit::Block(key, origin, binding) if !meetings && !a.drawer => {
+                return self.open_agenda_row(key, Some((origin, binding)), false, cx);
             }
             Edit::Browse(delta) => {
                 let month = cal::shift_month(a.browsing.unwrap_or(a.anchor), delta);
@@ -708,6 +615,7 @@ impl Sidebar {
                 a.browsing = None;
             }
             Edit::Drawer(show) if !meetings => {
+                a.review_binding = Default::default();
                 a.drawer = show;
                 cx.focus(if show {
                     "calendar-drawer-close"
@@ -718,6 +626,7 @@ impl Sidebar {
             }
             Edit::Rail => {
                 a.drawer = false;
+                a.review_binding = Default::default();
                 a.rail_hidden = !a.rail_hidden;
                 if let Some(copy) = &mut self.workspace_copy {
                     copy.save_calendar_rail(a.rail_hidden, cx);

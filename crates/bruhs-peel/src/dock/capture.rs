@@ -7,6 +7,7 @@ use std::{
 };
 
 mod store;
+pub(super) use store::contact;
 mod view;
 
 const TEXT: Key = "capture-text";
@@ -26,18 +27,22 @@ pub(crate) enum Receipt {
     Task(Arc<Task>),
     Event(Appointment),
     Saved(Kind),
+    Revised,
 }
 
 struct Submission {
     path: PathBuf,
     record: CaptureRecord,
+    original: Option<CaptureRecord>,
     result: OnceLock<Result<Arc<Receipt>, &'static str>>,
 }
 
 impl Submission {
     fn finish(&self) -> Result<Arc<Receipt>, &'static str> {
         self.result
-            .get_or_init(|| store::save(&self.path, self.record.clone()).map(Arc::new))
+            .get_or_init(|| {
+                store::save(&self.path, self.record.clone(), self.original.as_ref()).map(Arc::new)
+            })
             .clone()
     }
 }
@@ -56,6 +61,7 @@ pub(super) struct Form {
     id: u64,
     origin: Key,
     kind: Kind,
+    original: Option<super::search::SavedCapture>,
     text: String,
     pending: Option<Arc<Submission>>,
     error: Option<&'static str>,
@@ -80,22 +86,33 @@ impl Sidebar {
         edit(Edit::Open(focus.unwrap_or(self.dock.page.focus())))
     }
 
+    pub(super) fn open_capture_form(
+        &mut self,
+        origin: Key,
+        original: Option<super::search::SavedCapture>,
+        cx: &mut Context<Action>,
+    ) {
+        if !self.can_capture() {
+            return;
+        }
+        self.dock.capture_id += 1;
+        self.dock.capture = Some(Form {
+            id: self.dock.capture_id,
+            origin,
+            kind: original.as_ref().map_or(Kind::Task, |t| t.record.kind),
+            text: original
+                .as_ref()
+                .map_or_else(String::new, |t| t.record.content()),
+            original,
+            pending: None,
+            error: None,
+        });
+        cx.focus(TEXT);
+    }
+
     pub(super) fn capture_event(&mut self, command: Edit, cx: &mut Context<Action>) {
         if let Edit::Open(origin) = command {
-            if !self.can_capture() {
-                return;
-            }
-            self.dock.capture_id += 1;
-            self.dock.capture = Some(Form {
-                id: self.dock.capture_id,
-                origin,
-                kind: Kind::Task,
-                text: String::new(),
-                pending: None,
-                error: None,
-            });
-            cx.focus(TEXT);
-            return;
+            return self.open_capture_form(origin, None, cx);
         }
         let Some(form) = self.dock.capture.as_mut() else {
             return;
@@ -122,6 +139,7 @@ impl Sidebar {
                 }
             }
             _ if form.pending.is_some() => {}
+            Edit::Kind(_) if form.original.is_some() => {}
             Edit::Kind(kind) => {
                 form.kind = kind;
                 form.error = None;
@@ -132,6 +150,15 @@ impl Sidebar {
                 form.error = None;
             }
             Edit::Save => {
+                if form
+                    .original
+                    .as_ref()
+                    .is_some_and(|t| self.dock.library.source.as_ref() != Some(&t.path))
+                {
+                    form.error = Some("The workspace changed. Copy your edits before closing.");
+                    cx.focus(TEXT);
+                    return;
+                }
                 let Some(path) = self.dock.library.source.clone() else {
                     return;
                 };
@@ -155,6 +182,7 @@ impl Sidebar {
                 let job = Arc::new(Submission {
                     path,
                     record,
+                    original: form.original.as_ref().map(|t| t.record.clone()),
                     result: OnceLock::new(),
                 });
                 let worker = job.clone();
@@ -189,7 +217,7 @@ impl Sidebar {
                 self.library_event(library::Edit::Reload, cx)
             }
             Receipt::Saved(Kind::MessageDraft) => self.local_captured(cx),
-            Receipt::Saved(_) => {}
+            Receipt::Saved(_) | Receipt::Revised => {}
         }
         if page.agenda() && matches!(receipt, Receipt::Task(_) | Receipt::Event(_)) {
             self.dock

@@ -16,7 +16,9 @@ const DAYS: [(&str, &str); 7] = [
     ("Sa", "Saturday"),
     ("Su", "Sunday"),
 ];
-pub(super) const MAX_EXACT_MS: u64 = (1 << 53) - 1;
+#[cfg(test)]
+use bruhs_ui::calendar::schedule::schedule_occurrence;
+pub(super) use bruhs_ui::calendar::schedule::{interval_milliseconds, MAX_EXACT_MS};
 
 /// Roving focus across the Days group. The schedule type is a segmented
 /// control that owns its own.
@@ -141,10 +143,7 @@ impl AutomationEditor {
     }
 
     pub(super) fn seed_once(&mut self, window: &mut Window, cx: &mut App) {
-        const HOUR: i64 = 3_600_000;
-        let now = bruhs_models::EpochMs::now().as_millis();
-        let next = bruhs_models::EpochMs::new(((now + HOUR - 1) / HOUR) * HOUR)
-            .expect("next hour on the system clock");
+        let next = bruhs_ui::calendar::schedule::next_hour();
         self.source.value.set_value(local_minute(next), window, cx);
         self.once_instant = Some(next);
     }
@@ -159,61 +158,8 @@ impl AutomationEditor {
                 }
             });
         };
-        let saved = self.once_instant.and_then(|at| {
-            bruhs_time::Timestamp::from_millis(at.as_millis()).map(|dt| (at, dt.to_local()))
-        });
-        // Compare wall-clock minutes so changing display format cannot lose
-        // the seconds or the UTC offset of an existing task.
-        if let Some((due_at, dt)) = saved {
-            if dt.date() == local.date()
-                && dt.hour() == local.hour()
-                && dt.minute() == local.minute()
-            {
-                return Ok(SourceKind::Once { due_at });
-            }
-        }
-        let saved_offset = saved.map(|(_, dt)| dt.offset());
-        let at = schedule_occurrence(bruhs_time::Zone::local().resolve(local), saved_offset)?;
-        let due_at = bruhs_models::EpochMs::new(at.as_millis()).map_err(|err| err.to_string())?;
-        Ok(SourceKind::Once { due_at })
+        bruhs_ui::calendar::schedule::once_at(local, self.once_instant)
     }
-}
-
-/// Match the saved UTC offset when editing within a repeated local hour.
-/// A fresh selection uses the first occurrence. Skipped wall times cannot run.
-fn schedule_occurrence(
-    occurrences: bruhs_time::Resolved<bruhs_time::Zoned>,
-    saved_offset: Option<bruhs_time::Offset>,
-) -> Result<bruhs_time::Zoned, &'static str> {
-    use bruhs_time::Resolved;
-    match occurrences {
-        Resolved::Single(time) => Ok(time),
-        Resolved::Ambiguous(a, b) => Ok([a, b]
-            .into_iter()
-            .find(|time| Some(time.offset()) == saved_offset)
-            .unwrap_or_else(|| a.min(b))),
-        Resolved::Gap => Err("The clock skips this local time. Choose an earlier or later time."),
-    }
-}
-
-pub(super) fn interval_milliseconds(text: &str, original: &SourceKind) -> Result<u64, String> {
-    if let SourceKind::Schedule { every_ms } = original {
-        if text.trim()
-            == (bruhs_models::num::ToFloatLossy::to_f64_lossy(*every_ms) / 60_000.).to_string()
-        {
-            return Ok(*every_ms);
-        }
-    }
-    let millis = text.trim().parse::<f64>().unwrap_or(f64::NAN) * 60_000.;
-    let millis = millis.round();
-    if !(60_000. ..=bruhs_models::num::ToFloatLossy::to_f64_lossy(MAX_EXACT_MS)).contains(&millis) {
-        return Err(
-            "Enter an interval of at least one minute within the supported clock range.".into(),
-        );
-    }
-    Ok(bruhs_models::num::ToIntSaturating::to_u64_saturating(
-        millis,
-    ))
 }
 
 impl ReactiveAutomations {

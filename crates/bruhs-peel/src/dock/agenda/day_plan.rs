@@ -73,7 +73,7 @@ fn appointment(event: CalendarEvent) -> Result<Appointment, Error> {
 }
 
 impl Agenda {
-    pub(super) fn planning_now(&self) -> EpochMs {
+    pub(in crate::dock) fn planning_now(&self) -> EpochMs {
         #[cfg(any(test, feature = "test-support"))]
         if let Some(now) = self.test_now {
             return now;

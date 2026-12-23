@@ -1,5 +1,11 @@
 //! Small string helpers.
 
+/// Whether a trimmed project icon consists of one portable emoji or symbol.
+pub fn project_symbol(value: &str) -> bool {
+    use unicode_segmentation::UnicodeSegmentation;
+    value.len() <= 64 && value.graphemes(true).count() == 1 && !value.chars().any(char::is_control)
+}
+
 /// Up to two initials from the checkout folder, independent of its display name.
 pub fn project_initials(path: &str, display_name: &str) -> String {
     use unicode_segmentation::UnicodeSegmentation;

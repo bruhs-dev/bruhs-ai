@@ -74,10 +74,17 @@ impl Sidebar {
     pub(super) fn calendar_panel(&self, bounds: Rect, height: f64) -> View<Action> {
         let a = &self.dock.agenda;
         if self.visible && bounds.width >= bruhs_models::logic::layout::SM_BREAKPOINT {
-            a.rail.view(a, height)
+            if let Some(review) = self.conflict_view() {
+                a.rail.full(a, None, Some(review))
+            } else {
+                a.rail.view(a, height)
+            }
         } else {
-            a.rail
-                .full(a, Some((a.mini_month(), self.calendar_sources(true))))
+            a.rail.full(
+                a,
+                Some((a.mini_month(), self.calendar_sources(true))),
+                self.conflict_view(),
+            )
         }
     }
 }

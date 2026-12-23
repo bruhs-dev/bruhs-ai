@@ -105,7 +105,7 @@ impl Session<'_> {
     }
 
     async fn shared(&self, path: &str) -> Result<Project, String> {
-        let (inventory, _, start) = self.inventory().await?;
+        let (inventory, _, start) = self.inventory(false).await?;
         if !start {
             return Err(DENIED.into());
         }

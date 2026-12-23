@@ -1,4 +1,5 @@
 use super::{Action, Context, Event, Sidebar};
+use crate::appearance;
 use bruhs_models::{
     coordination::linked_thread::{LinkedThread, LinkedThreadSummary},
     reactive::{LinkedThreadMessage, LinkedThreadPage, ScheduledThreadLink},
@@ -14,8 +15,11 @@ use std::{
 };
 
 mod project;
+mod transcript;
+mod workspace;
 pub use project::{Decision, Operation, Target, Update};
 mod reply;
+mod scheduled;
 pub use reply::Reply;
 
 const READ: &str = "linked-read";
@@ -77,6 +81,7 @@ impl Thread {
 }
 pub enum Request {
     Inventory,
+    ScheduledInventory,
     Open {
         path: String,
         thread: Thread,
@@ -93,12 +98,15 @@ pub enum Content {
 #[derive(Clone)]
 pub(crate) enum Change {
     Start,
+    Scheduled,
     Back,
     Refresh,
     Reconnect,
     Reply(reply::Edit),
     Project(project::Edit),
+    Link(transcript::Link),
     Choose(u64),
+    Switch(u64),
     Earlier,
     Loaded(Weak<()>, Result<Arc<Content>, String>),
 }
@@ -107,6 +115,9 @@ fn act(change: Change) -> Action {
 }
 pub(crate) fn start() -> Action {
     act(Change::Start)
+}
+pub(crate) fn scheduled() -> Action {
+    act(Change::Scheduled)
 }
 pub(crate) fn back() -> Action {
     act(Change::Back)
@@ -126,6 +137,7 @@ pub(crate) struct Page {
     level: Level,
     rows: Rows,
     first: u64,
+    scheduled: bool,
     projects: Vec<Project>,
     project: usize,
     thread: usize,
@@ -133,6 +145,7 @@ pub(crate) struct Page {
     before: Option<String>,
     seen_cursors: HashSet<String>,
     history: Option<TextSnapshot>,
+    transcript: Option<Box<transcript::Transcript>>,
     pending: Option<Arc<()>>,
     error: Option<String>,
     local_thread: u64,
@@ -172,6 +185,7 @@ fn shared_rows(rows: Vec<Item>) -> Rows {
 impl Page {
     fn new(
         sources: Arc<[Source]>,
+        scheduled: bool,
         local_thread: u64,
         host: &dyn crate::chat::devices::Host,
         cx: &mut Context<Action>,
@@ -190,6 +204,7 @@ impl Page {
             level: Level::Hosts,
             rows: Rows::default(),
             first: 0,
+            scheduled,
             projects: Vec::new(),
             project: 0,
             thread: 0,
@@ -197,6 +212,7 @@ impl Page {
             before: None,
             seen_cursors: HashSet::default(),
             history: None,
+            transcript: None,
             pending: None,
             error: None,
             local_thread,
@@ -204,8 +220,25 @@ impl Page {
         page.rebuild(cx);
         page
     }
+    fn scheduled_rows(&self) -> impl Iterator<Item = (usize, usize, &str, &str)> {
+        self.projects.iter().enumerate().flat_map(|(project, p)| {
+            p.threads.iter().enumerate().filter_map(move |(index, t)| {
+                let Thread::Scheduled { title, thread, .. } = t else {
+                    return None;
+                };
+                Some((project, index, title.as_str(), thread.title.as_str()))
+            })
+        })
+    }
     fn rebuild(&mut self, cx: &mut Context<Action>) {
-        self.first += self.rows.items().len() as u64 + 1;
+        if self.project_open() {
+            use std::sync::atomic::{AtomicU64, Ordering};
+            static NEXT: AtomicU64 = AtomicU64::new(1);
+            let count = self.projects[self.project].threads.len() as u64;
+            self.first = NEXT.fetch_add(count + 1, Ordering::Relaxed);
+        } else {
+            self.first += self.rows.items().len() as u64 + 1;
+        }
         let mut rows = Vec::new();
         match self.level {
             Level::Hosts => {
@@ -217,12 +250,20 @@ impl Page {
                     ));
                 }
             }
+            Level::Projects if self.scheduled => {
+                for (project, _, title, thread) in self.scheduled_rows() {
+                    let detail = format!("{} · {}", self.projects[project].title, thread);
+                    rows.push(item(self.first + rows.len() as u64, title, &detail));
+                }
+            }
             Level::Projects => {
                 for p in &self.projects {
                     rows.push(item(self.first + rows.len() as u64, &p.title, &p.path));
                 }
             }
-            Level::Threads => {
+            Level::Threads | Level::History
+                if matches!(self.level, Level::Threads) || self.project_open() =>
+            {
                 for thread in &self.projects[self.project].threads {
                     let detail = match thread {
                         Thread::Project(summary) => {
@@ -239,7 +280,7 @@ impl Page {
                     ));
                 }
             }
-            Level::History | Level::Confirm => {}
+            Level::Threads | Level::History | Level::Confirm => {}
         }
         self.rows = shared_rows(rows);
         cx.focus_first_available(vec![
@@ -253,9 +294,15 @@ impl Page {
     fn choosing_host(&self) -> bool {
         matches!(self.level, Level::Hosts) && self.sources.len() > 1
     }
-    pub(crate) fn view(&self) -> View<Action> {
+    pub(crate) fn view(&self, shortcut: bruhs_ui::input::SendShortcut) -> View<Action> {
         let host = &self.sources[self.source];
+        let shortcut = if self.project_target().is_some() {
+            shortcut
+        } else {
+            Default::default()
+        };
         let title = match self.level {
+            Level::Hosts if self.scheduled => "Shared task conversations",
             Level::Hosts => "Linked projects",
             Level::Confirm | Level::Projects => &host.title,
             Level::Threads => &self.projects[self.project].title,
@@ -309,7 +356,7 @@ impl Page {
                     } else {
                         "Read only"
                     };
-                    format!("{} · {access}", host.address)
+                    format!("{} · {} · {access}", host.title, host.address)
                 } else {
                     host.address.clone()
                 },
@@ -342,22 +389,12 @@ impl Page {
                     .enabled(!self.draft.sending()),
                 );
             }
-            controls.push(
-                document("linked-history", "Shared conversation", history.clone()).height(
-                    if self.project_target().is_some() {
-                        182
-                    } else if self.draft.composing() && self.before.is_some() {
-                        196
-                    } else {
-                        246
-                    },
-                ),
-            );
+            controls.push(self.project_document(history.clone()));
             if let Some(target) = self.project_target() {
                 controls.push(self.project_bar(target))
             }
             if self.draft.composing() {
-                controls.push(self.draft.composer())
+                controls.push(self.draft.composer(shortcut))
             }
         } else if matches!(self.level, Level::History) {
             controls.push(
@@ -368,12 +405,16 @@ impl Page {
                     })
                     .height(48),
             );
-            controls.push(self.draft.composer());
+            controls.push(self.draft.composer(shortcut));
         } else {
             let (name, tip) = match self.level {
                 Level::Hosts => (
                     "Saved environments",
                     "Choose an environment. Refresh to connect and load its shared projects.",
+                ),
+                Level::Projects if self.scheduled => (
+                    "Shared task conversations",
+                    "Choose a scheduled task to read its conversation on this host.",
                 ),
                 Level::Projects => (
                     "Shared checkouts",
@@ -409,6 +450,7 @@ impl Page {
                     label(
                         "linked-empty",
                         match self.level {
+                            Level::Projects if self.scheduled => "No shared task conversations.",
                             Level::Projects => "No shared projects.",
                             _ => "No shared conversations for this checkout.",
                         },
@@ -418,6 +460,10 @@ impl Page {
             } else {
                 let selected = match self.level {
                     Level::Hosts => self.source,
+                    Level::Projects if self.scheduled => self
+                        .scheduled_rows()
+                        .position(|(p, t, ..)| p == self.project && t == self.thread)
+                        .unwrap_or_default(),
                     Level::Projects => self.project,
                     _ => self.thread,
                 };
@@ -433,6 +479,7 @@ impl Page {
     }
     fn leave_history(&mut self) {
         self.history = None;
+        self.transcript = None;
         self.before = None;
         self.messages.clear();
         self.seen_cursors.clear();
@@ -448,7 +495,7 @@ impl Page {
             Content::Inventory(inventory)
                 if matches!(self.level, Level::Hosts | Level::Confirm | Level::Projects) =>
             {
-                self.controls.can_start = writable;
+                self.controls.can_start = writable && !self.scheduled;
                 self.projects = inventory.projects;
                 self.project = 0;
                 self.thread = 0;
@@ -466,12 +513,16 @@ impl Page {
                 {
                     return Err(CHANGED.into());
                 }
-                let mut text = TextBuffer::default();
                 self.draft.authorize(writable, Some(summary.state));
                 self.controls.loaded(&summary);
                 if let Thread::Project(t) = &mut self.projects[self.project].threads[self.thread] {
                     t.title = summary.title.clone()
                 }
+                if cfg!(target_os = "macos") {
+                    self.render_project(*summary);
+                    return Ok(());
+                }
+                let mut text = TextBuffer::default();
                 text.push(&format!(
                     "{} · {}\n\n",
                     summary.title,
@@ -491,7 +542,7 @@ impl Page {
             }
             Content::Scheduled(mut page) if matches!(self.level, Level::History) => {
                 let Thread::Scheduled { thread, .. } =
-                    &self.projects[self.project].threads[self.thread]
+                    &mut self.projects[self.project].threads[self.thread]
                 else {
                     return Err(CHANGED.into());
                 };
@@ -511,6 +562,25 @@ impl Page {
                 } else {
                     None
                 };
+                let prepend = !self.refreshing && !self.messages.is_empty();
+                if self.refreshing
+                    && self.history.is_some()
+                    && (thread.title == page.thread.title
+                        || (cfg!(target_os = "macos") && page.thread.title.trim().is_empty()))
+                    && (overlap.is_some() || self.before == page.before)
+                {
+                    let current = &self.messages[overlap.unwrap_or_default()..];
+                    if current.len() == page.messages.len()
+                        && current.iter().zip(&page.messages).all(|(old, new)| {
+                            old.key == new.key
+                                && old.assistant == new.assistant
+                                && old.text == new.text
+                        })
+                    {
+                        self.draft.authorize(writable, None);
+                        return Ok(());
+                    }
+                }
                 if let Some(index) = overlap {
                     self.messages.truncate(index);
                     self.messages.append(&mut page.messages);
@@ -542,17 +612,10 @@ impl Page {
                 self.messages = page.messages;
                 self.before = page.before;
                 self.draft.authorize(writable, None);
-                let mut text = TextBuffer::default();
-                text.push(&page.thread.title);
-                for m in &self.messages {
-                    text.push(if m.assistant {
-                        "\n\nAssistant\n"
-                    } else {
-                        "\n\nYou\n"
-                    });
-                    text.push(&m.text);
+                if !cfg!(target_os = "macos") || !page.thread.title.trim().is_empty() {
+                    thread.title = page.thread.title;
                 }
-                self.history = Some(text.snapshot().start_at_top(!self.refreshing));
+                self.history = Some(scheduled::history(&thread.title, &self.messages, prepend));
                 Ok(())
             }
             _ => Err(CHANGED.into()),
@@ -566,6 +629,8 @@ impl Page {
                 thread: project.threads[self.thread].clone(),
                 before,
             }
+        } else if self.scheduled {
+            Request::ScheduledInventory
         } else {
             Request::Inventory
         }
@@ -617,13 +682,17 @@ impl Page {
                         Level::History => {
                             self.leave_project();
                             self.leave_history();
-                            Level::Threads
+                            if self.scheduled {
+                                Level::Projects
+                            } else {
+                                Level::Threads
+                            }
                         }
                     }
                 }
                 self.error = None;
                 self.rebuild(cx);
-                self.follow_project(cx);
+                self.follow_history(cx);
                 return false;
             }
             Change::Loaded(weak, result) => {
@@ -651,11 +720,30 @@ impl Page {
                         self.error = Some(e);
                     }
                     self.rebuild(cx);
-                    self.follow_project(cx);
+                    self.follow_history(cx);
                 }
                 return false;
             }
             _ if self.pending.is_some() => return false,
+            Change::Switch(id) if self.project_open() => {
+                let Some(index) = id
+                    .checked_sub(self.first)
+                    .and_then(|i| usize::try_from(i).ok())
+                    .filter(|i| *i < self.rows.items().len() && *i != self.thread)
+                else {
+                    return false;
+                };
+                if self.draft.dirty() {
+                    self.draft.confirm(cx);
+                    self.draft.switch = Some(id);
+                    return false;
+                }
+                self.leave_project();
+                self.leave_history();
+                self.thread = index;
+                self.draft.bind();
+                self.request(None)
+            }
             Change::Choose(key) => {
                 let Some(index) = key
                     .checked_sub(self.first)
@@ -674,6 +762,18 @@ impl Page {
                         self.error = None;
                         cx.focus("linked-refresh");
                         return false;
+                    }
+                    Level::Projects if self.scheduled => {
+                        let selected = self.scheduled_rows().nth(index).map(|(p, t, ..)| (p, t));
+                        let Some((project, thread)) = selected else {
+                            return false;
+                        };
+                        self.project = project;
+                        self.thread = thread;
+                        self.controls.reset();
+                        self.draft.bind();
+                        self.level = Level::History;
+                        self.request(None)
                     }
                     Level::Projects => {
                         self.project = index;
@@ -705,11 +805,13 @@ impl Page {
                     self.level = Level::Projects
                 }
                 self.history = None;
+                self.transcript = None;
                 self.refreshing = matches!(self.level, Level::History);
                 self.request(None)
             }
             _ => return false,
         };
+        self.pause_following(cx);
         self.error = None;
         let source = self.sources[self.source].clone();
         let owner = Arc::new(());
@@ -756,7 +858,22 @@ impl Sidebar {
             .clone()
             .filter(|_| self.has_linked_projects());
         let local_thread = self.threads[&self.current].key;
-        let (slot, restore) = if let Some(picker) = &mut self.picker {
+        let backend = self.panel.service.clone();
+        let scheduled = matches!(change, Change::Scheduled);
+        let (slot, restore) = if self.dock.page == crate::dock::Page::Automations
+            && (scheduled || self.dock.automations.linked.is_some())
+        {
+            if scheduled
+                && (!cfg!(target_os = "macos")
+                    || self.dock.open()
+                    || !self.dock.automations.offers_linked_tasks())
+            {
+                return;
+            }
+            (&mut self.dock.automations.linked, "automation-linked")
+        } else if scheduled {
+            return;
+        } else if let Some(picker) = &mut self.picker {
             if picker.browser.is_some() || self.dock.page != crate::dock::Page::Chat {
                 return;
             }
@@ -769,21 +886,34 @@ impl Sidebar {
         let Some(host) = host else {
             if slot.take().is_some() {
                 cx.cancel(READ);
-                cx.focus_first_available(vec!["project-filter", "device-refresh"]);
+                cx.focus_first_available(vec![
+                    "project-filter",
+                    "device-refresh",
+                    "automation-reload",
+                ]);
             }
             return;
         };
-        if matches!(change, Change::Start) && slot.is_none() {
+        if matches!(change, Change::Start | Change::Scheduled) && slot.is_none() {
             let sources = host.linked_sources();
             if !sources.is_empty() {
                 *slot = Some(Box::new(Page::new(
                     sources,
+                    scheduled,
                     local_thread,
                     host.as_ref(),
                     cx,
                 )));
             }
         } else if let Some(page) = slot.as_deref_mut() {
+            if let Change::Link(link) = change {
+                if page.local_thread == local_thread
+                    && page.sources[page.source].current(host.as_ref())
+                {
+                    page.follow_link(link, backend, cx);
+                }
+                return;
+            }
             if page.local_thread != local_thread || page.input(change, host, cx) {
                 *slot = None;
                 cx.focus(restore);

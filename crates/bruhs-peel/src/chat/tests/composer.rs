@@ -1431,3 +1431,65 @@ fn dispatch_stop_interrupts_only_the_active_turn_and_holds_the_queue() {
     assert!(ui.input("draft", Input::Edit(String::new())));
     assert_eq!(ui.node("send").unwrap().control.name(), "Resume");
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn permission_review_expands_for_long_inputs_and_keeps_both_choices_reachable() {
+    let (mut ui, producers) = window();
+    send(&mut ui, "Check this change");
+    let turn = producers.borrow()[0].clone();
+    let input = serde_json::json!({
+        "command":"cargo test -p bruhs-peel",
+        "reason":"Check the fixture",
+        "paths":["src/main.rs","src/tests.rs","src/lib.rs"],
+        "notes":"Check the complete input before deciding."
+    });
+    turn.borrow_mut().send(Event::Permission(Permission::new(
+        "read".into(),
+        "Bash",
+        &input,
+        |_| std::future::ready(true),
+    )));
+    ui.poll_local(|| {});
+    assert!(ui.input("draft", Input::Edit("Keep this draft".into())));
+    for (width, height) in [(1280., 900.), (650., 490.), (390., 480.), (1280., 900.)] {
+        ui.resize(width, height);
+        let [review, deny, approve, draft] = [
+            "permission-input",
+            "permission-deny",
+            "permission-approve",
+            "draft",
+        ]
+        .map(|id| ui.node(id).unwrap().bounds);
+        let Control::Document { text, .. } = &ui.node("permission-input").unwrap().control else {
+            panic!()
+        };
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&text.text()).unwrap(),
+            input
+        );
+        if height > 700. {
+            assert_eq!(
+                review.height, 120.,
+                "Long tool input stayed in a short preview"
+            );
+            assert!(text.runs().len() > 1, "Tool input was not highlighted");
+            assert!(
+                review.width > draft.width + 100.,
+                "Tool input stayed in the reading column"
+            );
+        }
+        assert!(review.height >= 60. && review.y + review.height <= deny.y);
+        assert!(deny.x + deny.width <= approve.x && approve.x + approve.width <= width);
+        assert!(approve.y + approve.height <= draft.y && draft.y + draft.height <= height);
+        for (key, label) in [
+            ("permission-approve", "Approve permission"),
+            ("permission-deny", "Deny permission"),
+        ] {
+            assert_eq!(
+                ui.node(key).unwrap().control.accessibility_label(),
+                Some(label)
+            );
+        }
+    }
+}

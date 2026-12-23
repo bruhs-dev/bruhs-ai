@@ -1,6 +1,8 @@
 use super::*;
 use peel::input;
 mod dialog;
+mod event;
+mod month;
 mod sources;
 
 const DOCK_MIN: f64 = 960.;
@@ -107,6 +109,16 @@ impl Agenda {
         let (first, _) = self.range();
         match self.mode {
             Mode::Month => self.anchor.format("%B %Y").to_string(),
+            Mode::Week if cfg!(target_os = "macos") => {
+                let end = first + Span::days(6);
+                let finish = if first.month() == end.month() {
+                    "%-d, %Y"
+                } else {
+                    "%b %-d, %Y"
+                };
+                format!("{} to {}", first.format("%b %-d"), end.format(finish))
+            }
+            Mode::Day if cfg!(target_os = "macos") => self.anchor.format("%b %-d, %Y").to_string(),
             Mode::Week => format!(
                 "{} – {}",
                 first.format("%b %d"),
@@ -116,111 +128,9 @@ impl Agenda {
         }
     }
 
-    fn month(&self) -> View<Action> {
-        let palette = appearance::prose().palette;
-        let theme = appearance::theme();
-        let line = appearance::overlay(theme.window, peel::Rgb::from_hex(palette.surface[2]), 30);
-        let (first, _) = self.range();
-        let today = cal::now().date();
-        let names = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].map(|name| {
-            column([
-                spacer().height(9),
-                label(name, name).control_style(ControlStyle {
-                    text: peel::TextStyle {
-                        font: appearance::medium(),
-                        size: 13,
-                        foreground: Some(peel::Rgb::from_hex(palette.text[3])),
-                        ..theme.body
-                    },
-                    centered: true,
-                    ..Default::default()
-                }),
-            ])
-            .gap(0)
-        });
-        let mut weeks = Vec::new();
-        for (week, &week_key) in WEEKS.iter().enumerate() {
-            weeks.push(
-                row((0..7).map(|i| {
-                    let index = week * 7 + i;
-                    let day = first + Span::days(i64::try_from(index).expect("calendar index"));
-                    let count = self.counts[index];
-                    let title = if count == 0 {
-                        day.day().to_string()
-                    } else {
-                        format!("{} ({count})", day.day())
-                    };
-                    let highlight = day == today;
-                    let color = if highlight {
-                        palette.surface[0]
-                    } else if day.month() == self.anchor.month() {
-                        palette.text[2]
-                    } else {
-                        palette.text[4]
-                    };
-                    let chars = u16::try_from(title.chars().count()).unwrap_or(8);
-                    let cell = button(DAYS[index], title, edit(Edit::Date(day))).control_style(
-                        ControlStyle {
-                            text: peel::TextStyle {
-                                font: appearance::medium(),
-                                size: 13,
-                                foreground: Some(peel::Rgb::from_hex(color)),
-                                ..theme.body
-                            },
-                            accessibility_label: Some(format!("{day}, {count} items")),
-                            leading: !highlight,
-                            ..Default::default()
-                        },
-                    );
-                    let cell = if highlight {
-                        cell.background(peel::Rgb::from_hex(palette.accent[4]))
-                            .corner_radius(10)
-                            .width(if count == 0 { 20 } else { chars * 8 + 8 })
-                    } else {
-                        cell.width(chars * 8 + 8)
-                    };
-                    let mut header = vec![cell.height(20), spacer()];
-                    if i == 0 {
-                        header.push(
-                            column([
-                                spacer().height(4),
-                                label(week_key, format!("W{}", cal::calendar_week_number(day)))
-                                    .control_style(ControlStyle {
-                                        text: peel::TextStyle {
-                                            size: 11,
-                                            foreground: Some(peel::Rgb::from_hex(palette.text[5])),
-                                            ..appearance::small_label()
-                                        },
-                                        trailing: true,
-                                        ..Default::default()
-                                    }),
-                            ])
-                            .gap(0)
-                            .width(30),
-                        );
-                    }
-                    column([row(header).gap(0).height(20), spacer()])
-                        .gap(0)
-                        .padding_xy(6, 6)
-                        .background(theme.window)
-                }))
-                .gap(1),
-            );
-        }
-        column([column([
-            row(names).gap(1).height(31).background(theme.window),
-            spacer().height(1),
-            column(weeks).gap(1),
-        ])
-        .gap(0)
-        .background(line)])
-        .gap(0)
-        .padding_xy(2, 0)
-    }
-
     fn grid(&self, expand: bool, width: f64) -> View<Action> {
         if expand {
-            return self.month();
+            return self.month(None);
         }
         let shown = self.anchor;
         let (first, len) = self.range();
@@ -424,6 +334,7 @@ impl Agenda {
         toggle: View<Action>,
         docked: bool,
         can_plan: bool,
+        review: bool,
         width: f64,
         actions: &crate::workspace_parts::Agenda,
     ) -> View<Action> {
@@ -515,6 +426,7 @@ impl Agenda {
         })
         .width(if cfg!(target_os = "macos") { 34 } else { 146 })
         .height(34);
+        let rail = conflicts::panel(rail, review);
         bar.push(if docked && !self.rail_hidden {
             rail.background(theme.selection).corner_radius(8)
         } else {
@@ -554,20 +466,23 @@ impl Agenda {
             if theme.dark { 16 } else { 14 },
         );
         bar.push(
-            button("agenda-new", &actions.create, edit(Edit::New))
-                .control_style(ControlStyle {
-                    border: Some(appearance::overlay(
-                        tint,
-                        peel::Rgb::from_hex(palette.accent[3]),
-                        20,
-                    )),
-                    accessibility_label: Some(actions.create.clone()),
-                    ..action_style(palette.accent[1], appearance::icon(icons::PLUS, "").bytes)
-                })
-                .background(tint)
-                .corner_radius(8)
-                .width(actions.create_width)
-                .height(32),
+            conflicts::navigation(
+                button("agenda-new", &actions.create, edit(Edit::New)),
+                review,
+            )
+            .control_style(ControlStyle {
+                border: Some(appearance::overlay(
+                    tint,
+                    peel::Rgb::from_hex(palette.accent[3]),
+                    20,
+                )),
+                accessibility_label: Some(actions.create.clone()),
+                ..action_style(palette.accent[1], appearance::icon(icons::PLUS, "").bytes)
+            })
+            .background(tint)
+            .corner_radius(8)
+            .width(actions.create_width)
+            .height(32),
         );
         row(bar).gap(0).center_items()
     }
@@ -714,6 +629,7 @@ impl Sidebar {
         } else {
             a.range_title()
         };
+        let review = !meetings && !self.calendar_reviews().is_empty();
         let bar = if wide && meetings {
             let palette = appearance::prose().palette;
             row([
@@ -742,28 +658,34 @@ impl Sidebar {
                 self.dock_back(compact),
                 docked,
                 self.can_plan_today(),
+                review,
                 width,
                 actions,
             )
         } else {
-            let mut header = vec![
-                self.dock_back(compact),
-                label("agenda-heading-page", title)
-                    .control_style(ControlStyle {
-                        text: appearance::theme().body,
-                        ..Default::default()
-                    })
-                    .width(142),
-            ];
-            header.push(spacer());
+            let flexible = cfg!(target_os = "macos") && !meetings;
+            let page_title = label("agenda-heading-page", title).control_style(ControlStyle {
+                text: appearance::theme().body,
+                truncate_tail: flexible,
+                ..Default::default()
+            });
+            let mut header = vec![self.dock_back(compact)];
+            if flexible {
+                header.push(page_title);
+            } else {
+                header.extend([page_title.width(142), spacer()]);
+            }
             if !meetings {
                 header.push(
-                    button("calendar-rail", "Panel", edit(Edit::Drawer(true)))
-                        .icon(appearance::icon(icons::PANEL_RIGHT, "").bytes)
-                        .width(if cfg!(target_os = "macos") { 34 } else { 64 }),
+                    conflicts::panel(
+                        button("calendar-rail", "Panel", edit(Edit::Drawer(true))),
+                        review,
+                    )
+                    .icon(appearance::icon(icons::PANEL_RIGHT, "").bytes)
+                    .width(if cfg!(target_os = "macos") { 34 } else { 64 }),
                 );
             }
-            header.push(
+            header.push(conflicts::navigation(
                 appearance::controls()
                     .button(
                         "agenda-new",
@@ -774,7 +696,8 @@ impl Sidebar {
                     )
                     .width(actions.create_width)
                     .height(28),
-            );
+                review,
+            ));
             row(header).gap(6).center_items()
         };
         let day_list = !meetings && a.mode == Mode::Day && a.narrow;
@@ -796,6 +719,11 @@ impl Sidebar {
         } else {
             bar.height(32)
         }];
+        if meetings {
+            if let Some(resume) = a.resume_button() {
+                body.push(resume);
+            }
+        }
         if !sidebar && !docked {
             body.push(edge(
                 row([
@@ -855,17 +783,32 @@ impl Sidebar {
             content.push(a.time_grid());
         }
         let empty = a.rows.items().is_empty();
+        let native_month = cfg!(target_os = "macos") && !meetings && a.mode == Mode::Month;
         let expand = !meetings
             && a.mode == Mode::Month
             && available_height >= 540.
             && (empty || docked && !a.rail_hidden);
-        if !meetings && a.mode == Mode::Month {
+        if native_month {
+            let notice = self.workspace_copy.is_some()
+                || self.live.as_ref().is_some_and(|l| l.failed_save());
+            let tabs = !sidebar && !docked;
+            let extra = usize::from(notice) + usize::from(tabs) + if wide { 0 } else { 2 };
+            let height = available_height
+                - 50.
+                - 38. * f64::from(u8::try_from(extra).expect("Calendar bars"));
+            content.push(a.month(Some((height, main_width))));
+        } else if !meetings && a.mode == Mode::Month {
             content.push(a.grid(expand, main_width));
         }
         let mut rail_list = None;
         if let Some(history) = a.history.folder_history(&mut content, empty) {
             content.push(history);
-        } else if let Some(first) = a.rows.items().first() {
+        } else if let Some(first) = a
+            .rows
+            .items()
+            .first()
+            .filter(|_| !native_month && (!timed || !cfg!(target_os = "macos")))
+        {
             let list = list_box(
                 "agenda-list",
                 if meetings {
@@ -891,7 +834,7 @@ impl Sidebar {
             } else {
                 content.push(list);
             }
-        } else if !expand && !timed {
+        } else if !native_month && !expand && !timed {
             content.push(spacer());
             content.push(
                 centered(

@@ -22,6 +22,7 @@ struct Hosted {
     changed: AtomicBool,
     receipts: AtomicBool,
     running: AtomicBool,
+    renamed: AtomicBool,
     allow: AtomicBool,
 }
 impl Host for Hosted {
@@ -35,6 +36,9 @@ impl Host for Hosted {
     fn read_link(&self, id: Uuid, request: Request) -> Result<Content, String> {
         let mut result = self.fixture.read_link(id, request)?;
         if let Content::Project(thread) = &mut result {
+            if self.renamed.load(Relaxed) {
+                thread.title = "Simulator review · 東京".into();
+            }
             thread.state = if self.running.load(Relaxed) {
                 TaskState::WaitingApproval
             } else {
@@ -249,6 +253,52 @@ fn new_thread_requires_authorized_inventory_and_discard_removes_the_unsent_row()
     assert!(host.sent.lock().expect("fixture").is_empty());
 }
 #[test]
+fn linked_project_shows_the_pending_request_and_revalidates_each_inline_decision() {
+    let (mut ui, host) = begin(true);
+    host.running.store(true, Relaxed);
+    open(&mut ui, 0);
+    finish(&mut ui);
+    let key = "linked-decision-input";
+    let Some(Control::Document { text, .. }) = ui.node(key).map(|n| &n.control) else {
+        panic!("The project hid the pending request behind Review")
+    };
+    assert!(text.text().contains("Simulator"));
+    let btn = "linked-decision-allow";
+    let Control::Button { action, .. } = &ui.node(btn).unwrap().control else {
+        panic!()
+    };
+    let stale = action.clone();
+    assert!(ui.node("linked-history").unwrap().bounds.height > 250.);
+    assert!(ui.node(key).unwrap().bounds.y < ui.node(btn).unwrap().bounds.y);
+    assert!(ui.node(btn).unwrap().bounds.y < ui.node(FIELD).unwrap().bounds.y);
+    ui.resize(395., 460.);
+    assert!(ui.node(btn).is_none());
+    assert!(ui.node("linked-review").is_some());
+    press(&mut ui, "linked-review");
+    ui.dispatch(stale.clone());
+    assert!(ui
+        .take_requests()
+        .into_iter()
+        .all(|r| r.key() != Some(WORK)));
+    assert!(ui.dismiss_dialog());
+    ui.resize(1250., 810.);
+    ui.dispatch(stale);
+    assert!(ui
+        .take_requests()
+        .into_iter()
+        .all(|r| r.key() != Some(WORK)));
+    press(&mut ui, "linked-decision-deny");
+    run(&mut ui, WORK);
+    finish(&mut ui);
+    let actions = host.actions.lock().unwrap();
+    assert!(
+        matches!(&actions[..],[Decision::Approval{expected,allow:false}]if expected.id=="build-review" && expected.input["target"]=="Simulator")
+    );
+    drop(actions);
+    assert!(host.sent.lock().unwrap().is_empty());
+}
+
+#[test]
 fn reviewed_actions_reject_old_confirmations_and_changed_hosts() {
     let (mut ui, host) = begin(true);
     host.running.store(true, Relaxed);
@@ -357,4 +407,368 @@ fn invalidated_empty_creation_returns_to_the_host_picker_and_allows_another_refr
     press(&mut ui, "linked-refresh");
     finish(&mut ui);
     assert!(ui.node(LIST).is_some());
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn linked_project_reader_retains_selection_across_refresh_and_completion() {
+    let (mut ui, host) = begin(true);
+    host.running.store(true, Relaxed);
+    open(&mut ui, 0);
+    finish(&mut ui);
+    let history = |ui: &Session<Sidebar>| {
+        let Control::Document { text, .. } = &ui.node("linked-history").unwrap().control else {
+            panic!()
+        };
+        text.clone()
+    };
+    let before = history(&ui);
+    run(&mut ui, "linked-follow");
+    run(&mut ui, "linked-follow");
+    let unchanged = history(&ui);
+    assert_eq!(unchanged.text(), before.text());
+    assert_eq!(
+        unchanged.appended_since(&before),
+        Some(before.byte_len()),
+        "Unchanged shared project history must retain its native document"
+    );
+    host.running.store(false, Relaxed);
+    run(&mut ui, "linked-follow");
+    run(&mut ui, "linked-follow");
+    let updated = history(&ui);
+    assert_ne!(updated.text(), before.text());
+    assert!(updated.same_document(&before));
+    assert!(ui.node("linked-stop").is_none());
+    press(&mut ui, "linked-back");
+    open(&mut ui, 0);
+    finish(&mut ui);
+    let reopened = history(&ui);
+    assert_eq!(reopened.text(), updated.text());
+    assert!(!reopened.same_document(&updated));
+}
+
+#[test]
+fn linked_project_modifier_mode_preserves_multiline_return_and_binds_primary_send() {
+    let host = Arc::new(Hosted::default());
+    host.allow.store(true, Relaxed);
+    host.receipts.store(true, Relaxed);
+    let mut model = crate::chat::build(
+        "Local".into(),
+        Some("/fixture".into()),
+        "synthetic".into(),
+        Box::new(|_| unreachable!()),
+    );
+    model.live.as_mut().unwrap().send_shortcut = bruhs_ui::input::SendShortcut::ModEnterMultiline;
+    model.dock.devices = Some(host.clone());
+    let mut ui = Session::new(model, 1250., 810.);
+    ui.take_requests();
+    ui.dispatch(Action::Projects);
+    press(&mut ui, "linked-projects");
+    threads(&mut ui);
+    open(&mut ui, 0);
+    finish(&mut ui);
+    let value = "One\nTwo";
+    assert!(ui.input(FIELD, Input::Edit(value.into())));
+    let caret = ui.editor_command(FIELD, 7..7, peel::edit::Command::Enter);
+    assert_eq!(
+        caret,
+        Some(8..8),
+        "Plain Return submitted an unfinished shared project reply"
+    );
+    let Control::Editor { value, .. } = &ui.node(FIELD).unwrap().control else {
+        panic!("linked reply")
+    };
+    assert_eq!(value, "One\nTwo\n");
+    assert!(ui
+        .take_requests()
+        .into_iter()
+        .all(|r| r.key() != Some("linked-reply-write")));
+    let shortcut = peel::Shortcut {
+        key: peel::ShortcutKey::Enter,
+        primary: true,
+        alt: false,
+        shift: false,
+    };
+    for key in [
+        peel::Shortcut {
+            shift: true,
+            ..shortcut
+        },
+        peel::Shortcut {
+            alt: true,
+            ..shortcut
+        },
+    ] {
+        assert!(!ui.shortcut(key, Some(FIELD)));
+    }
+    assert!(ui.shortcut(shortcut, Some(FIELD)));
+    run(&mut ui, "linked-reply-write");
+    let sent = host.sent.lock().unwrap();
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0].payload.message, "One\nTwo");
+    assert!(matches!(sent[0].thread, Thread::Project(_)));
+    drop(sent);
+}
+
+#[test]
+fn linked_project_primary_return_submits_only_the_focused_ready_reply() {
+    let (mut ui, host) = begin(true);
+    host.receipts.store(true, Relaxed);
+    open(&mut ui, 0);
+    finish(&mut ui);
+    let shortcut = peel::Shortcut {
+        key: peel::ShortcutKey::Enter,
+        primary: true,
+        alt: false,
+        shift: false,
+    };
+    assert!(ui.input(FIELD, Input::Edit("Check build".into())));
+    assert!(!ui.shortcut(shortcut, Some("linked-history")));
+    assert!(
+        ui.shortcut(shortcut, Some(FIELD)),
+        "Command Return never reached the linked project composer"
+    );
+    ui.shortcut(shortcut, Some(FIELD));
+    let mut writes = ui
+        .take_requests()
+        .into_iter()
+        .filter(|r| r.key() == Some("linked-reply-write"));
+    let write = writes.next().expect("linked write");
+    assert!(writes.next().is_none());
+    assert!(ui.complete(write.run().unwrap()));
+    assert_eq!(host.sent.lock().unwrap().len(), 1);
+}
+
+#[test]
+fn linked_project_conversation_uses_the_workspace_and_reflows_the_composer() {
+    let (mut ui, _) = begin(true);
+    open(&mut ui, 0);
+    finish(&mut ui);
+    let history = ui.node("linked-history").unwrap().bounds;
+    assert!(
+        (history.width - f64::from(crate::tokens::TRANSCRIPT_MAX_WIDTH)).abs() < 1.
+            && history.height > 560.,
+        "Shared project history is still confined to the folder picker {history:?}"
+    );
+    assert!(ui.input(FIELD, Input::Edit("Keep this draft".into())));
+    for (width, height) in [(395., 460.), (660., 480.), (1250., 810.)] {
+        ui.resize(width, height);
+        let history = ui.node("linked-history").unwrap().bounds;
+        assert!(
+            history.height > 100.
+                && history.width
+                    >= (width * 0.7_f64).min(f64::from(crate::tokens::TRANSCRIPT_MAX_WIDTH)),
+            "{history:?}"
+        );
+        for key in [
+            FIELD,
+            "linked-send",
+            "linked-model-picker",
+            "linked-files",
+            "linked-back",
+            "linked-refresh",
+        ] {
+            let node = ui.node(key).unwrap_or_else(|| panic!("{key}")).bounds;
+            assert!(
+                node.x >= 0.
+                    && node.width >= 44.
+                    && node.x + node.width <= width + 0.5
+                    && node.y + node.height <= height + 0.5,
+                "{key} {node:?}"
+            );
+        }
+        let Control::Editor { value, .. } = &ui.node(FIELD).unwrap().control else {
+            panic!()
+        };
+        assert_eq!(value.as_str(), "Keep this draft");
+        assert_eq!(ui.node("linked-workspace-threads").is_some(), width >= 768.);
+        if width < 768. {
+            let address = ui.node("linked-address").unwrap();
+            assert!(
+                address.bounds.height >= 40.,
+                "Keep host access legible in compact widths"
+            );
+        }
+    }
+    assert!(ui.dismiss_dialog());
+    press(&mut ui, "linked-keep");
+    assert_eq!(ui.take_focus(), Some(FIELD));
+}
+
+#[test]
+fn linked_project_sidebar_reviews_unsent_edits_before_changing_threads() {
+    let (mut ui, host) = begin(true);
+    open(&mut ui, 0);
+    finish(&mut ui);
+    let key = "linked-workspace-threads";
+    let Some(Control::List { rows, .. }) = ui.node(key).map(|node| &node.control) else {
+        panic!("The open project has no shared thread sidebar")
+    };
+    let first = rows.items()[0].id;
+    let second = rows.items()[1].id;
+    assert!(ui.input(FIELD, Input::Edit("Do not send".into())));
+    assert!(ui.input(key, Input::Open(first)));
+    assert!(ui.node("linked-discard").is_none());
+    assert!(ui.input(key, Input::Open(second)));
+    press(&mut ui, "linked-keep");
+    assert_eq!(ui.take_focus(), Some(FIELD));
+    assert!(ui.input(key, Input::Open(second)));
+    press(&mut ui, "linked-discard");
+    finish(&mut ui);
+    assert!(ui.node("linked-earlier").is_some());
+    assert!(ui.node("linked-model-picker").is_none());
+    assert!(host.sent.lock().unwrap().is_empty());
+    assert!(ui.dismiss_dialog());
+    assert!(ui.node("linked-list").is_some());
+}
+
+#[test]
+fn linked_project_background_rename_updates_the_sidebar_without_resetting_focus() {
+    let (mut ui, host) = begin(true);
+    host.running.store(true, Relaxed);
+    open(&mut ui, 0);
+    finish(&mut ui);
+    let rows = |ui: &Session<Sidebar>| {
+        let Control::List { rows, .. } = &ui.node("linked-workspace-threads").unwrap().control
+        else {
+            panic!()
+        };
+        rows.items()
+            .iter()
+            .map(|i| (i.id, i.label.clone()))
+            .collect::<Vec<_>>()
+    };
+    let before = rows(&ui);
+    assert_eq!(before.len(), 2);
+    assert!(ui.input(FIELD, Input::Edit("Unsent question".into())));
+    ui.take_focus();
+    host.renamed.store(true, Relaxed);
+    run(&mut ui, "linked-follow");
+    run(&mut ui, "linked-follow");
+    let now = rows(&ui);
+    assert_eq!(
+        now[0].1.as_ref(),
+        "Simulator review · 東京",
+        "Background title changed only in the reader"
+    );
+    assert_eq!(now[0].0, before[0].0);
+    assert_eq!(now[1], before[1]);
+    assert_eq!(ui.take_focus(), None);
+    assert!(
+        matches!(&ui.node(FIELD).unwrap().control, Control::Editor{value,..} if value=="Unsent question")
+    );
+    assert!(host.sent.lock().unwrap().is_empty());
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn linked_project_discard_retains_the_open_thread_and_blocks_underlying_commands() {
+    let (mut ui, host) = begin(true);
+    open(&mut ui, 0);
+    finish(&mut ui);
+    assert!(ui.input(FIELD, Input::Edit("Keep the draft".into())));
+    assert!(ui.dismiss_dialog());
+    assert!(
+        ui.node("linked-history").is_some(),
+        "Discarding a draft lost the project context"
+    );
+    assert_eq!(ui.take_focus(), Some("linked-keep"));
+    for (width, height) in [(1250., 810.), (395., 460.)] {
+        ui.resize(width, height);
+        let history = ui.node("linked-history").unwrap().bounds;
+        let keep = ui.node("linked-keep").unwrap().bounds;
+        assert!(history.height >= 90. && history.y + history.height <= keep.y);
+        assert!(keep.y + keep.height <= height && keep.height >= 30.);
+        assert!(ui.node(FIELD).is_none());
+        assert!(!ui.input("linked-refresh", Input::Activate));
+        assert!(ui.node("linked-workspace-threads").is_none());
+    }
+    assert!(ui.dismiss_dialog());
+    assert_eq!(ui.take_focus(), Some(FIELD));
+    let Control::Editor { value, .. } = &ui.node(FIELD).unwrap().control else {
+        panic!()
+    };
+    assert_eq!(value.as_str(), "Keep the draft");
+    assert!(host.sent.lock().unwrap().is_empty());
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn linked_project_approval_keeps_context_and_visible_decisions_at_small_sizes() {
+    let (mut ui, host) = begin(true);
+    host.running.store(true, Relaxed);
+    open(&mut ui, 0);
+    finish(&mut ui);
+    press(&mut ui, "linked-review");
+    assert!(
+        ui.node("linked-history").is_some(),
+        "Approval hid the shared project history"
+    );
+    assert_eq!(ui.take_focus(), Some("linked-review-cancel"));
+    for (width, height) in [(1250., 810.), (395., 460.), (768., 480.)] {
+        ui.resize(width, height);
+        let history = ui.node("linked-history").unwrap().bounds;
+        let request = ui.node("linked-review-input").unwrap().bounds;
+        if width < 600. {
+            assert!(ui.node("linked-review-host").unwrap().bounds.height >= 40.);
+        }
+        let deny = ui.node("linked-approval-deny").unwrap().bounds;
+        let allow = ui.node("linked-approval-allow").unwrap().bounds;
+        assert!(
+            history.height >= 42. && history.y + history.height <= request.y,
+            "{history:?} {request:?}"
+        );
+        assert!(
+            request.height >= 64. && request.y + request.height <= deny.y,
+            "{request:?} {deny:?}"
+        );
+        assert!(deny.x + deny.width <= allow.x && allow.x + allow.width <= width);
+        assert!(
+            allow.height >= 30. && allow.y + allow.height <= height,
+            "{allow:?}"
+        );
+        assert!(ui.node(FIELD).is_none());
+        assert!(!ui.input("linked-refresh", Input::Activate));
+    }
+    assert!(ui.dismiss_dialog());
+    assert!(ui.node("linked-review").is_some());
+    assert!(host.sent.lock().unwrap().is_empty());
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn linked_project_uses_the_running_action_instead_of_disabled_send() {
+    let (mut ui, host) = begin(true);
+    host.running.store(true, Relaxed);
+    open(&mut ui, 0);
+    finish(&mut ui);
+    assert!(ui.input(FIELD, Input::Edit("My follow-up".into())));
+    for (width, height) in [(1280., 820.), (790., 580.), (395., 460.)] {
+        ui.resize(width, height);
+        assert!(
+            ui.node("linked-send").is_none(),
+            "An active project still shows a disabled Send next to Stop"
+        );
+        let stop = ui.node("linked-stop").expect("interrupt");
+        assert_eq!(stop.control.name(), "Interrupt");
+        assert_eq!(stop.control.accessibility_label(), Some("Interrupt"));
+        assert!(stop.control.is_enabled());
+        assert!(
+            stop.bounds.x + stop.bounds.width <= width
+                && stop.bounds.y + stop.bounds.height <= height
+        );
+        assert!(stop.bounds.y >= ui.node(FIELD).unwrap().bounds.y);
+        press(&mut ui, "linked-stop");
+        assert!(ui.node("linked-stop-confirm").is_some());
+        assert!(ui.dismiss_dialog());
+    }
+    host.running.store(false, Relaxed);
+    press(&mut ui, "linked-refresh");
+    finish(&mut ui);
+    assert!(ui.node("linked-stop").is_none());
+    assert!(ui.node("linked-send").unwrap().control.is_enabled());
+    assert!(
+        matches!(&ui.node(FIELD).unwrap().control,Control::Editor{value,..} if value == "My follow-up")
+    );
+    assert!(host.actions.lock().unwrap().is_empty() && host.sent.lock().unwrap().is_empty());
 }

@@ -45,6 +45,10 @@ impl PersonChange {
 
 /// Worker-thread transport for authorized, synchronized People profiles.
 pub trait PeopleHost: Send + Sync {
+    fn create(&self, _person: &PersonProfile) -> Result<PersonProfile, &'static str> {
+        Err("Contact sync is unavailable.")
+    }
+
     /// Verify that the reviewed profiles are current before applying one change.
     fn change(
         &self,

@@ -117,7 +117,7 @@ impl Form {
 impl Sidebar {
     pub(crate) fn offers_clone(&self) -> bool {
         cfg!(target_os = "macos")
-            && self.dock.page != crate::dock::Page::Tasks
+            && !self.uses_workspace_picker()
             && self.dock.code.host.is_some()
             && self.can_choose_project()
             && !self.dock.code.cloning

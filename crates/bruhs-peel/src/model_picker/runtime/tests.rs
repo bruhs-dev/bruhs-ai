@@ -481,3 +481,72 @@ fn cursor_effort_variants_share_one_row_and_choose_their_effort_beside_it() {
     );
     assert_eq!(rows(&ui)[1].1, "GPT-5.5");
 }
+
+#[test]
+fn numbered_shortcuts_count_cursor_efforts_before_the_next_model() {
+    let models = [
+        ("gpt-5.5-low", "GPT-5.5 Low"),
+        ("gpt-5.5-medium", "GPT-5.5 Medium"),
+        ("gpt-5.5-high", "GPT-5.5 High"),
+        ("composer-2", "Composer 2"),
+    ]
+    .map(|(id, name)| choice(&format!("cursor/{id}"), name, AgentProvider::Cursor));
+    let (mut ui, _dir) = listed_window(Fake {
+        cursor: Some(models.to_vec()),
+        ..Fake::default()
+    });
+    open_tab(&mut ui, "Cursor");
+    let shortcut = |key| peel::Shortcut {
+        primary: true,
+        key: peel::ShortcutKey::Character(key),
+        shift: false,
+        alt: false,
+    };
+    let current = ui.model().current.clone();
+    for (digit, index) in [('3', 1), ('4', 2), ('2', 0), ('5', 3)] {
+        assert!(ui.shortcut(shortcut(digit), Some("model-query")));
+        assert_eq!(
+            ui.model().threads[&current].model.id,
+            models[index].id,
+            "Command numbers must count each grouped effort"
+        );
+    }
+    assert!(ui.input("model-query", Input::Edit("cursor gpt-5.5".into())));
+    assert!(ui.shortcut(shortcut('2'), Some("model-query")));
+    assert_eq!(ui.model().threads[&current].model.id, models[1].id);
+    assert!(!ui.shortcut(shortcut('4'), Some("model-query")));
+    assert_eq!(ui.model().threads[&current].model.id, models[1].id);
+}
+
+#[test]
+fn picker_routes_each_enabled_runtime_without_replacing_the_thread_draft() {
+    let dir = bruhs_os::temp::tempdir().unwrap();
+    for provider in AgentProvider::ALL {
+        let sent = Rc::new(RefCell::new(Vec::new()));
+        let mut ui = window(Fake::default(), dir.path(), sent.clone());
+        let thread = ui.model().current.clone();
+        let draft = "Compare 🍊 and 梨";
+        assert!(ui.input("draft", Input::Edit(draft.into())));
+        assert!(ui.input("model", Input::Activate));
+        finish(&mut ui);
+        finish(&mut ui);
+        let tab = if provider == AgentProvider::Acp {
+            "Kiro"
+        } else {
+            provider_label(provider)
+        };
+        open_tab(&mut ui, tab);
+        let row = rows(&ui)[0].0;
+        assert!(ui.input("models", Input::Open(row)));
+        assert!(ui.dismiss_dialog());
+        assert_eq!(ui.model().current, thread);
+        let selected = &ui.model().threads[&thread];
+        assert_eq!(selected.draft, draft, "{tab}");
+        let model = selected.model.id.clone();
+        assert_eq!(AgentProvider::for_model(&model), provider, "{tab}");
+        assert!(sent.borrow().is_empty());
+        assert!(ui.input("send", Input::Activate));
+        assert_eq!(sent.borrow().len(), 1);
+        assert_eq!(sent.borrow()[0].model, model, "{tab}");
+    }
+}

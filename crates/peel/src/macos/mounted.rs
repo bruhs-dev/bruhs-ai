@@ -478,7 +478,7 @@ impl Mounted {
             ) => {
                 view.setAccessibilityLabel(Some(&name));
                 view.adjustable(layer.adjustable_value.as_deref());
-                view.sync(&layer.drawing);
+                view.sync(&layer.drawing, layer.font);
             }
             (Widget::Canvas(surface), Control::Canvas { scene, .. }) => {
                 surface.view.setAccessibilityElement(true);
@@ -643,8 +643,11 @@ impl Mounted {
                     NSTextAlignment::Center
                 });
                 widget.setImage(image.as_deref());
+                widget.setImageHugsTitle(hints.as_ref().is_some_and(|s| s.centered && !s.leading));
                 widget.setImagePosition(if compact {
                     NSCellImagePosition::ImageOnly
+                } else if image.is_some() && hints.as_ref().is_some_and(|s| s.svg_above_title) {
+                    NSCellImagePosition::ImageAbove
                 } else if image.is_some() {
                     NSCellImagePosition::ImageLeft
                 } else {
@@ -673,13 +676,18 @@ impl Mounted {
                     .map(style::color);
                 widget.setContentTintColor(tint.as_deref());
                 let accessory = hints.as_ref().and_then(|s| s.accessory);
-                if leading > 0 && image.is_none() && hints.as_ref().is_some_and(|s| s.leading) {
+                let subtitle = hints.as_ref().and_then(|s| s.button_subtitle.as_ref());
+                if (leading > 0 || subtitle.is_some())
+                    && image.is_none()
+                    && hints.as_ref().is_some_and(|s| s.leading)
+                {
                     let reserved = accessory.map_or(0, |(_, size)| size.saturating_add(4));
-                    style::inset_button_title(
+                    style::button_title(
                         widget,
                         leading,
                         trailing.saturating_add(reserved),
                         tint.as_deref(),
+                        subtitle,
                     );
                 }
                 if let Some((bytes, size)) = accessory {

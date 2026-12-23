@@ -7,7 +7,11 @@ pub(crate) const STOP_GAP: u16 = if cfg!(target_os = "macos") { 6 } else { 4 };
 const ACTION_WIDTH: u16 = 72;
 const STOP_GLYPH: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 12 12"><rect width="12" height="12" rx="3" fill="black"/></svg>"#;
 
-fn stop_control(control: View<Action>, height: u16, icon_only: bool) -> (View<Action>, u16) {
+pub(crate) fn stop_control(
+    control: View<Action>,
+    height: u16,
+    icon_only: bool,
+) -> (View<Action>, u16) {
     let width = if icon_only {
         height
     } else {

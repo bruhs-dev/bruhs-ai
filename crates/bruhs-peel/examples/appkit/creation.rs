@@ -96,6 +96,7 @@ enum Step {
     Search,
     SearchDocument,
     CommandRecords,
+    ReopenCommands,
     CommandClip,
 }
 
@@ -104,14 +105,13 @@ fn advance(step: Step, directory: &Path, workspace: &Path) -> Option<Step> {
     let window = &*window;
     let ready = match step {
         Step::Chat => "draft",
-        Step::Document => "knowledge-title",
-        Step::SavedDocument | Step::SavedClip => "knowledge-detail",
+        Step::Document | Step::SavedDocument | Step::SearchDocument => "knowledge-title",
         Step::Board => "board-surface",
         Step::Search => "search-results",
-        Step::SearchDocument | Step::CommandClip => "knowledge-detail",
-        Step::CommandRecords => "command-results",
+        Step::SavedClip | Step::CommandClip => "clip-title",
+        Step::CommandRecords | Step::ReopenCommands => "command-results",
     };
-    if find_control(window, ready).is_none() {
+    if find_control(window, ready).is_none() || find_control(window, "knowledge-saving").is_some() {
         return Some(step);
     }
     match step {
@@ -340,9 +340,38 @@ fn advance(step: Step, directory: &Path, workspace: &Path) -> Option<Step> {
             assert_eq!(table.selectedRow(), 0);
             capture(window, directory, "command-records");
             enter(window);
-            assert!(find_control(window, "command-record").is_some());
+            let editor = control(window, "capture-text")
+                .downcast::<NSTextView>()
+                .expect("editable capture");
+            assert!(window.firstResponder().as_deref() == Some(&*editor));
+            assert_eq!(
+                editor.string().to_string(),
+                "Forecast reminder\nPack a raincoat."
+            );
             capture(window, directory, "command-record-detail");
+            let before = fs::read(workspace).expect("workspace");
+            replace(&editor, "This change is not saved");
             send_key(window, "\u{1b}", 53, Mod::empty());
+            assert_eq!(fs::read(workspace).expect("unchanged workspace"), before);
+            let chat = draft(window);
+            assert!(window.firstResponder().as_deref() == Some(&*chat));
+            assert_eq!(chat.string().to_string(), DRAFT);
+            assert!(shortcut(window, "k", 40, false));
+            type_field(
+                window,
+                "command-query",
+                "Search commands and threads",
+                "forecast",
+            );
+            Some(Step::ReopenCommands)
+        }
+        Step::ReopenCommands => {
+            let table = control(window, "command-results")
+                .downcast::<NSTableView>()
+                .expect("command records");
+            assert_eq!(table.numberOfRows(), 3);
+            assert!(row_name(&table, 1).contains(CLIP));
+            assert_eq!(table.selectedRow(), 0);
             let field = control(window, "command-query")
                 .downcast::<NSTextField>()
                 .expect("command query");
@@ -353,10 +382,12 @@ fn advance(step: Step, directory: &Path, workspace: &Path) -> Option<Step> {
             Some(Step::CommandClip)
         }
         Step::CommandClip => {
-            let detail = control(window, "knowledge-detail")
-                .downcast::<NSTextView>()
+            let detail = control(window, "clip-title")
+                .downcast::<NSTextField>()
                 .expect("opened source");
-            assert!(detail.string().to_string().contains(CLIP));
+            assert!(detail.currentEditor().is_some());
+            assert_eq!(detail.stringValue().to_string(), CLIP);
+            capture(window, directory, "command-clip-detail");
             press(window, "library-chat");
             assert_eq!(draft(window).string().to_string(), DRAFT);
             None
@@ -410,4 +441,18 @@ pub(super) fn run(directory: PathBuf) -> std::io::Result<()> {
         )
     });
     peel::run("Peel checks", 1280, 820, model)
+}
+
+pub(super) fn assert_visible(view: &objc2_app_kit::NSView, key: &str) {
+    let visible = view.visibleRect();
+    let bounds = view.bounds();
+    assert!(
+        bounds.size.width > 0.
+            && bounds.size.height > 0.
+            && visible.origin.x <= bounds.origin.x
+            && visible.origin.y <= bounds.origin.y
+            && visible.origin.x + visible.size.width >= bounds.origin.x + bounds.size.width
+            && visible.origin.y + visible.size.height >= bounds.origin.y + bounds.size.height,
+        "clipped {key}: {visible:?} does not cover {bounds:?}"
+    );
 }

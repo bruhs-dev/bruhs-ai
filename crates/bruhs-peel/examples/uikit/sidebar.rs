@@ -10,7 +10,13 @@ pub(super) fn check_thread_sidebar(root: &UIView) {
     }
     let table = thread_table(root);
     table.layoutIfNeeded();
-    assert_eq!(table.bounds().size.width, 220.);
+    let large = peel::ios_text_scale() >= 1.5;
+    if large {
+        assert!(table.bounds().size.width > 220.);
+        assert!(root.bounds().size.width - table.bounds().size.width - 32. >= 420.);
+    } else {
+        assert_eq!(table.bounds().size.width, 220.);
+    }
     assert_eq!(table.numberOfRowsInSection(0), 5);
     assert_eq!(
         table
@@ -34,7 +40,14 @@ pub(super) fn check_thread_sidebar(root: &UIView) {
     };
     for (row, title) in [(0, "Working"), (1, active), (3, "Reply"), (4, "Working")] {
         let path = NSIndexPath::indexPathForRow_inSection(row, 0);
-        let cell = table.cellForRowAtIndexPath(&path).expect("visible thread");
+        let cell = if large {
+            table
+                .dataSource()
+                .expect("sidebar")
+                .tableView_cellForRowAtIndexPath(&table, &path)
+        } else {
+            table.cellForRowAtIndexPath(&path).expect("visible thread")
+        };
         let children = cell.contentView().subviews().to_vec();
         let status = children
             .iter()
@@ -66,6 +79,13 @@ pub(super) fn check_thread_sidebar(root: &UIView) {
             |l| l.text().is_some_and(|t| t.to_string() == "Without project")
                 && l.frame().size.width > 0.
         ));
+    if large {
+        assert!(plain.bounds().size.height > 100.);
+        assert!(!children
+            .iter()
+            .any(|v| v.downcast_ref::<UIImageView>().is_some() && v.frame().origin.x == 8.));
+        return;
+    }
     let mark = children
         .iter()
         .find(|v| v.downcast_ref::<UIImageView>().is_some() && v.frame().origin.x == 8.)

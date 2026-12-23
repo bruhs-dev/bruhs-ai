@@ -6,7 +6,49 @@ use objc2_app_kit::{
 use objc2_foundation::{NSPoint, NSRange, NSRect};
 use std::{cell::RefCell, rc::Rc};
 
+pub(super) struct Icon {
+    press: Retained<objc2_app_kit::NSButton>,
+    image: Retained<objc2_app_kit::NSImage>,
+    range: std::ops::Range<usize>,
+}
+
+impl Icon {
+    pub(super) fn new(
+        press: &objc2_app_kit::NSButton,
+        range: std::ops::Range<usize>,
+        svg: &'static [u8],
+        size: u16,
+    ) -> Option<Self> {
+        use objc2::Message;
+        let image = super::style::svg(svg, false, size, 0, 0)?;
+        press.setImagePosition(objc2_app_kit::NSCellImagePosition::ImageOnly);
+        Some(Self {
+            press: press.retain(),
+            image,
+            range,
+        })
+    }
+
+    pub(super) fn reset(&self) {
+        self.press.setImage(None);
+        self.press.setToolTip(None);
+        self.press
+            .setImagePosition(objc2_app_kit::NSCellImagePosition::NoImage);
+    }
+
+    fn show(&self, visible: bool) {
+        use objc2_app_kit::NSAccessibility;
+        if self.press.image().is_some() == visible {
+            return;
+        }
+        self.press.setImage(visible.then_some(&self.image));
+        let label = visible.then(|| self.press.accessibilityLabel()).flatten();
+        self.press.setToolTip(label.as_deref());
+    }
+}
+
 struct State {
+    icons: Rc<[Icon]>,
     view: usize,
     reveals: Rc<[HoverReveal]>,
     active: Option<usize>,
@@ -47,7 +89,12 @@ fn repaint_from(
     }
 }
 
-pub(super) fn set(view: &NSTextView, reveals: &Rc<[HoverReveal]>, edited: Option<usize>) {
+pub(super) fn set(
+    view: &NSTextView,
+    reveals: &Rc<[HoverReveal]>,
+    edited: Option<usize>,
+    icons: &Rc<[Icon]>,
+) {
     let key = address(view);
     let known = STATES.with_borrow(|states| states.iter().any(|s| s.view == key));
     if reveals.is_empty() && !known {
@@ -69,11 +116,19 @@ pub(super) fn set(view: &NSTextView, reveals: &Rc<[HoverReveal]>, edited: Option
                 active,
                 edited,
             );
+            let changed =
+                !Rc::ptr_eq(icons, &state.icons) && !(icons.is_empty() && state.icons.is_empty());
+            state.icons = icons.clone();
             state.reveals = reveals.clone();
             state.active = active;
-            from
+            if changed {
+                Some(0)
+            } else {
+                from
+            }
         } else {
             states.push(State {
+                icons: icons.clone(),
                 view: key,
                 reveals: reveals.clone(),
                 active,
@@ -234,6 +289,34 @@ fn paint(view: &NSTextView, reveals: &[HoverReveal], active: Option<usize>, from
     let key = unsafe { objc2_app_kit::NSForegroundColorAttributeName };
     layout.removeTemporaryAttribute_forCharacterRange(key, NSRange::new(from, length - from));
     let clear: Retained<NSColor> = NSColor::clearColor();
+    let icons = STATES.with_borrow(|states| {
+        states
+            .iter()
+            .find(|s| s.view == address(view))
+            .map(|s| s.icons.clone())
+    });
+    if let Some(icons) = icons {
+        let shown = active.and_then(|i| reveals.get(i)).map(|r| &r.shown);
+        for icon in icons.iter() {
+            let range = &icon.range;
+            if range.end <= from || range.is_empty() || range.end > length {
+                continue;
+            }
+            let visible =
+                shown.is_some_and(|line| line.start <= range.start && range.end <= line.end);
+            icon.show(visible);
+            if visible {
+                // SAFETY: The icon replaces a valid UTF-16 range with a clear foreground color.
+                unsafe {
+                    layout.addTemporaryAttribute_value_forCharacterRange(
+                        key,
+                        &clear,
+                        NSRange::new(range.start, range.len()),
+                    );
+                }
+            }
+        }
+    }
     for (index, reveal) in reveals.iter().enumerate() {
         let range = reveal.shown.start.max(from)..reveal.shown.end;
         if Some(index) == active || range.is_empty() || range.end > length {

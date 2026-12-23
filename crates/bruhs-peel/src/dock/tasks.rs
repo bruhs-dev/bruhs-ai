@@ -1,11 +1,14 @@
 use super::*;
 mod cards;
 mod checkout;
+mod dates;
 pub(crate) use checkout::{Checkout, CheckoutList};
 mod details;
 mod due;
+pub(super) use due::month_grid;
 mod form;
 pub(crate) mod handoff;
+mod mode;
 mod panel;
 mod planning;
 mod projects;
@@ -99,6 +102,7 @@ impl Filter {
 #[derive(Default)]
 struct Counts {
     open: usize,
+    dated: bool,
     overdue: usize,
     waiting: usize,
 }
@@ -107,6 +111,7 @@ impl Counts {
     fn record(&mut self, task: &Task, completed: bool, today: &str, filter: Filter) -> bool {
         let overdue = bruhs_models::task_is_overdue(completed, task.due_date.as_deref(), today);
         let waiting = bruhs_models::task_is_waiting(completed, &task.planning);
+        self.dated |= task.due_date.is_some();
         self.open += usize::from(!completed);
         self.overdue += usize::from(overdue);
         self.waiting += usize::from(waiting);
@@ -127,6 +132,7 @@ impl Counts {
 }
 #[derive(Clone)]
 pub(crate) enum Edit {
+    Midnight,
     Remove(Remove),
     AddProject,
     Scope(u64),
@@ -135,6 +141,8 @@ pub(crate) enum Edit {
     Assign(u64),
     View(Filter),
     Mode(TaskViewMode),
+    OpenMode,
+    ChooseMode(u64, Option<TaskViewMode>),
     New(Status, Key),
     Field(form::Field),
     Detail(details::Change),
@@ -161,12 +169,18 @@ pub(crate) struct Board {
     source_loading: bool,
     confirmation: Option<Confirmation>,
     planning: Option<planning::Sheet>,
+    next_dependency: u64,
     menu: Option<panel::OpenMenu>,
+    mode_menu: Option<(u64, Option<Rect>)>,
+    compact_mode: bool,
+    day: Option<bruhs_ui::calendar::Date>,
+    row_palette: Option<bruhs_ui::tokens::Palette>,
     docked: bool,
     detail_only: bool,
     inline_planning: bool,
     pub items: Arc<Vec<Arc<Task>>>,
     rows: Rows,
+    title_rows: Rows,
     columns: Option<[Rows; 4]>,
     projects: Projects,
     form: Option<form::Form>,
@@ -276,6 +290,7 @@ impl Board {
 
     pub(super) fn editing(&self) -> bool {
         self.date.is_some()
+            || self.mode_menu.is_some()
             || self.planning.is_some()
             || self.form.is_some()
             || self.projects.picker.is_some()
@@ -468,7 +483,11 @@ impl Board {
         column(body).gap(2)
     }
     pub(super) fn refresh(&mut self) {
-        let today = bruhs_ui::calendar::now().date().to_string();
+        if cfg!(target_os = "macos") {
+            self.row_palette = Some(appearance::prose().palette);
+        }
+        let day = self.today();
+        let today = day.to_string();
         let mut counts = Counts::default();
         let query = self.filter.trim().to_lowercase();
         self.keys.extend(self.items.len());
@@ -521,13 +540,26 @@ impl Board {
             });
         let rows = Rows::new(rows).expect("distinct task indices");
         self.rows = if cfg!(target_os = "macos") && self.columns.is_none() {
-            rows.with_cells(cards::ROW_HEIGHT, cards::list_row)
-                .with_selection(cards::selection(appearance::theme()))
+            let desktop = appearance::Desktop::current();
+            self.title_rows = rows
+                .clone()
+                .with_cells(cards::ROW_HEIGHT, move |item, theme| {
+                    let _appearance = desktop.enter();
+                    cards::title_row(item, theme)
+                })
+                .with_selection(cards::selection(appearance::theme()));
+            rows.with_cells(cards::ROW_HEIGHT, move |item, theme| {
+                let _appearance = desktop.enter();
+                cards::list_row(item, theme, day)
+            })
+            .with_selection(cards::selection(appearance::theme()))
         } else {
+            self.title_rows = Rows::default();
             rows
         };
         self.counts = counts;
-        self.columns = groups.map(|g| g.map(cards::column_rows));
+        self.columns =
+            groups.map(|g| g.map(|items| cards::column_rows(items, self.compact_mode, day)));
         self.selected = self.selected.filter(|id| self.keys.index(*id).is_some());
     }
 }
@@ -592,13 +624,45 @@ impl Sidebar {
             return;
         }
         let board = &mut self.dock.board;
+        if board.mode_menu.is_some() && !matches!(event, Edit::ChooseMode(..) | Edit::Midnight) {
+            return;
+        }
         let start = board.items.len();
         let dragged = matches!(event, Edit::Drop(..));
         let from = match event {
+            Edit::Midnight => return self.arm_task_dates(cx),
             Edit::Handoff(change) => return self.handoff(change, cx),
             Edit::Date(cmd) => return self.due_date(cmd, cx),
             Edit::Detail(change) => return self.change_task(change, cx),
             Edit::Remove(action) => return self.remove_work(action, cx),
+            Edit::OpenMode => {
+                if board.compact_mode && !board.editing() {
+                    board.editor_id += 1;
+                    board.mode_menu = Some((board.editor_id, cx.button_anchor()));
+                    cx.focus("task-mode-options");
+                }
+                return;
+            }
+            Edit::ChooseMode(revision, choice) => {
+                if board
+                    .mode_menu
+                    .is_none_or(|(current, _)| current != revision)
+                {
+                    return;
+                }
+                board.mode_menu = None;
+                cx.focus(if board.compact_mode {
+                    "task-mode-menu"
+                } else if choice.unwrap_or_else(|| board.mode()) == TaskViewMode::List {
+                    "task-mode-list"
+                } else {
+                    "task-mode-board"
+                });
+                if let Some(mode) = choice {
+                    self.edit_task(Edit::Mode(mode), cx);
+                }
+                return;
+            }
             Edit::Mode(mode) => {
                 if board.mode() != mode {
                     board.set_mode(mode);
@@ -765,6 +829,7 @@ impl Sidebar {
                 i
             }
         };
+        let dated = board.counts.dated;
         board.projects.refresh(&board.items);
         board.refresh();
         if let Some(key) = board.selected {
@@ -774,6 +839,9 @@ impl Sidebar {
         }
         if let Some(copy) = &mut self.workspace_copy {
             copy.save_tasks(from, start, &board.items, cx);
+        }
+        if dated != board.counts.dated {
+            self.arm_task_dates(cx);
         }
         self.schedule_checkpoint(cx, false);
     }

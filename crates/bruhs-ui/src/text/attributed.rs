@@ -28,7 +28,7 @@ impl Prose {
         if let Some(layout) = self.layout {
             self.laid_out(out, &layout, &document.blocks, self.body, 0, true);
         } else {
-            self.blocks(out, &document.blocks, self.body);
+            self.blocks(out, &document.blocks, self.body, false);
         }
     }
 
@@ -64,10 +64,22 @@ impl Prose {
         )
     }
 
-    fn blocks(&self, out: &mut TextBuffer, blocks: &[Block], base: TextStyle) {
+    /// Keep markers and block separators inside the current paragraph background.
+    pub fn append_grouped(&self, out: &mut TextBuffer, document: &Document) {
+        self.blocks(out, &document.blocks, self.body, true);
+    }
+
+    fn blocks(&self, out: &mut TextBuffer, blocks: &[Block], base: TextStyle, grouped: bool) {
+        let separator = |out: &mut TextBuffer, part: &str| {
+            if grouped {
+                out.push_styled(part, base)
+            } else {
+                out.push(part)
+            }
+        };
         for (i, block) in blocks.iter().enumerate() {
             if i > 0 {
-                out.push("\n\n");
+                separator(out, if grouped { "\n" } else { "\n\n" });
             }
             match block {
                 Block::Paragraph(text) => self.inline(out, text, base),
@@ -89,17 +101,18 @@ impl Prose {
                 Block::List { start, items } => {
                     for (index, item) in items.iter().enumerate() {
                         if index > 0 {
-                            out.push("\n");
+                            separator(out, "\n");
                         }
                         match (item.task, start) {
-                            (Some(true), _) => out.push("☑ "),
-                            (Some(false), _) => out.push("☐ "),
-                            (None, Some(number)) => {
-                                out.push(&format!("{}. ", number.saturating_add(index as u64)))
-                            }
-                            (None, None) => out.push("• "),
+                            (Some(true), _) => separator(out, "☑ "),
+                            (Some(false), _) => separator(out, "☐ "),
+                            (None, Some(number)) => separator(
+                                out,
+                                &format!("{}. ", number.saturating_add(index as u64)),
+                            ),
+                            (None, None) => separator(out, "• "),
                         }
-                        self.blocks(out, &item.blocks, base);
+                        self.blocks(out, &item.blocks, base, grouped);
                     }
                 }
                 Block::Quote(children) => {
@@ -117,16 +130,17 @@ impl Prose {
                             foreground: Some(Rgb::from_hex(self.palette.text[3])),
                             ..base
                         },
+                        grouped,
                     );
                 }
                 Block::Table { head, rows, .. } => {
                     for (row, cells) in std::iter::once(head).chain(rows.iter()).enumerate() {
                         if row > 0 {
-                            out.push("\n");
+                            separator(out, "\n");
                         }
                         for (column, cell) in cells.iter().enumerate() {
                             if column > 0 {
-                                out.push("\t");
+                                separator(out, "\t");
                             }
                             self.inline(
                                 out,
@@ -140,7 +154,7 @@ impl Prose {
                         }
                     }
                 }
-                Block::Rule => out.push("────"),
+                Block::Rule => separator(out, "────"),
             }
         }
     }

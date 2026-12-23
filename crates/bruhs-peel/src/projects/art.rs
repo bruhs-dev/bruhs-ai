@@ -6,14 +6,17 @@ use std::{collections::HashMap, sync::Arc};
 #[cfg(test)]
 mod tests;
 
-enum Artwork {
+pub(crate) type Saved = Arc<HashMap<String, Artwork>>;
+
+#[derive(Clone, PartialEq, Eq)]
+pub(crate) enum Artwork {
     Emoji(String),
     Png(Arc<[u8]>),
 }
 
 #[derive(Default)]
 pub(crate) struct Marks {
-    saved: HashMap<String, Artwork>,
+    pub(crate) saved: Saved,
     discovered: HashMap<String, Arc<[u8]>>,
     tiles: Vec<Arc<RowMark>>,
     paths: HashMap<String, usize>,
@@ -42,7 +45,19 @@ impl Marks {
             }
             Artwork::Png(bytes)
         };
-        self.saved.insert(path.into(), art);
+        self.set(path, Some(art));
+    }
+
+    pub(crate) fn set(&mut self, path: &str, art: Option<Artwork>) {
+        if let Some(art) = art {
+            Arc::make_mut(&mut self.saved).insert(path.into(), art);
+        } else {
+            Arc::make_mut(&mut self.saved).remove(path);
+            if !self.discovered.contains_key(path) {
+                self.scanned = self.scanned.min(self.paths.get(path).copied().unwrap_or(0));
+            }
+        }
+        self.paths.clear();
         self.tiles.clear();
     }
 

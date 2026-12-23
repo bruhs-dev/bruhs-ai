@@ -31,6 +31,11 @@ const COPIED_DELAY: Duration = Duration::from_millis(1_500);
 /// writing preferences, the managed worktree folder and checkout refreshes.
 /// Every method may block and runs on a worker.
 pub trait CodeHost: Send + Sync {
+    /// Convert one explicitly chosen local image to a portable project thumbnail.
+    fn project_image(&self, _path: &Path) -> Result<Vec<u8>, String> {
+        Err("Project image import is unavailable.".into())
+    }
+
     /// Create a submitted child directory under the user's home on a worker.
     fn create_project_folder(&self, _path: &Path, _home: &Path) -> Result<PathBuf, String> {
         Err("Folder creation is unavailable.".into())

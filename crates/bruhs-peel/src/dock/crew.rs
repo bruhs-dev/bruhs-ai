@@ -15,8 +15,10 @@ mod computer;
 mod create;
 mod form;
 mod mentions;
+pub(in crate::dock) mod prose;
 mod rail;
 mod record;
+mod replies;
 mod service;
 mod view;
 use form::{Form, Review};
@@ -60,6 +62,7 @@ pub(crate) enum Tab {
 pub(crate) enum Intent {
     Send,
     Decide(bool),
+    Answer(u64, usize),
     Stop,
     StopAll,
     ResumeAll,
@@ -79,6 +82,9 @@ pub(crate) enum Edit {
     Earlier,
     History(Target, Result<Arc<History>, String>),
     Tab(Tab),
+    Request(u64, String),
+    Link(prose::Link),
+    ReplyAt(usize, String),
     Next,
     Draft(String, Option<usize>),
     MoveMention(bool),
@@ -90,6 +96,8 @@ pub(crate) enum Edit {
     Profile(create::Change),
     Modify,
     Models(u64, Result<Arc<Vec<String>>, String>),
+    #[cfg(target_os = "macos")]
+    Plugins(create::plugins::Event),
     #[cfg(target_os = "macos")]
     RetryVault,
     #[cfg(target_os = "macos")]
@@ -130,6 +138,8 @@ pub(crate) struct Crew {
     messages: Vec<RoomMessage>,
     cursor: Option<String>,
     detail: Option<TextSnapshot>,
+    links: std::rc::Rc<[peel::TextAction<Action>]>,
+    inline: Vec<OutboxItem>,
     loading: bool,
     fetching: bool,
     error: Option<String>,
@@ -143,6 +153,13 @@ pub(crate) struct Crew {
 }
 
 impl Crew {
+    #[cfg(target_os = "macos")]
+    fn plugin_pending(&self) -> bool {
+        self.form
+            .as_ref()
+            .and_then(|form| form.profile.as_ref())
+            .is_some_and(create::Profile::saving_plugin)
+    }
     fn profile_open(&self) -> bool {
         cfg!(target_os = "macos") && self.form.as_ref().is_some_and(|f| !f.room && !f.new)
     }
@@ -360,6 +377,7 @@ impl Sidebar {
         }
         if page.review.is_some()
             || page.saving
+            || page.plugin_pending()
             || page.form.as_ref().is_some_and(|form| form.discarding)
         {
             return false;
@@ -509,6 +527,28 @@ impl Sidebar {
             return;
         }
         #[cfg(target_os = "macos")]
+        if let Edit::Plugins(message) = event {
+            if writable || matches!(message, create::plugins::Event::Saved(..)) {
+                page.plugins_event(message, host, cx);
+            }
+            return;
+        }
+        #[cfg(target_os = "macos")]
+        if page.plugin_pending()
+            && matches!(
+                event,
+                Edit::Cancel
+                    | Edit::Review(_)
+                    | Edit::Select(_)
+                    | Edit::Tab(_)
+                    | Edit::New(_)
+                    | Edit::Reload
+            )
+        {
+            cx.announce("Saving plugin access.");
+            return;
+        }
+        #[cfg(target_os = "macos")]
         if page.profile_open()
             && page.review.is_none()
             && !page.saving
@@ -596,6 +636,25 @@ impl Sidebar {
                 page.switch(page.tab, (page.index + 1) % page.count(), cx)
             }
             _ if !writable => {}
+            Edit::Link(event) => page.follow(event, self.panel.service.clone(), cx),
+            Edit::Request(rev, id) if page.tab == Tab::Chat && page.rev == rev => {
+                let index = page.requests().iter().position(|r| {
+                    matches!(r, record::Request::Item(item) if item.id == id && item.kind == OutboxKind::Ask)
+                });
+                if let Some(index) = index {
+                    page.switch(Tab::Requests, index, cx);
+                    if page.question().is_some() {
+                        cx.focus(WRITE);
+                    } else {
+                        cx.focus("crew-decline");
+                    }
+                }
+            }
+            Edit::ReplyAt(slot, value) if page.tab == Tab::Chat => {
+                if let Some(item) = page.inline.get(slot) {
+                    page.answers.insert(item.id.clone(), value);
+                }
+            }
             Edit::Draft(value, caret) => {
                 if let Some(question) = page.question() {
                     page.answers.insert(question.to_owned(), value);

@@ -11,7 +11,8 @@ use bruhs_peel::{
     PeopleHost, PersonChange,
 };
 use dispatch2::{DispatchQueue, DispatchTime};
-use objc2_app_kit::{NSEventModifierFlags as Mod, NSTableView, NSTextField};
+use objc2_app_kit::{NSAccessibility, NSEventModifierFlags as Mod, NSTableView, NSTextField};
+use objc2_foundation::NSSize;
 use std::{
     fs,
     path::PathBuf,
@@ -19,8 +20,28 @@ use std::{
 };
 
 const DRAFT: &str = "Draft for Monday";
-struct LocalPeople;
+struct LocalPeople(std::sync::Mutex<Vec<String>>);
 impl PeopleHost for LocalPeople {
+    fn create(&self, person: &PersonProfile) -> Result<PersonProfile, &'static str> {
+        let mut calls = self.0.lock().expect("fixture creates");
+        match calls.len() {
+            0 => {
+                assert_eq!(person.display_name, "Kai Rivera");
+                calls.push(person.id.clone());
+                return Err("Lost confirmation");
+            }
+            1 => assert_eq!(calls[0], person.id),
+            2 => {
+                assert_eq!(person.display_name, "Lee");
+                assert_ne!(calls[0], person.id);
+            }
+            _ => panic!("unexpected extra create"),
+        }
+        calls.push(person.id.clone());
+        drop(calls);
+        Ok(person.clone())
+    }
+
     fn change(
         &self,
         before: &PersonProfile,
@@ -85,6 +106,17 @@ impl Scene {
             "meeting-history",
             "people-profile",
             "draft",
+            "people-search",
+            "people-create-name",
+            "people-create-status",
+            "people-list",
+            "people-list",
+            "people-retry",
+            "people-retry",
+            "people-identity",
+            "people-create-name",
+            "people-list",
+            "draft",
         ];
         if find_control(w, ready[step]).is_none()
             || matches!(step, 9 | 12 | 14 | 19) && find_control(w, "knowledge-saving").is_some()
@@ -100,6 +132,21 @@ impl Scene {
             assert!(row_name(&rows, 0).contains(name));
             assert!(w.makeFirstResponder(Some(&rows)));
             enter(w);
+        };
+        let field = |key| control(w, key).downcast::<NSTextField>().expect("field");
+        let check = |key, label: &str| {
+            let view = control(w, key);
+            let rect = view.visibleRect();
+            assert!(
+                rect.size.height >= 24. && rect.size.width >= 45.,
+                "{key} clipped"
+            );
+            assert_eq!(
+                NSAccessibility::accessibilityLabel(&*view)
+                    .expect("label")
+                    .to_string(),
+                label
+            );
         };
         match step {
             0 => {
@@ -203,6 +250,104 @@ impl Scene {
                 assert_eq!(data["relationships"][0]["company"], "Orchard Studio");
                 assert_eq!(draft(w).string().to_string(), DRAFT);
                 assert!(w.firstResponder().as_deref() == Some(&*draft(w)));
+                assert!(shortcut(w, "k", 40, false));
+                type_field(w, "command-query", "Search commands and threads", "People");
+                enter(w);
+            }
+            26 => {
+                check("people-create-name", people_copy::CREATE_LABEL);
+                check("people-create", people_copy::CREATE_BUTTON);
+                check("people-all", "All people, 2, selected");
+                type_field(
+                    w,
+                    "people-search",
+                    people_copy::SEARCH_PLACEHOLDER,
+                    "no match",
+                );
+                w.setContentSize(NSSize::new(354., 390.));
+            }
+            27 => {
+                assert!(
+                    control(w, "library-title").visibleRect().size.width >= 68.,
+                    "Compact People title clipped"
+                );
+                snap("compact-create");
+                check("people-create", people_copy::CREATE_BUTTON);
+                press(w, "people-create");
+            }
+            28 => {
+                snap("compact-blank");
+                type_field(
+                    w,
+                    "people-create-name",
+                    people_copy::CREATE_LABEL,
+                    "  Kai Rivera  ",
+                );
+                enter(w);
+            }
+            29 => {
+                assert!(field("people-create-name")
+                    .stringValue()
+                    .to_string()
+                    .is_empty());
+                assert!(field("people-search").stringValue().to_string().is_empty());
+                snap("compact-pending");
+                w.setContentSize(NSSize::new(1280., 820.));
+                assert!(w.makeFirstResponder(Some(&*field("people-search"))));
+                type_field(w, "people-search", people_copy::SEARCH_PLACEHOLDER, "Kai");
+            }
+            30 => choose("people-list", "Kai Rivera"),
+            31 => {
+                check("people-retry", "Retry sync for Kai Rivera");
+                snap("pending");
+                w.setContentSize(NSSize::new(354., 390.));
+            }
+            32 => {
+                check("people-retry", "Retry sync for Kai Rivera");
+                snap("compact-retry");
+                let retry = control(w, "people-retry");
+                assert!(w.makeFirstResponder(Some(&retry)));
+                enter(w);
+            }
+            33 => {
+                assert!(find_control(w, "people-retry").is_none());
+                snap("compact-confirmed");
+                press(w, "people-back");
+            }
+            34 => {
+                assert!(w.makeFirstResponder(Some(&*field("people-create-name"))));
+                type_field(w, "people-create-name", people_copy::CREATE_LABEL, "Lee");
+                press(w, "people-create");
+            }
+            35 => {
+                if !field("people-create-name")
+                    .stringValue()
+                    .to_string()
+                    .is_empty()
+                {
+                    return Some(step);
+                }
+                let data: serde_json::Value = serde_json::from_slice(
+                    &fs::read(self.root.path().join("desktop.json")).expect("created contacts"),
+                )
+                .expect("workspace");
+                assert_eq!(
+                    data["people_cache"]["pending_creates"],
+                    serde_json::json!([])
+                );
+                assert_eq!(
+                    data["people_cache"]["records"]
+                        .as_array()
+                        .expect("contacts")
+                        .len(),
+                    4
+                );
+                snap("compact-created");
+                press(w, "library-chat");
+            }
+            36 => {
+                assert_eq!(draft(w).string().to_string(), DRAFT);
+                println!("AppKit People creation and exact retry passed");
                 return None;
             }
             _ => unreachable!(),
@@ -281,7 +426,7 @@ pub(super) fn run(dir: PathBuf) -> std::io::Result<()> {
     )?;
     let services = DesktopServices::from(FileStore::new(|_, _| unreachable!(), |_| false))
         .with_desktop_workspace(path)
-        .with_people(LocalPeople);
+        .with_people(LocalPeople(Default::default()));
     let model = desktop_with_files(
         None,
         Some(root.path()),

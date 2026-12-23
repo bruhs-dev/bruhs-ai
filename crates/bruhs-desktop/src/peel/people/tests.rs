@@ -112,3 +112,39 @@ async fn people_invalid_ids_never_reach_the_owner_service() {
     }
     assert!(mock.received_requests().await.unwrap().is_empty());
 }
+
+#[tokio::test]
+async fn people_create_confirms_exact_ack_and_retry_without_accepting_unrelated_profiles() {
+    let requested = profile("synthetic", "Avery");
+    let mut changed = requested.clone();
+    changed.id = "other".into();
+    let mut opted_out = requested.clone();
+    opted_out.tracked = false;
+    for (status, response, expected) in [
+        (201u16, &requested, Ok(requested.clone())),
+        (200, &requested, Ok(requested.clone())),
+        (200, &changed, Err(CHANGED)),
+        (200, &opted_out, Err(CHANGED)),
+        (403, &requested, Err(FAILED)),
+    ] {
+        let mock = MockServer::start().await;
+        let client = ServerClient::new(mock.uri(), mock.uri()).expect("mock service");
+        Mock::given(method("POST"))
+            .and(path("/api/people"))
+            .respond_with(ResponseTemplate::new(status).set_body_json(response))
+            .expect(1)
+            .mount(&mock)
+            .await;
+        assert_eq!(create(&client, &opted_out).await, Err(CHANGED));
+        let mut hidden = requested.clone();
+        hidden.voice_embedding = Some(vec![0.5]);
+        assert_eq!(create(&client, &hidden).await, Err(CHANGED));
+        assert_eq!(create(&client, &requested).await, expected);
+        let requests = mock.received_requests().await.unwrap();
+        assert_eq!(requests.len(), 1);
+        assert_eq!(
+            serde_json::from_slice::<PersonProfile>(&requests[0].body).unwrap(),
+            requested
+        );
+    }
+}

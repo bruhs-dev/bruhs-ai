@@ -38,6 +38,7 @@ impl Composer {
             None => ("Email drafts", "Back to email"),
             Some(_) if self.review.is_some() => ("Compose email", "Close editor"),
             Some(d) if d.locked() => ("Send status", "Close editor"),
+            Some(_) if self.unsaved() => ("Compose email", "Keep in Drafts"),
             Some(_) if self.list.is_some() => ("Compose email", "Back to drafts"),
             _ => ("Compose email", "Close editor"),
         };
@@ -71,10 +72,11 @@ impl Composer {
         }
         if let Some(draft) = &self.draft {
             let status = self.status(draft);
+            let lines = appearance::wrapped_lines(status, width - 32., 7.2).clamp(1, 4);
             parts.push(
                 caption("mail-write-status", status)
                     .accessibility(format!("Draft status, {status}"))
-                    .height(if narrow && status.len() > 46 { 44 } else { 28 }),
+                    .height(8 + lines * 20),
             );
             if let Some(review) = &self.review {
                 self.preview(&mut parts, review, width, height);
@@ -280,6 +282,10 @@ impl Composer {
                 &c.body,
                 |s| action(Event::Update(4, s)),
             )
+            .control_style(ControlStyle {
+                editor_reveal_below: 12,
+                ..appearance::outline(&appearance::theme(), appearance::theme().surface)
+            })
         } else {
             let mut text = TextBuffer::default();
             text.push(&c.body);
@@ -298,7 +304,7 @@ impl Composer {
             .height(182),
         );
         if !self.files.is_empty() {
-            self.file_controls(&mut content, narrow);
+            self.file_controls(&mut content, width);
         }
         content.push(spacer());
         parts.push(center(
@@ -377,25 +383,30 @@ impl Composer {
             Some(Operation::Review { .. }) => "Preparing preview…",
             Some(Operation::Approve { .. }) => "Sending the reviewed email…",
             Some(Operation::Status { .. }) => "Checking send status…",
-            _ if draft.pending
-                || draft.consumed
-                || (!draft.dirty
-                    && draft
-                        .latest
-                        .as_ref()
-                        .is_some_and(|status| status.draft_revision == draft.revision)) =>
-            {
-                draft
-                    .latest
-                    .as_ref()
-                    .map_or("Check send status before continuing.", |s| {
-                        mail_dispatch_message(s.state, false)
-                    })
+            _ => self.saved_status(draft),
+        }
+    }
+
+    fn saved_status(&self, draft: &Draft) -> &'static str {
+        if self.unsaved() {
+            return "Unsaved. Keep this app open to resume from Drafts.";
+        }
+        if let Some(status) = &draft.latest {
+            let newer = draft.dirty || status.draft_revision != draft.revision;
+            if !newer || draft.pending || status.state == MailDispatchState::Accepted {
+                return mail_dispatch_message(status.state, newer);
             }
-            _ if self.changed => "Changes waiting to save.",
-            _ if draft.local.is_none() => "Edits save automatically.",
-            _ if draft.dirty => "Saved on this device.",
-            _ => "Saved on this device and the mail server.",
+        }
+        if draft.pending {
+            "The send needs checking. It will not be sent again automatically."
+        } else if self.changed {
+            "Changes waiting to save."
+        } else if draft.local.is_none() {
+            "Edits save automatically."
+        } else if draft.dirty {
+            "Saved on this device."
+        } else {
+            "Saved on this device and the mail server."
         }
     }
 }

@@ -14,12 +14,18 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 SCENES = {
+    "steering": "AppKit steering delivery and draft recovery passed",
+    "launcher": "AppKit panel launcher passed",
+    "file-browser": "AppKit project file browser passed",
+    "background-tasks": "AppKit background task controls passed",
+    "thread-find": "AppKit per-thread Find and focus passed",
     "queue": "AppKit queue, Return, edit, row remove and draft recovery passed",
     "composer": "AppKit composer focus and drops passed",
     "reader": "AppKit live Markdown, selection, position, focus, tool and completion passed",
     "fields": "AppKit field colors, selection and undo passed",
     "dock": "AppKit dock passed",
     "task-details": "AppKit Task details passed",
+    "task-planning": "AppKit Task planning passed",
     "workbench": "AppKit Workbench and scheduling passed",
     "api": "AppKit API client passed",
     "meeting-speakers": "AppKit Meeting speakers passed",
@@ -32,6 +38,9 @@ SCENES = {
     "workspace": "AppKit Workspace passed",
     "database": "AppKit Databases passed",
     "crew": "AppKit Crew and Rooms passed",
+    "board-library": "AppKit board library passed",
+    "board-proposals": "AppKit board proposals passed",
+    "board-reject": "AppKit board proposals rejected",
     "provider-setup": "AppKit Provider setup passed",
     "project-settings": "AppKit Project settings passed",
     "automations": "AppKit scheduled tasks passed",
@@ -53,6 +62,8 @@ SCENES = {
     "meeting-dock": "AppKit meeting dock passed",
     "meetings": "AppKit Meetings settings passed",
     "thread-import": "AppKit thread import passed",
+    "calendar-conflict": "AppKit Calendar conflicts passed",
+    "search-details": "AppKit selected search records passed",
     "calendar-card": "AppKit Calendar event previews passed",
     "calendar-sources": "AppKit Calendar sources passed",
     "local-inbox": "AppKit local Inbox passed",
@@ -139,6 +150,8 @@ def main():
         probes = [("--dock", SCENES["dock"]), ("--drawn-dock", SCENES["dock"])]
     if options.scene:
         probes = [("--" + options.scene, SCENES[options.scene])]
+        if options.scene == "calendar-conflict":
+            probes = [("--calendar-conflict", f"AppKit Calendar conflicts passed {case}") for case in ("local", "remote", "both")]
         if options.scene == "transcript":
             probes = [("--transcript", f"AppKit live transcript passed {case}") for case in ("wide", "narrow", "wide-tail", "narrow-tail")]
         if options.scene == "composer-files":
@@ -148,7 +161,7 @@ def main():
         folder = ROOT / "target/peel-dev" / options.scene
         folder.mkdir(parents=True, exist_ok=True)
         print(f"Captures in {folder}", flush=True)
-    if options.scene == "calendar-card":
+    if options.scene in ("calendar-card", "calendar-conflict"):
         features = ["--features", "test-support"]
     if options.reference:
         features = ["--features", "test-support"]
@@ -197,16 +210,19 @@ def main():
                     renderer.extend(["--env", "BRUHS_REPLY_SAMPLES=0", "--env", f"PEEL_REPLY_CAPTURE={folder}"])
                 else:
                     args = [str(folder)]
-            if options.scene in ("workspace", "composer-files", "transcript"):
+            if options.scene in ("workspace", "composer-files", "transcript", "calendar-conflict"):
                 args.append(marker.split()[-1])
+            if library or options.scene in ("background-tasks", "steering", "launcher", "file-browser", "workspace", "board-library", "board-proposals", "board-reject", "composer-files", "transcript", "calendar-conflict", "search-details"):
                 renderer.extend(["--env", f"HOME={root}", "--env", f"CFFIXED_USER_HOME={root}"])
-            if options.scene == "calendar-card":
+            if options.scene in ("calendar-card", "calendar-conflict"):
                 clock = datetime.now().replace(hour=10, minute=15, second=0, microsecond=0)
                 renderer.extend(["--env", f"BRUHS_VISUAL_PLAN_MS={int(clock.timestamp()) * 1000}"])
-            if background_library or options.scene in ("workspace", "composer-files", "transcript", "task-details", "workbench", "notes", "people", "plugins", "devices", "api", "database", "crew", "project-settings", "provider-setup", "automations", "creation", "inbox", "inbox-split", "knowledge", "capture", "calendar-card", "calendar-sources", "local-inbox", "thread-import", "move-in", "prediction", "maintenance", "notifications", "terminal-workspace", "shortcuts", "diagnostics", "usage-limits", "appearance", "zoom", "vault", "environments", "backup", "meetings", "meeting-dock", "meeting-speakers"):
+            if background_library or options.scene in ("background-tasks", "steering", "launcher", "file-browser", "workspace", "board-library", "board-proposals", "board-reject", "composer-files", "transcript", "task-details", "task-planning", "workbench", "notes", "people", "plugins", "devices", "api", "database", "crew", "project-settings", "provider-setup", "automations", "creation", "inbox", "inbox-split", "knowledge", "capture", "calendar-card", "calendar-conflict", "search-details", "calendar-sources", "local-inbox", "thread-import", "move-in", "prediction", "maintenance", "notifications", "terminal-workspace", "shortcuts", "diagnostics", "usage-limits", "appearance", "zoom", "vault", "environments", "backup", "meetings", "meeting-dock", "meeting-speakers"):
                 renderer.extend(["-g", "--env", "PEEL_CAPTURE_BACKGROUND=1"])
             subprocess.run(["open", "-nW", *renderer, "--stdout", stdout, "--stderr", stderr,
                             app, "--args", action, *args], check=True, timeout=60 if options.dock or options.scene == "dock" else 30)
+            if (library or options.scene == "task-details") and "Could not save chat before closing:" in stderr.read_text():
+                raise RuntimeError(f"{action} failed to save on close. {stderr.read_text()}")
             if marker not in stdout.read_text():
                 raise RuntimeError(f"{option} or key window check failed. {stderr.read_text()}")
             if options.hybrid and "Metal board attached" not in stdout.read_text():

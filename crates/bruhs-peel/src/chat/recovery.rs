@@ -554,7 +554,7 @@ pub(super) struct Recovery {
 
 enum Disk {
     Checkpoint(File),
-    Store(store::Writer),
+    Store(Box<store::Writer>),
 }
 
 impl Disk {

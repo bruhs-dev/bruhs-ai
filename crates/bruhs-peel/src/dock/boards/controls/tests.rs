@@ -54,6 +54,7 @@ fn board(writable: bool) -> Demo {
     let input = board::BoardInput::new(editor);
     let mut app = Demo::default();
     app.boards.seat = Some(Seat {
+        pointer: None,
         saved: input.editor.document().revision,
         projection: Default::default(),
         drawing: Some(render::Projection::default().drawing(&input, &BTreeMap::new(), 320., 180.)),
@@ -131,7 +132,14 @@ fn surface_size_matches_layout_while_resizing_and_changing_save_state() {
                 )
             );
             assert!(surface.height >= 100.);
-            assert!(ui.node("board-tools").unwrap().bounds.width >= 75.);
+            let commands = ui.node("board-tools").unwrap();
+            assert_eq!(commands.control.name(), "Commands");
+            if cfg!(target_os = "macos") && (600.0..996.0).contains(&width) {
+                assert_eq!(commands.bounds.width, 28.);
+                assert!(ui.node("board-new").unwrap().bounds.width >= 106.);
+            } else {
+                assert!(commands.bounds.width >= 75.);
+            }
             assert!(ui.node("board-status").is_some());
             assert!(ui.node("board-title").is_some());
         }
@@ -164,4 +172,43 @@ fn tool_navigation_obeys_access_and_canvas_announces_selection() {
     assert!(!frozen.character('i', Some("board-select")));
     assert!(frozen.input("board-tools", Input::Activate));
     assert!(frozen.input("board-fit", Input::Activate));
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn apple_canvas_selection_controls_require_a_writable_shape() {
+    for writable in [false, true] {
+        let mut ui = Session::new(board(writable), 1200., 800.);
+        for width in [1200., 610., 320.] {
+            ui.resize(width, 570.);
+            for key in ["board-edit", "board-connect", "board-link"] {
+                assert!(ui.node(key).unwrap().bounds.width >= 50.);
+                assert_eq!(ui.input(key, Input::Activate), writable, "{key}");
+            }
+        }
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn apple_canvas_font_and_sharing_follow_the_current_board() {
+    for writable in [false, true] {
+        let mut ui = Session::new(board(writable), 1200., 700.);
+        let peel::Control::Canvas {
+            drawing: Some(layer),
+            ..
+        } = &ui.node(SURFACE).unwrap().control
+        else {
+            panic!()
+        };
+        assert!(layer.font == appearance::theme().body.font);
+        for width in [1200., 834., 610., 600.] {
+            ui.resize(width, 570.);
+            let button = ui.node("board-share").unwrap();
+            let natural = bruhs_ui::controls::Controls::small_width(button.control.name(), false);
+            assert!(button.bounds.width >= f64::from(natural));
+            assert!(button.bounds.x + button.bounds.width <= width);
+            assert_eq!(ui.input("board-share", Input::Activate), writable);
+        }
+    }
 }

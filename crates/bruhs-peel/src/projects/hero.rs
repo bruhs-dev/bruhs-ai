@@ -278,7 +278,7 @@ impl Sidebar {
                 &self.projects,
                 &self.project_marks,
                 query,
-                self.dock.page == crate::dock::Page::Tasks,
+                self.uses_workspace_picker(),
             );
         }
         self.picker = Some(picker);

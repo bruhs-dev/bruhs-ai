@@ -621,3 +621,525 @@ fn connected_inbox_saved_reply_can_leave_through_folders_but_pending_edits_canno
     assert_eq!(ui.model().dock.inbox.browse.filter, InboxFilter::Unread);
     assert_eq!(ui.take_focus(), Some(QUERY));
 }
+
+#[test]
+fn connected_inbox_recovered_acceptance_preserves_newer_edits_and_moves_focus() {
+    for newer in [true, false] {
+        let mut ui = desktop(move |r| {
+            let InboxRequest::Compose(request) = r else {
+                return answer(r);
+            };
+            let pending = match request.operation {
+                mail::Operation::List { .. } => {
+                    return InboxData {
+                        compose: Some(Box::new(mail::Result {
+                            drafts: Some(mail::Listing {
+                                page: 0,
+                                revision: None,
+                                more: false,
+                                rows: vec![mail::PageRow {
+                                    client: "interrupted".into(),
+                                    subject: "Delivery".into(),
+                                    recipients: "team@example.test".into(),
+                                    pending: true,
+                                    device: true,
+                                }],
+                            }),
+                            ..Default::default()
+                        })),
+                        ..Default::default()
+                    }
+                }
+                mail::Operation::Open(id) if id == "interrupted" => true,
+                mail::Operation::Status { client, local: 4 } if client == "interrupted" => false,
+                _ => panic!("Expected status reads only"),
+            };
+            let mut draft = saved(
+                "interrupted".into(),
+                None,
+                MailComposeContent {
+                    body: "Tuesday works for me.".into(),
+                    ..Default::default()
+                },
+                4,
+            );
+            draft.dirty = newer;
+            draft.pending = pending;
+            draft.consumed = !pending && !newer;
+            if !pending {
+                draft.latest = Some(MailSendStatus {
+                    host_id: "host".into(),
+                    mailbox_id: "a".into(),
+                    operation_id: "operation".into(),
+                    draft_id: "draft".into(),
+                    draft_revision: 4,
+                    state: MailDispatchState::Accepted,
+                    provider_message_id: None,
+                    provider_thread_id: None,
+                    problem: None,
+                });
+            }
+            data(draft, None)
+        });
+        launch(&mut ui);
+        for key in ["mail-drafts", "mail-draft-list"] {
+            assert!(ui.input(key, Input::Activate));
+            settle(&mut ui);
+        }
+        assert_eq!(ui.take_focus(), Some("mail-check-send"));
+        assert!(ui.input("mail-check-send", Input::Activate));
+        settle(&mut ui);
+        assert!(
+            ui.node("mail-write-status").unwrap().control.name()
+                == mail_dispatch_message(MailDispatchState::Accepted, newer),
+            "Restored acceptance did not distinguish the reviewed version from newer edits"
+        );
+        assert_eq!(
+            ui.take_focus(),
+            Some(if newer {
+                "mail-write-body"
+            } else {
+                "mail-write-back"
+            })
+        );
+        assert!(ui.node("mail-send").is_none());
+        assert!(ui.node("mail-check-send").is_none());
+        if newer {
+            assert_eq!(field(&ui, "mail-write-body"), "Tuesday works for me.");
+            assert!(!ui.input("mail-review", Input::Activate));
+        } else {
+            assert!(ui.node("mail-write-body").is_none());
+        }
+    }
+}
+
+#[test]
+fn connected_inbox_interruption_restores_a_failed_reply_after_another_thread_and_account() {
+    let attempts = Rc::new(RefCell::new(vec![]));
+    let log = attempts.clone();
+    let mut ui = desktop(move |r| {
+        let InboxRequest::Compose(request) = r else {
+            return answer(r);
+        };
+        match request.operation {
+            mail::Operation::Save {
+                client,
+                local,
+                reply,
+                content,
+            } => {
+                assert_eq!(request.scope.mailbox, "a");
+                assert_eq!(local, None);
+                let mut writes = log.borrow_mut();
+                writes.push((client.clone(), reply.clone(), content.clone()));
+                if writes.len() == 1 {
+                    return InboxData {
+                        error: Some("Draft store unavailable".into()),
+                        ..Default::default()
+                    };
+                }
+                data(saved(client, reply, content, 1), None)
+            }
+            mail::Operation::List { .. } => InboxData {
+                error: Some("Reconnect this account".into()),
+                ..Default::default()
+            },
+            _ => panic!("Unexpected operation on a retained draft"),
+        }
+    });
+    launch(&mut ui);
+    assert!(ui.input(THREADS, Input::Activate));
+    settle(&mut ui);
+    assert!(ui.input("mail-reply", Input::Activate));
+    assert!(ui.input("mail-write-body", Input::Edit("Blocked 🍊".into())));
+    settle(&mut ui);
+    assert!(ui.node("mail-write-error").is_some());
+    assert!(ui.input("mail-write-back", Input::Activate));
+    settle(&mut ui);
+    assert_eq!(
+        attempts.borrow().len(),
+        1,
+        "Leaving a failed reply retried a write instead of keeping the unsaved draft"
+    );
+    assert_eq!(ui.take_focus(), Some("mail-reply"));
+    assert!(ui.input(BACK, Input::Activate));
+    assert!(ui.input(THREADS, Input::Down));
+    assert!(ui.input(THREADS, Input::Activate));
+    settle(&mut ui);
+    assert!(ui.input("mail-reply", Input::Activate));
+    assert_eq!(field(&ui, "mail-write-body"), "");
+    assert!(ui.input("mail-write-back", Input::Activate));
+    assert!(ui.input(BACK, Input::Activate));
+    for (account, ours) in [("mail-account-2", false), ("mail-account-1", true)] {
+        assert!(ui.input(account, Input::Activate));
+        settle(&mut ui);
+        assert!(ui.input("mail-drafts", Input::Activate));
+        settle(&mut ui);
+        assert_eq!(ui.node("mail-draft-list").is_some(), ours);
+        if !ours {
+            assert!(ui.input("mail-write-back", Input::Activate));
+        }
+    }
+    assert_eq!(ui.take_focus(), Some("mail-draft-list"));
+    assert!(ui.input("mail-draft-list", Input::Activate));
+    settle(&mut ui);
+    assert_eq!(field(&ui, "mail-write-body"), "Blocked 🍊");
+    assert_eq!(ui.take_focus(), Some("mail-write-body"));
+    assert!(!ui.input("mail-review", Input::Activate));
+    assert_eq!(attempts.borrow().len(), 1);
+    assert!(ui.input("mail-save", Input::Activate));
+    settle(&mut ui);
+    let writes = attempts.borrow();
+    assert_eq!(writes.len(), 2);
+    assert_eq!(writes[0], writes[1]);
+    assert_eq!(
+        writes[1].1.as_ref().unwrap().external_thread_id,
+        "external-0-0"
+    );
+    assert!(ui.node("mail-write-error").is_none());
+}
+
+#[test]
+fn connected_inbox_interruption_keeps_the_latest_text_and_files_over_a_stale_device_row() {
+    let reads = Rc::new(Cell::new(0));
+    let opened = reads.clone();
+    let mut ui = desktop(move |r| {
+        let InboxRequest::Compose(request) = r else {
+            return answer(r);
+        };
+        match request.operation {
+            mail::Operation::List { .. } => InboxData {
+                compose: Some(Box::new(mail::Result {
+                    drafts: Some(mail::Listing {
+                        page: 0,
+                        revision: None,
+                        more: false,
+                        rows: vec![mail::PageRow {
+                            client: "same".into(),
+                            subject: "Earlier subject".into(),
+                            recipients: "team@example.test".into(),
+                            pending: false,
+                            device: true,
+                        }],
+                    }),
+                    ..Default::default()
+                })),
+                ..Default::default()
+            },
+            mail::Operation::Open(client) => {
+                opened.set(opened.get() + 1);
+                let mut draft = saved(
+                    client,
+                    None,
+                    MailComposeContent {
+                        to: "team@example.test".into(),
+                        subject: "Earlier subject".into(),
+                        body: "Old".into(),
+                        attachments: vec!["photo".into()],
+                        ..Default::default()
+                    },
+                    4,
+                );
+                draft.dirty = true;
+                InboxData {
+                    compose: Some(Box::new(mail::Result {
+                        draft: Some(draft),
+                        files: vec![
+                            mail::Attachment {
+                                id: "file-1".into(),
+                                name: "photo.jpg".into(),
+                                size: 12,
+                                uploaded: true,
+                            },
+                            mail::Attachment {
+                                id: "file-2".into(),
+                                name: "plan.txt".into(),
+                                size: 32,
+                                uploaded: false,
+                            },
+                        ],
+                        ..Default::default()
+                    })),
+                    ..Default::default()
+                }
+            }
+            mail::Operation::Save { .. } => InboxData {
+                error: Some("Keep this draft open".into()),
+                ..Default::default()
+            },
+            _ => panic!("Changed attachment or sent without consent"),
+        }
+    });
+    launch(&mut ui);
+    for key in ["mail-drafts", "mail-draft-list"] {
+        assert!(ui.input(key, Input::Activate));
+        settle(&mut ui);
+    }
+    let Control::Button { action, .. } = &ui.node("mail-file-remove-2").unwrap().control else {
+        panic!()
+    };
+    let stale = action.clone();
+    assert!(ui.input("mail-write-subject", Input::Edit("Updated plan".into())));
+    assert!(ui.input("mail-write-body", Input::Edit("More changes".into())));
+    settle(&mut ui);
+    assert!(ui.input("mail-write-back", Input::Activate));
+    settle(&mut ui);
+    assert!(
+        ui.node("mail-draft-list").is_some(),
+        "A failed attachment draft trapped Back to drafts in the editor"
+    );
+    let rows = items(&ui, "mail-draft-list");
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].label.as_ref(), "Updated plan");
+    assert!(rows[0].detail.as_ref().unwrap().contains("Unsaved"));
+    assert!(ui.input("mail-draft-list", Input::Activate));
+    settle(&mut ui);
+    ui.dispatch(stale);
+    assert_eq!(reads.get(), 1);
+    assert_eq!(field(&ui, "mail-write-body"), "More changes");
+    assert_eq!(
+        ui.node("mail-file-name").unwrap().control.name(),
+        "photo.jpg"
+    );
+    assert_eq!(
+        ui.node("mail-file-name-2").unwrap().control.name(),
+        "plan.txt"
+    );
+    assert!(ui
+        .node("mail-file-status-2")
+        .unwrap()
+        .control
+        .name()
+        .contains("Waiting"));
+    assert!(!ui.input("mail-review", Input::Activate));
+    assert!(!ui.input("mail-file-remove-2", Input::Activate));
+}
+
+#[test]
+fn connected_inbox_interruption_failed_background_save_releases_chat_and_checkpoints_on_quit() {
+    let mut model = Sidebar::fixture();
+    let flush = Rc::new(RefCell::new(Vec::new()));
+    let written = flush.clone();
+    model.dock.inbox.service = Some(
+        InboxService::new(|r| async move {
+            if let InboxRequest::Compose(request) = r {
+                assert!(matches!(request.operation, mail::Operation::Save { .. }));
+                InboxData {
+                    error: Some("Device currently unavailable".into()),
+                    ..Default::default()
+                }
+            } else {
+                answer(r)
+            }
+        })
+        .with_draft_flush(move |d| written.borrow_mut().push(d)),
+    );
+    let mut ui = Session::new(model, 1280., 760.);
+    launch(&mut ui);
+    assert!(ui.input("mail-new", Input::Activate));
+    assert!(ui.input("mail-write-body", Input::Edit("Still here".into())));
+    ui.dispatch(action(Event::Chat));
+    settle(&mut ui);
+    assert_eq!(ui.take_focus(), Some("draft"));
+    assert!(
+        ui.model().dock.inbox.composer.is_none(),
+        "A failed background save pinned its editor across account navigation"
+    );
+    launch(&mut ui);
+    assert!(ui.input("mail-account-2", Input::Activate));
+    settle(&mut ui);
+    drop(ui);
+    let checkpoints = flush.borrow();
+    assert_eq!(checkpoints.len(), 1);
+    assert_eq!(checkpoints[0].content.body, "Still here");
+    assert_eq!(checkpoints[0].scope.mailbox, "a");
+}
+
+#[test]
+fn connected_inbox_interruption_removal_only_forgets_the_confirmed_host_and_mailbox() {
+    let other = Rc::new(Cell::new(false));
+    let host = other.clone();
+    let failure = Cell::new(true);
+    let mut ui = desktop(move |request| match request {
+        InboxRequest::Mailboxes => InboxData {
+            mail: Some(vec![]),
+            ..super::tests::accounts(if host.get() { "other" } else { "host" }, &["a", "b"])
+        },
+        InboxRequest::RemoveSaved { host, mailbox } => {
+            assert_eq!(host, "host");
+            assert_eq!(mailbox, "a");
+            InboxData {
+                removed: !failure.replace(false),
+                ..Default::default()
+            }
+        }
+        InboxRequest::Compose(r) => {
+            assert!(matches!(
+                r.operation,
+                mail::Operation::List { .. } | mail::Operation::Save { .. }
+            ));
+            InboxData {
+                error: Some("Offline".into()),
+                ..Default::default()
+            }
+        }
+        r => answer(r),
+    });
+    launch(&mut ui);
+    let edit = |ui: &mut Session<Sidebar>, name: &str| {
+        assert!(ui.input("mail-new", Input::Activate));
+        assert!(ui.input("mail-write-subject", Input::Edit(name.into())));
+        settle(ui);
+        assert!(ui.input("mail-write-back", Input::Activate));
+    };
+    let list = |ui: &mut Session<Sidebar>, name: Option<&str>| {
+        assert!(ui.input("mail-drafts", Input::Activate));
+        settle(ui);
+        if let Some(name) = name {
+            let rows = items(ui, "mail-draft-list");
+            assert_eq!(rows.len(), 1);
+            assert_eq!(rows[0].label.as_ref(), name);
+        } else {
+            assert!(ui.node("mail-draft-list").is_none());
+        }
+        assert!(ui.input("mail-write-back", Input::Activate));
+    };
+    edit(&mut ui, "A");
+    assert!(ui.input("mail-account-2", Input::Activate));
+    settle(&mut ui);
+    list(&mut ui, None);
+    edit(&mut ui, "B");
+    assert!(ui.input("mail-account-1", Input::Activate));
+    settle(&mut ui);
+    list(&mut ui, Some("A"));
+    other.set(true);
+    assert!(ui.input("mail-refresh", Input::Activate));
+    settle(&mut ui);
+    list(&mut ui, None);
+    other.set(false);
+    assert!(ui.input("mail-refresh", Input::Activate));
+    settle(&mut ui);
+    for expected in [Some("A"), None] {
+        assert!(ui.input("mail-remove", Input::Activate));
+        assert!(ui.input("mail-confirm", Input::Activate));
+        settle(&mut ui);
+        list(&mut ui, expected);
+    }
+    assert!(ui.input("mail-account-2", Input::Activate));
+    settle(&mut ui);
+    list(&mut ui, Some("B"));
+}
+
+#[test]
+fn connected_inbox_interruption_reused_client_never_unlocks_a_pending_send_or_foreign_account() {
+    let mode = Rc::new(Cell::new(0));
+    let state = mode.clone();
+    let mut ui = desktop(move |request| {
+        let InboxRequest::Compose(r) = request else {
+            return answer(request);
+        };
+        let pending = state.get() == 2;
+        let subject = if r.scope.mailbox == "a" {
+            "Original"
+        } else {
+            "Different mailbox"
+        };
+        match r.operation {
+            mail::Operation::List { .. } => InboxData {
+                compose: Some(Box::new(mail::Result {
+                    drafts: Some(mail::Listing {
+                        page: 0,
+                        revision: None,
+                        more: false,
+                        rows: vec![mail::PageRow {
+                            client: "shared".into(),
+                            subject: subject.into(),
+                            recipients: String::new(),
+                            device: true,
+                            pending,
+                        }],
+                    }),
+                    ..Default::default()
+                })),
+                ..Default::default()
+            },
+            mail::Operation::Open(client) => {
+                let mut draft = saved(
+                    client,
+                    None,
+                    MailComposeContent {
+                        subject: subject.into(),
+                        ..Default::default()
+                    },
+                    1,
+                );
+                draft.pending = pending;
+                data(draft, None)
+            }
+            mail::Operation::Save { .. } if state.get() == 0 => InboxData {
+                error: Some("Offline".into()),
+                ..Default::default()
+            },
+            _ => panic!("A stale draft or pending send was modified"),
+        }
+    });
+    launch(&mut ui);
+    let activate = |ui: &mut Session<Sidebar>, key| {
+        assert!(ui.input(key, Input::Activate), "{key}");
+        settle(ui);
+    };
+    activate(&mut ui, "mail-drafts");
+    activate(&mut ui, "mail-draft-list");
+    assert!(ui.input("mail-write-subject", Input::Edit("Private".into())));
+    settle(&mut ui);
+    mode.set(1);
+    activate(&mut ui, "mail-write-back");
+    activate(&mut ui, "mail-write-back");
+    activate(&mut ui, "mail-account-2");
+    activate(&mut ui, "mail-drafts");
+    activate(&mut ui, "mail-draft-list");
+    assert_eq!(field(&ui, "mail-write-subject"), "Different mailbox");
+    activate(&mut ui, "mail-write-back");
+    activate(&mut ui, "mail-write-back");
+    mode.set(2);
+    activate(&mut ui, "mail-account-1");
+    activate(&mut ui, "mail-drafts");
+    let rows = items(&ui, "mail-draft-list");
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].label.as_ref(), "Original");
+    activate(&mut ui, "mail-draft-list");
+    assert!(ui.node("mail-check-send").is_some());
+    for key in [
+        "mail-save",
+        "mail-send",
+        "mail-review",
+        "mail-write-body",
+        "mail-attach",
+    ] {
+        assert!(ui.node(key).is_none(), "{key}");
+    }
+}
+
+#[test]
+fn connected_inbox_interruption_keeps_the_focused_message_in_view_after_resize() {
+    let mut model = Sidebar::fixture();
+    model.dock.inbox.service = Some(InboxService::new(|r| std::future::ready(answer(r))));
+    let mut ui = Session::with_scroll_areas(model, 1280., 900.);
+    launch(&mut ui);
+    assert!(ui.input(THREADS, Input::Activate));
+    settle(&mut ui);
+    assert!(ui.input("mail-reply", Input::Activate));
+    assert_eq!(ui.take_focus(), Some("mail-write-body"));
+    for (width, height) in [(1280., 900.), (510., 440.), (1024., 760.)] {
+        ui.resize(width, height);
+        let body = ui.node("mail-write-body").unwrap();
+        let Control::Editor { style, .. } = &body.control else {
+            panic!()
+        };
+        assert!(
+            style.as_ref().is_some_and(|s| s.editor_reveal_below > 0),
+            "The focused email body could disappear on resize without requesting a reveal"
+        );
+        assert!(ui.node("mail-review").unwrap().scroll.is_none());
+    }
+}

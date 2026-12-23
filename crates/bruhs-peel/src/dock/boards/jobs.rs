@@ -14,15 +14,19 @@ pub(super) enum Pick {
 pub(super) enum ResultData {
     Sources(String, u64, Vec<board::Source>),
     Listed(Vec<BoardSummary>),
+    Unavailable(Vec<BoardSummary>),
     Opened(OpenedBoard, Images),
-    Import(Box<board::BoardImport>),
+    Import(Box<board::BoardImport>, Images),
     Image(Box<files::Picture>),
     Paste(Box<PortableBoard>, Images),
     Export,
 }
 type Outcome = Result<ResultData, String>;
 
-fn opened(project: &str, item: OpenedBoard) -> Outcome {
+fn opened(project: &str, id: &str, item: OpenedBoard) -> Outcome {
+    if item.data.board.id != id {
+        return Err("The selected board no longer matches the stored board.".into());
+    }
     if item.data.board.project_path != project {
         return Err("This board belongs to another project.".into());
     }
@@ -55,11 +59,16 @@ impl Boards {
         self.rows = Rows::default();
         self.ids.clear();
         if self.project.is_empty() {
-            self.notice = "Open a project chat to use Whiteboard.".into();
-            cx.focus("board-chat");
+            if self.can_choose() {
+                self.notice.clear();
+            } else {
+                self.notice = "Open a project chat to use Whiteboard.".into();
+            }
+            self.focus(cx);
             return;
         }
         let Some(store) = self.storage.clone() else {
+            self.focus(cx);
             return;
         };
         let project = self.project.clone();
@@ -71,14 +80,34 @@ impl Boards {
             return;
         };
         let project = self.project.clone();
-        self.job(cx, move || opened(&project, store.open(&project, &id)?));
+        self.job(cx, move || {
+            opened(&project, &id, store.open(&project, &id)?)
+        });
+    }
+    pub(super) fn reopen(&mut self, id: String, cx: &mut Context<Action>) {
+        let Some(store) = self.storage.clone() else {
+            return;
+        };
+        let project = self.project.clone();
+        self.job(cx, move || {
+            match store
+                .open(&project, &id)
+                .and_then(|item| opened(&project, &id, item))
+            {
+                Ok(data) => Ok(data),
+                Err(_) => store.list(&project).map(ResultData::Unavailable),
+            }
+        });
     }
     pub(super) fn create(&mut self, data: PortableBoard, cx: &mut Context<Action>) {
         let Some(store) = self.storage.clone() else {
             return;
         };
         let project = self.project.clone();
-        self.job(cx, move || opened(&project, store.create(&project, data)?));
+        let id = data.board.id.clone();
+        self.job(cx, move || {
+            opened(&project, &id, store.create(&project, data)?)
+        });
     }
 
     pub(super) fn save(&mut self, cx: &mut Context<Action>) {
@@ -180,6 +209,11 @@ impl Boards {
                 };
                 self.save(cx);
             }
+            ResultData::Unavailable(list) => {
+                self.notice =
+                    "The previous board is unavailable. Choose a board in this project.".into();
+                return self.receive(ResultData::Listed(list), focus, cx);
+            }
             ResultData::Listed(list) => {
                 self.rows = Rows::new(
                     list.into_iter()
@@ -187,17 +221,36 @@ impl Boards {
                         .map(|s| {
                             self.next += 1;
                             self.ids.insert(self.next, s.id);
-                            Item::new(self.next, s.title)
-                                .detail(format!("{} shapes", s.shape_count))
+                            if cfg!(target_os = "macos") {
+                                Item::new(
+                                    self.next,
+                                    format!("{} ({} shapes)", s.title, s.shape_count),
+                                )
+                            } else {
+                                Item::new(self.next, s.title)
+                                    .detail(format!("{} shapes", s.shape_count))
+                            }
                         }),
                 )
                 .expect("distinct board positions");
+                if cfg!(target_os = "macos") {
+                    self.rows = self
+                        .rows
+                        .clone()
+                        .with_cells(34, shell::card)
+                        .with_full_width_cells()
+                        .with_selection(peel::SelectionStyle {
+                            fill: crate::appearance::theme().selection,
+                            radius: 10,
+                        });
+                }
             }
             ResultData::Opened(item, images) => {
                 let PortableBoard { board, payloads } = Arc::unwrap_or_clone(item.data);
                 let saved = board.revision;
                 let editor = board::BoardEditor::new(board).map_err(|e| e.to_string())?;
                 self.seat = Some(Seat {
+                    pointer: None,
                     input: board::BoardInput::new(editor),
                     writer: item.writer,
                     saved,
@@ -211,16 +264,8 @@ impl Boards {
                 self.fault = None;
                 self.notice.clear();
             }
-            ResultData::Import(data) if focus => {
-                let message = format!(
-                    "Import “{}” as a new board?\n{}",
-                    data.portable.board.title,
-                    data.warnings.join("\n")
-                );
-                self.pending_import = Some(data.portable);
-                self.prompt = Some(prompt::Prompt::confirm(message));
-            }
-            ResultData::Import(_) => {}
+            ResultData::Import(data, images) if focus => self.review_import(*data, images)?,
+            ResultData::Import(..) => {}
             ResultData::Image(picture) => {
                 if let Some(s) = &mut self.seat {
                     files::insert(s, *picture, now())?;
@@ -362,9 +407,13 @@ impl Boards {
         let project = self.project.clone();
         match pick {
             Pick::Import => self.job(cx, move || {
-                files::import(&path, project, now())
-                    .map(Box::new)
-                    .map(ResultData::Import)
+                let data = files::import(&path, project, now())?;
+                let images = if cfg!(target_os = "macos") {
+                    files::images(&data.portable)?
+                } else {
+                    Images::new()
+                };
+                Ok(ResultData::Import(Box::new(data), images))
             }),
             Pick::Image => {
                 let Some(writer) = self.seat.as_ref().and_then(|s| s.writer.clone()) else {

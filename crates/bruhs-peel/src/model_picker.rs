@@ -133,6 +133,7 @@ pub(super) struct Models {
     pub load: Option<Load>,
     pub runtimes: Option<runtime::Host>,
     accents: marks::Accents,
+    opener: peel::ButtonBinding,
     picker: Option<Picker>,
 }
 
@@ -191,6 +192,7 @@ enum Entry {
 
 #[derive(Default)]
 struct Picker {
+    anchor: Option<Rect>,
     query: String,
     catalog: Option<Arc<WriterCatalog>>,
     error: Option<String>,
@@ -204,6 +206,7 @@ struct Picker {
     models: Rows,
     inline: Option<marks::Inline>,
     targets: Vec<Entry>,
+    numbered: Vec<Event>,
     options: Rows,
     efforts: Vec<String>,
     choices: Vec<(usize, usize)>,
@@ -223,6 +226,27 @@ fn row_id() -> u64 {
 }
 
 impl Picker {
+    fn number_model(&mut self, id: u64, model: &browse::Row) -> usize {
+        let first = self.numbered.len() + 1;
+        if first > 9 {
+            return first;
+        }
+        if model.variants.is_empty() {
+            self.numbered.push(Event::Pick(id));
+            return first;
+        }
+        let mut shown = first;
+        for (effort, variant) in &model.variants {
+            if variant == &model.id {
+                shown = self.numbered.len() + 1;
+            }
+            if self.numbered.len() < 9 {
+                self.numbered.push(Event::Variant(id, effort));
+            }
+        }
+        shown
+    }
+
     fn row(&mut self, key: String) -> u64 {
         *self.ids.entry(key).or_insert_with(row_id)
     }
@@ -315,16 +339,19 @@ impl Picker {
         let mut rows = Vec::new();
         let mut looks = std::collections::HashMap::new();
         self.targets.clear();
+        self.numbered.clear();
         let current = current.clone();
         for m in browse::grouped(models, &current) {
             let id = self.row(m.id.clone());
             let active = m.id == current;
+            let number = self.number_model(id, &m);
             looks.insert(
                 id,
                 marks::Look {
                     mark: marks::model(&m.id, &self.runtimes.accents),
                     effort: m.effort,
                     current: active,
+                    number,
                     favorite: favorite(&m.id),
                 },
             );
@@ -374,7 +401,8 @@ impl Picker {
         }
         self.tabs = marks::rail(Rows::new(tabs).expect("unique provider tabs"), tab_marks);
         self.active = browser.map(|b| b.active);
-        self.inline = marks::Inline::new(&rows, &self.targets);
+        let looks = Arc::new(looks);
+        self.inline = marks::Inline::new(&rows, &looks);
         self.models = marks::models(Rows::new(rows).expect("unique model rows"), looks);
         let mut rows = Vec::new();
         self.choices.clear();
@@ -467,11 +495,7 @@ impl Models {
         if !key.shift && !key.alt {
             if let ShortcutKey::Character(digit @ '1'..='9') = key.key {
                 let i = digit as usize - '1' as usize;
-                return picker
-                    .models
-                    .items()
-                    .get(i)
-                    .map(|item| Action::Model(Event::Pick(item.id)));
+                return picker.numbered.get(i).cloned().map(Action::Model);
             }
         }
         matches!(command, Some("model.picker" | "command.palette"))
@@ -546,6 +570,7 @@ impl Sidebar {
             }
             cx.cancel(LIST);
             let mut picker = Picker {
+                anchor: cx.button_anchor().filter(|_| cfg!(target_os = "macos")),
                 options_first,
                 opening: thread.model.id.clone(),
                 ..Picker::default()

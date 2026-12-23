@@ -1,7 +1,83 @@
 use super::{
     scrollbar, Background, Band, Control, Key, Kind, Placement, Rect, ScrollArea, View, WheelTarget,
 };
+#[derive(Clone, Copy)]
+pub(super) enum Extent {
+    Height(f64),
+    Width {
+        minimum: f64,
+        wrap: usize,
+        supported: bool,
+    },
+}
+
+impl ScrollArea {
+    pub(crate) fn horizontal(self) -> bool {
+        self.content_width > self.viewport.width
+    }
+
+    pub(crate) fn limit(self) -> f64 {
+        (self.content_width - self.viewport.width)
+            .max(self.content_height - self.viewport.height)
+            .max(0.)
+    }
+}
+
 impl<A> View<A> {
+    /// Keep the row at least `width` points wide in a horizontal scroll area.
+    /// On hosts without horizontal scrolling and inside another scroll area,
+    /// wrap a narrower row after `wrap` children. A row that fits stays flat.
+    pub fn scroll_x_or_wrap(self, key: Key, width: u16, wrap: usize) -> Self {
+        self.column_strip(key, width, wrap, cfg!(target_os = "macos"))
+    }
+
+    pub(super) fn column_strip(
+        mut self,
+        key: Key,
+        width: u16,
+        wrap: usize,
+        supported: bool,
+    ) -> Self {
+        assert!(
+            wrap > 0
+                && matches!(
+                    self.kind,
+                    Kind::Stack {
+                        horizontal: true,
+                        ..
+                    }
+                ),
+            "scroll_x_or_wrap requires a row and a nonzero column count"
+        );
+        self.scroll = Some((
+            key,
+            Extent::Width {
+                minimum: width.into(),
+                wrap,
+                supported,
+            },
+            "",
+        ));
+        self
+    }
+
+    fn wrap_row(&mut self, wrap: usize) {
+        let Kind::Stack {
+            horizontal,
+            children,
+        } = &mut self.kind
+        else {
+            unreachable!()
+        };
+        *horizontal = false;
+        let mut items = std::mem::take(children).into_iter();
+        while !items.as_slice().is_empty() {
+            let mut row = super::row(items.by_ref().take(wrap));
+            row.gap = self.gap;
+            children.push(row);
+        }
+    }
+
     /// Height that lays out a column without scaling its children: vertical
     /// padding, gaps and each child's fixed height, or for a flexible child
     /// the larger of its flex basis and its own natural height. Rows and
@@ -105,23 +181,37 @@ impl<A> View<A> {
         }
         let mut bounds = bounds;
         let mut scroll = parent.scroll;
-        if let (Some((key, height, label)), Some(areas), None) =
-            (self.scroll, areas.as_deref_mut(), scroll)
+        let content = self.scroll.and_then(|(key, extent, label)| {
+            let size = match extent {
+                Extent::Width { minimum, .. } if bounds.width >= minimum => return None,
+                Extent::Width {
+                    wrap, supported, ..
+                } if !supported || areas.is_none() || scroll.is_some() => {
+                    self.wrap_row(wrap);
+                    return None;
+                }
+                Extent::Width { minimum, .. } => (minimum, bounds.height),
+                Extent::Height(height) => (bounds.width, bounds.height.max(height)),
+            };
+            Some((key, size, label))
+        });
+        if let (Some((key, (content_width, content_height), label)), Some(areas), None) =
+            (content, areas.as_deref_mut(), scroll)
         {
             assert!(
                 !areas.iter().any(|a| a.key == key),
                 "duplicate scroll area: {key}"
             );
-            let content_height = bounds.height.max(height);
             areas.push(ScrollArea {
                 key,
                 viewport: bounds,
+                content_width,
                 content_height,
                 label,
             });
             scroll = Some(key);
             bounds = Rect {
-                width: bounds.width,
+                width: content_width,
                 height: content_height,
                 ..Default::default()
             };

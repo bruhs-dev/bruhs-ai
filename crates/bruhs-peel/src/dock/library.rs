@@ -8,6 +8,7 @@ use std::{
 
 mod editor;
 mod handoff;
+mod project;
 
 pub trait KnowledgeStorage: Send + Sync {
     fn store(&self, path: &Path) -> Result<bruhs_models::AttachmentMeta, &'static str>;
@@ -43,9 +44,15 @@ pub(crate) enum Content {
 #[derive(Clone)]
 pub(crate) enum Edit {
     Ask,
+    NewProjectDocument(Arc<bruhs_models::KnowledgeLink>),
+    ProjectDocument(u64),
+    ToggleProject,
     Editor(editor::Command),
     Knowledge(knowledge::Edit),
+    VisitOriginal(Arc<str>),
+    OriginalOpened(Arc<str>, bool),
     People(people::Edit),
+    Create(people::create::Command),
     Related(related::Command),
     ReturnInbox(Arc<inbox::local::Origin>),
     Reload,
@@ -66,7 +73,10 @@ pub(crate) struct Library {
     pub(crate) storage: Option<Arc<dyn KnowledgeStorage>>,
     editor: Option<editor::Editor>,
     editor_id: u64,
+    project: project::Projects,
     knowledge: knowledge::State,
+    #[cfg(target_os = "macos")]
+    last_knowledge: Option<BoardPosition>,
     people: people::State,
     status: Status,
     linked: Option<(Kind, String)>,
@@ -74,7 +84,30 @@ pub(crate) struct Library {
     return_inbox: Option<Arc<inbox::local::Origin>>,
 }
 
+pub(super) struct BoardPosition {
+    source: PathBuf,
+    query: String,
+    filter: Kind,
+    pages: [usize; 2],
+    selection: Option<(Kind, String)>,
+}
 impl Library {
+    pub(super) fn board_position(&self) -> Option<BoardPosition> {
+        let source = self.source.clone()?;
+        matches!(self.status, Status::Ready).then(|| self.knowledge.board_position(source))
+    }
+    pub(super) fn resume_board_position(&mut self, mut mark: BoardPosition) {
+        if self.source.as_ref() == Some(&mark.source)
+            && matches!(self.status, Status::Reading(None))
+        {
+            #[cfg(target_os = "macos")]
+            {
+                self.last_knowledge = None;
+            }
+            self.linked = mark.selection.take();
+            self.knowledge.resume_position(mark);
+        }
+    }
     pub(crate) fn available(&self) -> bool {
         self.source.is_some()
     }
@@ -119,6 +152,15 @@ impl Library {
         cx.cancel(editor::TARGETS);
         cx.cancel(related::READ);
         let next_key = self.people.next_key;
+        let next_result = self.knowledge.next;
+        let draft = std::mem::take(&mut self.people.draft);
+        self.project.clear();
+        #[cfg(target_os = "macos")]
+        let last_knowledge = if self.knowledge.content().is_some() {
+            self.board_position()
+        } else {
+            self.last_knowledge.take()
+        };
         *self = Self {
             source: self.source.take(),
             writable: self.writable,
@@ -127,10 +169,15 @@ impl Library {
             speaker_host: self.speaker_host.take(),
             people_host: self.people_host.take(),
             editor_id: self.editor_id,
+            project: std::mem::take(&mut self.project),
+            #[cfg(target_os = "macos")]
+            last_knowledge,
             return_person: self.return_person.take(),
             ..Self::default()
         };
         self.people.next_key = next_key;
+        self.knowledge.next = next_result;
+        self.people.draft = draft;
     }
 
     fn reveal(&mut self, page: Page, kind: Kind, id: &str, cx: &mut Context<Action>) -> bool {
@@ -190,7 +237,14 @@ impl Sidebar {
                 .profile_origin()
                 .map(|origin| edit(Edit::ReturnInbox(origin.clone())))
                 .or_else(|| self.dock.library.people.cancel()),
-            Page::Knowledge => self.dock.library.knowledge.cancel(),
+            Page::Knowledge if self.dock.library.project.expanded => {
+                Some(edit(Edit::ToggleProject))
+            }
+            Page::Knowledge => self
+                .dock
+                .library
+                .inline_escape()
+                .or_else(|| self.dock.library.knowledge.cancel()),
             _ => None,
         }
     }
@@ -226,6 +280,9 @@ impl Sidebar {
                 return Err("The linked record is unavailable.".into());
             }
             library.linked = None;
+            library.project.expanded = false;
+            library.sync_inline(cx);
+            library.focus_inline(cx);
             self.compact_detail = true;
             return Ok(());
         }
@@ -291,6 +348,10 @@ impl Sidebar {
     }
 
     pub(super) fn library_event(&mut self, event: Edit, cx: &mut Context<Action>) {
+        if let Edit::Create(command) = event {
+            self.create_contact(command, cx);
+            return;
+        }
         let page = self.dock.page;
         if !page.library() {
             return;
@@ -304,10 +365,46 @@ impl Sidebar {
             return;
         }
         let library = &mut self.dock.library;
-        if library.editing() && !matches!(event, Edit::Editor(_)) {
+        if library.editing()
+            && !matches!(event, Edit::Editor(_))
+            && !(library.inline_locked()
+                && matches!(event, Edit::OriginalOpened(..) | Edit::VisitOriginal(_)))
+        {
             return;
         }
         match event {
+            Edit::ProjectDocument(key)
+                if page == Page::Knowledge && matches!(library.status, Status::Ready) =>
+            {
+                let Some(id) = library.project.document(key).map(str::to_owned) else {
+                    return;
+                };
+                library.project.expanded = false;
+                library.linked = None;
+                library.reveal(page, Kind::Documents, &id, cx);
+            }
+            Edit::NewProjectDocument(link)
+                if page == Page::Knowledge
+                    && library.writable
+                    && matches!(library.status, Status::Ready)
+                    && library.project.owns(&link) =>
+            {
+                library.project.expanded = false;
+                library.linked = None;
+                library.edit(editor::Command::NewProjectNote(link), cx);
+            }
+            Edit::ToggleProject
+                if page == Page::Knowledge
+                    && library.writable
+                    && matches!(library.status, Status::Ready) =>
+            {
+                library.project.expanded = !library.project.expanded;
+                cx.focus(if library.project.expanded {
+                    "knowledge-project-back"
+                } else {
+                    "knowledge-project-menu"
+                });
+            }
             Edit::ReturnInbox(origin) => {
                 if self
                     .profile_origin()
@@ -339,7 +436,19 @@ impl Sidebar {
                 library.status = Status::Ready;
                 match (page, data.as_ref()) {
                     (Page::People, Content::People(..)) => library.people.load(data, cx),
-                    (Page::Knowledge, Content::Knowledge(_)) => library.knowledge.load(data, cx),
+                    (Page::Knowledge, Content::Knowledge(_)) => {
+                        #[cfg(target_os = "macos")]
+                        if let Some(mark) = library.last_knowledge.take().filter(|mark| {
+                            creation.is_none()
+                                && library.linked.is_none()
+                                && Some(&mark.source) == library.source.as_ref()
+                        }) {
+                            library.knowledge.reopen(data, mark, cx);
+                            self.refresh_knowledge_project();
+                            return;
+                        }
+                        library.knowledge.load(data, cx)
+                    }
                     _ => {
                         library.status = Status::Failed;
                         cx.focus("library-reload");
@@ -373,13 +482,34 @@ impl Sidebar {
                 library.linked = None;
                 library.people.update(event, cx)
             }
+            Edit::VisitOriginal(url)
+                if page == Page::Knowledge && matches!(library.status, Status::Ready) =>
+            {
+                if let Some(service) = self.panel.service.as_ref() {
+                    library.knowledge.visit(url, service, cx);
+                }
+            }
+            Edit::OriginalOpened(url, ok)
+                if page == Page::Knowledge && matches!(library.status, Status::Ready) =>
+            {
+                library.knowledge.opened(&url, ok, cx);
+            }
             Edit::Knowledge(event)
                 if page == Page::Knowledge && matches!(library.status, Status::Ready) =>
             {
                 library.linked = None;
-                library.knowledge.update(event, cx)
+                let refocus =
+                    matches!(event,knowledge::Edit::Open(id) if library.knowledge.contains_row(id));
+                library.knowledge.update(event, cx);
+                if refocus {
+                    library.focus_inline(cx);
+                }
             }
             _ => {}
+        }
+        if self.dock.page == Page::Knowledge {
+            self.dock.library.sync_inline(cx);
+            self.refresh_knowledge_project();
         }
     }
 
@@ -389,6 +519,7 @@ impl Sidebar {
             return spacer();
         }
         match self.dock.page {
+            Page::Knowledge if cfg!(target_os = "macos") => self.knowledge_navigation(),
             Page::Knowledge => library.knowledge.sidebar(),
             Page::People => library.people.sidebar(),
             _ => spacer(),
@@ -406,23 +537,89 @@ impl Sidebar {
             } else {
                 0.
             };
-        let bar = row([
-            self.dock_back(compact),
-            heading("library-title", if people { "People" } else { "Knowledge" }),
-            button("library-reload", "Refresh", edit(Edit::Reload))
-                .enabled(!matches!(library.status, Status::Reading(_)))
-                .width(72),
-            button("library-chat", "Chat", action(Event::Chat)).width(48),
-        ])
-        .height(if compact { 44 } else { 32 })
-        .center_items();
+        if !people {
+            if let Some(project) = library.project_page() {
+                return project;
+            }
+        }
+        if let Some(detail) = self
+            .clip_page(bounds, with_sidebar, compact)
+            .or_else(|| self.note_page(bounds, with_sidebar, compact))
+        {
+            return detail;
+        }
+        if !people
+            && cfg!(target_os = "macos")
+            && matches!(library.status, Status::Ready)
+            && library.writable
+            && library.linked.is_none()
+            && !library.knowledge.has_detail()
+        {
+            return self.knowledge_home(compact, with_sidebar, width, bounds.height, None);
+        }
+        let native_people = people
+            && cfg!(target_os = "macos")
+            && self.local_writable()
+            && matches!(library.status, Status::Ready);
+        let return_in_bar = native_people && width >= 720.;
+        let mut back_to_conversation = self.profile_origin().map(|origin| {
+            button(
+                "people-return-inbox",
+                "Return to conversation",
+                edit(Edit::ReturnInbox(origin.clone())),
+            )
+            .accessibility("Return to conversation in Inbox")
+        });
+        let mut title = heading("library-title", if people { "People" } else { "Knowledge" });
+        let mut refresh = button("library-reload", "Refresh", edit(Edit::Reload))
+            .enabled(!matches!(library.status, Status::Reading(_)));
+        let mut chat = button("library-chat", "Chat", action(Event::Chat));
+        let native_title = people && cfg!(target_os = "macos");
+        if native_title {
+            title = title.control_style(ControlStyle {
+                text: peel::TextStyle {
+                    size: 16,
+                    ..appearance::theme().heading
+                },
+                ..Default::default()
+            });
+            refresh = refresh
+                .icon(appearance::icon(icons::REFRESH, "").bytes)
+                .width(30);
+            chat = chat
+                .icon(appearance::icon(icons::MESSAGE_SQUARE, "").bytes)
+                .width(30);
+        } else {
+            refresh = refresh.width(72);
+            chat = chat.width(48);
+        }
+        let mut controls = vec![self.dock_back(compact), title];
+        if return_in_bar {
+            controls.extend(back_to_conversation.take().map(|back| back.width(216)));
+        }
+        controls.extend([refresh, chat]);
+        let mut bar = row(controls)
+            .height(if compact { 44 } else { 32 })
+            .center_items();
+        if native_title {
+            bar = bar.gap(4);
+        }
         let body = match library.status {
             Status::Ready if people => library.people.view(
                 width,
                 with_sidebar,
-                library.writable,
+                self.local_writable(),
                 library.people_host.is_some() && self.local_writable(),
             ),
+            Status::Ready
+                if cfg!(target_os = "macos")
+                    && library.linked.is_none()
+                    && !library.knowledge.has_detail() =>
+            {
+                library
+                    .knowledge
+                    .results(width, bounds.height, with_sidebar)
+            }
             Status::Ready => library.knowledge.view(
                 width,
                 with_sidebar,
@@ -430,6 +627,7 @@ impl Sidebar {
                     writable: library.writable,
                     files: library.storage.is_some(),
                     ask: self.can_append_workspace_prompt(),
+                    links: self.panel.service.is_some(),
                 },
             ),
             Status::SavedUnreadable => label(
@@ -442,6 +640,16 @@ impl Sidebar {
             ),
             _ => label("library-loading", "Reading the saved workspace…"),
         };
+        if cfg!(target_os = "macos")
+            && !people
+            && matches!(library.status, Status::Ready)
+            && library.linked.is_none()
+            && library.writable
+            && library.knowledge.has_detail()
+            && width >= 660.
+        {
+            return self.knowledge_home(compact, with_sidebar, width, bounds.height, Some(body));
+        }
         let source = label(
             "library-source",
             if !library.writable {
@@ -450,24 +658,25 @@ impl Sidebar {
                 "Saved workspace"
             },
         );
-        let strip = if let Some(origin) = self.profile_origin() {
-            let back = button(
-                "people-return-inbox",
-                "Return to conversation",
-                edit(Edit::ReturnInbox(origin.clone())),
-            )
-            .accessibility("Return to conversation in Inbox");
-            if width >= 500. {
+        let mut parts = vec![bar];
+        if !people && !with_sidebar {
+            parts.extend(self.compact_knowledge_navigation());
+        }
+        if return_in_bar {
+            parts.push(spacer().height(8));
+        } else if let Some(back) = back_to_conversation {
+            parts.push(if native_people {
+                back.height(32)
+            } else if width >= 500. {
                 row([source, back.width(216)]).height(32).center_items()
             } else {
                 column([source.height(22), back.height(32)])
                     .gap(2)
                     .height(56)
-            }
-        } else {
-            source.height(24)
-        };
-        let mut parts = vec![bar, strip];
+            });
+        } else if !native_people {
+            parts.push(source.height(24));
+        }
         if matches!(library.status, Status::Ready) && library.linked.is_some() {
             let message = if people {
                 "Linked person unavailable. Refresh to retry."

@@ -80,6 +80,9 @@ impl Board {
     }
 
     pub(in crate::dock) fn dialog(&self, bounds: Rect) -> Option<Dialog<Action>> {
+        if let Some((revision, anchor)) = self.mode_menu {
+            return Some(self.mode_dialog(revision, anchor, bounds));
+        }
         if let Some(picker) = &self.date {
             return Some(picker.dialog(bounds, self.docked));
         }

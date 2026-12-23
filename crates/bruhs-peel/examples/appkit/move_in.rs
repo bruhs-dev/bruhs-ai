@@ -31,27 +31,37 @@ impl MoveInHost for Fixture {
         }
         Ok(AgentScan {
             looked_in: vec!["~/clawd".into()],
-            personas: vec![PersonaCandidate {
-                source,
-                id: "hazel".into(),
-                folder: "~/clawd".into(),
-                name: "Hazel".into(),
-                instructions: "Keep concise notes for the community garden.".into(),
-                memory: "The orchard committee meets on Mondays.".into(),
-                files: vec![
-                    PersonaFile {
-                        name: "SOUL.md".into(),
-                        use_: FileUse::Instructions,
+            personas: (0..12)
+                .map(|index| PersonaCandidate {
+                    source,
+                    id: format!("id-{index}"),
+                    folder: if index == 0 {
+                        "~/clawd".into()
+                    } else {
+                        format!("~/clawd/agent-{index}")
                     },
-                    PersonaFile {
-                        name: "USER.md".into(),
-                        use_: FileUse::Memory,
+                    name: if index == 0 {
+                        "Hazel".into()
+                    } else {
+                        format!("Bruh{index}")
                     },
-                ],
-                clipped: false,
-                dropped_identity: vec![],
-                left_out_logs: 0,
-            }],
+                    instructions: "Keep concise notes for the community garden.".into(),
+                    memory: "The orchard committee meets on Mondays.".into(),
+                    files: vec![
+                        PersonaFile {
+                            name: "SOUL.md".into(),
+                            use_: FileUse::Instructions,
+                        },
+                        PersonaFile {
+                            name: "USER.md".into(),
+                            use_: FileUse::Memory,
+                        },
+                    ],
+                    clipped: false,
+                    dropped_identity: vec![],
+                    left_out_logs: 0,
+                })
+                .collect(),
         })
     }
     fn snapshot(&self) -> Result<ReactiveSnapshot, String> {
@@ -107,6 +117,12 @@ impl bruhs_peel::AutomationHost for Crew {
     }
 }
 
+fn personas(w: &objc2_app_kit::NSWindow) -> objc2::rc::Retained<objc2_app_kit::NSTableView> {
+    super::mac::control(w, "move-in-personas")
+        .downcast()
+        .expect("persona table")
+}
+
 fn advance(step: usize, dir: &Path, fixture: &Fixture) -> Option<usize> {
     let window = test_window();
     let w = &*window;
@@ -128,6 +144,9 @@ fn advance(step: usize, dir: &Path, fixture: &Fixture) -> Option<usize> {
         "crew-approve",
         "welcome-open-project",
         "welcome-move-in",
+        "move-in-personas",
+        "move-in-personas",
+        "move-in-personas",
     ];
     if find_control(w, ready[step]).is_none() {
         return Some(step);
@@ -160,7 +179,55 @@ fn advance(step: usize, dir: &Path, fixture: &Fixture) -> Option<usize> {
         }
         3 => {
             capture("preview");
+            w.setContentSize(objc2_foundation::NSSize::new(640., 480.));
+            return Some(11);
+        }
+        11 => {
+            let rows = personas(w);
+            assert_eq!(rows.numberOfRows(), 12);
+            assert_eq!(rows.selectedRow(), 0);
+            assert!(w.makeFirstResponder(Some(&rows)));
+            for i in 1..12 {
+                super::mac::send_key(w, "\t", 48, objc2_app_kit::NSEventModifierFlags::empty());
+                assert_eq!(rows.selectedRow(), i, "Tab skipped a detected persona");
+            }
+            enter(w);
+            return Some(12);
+        }
+        12 => {
+            let rows = personas(w);
+            let last = rows.rectOfRow(11);
+            let visible = rows.visibleRect();
+            assert!(
+                last.size.height >= 48.
+                    && last.origin.y >= visible.origin.y
+                    && last.origin.y + last.size.height
+                        <= visible.origin.y + visible.size.height + 1.,
+                "Last persona is clipped: {last:?} in {visible:?}"
+            );
+            let doc = super::mac::control(w, "move-in-preview")
+                .downcast::<objc2_app_kit::NSTextView>()
+                .expect("preview");
+            assert!(doc.string().to_string().starts_with("Bruh11\n"));
+            for key in ["move-in-make", "move-in-close"] {
+                let button = super::mac::control(w, key);
+                super::creation::assert_visible(&button, key);
+            }
+            capture("last-persona");
+            assert!(w.makeFirstResponder(Some(&rows)));
+            super::mac::send_key(w, "\t", 48, objc2_app_kit::NSEventModifierFlags::Shift);
+            assert_eq!(rows.selectedRow(), 10);
+            enter(w);
+            return Some(13);
+        }
+        13 => {
+            assert_eq!(personas(w).selectedRow(), 10);
+            println!(
+                "AppKit reached the last of twelve named personas at 640 × 480 and moved back"
+            );
             press(w, "move-in-close");
+            w.setContentSize(objc2_foundation::NSSize::new(1120., 760.));
+            return Some(4);
         }
         4 => {
             assert!(fixture.snapshot().expect("fixture").agents.is_empty());

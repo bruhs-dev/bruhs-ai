@@ -39,6 +39,54 @@ pub(super) fn type_field(window: &NSWindow, key: &str, text: &str) {
     write(&editor, text);
 }
 
+fn resize_composing_reply(window: &NSWindow, editor: &NSTextView, capture: impl Fn(&str)) {
+    // SAFETY: The focused fixture starts with a single ASCII Y in the first UTF-16 unit.
+    unsafe {
+        editor.setMarkedText_selectedRange_replacementRange(
+            &NSString::from_str("あ"),
+            NSRange::new(1, 0),
+            NSRange::new(0, 1),
+        );
+    }
+    let marked = editor.string().to_string();
+    assert!(marked.starts_with('あ'));
+    assert!(NSTextInputClient::hasMarkedText(editor));
+    let selection = editor.selectedRange();
+    for (width, height) in [(1280., 900.), (1160., 510.), (760., 360.)] {
+        window.setContentSize(NSSize::new(width, height));
+        assert!(window.firstResponder().as_deref() == Some(editor));
+        assert!(
+            NSTextInputClient::hasMarkedText(editor),
+            "Resize committed marked text"
+        );
+        assert_eq!(editor.string().to_string(), marked);
+        assert_eq!(editor.selectedRange(), selection);
+        let log = control(window, "local-log");
+        assert!(
+            log.visibleRect().size.height >= 31.,
+            "Reply actions clipped at {width}×{height}, visible {:?}",
+            log.visibleRect()
+        );
+        assert!(editor.visibleRect().size.height >= 70.);
+    }
+    capture("marked");
+    let title = control(window, "local-subject-title");
+    title.scrollRectToVisible(title.bounds());
+    assert!(title.visibleRect().size.height >= 26.);
+    let log = control(window, "local-log");
+    assert!(log.visibleRect().size.height < 1.);
+    window.setContentSize(NSSize::new(760., 370.));
+    assert!(title.visibleRect().size.height >= 26.);
+    assert!(
+        log.visibleRect().size.height < 1.,
+        "Resize undid manual scroll"
+    );
+    assert!(NSTextInputClient::hasMarkedText(editor));
+    NSTextInputClient::unmarkText(editor);
+    write(editor, REPLY);
+    println!("AppKit preserved composition, reply controls and manual scrolling during resize");
+}
+
 fn advance(step: usize, dir: &Path, path: &Path) -> Option<usize> {
     let window = test_window();
     let w = &*window;
@@ -145,6 +193,7 @@ fn advance(step: usize, dir: &Path, path: &Path) -> Option<usize> {
                 "Focused reply actions are clipped {action:?}"
             );
             capture("short");
+            resize_composing_reply(w, &editor, capture);
             w.setContentSize(NSSize::new(1280., 900.));
             assert!(
                 w.firstResponder().as_deref() == Some(&*editor),
@@ -175,7 +224,7 @@ fn advance(step: usize, dir: &Path, path: &Path) -> Option<usize> {
             println!("AppKit saved the local draft on blur and left focus in conversation search");
             let log = control(w, "local-log");
             assert!(w.makeFirstResponder(Some(&log)));
-            for (width, height) in [(760., 380.), (1280., 900.)] {
+            for (width, height) in [(760., 380.), (1160., 510.), (760., 360.), (1280., 900.)] {
                 w.setContentSize(NSSize::new(width, height));
                 assert!(
                     w.firstResponder().as_deref() == Some(&*log),

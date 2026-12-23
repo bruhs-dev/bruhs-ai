@@ -777,3 +777,96 @@ fn mobile_settings_keeps_compact_controls_reachable_and_hides_expired_grants() {
         assert!(ui.take_requests().is_empty());
     }
 }
+
+#[test]
+fn mobile_thread_details_show_the_current_access_without_management_actions() {
+    struct Details(Inbox);
+    impl App for Details {
+        type Action = Action;
+
+        fn view(&self) -> View<Action> {
+            self.view_for(Rect {
+                width: 320.,
+                height: 248.,
+                ..Default::default()
+            })
+        }
+
+        fn view_for(&self, bounds: Rect) -> View<Action> {
+            self.0
+                .connection_details(bounds, self.0.pages.connection.as_ref().unwrap())
+        }
+
+        fn update(&mut self, _: Action, _: &mut Context<Action>) {}
+    }
+
+    for mode in ["online", "offline", "expired", "revoked", "no-read"] {
+        let mut model = Inbox::new(vec![], Default::default()).unwrap();
+        model
+            .pages
+            .connection
+            .clone_from(&phone(vec![], None).model().pages.connection);
+        model.read_offline = mode == "offline";
+        let conn = model.pages.connection.as_mut().unwrap();
+        conn.host = "https://private.invalid?token=secret".into();
+        conn.device.name = "user:secret@desktop".into();
+        conn.device.scopes = [if mode == "no-read" {
+            MobileScope::Diff
+        } else {
+            MobileScope::Read
+        }]
+        .into();
+        conn.device.revoked = mode == "revoked";
+        if mode == "expired" {
+            conn.device.expires_at_ms = 0;
+        }
+        let valid = matches!(mode, "online" | "offline");
+        let mut ui = Session::with_scroll_areas(Details(model), 320., 248.);
+        for (width, height) in [(320., 248.), (844., 226.), (390., 844.), (834., 1210.)] {
+            ui.resize(width, height);
+            let name = |key| ui.node(key).unwrap().control.name();
+            assert_eq!(name("computer"), "Saved connection");
+            assert_eq!(name("device"), "Saved connection");
+            assert_eq!(
+                name("host-status"),
+                match mode {
+                    "online" => "Connected",
+                    "offline" => "Offline",
+                    _ => "Pairing expired or revoked",
+                }
+            );
+            assert_eq!(name("grant-count"), if valid { "1 of 8" } else { "0 of 8" });
+            assert_eq!(
+                ui.node("read").unwrap().control.accessibility_label(),
+                Some(if valid {
+                    "Read threads, allowed"
+                } else {
+                    "Read threads, not allowed"
+                })
+            );
+            assert!(ui
+                .node("diff")
+                .unwrap()
+                .control
+                .accessibility_label()
+                .unwrap()
+                .ends_with(", not allowed"));
+            for key in [
+                "revoke-pairing",
+                "forget-connection",
+                "disconnect",
+                "settings-host",
+            ] {
+                assert!(ui.node(key).is_none());
+            }
+            let [area] = ui.scroll_areas() else {
+                panic!("one scrolling permission list")
+            };
+            assert!(area.viewport.height > 0.);
+            assert_eq!(ui.node("access-hint").unwrap().scroll, Some(area.key));
+            let back = ui.node("back").unwrap();
+            assert!(back.scroll.is_none() && back.bounds.width >= 44. && back.bounds.height >= 44.);
+            assert!(ui.take_requests().is_empty());
+        }
+    }
+}

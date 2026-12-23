@@ -250,3 +250,29 @@ fn a_drag_drops_an_older_undo_for_the_same_thread() {
     assert!(ui.model().threads["a"].shelf.pinned);
     assert_eq!(order(&ui).0[0], "a");
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn narrow_thread_title_retains_its_full_name_and_rename_hint() {
+    use peel::{Control, Input};
+    let mut ui = sidebar(false);
+    let name = "Review the fruit counter · 東京 orchard and warehouse records";
+    assert!(ui.input("rename-title", Input::Activate));
+    assert!(ui.input("title-rename", Input::Edit(name.into())));
+    assert!(ui.input("title-rename", Input::Activate));
+    for width in [680., 1280.] {
+        ui.resize(width, 720.);
+        let title = ui.node("title").unwrap();
+        assert!(
+            matches!(&title.control, Control::Label {style: Some(style), ..} if style.truncate_tail && !style.wrap_label),
+            "Narrow thread titles clip without indicating hidden text"
+        );
+        let hint = title.control.accessibility_label().unwrap();
+        assert!(hint.contains(name) && hint.contains("Double click to rename"));
+        assert_eq!(title.control.name(), name);
+        let r = title.bounds;
+        assert!(ui.double_click_at(r.x + 3., r.y + r.height / 2.));
+        assert!(ui.input("title-rename", Input::Cancel));
+        assert_eq!(ui.node("title").unwrap().control.name(), name);
+    }
+}

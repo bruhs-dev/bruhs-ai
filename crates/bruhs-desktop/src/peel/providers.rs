@@ -7,6 +7,10 @@ use bruhs_peel::chat::{CustomRuntime, RuntimeCheck, RuntimeHost, RuntimeInventor
 use std::{collections::HashSet, io, path::Path};
 use tokio::runtime::Handle;
 
+#[cfg(target_os = "macos")]
+#[path = "providers/registry.rs"]
+mod registry;
+
 const BUILT_IN: [AgentProvider; 6] = [
     AgentProvider::Claude,
     AgentProvider::Codex,
@@ -19,6 +23,15 @@ const BUILT_IN: [AgentProvider; 6] = [
 pub(super) struct Host(pub Handle);
 
 impl RuntimeHost for Host {
+    #[cfg(target_os = "macos")]
+    fn offers_registry(&self) -> bool {
+        true
+    }
+    #[cfg(target_os = "macos")]
+    fn registry(&self, refresh: bool) -> io::Result<bruhs_peel::chat::RegistryCatalog> {
+        registry::catalog(&self.0, refresh)
+    }
+
     fn offers_setup(&self) -> bool {
         cfg!(target_os = "macos")
     }

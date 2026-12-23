@@ -211,17 +211,17 @@ impl Sidebar {
         cx: &mut Context<Action>,
     ) {
         let hit = menu.records.hits[index].clone();
-        let captured = menu
-            .records
-            .pool
-            .as_ref()
-            .is_some_and(|pool| pool.captured(&hit.document));
+        let Some(pool) = menu.records.pool.as_ref() else {
+            cancel(cx);
+            cx.focus(menu.restore);
+            return;
+        };
         if self.dock.open() || self.terminal_context() != menu.terminal_context {
             cancel(cx);
             cx.focus(menu.restore);
             return;
         }
-        match self.open_record_hit(hit, captured, cx) {
+        match self.open_record_hit(hit, pool, Some(menu.restore), cx) {
             Ok(None) => cancel(cx),
             Ok(Some(detail)) => {
                 menu.records.detail = Some((key, detail));
