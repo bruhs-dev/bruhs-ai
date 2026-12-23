@@ -298,6 +298,7 @@ impl ControlStyle {
         } == Self::default()
     }
 
+    #[cfg(any(test, all(target_os = "macos", feature = "native")))]
     pub(crate) fn text_or(style: Option<&Self>, theme: Option<TextStyle>) -> Option<TextStyle> {
         let own = style.map(|style| style.text);
         own.filter(|text| *text != TextStyle::default())

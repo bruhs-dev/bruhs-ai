@@ -1,7 +1,9 @@
 use super::*;
+#[cfg(target_os = "macos")]
+use crate::dock::settings::parts::button_row;
 use crate::dock::settings::parts::{
-    button_row, card, choices, content, described, dropdown, field, inset, note, page, page_style,
-    section, small, switch_with, Setting, Style, CONTROL_WIDTH, FIELD_HEIGHT, SELECT_HEIGHT,
+    card, choices, content, described, dropdown, field, inset, note, page, page_style, section,
+    small, switch_with, Setting, Style, CONTROL_WIDTH, FIELD_HEIGHT, SELECT_HEIGHT,
 };
 use bruhs_ui::controls::{ButtonStyle, SWITCH_WIDTH};
 
