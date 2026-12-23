@@ -9,7 +9,8 @@ use changes::Changes;
 use question::Question;
 
 const LINE: u16 = 18;
-const PADDING_Y: u16 = 9;
+const PADDING: u8 = 9;
+const PADDING_Y: u16 = PADDING as u16;
 const TITLE_LIFT: u16 = 2;
 const TITLE_RULE: u16 = 4;
 const TITLE_GAP: u16 = TITLE_RULE + PADDING_Y;

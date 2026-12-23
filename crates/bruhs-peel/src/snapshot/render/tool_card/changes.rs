@@ -1,15 +1,16 @@
-use super::{field, lines, Frame, Part};
+use super::{field, lines, Frame, Part, PADDING};
 use crate::appearance;
 use bruhs_models::logic::{
     diff::{lcs_diff, stats, DiffLine, LineKind},
     transcript::{ToolCall, TOOL_OUTPUT_MAX_CHARS},
 };
-use peel::{Paragraph, Rgb, TextStyle};
+use peel::{LineFill, Paragraph, Rgb, TextStyle};
 use std::borrow::Cow;
 
 pub(super) const HANG: u16 = 20;
 const SIGN: u16 = 5;
-const ROW_PADDING: u16 = 2;
+const ROW_PADDING: u8 = 2;
+const TINT: u8 = 10;
 
 pub(in crate::snapshot::render) struct Changes {
     lines: Vec<DiffLine>,
@@ -40,13 +41,16 @@ impl Changes {
         let added = ink(appearance::fruit(0x7fcc6e, 0x245521));
         let removed = ink(appearance::danger_text());
         let context = ink(Rgb::from_hex(frame.palette.text[4]));
+        let card = Rgb::from_hex(frame.palette.surface[0]);
+        let tint = |rgb| Some(appearance::overlay(card, rgb, TINT));
+        let (added_row, removed_row) = (tint(added_mark()), tint(appearance::danger_menu()));
         let mut rows = Vec::new();
         let mut room = TOOL_OUTPUT_MAX_CHARS;
         for (at, line) in self.lines.iter().enumerate() {
-            let (sign, style) = match line.kind {
-                LineKind::Add => ("+ ", added),
-                LineKind::Remove => ("- ", removed),
-                LineKind::Context => ("  ", context),
+            let (sign, style, fill) = match line.kind {
+                LineKind::Add => ("+ ", added, added_row),
+                LineKind::Remove => ("- ", removed, removed_row),
+                LineKind::Context => ("  ", context, None),
             };
             if room == 0 {
                 let left = self.lines.len() - at;
@@ -55,6 +59,7 @@ impl Changes {
                     "  ",
                     Cow::Owned(format!("... ({left} more line{plural})")),
                     context,
+                    None,
                 ));
                 break;
             }
@@ -65,12 +70,12 @@ impl Changes {
                 Cow::Borrowed(line.text.as_str())
             };
             room = room.saturating_sub(length + 1);
-            rows.push((sign, text, style));
+            rows.push((sign, text, style, fill));
         }
         let row = Paragraph {
             first_line_inset: Some(frame.edge + SIGN),
-            before: ROW_PADDING,
-            after: ROW_PADDING,
+            before: ROW_PADDING.into(),
+            after: ROW_PADDING.into(),
             ..frame.line
         };
         let mut parts = match field(&call.input, "file_path").filter(|path| !path.is_empty()) {
@@ -92,18 +97,26 @@ impl Changes {
             None => Vec::new(),
         };
         let titled = !parts.is_empty();
-        parts.extend(
-            rows.into_iter()
-                .enumerate()
-                .map(|(at, (sign, text, style))| Part {
-                    runs: vec![(sign.into(), style), (text, style)],
-                    layout: if at > 0 || titled {
-                        row
-                    } else {
-                        frame.opening(row)
-                    },
+        let last = rows.len().saturating_sub(1);
+        let reach = |edge| ROW_PADDING + if edge { PADDING } else { 0 };
+        for (at, (sign, text, style, fill)) in rows.into_iter().enumerate() {
+            let layout = Paragraph {
+                fill: fill.map(|color| LineFill {
+                    color,
+                    above: reach(at == 0),
+                    below: reach(at == last),
                 }),
-        );
+                ..row
+            };
+            parts.push(Part {
+                runs: vec![(sign.into(), style), (text, style)],
+                layout: if at > 0 || titled {
+                    layout
+                } else {
+                    frame.opening(layout)
+                },
+            });
+        }
         parts
     }
 
@@ -120,9 +133,8 @@ impl Changes {
                 )
             })
         };
-        let green = appearance::fruit(bruhs_ui::tokens::PANDAN_400_DARK, 0x286924);
         [
-            count('+', total.additions, green),
+            count('+', total.additions, added_mark()),
             count('-', total.deletions, appearance::danger_menu()),
         ]
         .into_iter()
@@ -134,6 +146,10 @@ impl Changes {
         })
         .collect()
     }
+}
+
+fn added_mark() -> Rgb {
+    appearance::fruit(bruhs_ui::tokens::PANDAN_400_DARK, 0x286924)
 }
 
 fn sides(input: &serde_json::Value) -> Option<(&str, &str)> {

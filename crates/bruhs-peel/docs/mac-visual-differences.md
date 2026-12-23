@@ -15,7 +15,7 @@ make a comparison pass.
 | Failed tool row | A red × before the arrow | "(failed)" after the title | The words are read aloud and do not depend on color or a small icon |
 | Long tool output | Scrolls inside a 240-point box | Shown in full in its card | There is no scroll area inside the transcript, so selection and find reach every line |
 | Edits and new files in an opened tool row | Old and new lines are paired by position, signs are dimmed to 60%, and the counts sit at the right edge | Unchanged lines stay unchanged when a line is added above them, signs keep the full text color, and the counts follow the path | The diff shows only what changed, the signs stay readable without color, and the counts are read and copied with the path |
-| Padding around an opened diff | None: rows touch the header rule and the bottom edge | 9 points above the first row and below the last | Every opened card shares one inset, so a tool's output does not shift when its kind changes |
+| Padding around an opened diff | None: rows touch the header rule and the bottom edge | 9 points above the first row and below the last, in that row's tint | Every opened card shares one inset, so a tool's output does not shift when its kind changes |
 | Several questions asked at once | The row opens empty | Each question with its options, then the answer | The words were sent, so an opened row shows them |
 | Changed files under a reply | Counts sit at the right edge, and **Open diff** is a bordered button | Counts and **Open diff** follow the text | The card is part of the transcript text, so selection, copy and find reach it |
 | Scroll bar | Hides two seconds after a scroll | Stays while the transcript overflows | It shows that there is more to read |

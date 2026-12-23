@@ -219,3 +219,64 @@ fn guides_run_beside_a_question_without_an_answer_box() {
     let last = parts.last().unwrap().layout.guides[0].unwrap();
     assert_eq!(last.below, body.after() + 3);
 }
+
+fn luminance(Rgb(r, g, b): Rgb) -> f64 {
+    let linear = |v| {
+        let x = f64::from(v) / 255.;
+        if x <= 0.04045 {
+            x / 12.92
+        } else {
+            ((x + 0.055) / 1.055).powf(2.4)
+        }
+    };
+    0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b)
+}
+
+#[test]
+fn changed_lines_are_tinted_and_unchanged_lines_are_not() {
+    let edit = serde_json::json!({
+        "file_path": "src/fruit.rs",
+        "old_string": "one\ntwo\nthree",
+        "new_string": "one\nTwo\nthree",
+    });
+    let parts = card(call("Edit", edit, "ok"));
+    let fill = |at: usize| parts[at].layout.fill;
+    assert!(
+        fill(3).is_some() && fill(4).is_some(),
+        "changed rows have no tint"
+    );
+    assert_ne!(fill(3).unwrap().color, fill(4).unwrap().color);
+    for plain in [0, 1, 2, 5] {
+        assert_eq!(fill(plain), None);
+    }
+    for row in &parts[3..5] {
+        let fill = row.layout.fill.unwrap();
+        assert_eq!(
+            (u16::from(fill.above), u16::from(fill.below)),
+            (row.layout.before, row.layout.after),
+            "neighboring tints must meet"
+        );
+        assert!(row.layout.decoration == parts[0].layout.decoration);
+    }
+}
+
+#[test]
+fn diff_text_stays_readable_on_its_tint_in_every_theme() {
+    let edit = serde_json::json!({"file_path": "a", "old_string": "x", "new_string": "y"});
+    for scheme in ["dark", "light"] {
+        for theme in ["bruhs", "grove", "ocean", "ember", "iris"] {
+            let key = format!("{scheme}_theme");
+            let saved = serde_json::json!({"scheme": scheme, key: theme});
+            let _guard = appearance::Desktop::from_saved(&saved).enter();
+            let parts = card(call("Edit", edit.clone(), "ok"));
+            for part in &parts[2..] {
+                let ground = luminance(part.layout.fill.unwrap().color);
+                for run in 0..part.runs.len() {
+                    let text = luminance(ink(part, run));
+                    let ratio = (text.max(ground) + 0.05) / (text.min(ground) + 0.05);
+                    assert!(ratio >= 4.5, "{scheme} {theme} diff text is {ratio:.2}:1");
+                }
+            }
+        }
+    }
+}
