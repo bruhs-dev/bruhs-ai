@@ -11,6 +11,8 @@ pub struct TextAction<A> {
     pub action: A,
     pub button: Option<InlineButton>,
     pub expanded: Option<bool>,
+    /// The color of the arrow AppKit draws after an expandable icon row.
+    pub arrow: Option<crate::Rgb>,
     /// Some for a choice in a group, with its current selection state.
     pub selected: Option<bool>,
 }
@@ -36,6 +38,7 @@ impl<A> TextAction<A> {
             action,
             button: None,
             expanded: None,
+            arrow: None,
             selected: None,
         }
     }

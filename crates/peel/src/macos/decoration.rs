@@ -12,6 +12,8 @@ use objc2_foundation::{
     NSString,
 };
 
+mod guides;
+
 const KEY: &str = "PeelDecoration";
 const CHIP: &str = "PeelChip";
 const WINDOW: usize = 1 << 16;
@@ -202,6 +204,7 @@ fn decode(value: &str) -> Option<Shape> {
 }
 
 pub(super) fn mark(storage: &NSTextStorage, range: NSRange, layout: &Paragraph) {
+    guides::mark(storage, range, layout);
     let Some(value) = encode(layout) else { return };
     // SAFETY: A private string attribute on a range just inserted in this storage.
     unsafe {
@@ -488,7 +491,13 @@ impl Geometry<'_> {
                 let middle = self
                     .cap_middle_at(chars.location, first)
                     .unwrap_or(first.origin.y + before + (first.size.height - before) * 0.5);
-                (left, middle - size * 0.5, size, size, 0.)
+                (
+                    left,
+                    ((middle - size * 0.5) * 2.).round() * 0.5,
+                    size,
+                    size,
+                    0.,
+                )
             }
             Shape::Image {
                 height,
@@ -653,6 +662,7 @@ pub(super) fn draw(view: &NSTextView, dirty: NSRect) {
         container: &container,
         origin,
     };
+    guides::draw(&geometry, visible, dirty);
     for (range, shape) in runs(&storage, NSRange::new(start, end - start)) {
         if range.location + range.length < start_line {
             continue;

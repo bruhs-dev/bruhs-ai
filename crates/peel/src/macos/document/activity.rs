@@ -4,11 +4,12 @@ use objc2_app_kit::{NSBezierPath, NSColor, NSLineCapStyle, NSLineJoinStyle, NSVi
 
 const CHEVRON_DROP: f64 = 0.5;
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 pub(super) struct Marker {
     pub open: bool,
     pub end: f64,
     pub middle: f64,
+    pub color: Option<crate::Rgb>,
 }
 
 impl TextPress {
@@ -28,9 +29,12 @@ impl TextPress {
     }
 
     pub(super) fn place(&self, mut frame: NSRect, marker: Option<Marker>) {
-        let chevron = marker.map(|Marker { open, end, middle }| {
-            frame.size.width = (end + 20. - frame.origin.x).max(frame.size.width);
-            (open, middle + CHEVRON_DROP - frame.origin.y)
+        let chevron = marker.map(|marker| {
+            frame.size.width = (marker.end + 20. - frame.origin.x).max(frame.size.width);
+            Marker {
+                middle: marker.middle + CHEVRON_DROP - frame.origin.y,
+                ..marker
+            }
         });
         if self.ivars().replace(chevron) != chevron {
             NSView::setNeedsDisplay(self, true);
@@ -39,7 +43,13 @@ impl TextPress {
     }
 
     pub(super) fn draw_disclosure(&self) {
-        let Some((open, middle)) = self.ivars().get() else {
+        let Some(Marker {
+            open,
+            middle,
+            color: ink,
+            ..
+        }) = self.ivars().get()
+        else {
             return;
         };
         let bounds = self.bounds();
@@ -57,7 +67,22 @@ impl TextPress {
         path.setLineWidth(1.);
         path.setLineCapStyle(NSLineCapStyle::Round);
         path.setLineJoinStyle(NSLineJoinStyle::Round);
-        NSColor::secondaryLabelColor().setStroke();
+        ink.map_or_else(NSColor::secondaryLabelColor, color)
+            .setStroke();
         path.stroke();
     }
+}
+
+pub(super) fn fit_line(
+    layout: &objc2_app_kit::NSLayoutManager,
+    glyph: usize,
+    top: f64,
+    frame: &mut NSRect,
+) {
+    // SAFETY: The glyph is in this layout manager. No effective range is requested.
+    let line = unsafe {
+        layout.lineFragmentUsedRectForGlyphAtIndex_effectiveRange(glyph, std::ptr::null_mut())
+    };
+    frame.origin.y = top + line.origin.y;
+    frame.size.height = line.size.height;
 }

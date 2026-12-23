@@ -218,6 +218,8 @@ pub struct ControlStyle {
     pub scroll_to_end: Option<&'static ScrollToEnd>,
     /// Horizontal and vertical text padding in points for editors and documents.
     pub text_padding: Option<(u16, u16)>,
+    /// Points an AppKit document's text moves towards the right edge, keeping its width.
+    pub text_shift: u16,
     /// AppKit editor space below the final row. Defaults to the vertical text padding.
     pub editor_bottom_padding: Option<u16>,
     pub editor_reveal_below: u16,
