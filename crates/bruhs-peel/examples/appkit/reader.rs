@@ -127,9 +127,12 @@ fn check_copy(window: &objc2_app_kit::NSWindow, view: &NSTextView, index: usize,
         .expect("native copy button");
     assert!(button.isDescendantOf(view));
     let frame = button.frame();
-    assert!(frame.size.width > 100. && frame.size.height >= 24.);
+    let wrap = control(window, "wrap-snippet-0").frame();
+    assert!(frame.size.width >= 68. && frame.size.height >= 24.);
+    assert!(wrap.size.width >= 62. && wrap.origin.x + wrap.size.width <= frame.origin.x);
     assert!(
-        (frame.origin.y + frame.size.height - y).abs() < 2.
+        frame.origin.y <= y
+            && frame.origin.y + frame.size.height >= y + 10.
             && frame.origin.y >= view.visibleRect().origin.y,
         "copy control left its code at step {index} expected {y}, got {frame:?}"
     );

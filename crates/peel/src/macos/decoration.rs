@@ -514,7 +514,43 @@ impl Geometry<'_> {
     }
 }
 
-fn style_at(storage: &NSTextStorage, at: usize) -> Option<Retained<NSParagraphStyle>> {
+pub(super) fn snippet_background(storage: &NSTextStorage, at: usize) -> bool {
+    runs(storage, NSRange::new(at, 1))
+        .pop()
+        .is_some_and(|(_, shape)| {
+            matches!(shape, Shape::Fill { header, padding: (_, y), right: false, .. }
+                if header == f64::from(crate::Snippet::HEADER_HEIGHT) && y >= 6.)
+        })
+}
+
+pub(super) fn cap_middle_in_view(view: &NSTextView, at: usize) -> Option<f64> {
+    // SAFETY: The attached view owns the layout manager, container and storage on this thread.
+    let (layout, container, storage) = unsafe {
+        (
+            view.layoutManager()?,
+            view.textContainer()?,
+            view.textStorage()?,
+        )
+    };
+    if at >= storage.length() {
+        return None;
+    }
+    let glyph = layout.glyphIndexForCharacterAtIndex(at);
+    // SAFETY: The glyph is in this layout manager. No effective range is requested.
+    let line = unsafe {
+        layout.lineFragmentRectForGlyphAtIndex_effectiveRange(glyph, std::ptr::null_mut())
+    };
+    let origin = view.textContainerOrigin();
+    let geometry = Geometry {
+        storage: &storage,
+        layout: &layout,
+        container: &container,
+        origin,
+    };
+    Some(origin.y + geometry.cap_middle_at(at, line)?)
+}
+
+pub(super) fn style_at(storage: &NSTextStorage, at: usize) -> Option<Retained<NSParagraphStyle>> {
     // SAFETY: Read the paragraph style attribute at an index inside the storage.
     unsafe {
         storage.attribute_atIndex_effectiveRange(
@@ -805,7 +841,7 @@ fn stroke_lucide_chevron(rect: NSRect, ink: Rgb, open: bool) {
     path.stroke();
 }
 
-fn natural(storage: &NSTextStorage, text: NSRange) -> f64 {
+pub(super) fn natural(storage: &NSTextStorage, text: NSRange) -> f64 {
     let plain: Retained<NSMutableAttributedString> =
         storage.attributedSubstringFromRange(text).mutableCopy();
     let all = NSRange::new(0, plain.length());
@@ -814,19 +850,10 @@ fn natural(storage: &NSTextStorage, text: NSRange) -> f64 {
     plain.size().width.ceil()
 }
 
-pub(super) fn fit(view: &NSTextView, from: usize) -> bool {
-    // SAFETY: The attached view owns its text system on the main thread.
-    let (Some(container), Some(storage)) = (unsafe { (view.textContainer(), view.textStorage()) })
-    else {
-        return false;
-    };
+pub(super) fn fit(storage: &NSTextStorage, from: usize, width: f64) {
     let length = storage.length();
-    if from >= length {
-        return false;
-    }
-    let width = container.size().width - 2. * container.lineFragmentPadding();
     let mut changed = false;
-    for (range, shape) in runs(&storage, NSRange::new(from, length - from)) {
+    for (range, shape) in runs(storage, NSRange::new(from, length - from)) {
         let Shape::Fill {
             right: true,
             inset,
@@ -837,13 +864,13 @@ pub(super) fn fit(view: &NSTextView, from: usize) -> bool {
         else {
             continue;
         };
-        let text = content(&storage, range);
+        let text = content(storage, range);
         if text.length == 0 {
             continue;
         }
-        let room = width - end_inset - natural(&storage, text);
+        let room = width - end_inset - natural(storage, text);
         let head = room.max(inset + width * percent / 100.);
-        let Some(current) = style_at(&storage, text.location) else {
+        let Some(current) = style_at(storage, text.location) else {
             continue;
         };
         if current.alignment() == NSTextAlignment::Left
@@ -866,7 +893,6 @@ pub(super) fn fit(view: &NSTextView, from: usize) -> bool {
     if changed {
         storage.endEditing();
     }
-    changed
 }
 
 #[cfg(test)]

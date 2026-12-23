@@ -142,3 +142,63 @@ fn images_round_trip_and_fit_their_box_like_object_fit_contain() {
     );
     assert!(fitted(NSSize::new(0., 10.), frame).is_none());
 }
+
+#[test]
+fn transcript_bubble_fits_before_the_next_disclosure_is_measured() {
+    use crate::{TextBuffer, TextStyle};
+    use objc2::AllocAnyThread;
+
+    let prompt = "Review the fruit counter in the orchard.";
+    let style = TextStyle {
+        size: 13,
+        ..TextStyle::default()
+    };
+    let mut body = TextBuffer::default();
+    body.set_paragraph(Some(Paragraph {
+        right_aligned: true,
+        inset: 12,
+        end_inset: 12,
+        inset_percent: 15,
+        line_height: 20,
+        decoration: Some(TextDecoration::Background {
+            color: Rgb(47, 41, 34),
+            radius: 14,
+            padding_x: 12,
+            padding_y: 8,
+            border: None,
+        }),
+        ..Paragraph::default()
+    }));
+    body.push_styled(prompt, style);
+    body.push_styled("\n", style);
+    let next = body.snapshot().utf16_len();
+    body.set_paragraph(Some(Paragraph {
+        line_height: 24,
+        ..Paragraph::default()
+    }));
+    body.push_styled("Thought process", style);
+    let storage = NSTextStorage::new();
+    let layout = NSLayoutManager::new();
+    let container = NSTextContainer::initWithSize(NSTextContainer::alloc(), NSSize::new(740., 0.));
+    container.setLineFragmentPadding(0.);
+    layout.addTextContainer(&container);
+    storage.addLayoutManager(&layout);
+    let position = |width| {
+        container.setContainerSize(NSSize::new(width, 0.));
+        crate::macos::apple_text::update(&storage, &body.snapshot(), None, None);
+        let glyph = layout.glyphIndexForCharacterAtIndex(next);
+        // SAFETY: The first action character is in the mounted storage.
+        unsafe {
+            layout.lineFragmentRectForGlyphAtIndex_effectiveRange(glyph, std::ptr::null_mut())
+        }
+        .origin
+        .y
+    };
+    let wide = position(740.);
+    let narrow = position(natural(&storage, NSRange::new(0, prompt.len())) + 30.);
+    assert!(
+        narrow > wide + 10.,
+        "Disclosure measured before the user bubble wrapped: {wide} to {narrow}"
+    );
+    assert!((position(740.) - wide).abs() < 0.5);
+}

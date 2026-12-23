@@ -32,6 +32,14 @@ impl Document {
         self.place_line(at, if horizontal { x } else { 0. }, offset);
     }
 
+    pub(super) fn finish_layout_through(&self, end: usize) {
+        // SAFETY: The attached view owns this manager and no storage edit is active.
+        if let Some(layout) = unsafe { self.view.layoutManager() } {
+            let end = end.min(self.view.string().length());
+            layout.ensureLayoutForCharacterRange(NSRange::new(0, end));
+        }
+    }
+
     pub(super) fn place_line(&self, at: usize, x: f64, offset: f64) {
         let Some(y) = self.line_y(at) else { return };
         let mut origin = NSPoint::new(x, (y - offset).max(0.));

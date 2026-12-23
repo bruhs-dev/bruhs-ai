@@ -155,6 +155,8 @@ pub(super) fn update(
     let (start, units) = delta.unwrap_or_default();
     let replacement = NSRange::new(units, if delta.is_some() { 0 } else { storage.length() });
     replace(storage, next, start..next.byte_len(), replacement, theme);
+    #[cfg(target_os = "macos")]
+    super::document::fit_paragraphs(storage, next, units);
 }
 
 pub(super) fn replace(
