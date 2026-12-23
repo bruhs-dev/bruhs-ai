@@ -105,7 +105,7 @@ fn label(button: &NSButton) -> String {
         .unwrap_or_default()
 }
 
-fn row_titled(table: &NSTableView, title: &str) -> isize {
+pub fn row_titled(table: &NSTableView, title: &str) -> isize {
     (0..table.numberOfRows())
         .find(|&row| {
             table

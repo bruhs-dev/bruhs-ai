@@ -225,7 +225,7 @@ fn title(window: &NSWindow) -> String {
         .stringValue()
         .to_string()
 }
-fn launch(window: &NSWindow) {
+pub(super) fn launch(window: &NSWindow) {
     press(window, "apps");
     let apps = control(window, "apps-list")
         .downcast::<NSTableView>()
