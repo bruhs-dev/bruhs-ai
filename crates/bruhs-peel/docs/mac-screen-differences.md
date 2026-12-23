@@ -56,7 +56,8 @@ hide them.
 
 - AppKit table cells ignore `line_height`, so the second line of a board card sits
   5 points higher than GPUI's. The card keeps GPUI's height.
-- AppKit labels start their text 2 points in, and sit 1 to 2 points higher in their box.
+- AppKit labels start their text 2 points in. One without a `line_height` also sits 1
+  to 2 points higher in its box.
 - AppKit ignores `svg_spacing` when an icon sits above its title, as on **Add theme**.
 - Small outlined buttons are 2 points narrower than GPUI's, and their icons are
   12 points instead of 14.
@@ -76,5 +77,3 @@ These still sit 1 or 2 pixels from their GPUI position:
 - the slash in the header and in the Settings search hint
 - the group labels in the Settings sidebar
 - agent names in the Providers list
-
-The compact Providers page is 3 points taller than GPUI's above **Advanced**.
