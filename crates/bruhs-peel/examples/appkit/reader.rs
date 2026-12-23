@@ -388,7 +388,7 @@ fn step(index: usize, trace: Trace) {
                 super::mac::press_text(&window, "reply", " activity");
                 let expanded = text.string().to_string();
                 if edit {
-                    assert!(expanded.contains("demo.rs\n\n--- old\nold\n\n+++ new\nnew"));
+                    assert!(expanded.contains("demo.rs  +1 -1\n\n- old\n+ new"));
                     check_edit_links(&view, &expanded);
                 } else {
                     assert!(expanded.contains(OUTPUT));
