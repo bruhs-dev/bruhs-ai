@@ -688,6 +688,13 @@ impl Mounted {
                         subtitle,
                     );
                 }
+                if let Some(height) = hints
+                    .as_ref()
+                    .and_then(|s| s.line_height)
+                    .filter(|_| subtitle.is_none() && !compact)
+                {
+                    style::center_title(widget, height);
+                }
                 if let Some((bytes, size)) = accessory {
                     let accessory=self.accessory.get_or_insert_with(||{
                         // SAFETY: Accessory inherits the designated NSImageView initializer.

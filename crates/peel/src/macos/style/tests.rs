@@ -91,3 +91,31 @@ fn a_line_with_a_set_height_centers_its_exact_metrics_on_a_device_pixel() {
         "baselines off their device pixel: {wrong:?}"
     );
 }
+
+#[test]
+fn a_button_title_with_a_set_line_height_centers_its_exact_metrics() {
+    use objc2_app_kit::{NSButton, NSFont, NSLineBreakMode, NSTextAlignment};
+    use objc2_foundation::{MainThreadMarker, NSString};
+    // SAFETY: This test creates, draws and drops unmounted buttons on one thread.
+    let mtm = unsafe { MainThreadMarker::new_unchecked() };
+    let mut wrong = Vec::new();
+    for size in [12., 13., 14.] {
+        let font = NSFont::monospacedSystemFontOfSize_weight(size, 0.);
+        for height in [28, 32, 40] {
+            let button = NSButton::new(mtm);
+            button.setBordered(false);
+            button.setTitle(&NSString::from_str("HHH"));
+            button.setFont(Some(&font));
+            button.setAlignment(NSTextAlignment::Left);
+            button.setLineBreakMode(NSLineBreakMode::ByTruncatingTail);
+            super::center_title(&button, 20.);
+            assert_eq!(button.title().to_string(), "HHH");
+            let bottom = text_bottom(&button, height);
+            let expected = centered_baseline(&font, height);
+            if bottom != expected {
+                wrong.push((size, height, bottom, expected));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "titles off their device pixel: {wrong:?}");
+}

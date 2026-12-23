@@ -777,6 +777,15 @@ impl<A> View<A> {
         self
     }
 
+    /// A fixed height that need not be a whole number of points, such as a
+    /// 19.5-point text line. On a Retina display half a point is one pixel.
+    /// A host that places controls on whole points rounds the frame.
+    pub fn exact_height(mut self, points: f64) -> Self {
+        assert!(points.is_finite() && points >= 0.);
+        self.height = Some(points);
+        self
+    }
+
     /// Clear a fixed height, including a control's default. In a column
     /// this shares the remaining space with other flexible children. In a
     /// row it fills the row height. Wrapping still respects that frame.

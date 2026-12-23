@@ -466,3 +466,24 @@ fn stack_centers_children_after_padding_and_clamps_oversized_cross_axes() {
     let wide = ui.node("wide").unwrap().bounds;
     assert_eq!((wide.x, wide.width), (10., 120.));
 }
+
+#[test]
+fn exact_heights_place_the_next_row_on_a_half_point() {
+    struct HalfPoints;
+    impl App for HalfPoints {
+        type Action = ();
+        fn view(&self) -> View<()> {
+            column([
+                label("title", "Title").exact_height(19.5),
+                label("card", "Card").height(40),
+            ])
+            .gap(8)
+        }
+        fn update(&mut self, _: (), _: &mut Context<()>) {}
+    }
+    let ui = Session::new(HalfPoints, 200., 200.);
+    let title = ui.node("title").unwrap().bounds;
+    let card = ui.node("card").unwrap().bounds;
+    assert_eq!((title.y, title.height), (0., 19.5));
+    assert_eq!((card.y, card.height), (27.5, 40.));
+}
