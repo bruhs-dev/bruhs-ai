@@ -24,12 +24,7 @@ fn a_style_without_text_keeps_the_theme_font() {
         size: 20,
         ..Default::default()
     };
-    assert!(
-        text(&ControlStyle {
-            text: own,
-            ..named.clone()
-        }) == Some(own)
-    );
+    assert!(text(&ControlStyle { text: own, ..named }) == Some(own));
 }
 
 #[test]
