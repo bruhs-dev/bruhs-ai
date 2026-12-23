@@ -391,11 +391,7 @@ impl Board {
         let input_style = |multiline| {
             let mut style = appearance::field_style(multiline, Some(tones.surface));
             style.text.font = prose.code;
-            style.text_padding = Some(if multiline {
-                (11, 11)
-            } else {
-                (9, CONTROL / 2)
-            });
+            style.text_padding = Some(if multiline { (11, 9) } else { (9, CONTROL / 2) });
             style.line_height = multiline.then_some(DESCRIPTION_LINE);
             style
         };
@@ -714,12 +710,14 @@ fn planning(
                 ..Default::default()
             })
     };
-    let text_field = |key, name: &str, value: Option<&str>, change: fn(String) -> Action| {
-        let mut style = appearance::field_style(false, Some(tones.surface));
-        style.text.font = prose.code;
-        style.text_padding = Some((10, CONTROL / 2));
-        input(key, name, value.unwrap_or_default(), change).control_style(style)
-    };
+    let text_field =
+        |key, (name, example): (&str, &str), value: Option<&str>, change: fn(String) -> Action| {
+            let mut style = appearance::field_style(false, Some(tones.surface));
+            style.text.font = prose.code;
+            style.text_padding = Some((10, CONTROL / 2));
+            style.accessibility_label = Some(name.to_owned());
+            input(key, example, value.unwrap_or_default(), change).control_style(style)
+        };
     let heading = label("task-planning-label", "Planning")
         .height(18)
         .control_style(ControlStyle {
@@ -791,16 +789,19 @@ fn planning(
         grid(
             field(
                 field_label("task-cycle-label", "Cycle", tones),
-                text_field("task-cycle", "Cycle", plan.cycle.as_deref(), |s| {
-                    edit_detail(details::Change::Plan(planning::Command::Cycle(s)))
-                }),
+                text_field(
+                    "task-cycle",
+                    ("Cycle", "e.g. 2026 W37"),
+                    plan.cycle.as_deref(),
+                    |s| edit_detail(details::Change::Plan(planning::Command::Cycle(s))),
+                ),
                 CONTROL,
             ),
             field(
                 field_label("task-waiting-label", "Waiting on", tones),
                 text_field(
                     "task-waiting-on",
-                    "Waiting on",
+                    ("Waiting on", "Person or condition"),
                     plan.waiting_on.as_deref(),
                     |s| edit_detail(details::Change::Plan(planning::Command::Waiting(s))),
                 ),

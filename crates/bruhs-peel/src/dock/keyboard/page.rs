@@ -90,6 +90,7 @@ impl Sidebar {
                         outline,
                         surface,
                     )
+                    .width(FILE_WIDTH)
                     .enabled(self.dock.keymap.is_some()),
             );
             let sync = &self.dock.keymap_sync;

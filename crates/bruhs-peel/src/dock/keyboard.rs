@@ -62,6 +62,7 @@ const FILE_RELOAD_LABEL: &str = "Load from disk";
 const CONFLICT_GAP: u16 = 4;
 const CONFLICT: &str = "Keybindings changed on disk. Load the file to resolve the conflict.";
 const FIELD_HEIGHT: u16 = 32;
+const FILE_WIDTH: u16 = 29;
 const TOOL_GAP: u16 = 8;
 const FIELD_PADDING: (u16, u16) = (10, 8);
 const PAGE_WIDTH: u16 = 704;

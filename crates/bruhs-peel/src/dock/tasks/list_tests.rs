@@ -145,6 +145,50 @@ fn a_compact_task_bar_leaves_room_around_open_only() {
     assert!(ui.input("apps-list", Input::Open(1)));
     let open_only = ui.node("task-hide").unwrap().bounds;
     let create = ui.node("task-new").unwrap().bounds;
-    assert_eq!(open_only.width, 92.);
+    assert_eq!(open_only.width, 96.);
     assert!(open_only.x + open_only.width <= create.x);
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn compact_task_controls_match_their_drawn_sizes() {
+    let mut ui = Session::with_scroll_areas(Sidebar::fixture(), 800., 700.);
+    assert!(ui.input("apps", Input::Activate));
+    assert!(ui.input("apps-list", Input::Open(1)));
+    let Control::Button {
+        style: Some(style), ..
+    } = &ui.node("task-new").unwrap().control
+    else {
+        panic!("expected the new task button")
+    };
+    assert_eq!((style.svg_size, style.icon_only), (Some(12), true));
+    assert!(ui.input("task-new", Input::Activate));
+    assert!(ui.input("task-title", Input::Edit("Review".into())));
+    assert!(ui.input("task-create", Input::Activate));
+    let Control::List { rows, .. } = &ui.node("task-list").unwrap().control else {
+        panic!("expected the task list")
+    };
+    let checks = appearance::theme().checks.expect("themed checks");
+    assert_ne!(checks.size, 16);
+    let small = peel::CheckStyle { size: 16, ..checks };
+    assert!(rows.same_snapshot(&rows.clone().with_check_style(small)));
+}
+
+#[test]
+fn task_planning_fields_show_examples_and_keep_their_names() {
+    let mut ui = Session::new(Sidebar::fixture(), 1280., 2400.);
+    assert!(ui.input("apps", Input::Activate));
+    assert!(ui.input("apps-list", Input::Open(1)));
+    assert!(ui.input("task-new", Input::Activate));
+    assert!(ui.input("task-title", Input::Edit("Review".into())));
+    assert!(ui.input("task-create", Input::Activate));
+    assert!(ui.input("task-list", Input::Open(0)));
+    for (key, name, example) in [
+        ("task-cycle", "Cycle", "e.g. 2026 W37"),
+        ("task-waiting-on", "Waiting on", "Person or condition"),
+    ] {
+        let control = &ui.node(key).unwrap().control;
+        assert_eq!(control.accessibility_label(), Some(name));
+        assert_eq!(control.name(), example);
+    }
 }

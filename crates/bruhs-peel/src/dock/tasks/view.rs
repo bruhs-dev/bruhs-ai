@@ -2,6 +2,7 @@ use super::*;
 
 const BESIDE_WIDTH: f64 = 540.;
 const LIST_COLUMNS_WIDTH: f64 = 480.;
+const CHECK_SIZE: u16 = 16;
 
 impl Sidebar {
     fn task_pane_width(&self, bounds: Rect) -> f64 {
@@ -183,19 +184,17 @@ impl Sidebar {
         };
         let project_below = available < 28. + 28.;
         let mode_below = available < 28. - 4.;
+        let roomy = mac_bar && available >= 92. + 28. && (!split || width >= 500.);
         let hide = if available < 79. + 28. {
             hide.icon(appearance::icon(icons::EYE, "").bytes).width(28)
         } else if mac_bar {
-            hide.width(if available >= 92. + 28. && !split {
-                92
-            } else {
-                79
-            })
+            hide.width(if roomy { HIDE_WIDTH } else { 79 })
         } else {
             hide
         };
         let wide_controls = width >= 700. && !split && !mac_bar;
-        let mut controls = if wide_controls {
+        let grouped = roomy && !icons_only && !mode_below;
+        let mut controls = if wide_controls || grouped {
             vec![row([modes, hide.width(HIDE_WIDTH)])
                 .gap(0)
                 .width(MODES_WIDTH + HIDE_WIDTH)]
@@ -278,15 +277,14 @@ impl Sidebar {
                 20,
             )),
             radius: 8,
+            svg: new_icon.then(|| appearance::icon(icons::PLUS, "").bytes),
+            svg_size: new_icon.then_some(12),
+            icon_only: new_icon,
             ..Default::default()
         })
         .width(tasks.new_width)
         .height(28);
-        bar.push(if new_icon {
-            new.icon(appearance::icon(icons::PLUS, "").bytes).width(28)
-        } else {
-            new
-        });
+        bar.push(if new_icon { new.width(28) } else { new });
         body.push(
             row(bar)
                 .gap(if mac_bar { 4 } else { tasks.gap })
@@ -329,8 +327,17 @@ impl Sidebar {
                 search().height(34)
             });
         }
+        let checks = |rows: &Rows| match theme.checks {
+            Some(style) if cfg!(target_os = "macos") => {
+                rows.clone().with_check_style(peel::CheckStyle {
+                    size: CHECK_SIZE,
+                    ..style
+                })
+            }
+            _ => rows.clone(),
+        };
         let list = |key, name: &str, rows: &Rows| {
-            let list = list_box(key, name, rows.clone(), |key| edit(Edit::Select(key)))
+            let list = list_box(key, name, checks(rows), |key| edit(Edit::Select(key)))
                 .without_default_selection();
             let list = if board.columns.is_some() {
                 list
