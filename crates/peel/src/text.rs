@@ -218,7 +218,9 @@ pub(crate) fn decorated_spans(runs: &[TextRun]) -> Vec<(Range<usize>, Paragraph)
     spans
 }
 
+mod layout;
 mod links;
+pub use layout::DocumentLayout;
 pub use links::TextLink;
 #[cfg(test)]
 mod tests;
@@ -226,7 +228,7 @@ mod tests;
 /// Stable across revisions of one document. A different identity resets
 /// selection and scroll state even if two documents contain identical text.
 #[derive(Clone, Default)]
-pub struct DocumentId(Rc<()>);
+pub struct DocumentId(Rc<DocumentLayout>);
 impl DocumentId {
     pub(crate) fn same(&self, other: &Self) -> bool {
         Rc::ptr_eq(&self.0, &other.0)
@@ -616,10 +618,7 @@ impl TextSnapshot {
     }
 
     pub fn same_document(&self, previous: &Self) -> bool {
-        Rc::ptr_eq(
-            &self.data.borrow().identity.0,
-            &previous.data.borrow().identity.0,
-        )
+        self.identity().same(&previous.identity())
     }
 
     pub fn starts_at_top(&self) -> bool {

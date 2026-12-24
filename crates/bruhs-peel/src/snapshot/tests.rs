@@ -407,3 +407,27 @@ fn completed_turn_separates_thinking_work_and_answer_without_extra_copy_text() {
     );
     assert!(work.after >= 8, "The answer touches the work disclosure");
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn reply_footer_text_is_centered_beside_its_icons() {
+    let bytes = serde_json::to_vec(&json!({"threads":[
+    {"id":"one","title":"Footer","project_name":"","messages":[
+        {"role":"user","content":"Check it"},
+        {"role":"assistant","content":"Checked","completed_at_ms":1_757_000_002_000_i64}
+    ]}]}))
+    .unwrap();
+    let model = decode(&bytes, EpochMs::now()).unwrap();
+    let ui = Session::new(model, 900., 720.);
+    let Control::Document { text, .. } = &ui.node("reply").unwrap().control else {
+        panic!("reply")
+    };
+    let at = text.text().find("Cite in composer").expect("footer");
+    let row = text
+        .runs()
+        .iter()
+        .find(|run| run.bytes.contains(&at))
+        .and_then(|run| run.paragraph)
+        .expect("footer layout");
+    assert_eq!(row.line_halves, row.line_height * 2);
+}

@@ -15,6 +15,8 @@ and [bruhs.ai/changelog](https://bruhs.ai/changelog) shows the same entries.
 
 ### Changed
 
+- On Mac, scrolled messages now pass right under the chat header, and the last message keeps its full space above the composer. Reply actions line up with their icons, and the changed files card has more even spacing.
+
 - On Mac, the conversation scrollbar now follows the right edge of the chat pane. Messages and the composer stay centered at your chosen reading width.
 
 - On Mac, Interrupt now pairs a filled stop square with a softer red background. The model picker stays in place as you type a follow-up or edit a queued message.

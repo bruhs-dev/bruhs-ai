@@ -20,6 +20,7 @@ make a comparison pass.
 | Changed files under a reply | Counts sit at the right edge, and **Open diff** is a bordered button | Counts and **Open diff** follow the text | The card is part of the transcript text, so selection, copy and find reach it |
 | Scroll bar | Hides two seconds after a scroll | Stays while the transcript overflows | It shows that there is more to read |
 | Project in the header while a reply runs | Looks available | Dimmed | The project is locked until the reply ends, and the button is disabled |
+| New file in an opened tool row | An empty removed line comes first | Only the added lines | A new file has no old line to remove |
 | Model name in a narrow composer | Shortened first, to "S…" | Keeps more letters, "Son…" | The name stays useful |
 
 ## Kept for accessibility
@@ -27,6 +28,8 @@ make a comparison pass.
 | Where | GPUI | Peel | Why |
 |-|-|-|-|
 | **Interrupt** fill | A lighter red, 3.9:1 against its text | A darker red, 5.5:1 | Text needs 4.5:1. A test checks every theme |
+| Send arrow when there is nothing to send | Nearly the same color as its button | Dimmed, but still visible | The button can be found before there is text |
+| Card and composer borders in light themes | Close to the page color | Slightly darker | The edges stay visible |
 | Folder in a narrow window | Packed closer together | Keeps a 32-point target | The folder sits 1 point and the slash 2 points from the GPUI position |
 
 ## Kept for an existing rule
@@ -41,9 +44,18 @@ AppKit places and smooths letters itself. Rows share a baseline with GPUI, but
 the edges of most letters differ by less than a pixel. Colors converted from a
 theme can also differ by one step in a channel.
 
-GPUI moves a word to the next line when the space after it does not fit. AppKit
-lets that space hang past the edge, so a paragraph such as opened thinking can
-break one word later.
+A comparison in the display's own color profile adds a further 0.3 to 0.5 to
+every mean color difference, in areas both apps fill with the same flat color. Pass `--srgb` to the capture to compare what the two
+apps drew: their flat colors are then equal.
+
+A paragraph whose very last space does not fit keeps its last word on the line.
+AppKit asks about a break only when more text follows.
+
+An opened diff wraps about 20 points sooner than GPUI. The card's padding is the
+same on both sides, and the sign column needs that much on the left.
+
+The scroll bar's thumb is sized from the whole transcript document, so its length
+differs from GPUI's.
 
 ## Comparing the two
 
@@ -56,3 +68,14 @@ does this; the app's focus and clock are unchanged.
 
 `transcript+wide-open` and `transcript+compact-open` open the thinking row, the
 tool group and each tool's output in turn, for the matching GPUI captures.
+
+`transcript+wide-cards` and `transcript+compact-cards` show what those scenes
+leave out: the changed-files card, an opened edit and new file with their tinted
+lines, an answered question, and an edit whose new line wraps. Use
+`transcript+wide-light-cards` and `transcript+compact-light-cards` for a light
+theme. Their replies are in `examples/appkit/transcript/cards.json`.
+
+The GPUI fixture for the first ten states has no model name. Its hidden reply
+footer is then one line in a narrow window, while Peel's names the model and
+takes two. Scrolled narrow states sit one footer line apart for that reason. Give
+both apps the same model before reading a difference in their position.

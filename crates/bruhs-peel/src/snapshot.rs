@@ -7,6 +7,7 @@ mod widget;
 pub use widget::WidgetHost;
 pub(crate) use widget::{Command as WidgetCommand, Widgets};
 mod meta;
+mod page;
 mod phone_transcript;
 mod render;
 pub(crate) use render::{error_row, user_bubble};
@@ -265,7 +266,7 @@ pub(super) struct History {
     changes: OnceCell<Vec<changes::Change>>,
     actions: OnceCell<changes::Links>,
     closing_links: std::cell::Cell<Option<changes::Links>>,
-    document: peel::DocumentId,
+    document: page::DesktopPage,
     root: Option<String>,
     branch: Option<Arc<str>>,
     place: crate::chat::Place,

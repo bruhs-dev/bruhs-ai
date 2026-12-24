@@ -154,7 +154,8 @@ fn the_meta_row_takes_its_height_from_the_gap_before_the_next_prompt() {
         .find(|run| text.text()[run.bytes.clone()].contains("Copy"))
         .and_then(|run| run.paragraph)
         .expect("meta paragraph");
-    assert_eq!((meta.line_height, meta.before), (24, 8));
+    let height = if cfg!(target_os = "macos") { 26 } else { 24 };
+    assert_eq!((meta.line_height, meta.before), (height, 8));
     let at = text.text().find("Next question").unwrap();
     let gap = text
         .runs()

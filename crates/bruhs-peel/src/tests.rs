@@ -764,3 +764,26 @@ fn compact_chat_transcript_uses_the_full_pane_before_text_padding() {
         assert!(left > 0. && (left - right).abs() <= 1.);
     }
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn scrolled_messages_reach_the_header_and_keep_the_composer_gap() {
+    let mut ui = Session::new(Sidebar::fixture(), 680., 720.);
+    for width in [680., 1280.] {
+        ui.resize(width, 720.);
+        let reply = ui.node("reply").expect("conversation").bounds;
+        let header = 44.;
+        assert!(
+            (0. ..=1.).contains(&(reply.y - header)),
+            "messages are cut off {} points below the header at {width}",
+            reply.y - header
+        );
+        let composer = ui
+            .backgrounds()
+            .iter()
+            .find(|b| b.radius == tokens::CHAT_COMPOSER_RADIUS)
+            .expect("composer")
+            .bounds;
+        assert_eq!(composer.y + composer.height, 720. - 12.);
+    }
+}

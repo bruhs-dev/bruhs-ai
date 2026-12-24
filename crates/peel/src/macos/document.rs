@@ -64,13 +64,13 @@ define_class!(
 
         #[unsafe(method(textContainerOrigin))]
         fn content_origin(&self) -> NSPoint {
-            // SAFETY: AppKit owns the installed text system. Use its vertical origin unchanged.
+            // SAFETY: AppKit owns the installed text system. Its origin is only moved by this document's own offset.
             let mut point: NSPoint = unsafe { msg_send![super(self), textContainerOrigin] };
             if point.x > self.textContainerInset().width && flow::uses_columns(self) {
                 point.x = self.textContainerInset().width;
             }
-            point.x += lines::shift(self);
-            point
+            let offset = lines::offset(self);
+            NSPoint::new(point.x + offset.x, point.y + offset.y)
         }
 
         #[unsafe(method(drawRect:))]
@@ -493,7 +493,8 @@ impl Document {
             end = end.min(layout.extraLineFragmentRect().origin.y);
         }
         let scale = self.view.window().map_or(2., |w| w.backingScaleFactor());
-        let y = ((self.view.textContainerOrigin().y + end) * scale).ceil() / scale;
+        let origin = self.view.textContainerOrigin().y;
+        let y = ((origin + end) * scale).ceil() / scale;
         let size = self.view.frame().size;
         let height = f64::from(self.footer_height.get());
         if let Some(page) = footer {
@@ -503,7 +504,8 @@ impl Document {
             ));
         }
         let minimum = self.scroll.contentSize().height;
-        let bottom = (y + height + f64::from(self.padding.get().1)).max(minimum);
+        let below = 2. * self.view.textContainerInset().height - origin;
+        let bottom = (y + height + below).max(minimum);
         let text: &NSText = &self.view;
         text.setMinSize(NSSize::new(
             text.minSize().width,
@@ -696,9 +698,9 @@ impl Document {
         }
         let padding = style.and_then(|s| s.text_padding).unwrap_or((12, 10));
         let shift = style.map_or(0, |s| s.text_shift);
-        let lines = self.lines.as_ref().map(|lines| lines.shift());
-        let shifted = lines.is_some_and(|lines| lines.replace(shift) != shift);
-        let inset_changed = shifted || self.padding.get() != padding;
+        let layout = next.layout();
+        let moved = self.lines.as_ref().is_some_and(|l| l.update(shift, layout));
+        let inset_changed = moved || self.padding.get() != padding;
         let horizontal = style.is_some_and(|s| s.horizontal_scroll);
         let wrap_changed = text.isHorizontallyResizable() != horizontal;
         let line_height = style.and_then(|s| s.line_height);
@@ -771,8 +773,9 @@ impl Document {
             Some((at, self.line_y(at)? - visible.origin.y))
         });
         if inset_changed {
+            let y = f64::from(padding.1) + lines::space(layout).0;
             self.view
-                .setTextContainerInset(NSSize::new(padding.0.into(), padding.1.into()));
+                .setTextContainerInset(NSSize::new(padding.0.into(), y));
             self.view.invalidateTextContainerOrigin();
             self.padding.set(padding);
         }

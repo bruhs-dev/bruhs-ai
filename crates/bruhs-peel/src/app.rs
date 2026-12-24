@@ -583,6 +583,7 @@ impl App for Sidebar {
             })
         });
         let mut pane_review = false;
+        let mut scrolls = false;
         let body = if self.prompts.is_open() {
             column([
                 self.prompts
@@ -600,6 +601,7 @@ impl App for Sidebar {
             )
             .width(reading_width)
         } else {
+            scrolls = true;
             let mut body = Vec::new();
             if let Some(title) = current
                 .reply
@@ -696,8 +698,9 @@ impl App for Sidebar {
                     column([fit(draft)])
                         .center_items()
                         .height(draft_height + menu_height),
+                    spacer().height(4),
                 ])
-                .padding_xy(16, 12)
+                .padding_xy(16, 0)
                 .gap(8)
             } else {
                 body.extend(review.map(fit));
@@ -714,7 +717,7 @@ impl App for Sidebar {
         };
         let find = self.find_bar(pane_width, found.as_ref());
         let (content, pane_find) =
-            self.conversation_layers(body, find, pane_width, reading_width, pane_review);
+            self.conversation_layers(body, find, pane_width, reading_width, pane_review, scrolls);
         let leading = if self.visible && !compact {
             0
         } else {
