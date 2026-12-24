@@ -158,6 +158,7 @@ impl Settings {
                         .height(GROUP_LABEL_LINE)
                         .control_style(ControlStyle {
                             text: appearance::sidebar_label(),
+                            line_height: Some(GROUP_LABEL_CENTERED_LINE),
                             ..Default::default()
                         }),
                 ])

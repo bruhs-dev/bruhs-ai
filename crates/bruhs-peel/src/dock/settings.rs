@@ -67,6 +67,7 @@ const PAGE_PADDING: u16 = 20;
 const PAGE_GUTTER: u16 = 24;
 const GROUP_LABEL_TOP: u16 = 14;
 const GROUP_LABEL_LINE: u16 = 16;
+const GROUP_LABEL_CENTERED_LINE: f64 = 14.;
 const GROUP_LABEL_INSET: u16 = 6;
 const SEARCH_HEIGHT: u16 = 30;
 const SEARCH_RADIUS: u16 = 8;
