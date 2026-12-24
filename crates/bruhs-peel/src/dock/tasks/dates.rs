@@ -39,6 +39,7 @@ pub(super) fn label(item: &Item, theme: Theme, day: Date, trailing: bool) -> Opt
     };
     Some(peel::label("due", text).control_style(ControlStyle {
         text: style,
+        line_height: cfg!(target_os = "macos").then_some(18.),
         trailing,
         ..Default::default()
     }))

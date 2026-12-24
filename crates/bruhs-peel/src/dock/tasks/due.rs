@@ -52,6 +52,7 @@ const DAY_KEYS: [&str; 31] = [
     "day-20", "day-21", "day-22", "day-23", "day-24", "day-25", "day-26", "day-27", "day-28",
     "day-29", "day-30", "day-31",
 ];
+const MAC: bool = cfg!(target_os = "macos");
 const CELL: u16 = 28;
 const GRID_GAP: u16 = 2;
 const PADDING: u16 = 12;
@@ -142,6 +143,7 @@ pub(in crate::dock) fn month_grid(
                 foreground: ink(4),
                 ..prose.body
             },
+            line_height: MAC.then_some(18.),
             ..Default::default()
         })
     }))
@@ -192,9 +194,9 @@ pub(in crate::dock) fn month_grid(
     let height = 2 + 2 * PADDING + CELL + 8 + 18 + 4 + weeks * (CELL + GRID_GAP) - GRID_GAP;
     let body = column([
         header,
-        spacer().height(10),
+        spacer().height(if MAC { 8 } else { 10 }),
         weekdays,
-        spacer().height(2),
+        spacer().height(if MAC { 4 } else { 2 }),
         column(grid).gap(GRID_GAP),
     ])
     .gap(0)

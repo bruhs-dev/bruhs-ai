@@ -264,7 +264,15 @@ impl Sidebar {
         let (back, width) = if compact && (!cfg!(target_os = "macos") || room >= text_min) {
             (back, 82)
         } else {
-            (back.icon(appearance::icon(icons::PANEL_LEFT, "").bytes), 32)
+            let style = ControlStyle {
+                text: peel::TextStyle {
+                    foreground: Some(peel::Rgb::from_hex(appearance::prose().palette.text[3])),
+                    ..appearance::small_label()
+                },
+                ..Default::default()
+            };
+            let icon = appearance::icon(icons::PANEL_LEFT, "").bytes;
+            (back.control_style(style).icon(icon), 32)
         };
         let back = back.width(width);
         let group = if self.title_inset > 0 && (compact || !self.visible) {
