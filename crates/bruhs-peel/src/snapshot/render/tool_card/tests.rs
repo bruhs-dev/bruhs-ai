@@ -246,7 +246,7 @@ fn changed_lines_are_tinted_and_unchanged_lines_are_not() {
         "changed rows have no tint"
     );
     assert_ne!(fill(3).unwrap().color, fill(4).unwrap().color);
-    for plain in [0, 1, 2, 5] {
+    for plain in [1, 2, 5] {
         assert_eq!(fill(plain), None);
     }
     for row in &parts[3..5] {
@@ -261,6 +261,58 @@ fn changed_lines_are_tinted_and_unchanged_lines_are_not() {
 }
 
 #[test]
+fn diff_lines_wrap_at_the_same_right_edge_as_other_tool_output() {
+    let edit = serde_json::json!({"file_path": "a", "old_string": "x", "new_string": "y"});
+    let read = serde_json::json!({"file_path": "a"});
+    let end = |tool, input| card(call(tool, input, "one"))[0].layout.end_inset;
+    assert_eq!(
+        end("Edit", edit),
+        end("Read", read),
+        "diff lines wrap before other tool output"
+    );
+}
+
+#[test]
+fn an_opened_diff_touches_its_card_and_its_title_rule_like_the_desktop() {
+    let edit = serde_json::json!({
+        "file_path": "src/fruit.rs", "old_string": "one", "new_string": "two",
+    });
+    let diff = card(call("Edit", edit, "ok"));
+    let first = diff[0].layout;
+    let sides = first.card_padding.expect("sides");
+    assert_eq!(
+        (first.inset - sides.left, sides.right, sides.top),
+        (31 + MARGIN, PADDING_X, PADDING_Y),
+        "the card keeps its edges and its title"
+    );
+    let last = diff.last().unwrap().layout;
+    assert_eq!(u16::from(last.fill.unwrap().below), sides.bottom);
+    assert_eq!(sides.bottom, changes::BELOW, "one row edge and the border");
+    let (rule, row) = (diff[1].layout, diff[2].layout);
+    assert_eq!(
+        rule.line_height,
+        TITLE_RULE + BORDER,
+        "rows touch the title's rule"
+    );
+    assert_eq!(u16::from(row.fill.unwrap().above), row.before);
+    assert!(diff
+        .iter()
+        .all(|part| part.layout.card_padding == first.card_padding));
+}
+
+#[test]
+fn a_diff_without_a_path_starts_at_the_top_of_its_card() {
+    let edit = serde_json::json!({"old_string": "one", "new_string": "two"});
+    let diff = card(call("Edit", edit, "ok"));
+    assert_eq!(shown(&diff), ["- one", "+ two"]);
+    let first = diff[0].layout;
+    let sides = first.card_padding.expect("sides");
+    assert_eq!(sides.top, sides.bottom);
+    assert_eq!(first.before, BORDER + MARGIN + sides.top);
+    assert_eq!(u16::from(first.fill.unwrap().above), sides.top);
+}
+
+#[test]
 fn diff_text_stays_readable_on_its_tint_in_every_theme() {
     let edit = serde_json::json!({"file_path": "a", "old_string": "x", "new_string": "y"});
     for scheme in ["dark", "light"] {
@@ -269,7 +321,7 @@ fn diff_text_stays_readable_on_its_tint_in_every_theme() {
             let saved = serde_json::json!({"scheme": scheme, key: theme});
             let _guard = appearance::Desktop::from_saved(&saved).enter();
             let parts = card(call("Edit", edit.clone(), "ok"));
-            for part in &parts[2..] {
+            for part in parts.iter().filter(|part| !part.runs[0].0.is_empty()) {
                 let ground = luminance(part.layout.fill.unwrap().color);
                 for run in 0..part.runs.len() {
                     let text = luminance(ink(part, run));
