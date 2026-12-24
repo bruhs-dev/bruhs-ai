@@ -1191,3 +1191,50 @@ fn panel_turn_diff_keeps_the_viewed_mark_when_reopening_the_same_reply() {
         "0 of 1 viewed"
     );
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn panel_turn_diff_card_rows_are_spaced_like_the_desktop_card() {
+    let (mut ui, log) = window();
+    send(&mut ui, "First");
+    for i in 0..3 {
+        let id = format!("w{i}");
+        deliver(
+            &mut ui,
+            &log,
+            [
+                edit(&id, &format!("/repo/src/file-{i}.rs"), "old", "new"),
+                output(&id, false),
+            ],
+        );
+    }
+    deliver(&mut ui, &log, [Event::Done]);
+    let Control::Document { text, .. } = &ui.node("reply").unwrap().control else {
+        panic!()
+    };
+    let body = text.text();
+    let rows: Vec<_> = ["3 changed files", "file-0.rs", "file-1.rs", "Show 1 more"]
+        .iter()
+        .map(|label| {
+            let at = body.find(label).expect("card row");
+            text.runs()
+                .iter()
+                .find(|run| run.bytes.contains(&at))
+                .and_then(|run| run.paragraph)
+                .expect("card layout")
+        })
+        .collect();
+    let steps: Vec<_> = rows
+        .windows(2)
+        .map(|pair| {
+            let halves = f64::from(pair[0].line_halves + pair[1].line_halves) / 4.;
+            halves + f64::from(pair[0].after + pair[1].before)
+        })
+        .collect();
+    assert_eq!(steps, [34.25, 29., 32.]);
+    let last = rows[3];
+    assert_eq!(
+        last.after, 16,
+        "the reply's footer is too close to the card"
+    );
+}

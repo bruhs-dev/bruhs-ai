@@ -7,6 +7,11 @@ use std::{cell::OnceCell, rc::Rc, sync::Arc};
 const CARD_PADDING: u16 = 8;
 const CARD_RADIUS: u16 = 14;
 const CARD_ROW: u16 = 28;
+const CARD_LEAD: u16 = 12;
+const CARD_TITLE_HALVES: u16 = 67;
+const CARD_FILE_HALVES: u16 = 58;
+const CARD_GAP: u16 = 3;
+const CARD_MARGIN: u16 = 8;
 
 pub(super) type Links = Rc<[TextAction<Action>]>;
 
@@ -223,7 +228,17 @@ impl Change {
             );
             text.push_styled(&format!(" −{minus}"), ink(appearance::danger_text()));
         };
-        text.push("\n\n");
+        text.push("\n");
+        if super::render::ICONS_DRAWN {
+            text.set_paragraph(Some(Paragraph {
+                line_height: CARD_LEAD,
+                line_halves: CARD_LEAD * 2,
+                ..Paragraph::default()
+            }));
+            text.push_styled("\n", base);
+        } else {
+            text.push("\n");
+        }
         let shown = if !open {
             0
         } else if card.all {
@@ -233,7 +248,7 @@ impl Change {
         };
         let folds = open && files.len() > FILE_PREVIEW;
         let last = shown + usize::from(folds);
-        let row = |at| card_row(theme.surface, at == 0, at == last);
+        let row = |at| card_row(theme.surface, at, last, folds);
         text.set_paragraph(Some(row(0)));
         let start = text.snapshot().utf16_len();
         text.push_styled(if open { "  ⌄  " } else { "  ›  " }, base);
@@ -286,20 +301,35 @@ impl Change {
     }
 }
 
-fn card_row(fill: peel::Rgb, first: bool, last: bool) -> Paragraph {
-    let row = Paragraph {
-        line_height: CARD_ROW,
-        ..Paragraph::default()
-    };
+fn card_row(fill: peel::Rgb, at: usize, last: usize, folds: bool) -> Paragraph {
     if !super::render::ICONS_DRAWN {
-        return row;
+        return Paragraph {
+            line_height: CARD_ROW,
+            ..Paragraph::default()
+        };
     }
+    let halves = if at == 0 {
+        CARD_TITLE_HALVES
+    } else {
+        CARD_FILE_HALVES
+    };
+    let before = match at {
+        0 => CARD_PADDING,
+        1 => CARD_GAP,
+        _ if folds && at == last => CARD_GAP,
+        _ => 0,
+    };
     Paragraph {
         inset: CARD_PADDING,
         end_inset: CARD_PADDING,
-        line_halves: CARD_ROW * 2,
-        before: if first { CARD_PADDING } else { 0 },
-        after: if last { CARD_PADDING } else { 0 },
+        line_height: halves.div_ceil(2),
+        line_halves: halves,
+        before,
+        after: if at == last {
+            CARD_PADDING + CARD_MARGIN
+        } else {
+            0
+        },
         decoration: Some(TextDecoration::Background {
             color: fill,
             radius: CARD_RADIUS,
@@ -307,6 +337,6 @@ fn card_row(fill: peel::Rgb, first: bool, last: bool) -> Paragraph {
             padding_y: CARD_PADDING,
             border: Some(appearance::surface_ring(fill, 5)),
         }),
-        ..row
+        ..Paragraph::default()
     }
 }
