@@ -37,7 +37,7 @@ const CARD_WIDTH: u16 = 280;
 const RIGHT: u16 = 16;
 const GAP: u16 = 16;
 pub(super) const PADDING: u16 = 12;
-pub(super) const TOOLBAR: u16 = 44;
+const TOOLBAR: u16 = 44;
 const TOP: u16 = 52;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default, serde::Deserialize, serde::Serialize)]

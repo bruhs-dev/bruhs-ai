@@ -772,7 +772,7 @@ fn scrolled_messages_reach_the_header_and_keep_the_composer_gap() {
     for width in [680., 1280.] {
         ui.resize(width, 720.);
         let reply = ui.node("reply").expect("conversation").bounds;
-        let header = f64::from(details::TOOLBAR);
+        let header = 44.;
         assert!(
             (0. ..=1.).contains(&(reply.y - header)),
             "messages are cut off {} points below the header at {width}",
