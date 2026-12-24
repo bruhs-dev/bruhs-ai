@@ -271,6 +271,13 @@ fn providers_page_shows_the_real_check_state_and_refreshes_on_request() {
     run(&mut ui);
     assert_eq!(*host.checks.lock().unwrap(), 1);
     assert_eq!(title(&ui, REFRESH), "Refresh");
+    let Control::Button {
+        style: Some(style), ..
+    } = &ui.node(REFRESH).unwrap().control
+    else {
+        panic!("Refresh is a styled button")
+    };
+    assert_eq!(style.svg_size, Some(14));
     assert_eq!(title(&ui, "provider-title"), "Claude Code");
     assert_eq!(title(&ui, "provider-state"), "Ready");
     assert_eq!(title(&ui, "provider-version"), "Version 2.1.0");

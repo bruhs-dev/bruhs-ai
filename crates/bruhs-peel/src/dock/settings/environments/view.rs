@@ -26,6 +26,7 @@ pub(super) fn rows(hosts: &[Host], keys: &[u64]) -> Rows {
 const SHARING_GAP: u16 = 8;
 const ACCESS_INSET: u16 = 9;
 const ACCESS_ICON: u16 = 12;
+const HEADING_ICON: u16 = 14;
 
 pub(super) type Row = (View<Action>, u16);
 
@@ -181,12 +182,12 @@ impl Page {
                 s,
             )
         } else {
-            let width = Controls::small_width(title, true);
+            let width = Controls::small_width_with_icon(title, HEADING_ICON);
             let plus = tinted(icons::PLUS, Rgb::from_hex(palette.surface[0]));
-            let add = appearance::controls().small_button(
+            let add = appearance::controls().small_button_with_icon(
                 "environment-add",
                 title,
-                Some(plus),
+                (plus, HEADING_ICON),
                 act(Change::Add),
                 ButtonStyle::Primary,
                 s.fill,
@@ -283,7 +284,7 @@ impl Page {
 
     fn manage_access(s: &Style) -> Row {
         let title = "Manage access";
-        let width = Controls::small_width(title, true);
+        let width = Controls::small_width_with_icon(title, HEADING_ICON);
         let manage = button(
             "manage-environment-access",
             title,

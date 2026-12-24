@@ -387,10 +387,10 @@ impl Runtimes {
             "Refresh"
         };
         let refresh = controls
-            .small_button(
+            .small_button_with_icon(
                 REFRESH,
                 title,
-                Some(appearance::icon(icons::REFRESH, "").bytes),
+                (appearance::icon(icons::REFRESH, "").bytes, 14),
                 change(Change::Check),
                 bruhs_ui::controls::ButtonStyle::Outline,
                 surface,

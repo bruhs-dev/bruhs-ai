@@ -68,9 +68,10 @@ hide them.
   1 to 2 points higher than GPUI's centered line. Set `line_height` to center it, on a
   page or in a table cell, and remove any spacer that made up for the difference.
   Centering every label by default moved all 40 pairs away from GPUI.
-- Small buttons draw a 12-point icon, as GPUI does in chat and on **Add shortcut**. GPUI
-  draws 14 points on **Refresh** in Providers and on **Add SSH remote** and **Manage
-  access**. Give those `small_button_with_icon` or `small_width_with_icon`.
+- Small buttons draw a 12-point icon, as GPUI does in chat and on **Add shortcut**.
+  **Refresh** in Providers and **Add SSH remote** use `small_button_with_icon` for GPUI's
+  14 points. **Manage access** keeps its 12-point mark and takes the same width through
+  `small_width_with_icon`.
 - A wrapped label that is cut short ends in an ellipsis. GPUI cuts a board title after
   a whole word without one.
 

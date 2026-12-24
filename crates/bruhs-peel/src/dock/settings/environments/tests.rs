@@ -269,3 +269,36 @@ fn settings_environments_offer_manage_access_only_when_this_app_can_open_it() {
         );
     }
 }
+
+#[test]
+fn settings_environments_size_heading_buttons_like_the_desktop() {
+    use bruhs_ui::controls::Controls;
+    for width in [1100., 650.] {
+        let fake = Fake {
+            access: Some(Ok(())),
+            ..Default::default()
+        };
+        let (ui, _) = open_with(width, fake);
+        for (key, title) in [
+            ("environment-add", "Add SSH remote"),
+            ("manage-environment-access", "Manage access"),
+        ] {
+            let node = ui.node(key).expect(key);
+            let Control::Button {
+                style: Some(style), ..
+            } = &node.control
+            else {
+                panic!("{key} is a styled button")
+            };
+            let text = f64::from(Controls::small_width(title, false));
+            assert_eq!(node.control.name(), title);
+            assert_eq!(node.bounds.width, text + 20., "heading button width: {key}");
+            assert_eq!(node.bounds.height, 28., "{key}");
+            assert!(node.bounds.x + node.bounds.width <= width, "{key}");
+            match style.accessory {
+                Some((_, size)) => assert_eq!(size, 12, "{key}"),
+                None => assert_eq!(style.svg_size, Some(14), "{key}"),
+            }
+        }
+    }
+}

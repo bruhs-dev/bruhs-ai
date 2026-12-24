@@ -313,3 +313,45 @@ fn compact_mac_task_search_sits_in_the_toolbar_when_it_fits() {
         "{search:?} {create:?}"
     );
 }
+
+struct Card(peel::Rows);
+impl App for Card {
+    type Action = ();
+    fn view(&self) -> View<()> {
+        self.0.cell(0, appearance::theme()).expect("a drawn card")
+    }
+    fn update(&mut self, (): (), _: &mut Context<()>) {}
+}
+
+#[test]
+fn board_card_titles_take_the_desktop_line_at_the_top_of_the_card() {
+    const LINE: f64 = 18.;
+    const INSET: f64 = 13.;
+    let long = "Compare every Settings page with the desktop";
+    for (title, width, lines) in [("Review", 140, 1.), (long, 140, 2.), (long, 380, 1.)] {
+        for due in [None, Some("2026-12-24")] {
+            let mut item = Item::new(1, title);
+            if let Some(due) = due {
+                item = item.detail(due);
+            }
+            let day = Date::new(2026, 12, 21).unwrap();
+            let rows = cards::column_rows(vec![item], width, day);
+            let height = f64::from(rows.cell_height_at(0).expect("a measured card"));
+            let ui = Session::new(Card(rows), f64::from(width) + 45., height);
+            let node = ui.node("title").unwrap();
+            let Control::Label {
+                style: Some(style), ..
+            } = &node.control
+            else {
+                panic!("expected a styled title")
+            };
+            let case = format!("{title} at {width} due {due:?}");
+            assert_eq!(style.line_height, Some(LINE), "board title line: {case}");
+            assert_eq!(style.wrap_label, lines > 1., "{case}");
+            assert_eq!(node.control.name(), title);
+            assert_eq!(node.bounds.y, INSET, "{case}");
+            assert!(node.bounds.height >= lines * LINE, "{case}");
+            assert!(node.bounds.y + node.bounds.height <= height, "{case}");
+        }
+    }
+}
