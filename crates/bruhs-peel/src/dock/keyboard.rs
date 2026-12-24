@@ -122,7 +122,7 @@ pub(crate) struct KeymapSync {
     error: Option<String>,
 }
 
-fn menu_key(prefix: &'static str, n: usize) -> Key {
+pub(in crate::dock) fn menu_key(prefix: &'static str, n: usize) -> Key {
     static KEYS: Mutex<BTreeMap<(&str, usize), Key>> = Mutex::new(BTreeMap::new());
     let mut keys = KEYS.lock().unwrap_or_else(PoisonError::into_inner);
     let key: &mut Key = keys
@@ -143,6 +143,7 @@ mod cells;
 mod condition;
 mod draft;
 mod labels;
+pub(crate) mod linked;
 mod page;
 mod sync;
 use draft::Draft;
@@ -330,6 +331,7 @@ pub(crate) enum Edit {
     OpenFile,
     LoadFile,
     Poll,
+    Linked(linked::Change),
     Synced {
         job: KeymapJob,
         edits: u64,
@@ -402,7 +404,7 @@ impl Command {
         commands
     }
 
-    fn row(&self, rules: &[Keybinding], defaults: &[Keybinding]) -> Item {
+    fn row(&self, rules: &[Keybinding], defaults: &[Keybinding], editable: bool) -> Item {
         let mut scopes = Vec::new();
         let keys = self
             .indices
@@ -421,12 +423,17 @@ impl Command {
             .join(" or ");
         let item = Item::new(self.index as u64, self.title.as_str())
             .trailing(keys)
-            .context_menu(self.commands(rules, defaults));
+            .context_menu(if editable {
+                self.commands(rules, defaults)
+            } else {
+                Vec::new()
+            });
         #[cfg(target_os = "macos")]
         let item = item.cell_commands(
             self.indices
                 .iter()
                 .enumerate()
+                .filter(|_| editable)
                 .map(|(n, &i)| {
                     let rule = &rules[i];
                     let mut label = if rule.key.is_empty() {
@@ -461,12 +468,13 @@ pub(super) struct Keyboard {
     sectioned: Rows,
     rules: Arc<Vec<Keybinding>>,
     choosing: bool,
+    editable: bool,
     stale: bool,
     draft: Option<Draft>,
 }
 
 impl Keyboard {
-    fn new(bindings: &Shortcuts, query: String, choosing: bool) -> Self {
+    fn new(bindings: &Shortcuts, query: String, choosing: bool, editable: bool) -> Self {
         let mut commands: Vec<_> = bindings.commands().iter().collect();
         if choosing {
             commands.sort_by_key(|cmd| &cmd.title);
@@ -476,7 +484,7 @@ impl Keyboard {
             if choosing {
                 Item::new(cmd.index as u64, cmd.title.as_str())
             } else {
-                cmd.row(&bindings.rules, &defaults)
+                cmd.row(&bindings.rules, &defaults, editable)
             }
         }))
         .expect("distinct keyboard rows");
@@ -509,6 +517,7 @@ impl Keyboard {
             list,
             rules: bindings.rules.clone(),
             choosing,
+            editable,
             stale: false,
             draft: None,
         };
@@ -550,15 +559,21 @@ impl Keyboard {
         });
     }
 
-    fn reloaded(&mut self, fresh: &Shortcuts) {
+    fn reloaded(&mut self, fresh: &Shortcuts, editable: bool) {
+        if self.editable == editable && Arc::ptr_eq(&self.rules, &fresh.rules) {
+            return;
+        }
         if let Some(draft) = &mut self.draft {
-            if !draft.rebase(&self.rules, &fresh.rules) {
+            if !draft.rebase(&self.rules, &fresh.rules) || !editable {
+                draft.recording = false;
                 self.stale = true;
+                self.editable = false;
                 return;
             }
         }
         let draft = self.draft.take();
-        *self = Self::new(fresh, std::mem::take(&mut self.query), self.choosing);
+        let choosing = self.choosing && (editable || draft.is_some());
+        *self = Self::new(fresh, std::mem::take(&mut self.query), choosing, editable);
         self.draft = draft;
     }
 
@@ -598,26 +613,31 @@ impl Dock {
 
 impl Sidebar {
     pub(super) fn open_keyboard(&mut self, origin: Key, id: u64, cx: &mut Context<Action>) {
+        self.sync_links();
+        let links = &self.dock.shortcut_links;
+        let (shown, editable) = (links.shown(&self.keybindings), links.editable());
         let entry = id
             .checked_sub(COMMAND_BASE)
             .and_then(|n| usize::try_from(n).ok())
-            .and_then(|i| self.keybindings.rules.get(i).map(|rule| (i, rule)));
+            .and_then(|i| shown.rules.get(i).map(|rule| (i, rule)));
         let query = entry
             .map(|(_, rule)| command_label(&rule.command))
             .unwrap_or_default();
-        let mut keyboard = Keyboard::new(&self.keybindings, query, false);
-        if let Some((i, _)) = entry {
-            keyboard.draft = Some(Draft::new(i, &self.keybindings.rules, false));
+        let mut keyboard = Keyboard::new(shown, query, false, editable);
+        if let Some((i, _)) = entry.filter(|_| editable) {
+            keyboard.draft = Some(Draft::new(i, &shown.rules, false));
             cx.focus(RECORD);
         } else {
             cx.focus(LINK);
         }
         self.dock.overlay = Overlay::Keyboard(origin);
         self.dock.keyboard = Some(keyboard);
+        self.watch_links(cx);
     }
 
     pub(super) fn keyboard_event(&mut self, edit: Edit, cx: &mut Context<Action>) {
         match edit {
+            Edit::Linked(event) => return self.shortcut_link_event(event, cx),
             Edit::ReloadFile => {
                 let sync = &mut self.dock.keymap_sync;
                 if !sync.conflict
@@ -635,6 +655,9 @@ impl Sidebar {
                 return;
             }
             Edit::OpenFile => {
+                if self.open_linked_file(cx) {
+                    return;
+                }
                 self.dock.keymap_sync.open = true;
                 self.sync_keymap(cx);
                 return;
@@ -676,8 +699,16 @@ impl Sidebar {
                 return;
             }
         }
-        let rules = &self.keybindings.rules;
-        let mut replacement = None;
+        let links = &self.dock.shortcut_links;
+        let (shown, editable) = (links.shown(&self.keybindings), links.editable());
+        if !editable && matches!(edit, Edit::New | Edit::Select(_) | Edit::Menu(..)) {
+            if let Some(status) = links.status() {
+                cx.announce(&status);
+            }
+            return;
+        }
+        let rules = &shown.rules;
+        let mut saved = None;
         let mut follow = None;
         match edit {
             Edit::Filter(query) if page.draft.is_none() => {
@@ -688,13 +719,12 @@ impl Sidebar {
                 }
             }
             Edit::New if !page.choosing && page.draft.is_none() => {
-                *page = Keyboard::new(&self.keybindings, String::new(), true);
+                *page = Keyboard::new(shown, String::new(), true, true);
                 cx.focus(FILTER);
             }
             Edit::Select(key) if page.draft.is_none() && page.rows().position(key).is_some() => {
                 let index = usize::try_from(key).expect("keyboard index");
-                let index = self
-                    .keybindings
+                let index = shown
                     .commands()
                     .iter()
                     .find(|cmd| cmd.index == index)
@@ -702,18 +732,13 @@ impl Sidebar {
                 page.draft = Some(Draft::new(index, rules, page.choosing));
                 cx.focus(RECORD);
             }
-            Edit::Menu(id, command, shown)
+            Edit::Menu(id, command, menu)
                 if page.draft.is_none()
                     && !page.choosing
-                    && Arc::ptr_eq(&shown, rules)
+                    && Arc::ptr_eq(&menu, rules)
                     && page.rows().position(id).is_some() =>
             {
-                let Some(cmd) = self
-                    .keybindings
-                    .commands()
-                    .iter()
-                    .find(|cmd| cmd.index as u64 == id)
-                else {
+                let Some(cmd) = shown.commands().iter().find(|cmd| cmd.index as u64 == id) else {
                     return;
                 };
                 let pick = |prefix| {
@@ -743,8 +768,8 @@ impl Sidebar {
             }
             Edit::Cancel => {
                 if page.stale {
-                    *page =
-                        Keyboard::new(&self.keybindings, std::mem::take(&mut page.query), false);
+                    let query = std::mem::take(&mut page.query);
+                    *page = Keyboard::new(shown, query, false, editable);
                     cx.focus(FILTER);
                 } else if let Some(draft) = page.draft.take() {
                     cx.select(
@@ -753,7 +778,7 @@ impl Sidebar {
                     );
                     cx.focus(LIST);
                 } else if page.choosing {
-                    *page = Keyboard::new(&self.keybindings, String::new(), false);
+                    *page = Keyboard::new(shown, String::new(), false, editable);
                     cx.focus("keyboard-new");
                 }
             }
@@ -843,33 +868,11 @@ impl Sidebar {
                     },
                     _ => return,
                 };
-                let mut next = rules.as_ref().clone();
-                if edit.apply(&mut next).is_err() {
-                    return;
-                }
-                let removed = (next.len() < rules.len()).then(|| {
-                    rules
-                        .iter()
-                        .position(|r| r == before)
-                        .expect("bound command")
-                });
-                replacement = Some((next, removed));
+                saved = Some(edit);
             }
         }
-        if let Some((next, removed)) = replacement {
-            self.keybindings = Shortcuts::custom(next);
-            let query = if page.choosing {
-                String::new()
-            } else {
-                std::mem::take(&mut page.query)
-            };
-            *page = Keyboard::new(&self.keybindings, query, false);
-            cx.focus(if page.rows().items().is_empty() {
-                FILTER
-            } else {
-                LIST
-            });
-            self.shortcuts_saved(removed, true, cx);
+        if let Some(edit) = saved.filter(|_| editable) {
+            self.save_shortcut(edit, cx);
         }
         if let Some(edit) = follow {
             self.keyboard_event(edit, cx);

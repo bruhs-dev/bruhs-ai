@@ -23,6 +23,8 @@ pub struct Preferences {
     pub dictation_prefs: Option<DictationPreferences>,
     #[cfg(target_os = "macos")]
     pub project_links: Option<serde_json::Value>,
+    #[cfg(target_os = "macos")]
+    pub shortcut_links: Option<serde_json::Value>,
     pub project_start_folder: Option<String>,
     pub clone_host_folders: bool,
     pub diff_preferences: Option<serde_json::Value>,

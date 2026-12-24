@@ -8,6 +8,7 @@ use super::{
 use bruhs_models::{
     environment_parity::{SimlockPoolSnapshot, SimlockProbeResult},
     local_tools::{DeviceCommand, DeviceInventory, GrantRequest, LocalToolsSnapshot},
+    logic::keybindings::{default_keybindings, EnvironmentKeybindings, EnvironmentReply},
     remote_hosts::{
         RemoteHost, RemoteHostCommand as Command, RemoteHostSnapshot as Snapshot,
         RemoteHostState as Status,
@@ -93,7 +94,7 @@ const ADDRESS: &str = "https://orchard.invalid";
 const TOKEN: &str = "synthetic-projects-token";
 
 #[derive(Clone, Default)]
-struct Computers(Arc<Mutex<Vec<String>>>);
+struct Computers(Arc<Mutex<Vec<String>>>, Arc<Mutex<bool>>);
 impl devices::Host for Computers {
     fn linked_sources(&self) -> Arc<[Source]> {
         let linked = self.0.lock().expect("links");
@@ -120,6 +121,37 @@ impl devices::Host for Computers {
         assert_eq!(id, Uuid::from_u128(1));
         self.0.lock().expect("links").clear();
         Ok(())
+    }
+    fn shortcut_sources(&self) -> Arc<[Source]> {
+        let linked = self.1.lock().expect("reads");
+        linked
+            .then(|| Source {
+                id: Uuid::from_u128(2),
+                title: "Orchard".into(),
+                address: ADDRESS.into(),
+            })
+            .into_iter()
+            .collect()
+    }
+    fn link_shortcuts(&self, request: LinkRequest, _: Weak<()>) -> Result<Linked, String> {
+        assert_eq!(request.token.expose(), TOKEN);
+        *self.1.lock().expect("reads") = true;
+        Ok(Linked {
+            record: serde_json::json!({"credential": Uuid::from_u128(2), "name": "Orchard"}),
+            replaced: None,
+        })
+    }
+    fn unlink_shortcuts(&self, id: Uuid) -> Result<(), String> {
+        assert_eq!(id, Uuid::from_u128(2));
+        *self.1.lock().expect("reads") = false;
+        Ok(())
+    }
+    fn read_shortcuts(&self, _: bool) -> Vec<EnvironmentReply> {
+        let shared = EnvironmentKeybindings {
+            editable: true,
+            rules: default_keybindings(),
+        };
+        vec![(Uuid::from_u128(2), Ok(shared))]
     }
     fn tools(&self) -> Result<LocalToolsSnapshot, String> {
         unreachable!()
@@ -166,6 +198,12 @@ impl Scene {
             "environment-unlink",
             "environment-unlink-keep",
             "environment-unlink",
+            "environment-unlink-confirm",
+            "environment-shortcuts-link",
+            "environment-link-token",
+            "environment-shortcuts-view-1",
+            "keyboard-linked-environments",
+            "environment-shortcuts-leave-1",
             "environment-unlink-confirm",
             "environment-add",
             "environment-name",
@@ -216,28 +254,58 @@ impl Scene {
                 }
                 assert!(self.computers.0.lock().expect("links").is_empty());
                 capture("empty");
-                press(w, "environment-add");
+                press(w, "environment-shortcuts-link");
             }
             9 => {
+                type_field(w, "environment-link-address", ADDRESS);
+                enter(w);
+                type_field(w, "environment-link-token", TOKEN);
+                capture("link-shortcuts");
+                enter(w);
+            }
+            10 => {
+                if !*self.computers.1.lock().expect("reads") {
+                    return Some(step);
+                }
+                capture("linked-shortcuts");
+                press(w, "environment-shortcuts-view-1");
+            }
+            11 => {
+                capture("linked-keyboard");
+                press(w, "keyboard-linked-environments");
+            }
+            12 => press(w, "environment-shortcuts-leave-1"),
+            13 => {
+                capture("disconnect-shortcuts");
+                press(w, "environment-unlink-confirm");
+            }
+            14 => {
+                if find_control(w, "environment-shortcuts-leave-1").is_some() {
+                    return Some(step);
+                }
+                assert!(!*self.computers.1.lock().expect("reads"));
+                press(w, "environment-add");
+            }
+            15 => {
                 type_field(w, "environment-name", "Orchard");
                 type_field(w, "environment-host", "bad alias");
                 press(w, "environment-save");
             }
-            10 => {
+            16 => {
                 capture("invalid");
                 type_field(w, "environment-host", "ada@orchard");
                 press(w, "environment-save");
             }
-            11 => {
+            17 => {
                 capture("saved");
                 press(w, "environment-connect");
             }
-            12 => {
+            18 => {
                 capture("connected");
                 assert!(find_control(w, "environment-remove").is_none());
                 press(w, "environment-open");
             }
-            13 => {
+            19 => {
                 if !self
                     .host
                     .0
@@ -250,20 +318,20 @@ impl Scene {
                 }
                 press(w, "environment-disconnect");
             }
-            14 => press(w, "environment-remove"),
-            15 => {
+            20 => press(w, "environment-remove"),
+            21 => {
                 capture("review");
                 send_key(w, "\u{1b}", 53, Mod::empty());
             }
-            16 => press(w, "environment-remove"),
-            17 => press(w, "environment-confirm"),
-            18 => {
+            22 => press(w, "environment-remove"),
+            23 => press(w, "environment-confirm"),
+            24 => {
                 if find_control(w, "environment-remove").is_some() {
                     return Some(step);
                 }
                 press(w, "settings-close");
             }
-            19 => {
+            25 => {
                 assert_eq!(
                     self.host.0.lock().expect("environment fixture").1,
                     ["save", "connect", "open", "disconnect", "delete"]

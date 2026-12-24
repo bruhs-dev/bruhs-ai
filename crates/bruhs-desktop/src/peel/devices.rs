@@ -4,18 +4,26 @@ use super::automations::owner;
 use bruhs_models::{
     environment_parity::{SimlockPoolSnapshot, SimlockProbeResult},
     local_tools::{DeviceCommand, DeviceInventory, GrantRequest, LocalToolsSnapshot},
+    logic::keybindings::{Delivery, EnvironmentReply, PendingEdit},
 };
 use bruhs_peel::chat::devices::{self, Remote};
 
 const UNAVAILABLE: &str = "Couldn’t read device access. Check the local service and refresh.";
 const CHANGED: &str = "Couldn’t confirm this change. Refresh before trying again.";
-pub(super) struct Host(tokio::runtime::Handle, links::Sources);
+#[derive(Default)]
+pub(super) struct Links {
+    pub(super) projects: Option<serde_json::Value>,
+    pub(super) shortcuts: Option<serde_json::Value>,
+}
+
+pub(super) struct Host(tokio::runtime::Handle, links::Sources, links::Shortcuts);
 impl Host {
-    pub(super) fn new(
-        runtime: tokio::runtime::Handle,
-        projects: Option<serde_json::Value>,
-    ) -> Self {
-        Self(runtime, links::Sources::restore(projects))
+    pub(super) fn new(runtime: tokio::runtime::Handle, links: Links) -> Self {
+        Self(
+            runtime,
+            links::Sources::restore(links.projects),
+            links::Shortcuts::restore(links.shortcuts),
+        )
     }
 }
 
@@ -39,6 +47,28 @@ impl devices::Host for Host {
     }
     fn unlink_projects(&self, id: bruhs_models::Uuid) -> Result<(), String> {
         self.1.unlink(id)
+    }
+    fn shortcut_sources(&self) -> std::sync::Arc<[devices::links::Source]> {
+        self.2.displayed()
+    }
+    fn link_shortcuts(
+        &self,
+        request: devices::links::LinkRequest,
+        pending: std::sync::Weak<()>,
+    ) -> Result<devices::links::Linked, String> {
+        self.2.link(&self.0, request, pending)
+    }
+    fn unlink_shortcuts(&self, id: bruhs_models::Uuid) -> Result<(), String> {
+        self.2.unlink(id)
+    }
+    fn read_shortcuts(&self, manual: bool) -> Vec<EnvironmentReply> {
+        self.2.read(&self.0, manual)
+    }
+    fn send_shortcut(&self, pending: PendingEdit) -> Delivery {
+        self.2.send(&self.0, pending)
+    }
+    fn open_shortcut_file(&self, id: bruhs_models::Uuid) -> Result<(), String> {
+        self.2.open_file(&self.0, id)
     }
     fn can_reconnect(&self, id: bruhs_models::Uuid) -> bool {
         self.1.can_reconnect(id)

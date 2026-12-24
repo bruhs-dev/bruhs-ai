@@ -4,6 +4,8 @@ mod link;
 mod project;
 #[path = "links/reply.rs"]
 mod reply;
+#[path = "links/shortcuts.rs"]
+mod shortcuts;
 use super::owner;
 use bruhs_core::linked_projects::{
     connection::{client, endpoint, project_token, Destination, SavedHost},
@@ -16,6 +18,7 @@ use bruhs_models::{
 };
 use bruhs_peel::chat::devices::links::{Content, Inventory, Project, Request, Source, Thread};
 use serde::{de::DeserializeOwned, Deserialize};
+pub(super) use shortcuts::Shortcuts;
 use std::{
     collections::{HashMap, HashSet},
     sync::{Arc, Mutex, MutexGuard, PoisonError},
@@ -67,8 +70,8 @@ fn display(host: &SavedHost) -> Option<Source> {
     })
 }
 
-impl Sources {
-    pub(super) fn restore(value: Option<serde_json::Value>) -> Self {
+impl State {
+    fn restore(value: Option<serde_json::Value>) -> Self {
         let links: Links = value
             .and_then(|v| serde_json::from_value(v).ok())
             .unwrap_or_default();
@@ -96,7 +99,13 @@ impl Sources {
             ..State::default()
         };
         state.refresh();
-        Self(Mutex::new(state))
+        state
+    }
+}
+
+impl Sources {
+    pub(super) fn restore(value: Option<serde_json::Value>) -> Self {
+        Self(Mutex::new(State::restore(value)))
     }
     fn state(&self) -> MutexGuard<'_, State> {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)

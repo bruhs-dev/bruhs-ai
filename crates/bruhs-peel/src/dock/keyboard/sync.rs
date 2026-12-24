@@ -86,9 +86,7 @@ impl Sidebar {
                 sync.dirty = false;
                 let removed = (0..self.keybindings.rules.len()).rev();
                 self.keybindings = Shortcuts::custom(rules);
-                if let Some(page) = &mut self.dock.keyboard {
-                    page.reloaded(&self.keybindings);
-                }
+                self.refresh_keyboard_page();
                 self.shortcuts_saved(removed, false, cx);
             }
             Ok(KeymapDisk::Changed(rules)) => {

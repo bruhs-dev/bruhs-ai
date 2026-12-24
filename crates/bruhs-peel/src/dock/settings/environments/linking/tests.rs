@@ -125,12 +125,13 @@ fn saved(ids: &[u128]) -> Saved {
     let links = json!({"hosts": hosts, "pending_runs": runs, "future": true});
     Saved {
         favorites: Some(false),
-        links: links.as_object().cloned(),
+        projects: links.as_object().cloned(),
+        ..Saved::default()
     }
 }
 
 fn links(ui: &Session<Sidebar>) -> Value {
-    json!(ui.model().dock.environments.saved.links)
+    json!(ui.model().dock.environments.saved.projects)
 }
 
 fn run(ui: &mut Session<Sidebar>) {
@@ -274,11 +275,11 @@ fn settings_sharing_disconnects_only_the_chosen_computer() {
     press(&mut ui, CONFIRM);
     run(&mut ui);
     assert_eq!(ui.take_focus(), Some(KEEP));
-    assert_eq!(links(&ui), json!(saved(&[1, 2]).links), "still linked");
+    assert_eq!(links(&ui), json!(saved(&[1, 2]).projects), "still linked");
     press(&mut ui, CONFIRM);
     run(&mut ui);
     assert_eq!(host.calls(), ["unlink 2"; 2]);
-    assert_eq!(links(&ui), json!(saved(&[1]).links));
+    assert_eq!(links(&ui), json!(saved(&[1]).projects));
     assert_eq!(ui.take_focus(), Some(OPEN));
     press(&mut ui, LEAVE);
     assert!(ui.node(CHOICES).is_none(), "one computer needs no list");
@@ -288,14 +289,15 @@ fn settings_sharing_disconnects_only_the_chosen_computer() {
 fn settings_sharing_leaves_unreadable_records_and_unavailable_projects_alone() {
     let unreadable = Saved {
         favorites: None,
-        links: None,
+        projects: None,
+        shortcuts: None,
     };
     let (mut ui, host) = open(1100., unreadable, &[1]);
     for key in [FAVORITES, OPEN, LEAVE] {
         assert!(ui.node(key).is_none(), "{key} would replace the record");
     }
     ui.dispatch(act(Change::Favorites));
-    ui.dispatch(act(Change::Open));
+    ui.dispatch(act(Change::Open(Kind::Projects)));
     assert!(ui.node(TOKEN).is_none());
     assert!(host.calls().is_empty());
 
@@ -305,7 +307,7 @@ fn settings_sharing_leaves_unreadable_records_and_unavailable_projects_alone() {
     assert!(ui.shortcut(Shortcut::character(',', false, false), Some("draft")));
     ui.dispatch(edit(Edit::Section(ENVIRONMENTS)));
     finish(&mut ui);
-    ui.dispatch(act(Change::Open));
+    ui.dispatch(act(Change::Open(Kind::Projects)));
     for key in [FAVORITES, OPEN, TOKEN] {
         assert!(ui.node(key).is_none(), "{key} has no service behind it");
     }

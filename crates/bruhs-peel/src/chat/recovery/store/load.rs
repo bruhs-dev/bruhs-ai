@@ -262,9 +262,14 @@ fn saved_sharing(root: &Object<'_>) -> crate::dock::settings::environments::link
         saved.favorites =
             field::<Sharing>(root, "environment_sharing").map(|s| s.share_favorite_models);
     }
-    if present(root.get("project_links")).is_some() {
-        saved.links = field::<serde_json::Map<_, _>>(root, "project_links")
-            .filter(|links| links.get("hosts").is_none_or(serde_json::Value::is_array));
+    for (name, links) in [
+        ("project_links", &mut saved.projects),
+        ("shortcut_links", &mut saved.shortcuts),
+    ] {
+        if present(root.get(name)).is_some() {
+            *links = field::<serde_json::Map<_, _>>(root, name)
+                .filter(|links| links.get("hosts").is_none_or(serde_json::Value::is_array));
+        }
     }
     saved
 }

@@ -104,6 +104,7 @@ pub(super) struct Dock {
     pub(crate) about: Option<settings::About>,
     pub(crate) keymap: Option<std::sync::Arc<dyn keyboard::KeymapFile>>,
     keymap_sync: keyboard::KeymapSync,
+    pub(crate) shortcut_links: keyboard::linked::Links,
     settings: settings::Settings,
     #[cfg(target_os = "macos")]
     agent_alerts: settings::notifications::agents::State,

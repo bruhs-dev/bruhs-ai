@@ -11,7 +11,7 @@ use serde_json::{json, Map, Value};
 use std::sync::Weak;
 
 const WORK: Key = "environment-link-work";
-const OPEN: Key = "environment-link";
+pub(super) const OPEN: Key = "environment-link";
 const LEAVE: Key = "environment-unlink";
 const ADDRESS: Key = "environment-link-address";
 const TOKEN: Key = "environment-link-token";
@@ -19,46 +19,135 @@ const CHOICES: Key = "environment-unlink-choices";
 const KEEP: Key = "environment-unlink-keep";
 const CONNECT: Key = "environment-link-connect";
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Kind {
+    Projects,
+    Shortcuts,
+}
+
+struct Words {
+    link: &'static str,
+    detail: &'static str,
+    token: &'static str,
+    linked: &'static str,
+    leave: &'static str,
+    kept: &'static str,
+}
+
+impl Kind {
+    fn words(self) -> Words {
+        match self {
+            Self::Projects => Words {
+                link: "Link projects",
+                detail: "Use a Projects access token issued by the other computer. It is saved in this computer’s keychain and sent only to that computer.",
+                token: "Project access token",
+                linked: "Projects linked.",
+                leave: "Disconnect linked projects?",
+                kept: "Its access token is removed from this computer. Projects on the other computer stay there.",
+            },
+            Self::Shortcuts => Words {
+                link: "Link keyboard shortcuts",
+                detail: "Use a shortcut access token issued by the other computer. It is saved in this computer’s keychain and sent only to that computer. If it allows editing, your shortcut edits are saved there too.",
+                token: "Shortcut access token",
+                linked: "Keyboard shortcuts linked.",
+                leave: "Disconnect keyboard shortcuts?",
+                kept: "Its access token is removed from this computer. Shortcuts on the other computer stay as they are.",
+            },
+        }
+    }
+
+    fn open_key(self) -> Key {
+        match self {
+            Self::Projects => OPEN,
+            Self::Shortcuts => shortcuts::OPEN,
+        }
+    }
+
+    fn sources(self, host: &dyn crate::chat::devices::Host) -> Arc<[Source]> {
+        match self {
+            Self::Projects => host.linked_sources(),
+            Self::Shortcuts => host.shortcut_sources(),
+        }
+    }
+}
+
 pub(crate) struct Saved {
     pub(crate) favorites: Option<bool>,
-    pub(crate) links: Option<Map<String, Value>>,
+    pub(crate) projects: Option<Map<String, Value>>,
+    pub(crate) shortcuts: Option<Map<String, Value>>,
 }
 
 impl Default for Saved {
     fn default() -> Self {
         Self {
             favorites: Some(false),
-            links: Some(Map::new()),
+            projects: Some(Map::new()),
+            shortcuts: Some(Map::new()),
         }
     }
 }
 
 impl Saved {
-    fn hosts(&mut self) -> Option<&mut Vec<Value>> {
-        self.links
-            .as_mut()?
-            .entry("hosts")
-            .or_insert_with(|| json!([]))
-            .as_array_mut()
+    fn links(&self, kind: Kind) -> Option<&Map<String, Value>> {
+        match kind {
+            Kind::Projects => self.projects.as_ref(),
+            Kind::Shortcuts => self.shortcuts.as_ref(),
+        }
     }
 
-    fn forget(&mut self, id: Uuid) {
+    pub(in crate::dock) fn selected(&self) -> Option<Uuid> {
+        let id = self.shortcuts.as_ref()?.get("selected")?.as_str()?;
+        Uuid::parse_str(id).ok()
+    }
+
+    pub(in crate::dock) fn select(&mut self, id: Option<Uuid>) {
+        if self.selected() == id || self.hosts(Kind::Shortcuts).is_none() {
+            return;
+        }
+        if let Some(links) = &mut self.shortcuts {
+            links.insert("selected".into(), json!(id));
+        }
+    }
+
+    fn hosts(&mut self, kind: Kind) -> Option<&mut Vec<Value>> {
+        match kind {
+            Kind::Projects => &mut self.projects,
+            Kind::Shortcuts => &mut self.shortcuts,
+        }
+        .as_mut()?
+        .entry("hosts")
+        .or_insert_with(|| json!([]))
+        .as_array_mut()
+    }
+
+    fn forget(&mut self, kind: Kind, id: Uuid) {
+        if kind == Kind::Shortcuts && self.selected() == Some(id) {
+            self.select(None);
+        }
         let id = id.to_string();
-        if let Some(hosts) = self.hosts() {
+        if let Some(hosts) = self.hosts(kind) {
             hosts.retain(|host| host["credential"] != id.as_str());
         }
-        let runs = self.links.as_mut().and_then(|l| l.get_mut("pending_runs"));
+        if kind == Kind::Shortcuts {
+            return;
+        }
+        let runs = self
+            .projects
+            .as_mut()
+            .and_then(|l| l.get_mut("pending_runs"));
         if let Some(runs) = runs.and_then(Value::as_array_mut) {
             runs.retain(|run| run["host"] != id.as_str());
         }
     }
 
-    fn remember(&mut self, linked: &Linked) {
+    fn remember(&mut self, kind: Kind, linked: &Linked) {
         if let Some(old) = linked.replaced {
-            self.forget(old);
+            self.forget(kind, old);
         }
         let id = linked.record["credential"].clone();
-        let Some(hosts) = self.hosts() else { return };
+        let Some(hosts) = self.hosts(kind) else {
+            return;
+        };
         match hosts.iter_mut().find(|host| host["credential"] == id) {
             Some(host) => host.clone_from(&linked.record),
             None => hosts.push(linked.record.clone()),
@@ -69,40 +158,56 @@ impl Saved {
 #[derive(Clone)]
 pub(crate) enum Change {
     Favorites,
-    Open,
-    Tunnel(Uuid),
+    Open(Kind),
+    Tunnel(Kind, Uuid),
     Address(String),
     Next,
     Token(SecretText),
     Connect,
-    Connected(Weak<()>, Result<Linked, String>),
+    Connected(Kind, Weak<()>, Result<Linked, String>),
     Leave,
+    LeaveShortcuts(Uuid),
+    ViewShortcuts(Option<Uuid>),
     Choose(u64),
     Unlink,
-    Unlinked(Uuid, Result<(), String>),
+    Unlinked(Kind, Uuid, Result<(), String>),
     Cancel,
 }
 
-fn act(change: Change) -> Action {
+pub(super) fn act(change: Change) -> Action {
     super::act(super::Change::Linking(change))
 }
 
 struct Form {
+    kind: Kind,
     tunnel: Option<(Uuid, String)>,
     address: String,
     token: SecretText,
 }
 
+struct Leaving {
+    kind: Kind,
+    sources: Arc<[Source]>,
+    chosen: usize,
+    back: Key,
+}
+
 #[derive(Default)]
 pub(super) struct Linking {
     form: Option<Form>,
-    leaving: Option<(Arc<[Source]>, usize)>,
+    leaving: Option<Leaving>,
     clear: u64,
     pending: Option<Arc<()>>,
     error: Option<String>,
 }
 
 impl Linking {
+    fn kind(&self) -> Kind {
+        let form = self.form.as_ref().map(|f| f.kind);
+        form.or(self.leaving.as_ref().map(|l| l.kind))
+            .unwrap_or(Kind::Projects)
+    }
+
     pub(super) fn open(&self) -> bool {
         self.form.is_some() || self.leaving.is_some()
     }
@@ -118,17 +223,17 @@ impl Linking {
         if let Some(form) = &self.form {
             return Some(self.form(form, s));
         }
-        let (sources, chosen) = self.leaving.as_ref()?;
-        Some(self.departure(sources, *chosen, s))
+        Some(self.departure(self.leaving.as_ref()?, s))
     }
 
     fn form(&self, form: &Form, s: &Style) -> Vec<Row> {
         let idle = self.pending.is_none();
+        let words = form.kind.words();
         let cancel = || act(Change::Cancel);
         let mut rows = vec![Setting::new(
             ("environment-link-title", "environment-link-detail"),
-            "Link projects",
-            "Use a Projects access token issued by the other computer. It is saved in this computer’s keychain and sent only to that computer.",
+            words.link,
+            words.detail,
         )
         .view(None, (0, 0), s)];
         let mut place = |keys, name, view: View<Action>| {
@@ -154,8 +259,8 @@ impl Linking {
         }
         place(
             ("environment-link-token-title", ""),
-            "Project access token",
-            secure_input(TOKEN, "Project access token", self.clear, |value| {
+            words.token,
+            secure_input(TOKEN, words.token, self.clear, |value| {
                 act(Change::Token(value))
             })
             .control_style(ControlStyle {
@@ -168,7 +273,7 @@ impl Linking {
                     ..s.text
                 },
                 text_padding: Some((10, FIELD_HEIGHT / 2)),
-                accessibility_label: Some("Project access token".into()),
+                accessibility_label: Some(words.token.into()),
                 ..Default::default()
             })
             .height(FIELD_HEIGHT)
@@ -203,25 +308,36 @@ impl Linking {
         rows
     }
 
-    fn departure(&self, sources: &[Source], chosen: usize, s: &Style) -> Vec<Row> {
+    fn departure(&self, leaving: &Leaving, s: &Style) -> Vec<Row> {
+        let Leaving {
+            kind,
+            sources,
+            chosen,
+            ..
+        } = leaving;
+        let words = kind.words();
         let idle = self.pending.is_none();
         let place = |source: &Source| format!("{} ({})", source.title, source.address);
         let mut rows = vec![Setting::new(
             ("environment-unlink-title", "environment-unlink-detail"),
-            "Disconnect linked projects?",
-            "Its access token is removed from this computer. Projects on the other computer stay there.",
+            words.leave,
+            words.kept,
         )
         .view(None, (0, 0), s)];
         if sources.len() > 1 {
             rows.push(crate::dock::settings::parts::choices(
                 (CHOICES, "Linked computers"),
                 sources.iter().map(place).collect(),
-                Some(chosen),
+                Some(*chosen),
                 |at| act(Change::Choose(at)),
                 s,
             ));
         }
-        rows.push(note("environment-unlink-name", &place(&sources[chosen]), s));
+        rows.push(note(
+            "environment-unlink-name",
+            &place(&sources[*chosen]),
+            s,
+        ));
         if let Some(error) = &self.error {
             rows.push(note("environment-link-error", error, s));
         }
@@ -236,14 +352,19 @@ impl Linking {
 }
 
 impl Page {
-    fn links<'a>(&self, dock: &'a Dock) -> Option<&'a Arc<dyn crate::chat::devices::Host>> {
+    pub(super) fn links<'a>(
+        &self,
+        dock: &'a Dock,
+    ) -> Option<&'a Arc<dyn crate::chat::devices::Host>> {
         dock.devices
             .as_ref()
             .filter(|_| !self.unavailable && Offered::of(dock).has(DEVICES))
     }
 
-    pub(super) fn can_link(&self, dock: &Dock) -> bool {
-        self.links(dock).is_some() && dock.environments.saved.links.is_some()
+    pub(super) fn can_link(&self, dock: &Dock, kind: Kind) -> bool {
+        let free = kind == Kind::Projects
+            || !(dock.shortcut_links.busy() || dock.shortcut_links.retrying());
+        free && self.links(dock).is_some() && dock.environments.saved.links(kind).is_some()
     }
 
     pub(super) fn sharing_rows(&self, dock: &Dock, s: &Style) -> Vec<Row> {
@@ -269,16 +390,28 @@ impl Page {
                 .view(Some(control), (SWITCH_WIDTH, SWITCH_WIDTH), s),
             );
         }
-        if dock.environments.saved.links.is_none() {
-            return rows;
+        if dock.environments.saved.projects.is_some() {
+            rows.push(Self::project_row(host.as_ref(), s));
         }
+        if dock.environments.saved.shortcuts.is_some() {
+            rows.extend(shortcuts::rows(&dock.shortcut_links, s));
+        }
+        rows
+    }
+
+    fn project_row(host: &dyn crate::chat::devices::Host, s: &Style) -> Row {
         let linked = host.linked_sources().len();
         let count = match linked {
             0 => String::new(),
             1 => "1 computer".to_owned(),
             many => format!("{many} computers"),
         };
-        let mut controls = vec![control(OPEN, "Link", (act(Change::Open), true), s)];
+        let mut controls = vec![control(
+            OPEN,
+            "Link",
+            (act(Change::Open(Kind::Projects)), true),
+            s,
+        )];
         if linked > 0 {
             let devices = edit(Edit::Section(DEVICES));
             controls.push(control(
@@ -290,15 +423,12 @@ impl Page {
             controls.push(control(LEAVE, "Disconnect…", (act(Change::Leave), true), s));
         }
         let (view, width) = buttons(controls);
-        rows.push(
-            Setting::new(
-                ("environment-linked", "environment-linked-detail"),
-                "Linked projects",
-                &count,
-            )
-            .view(Some(view), (width, SMALL), s),
-        );
-        rows
+        Setting::new(
+            ("environment-linked", "environment-linked-detail"),
+            "Linked projects",
+            &count,
+        )
+        .view(Some(view), (width, SMALL), s)
     }
 }
 
@@ -311,41 +441,51 @@ impl Sidebar {
         }
     }
 
-    fn drop_link(&self, id: Uuid, cx: &mut Context<Action>) -> bool {
+    fn drop_link(&self, kind: Kind, id: Uuid, cx: &mut Context<Action>) -> bool {
         let Some(host) = self.dock.devices.clone() else {
             return false;
         };
         cx.submit(WORK, move || {
-            act(Change::Unlinked(id, host.unlink_projects(id)))
+            let result = match kind {
+                Kind::Projects => host.unlink_projects(id),
+                Kind::Shortcuts => host.unlink_shortcuts(id),
+            };
+            act(Change::Unlinked(kind, id, result))
         })
     }
 
-    fn linked(&mut self, wanted: bool, linked: &Linked, cx: &mut Context<Action>) {
+    fn linked(&mut self, kind: Kind, wanted: bool, linked: &Linked, cx: &mut Context<Action>) {
         let id = linked.record["credential"]
             .as_str()
             .and_then(|id| Uuid::parse_str(id).ok());
         let saved = &mut self.dock.environments.saved;
-        let known = saved.hosts().is_some_and(|hosts| {
+        let known = saved.hosts(kind).is_some_and(|hosts| {
             hosts
                 .iter()
                 .any(|host| host["credential"] == linked.record["credential"])
         });
         if !wanted && !known {
             if let Some(id) = id {
-                self.drop_link(id, cx);
+                self.drop_link(kind, id, cx);
             }
             return;
         }
-        saved.remember(linked);
+        saved.remember(kind, linked);
+        if kind == Kind::Shortcuts && wanted {
+            saved.select(id);
+        }
         self.schedule_checkpoint(cx, false);
         if let Some(old) = linked.replaced {
-            self.drop_link(old, cx);
+            self.drop_link(kind, old, cx);
+        }
+        if kind == Kind::Shortcuts {
+            self.watch_links(cx);
         }
     }
 
     pub(super) fn edit_linking(&mut self, change: Change, cx: &mut Context<Action>) {
         match change {
-            Change::Connected(pending, result) => {
+            Change::Connected(kind, pending, result) => {
                 let page = self.dock.settings.environments.as_deref_mut();
                 let current = pending.upgrade();
                 let page = page.filter(|page| {
@@ -357,10 +497,10 @@ impl Sidebar {
                 let wanted = page.is_some();
                 match (result, page) {
                     (Ok(linked), _) => {
-                        self.linked(wanted, &linked, cx);
+                        self.linked(kind, wanted, &linked, cx);
                         if wanted {
-                            self.close_linking(OPEN, cx);
-                            cx.announce("Projects linked.");
+                            self.close_linking(kind.open_key(), cx);
+                            cx.announce(kind.words().linked);
                         }
                     }
                     (Err(error), Some(page)) => {
@@ -373,12 +513,16 @@ impl Sidebar {
                 }
                 return;
             }
-            Change::Unlinked(id, result) => {
+            Change::Unlinked(kind, id, result) => {
                 let done = result.is_ok();
                 let page = self.dock.settings.environments.as_deref_mut();
                 let asked = page.filter(|page| {
                     page.linking.pending.is_some()
-                        && matches!(&page.linking.leaving, Some((s, at)) if s[*at].id == id)
+                        && page
+                            .linking
+                            .leaving
+                            .as_ref()
+                            .is_some_and(|l| l.kind == kind && l.sources[l.chosen].id == id)
                 });
                 let wanted = asked.is_some();
                 if let (Some(page), Err(error)) = (asked, result) {
@@ -388,26 +532,40 @@ impl Sidebar {
                     cx.focus(KEEP);
                 }
                 if done {
-                    self.dock.environments.saved.forget(id);
+                    self.dock.environments.saved.forget(kind, id);
+                    if kind == Kind::Shortcuts {
+                        self.sync_links();
+                    }
                     self.schedule_checkpoint(cx, false);
                     if wanted {
-                        self.close_linking(OPEN, cx);
+                        self.close_linking(kind.open_key(), cx);
                     }
                 }
                 return;
             }
             _ => {}
         }
-        if !matches!(self.dock.overlay, Overlay::Settings(_)) {
+        let Overlay::Settings(origin) = self.dock.overlay else {
             return;
-        }
+        };
         let Some(page) = self.dock.settings.environments.as_deref() else {
             return;
         };
         let Some(host) = page.links(&self.dock).cloned() else {
             return;
         };
-        let can_link = page.can_link(&self.dock);
+        let kind = match &change {
+            Change::Open(kind) | Change::Tunnel(kind, _) => *kind,
+            Change::LeaveShortcuts(_) | Change::ViewShortcuts(_) => Kind::Shortcuts,
+            _ => page.linking.kind(),
+        };
+        let can_link = page.can_link(&self.dock, kind);
+        if let Change::ViewShortcuts(id) = change {
+            if !page.reviewing() {
+                self.view_shortcuts(id, origin, cx);
+            }
+            return;
+        }
         if matches!(change, Change::Favorites) {
             if let Some(on) = &mut self.dock.environments.saved.favorites {
                 *on = !*on;
@@ -416,11 +574,8 @@ impl Sidebar {
             return;
         }
         if matches!(change, Change::Cancel) {
-            let focus = if page.linking.leaving.is_some() {
-                LEAVE
-            } else {
-                OPEN
-            };
+            let leaving = page.linking.leaving.as_ref().map(|l| l.back);
+            let focus = leaving.unwrap_or(kind.open_key());
             return self.close_linking(focus, cx);
         }
         let Some(page) = self
@@ -437,7 +592,7 @@ impl Sidebar {
         }
         let idle = !page.reviewing();
         let tunnel = match &change {
-            Change::Tunnel(id) => page
+            Change::Tunnel(_, id) => page
                 .selected()
                 .filter(|h| h.profile.id == *id && h.state == Status::Connected)
                 .map(|h| (*id, h.profile.name.clone())),
@@ -445,12 +600,13 @@ impl Sidebar {
         };
         let state = &mut page.linking;
         match change {
-            Change::Open | Change::Tunnel(_) if idle => {
-                if matches!(change, Change::Tunnel(_)) && tunnel.is_none() {
+            Change::Open(_) | Change::Tunnel(..) if idle => {
+                if matches!(change, Change::Tunnel(..)) && tunnel.is_none() {
                     return;
                 }
                 cx.focus(if tunnel.is_some() { TOKEN } else { ADDRESS });
                 state.form = Some(Form {
+                    kind,
                     tunnel,
                     address: String::new(),
                     token: SecretText::default(),
@@ -483,37 +639,56 @@ impl Sidebar {
                 let owner = Arc::new(());
                 let weak = Arc::downgrade(&owner);
                 if cx.submit(WORK, move || {
-                    let result = host.link_projects(request, weak.clone());
-                    act(Change::Connected(weak, result))
+                    let result = match kind {
+                        Kind::Projects => host.link_projects(request, weak.clone()),
+                        Kind::Shortcuts => host.link_shortcuts(request, weak.clone()),
+                    };
+                    act(Change::Connected(kind, weak, result))
                 }) {
                     state.pending = Some(owner);
                     state.error = None;
                 } else {
-                    cx.announce("Wait for the other linked project change to finish.");
+                    cx.announce("Wait for the other link change to finish.");
                 }
             }
             Change::Leave if idle => {
-                let sources = host.linked_sources();
+                let sources = Kind::Projects.sources(host.as_ref());
                 if !sources.is_empty() {
-                    state.leaving = Some((sources, 0));
+                    state.leaving = Some(Leaving {
+                        kind: Kind::Projects,
+                        sources,
+                        chosen: 0,
+                        back: LEAVE,
+                    });
+                    cx.focus(KEEP);
+                }
+            }
+            Change::LeaveShortcuts(id) if idle => {
+                let sources = kind.sources(host.as_ref());
+                if let Some(at) = sources.iter().position(|s| s.id == id) {
+                    state.leaving = Some(Leaving {
+                        kind,
+                        sources: Arc::new([sources[at].clone()]),
+                        chosen: 0,
+                        back: shortcuts::leave_key(at),
+                    });
                     cx.focus(KEEP);
                 }
             }
             Change::Choose(at) => {
-                if let (Some((sources, chosen)), Ok(at)) = (&mut state.leaving, usize::try_from(at))
-                {
-                    if at < sources.len() {
-                        *chosen = at;
+                if let (Some(leaving), Ok(at)) = (&mut state.leaving, usize::try_from(at)) {
+                    if at < leaving.sources.len() {
+                        leaving.chosen = at;
                         state.error = None;
                     }
                 }
             }
             Change::Unlink => {
-                let Some((sources, chosen)) = &state.leaving else {
+                let Some(leaving) = &state.leaving else {
                     return;
                 };
-                let id = sources[*chosen].id;
-                if self.drop_link(id, cx) {
+                let id = leaving.sources[leaving.chosen].id;
+                if self.drop_link(kind, id, cx) {
                     if let Some(page) = self.dock.settings.environments.as_deref_mut() {
                         page.linking.pending = Some(Arc::new(()));
                         page.linking.error = None;

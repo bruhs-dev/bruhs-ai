@@ -1,3 +1,4 @@
+use super::linking::Kind;
 use super::*;
 use crate::dock::settings::parts::{
     button_row, buttons, card, choices, content, dropdown, field as entry, icon_button, inset,
@@ -117,7 +118,7 @@ impl Page {
         rows
     }
 
-    fn selected_controls(&self, host: &Host, can_link: bool, rows: &mut Vec<Row>, s: &Style) {
+    fn selected_controls(&self, host: &Host, dock: &Dock, rows: &mut Vec<Row>, s: &Style) {
         let p = &host.profile;
         let action =
             |key, name, op| control(key, name, (act(Change::Act(p.id, op)), !self.saving), s);
@@ -153,10 +154,20 @@ impl Page {
                 action("environment-remove", "Remove…", Operation::Remove),
             ],
         };
-        if can_link && host.state == Status::Connected {
-            let link = act(Change::Linking(super::linking::Change::Tunnel(p.id)));
-            let link = (link, !self.saving);
-            actions.push(control("environment-link-tunnel", "Link projects", link, s));
+        if host.state == Status::Connected {
+            for (kind, key, title) in [
+                (Kind::Projects, "environment-link-tunnel", "Link projects"),
+                (
+                    Kind::Shortcuts,
+                    "environment-link-tunnel-shortcuts",
+                    "Link keybindings",
+                ),
+            ] {
+                if self.can_link(dock, kind) {
+                    let link = act(Change::Linking(super::linking::Change::Tunnel(kind, p.id)));
+                    actions.push(control(key, title, (link, !self.saving), s));
+                }
+            }
         }
         rows.push(button_row(actions));
     }
@@ -201,7 +212,7 @@ impl Page {
         })
     }
 
-    fn remotes(&self, can_link: bool, s: &Style) -> Vec<Row> {
+    fn remotes(&self, dock: &Dock, s: &Style) -> Vec<Row> {
         let heading = |control: Option<Row>| {
             let (control, width) = control.map_or((None, 0), |(view, width)| (Some(view), width));
             Setting::new(
@@ -255,7 +266,7 @@ impl Page {
         .initial_selection(key);
         rows.push(inset(list, height));
         if let Some(host) = self.selected() {
-            self.selected_controls(host, can_link, &mut rows, s);
+            self.selected_controls(host, dock, &mut rows, s);
         }
         rows
     }
@@ -380,7 +391,7 @@ impl Page {
         if !local.is_empty() {
             parts.push(unnamed(card(local, s)));
         }
-        parts.push(unnamed(card(self.remotes(self.can_link(dock), s), s)));
+        parts.push(unnamed(card(self.remotes(dock, s), s)));
         parts.extend(self.sharing(dock, s).map(unnamed));
         page(parts)
     }

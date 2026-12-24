@@ -7,6 +7,7 @@ use bruhs_models::{
         Device, DeviceAction, DeviceCommand, DeviceInventory, DevicePlatform, GrantRequest,
         LocalToolsSnapshot, Principal, ToolGrant, ToolScope,
     },
+    logic::keybindings::{Delivery, EnvironmentReply, PendingEdit},
     Uuid,
 };
 use std::sync::Weak;
@@ -66,6 +67,35 @@ pub trait Host: Send + Sync {
     /// Forget a linked computer and its access token.
     fn unlink_projects(&self, _: Uuid) -> Result<(), String> {
         Err("Linking projects is unavailable.".into())
+    }
+    /// Computers whose keyboard shortcuts are shown and edited here.
+    fn shortcut_sources(&self) -> Arc<[links::Source]> {
+        Arc::default()
+    }
+    /// The same as [`Host::link_projects`], for a shortcut access token.
+    fn link_shortcuts(&self, _: links::LinkRequest, _: Weak<()>) -> Result<links::Linked, String> {
+        Err("Linking keyboard shortcuts is unavailable.".into())
+    }
+    /// Forget a computer linked for its shortcuts and its access token.
+    fn unlink_shortcuts(&self, _: Uuid) -> Result<(), String> {
+        Err("Linking keyboard shortcuts is unavailable.".into())
+    }
+    /// Read every linked computer's shortcuts. `manual` asks the credential
+    /// store again for a token it refused before.
+    fn read_shortcuts(&self, _manual: bool) -> Vec<EnvironmentReply> {
+        Vec::new()
+    }
+    /// Send one edit to the computers in `pending.targets` that are still linked.
+    fn send_shortcut(&self, pending: PendingEdit) -> Delivery {
+        Delivery {
+            pending,
+            replies: Vec::new(),
+            error: Some("Linking keyboard shortcuts is unavailable.".into()),
+        }
+    }
+    /// Open `keybindings.json` in the editor of a linked computer.
+    fn open_shortcut_file(&self, _: Uuid) -> Result<(), String> {
+        Err("Linking keyboard shortcuts is unavailable.".into())
     }
     fn tools(&self) -> Result<LocalToolsSnapshot, String>;
     fn set_grant(&self, request: GrantRequest, revoke: Option<&str>) -> Result<(), String>;

@@ -9,6 +9,7 @@ use bruhs_models::{
 use std::time::Duration;
 
 pub(crate) mod linking;
+pub(in crate::dock) mod shortcuts;
 #[cfg(all(test, target_os = "macos"))]
 pub(crate) mod tests;
 mod view;
@@ -377,6 +378,7 @@ impl Sidebar {
         };
         self.dock.overlay = Overlay::Settings(origin);
         cx.focus("settings-environments");
+        self.watch_links(cx);
     }
 
     fn edit_environment_icon(&mut self, change: &Change, cx: &mut Context<Action>) -> bool {
