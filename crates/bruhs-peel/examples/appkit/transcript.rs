@@ -1,3 +1,5 @@
+#[path = "transcript/cards.rs"]
+mod cards;
 #[path = "transcript/matched.rs"]
 mod matched;
 #[path = "transcript/opened.rs"]
@@ -536,6 +538,11 @@ pub(super) fn run(output: PathBuf, scene: String) -> std::io::Result<()> {
         .with_voice(crate::chat::hold_to_talk())
         .with_live_store(path.clone())
         .with_desktop_workspace(path);
+    let services = if scene.ends_with("-light-cards") {
+        services.with_appearance(&serde_json::json!({"scheme": "light"}))
+    } else {
+        services
+    };
     let model = desktop_with_files(
         Some(root.path()),
         None,
@@ -556,6 +563,11 @@ pub(super) fn run(output: PathBuf, scene: String) -> std::io::Result<()> {
     } else {
         (680, 720)
     };
+    if scene.ends_with("-cards") {
+        peel::assume_key_window(true);
+        schedule_driver(false, move || cards::run(root, output, scene));
+        return peel::run("Peel checks", width, height, model);
+    }
     if scene.ends_with("-open") {
         peel::assume_key_window(true);
         schedule_driver(false, move || opened::run(root, output, scene));

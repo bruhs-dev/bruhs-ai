@@ -1,0 +1,6 @@
+[
+ {"id":"edit","tool":"Edit","input":{"file_path":"src/fruit.rs","old_string":"const ORANGE: u32 = 7;\nconst PANDAN: u32 = 4;","new_string":"const ORANGE: u32 = 7;\nconst PANDAN: u32 = 5;\nconst LYCHEE: u32 = 2;"},"output":"The file was updated."},
+ {"id":"write","tool":"Write","input":{"file_path":"notes/harvest.md","content":"# Harvest\n\nTwo baskets came in."},"output":"The file was created."},
+ {"id":"question","tool":"AskUserQuestion","input":{"question":"Which fruit should the counter track first?","options":["Orange","Pandan","Both"]},"output":"Both"},
+ {"id":"wrapped","tool":"Edit","input":{"file_path":"src/basket.rs","old_string":"let basket = Basket::new(\"orchard\");","new_string":"let basket = Basket::with_label(\"orchard\", Season::Autumn, Weight::kilograms(12)).sorted_by_ripeness();"},"output":"The file was updated."}
+]
