@@ -19,6 +19,8 @@ and [bruhs.ai/changelog](https://bruhs.ai/changelog) shows the same entries.
 
 - On Mac, scrolled messages now pass right under the chat header, and the last message keeps its full space above the composer. Reply actions line up with their icons, and the changed files card has more even spacing.
 
+- On Mac, an opened edit now fills its card from edge to edge, and its lines wrap at the same place as other tool output.
+
 - On Mac, long task titles on the board end in an ellipsis when they are cut short, and Settings pages keep their layout while they load. You can open Secret providers before the vault finishes loading.
 
 - On Mac, the conversation scrollbar now follows the right edge of the chat pane. Messages and the composer stay centered at your chosen reading width.

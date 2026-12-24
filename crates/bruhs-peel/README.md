@@ -1295,6 +1295,14 @@ front. While you change Peel, pass `--reuse-reference DIRECTORY` with an earlier
 run to keep its GPUI images. [Mac screen differences](docs/mac-screen-differences.md)
 lists what the two apps show differently.
 
+`python3 scripts/peel_chat.py` compares the conversation in each turn state, with
+every kind of opened tool card, at 1280 × 820 and 680 × 720. It writes
+`chat.json` under `target/peel-chat/` with two separate sets of scores: `standard`
+uses the original GPUI fixture, and `matched` gives both apps' replies the same
+model name. No window comes to the front.
+[Mac chat differences](docs/mac-visual-differences.md) explains the sets and what
+the two apps show differently.
+
 To check the reference itself, run the full command twice on the same local
 day. Then run `python3 scripts/peel_perceptual.py FIRST --repeat-reference SECOND`
 with the two capture directories. This compares the 30 standard GPUI windows

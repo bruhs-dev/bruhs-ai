@@ -15,12 +15,11 @@ make a comparison pass.
 | Failed tool row | A red × before the arrow | "(failed)" after the title | The words are read aloud and do not depend on color or a small icon |
 | Long tool output | Scrolls inside a 240-point box | Shown in full in its card | There is no scroll area inside the transcript, so selection and find reach every line |
 | Edits and new files in an opened tool row | Old and new lines are paired by position, signs are dimmed to 60%, and the counts sit at the right edge | Unchanged lines stay unchanged when a line is added above them, signs keep the full text color, and the counts follow the path | The diff shows only what changed, the signs stay readable without color, and the counts are read and copied with the path |
-| Padding around an opened diff | None: rows touch the header rule and the bottom edge | 9 points above the first row and below the last, in that row's tint | Every opened card shares one inset, so a tool's output does not shift when its kind changes |
 | Several questions asked at once | The row opens empty | Each question with its options, then the answer | The words were sent, so an opened row shows them |
 | Changed files under a reply | Counts sit at the right edge, and **Open diff** is a bordered button | Counts and **Open diff** follow the text | The card is part of the transcript text, so selection, copy and find reach it |
 | Scroll bar | Hides two seconds after a scroll | Stays while the transcript overflows | It shows that there is more to read |
 | Project in the header while a reply runs | Looks available | Dimmed | The project is locked until the reply ends, and the button is disabled |
-| New file in an opened tool row | An empty removed line comes first | Only the added lines | A new file has no old line to remove |
+| New file in an opened tool row | An empty removed line comes first | Only the added lines, so what follows sits one row higher | A new file has no old line to remove |
 | Model name in a narrow composer | Shortened first, to "S…" | Keeps more letters, "Son…" | The name stays useful |
 
 ## Kept for accessibility
@@ -51,9 +50,6 @@ apps drew: their flat colors are then equal.
 A paragraph whose very last space does not fit keeps its last word on the line.
 AppKit asks about a break only when more text follows.
 
-An opened diff wraps about 20 points sooner than GPUI. The card's padding is the
-same on both sides, and the sign column needs that much on the left.
-
 The scroll bar's thumb is sized from the whole transcript document, so its length
 differs from GPUI's.
 
@@ -75,7 +71,12 @@ lines, an answered question, and an edit whose new line wraps. Use
 `transcript+wide-light-cards` and `transcript+compact-light-cards` for a light
 theme. Their replies are in `examples/appkit/transcript/cards.json`.
 
-The GPUI fixture for the first ten states has no model name. Its hidden reply
-footer is then one line in a narrow window, while Peel's names the model and
-takes two. Scrolled narrow states sit one footer line apart for that reason. Give
-both apps the same model before reading a difference in their position.
+The standard GPUI fixture has no model name. Its hidden reply footer is then one
+line in a narrow window, while Peel's names the model and takes two. Scrolled
+narrow states sit one footer line apart for that reason.
+
+`python3 scripts/peel_chat.py` captures both apps in all of these states and
+scores two sets of GPUI images separately. The standard set keeps that fixture.
+The matched set gives the reply the model Peel names. Read positions in the
+matched set, and compare scores only within one set. Peel draws into sRGB there.
+Pass `--display-profile` to score the display's own profile as well.
