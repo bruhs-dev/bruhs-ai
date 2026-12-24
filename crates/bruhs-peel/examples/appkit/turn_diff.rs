@@ -4,6 +4,8 @@ use objc2::rc::Retained;
 use objc2_app_kit::*;
 use objc2_foundation::{NSPoint, NSRange, NSString};
 
+const NEW_BOARD_TRIES: usize = 5;
+
 pub fn run(capture: bool) -> std::io::Result<()> {
     let root = bruhs_os::temp::tempdir()?;
     let model = super::chat::turn_diff_with(root.path(), |services| {
@@ -167,9 +169,10 @@ fn check_card_copy(doc: &NSTextView) {
     let board = NSPasteboard::pasteboardWithUniqueName();
     // SAFETY: AppKit exports the type as an immutable string.
     let kind = unsafe { NSPasteboardTypeString };
-    // The pasteboard service sometimes refuses the first write to a new board.
-    assert!((0..5)
-        .any(|_| { doc.writeSelectionToPasteboard_types(&board, &doc.writablePasteboardTypes()) }));
+    let kinds = doc.writablePasteboardTypes();
+    let written =
+        (0..NEW_BOARD_TRIES).any(|_| doc.writeSelectionToPasteboard_types(&board, &kinds));
+    assert!(written, "the pasteboard refused the card");
     let copied = board.stringForType(kind).expect("copied card").to_string();
     assert_eq!(copied, card, "the drawn arrow and icon reach the clipboard");
     board.clearContents();
