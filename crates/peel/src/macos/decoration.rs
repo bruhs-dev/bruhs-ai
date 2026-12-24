@@ -14,7 +14,10 @@ use objc2_foundation::{
 
 mod fills;
 mod guides;
+mod marks;
 mod separators;
+pub(super) mod trailing;
+pub(super) use marks::reach;
 
 const KEY: &str = "PeelDecoration";
 const CHIP: &str = "PeelChip";
@@ -227,7 +230,9 @@ fn decode(value: &str) -> Option<Shape> {
 pub(super) fn mark(storage: &NSTextStorage, range: NSRange, layout: &Paragraph) {
     fills::mark(storage, range, layout);
     guides::mark(storage, range, layout);
+    marks::mark(storage, range, layout);
     separators::mark(storage, range, layout);
+    trailing::mark(storage, range, layout);
     let Some(value) = encode(layout) else { return };
     // SAFETY: A private string attribute on a range just inserted in this storage.
     unsafe {
@@ -749,21 +754,11 @@ fn paint(geometry: &Geometry<'_>, dirty: NSRect) {
             fills::draw(geometry, range, dirty, (rect, radius));
         }
         if let Some(border) = border {
-            let inner = NSRect::new(
-                NSPoint::new(rect.origin.x + 0.5, rect.origin.y + 0.5),
-                NSSize::new(rect.size.width - 1., rect.size.height - 1.),
-            );
-            let path = NSBezierPath::bezierPathWithRoundedRect_xRadius_yRadius(
-                inner,
-                (radius - 0.5).max(0.),
-                (radius - 0.5).max(0.),
-            );
-            path.setLineWidth(1.);
-            color(border).setStroke();
-            path.stroke();
+            marks::stroke(rect, radius, border);
         }
     }
     separators::draw(geometry, NSRange::new(start, end - start), dirty);
+    marks::draw(geometry, visible, dirty);
     for (range, fill, padding) in chips(storage, NSRange::new(start, end - start)) {
         if range.location + range.length < start_line {
             continue;

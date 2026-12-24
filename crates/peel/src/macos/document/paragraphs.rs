@@ -14,6 +14,7 @@ pub(in crate::macos) fn fit_paragraphs(storage: &NSTextStorage, next: &TextSnaps
     };
     let width = container.size().width - 2. * container.lineFragmentPadding();
     crate::macos::decoration::fit(storage, from, width);
+    crate::macos::decoration::trailing::fit(storage, from, width);
     if next.has_snippets() {
         snippets::fit_snippets(storage, next, from, width);
     }

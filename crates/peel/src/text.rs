@@ -15,6 +15,10 @@ mod fill;
 pub use fill::{LineFill, Separator};
 mod padding;
 pub use padding::CardPadding;
+mod mark;
+pub use mark::{RunFrame, RunMark};
+mod trailing;
+pub use trailing::Trailing;
 
 /// Layout hints in points for a paragraph of styled text on UIKit and AppKit.
 /// A line height is exact; an empty paragraph with one is a fixed gap.
@@ -46,6 +50,8 @@ pub struct Paragraph {
     /// the inset, and the next tab starts the item's text at the inset.
     pub marker_gap: Option<u16>,
     pub trailing_tab: Option<u16>,
+    pub trailing: Option<Trailing>,
+    pub mark: Option<RunMark>,
     /// AppKit's horizontal padding inside each run background, in points.
     pub run_padding: u16,
     /// Lines AppKit draws beside the paragraph to group it with its neighbors.
