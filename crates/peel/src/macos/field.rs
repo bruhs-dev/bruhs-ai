@@ -1,4 +1,5 @@
 use super::*;
+use objc2::ClassType;
 
 define_class!(
     // SAFETY: The frame owns one text field and forwards every press inside it to that field.
@@ -39,11 +40,100 @@ impl Frame {
     }
 }
 
-pub(super) fn text_frame(field: &NSTextField, size: NSSize, padding: u16) -> NSRect {
-    let x = f64::from(padding);
+const CELL_INSET: f64 = 2.;
+const BORDER: f64 = 1.;
+
+pub(super) fn text_frame(
+    field: &NSTextField,
+    size: NSSize,
+    padding: u16,
+    bordered: bool,
+) -> NSRect {
+    let border = if bordered { BORDER } else { 0. };
+    let x = (f64::from(padding) + border - CELL_INSET).max(0.);
     let height = field.intrinsicContentSize().height.min(size.height);
+    let y = field.font().map_or((size.height - height) / 2., |font| {
+        let above = style::centered_baseline(&font, size.height, style::scale(field))
+            - font.ascender().round();
+        size.height - height - above
+    });
     NSRect::new(
-        NSPoint::new(x, (size.height - height) / 2.),
+        NSPoint::new(x, y),
         NSSize::new((size.width - 2. * x).max(0.), height),
     )
+}
+
+macro_rules! text_field {
+    ($name:ident, $parent:ty, $class:literal) => {
+        define_class!(
+            // SAFETY: The subclass has no ivars and calls each inherited method once.
+            #[unsafe(super=$parent)]
+            #[thread_kind=MainThreadOnly]
+            #[name=$class]
+            struct $name;
+            impl $name {
+                #[unsafe(method(becomeFirstResponder))]
+                fn focus(&self) -> bool {
+                    self.setUsesSingleLineMode(true);
+                    // SAFETY: AppKit asks this mounted field on the main thread.
+                    let accepted: bool = unsafe { msg_send![super(self), becomeFirstResponder] };
+                    single_line_only_while_editing(self);
+                    accepted
+                }
+
+                #[unsafe(method(selectText:))]
+                fn select(&self, sender: Option<&AnyObject>) {
+                    // SAFETY: The superclass receives the unmodified sender.
+                    unsafe { let _: () = msg_send![super(self), selectText: sender]; }
+                    single_line_only_while_editing(self);
+                }
+
+                #[unsafe(method(textDidEndEditing:))]
+                fn ended(&self, note: &NSNotification) {
+                    // SAFETY: The superclass receives the unmodified notification.
+                    unsafe { let _: () = msg_send![super(self), textDidEndEditing: note]; }
+                    single_line_only_while_editing(self);
+                }
+
+                #[unsafe(method(abortEditing))]
+                fn abort(&self) -> bool {
+                    // SAFETY: The superclass ends its own editing session.
+                    let aborted: bool = unsafe { msg_send![super(self), abortEditing] };
+                    single_line_only_while_editing(self);
+                    aborted
+                }
+            }
+        );
+    };
+}
+
+text_field!(Plain, NSTextField, "PeelTextField");
+text_field!(Secure, NSSecureTextField, "PeelSecureTextField");
+
+fn single_line_only_while_editing(field: &NSTextField) {
+    let editing = field.currentEditor().is_some();
+    if field.usesSingleLineMode() == editing {
+        return;
+    }
+    field.setUsesSingleLineMode(editing);
+    if let Some(cell) = field.cell() {
+        cell.setWraps(false);
+        cell.setScrollable(true);
+    }
+}
+
+pub(super) fn make(mtm: MainThreadMarker, secure: bool) -> Retained<NSTextField> {
+    let field: Retained<NSTextField> = if secure {
+        // SAFETY: Secure adds no ivars to the class whose initializer runs here.
+        let field: Retained<Secure> = unsafe { msg_send![Secure::alloc(mtm), init] };
+        Retained::into_super(Retained::into_super(field))
+    } else {
+        // SAFETY: Plain adds no ivars to the class whose factory method runs here.
+        let field: Retained<Plain> =
+            unsafe { msg_send![Plain::class(), textFieldWithString: &*NSString::new()] };
+        Retained::into_super(field)
+    };
+    field.setUsesSingleLineMode(true);
+    single_line_only_while_editing(&field);
+    field
 }

@@ -21,9 +21,15 @@ pub fn line(font: &NSFont) -> f64 {
     .height
 }
 
-pub(super) fn raise(font: &NSFont, height: f64, scale: f64) -> f64 {
+/// Points from the top of a box `height` tall to the baseline of a line centered
+/// in it by its exact metrics, on the nearest device pixel.
+pub fn centered_baseline(font: &NSFont, height: f64, scale: f64) -> f64 {
     let exact = (height + font.ascender() + font.descender()) / 2.;
-    let baseline = (exact * scale - 0.5).ceil() / scale;
+    (exact * scale - 0.5).ceil() / scale
+}
+
+pub(super) fn raise(font: &NSFont, height: f64, scale: f64) -> f64 {
+    let baseline = centered_baseline(font, height, scale);
     let descent = line(font) - font.ascender().round();
     height - descent - baseline + 0.25 / scale
 }

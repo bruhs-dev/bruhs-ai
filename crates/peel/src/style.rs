@@ -218,6 +218,7 @@ pub struct ControlStyle {
     pub cell_lines: Option<u8>,
     pub scroll_to_end: Option<&'static ScrollToEnd>,
     /// Horizontal and vertical text padding in points for editors and documents.
+    /// On a framed AppKit field, the points between the border and the first letter.
     pub text_padding: Option<(u16, u16)>,
     /// Points an AppKit document's text moves towards the right edge, keeping its width.
     pub text_shift: u16,

@@ -4,9 +4,10 @@ use super::mac::{
 use bruhs_models::logic::commands::COMPOSER_PLACEHOLDER;
 use objc2_app_kit::{
     NSAccessibility, NSButton, NSColor, NSColorSpace, NSEventModifierFlags as Mod,
-    NSForegroundColorAttributeName, NSText, NSTextField, NSTextInputClient, NSTextView,
+    NSForegroundColorAttributeName, NSPasteboard, NSPasteboardTypeString, NSText, NSTextField,
+    NSTextInputClient, NSTextView, NSWindow,
 };
-use objc2_foundation::{NSRange, NSString};
+use objc2_foundation::{NSPoint, NSRange, NSRect, NSSize, NSString};
 use std::path::{Path, PathBuf};
 
 pub fn run(folder: PathBuf) -> std::io::Result<()> {
@@ -49,6 +50,57 @@ pub(super) fn check_color(color: &NSColor, expected: [u8; 3], message: &str) {
             .all(|(sample, byte)| (sample * 255. - f64::from(byte)).abs() < 2.),
         "{message}, got {channels:?}"
     );
+}
+
+fn first_letter_bottom(window: &NSWindow, field: &NSTextField) -> isize {
+    let content = window.contentView().expect("window content");
+    let area = field.convertRect_toView(field.bounds(), Some(&content));
+    let letter = NSRect::new(
+        NSPoint::new(area.origin.x + 2., area.origin.y - 2.),
+        NSSize::new(7., area.size.height + 4.),
+    );
+    let image = content
+        .bitmapImageRepForCachingDisplayInRect(letter)
+        .expect("letter bitmap");
+    content.cacheDisplayInRect_toBitmapImageRep(letter, &image);
+    (0..image.pixelsHigh())
+        .rev()
+        .find(|y| {
+            (0..image.pixelsWide()).any(|x| {
+                image
+                    .colorAtX_y(x, *y)
+                    .and_then(|color| color.colorUsingColorSpace(&NSColorSpace::sRGBColorSpace()))
+                    .is_some_and(|color| color.greenComponent() < 0.4)
+            })
+        })
+        .expect("drawn letter")
+}
+
+fn check_resting_text(window: &NSWindow, field: &NSTextField) {
+    let editor = field.currentEditor().expect("focused field");
+    editor.setSelectedRange(NSRange::new(editor.string().length(), 0));
+    let editing = first_letter_bottom(window, field);
+    assert!(window.makeFirstResponder(None));
+    assert!(field.currentEditor().is_none());
+    let resting = first_letter_bottom(window, field);
+    assert_eq!(resting, editing, "field text moves when it takes focus");
+    assert!(window.makeFirstResponder(Some(field)));
+}
+
+fn check_pasted_lines(field: &NSTextField) {
+    // SAFETY: The mounted field accepts a nil sender, as keyboard navigation sends it.
+    unsafe { field.selectText(None) };
+    let editor = field
+        .currentEditor()
+        .and_then(|editor| editor.downcast::<NSTextView>().ok())
+        .expect("field editor");
+    let pasteboard = NSPasteboard::pasteboardWithUniqueName();
+    pasteboard.clearContents();
+    // SAFETY: AppKit owns this process-lifetime string constant.
+    let text = unsafe { NSPasteboardTypeString };
+    assert!(pasteboard.setString_forType(&NSString::from_str("wide\nwidth"), text));
+    assert!(editor.readSelectionFromPasteboard(&pasteboard));
+    assert_eq!(field.stringValue().to_string(), "wide width");
 }
 
 fn check(folder: &Path) {
@@ -151,6 +203,8 @@ fn check(folder: &Path) {
         "search caret must be visible",
     );
     save_window(&window, &folder.join("search.png"));
+    check_resting_text(&window, &search);
+    check_pasted_lines(&search);
     send_key(&window, "\u{1b}", 53, Mod::empty());
     assert!(search.stringValue().is_empty());
     press(&window, "settings-close");

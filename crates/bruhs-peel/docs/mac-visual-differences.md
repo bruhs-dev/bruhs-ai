@@ -71,6 +71,9 @@ lines, an answered question, and an edit whose new line wraps. Use
 `transcript+wide-light-cards` and `transcript+compact-light-cards` for a light
 theme. Their replies are in `examples/appkit/transcript/cards.json`.
 
+On a busy Mac, `files` can be captured with an empty thread list. Compare that state
+again when the machine is quieter.
+
 The standard GPUI fixture has no model name. Its hidden reply footer is then one
 line in a narrow window, while Peel's names the model and takes two. Scrolled
 narrow states sit one footer line apart for that reason.

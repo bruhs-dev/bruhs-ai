@@ -1,7 +1,7 @@
 mod baseline;
 mod mark;
 use crate::{Font, Rgb, TextStyle};
-pub(super) use baseline::{line, scale};
+pub(super) use baseline::{centered_baseline, line, scale};
 pub(super) use mark::mark;
 use objc2::rc::Retained;
 use objc2_app_kit::{NSColor, NSFont, NSFontDescriptor};
