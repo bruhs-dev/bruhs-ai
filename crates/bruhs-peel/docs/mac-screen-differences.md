@@ -16,6 +16,8 @@ image or raise a limit to make a comparison pass. Chat has
 | Task list beside details | Columns run under the details | Titles only | Every title stays readable |
 | Task sidebar | No link back | A **Chat** link | Chat stays one press away |
 | Review toolbar | No whitespace button | A **¶** button | Whitespace changes can be shown |
+| Open panel tab | The tab's icon turns into a close button under the pointer | A close button is always beside the title | People can see how to close the tab |
+| Review filters in a narrow panel | **Collapse all** is cut off at the panel's edge | An icon with the same name | The whole control stays in reach |
 | Task board columns | As wide as the average column's longest title | The same, up to 400 points, and 190 in windows with less than 480 points for the board | One long title cannot push the other columns out of reach |
 | Task delete dialog in a short window | Details keep their place | Details scroll to **Due date** | Closing its calendar returns focus there and shows it |
 | Settings links in a short window | Stop at the row's edge, where the dialog's corner cuts it | Scroll 4 points further | The whole row and its focus ring stay visible |

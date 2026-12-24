@@ -354,3 +354,80 @@ fn board_card_titles_take_the_desktop_line_at_the_top_of_the_card() {
         }
     }
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn mac_task_text_is_centered_on_the_desktop_line() {
+    let line = |ui: &Session<Sidebar>, key| match &ui.node(key).unwrap().control {
+        Control::Label {
+            style: Some(style), ..
+        } => style.line_height,
+        _ => panic!("expected a styled label for {key}"),
+    };
+    let row = row(Item::new(1, "Review").detail("2026-12-24"));
+    for key in ["title", "due"] {
+        let node = row.node(key).unwrap();
+        let Control::Label {
+            style: Some(style), ..
+        } = &node.control
+        else {
+            panic!("expected a styled {key}")
+        };
+        let middle = node.bounds.y + node.bounds.height / 2.;
+        assert_eq!((style.line_height, middle), (Some(18.), 17.), "{key} line");
+    }
+    let mut ui = mac_board(1280.);
+    assert_eq!(line(&ui, HEADINGS[0]), Some(18.), "board heading line");
+    assert!(ui.input("task-mode-list", Input::Activate));
+    assert!(ui.input("task-list", Input::Open(0)));
+    assert_eq!(
+        line(&ui, "task-detail-title-label"),
+        Some(20.),
+        "field line"
+    );
+    assert!(ui.input("task-delete", Input::Activate));
+    assert_eq!(line(&ui, "remove-prompt"), Some(22.), "delete prompt line");
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn board_due_dates_start_under_the_priority_bars() {
+    struct Card(peel::Rows);
+    impl App for Card {
+        type Action = ();
+        fn view(&self) -> View<()> {
+            self.0.cell(0, appearance::theme()).expect("a drawn card")
+        }
+        fn update(&mut self, (): (), _: &mut Context<()>) {}
+    }
+    const LABEL_TEXT_INSET: f64 = 2.;
+    let day = Date::new(2026, 12, 21).unwrap();
+    let item = Item::new(1, "Review").detail("2026-12-24");
+    let ui = Session::new(Card(cards::column_rows(vec![item], 140, day)), 185., 80.);
+    let bars = ui
+        .backgrounds()
+        .iter()
+        .filter(|fill| fill.bounds.width == 2.)
+        .map(|fill| fill.bounds.x)
+        .fold(f64::INFINITY, f64::min);
+    let due = ui.node("due").unwrap().bounds.x;
+    assert_eq!(due + LABEL_TEXT_INSET, bars, "due date edge");
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn the_new_task_button_draws_the_plus_and_keeps_its_words() {
+    let mut ui = Session::with_scroll_areas(Sidebar::fixture(), 1280., 900.);
+    assert!(ui.input("apps", Input::Activate));
+    assert!(ui.input("apps-list", Input::Open(1)));
+    let Control::Button {
+        title,
+        style: Some(style),
+        ..
+    } = &ui.node("task-new").unwrap().control
+    else {
+        panic!("expected the new task button")
+    };
+    assert_eq!(title, "New task", "new task words");
+    assert_eq!((style.svg_size, style.icon_only), (Some(12), false));
+}

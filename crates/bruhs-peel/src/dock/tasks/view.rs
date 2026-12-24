@@ -228,7 +228,7 @@ impl Sidebar {
                 }),
             ])
             .gap(0)
-            .padding_xy(if narrow { 1 } else { 0 }, 0),
+            .padding_xy(if narrow && !edge { 1 } else { 0 }, 0),
         ];
         let inline_project = !self.visible || compact;
         let new_icon = mac_bar && width < 600.;
@@ -341,9 +341,14 @@ impl Sidebar {
             peel::Rgb::from_hex(palette.accent[4]),
             if theme.dark { 16 } else { 14 },
         );
+        let plus = tasks.new_task.strip_prefix("+ ");
+        let caption = plus
+            .filter(|_| cfg!(target_os = "macos"))
+            .unwrap_or(&tasks.new_task);
+        let new_mark = new_icon || caption != tasks.new_task;
         let new = button(
             "task-new",
-            &tasks.new_task,
+            caption,
             edit(Edit::New(Status::Backlog, "task-new")),
         )
         .background(tint)
@@ -359,8 +364,10 @@ impl Sidebar {
                 20,
             )),
             radius: 8,
-            svg: new_icon.then(|| appearance::icon(icons::PLUS, "").bytes),
-            svg_size: new_icon.then_some(12),
+            svg: new_mark.then(|| appearance::icon(icons::PLUS, "").bytes),
+            svg_size: new_mark.then_some(12),
+            svg_spacing: 4,
+            centered: true,
             icon_only: new_icon,
             ..Default::default()
         })

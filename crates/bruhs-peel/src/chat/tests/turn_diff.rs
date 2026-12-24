@@ -1156,6 +1156,75 @@ fn panel_turn_diff_compact_review_keeps_totals_and_actions_on_two_lines() {
     }
 }
 
+#[cfg(target_os = "macos")]
+#[test]
+fn panel_turn_diff_narrow_review_uses_the_desktop_bar_positions() {
+    use peel::DividerEvent::{Move, Press, Release};
+    let (mut ui, log) = window();
+    send(&mut ui, "Review");
+    let edits = [edit("a", "demo.rs", "old", "new"), output("a", false)];
+    deliver(&mut ui, &log, edits.into_iter().chain([Event::Done]));
+    assert!(open_latest(&mut ui));
+    patch(&mut ui);
+    for event in [Press(740), Move(920), Release] {
+        ui.input("panel-resize", Input::Divider(event));
+    }
+    let at = |key| {
+        let b = ui
+            .node(key)
+            .unwrap_or_else(|| panic!("missing {key}"))
+            .bounds;
+        (b.x - 920., b.x + b.width - 920.)
+    };
+    let starts = ["panel-all", "panel-code", "panel-tests", "panel-docs"].map(|key| at(key).0);
+    for (start, desktop) in starts.into_iter().zip([13., 57.5, 109.5, 169.]) {
+        assert!(
+            (start - desktop).abs() <= 1.,
+            "narrow filters at {starts:?}"
+        );
+    }
+    assert!((at("panel-viewed").1 - 324.).abs() <= 1., "viewed count");
+    assert_eq!(at("panel-scope"), (13., 140.), "scope button");
+    assert_eq!(at("panel-wrap"), (284., 312.), "wrap button");
+    assert_eq!(at("panel-refresh"), (320., 348.), "refresh button");
+    assert_eq!(at("panel-diff"), (9., 74.), "tab without its close button");
+    assert_eq!(at("panel-remove"), (74., 94.), "tab close button");
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn panel_turn_diff_active_controls_tint_the_panel_surface() {
+    for (scheme, tint) in [
+        ("dark", peel::Rgb(69, 39, 17)),
+        ("light", peel::Rgb(238, 215, 200)),
+    ] {
+        let (mut app, log) = test_model(None);
+        app.appearance = crate::appearance::Desktop::from_saved(&json!({ "scheme": scheme }));
+        app.panel.service = Some(Arc::new(TestPanel));
+        app.projects[0].path = "/repo".into();
+        app.threads
+            .get_mut(&app.current)
+            .unwrap()
+            .reply
+            .set_project_path(Some("/repo".into()));
+        let mut ui = Session::new(app, 1280., 740.);
+        send(&mut ui, "Review");
+        let edits = [edit("a", "demo.rs", "old", "new"), output("a", false)];
+        deliver(&mut ui, &log, edits.into_iter().chain([Event::Done]));
+        assert!(open_latest(&mut ui));
+        patch(&mut ui);
+        for key in ["panel-all", "panel-wrap"] {
+            let bounds = ui.node(key).unwrap().bounds;
+            let fill = ui
+                .backgrounds()
+                .iter()
+                .find(|fill| fill.bounds == bounds)
+                .unwrap_or_else(|| panic!("no fill behind {key}"));
+            assert_eq!(fill.color, tint, "{scheme} active fill of {key}");
+        }
+    }
+}
+
 #[test]
 fn panel_turn_diff_keeps_the_viewed_mark_when_reopening_the_same_reply() {
     let (mut ui, log) = window();

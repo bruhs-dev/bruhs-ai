@@ -199,12 +199,10 @@ pub(super) fn list_row(item: &Item, theme: Theme, day: Date) -> View<()> {
         spacer().width(COLUMN_GAP - 1),
         priority.width(PRIORITY),
         spacer().width(COLUMN_GAP + 1),
-        column([
-            spacer().height(TITLE_DROP),
-            dates::label(item, theme, day, true).unwrap_or_else(|| label("due", "")),
-        ])
-        .gap(0)
-        .width(DUE + 1),
+        dates::label(item, theme, day, true)
+            .unwrap_or_else(|| label("due", ""))
+            .width(DUE + 1)
+            .height(TITLE_LINE),
         spacer().width(GUTTER - SCROLLER_GUTTER - 1),
     ])
     .gap(0)
@@ -216,19 +214,18 @@ pub(super) fn title_row(item: &Item, theme: Theme) -> View<()> {
     let leading = GUTTER + STATUS_SLOT + COLUMN_GAP - CHECK_INDENT - CHECK_CELL_INSET - 1;
     row([
         spacer().width(leading),
-        column([
-            spacer().height(TITLE_DROP),
-            label("title", item.label.as_ref()).control_style(ControlStyle {
+        label("title", item.label.as_ref())
+            .control_style(ControlStyle {
                 text: peel::TextStyle {
                     font: prose.code,
                     size: 12,
                     foreground: Some(Rgb::from_hex(prose.palette.text[1])),
                     ..theme.body
                 },
+                line_height: Some(f64::from(TITLE_LINE)),
                 ..Default::default()
-            }),
-        ])
-        .gap(0),
+            })
+            .height(TITLE_LINE),
     ])
     .gap(0)
     .center_items()
@@ -237,7 +234,6 @@ pub(super) fn title_row(item: &Item, theme: Theme) -> View<()> {
 const CHECK_CELL_INSET: u16 = 33;
 const CAPTION_INSET: u16 = 2;
 const PRIORITY_CAPTION_LEAD: u16 = 2;
-const TITLE_DROP: u16 = 8;
 const SCROLLER_GUTTER: u16 = 14;
 const CARD_BARS_HEIGHT: u16 = 12;
 const CARD_TITLE_GAP: u16 = 6;
@@ -270,13 +266,18 @@ fn layout(item: &Item, theme: Theme, wrap: bool, day: Date) -> View<()> {
         ..Default::default()
     });
     let title = if wrap { title.fill_height() } else { title };
-    let mut body = vec![row([bars, column([title]).gap(0)]).gap(CARD_TITLE_GAP)];
+    let mut body = vec![row([
+        spacer().width(CAPTION_INSET),
+        row([bars, column([title]).gap(0)]).gap(CARD_TITLE_GAP),
+        spacer().width(CAPTION_INSET),
+    ])
+    .gap(0)];
     if let Some(date) = dates::label(item, theme, day, false) {
         body.push(date.height(TITLE_LINE));
     }
     let content = column(body)
         .gap(CARD_LINE_GAP)
-        .padding(CARD_INSET - 1)
+        .padding_xy(CARD_INSET - 1 - CAPTION_INSET, CARD_INSET - 1)
         .background(surface)
         .corner_radius(7);
     let border = overlay(surface, Rgb::from_hex(palette.surface[3]), 30);
@@ -324,13 +325,28 @@ pub(super) fn heading(index: usize, status: Status, count: usize) -> View<Action
     ];
     let count = count.to_string();
     let width = 12 + 8 * u16::try_from(count.len()).expect("decimal digits");
-    let title_width = u16::try_from(status.label().len()).expect("short status") * 8 + 1;
+    let letters = u16::try_from(status.label().len()).expect("short status");
+    let title_width = if MAC {
+        (f64::from(letters) * TITLE_ADVANCE)
+            .ceil()
+            .to_u16_saturating()
+            + 2 * CAPTION_INSET
+    } else {
+        letters * 8 + 1
+    };
+    let line_height = MAC.then_some(f64::from(TITLE_LINE));
     let title = label(HEADINGS[index], status.label())
         .control_style(ControlStyle {
             text: peel::TextStyle {
                 foreground: Some(column_ink(status, palette.text[3])),
+                font: if MAC {
+                    appearance::neon_medium()
+                } else {
+                    appearance::small_action().font
+                },
                 ..appearance::small_action()
             },
+            line_height,
             ..Default::default()
         })
         .width(title_width)
@@ -341,6 +357,7 @@ pub(super) fn heading(index: usize, status: Status, count: usize) -> View<Action
                 foreground: Some(column_ink(status, palette.text[4])),
                 ..appearance::small_action()
             },
+            line_height,
             centered: true,
             ..Default::default()
         })
@@ -374,8 +391,9 @@ pub(super) fn heading(index: usize, status: Status, count: usize) -> View<Action
 }
 
 pub(super) const HEADING_HEIGHT: u16 = 22;
-const HEADING_TITLE_DROP: u16 = 4;
-const BADGE_TEXT_DROP: u16 = 3;
+const MAC: bool = cfg!(target_os = "macos");
+const HEADING_TITLE_DROP: u16 = if MAC { 2 } else { 4 };
+const BADGE_TEXT_DROP: u16 = if MAC { 0 } else { 3 };
 
 #[cfg(test)]
 mod board_tests {

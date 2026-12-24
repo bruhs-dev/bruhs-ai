@@ -25,7 +25,7 @@ const PLANNING_GAP: u16 = 12;
 const PLANNING_HEADING_DROP: u16 = 2;
 const SMALL_CHAR_WIDTH: f64 = 7.57;
 const CHIP_INSET: u16 = 11;
-const LABEL_INSET: u16 = 3;
+const LABEL_INSET: u16 = if cfg!(target_os = "macos") { 0 } else { 3 };
 const SELECT_INSET: u16 = 8;
 const MARK_GAP: u16 = 2;
 const SELECT_CHEVRON: &str = "\u{2304}";
@@ -85,9 +85,9 @@ fn glyph_svg(status: Status, ink: Rgb) -> String {
         Status::InProgress => format!(
             r#"<circle cx="6" cy="7" r="4.6" fill="none" stroke="{color}" stroke-width="0.9"/><path d="M6 2.4a4.6 4.6 0 0 0 0 9.2z" fill="{color}"/>"#
         ),
-        Status::Done => format!(r#"<circle cx="3.7" cy="6" r="2.65" fill="{color}"/>"#),
+        Status::Done => format!(r#"<circle cx="3.7" cy="7" r="2.65" fill="{color}"/>"#),
         Status::Canceled => format!(
-            r#"<circle cx="4.4" cy="6.5" r="3.1" fill="none" stroke="{color}" stroke-width="0.8"/><path d="M2.3 8.6L6.5 4.4" stroke="{color}" stroke-width="0.8"/>"#
+            r#"<circle cx="4.4" cy="7.5" r="3.1" fill="none" stroke="{color}" stroke-width="0.8"/><path d="M2.3 9.6L6.5 5.4" stroke="{color}" stroke-width="0.8"/>"#
         ),
     };
     let side = glyph_metrics(status).0;
@@ -148,11 +148,19 @@ fn priority_text(priority: Priority) -> String {
 
 fn glyph_metrics(status: Status) -> (u16, u16, f64) {
     match status {
-        Status::Backlog => (14, 3, 19.),
+        Status::Backlog => (14, 2, 19.),
         Status::Todo => (16, 1, 19.3),
         Status::InProgress => (14, 2, 18.3),
         Status::Done => (12, 0, 14.3),
         Status::Canceled => (13, 0, 15.5),
+    }
+}
+
+fn select_glyph_size(chip: u16) -> u16 {
+    if cfg!(target_os = "macos") {
+        (chip * 13 + 6) / 12
+    } else {
+        chip
     }
 }
 
@@ -217,6 +225,7 @@ fn field_label(key: Key, text: &str, tones: &Tones) -> View<Action> {
         spacer().height(LABEL_INSET),
         label(key, text).control_style(ControlStyle {
             text: tones.label,
+            line_height: cfg!(target_os = "macos").then_some(f64::from(LABEL_HEIGHT)),
             ..Default::default()
         }),
     ])
@@ -268,7 +277,7 @@ fn select_marked(
         text_padding: Some((SELECT_INSET, 0)),
         svg: mark.map(|status| glyph(status, tones.select)),
         preserve_svg_color: mark.is_some(),
-        svg_size: mark.map(|status| glyph_metrics(status).0),
+        svg_size: mark.map(|status| select_glyph_size(glyph_metrics(status).0)),
         svg_spacing: mark.map_or(0, |status| glyph_metrics(status).1 + MARK_GAP),
         trailing_caption: Some((
             SELECT_CHEVRON.into(),

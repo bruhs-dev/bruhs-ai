@@ -1,5 +1,6 @@
 use super::*;
 
+const MAC: bool = cfg!(target_os = "macos");
 const LABEL_INSET: u16 = 2;
 const RINGED_CLOSE_SIZE: u16 = 30;
 const ACTION_WIDTH: u16 = 65;
@@ -72,7 +73,7 @@ impl Confirmation {
         .padding_xy(16 - LABEL_INSET, 10)
         .height(20 + RINGED_CLOSE_SIZE);
         let mut body = vec![
-            spacer().height(3),
+            spacer().exact_height(if MAC { 0.5 } else { 3. }),
             label("remove-prompt", &self.prompt)
                 .height(22)
                 .control_style(ControlStyle {
@@ -82,12 +83,13 @@ impl Confirmation {
                         foreground: ink(0),
                         ..theme.body
                     },
+                    line_height: MAC.then_some(22.),
                     wrap_label: true,
                     ..Default::default()
                 }),
         ];
         if task {
-            body.push(spacer().height(16));
+            body.push(spacer().exact_height(if MAC { 15.5 } else { 16. }));
             body.push(
                 label(
                     "remove-warning",
@@ -99,11 +101,12 @@ impl Confirmation {
                         foreground: ink(2),
                         ..appearance::small_action()
                     },
+                    line_height: MAC.then_some(18.),
                     ..Default::default()
                 }),
             );
         }
-        body.push(spacer().height(13));
+        body.push(spacer().height(if MAC { 16 } else { 13 }));
         body.push(
             row([
                 row([
