@@ -888,3 +888,48 @@ pub(crate) fn check_usage_title(
     );
     assert_eq!(title.y * 2. + title.height, tool.y * 2. + tool.height);
 }
+
+#[test]
+fn small_buttons_make_room_for_the_icon_size_they_draw() {
+    use bruhs_ui::controls::{ButtonStyle, Controls};
+    struct Tools;
+    impl peel::App for Tools {
+        type Action = ();
+        fn view(&self) -> peel::View<()> {
+            let controls = crate::appearance::controls();
+            let icon = crate::appearance::icon(crate::icons::REFRESH, "").bytes;
+            let surface = crate::appearance::theme().window;
+            let outline = ButtonStyle::Outline;
+            peel::row([
+                controls.small_button("usual", "Refresh", Some(icon), (), outline, surface),
+                controls.small_button_with_icon(
+                    "large",
+                    "Refresh",
+                    (icon, 14),
+                    (),
+                    outline,
+                    surface,
+                ),
+            ])
+        }
+        fn update(&mut self, (): (), _: &mut peel::Context<()>) {}
+    }
+    let ui = peel::Session::new(Tools, 400., 28.);
+    let drawn = |key| {
+        let node = ui.nodes().iter().find(|node| node.key == key).expect(key);
+        let peel::Control::Button {
+            style: Some(style), ..
+        } = &node.control
+        else {
+            panic!("expected a button");
+        };
+        (style.svg_size, node.bounds.width)
+    };
+    let text = f64::from(Controls::small_width("Refresh", false));
+    assert_eq!(drawn("usual"), (Some(12), text + 18.));
+    assert_eq!(drawn("large"), (Some(14), text + 20.));
+    assert_eq!(
+        f64::from(Controls::small_width_with_icon("Refresh", 14)),
+        text + 20.
+    );
+}
