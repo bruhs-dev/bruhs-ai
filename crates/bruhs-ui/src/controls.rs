@@ -26,6 +26,7 @@ const SMALL_ICON_GAP: u16 = 6;
 pub const SMALL_SVG_SPACING: u16 = SMALL_ICON_GAP - 2;
 const SMALL_ICON_ONLY: u16 = 15;
 const SMALL_PADDING: u16 = 9;
+const SEGMENT_LINE: f64 = 20.;
 
 #[derive(Clone, Copy)]
 pub struct Controls {
@@ -276,8 +277,9 @@ impl Controls {
         }
     }
 
-    /// A disabled [`Self::small_button`] without an icon: its ink fades 10%
-    /// and its ring and fill 40% toward `surface`, and it takes no input.
+    /// A disabled [`Self::small_button`] without an icon, which takes no
+    /// input. Its fill fades 40% toward `surface`; its ink fades 10% and its
+    /// ring 40% toward what they sit on, the fill or else `surface`.
     pub fn small_button_disabled<A>(
         &self,
         key: Key,
@@ -287,16 +289,17 @@ impl Controls {
         surface: Rgb,
     ) -> View<A> {
         let (foreground, fill, border) = self.variant(variant, surface);
-        let dim = |color| overlay(surface, color, 60);
+        let fill = fill.map(|color| overlay(surface, color, 60));
+        let under = fill.unwrap_or(surface);
         self.small(
             key,
             title,
             None,
             action,
             (
-                overlay(surface, foreground, 90),
-                fill.map(dim),
-                border.map(dim),
+                overlay(under, foreground, 90),
+                fill,
+                border.map(|color| overlay(under, color, 60)),
             ),
         )
         .enabled(false)
@@ -554,6 +557,7 @@ impl Controls {
                     },
                     border: selected.then(|| overlay(raised, ink, 10)),
                     radius: tokens::TAB_RADIUS,
+                    line_height: Some(SEGMENT_LINE),
                     ..Default::default()
                 })
                 .fill_height();
