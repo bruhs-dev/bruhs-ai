@@ -235,6 +235,12 @@ mod voice;
 #[cfg(target_os = "macos")]
 #[path = "appkit/widgets.rs"]
 mod widgets;
+#[cfg(target_os = "macos")]
+#[path = "appkit/window_check.rs"]
+mod window_check;
+#[cfg(target_os = "macos")]
+#[path = "appkit/window_image.rs"]
+mod window_image;
 #[cfg(all(target_os = "macos", feature = "test-support"))]
 #[path = "appkit/workbench.rs"]
 mod workbench;
@@ -290,6 +296,9 @@ fn main() -> std::io::Result<()> {
                 )
             }
             Some("--fields") => return fields::run(args.next().expect("capture directory").into()),
+            Some("--window-image") => {
+                return window_check::run(args.next().expect("capture directory").into())
+            }
             Some("--prediction") => {
                 return prediction::run(args.next().expect("capture directory").into())
             }
@@ -886,6 +895,11 @@ mod mac {
             rep
         };
         view.cacheDisplayInRect_toBitmapImageRep(bounds, &rep);
+        let whole = view.window().and_then(|window| window.contentView());
+        if super::window_image::requested() && whole.as_deref() == Some(view) {
+            super::window_image::show(view, &rep)
+                .unwrap_or_else(|why| panic!("Window capture unavailable: {why}"));
+        }
         // SAFETY: An empty dictionary contains no incorrectly typed properties.
         let data = unsafe {
             rep.representationUsingType_properties(

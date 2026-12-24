@@ -84,5 +84,6 @@ points from each other, and Peel lines up with the matched set.
 `python3 scripts/peel_chat.py` captures both apps in all of these states and
 scores two sets of GPUI images separately. The standard set keeps that fixture.
 The matched set gives the reply the model Peel names. Read positions in the
-matched set, and compare scores only within one set. Peel draws into sRGB there.
+matched set, and compare scores only within one set and one
+[capture method](../README.md#how-peels-images-are-taken). Peel draws into sRGB there.
 Pass `--display-profile` to score the display's own profile as well.

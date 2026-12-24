@@ -41,11 +41,11 @@ peel = { workspace = true, features = ["reference-appkit", "test-support"] }
 libc = "0.2"
 block2 = "0.6"
 objc2-web-kit = { version = "0.3", default-features = false, features = ["std", "block2", "objc2-app-kit", "WKWebView", "WKSnapshotConfiguration", "WKScriptMessage", "WKScriptMessageHandler", "WKUserContentController", "WKFrameInfo"] }
-objc2-core-graphics = { version = "0.3", default-features = false, features = ["std", "CGEvent", "CGEventTypes", "CGEventSource"] }
-objc2-quartz-core = { version = "0.3", default-features = false, features = ["CADisplayLink"] }
+objc2-core-graphics = { version = "0.3", default-features = false, features = ["std", "CGEvent", "CGEventTypes", "CGEventSource", "CGColorSpace", "CGImage"] }
+objc2-quartz-core = { version = "0.3", default-features = false, features = ["CAAnimation", "CADisplayLink", "CALayer", "CAMediaTiming", "CATransaction", "objc2-core-graphics"] }
 dispatch2 = { version = "0.3", default-features = false, features = ["std", "block2"] }
 objc2 = "0.6"
-objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "objc2-core-graphics", "NSEvent", "NSGraphicsContext", "NSBitmapImageRep", "NSColor", "NSImageRep", "NSApplication", "NSPasteboard", "NSWindow", "NSView", "NSScrollView", "NSScroller", "NSButton", "NSLayoutConstraint", "NSTextInputClient", "NSTextView", "NSTableView", "NSAccessibilityProtocols", "objc2-quartz-core"] }
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "objc2-core-graphics", "NSEvent", "NSGraphics", "NSGraphicsContext", "NSBitmapImageRep", "NSColor", "NSImageRep", "NSApplication", "NSPasteboard", "NSWindow", "NSView", "NSScrollView", "NSScroller", "NSButton", "NSLayoutConstraint", "NSTextInputClient", "NSTextView", "NSTableView", "NSAccessibilityProtocols", "objc2-quartz-core"] }
 objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSString", "NSArray", "NSUndoManager", "NSData", "NSDictionary", "NSRunLoop"] }
 
 [target.'cfg(target_os = "ios")'.dev-dependencies]

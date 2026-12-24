@@ -18,7 +18,6 @@ from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
 import json
 import os
 from pathlib import Path
-import plistlib
 import shutil
 import subprocess
 import sys
@@ -28,7 +27,7 @@ from PIL import Image
 
 from peel_parity import ROOT
 from peel_perceptual import LIMITS, failures, measure
-from peel_screens import binaries, build, capture_lock
+from peel_screens import add_capture_option, binaries, build, bundle, capture_env, capture_lock, capture_method
 
 MODEL = "claude-sonnet-4-6"
 MODELS = {"standard": "none", "matched": MODEL}
@@ -41,6 +40,8 @@ SETS = {
 # Width, scheme and set of each run.
 RUNS = [(width, scheme, name) for width in SIZES for scheme in ("dark", "light")
         for name in SETS if scheme == "dark" or name == "cards"]
+# Printed by examples/appkit/transcript/matched.rs.
+LATE, ATTEMPTS = "into the turn, after the reference's", 3
 SANDBOX = {"BRUHS_SERVER_URL": "http://127.0.0.1:0", "BRUHS_CAPTURE_URL": "http://127.0.0.1:0"}
 
 
@@ -63,21 +64,20 @@ def reference(binary, output, model, run):
             shutil.copyfile(Path(directory) / f"{state}.png", output / f"{scene(width, scheme, state)}.png")
 
 
-def bundle(binary, directory):
-    """A signed app with its own identifier, so its defaults never mix with the real app's."""
-    app = Path(directory) / "PeelChecks.app"
-    executable = app / "Contents/MacOS/PeelChecks"
-    executable.parent.mkdir(parents=True)
-    subprocess.run(["cp", "-c", binary, executable], check=True)
-    (app / "Contents/Info.plist").write_bytes(plistlib.dumps({
-        "CFBundleIdentifier": "dev.bruhs.peel.chatchecks", "CFBundleExecutable": "PeelChecks",
-        "CFBundleName": "PeelChecks", "CFBundlePackageType": "APPL", "CFBundleVersion": "1",
-        "NSHighResolutionCapable": True}))
-    subprocess.run(["codesign", "--force", "--sign", "-", app], check=True, capture_output=True)
-    return app
+def candidate(app, output, srgb, run, method):
+    """Capture one set. A busy Mac can miss the second that a live state is compared at. The
+    scene then fails without an image, so start it again."""
+    for attempt in range(ATTEMPTS):
+        text = capture(app, output, srgb, run, method)
+        if text is None:
+            return
+        if LATE not in text or attempt + 1 == ATTEMPTS:
+            raise ValueError(f"The Peel capture of {run} failed:\n{text[-2000:]}")
+        print(f"The Peel capture of {run} missed a second. Trying again.", file=sys.stderr)
 
 
-def candidate(app, output, srgb, run):
+def capture(app, output, srgb, run, method):
+    """The log of a failed capture, or nothing."""
     width, scheme, name = run
     option, states = SETS[name]
     tag = f"{width}-light" if scheme == "light" else width
@@ -86,14 +86,15 @@ def candidate(app, output, srgb, run):
         log = Path(folder) / "check.log"
         log.touch()
         env = {**SANDBOX, "HOME": home, "CFFIXED_USER_HOME": home,
-               "PEEL_CAPTURE_BACKGROUND": "1", "PEEL_RENDERER": "native"}
+               "PEEL_RENDERER": "native",
+               **{key: value for key, value in capture_env(method).items() if key.startswith("PEEL_CAPTURE_")}}
         subprocess.run(
             ["open", "-gnW", *[part for k, v in env.items() for part in ("--env", f"{k}={v}")],
              "--stdout", log, "--stderr", log, app, "--args", "--transcript", folder,
              f"{tag}-{option}", *(["--srgb"] if srgb else [])], check=True, timeout=120)
         text = log.read_text()
         if "passed" not in text or "panicked" in text:
-            raise ValueError(f"The Peel capture of {run} failed:\n{text[-2000:]}")
+            return text
         for state in states:
             shutil.copyfile(Path(folder) / f"general-{tag}-{state}.png",
                             output / f"{scene(width, scheme, state)}.png")
@@ -110,7 +111,7 @@ def score(job):
     return dict(metrics, failed=failures(metrics))
 
 
-def report(run, sets, profiles):
+def report(run, sets, profiles, method):
     names = [(width, scene(width, scheme, state)) for width, scheme, name in RUNS for state in SETS[name][1]]
     jobs = [(kind, profile, width, name) for kind in sets for profile in profiles for width, name in names]
     with ProcessPoolExecutor(min(4, os.cpu_count() or 1)) as pool:
@@ -131,8 +132,9 @@ def report(run, sets, profiles):
     failed = sum(bool(case["failed"]) for kinds in results.values() for cases in kinds.values()
                  for case in cases.values())
     output = run / "chat.json"
-    output.write_text(json.dumps({"limits": LIMITS, "failed": failed, "sets": results}, indent=2) + "\n")
-    print(f"{failed}/{len(jobs)} comparisons outside perceptual limits. See {output}")
+    output.write_text(json.dumps({"capture": method, "limits": LIMITS, "failed": failed,
+                                  "sets": results}, indent=2) + "\n")
+    print(f"{failed}/{len(jobs)} comparisons outside perceptual limits, from Peel's {method}. See {output}")
     return failed
 
 
@@ -141,6 +143,7 @@ def main():
     parser.add_argument("--set", action="append", choices=MODELS, help="compare with only this set of GPUI images")
     parser.add_argument("--reuse-reference", type=Path, metavar="CAPTURE",
                         help="compare against the GPUI images of an earlier capture")
+    add_capture_option(parser)
     parser.add_argument("--display-profile", action="store_true",
                         help="also draw Peel in the display's own color profile")
     parser.add_argument("--no-build", action="store_true", help="use the binaries already built")
@@ -167,15 +170,20 @@ def main():
             for case in RUNS:
                 reference(desktop, output, MODELS[kind], case)
     with tempfile.TemporaryDirectory(prefix="bruhs-chat-app-") as directory, ThreadPoolExecutor(4) as pool:
-        app = bundle(peel, directory)
-        captures = []
-        for profile, srgb in profiles.items():
-            output = run / "peel" / profile
-            output.mkdir(parents=True)
-            captures += [pool.submit(candidate, app, output, srgb, case) for case in RUNS]
+        app = bundle(peel, directory, "chatchecks")
+        method = capture_method(app, args.capture)
+        for profile in profiles:
+            (run / "peel" / profile).mkdir(parents=True)
+        jobs = [(app, run / "peel" / profile, srgb, case, method)
+                for profile, srgb in profiles.items() for case in RUNS]
+        # Two live states are captured within one second, so nothing runs beside them.
+        for job in jobs:
+            if job[3][2] == "live":
+                candidate(*job)
+        captures = [pool.submit(candidate, *job) for job in jobs if job[3][2] != "live"]
         for capture in captures:
             capture.result()
-    failed = report(run, sets, profiles)
+    failed = report(run, sets, profiles, method)
     if failed and args.require_match:
         sys.exit(1)
 

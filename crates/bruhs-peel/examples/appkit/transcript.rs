@@ -159,6 +159,9 @@ impl Driver {
                 println!("Transcript zoom {zoom:.2}");
                 assert!(zoom > 1.2, "zoom stayed at {zoom}");
             }
+            if automatic {
+                super::window_image::prepare_timed_scene(w);
+            }
             replace(&draft(w), "Review the fruit counter.");
             press(w, "send");
             return Some(1);

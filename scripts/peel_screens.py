@@ -13,6 +13,7 @@ import fcntl
 import json
 import os
 from pathlib import Path
+import plistlib
 import shutil
 import subprocess
 import sys
@@ -60,6 +61,54 @@ def binaries():
     return target / "bruhs-native-performance", target / "examples/appkit"
 
 
+def bundle(binary, directory, name):
+    """A signed app with its own identifier. Its defaults never mix with the real app's, and
+    the system's capture service can tell it apart from other running checks."""
+    app = Path(directory) / "PeelChecks.app"
+    executable = app / "Contents/MacOS/PeelChecks"
+    executable.parent.mkdir(parents=True)
+    subprocess.run(["cp", "-c", binary, executable], check=True)
+    (app / "Contents/Info.plist").write_bytes(plistlib.dumps({
+        "CFBundleIdentifier": f"dev.bruhs.peel.{name}", "CFBundleExecutable": "PeelChecks",
+        "CFBundleName": "PeelChecks", "CFBundlePackageType": "APPL", "CFBundleVersion": "1",
+        "NSHighResolutionCapable": True}))
+    subprocess.run(["codesign", "--force", "--sign", "-", app], check=True, capture_output=True)
+    return app
+
+
+def executable(app):
+    return app / "Contents/MacOS/PeelChecks"
+
+
+def capture_method(app, requested=None):
+    """How Peel's images are taken. "window" is what the window server shows. "drawing" is
+    AppKit's in-process drawing, whose label and button text comes out about a tenth too
+    heavy. One run uses one method, and scores are only comparable within one method."""
+    if requested == "drawing":
+        return requested
+    with tempfile.TemporaryDirectory(prefix="bruhs-window-image-") as directory:
+        check = subprocess.run([executable(app), "--window-image", directory, "--srgb"], cwd=ROOT, text=True,
+                               capture_output=True, timeout=60, env=capture_env("window"))
+    if check.returncode == 0:
+        return "window"
+    reason = check.stderr.strip()[-2000:] or f"exit status {check.returncode}"
+    if requested:
+        raise SystemExit(f"Peel's windows cannot be captured:\n{reason}")
+    print("Peel's windows cannot be captured, so this run uses AppKit's in-process drawing. "
+          f"Do not compare it with window captures.\n{reason}", file=sys.stderr)
+    return "drawing"
+
+
+def capture_env(method):
+    return {**os.environ, "PEEL_CAPTURE_BACKGROUND": "1", "PEEL_CAPTURE_WINDOW": str(int(method == "window"))}
+
+
+def add_capture_option(parser):
+    parser.add_argument("--capture", choices=("window", "drawing"),
+                        help="how to take Peel's images. The default is the window as shown, or "
+                             "AppKit's in-process drawing with a warning if that is unavailable")
+
+
 def reference(binary, output, name):
     width, height, panel, names = RUNS[name]
     group = "review" if name.startswith("review") else "pages"
@@ -75,8 +124,9 @@ def reference(binary, output, name):
         shutil.copyfile(Path(directory) / "input.json", output / "input.json")
 
 
-def candidate(binary, output, name, snapshot):
+def candidate(app, output, name, snapshot, method):
     width, height, panel, _ = RUNS[name]
+    binary = executable(app)
     # Draw into sRGB, like the GPUI renderer. Eight-bit display colors would shift by a step.
     scroll = ["--srgb", "-AppleShowScrollBars", "WhenScrolling"]
     if name.startswith("review"):
@@ -90,8 +140,7 @@ def candidate(binary, output, name, snapshot):
         command = [binary, "--capture", output, str(height), records,
                    "--screens", str(width), str(height), "-AppleInterfaceStyle", "Dark", *scroll]
     # The window acts as key without taking focus, so these runs need no lock.
-    subprocess.run(command, cwd=ROOT, check=True, timeout=120,
-                   env={**os.environ, "PEEL_CAPTURE_BACKGROUND": "1"})
+    subprocess.run(command, cwd=ROOT, check=True, timeout=120, env=capture_env(method))
 
 
 def score(run, name):
@@ -117,7 +166,7 @@ def score(run, name):
     return results
 
 
-def report(run, names):
+def report(run, names, method):
     results = {}
     with ProcessPoolExecutor() as pool:
         for scored in pool.map(score, [run] * len(names), names):
@@ -132,8 +181,9 @@ def report(run, names):
               f" at {case['structure_loss_xy']}")
     failed = sum(bool(case["failed"]) for case in results.values())
     output = run / "screens.json"
-    output.write_text(json.dumps({"limits": LIMITS, "failed": failed, "scenes": results}, indent=2) + "\n")
-    print(f"{failed}/{len(results)} scenes outside perceptual limits. See {output}")
+    output.write_text(json.dumps({"capture": method, "limits": LIMITS, "failed": failed,
+                                  "scenes": results}, indent=2) + "\n")
+    print(f"{failed}/{len(results)} scenes outside perceptual limits, from Peel's {method}. See {output}")
     return failed
 
 
@@ -142,6 +192,7 @@ def main():
     parser.add_argument("--run", action="append", choices=RUNS, help="capture only this run")
     parser.add_argument("--reuse-reference", type=Path, metavar="CAPTURE",
                         help="compare against the GPUI images and records of an earlier capture")
+    add_capture_option(parser)
     parser.add_argument("--no-build", action="store_true", help="use the binaries already built")
     parser.add_argument("--require-match", action="store_true",
                         help="return nonzero when a scene is outside the limits")
@@ -164,12 +215,14 @@ def main():
         else:
             with capture_lock():
                 reference(desktop, expected, name)
-    with ThreadPoolExecutor(len(names)) as pool:
-        captures = [pool.submit(candidate, peel, run / "peel" / name, name,
-                                run / "desktop" / name / "input.json") for name in names]
-    for capture in captures:
-        capture.result()
-    failed = report(run, names)
+    with tempfile.TemporaryDirectory(prefix="bruhs-screens-app-") as directory, ThreadPoolExecutor(len(names)) as pool:
+        app = bundle(peel, directory, "screenchecks")
+        method = capture_method(app, args.capture)
+        captures = [pool.submit(candidate, app, run / "peel" / name, name,
+                                run / "desktop" / name / "input.json", method) for name in names]
+        for capture in captures:
+            capture.result()
+    failed = report(run, names, method)
     if failed and args.require_match:
         sys.exit(1)
 

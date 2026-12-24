@@ -1310,6 +1310,39 @@ model name. No window comes to the front.
 [Mac chat differences](docs/mac-visual-differences.md) explains the sets and what
 the two apps show differently.
 
+### How Peel's images are taken
+
+`peel_screens.py` and `peel_chat.py` photograph the Peel window as macOS composites it,
+through ScreenCaptureKit. An app may capture its own windows, so this needs no Screen
+Recording permission and the window can stay behind others. It needs macOS 14.4.
+
+- The traffic lights and the frame's top highlight are hidden for the picture. The pixels
+  that the window's round corners cut off come from AppKit's in-process drawing.
+- Layer animations are held at their resting value, so a pulsing status looks the same in
+  every run. Focus rings show, as they do on screen.
+- With `--srgb` the window itself is switched to sRGB and every view is drawn again. Views
+  that keep what they drew for the display's space come out dithered by one level.
+- Menus and tooltips that open in windows of their own are left out, as before.
+- The window has to stay unchanged for a quarter of a second, so a closing menu has faded.
+  The live chat states wait for two equal pictures only, because they are compared at a
+  given second. A window that never settles fails the run.
+- Before the pictures, the script checks that a label, a button and an editor show the same
+  text with the same weight. If that fails it warns, and uses the in-process drawing for the
+  whole run. `--capture window` stops instead, and `--capture drawing` asks for the older
+  images. The JSON report names the method. Never compare scores across the two.
+
+`PEEL_CAPTURE_WINDOW=1` selects this for any scene of the `appkit` example that saves its
+whole window. Run it from an app bundle: plain executables share one identity in the
+capture service, and two at once cut off each other's replies. Scenes that save one view, and
+`peel_visual.py`, still use the drawing.
+
+Check the capture alone after an update to macOS:
+
+```sh
+PEEL_CAPTURE_WINDOW=1 PEEL_CAPTURE_BACKGROUND=1 \
+  cargo run -p bruhs-peel --example appkit -- --window-image target/window-image --srgb
+```
+
 To check the reference itself, run the full command twice on the same local
 day. Then run `python3 scripts/peel_perceptual.py FIRST --repeat-reference SECOND`
 with the two capture directories. This compares the 30 standard GPUI windows
