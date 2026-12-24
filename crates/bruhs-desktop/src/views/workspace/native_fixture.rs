@@ -7,6 +7,23 @@ use sha2::Digest as _;
 #[cfg(feature = "visual-reference")]
 pub(crate) mod screens;
 
+#[cfg(feature = "visual-reference")]
+impl Workspace {
+    pub(crate) fn native_turn(
+        &mut self,
+        step: &str,
+        turn: &crate::views::chat::native_turns::Turn,
+        cx: &mut Context<'_, Self>,
+    ) {
+        let thread = self.active_thread().expect("active conversation");
+        assert_eq!(thread.id, "native-thread-000000");
+        thread
+            .chat
+            .update(cx, |chat, cx| chat.native_turn(step, turn, cx));
+        cx.notify();
+    }
+}
+
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum NativeAction {
     Redraw,
