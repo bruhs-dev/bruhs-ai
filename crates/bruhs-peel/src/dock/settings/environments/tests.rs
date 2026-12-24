@@ -3,7 +3,7 @@ use peel::{Control, Input, Session, Shortcut};
 use std::sync::Mutex;
 
 #[derive(Default)]
-struct Fake {
+pub(crate) struct Fake {
     snapshot: Mutex<Snapshot>,
     writes: Mutex<Vec<String>>,
     access: Option<Result<(), String>>,
@@ -68,10 +68,10 @@ impl EnvironmentHost for Fake {
     }
 }
 
-fn press(ui: &mut Session<Sidebar>, key: Key) {
+pub(super) fn press(ui: &mut Session<Sidebar>, key: Key) {
     assert!(ui.input(key, Input::Activate), "{key}");
 }
-fn finish(ui: &mut Session<Sidebar>) {
+pub(super) fn finish(ui: &mut Session<Sidebar>) {
     let request = ui
         .take_requests()
         .into_iter()

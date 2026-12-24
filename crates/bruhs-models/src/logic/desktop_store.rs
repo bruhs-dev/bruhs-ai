@@ -59,6 +59,9 @@
 //!   `prompt_suggestions` in `task_models`, preserving unrecognized fields.
 //! - The environment icon merges `environment_icon` in `access_preferences`,
 //!   preserving the approval and relay choices beside it.
+//! - Sharing merges `share_favorite_models` in `environment_sharing`. Linking or
+//!   disconnecting a computer edits its record in `project_links.hosts`, and the
+//!   runs waiting on it in `pending_runs`. Tokens stay in the OS credential store.
 //! - A project edit merges its `placement` into `project_defaults` and preserves other
 //!   keys. A shortcut edit writes `keybindings` and `keybinding_schema`
 //!   together and retires the legacy `peel.shortcuts` override. Other saves
@@ -245,6 +248,8 @@ pub mod keys {
         "task_models",
         "maintenance",
         "access_preferences",
+        "environment_sharing",
+        "project_links",
         "sidebar_project_filter",
         "sidebar_settled_open",
         "sidebar_working_open",

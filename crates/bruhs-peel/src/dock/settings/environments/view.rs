@@ -27,10 +27,10 @@ const SHARING_GAP: u16 = 8;
 const ACCESS_INSET: u16 = 9;
 const ACCESS_ICON: u16 = 12;
 
-type Row = (View<Action>, u16);
+pub(super) type Row = (View<Action>, u16);
 
-fn control(key: Key, name: &str, (change, enabled): (Change, bool), s: &Style) -> Row {
-    small(key, name, (act(change), enabled), ButtonStyle::Outline, s)
+pub(super) fn control(key: Key, name: &str, action: (Action, bool), s: &Style) -> Row {
+    small(key, name, action, ButtonStyle::Outline, s)
 }
 fn field<const I: usize>(text: String) -> Action {
     act(Change::Field(I, text))
@@ -81,7 +81,7 @@ impl Page {
             control(
                 "environment-cancel",
                 "Cancel",
-                (Change::Cancel, !self.saving),
+                (act(Change::Cancel), !self.saving),
                 s,
             ),
         ]));
@@ -103,22 +103,23 @@ impl Page {
             control(
                 "environment-keep",
                 "Keep",
-                (Change::Cancel, !self.saving),
+                (act(Change::Cancel), !self.saving),
                 s,
             ),
             control(
                 "environment-confirm",
                 "Remove",
-                (Change::Confirm(host.profile.id), !self.saving),
+                (act(Change::Confirm(host.profile.id)), !self.saving),
                 s,
             ),
         ]));
         rows
     }
 
-    fn selected_controls(&self, host: &Host, rows: &mut Vec<Row>, s: &Style) {
+    fn selected_controls(&self, host: &Host, can_link: bool, rows: &mut Vec<Row>, s: &Style) {
         let p = &host.profile;
-        let action = |key, name, op| control(key, name, (Change::Act(p.id, op), !self.saving), s);
+        let action =
+            |key, name, op| control(key, name, (act(Change::Act(p.id, op)), !self.saving), s);
         rows.push(note(
             "environment-address",
             &format!(
@@ -130,7 +131,7 @@ impl Page {
         if let Some(error) = &host.error {
             rows.push(note("environment-host-error", error, s));
         }
-        let actions = match host.state {
+        let mut actions = match host.state {
             Status::Disconnecting => return,
             Status::Connected => vec![
                 action(
@@ -151,6 +152,11 @@ impl Page {
                 action("environment-remove", "Remove…", Operation::Remove),
             ],
         };
+        if can_link && host.state == Status::Connected {
+            let link = act(Change::Linking(super::linking::Change::Tunnel(p.id)));
+            let link = (link, !self.saving);
+            actions.push(control("environment-link-tunnel", "Link projects", link, s));
+        }
         rows.push(button_row(actions));
     }
 
@@ -194,7 +200,7 @@ impl Page {
         })
     }
 
-    fn remotes(&self, s: &Style) -> Vec<Row> {
+    fn remotes(&self, can_link: bool, s: &Style) -> Vec<Row> {
         let heading = |control: Option<Row>| {
             let (control, width) = control.map_or((None, 0), |(view, width)| (Some(view), width));
             Setting::new(
@@ -218,7 +224,7 @@ impl Page {
         if self.loaded {
             rows.push(heading(Some(self.title_controls(s))));
         } else if self.error.is_some() {
-            let retry = control(REFRESH, "Retry", (Change::Refresh, true), s);
+            let retry = control(REFRESH, "Retry", (act(Change::Refresh), true), s);
             rows.push(heading(Some(retry)));
         } else {
             rows.push(heading(None));
@@ -248,7 +254,7 @@ impl Page {
         .initial_selection(key);
         rows.push(inset(list, height));
         if let Some(host) = self.selected() {
-            self.selected_controls(host, &mut rows, s);
+            self.selected_controls(host, can_link, &mut rows, s);
         }
         rows
     }
@@ -275,15 +281,7 @@ impl Page {
         }
     }
 
-    fn sharing(&self, dock: &Dock, s: &Style) -> Option<Row> {
-        if !dock
-            .environments
-            .host
-            .as_ref()
-            .is_some_and(|host| host.manages_access())
-        {
-            return None;
-        }
+    fn manage_access(s: &Style) -> Row {
         let title = "Manage access";
         let width = Controls::small_width(title, true);
         let manage = button(
@@ -304,45 +302,15 @@ impl Page {
             preserve_svg_color: true,
             ..Default::default()
         });
-        let heading = row([
-            spacer().width(ROW_INSET - 1),
-            column([
-                spacer().height((SMALL - LINE) / 2),
-                text("environment-sharing-title", "Sharing", s.text, 1),
-            ])
-            .gap(0),
-            manage.width(width).height(SMALL),
-            spacer().width(ROW_INSET),
-        ])
-        .gap(0)
-        .height(SMALL);
-        let mut rows = Vec::new();
-        let linked = dock
-            .devices
-            .as_ref()
-            .filter(|_| Offered::of(dock).has(DEVICES))
-            .map_or(0, |host| host.linked_sources().len());
-        if linked > 0 {
-            let (view, width) = small(
-                "environment-linked-projects",
-                "View in Devices",
-                (edit(Edit::Section(DEVICES)), true),
-                ButtonStyle::Outline,
-                s,
-            );
-            let count = if linked == 1 {
-                "1 computer".to_owned()
-            } else {
-                format!("{linked} computers")
-            };
-            rows.push(
-                Setting::new(
-                    ("environment-linked", "environment-linked-detail"),
-                    "Linked projects",
-                    &count,
-                )
-                .view(Some(view), (width, SMALL), s),
-            );
+        (manage.width(width).height(SMALL), width)
+    }
+
+    fn sharing(&self, dock: &Dock, s: &Style) -> Option<Row> {
+        let host = dock.environments.host.as_ref();
+        let manages = host.is_some_and(|host| host.manages_access());
+        let mut rows = self.sharing_rows(dock, s);
+        if rows.is_empty() && !manages {
+            return None;
         }
         if let Some(error) = &self.access {
             rows.push(note("environment-access-error", error, s));
@@ -354,6 +322,19 @@ impl Page {
                 s,
             ));
         }
+        let mut heading = vec![
+            spacer().width(ROW_INSET - 1),
+            column([
+                spacer().height((SMALL - LINE) / 2),
+                text("environment-sharing-title", "Sharing", s.text, 1),
+            ])
+            .gap(0),
+        ];
+        if manages {
+            heading.push(Self::manage_access(s).0);
+        }
+        heading.push(spacer().width(ROW_INSET));
+        let heading = row(heading).gap(0).height(SMALL);
         let (card, height) = card(rows, s);
         let total = SMALL + SHARING_GAP + height;
         Some((
@@ -368,6 +349,9 @@ impl Page {
         let s = &page_style(width);
         if let Some(form) = &self.editing {
             return page(vec![unnamed(card(self.form(form, s), s))]);
+        }
+        if let Some(rows) = self.linking.editor(s) {
+            return page(vec![unnamed(card(rows, s))]);
         }
         if let Some(host) = &self.deleting {
             return page(vec![unnamed(card(self.removal(host, s), s))]);
@@ -395,7 +379,7 @@ impl Page {
         if !local.is_empty() {
             parts.push(unnamed(card(local, s)));
         }
-        parts.push(unnamed(card(self.remotes(s), s)));
+        parts.push(unnamed(card(self.remotes(self.can_link(dock), s), s)));
         parts.extend(self.sharing(dock, s).map(unnamed));
         page(parts)
     }

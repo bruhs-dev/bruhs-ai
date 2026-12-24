@@ -74,3 +74,95 @@ fn settings_environment_icon_changes_only_the_saved_icon() {
         "an unreadable icon is not replaced"
     );
 }
+
+#[test]
+fn settings_sharing_changes_only_the_chosen_records() {
+    use crate::dock::settings::environments::{
+        linking::tests::{Computers, SECRET},
+        tests::Fake,
+    };
+    const FAVORITES: &str = "environment-share-favorites";
+    let dir = bruhs_os::temp::tempdir().unwrap();
+    let path = fixture(dir.path());
+    let open = || {
+        let sent = Sent::default();
+        let mut ui = launch_with(dir.path(), &path, None, &sent, |sidebar| {
+            sidebar.dock.environments.host = Some(std::sync::Arc::new(Fake::default()));
+            sidebar.dock.devices = Some(std::sync::Arc::new(Computers::default()));
+        })
+        .unwrap();
+        assert!(ui.shortcut(peel::Shortcut::character(',', false, false), Some("draft")));
+        assert!(ui.input("settings-environments", Input::Activate));
+        complete(&mut ui, "environment-load");
+        ui
+    };
+    let change = || {
+        let mut ui = open();
+        assert!(ui.input(FAVORITES, Input::Activate));
+        assert!(ui.input("environment-link", Input::Activate));
+        assert!(ui.input("environment-link-token", Input::Secret(SECRET.into())));
+        assert!(ui.input("environment-link-connect", Input::Activate));
+        let mut finished = Vec::new();
+        loop {
+            let jobs = ui.take_requests();
+            if jobs.is_empty() {
+                break;
+            }
+            for job in jobs {
+                if let Some(key @ ("environment-link-work" | "save-live-chat")) = job.key() {
+                    finished.push(key);
+                    assert!(ui.complete(job.run().unwrap()));
+                }
+            }
+        }
+        assert!(finished.contains(&"environment-link-work"));
+    };
+    let start = read(&path);
+    let host = json!({"credential": bruhs_models::Uuid::from_u128(1), "name": "Orchard 1"});
+    for key in ["environment_sharing", "project_links"] {
+        assert!(start.get(key).is_none());
+        assert!(
+            bruhs_models::logic::desktop_store::keys::PEEL_ROOT_WRITES.contains(&key),
+            "the shared-store contract omits {key}"
+        );
+    }
+    change();
+    let mut data = read(&path);
+    assert_eq!(
+        data["environment_sharing"],
+        json!({"share_favorite_models": true}),
+        "sharing is off until chosen"
+    );
+    assert_eq!(data["project_links"], json!({"hosts": [host]}));
+    assert!(!data.to_string().contains(SECRET), "the token was saved");
+
+    let runs = json!([{"host": "orchard", "run": 7}]);
+    data["environment_sharing"]["future"] = json!(1);
+    data["project_links"] = json!({"hosts": [], "pending_runs": runs, "future": 2});
+    fs::write(&path, serde_json::to_vec(&data).unwrap()).unwrap();
+    change();
+    let after = read(&path);
+    assert_eq!(
+        after["environment_sharing"],
+        json!({"share_favorite_models": false, "future": 1})
+    );
+    assert_eq!(
+        after["project_links"],
+        json!({"hosts": [host], "pending_runs": runs, "future": 2})
+    );
+
+    data["environment_sharing"] = json!({"share_favorite_models": "yes"});
+    data["project_links"] = json!({"hosts": 7});
+    fs::write(&path, serde_json::to_vec(&data).unwrap()).unwrap();
+    let ui = open();
+    assert!(ui.node(FAVORITES).is_none() && ui.node("environment-link").is_none());
+}
+
+fn complete(ui: &mut Session<Sidebar>, key: &str) {
+    let job = ui
+        .take_requests()
+        .into_iter()
+        .find(|job| job.key() == Some(key))
+        .unwrap_or_else(|| panic!("no {key} request"));
+    assert!(ui.complete(job.run().unwrap()));
+}

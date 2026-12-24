@@ -28,10 +28,11 @@ fn saved_sources_filter_insecure_origins_and_ambiguous_credential_ids() {
     let saved =
         json!({"hosts": [other, good, insecure, embedded, other], "selected": other.credential});
     let sources = Sources::restore(Some(saved));
-    assert_eq!(sources.displayed.len(), 1);
-    assert_eq!(sources.displayed[0].id, good.credential);
-    assert_eq!(sources.displayed[0].address, "https://orchard.invalid");
-    assert!(Sources::restore(None).displayed.is_empty());
+    let shown = sources.displayed();
+    assert_eq!(shown.len(), 1);
+    assert_eq!(shown[0].id, good.credential);
+    assert_eq!(shown[0].address, "https://orchard.invalid");
+    assert!(Sources::restore(None).displayed().is_empty());
 }
 
 #[test]

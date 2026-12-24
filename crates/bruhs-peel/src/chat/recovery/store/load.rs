@@ -179,6 +179,7 @@ pub(super) fn restore(
         Some(true)
     };
     sidebar.dock.environments.icon = saved_environment_icon(&root);
+    sidebar.dock.environments.saved = saved_sharing(&root);
     sidebar.dock.maintenance.loaded = true;
     sidebar.dock.maintenance.prefs = if present(root.get("maintenance")).is_some() {
         field(&root, "maintenance")
@@ -248,6 +249,25 @@ fn saved_environment_icon(root: &Object<'_>) -> Option<String> {
     field::<Saved>(root, "access_preferences")?
         .environment_icon
         .or_else(default)
+}
+
+/// Favorites are shared only once someone chose to. A record in an unknown shape is left alone.
+fn saved_sharing(root: &Object<'_>) -> crate::dock::settings::environments::linking::Saved {
+    #[derive(serde::Deserialize)]
+    struct Sharing {
+        #[serde(default)]
+        share_favorite_models: bool,
+    }
+    let mut saved = crate::dock::settings::environments::linking::Saved::default();
+    if present(root.get("environment_sharing")).is_some() {
+        saved.favorites =
+            field::<Sharing>(root, "environment_sharing").map(|s| s.share_favorite_models);
+    }
+    if present(root.get("project_links")).is_some() {
+        saved.links = field::<serde_json::Map<_, _>>(root, "project_links")
+            .filter(|links| links.get("hosts").is_none_or(serde_json::Value::is_array));
+    }
+    saved
 }
 
 fn present(value: Option<&RawValue>) -> Option<&RawValue> {

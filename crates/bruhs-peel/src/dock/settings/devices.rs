@@ -58,6 +58,15 @@ pub trait Host: Send + Sync {
     fn reply_link(&self, _: Uuid, _: links::Reply, _: std::sync::Weak<()>) -> Result<Uuid, String> {
         Err("Reply access is unavailable.".into())
     }
+    /// Check a Projects access token with its computer and keep it in the OS credential store.
+    /// The caller saves the returned record. Nothing is kept once `pending` is dropped.
+    fn link_projects(&self, _: links::LinkRequest, _: Weak<()>) -> Result<links::Linked, String> {
+        Err("Linking projects is unavailable.".into())
+    }
+    /// Forget a linked computer and its access token.
+    fn unlink_projects(&self, _: Uuid) -> Result<(), String> {
+        Err("Linking projects is unavailable.".into())
+    }
     fn tools(&self) -> Result<LocalToolsSnapshot, String>;
     fn set_grant(&self, request: GrantRequest, revoke: Option<&str>) -> Result<(), String>;
     fn inventory(&self, grant: &str) -> Result<DeviceInventory, String>;
