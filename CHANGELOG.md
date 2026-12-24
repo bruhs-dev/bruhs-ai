@@ -13,6 +13,8 @@ and [bruhs.ai/changelog](https://bruhs.ai/changelog) shows the same entries.
 
 - On Mac, agents can put a short comparison in a reply, such as a draft's original and revised wording. Choose a view to switch between them, even while the agent is still writing. Copying or exporting the reply keeps every view.
 
+- On Mac, link another computer's keyboard shortcuts from Settings → Environments, view them in Keyboard shortcuts, and disconnect them there. When a link allows editing, each shortcut you change is saved on every connected computer. If saving fails on one of them, **Retry** skips the computers that already saved it. The access token stays in your keychain.
+
 - On desktop, link another computer's projects from Settings → Environments, over HTTPS or a connected SSH environment, and disconnect them there. The access token stays in your system credential store. **Share favorite models** is off until you turn it on, and marks your favorites when you choose a model in a linked project.
 
 ### Changed
@@ -20,6 +22,8 @@ and [bruhs.ai/changelog](https://bruhs.ai/changelog) shows the same entries.
 - On Mac, scrolled messages now pass right under the chat header, and the last message keeps its full space above the composer. Reply actions line up with their icons, and the changed files card has more even spacing.
 
 - On Mac, an opened edit now fills its card from edge to edge, and its lines wrap at the same place as other tool output.
+
+- On Mac, text in Tasks is centered on its row, due dates line up under the priority bars, and the Review tabs, toolbar and filters have more even spacing. In a narrow Review panel, **Collapse all** becomes an icon so it always fits.
 
 - On Mac, long task titles on the board end in an ellipsis when they are cut short, and Settings pages keep their layout while they load. You can open Secret providers before the vault finishes loading.
 

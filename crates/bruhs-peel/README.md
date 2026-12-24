@@ -200,7 +200,14 @@ edit saves the combined list in the shared workspace. A draft or chat save
 alone leaves the original lists intact.
 Read-only sessions keep changes in memory. The editor can display rules
 for commands that Peel cannot run yet. Plain keys have limited support
-outside Calendar. Linked environment edits still require the GPUI fallback.
+outside Calendar.
+
+On macOS, **Settings → Environments → Shared keyboard shortcuts** links another
+computer over HTTPS or a connected SSH environment, with a shortcut access token
+issued there. An edit is saved on this computer after every linked computer that
+allows editing confirms it. After a failure, **Retry** skips the ones that already
+confirmed. Editing waits while a link is read-only. On Windows and Linux, linked
+environment edits still require the GPUI fallback.
 
 In the experimental desktop client, **Connect Google Calendar** opens
 **Settings → Inbox**. Choose **Add account** for Google or Microsoft mail.
