@@ -102,7 +102,7 @@ thresholds, in window points, are:
 | 768 to 913 | Settings rows put their control under the text |
 | Below 970 | Providers chooses a runtime from a menu instead of a list |
 
-A row that keeps its control beside the text has `Style::inline` points for both. Take
+A row that keeps its control beside the text has `Style::inline_width` points for both. Take
 line counts from that, not from the full 672-point page, or the text is cut and the
 control squeezed. Compare at 640, 700, 920 and 1000 as well when a row changes.
 

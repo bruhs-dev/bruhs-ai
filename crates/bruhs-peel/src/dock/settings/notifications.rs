@@ -490,7 +490,7 @@ impl Sidebar {
             "Alerts when a thread is done, hits an error or is waiting on you.";
         let heading_lines = super::voice::stacked_lines(
             THREADS_DETAIL,
-            stacked.unwrap_or(super::voice::style_at(width).inline),
+            stacked.unwrap_or(super::voice::style_at(width).inline_width),
         );
         let detail = LINE * heading_lines;
         let title = TextStyle {

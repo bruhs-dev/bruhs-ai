@@ -147,7 +147,7 @@ impl<'a> Setting<'a> {
         (width, height): (u16, u16),
         s: &Style,
     ) -> (View<Action>, u16) {
-        let text_width = s.stacked.unwrap_or(s.inline + 2 - GAP - width);
+        let text_width = s.stacked.unwrap_or(s.inline_width + 2 - GAP - width);
         let described = if self.keys.1 == "settings-project-folder" {
             let per_line = usize::from((text_width * 10 / CHAR_TENTHS).max(1));
             let wrapped = self.description.chars().count().div_ceil(per_line);

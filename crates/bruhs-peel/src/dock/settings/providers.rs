@@ -10,8 +10,7 @@ mod picker;
 mod setup;
 pub use acp::{CustomRuntime, RegistryAgent, RegistryCatalog, RuntimeInventory};
 use bruhs_models::agent_extensions::AcpInstance;
-/// Below this page width the runtime list becomes a menu above its details.
-const COLUMNS_WIDTH: f64 = 600.;
+const LIST_AND_DETAILS_WIDTH: f64 = 600.;
 const CHECK: Key = "providers-check";
 const TIMER: Key = "providers-timer";
 const SAVE: Key = "providers-save";
@@ -406,7 +405,7 @@ impl Runtimes {
             },
             ..Default::default()
         });
-        let compact = cfg!(target_os = "macos") && width < COLUMNS_WIDTH;
+        let compact = cfg!(target_os = "macos") && width < LIST_AND_DETAILS_WIDTH;
         let scope = column([spacer().height(8), scope]).gap(0).padding_xy(9, 0);
         let mut actions = vec![refresh];
         if custom_editable {

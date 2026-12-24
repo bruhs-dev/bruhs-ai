@@ -422,8 +422,7 @@ pub(super) struct Style {
     pub(super) text: TextStyle,
     pub(super) muted: TextStyle,
     pub(super) stacked: Option<u16>,
-    /// The width a row's text and control share when they sit side by side.
-    pub(super) inline: u16,
+    pub(super) inline_width: u16,
 }
 
 pub(super) fn style() -> Style {
@@ -457,7 +456,7 @@ pub(super) fn style() -> Style {
             ..theme.body
         },
         stacked: None,
-        inline: CONTENT,
+        inline_width: CONTENT,
     }
 }
 
@@ -469,7 +468,7 @@ pub(super) fn style_at(page: f64) -> Style {
     };
     Style {
         stacked: stacked_width(page),
-        inline: inline.to_u16_saturating(),
+        inline_width: inline.to_u16_saturating(),
         ..style()
     }
 }
@@ -607,7 +606,7 @@ fn setting(
     (control_width, control_height): (u16, u16),
     s: &Style,
 ) -> (View<Action>, u16) {
-    let text_width = s.inline + 2 - GAP - control_width;
+    let text_width = s.inline_width + 2 - GAP - control_width;
     let described = stacked_lines(description, s.stacked.unwrap_or(text_width));
     let titled = title_lines(title, s);
     let text_height = LINE * titled
