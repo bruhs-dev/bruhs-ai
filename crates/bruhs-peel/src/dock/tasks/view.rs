@@ -2,7 +2,6 @@ use super::*;
 use bruhs_models::num::ToIntSaturating;
 
 const BESIDE_WIDTH: f64 = 540.;
-const LIST_COLUMNS_WIDTH: f64 = 480.;
 const CHECK_SIZE: u16 = 16;
 const COLUMN_GAP: u16 = 12;
 const BOARD_INSET: u16 = 16;
@@ -113,6 +112,11 @@ impl Sidebar {
             } else {
                 bounds.height < 560.
             };
+        board.panel_width = match width.to_u16_saturating() {
+            _ if !board.detail_only => panel::WIDTH,
+            pane if cfg!(target_os = "macos") => pane,
+            pane => panel::WIDTH.min(pane.saturating_sub(32)),
+        };
         board.handoff_room = fit.handoff;
         board.inline_planning =
             fit.inline_planning || (cfg!(target_os = "macos") && board.detail_only);
@@ -134,10 +138,7 @@ impl Sidebar {
         let narrow = width < 820.;
         let split = narrow && board.docked && !board.detail_only && board.selected.is_some();
         let edge = split
-            || (cfg!(target_os = "macos")
-                && narrow
-                && width >= LIST_COLUMNS_WIDTH
-                && board.selected.is_none());
+            || (cfg!(target_os = "macos") && narrow && (board.selected.is_none() || board.docked));
         let tasks = &self.components(narrow, board.hide_done).tasks;
         let mac_bar = cfg!(target_os = "macos") && narrow;
         let icons_only = board.compact_mode;
@@ -592,11 +593,18 @@ impl Sidebar {
             .filter(|_| (!narrow || split) && board.docked);
         body.push(match board.selected {
             Some(key) if narrow && board.docked && board.detail_only => {
-                let panel_width = panel::WIDTH.min((width - 32.).to_u16_saturating());
-                let section_width = panel_width.saturating_sub(panel::WIDTH - panel::CONTENT);
-                let detail =
-                    board.panel(key, panel_width, self.handoff_section(key, section_width));
-                row([spacer(), detail, spacer()]).gap(0)
+                let section_width =
+                    (board.panel_width + panel::CONTENT).saturating_sub(panel::WIDTH);
+                let detail = board.panel(
+                    key,
+                    board.panel_width,
+                    self.handoff_section(key, section_width),
+                );
+                if edge {
+                    detail
+                } else {
+                    row([spacer(), detail, spacer()]).gap(0)
+                }
             }
             Some(key) if narrow && !board.docked => {
                 let detail = board.details(key, width - 32.);
@@ -651,7 +659,9 @@ impl Sidebar {
                         ),
                     ])
                     .gap(0),
-                    None if bleed && board.columns.is_some() => content,
+                    None if bleed && (board.columns.is_some() || board.selected.is_some()) => {
+                        content
+                    }
                     None => column([content, spacer().height(6)]).gap(0),
                 },
             ])

@@ -24,7 +24,7 @@ pub(super) fn page_style(width: f64) -> Style {
     Style {
         stacked: voice::stacked_width(width)
             .or_else(|| (width < NARROW).then(|| content.to_u16_saturating())),
-        ..style()
+        ..voice::style_at(width)
     }
 }
 

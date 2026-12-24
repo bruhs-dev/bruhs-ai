@@ -310,8 +310,8 @@ fn framed(content: View<Action>, tones: &Tones) -> View<Action> {
         .corner_radius(8)
 }
 
-pub(super) fn due_field(trigger: Rect) -> Rect {
-    let width = f64::from((WIDTH - 2 - 2 * PAD - GRID_GAP) / 2);
+pub(super) fn due_field(trigger: Rect, panel: u16) -> Rect {
+    let width = f64::from(panel.saturating_sub(2 + 2 * PAD + GRID_GAP) / 2);
     let x = trigger.x - f64::from(DUE_ICON_INSET);
     Rect {
         x,

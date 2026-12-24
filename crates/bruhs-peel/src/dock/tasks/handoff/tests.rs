@@ -760,3 +760,24 @@ fn compact_task_search_preserves_its_hint_and_chat_action() {
     assert!(ui.input("tasks-chat", Input::Activate));
     assert!(ui.node("draft").is_some());
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn narrow_task_details_fill_the_pane_and_keep_search() {
+    let mut ui = window(Some(Arc::new(Fake::default())));
+    open_task(&mut ui);
+    for width in [390., 480., 640., 700., 787.] {
+        ui.resize(width, 700.);
+        let pane = if width < 640. { 0. } else { 248. };
+        let title = ui.node("task-detail-title").unwrap().bounds;
+        let right = title.x + title.width;
+        assert!(
+            title.x - pane < 20. && width - right < 20.,
+            "details float in the pane at {width}: {title:?}"
+        );
+        let delete = ui.node("task-delete").unwrap().bounds;
+        assert!(700. - (delete.y + delete.height) < 16., "{delete:?}");
+        let search = ui.node("task-search").expect("search stays").bounds;
+        assert!(search.y + search.height <= title.y);
+    }
+}

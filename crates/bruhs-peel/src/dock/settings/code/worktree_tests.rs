@@ -309,3 +309,16 @@ fn the_worktree_folder_dims_its_icon_while_it_loads() {
     };
     assert_ne!(folder(&loading), folder(&open()));
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn a_little_narrow_worktrees_page_shows_the_whole_folder_title() {
+    let mut ui = open();
+    for (width, height) in [(1280., 20.), (920., 40.)] {
+        ui.resize(width, 2400.);
+        let title = ui.node("settings-worktree-folder-title").unwrap().bounds;
+        assert_eq!(title.height, height, "the title is cut at {width}");
+        let folder = ui.node(view::CHOOSE_FOLDER).unwrap().bounds;
+        assert!(title.x + title.width <= folder.x, "{title:?} {folder:?}");
+    }
+}

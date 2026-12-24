@@ -610,3 +610,20 @@ fn settings_group_labels_are_centered_in_their_line() {
         assert_eq!(style.line_height, Some(14.), "the label hugs the top");
     }
 }
+
+#[test]
+#[cfg(target_os = "macos")]
+fn the_settings_icon_rail_separates_its_groups_like_the_wide_list() {
+    let mut ui = Session::with_scroll_areas(Sidebar::fixture(), 640., 900.);
+    assert!(ui.shortcut(Shortcut::character(',', false, false), Some("draft")));
+    let bounds = |key: &str| ui.node(key).unwrap().bounds;
+    let step = |from: &str, to: &str| (bounds(to).y - bounds(from).y).round();
+    assert_eq!(step("settings-notifications", "settings-appearance"), 38.);
+    assert_eq!(
+        step("settings-inbox", "settings-diagnostics") % 38.,
+        19.,
+        "a rule separates Connections from Application"
+    );
+    let link = bounds("settings-inbox");
+    assert_eq!((link.width.round(), link.height.round()), (39., 36.));
+}

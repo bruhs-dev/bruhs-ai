@@ -258,6 +258,18 @@ fn compact_providers_choose_a_runtime_from_a_full_width_menu() {
     assert_eq!(title(&ui, "provider-picker"), "Codex (Signed out)");
 }
 
+#[cfg(target_os = "macos")]
+#[test]
+fn the_runtime_menu_replaces_the_list_until_both_columns_fit() {
+    let mut ui = open(&Arc::new(Host::default()));
+    for (width, menu) in [(700., true), (969., true), (970., false)] {
+        ui.resize(width, 820.);
+        assert_eq!(ui.node("provider-picker").is_some(), menu, "at {width}");
+        let list = ui.node("provider-select-claude").is_some();
+        assert_eq!(list, !menu, "at {width}");
+    }
+}
+
 #[test]
 fn providers_page_shows_the_real_check_state_and_refreshes_on_request() {
     let host = Arc::new(Host::default());

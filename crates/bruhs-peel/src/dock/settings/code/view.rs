@@ -1,6 +1,6 @@
 use super::*;
 use crate::dock::settings::voice::{
-    card, section, stacked_lines, stacked_width, style, tinted, unnamed, wrapped, Style,
+    card, section, stacked_lines, style, style_at, tinted, title_lines, unnamed, wrapped, Style,
 };
 use bruhs_ui::controls::{ButtonStyle, Controls, SWITCH_WIDTH};
 use peel::{editor, input, Item, Rgb, Rows, TextStyle};
@@ -147,7 +147,7 @@ impl<'a> Setting<'a> {
         (width, height): (u16, u16),
         s: &Style,
     ) -> (View<Action>, u16) {
-        let text_width = s.stacked.unwrap_or(CONTENT + 2 - GAP - width);
+        let text_width = s.stacked.unwrap_or(s.inline_width + 2 - GAP - width);
         let described = if self.keys.1 == "settings-project-folder" {
             let per_line = usize::from((text_width * 10 / CHAR_TENTHS).max(1));
             let wrapped = self.description.chars().count().div_ceil(per_line);
@@ -159,7 +159,16 @@ impl<'a> Setting<'a> {
         } else {
             lines(self.description, text_width)
         };
-        let text_height = self.title_line
+        let titled = if self.reset.is_some() {
+            1
+        } else {
+            s.stacked.map_or_else(
+                || lines(self.title, text_width).max(1),
+                |_| title_lines(self.title, s),
+            )
+        };
+        let title_line = self.title_line + LINE * (titled - 1);
+        let text_height = title_line
             + if described > 0 {
                 TEXT_GAP + LINE * described
             } else {
@@ -171,7 +180,7 @@ impl<'a> Setting<'a> {
         } else {
             inner
         };
-        let title = text(self.keys.0, self.title, s.title, 1);
+        let title = text(self.keys.0, self.title, s.title, titled);
         let title = match self.reset {
             Some(reset) => row([
                 vcenter(
@@ -185,7 +194,7 @@ impl<'a> Setting<'a> {
             ])
             .gap(0)
             .height(self.title_line),
-            None => vcenter(title, LINE, self.title_line),
+            None => vcenter(title, LINE * titled, title_line),
         };
         let mut left = vec![title];
         if described > 0 {
@@ -393,10 +402,7 @@ impl Sidebar {
         let s = if self.dock.settings.project.is_some() {
             style()
         } else {
-            Style {
-                stacked: stacked_width(width),
-                ..style()
-            }
+            style_at(width)
         };
         match page {
             Page::Projects => self.projects_page(&s, width),

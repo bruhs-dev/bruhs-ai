@@ -27,6 +27,8 @@ and [bruhs.ai/changelog](https://bruhs.ai/changelog) shows the same entries.
 
 - On Mac, text in Settings and Tasks fields stays in place when you click into them, and labels, buttons and Keyboard shortcuts rows line up more closely. Pressing ⌘F again in Review search keeps your place in the matches.
 
+- On Mac, Settings and Tasks fit narrow windows better. Setting names and descriptions wrap instead of being cut off, menus keep their full width, and the icon list keeps its groups apart. Task details use the whole pane when there is no room for the list beside them, with search still above.
+
 - On Mac, long task titles on the board end in an ellipsis when they are cut short, and Settings pages keep their layout while they load. You can open Secret providers before the vault finishes loading.
 
 - On Mac, the conversation scrollbar now follows the right edge of the chat pane. Messages and the composer stay centered at your chosen reading width.

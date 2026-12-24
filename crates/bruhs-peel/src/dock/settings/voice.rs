@@ -4,6 +4,7 @@ use crate::chat::{
     MicrophoneLevel, ShortcutMode, TestRecording, VoiceDestination as Destination, VoiceDevices,
     VoiceSettings,
 };
+use bruhs_models::num::ToIntSaturating;
 use bruhs_models::{cloud_speech::CLOUD_ONLY_LANGUAGES, WhisperModel, WHISPER_LANGUAGES};
 use bruhs_ui::controls::{overlay, ButtonStyle, Controls};
 use std::sync::{atomic::Ordering, mpsc};
@@ -34,7 +35,8 @@ const SELECT_INSET: u16 = 10;
 const SELECT_TEXT: u16 = 14;
 const ICON: u16 = 16;
 const ICON_GAP: u16 = 6;
-const TEXT_WIDTH: u16 = 312;
+const CONTENT: u16 = 672;
+const GAP: u16 = 32;
 const INLINE_WIDTH: f64 = 512.;
 const STACK_GAP: u16 = 12;
 const STACKED_CHAR_TENTHS: u16 = 81;
@@ -420,6 +422,7 @@ pub(super) struct Style {
     pub(super) text: TextStyle,
     pub(super) muted: TextStyle,
     pub(super) stacked: Option<u16>,
+    pub(super) inline_width: u16,
 }
 
 pub(super) fn style() -> Style {
@@ -453,13 +456,30 @@ pub(super) fn style() -> Style {
             ..theme.body
         },
         stacked: None,
+        inline_width: CONTENT,
     }
 }
 
+pub(super) fn style_at(page: f64) -> Style {
+    let inline = if cfg!(target_os = "macos") {
+        inner_width(page).clamp(INLINE_WIDTH, f64::from(CONTENT))
+    } else {
+        f64::from(CONTENT)
+    };
+    Style {
+        stacked: stacked_width(page),
+        inline_width: inline.to_u16_saturating(),
+        ..style()
+    }
+}
+
+fn inner_width(page: f64) -> f64 {
+    page - 2. - 2. * f64::from(ROW_INSET)
+}
+
 pub(super) fn stacked_width(page: f64) -> Option<u16> {
-    let content = page - 2. - 2. * f64::from(ROW_INSET);
-    (cfg!(target_os = "macos") && content < INLINE_WIDTH)
-        .then(|| bruhs_models::num::ToIntSaturating::to_u16_saturating(content))
+    let content = inner_width(page);
+    (cfg!(target_os = "macos") && content < INLINE_WIDTH).then(|| content.to_u16_saturating())
 }
 
 pub(super) fn heading(key: Key, value: &str, style: TextStyle) -> View<Action> {
@@ -485,6 +505,11 @@ fn text(key: Key, value: &str, style: TextStyle, lines: u16) -> View<Action> {
 
 pub(super) fn stacked_lines(value: &str, content: u16) -> u16 {
     wrapped(value, content.saturating_sub(4) * 10 / STACKED_CHAR_TENTHS)
+}
+
+pub(super) fn title_lines(title: &str, s: &Style) -> u16 {
+    s.stacked
+        .map_or(1, |content| stacked_lines(title, content).max(1))
 }
 
 fn lines(value: &str, width: u16) -> u16 {
@@ -581,18 +606,17 @@ fn setting(
     (control_width, control_height): (u16, u16),
     s: &Style,
 ) -> (View<Action>, u16) {
-    let described = s.stacked.map_or_else(
-        || lines(description, TEXT_WIDTH),
-        |content| stacked_lines(description, content),
-    );
-    let text_height = LINE
+    let text_width = s.inline_width + 2 - GAP - control_width;
+    let described = stacked_lines(description, s.stacked.unwrap_or(text_width));
+    let titled = title_lines(title, s);
+    let text_height = LINE * titled
         + if described > 0 {
             TEXT_GAP + LINE * described
         } else {
             0
         };
     let inner = text_height.max(control_height);
-    let mut left = vec![text(key, title, s.title, 1)];
+    let mut left = vec![text(key, title, s.title, titled)];
     if described > 0 {
         left.push(spacer().height(TEXT_GAP));
         left.push(text(detail, description, s.muted, described));
@@ -627,7 +651,7 @@ fn setting(
     (
         row([
             spacer().width(TEXT_INSET),
-            vcenter(column(left).gap(0), text_height, inner).width(TEXT_WIDTH),
+            vcenter(column(left).gap(0), text_height, inner).width(text_width),
             spacer(),
             vcenter(control, control_height, inner).width(control_width),
             spacer().width(ROW_INSET),
@@ -706,10 +730,7 @@ impl Sidebar {
 
     pub(in crate::dock) fn voice_page(&self, width: f64) -> View<Action> {
         let voice = &self.dock.voice;
-        let s = Style {
-            stacked: stacked_width(width),
-            ..style()
-        };
+        let s = style_at(width);
         match voice.view_state() {
             Screen::Main => voice.main(self.dictate_rule().map(|(_, key)| key), &s),
             Screen::Pick(picker) => voice.picker_page(picker, &s),

@@ -178,3 +178,48 @@ fn notification_headings_keep_their_half_point_lines_above_the_cards() {
     assert_eq!(row.y, detail.y + 20. + 8. + 1. + 18.);
     assert_eq!(bounds("agent-notifications-title").height, 19.5);
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn narrow_notifications_keep_the_title_and_controls_inside_the_page() {
+    let mut ui = page();
+    let close = |ui: &Session<Sidebar>| ui.node("settings-close").unwrap().bounds;
+    let wide = ui.node(RESTORE).unwrap().bounds.width;
+    ui.resize(480., 700.);
+    let title = ui.node("dock-title").unwrap().bounds;
+    assert!(
+        title.width >= 13. * 8.06,
+        "the page title is cut to {} points",
+        title.width
+    );
+    let restore = ui.node(RESTORE).unwrap().bounds;
+    assert!(restore.width >= 28. && restore.width < wide);
+    assert!(restore.x >= title.x + title.width && restore.x + restore.width <= close(&ui).x);
+    assert_eq!(
+        spoken(&ui, RESTORE),
+        "Restore device defaults",
+        "the icon keeps its name"
+    );
+    let edge = close(&ui).x + close(&ui).width;
+    for key in [MODE, "settings-in-app-alerts-detail"] {
+        let bounds = ui.node(key).unwrap().bounds;
+        assert!(
+            bounds.x + bounds.width <= edge - 16.,
+            "{key} runs past its card: {bounds:?}"
+        );
+    }
+    let detail = ui.node("settings-in-app-alerts-detail").unwrap().bounds;
+    assert!(detail.height >= 40., "the detail is cut to one line");
+    let heading = "settings-thread-notifications-detail";
+    for (width, lines) in [(1280., 1.), (920., 2.), (700., 2.)] {
+        ui.resize(width, 700.);
+        let detail = ui.node(heading).unwrap().bounds;
+        assert_eq!(detail.height, 20. * lines, "the heading at {width}");
+    }
+    for (width, button) in [(640., restore.width), (767., restore.width), (800., wide)] {
+        ui.resize(width, 700.);
+        let shown = ui.node(RESTORE).unwrap().bounds.width;
+        assert_eq!(shown, button, "the restore button at {width}");
+        assert_eq!(ui.node(MODE).unwrap().bounds.width, 320.);
+    }
+}

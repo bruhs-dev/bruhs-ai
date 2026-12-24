@@ -88,7 +88,10 @@ fn compact_mac_lists_reach_both_edges_under_their_columns() {
         assert!(heading.y + heading.height <= list.y, "{heading:?} {list:?}");
     }
     ui.resize(420., 700.);
-    assert!(ui.node("task-column-title").is_none());
+    let list = ui.node("task-list").unwrap().bounds;
+    let due = ui.node("task-column-due").expect("a heading").bounds;
+    assert!((list.x + list.width - 420.).abs() < 1., "{list:?}");
+    assert!(due.y + due.height <= list.y, "{due:?} {list:?}");
 }
 
 #[test]
