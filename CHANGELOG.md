@@ -25,6 +25,8 @@ and [bruhs.ai/changelog](https://bruhs.ai/changelog) shows the same entries.
 
 - On Mac, text in Tasks is centered on its row, due dates line up under the priority bars, and the Review tabs, toolbar and filters have more even spacing. In a narrow Review panel, **Collapse all** becomes an icon so it always fits. Side-by-side diffs keep line numbers the same distance from the text on both sides.
 
+- On Mac, text in Settings and Tasks fields stays in place when you click into them, and labels, buttons and Keyboard shortcuts rows line up more closely. Pressing ⌘F again in Review search keeps your place in the matches.
+
 - On Mac, long task titles on the board end in an ellipsis when they are cut short, and Settings pages keep their layout while they load. You can open Secret providers before the vault finishes loading.
 
 - On Mac, the conversation scrollbar now follows the right edge of the chat pane. Messages and the composer stay centered at your chosen reading width.
