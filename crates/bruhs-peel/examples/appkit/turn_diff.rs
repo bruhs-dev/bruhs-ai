@@ -280,12 +280,16 @@ fn check(step: usize, attempts: usize) {
                     let at = patch.find(needle).expect("split source");
                     let glyph =
                         layout.glyphIndexForCharacterAtIndex(patch[..at].encode_utf16().count());
-                    layout
-                        .boundingRectForGlyphRange_inTextContainer(
-                            NSRange::new(glyph, 1),
-                            &container,
+                    layout.ensureLayoutForTextContainer(&container);
+                    // SAFETY: The glyph is laid out and no range is requested.
+                    let row = unsafe {
+                        layout.lineFragmentRectForGlyphAtIndex_effectiveRange(
+                            glyph,
+                            std::ptr::null_mut(),
                         )
-                        .origin
+                    };
+                    let x = row.origin.x + layout.locationForGlyphAtIndex(glyph).x;
+                    objc2_foundation::NSPoint::new(x, row.origin.y)
                 };
                 let left = position(if git { "-fn original" } else { "-old" });
                 let right = position(if git { "+fn changed" } else { "+historical" });
@@ -294,10 +298,10 @@ fn check(step: usize, attempts: usize) {
                 } else {
                     "review-split-turn.png"
                 });
+                let column = container.size().width / 2. - container.lineFragmentPadding();
                 assert!(
-                    (left.y - right.y).abs() < 2.
-                        && right.x - left.x > if option("--narrow") { 140. } else { 250. },
-                    "misaligned split cells {left:?} {right:?}"
+                    (left.y - right.y).abs() < 2. && (right.x - left.x - column).abs() < 1.,
+                    "misaligned split cells {left:?} {right:?} in {column} pt columns"
                 );
                 if !git {
                     press(&window, "panel-scope");
