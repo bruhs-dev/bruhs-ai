@@ -41,7 +41,7 @@ const CARD_PADDING: u16 = 8;
 const HALF: u16 = 28;
 const HALF_GAP: u16 = 4;
 const HALF_FRAME: u16 = 54;
-const HALF_CHAR_TENTHS: u16 = 74;
+const HALF_CHAR_HUNDREDTHS: u16 = 744;
 const MARK: u16 = 16;
 const CHECK: u16 = 12;
 const CARD_GAP: u16 = 8;
@@ -83,7 +83,7 @@ fn heading_style(label: String) -> ControlStyle {
 }
 
 fn half_min(label: &str) -> u16 {
-    HALF_FRAME + HALF_CHAR_TENTHS * u16::try_from(label.len()).unwrap_or(0) / 10
+    HALF_FRAME + (HALF_CHAR_HUNDREDTHS * u16::try_from(label.len()).unwrap_or(0)).div_ceil(100)
 }
 
 fn half_widths(card: u16, labels: [&str; 2]) -> [u16; 2] {
@@ -112,7 +112,7 @@ fn half_style(label: &str, selected: bool, width: u16, name: String) -> (Rgb, Co
         svg_size: Some(MARK),
         svg_spacing: 2,
         leading: true,
-        text_padding: Some((width.saturating_sub(content) / 2, 0)),
+        text_padding: Some((width.saturating_sub(content).div_ceil(2), 0)),
         accessory: selected.then(|| (parts::tinted(icons::CHECK, ink), CHECK)),
         border: Some(overlay(fill, Rgb::from_hex(palette.text[5]), 50)),
         radius: 6,

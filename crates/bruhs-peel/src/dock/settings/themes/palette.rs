@@ -52,49 +52,62 @@ fn send(event: Event) -> Action {
     act(Change::Palette(event))
 }
 
-const DOT: u16 = 1;
+const DOT: u16 = 2;
+const DOT_CORE: u16 = 1;
 const DOT_STEP: u16 = 5;
 const DOT_START: u16 = 4;
+const DOT_INSET: u16 = 1;
+const ADD_TITLE_LINE: f64 = 21.;
 
 fn dots(length: u16) -> (u16, u16) {
-    let count = length.saturating_sub(2 * DOT_START) / DOT_STEP + 1;
-    (count, count * DOT_STEP - (DOT_STEP - DOT))
+    let count = length.saturating_sub(DOT_START + 3).div_ceil(DOT_STEP);
+    (count, (count * DOT_STEP).saturating_sub(DOT_STEP - DOT))
 }
 
 fn dotted(width: u16, height: u16) -> View<Action> {
     let ink = Rgb::from_hex(appearance::prose().palette.text[5]);
-    let dot = || spacer().width(DOT).height(DOT).background(ink);
-    let inner = width - 3;
-    let edge = || {
-        let (count, length) = dots(inner);
-        let line = row((0..count).map(|_| dot())).gap(DOT_STEP - DOT);
-        row([spacer().width(2 + DOT_START), line.width(length), spacer()])
+    let dot = || {
+        let core = spacer().width(DOT_CORE).height(DOT_CORE).background(ink);
+        column([spacer().exact_height(f64::from(DOT - DOT_CORE) / 2.), core])
             .gap(0)
+            .center_items()
+            .width(DOT)
             .height(DOT)
     };
+    let edge = || {
+        let (count, length) = dots(width - 2 * DOT_INSET);
+        let line = row((0..count).map(|_| dot())).gap(DOT_STEP - DOT);
+        row([
+            spacer().width(DOT_INSET + DOT_START),
+            line.width(length),
+            spacer(),
+        ])
+        .gap(0)
+        .height(DOT)
+    };
+    let (count, length) = dots(height - 2 * DOT_INSET);
     let side = || {
-        let (count, length) = dots(height);
         column((0..count).map(|_| dot()))
             .gap(DOT_STEP - DOT)
             .width(DOT)
             .height(length)
     };
-    let (_, length) = dots(height);
     column([
+        spacer().height(DOT_INSET),
         edge(),
         spacer().height(DOT_START - DOT),
         row([
-            spacer().width(2),
+            spacer().width(DOT_INSET),
             side(),
             spacer(),
             side(),
-            spacer().width(1),
+            spacer().width(DOT_INSET),
         ])
         .gap(0)
         .height(length),
         spacer(),
         edge(),
-        spacer().height(1),
+        spacer().height(DOT_INSET),
     ])
     .gap(0)
 }
@@ -111,6 +124,7 @@ pub(super) fn add(width: u16, height: u16) -> View<Action> {
             svg_size: Some(18),
             svg_spacing: 4,
             svg_above_title: true,
+            line_height: Some(ADD_TITLE_LINE),
             text: TextStyle {
                 size: 14,
                 ..theme.body

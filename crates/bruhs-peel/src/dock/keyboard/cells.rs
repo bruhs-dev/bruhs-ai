@@ -1,5 +1,9 @@
 use super::*;
 
+fn floor_to_pixel(points: f64) -> f64 {
+    (points * 2.).floor() / 2.
+}
+
 fn line_height(item: &Item) -> u16 {
     SHORTCUT_ROW_HEIGHT
         + if item.detail.is_some() {
@@ -192,7 +196,12 @@ pub(super) fn command_shortcuts_cell(
         total.min(404)
     };
     let height = line_height(item);
-    let title_top = (height - LABEL_LINE) / 2;
+    let (title_line, title_box) = if cfg!(target_os = "macos") {
+        (TITLE_LINE, TITLE_LINE)
+    } else {
+        (f64::from(LABEL_LINE), 24.)
+    };
+    let title_top = floor_to_pixel((f64::from(height) - title_line) / 2.);
     let options = options_mark(
         Rgb::from_hex(appearance::prose().palette.text[3]),
         theme,
@@ -201,13 +210,14 @@ pub(super) fn command_shortcuts_cell(
     let line = row([
         spacer().width(ROW_LEADING_INSET),
         column([
-            spacer().height(title_top),
+            spacer().exact_height(title_top),
             label("action", item.label.as_ref())
                 .control_style(ControlStyle {
                     text: theme.body,
+                    line_height: cfg!(target_os = "macos").then_some(TITLE_LINE),
                     ..Default::default()
                 })
-                .height(24),
+                .exact_height(title_box),
         ])
         .gap(0),
         column([

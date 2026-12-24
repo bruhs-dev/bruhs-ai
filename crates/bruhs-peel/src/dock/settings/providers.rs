@@ -23,15 +23,15 @@ const CARD_RADIUS: u16 = 14;
 const LIST_WIDTH: u16 = 220;
 const LIST_HEIGHT: u16 = 270;
 const DETAIL_HEIGHT: u16 = 89;
-const ITEM_HEIGHT: u16 = 38;
-const ITEM_GAP: u16 = 5;
+const ITEM_HEIGHT: u16 = 39;
+const ITEM_GAP: u16 = 4;
 const INSET: u16 = 8;
 const DETAIL_INSET: u16 = 16;
 const HEADING_LINE: u16 = 28;
 const FACTS_LINE: u16 = 20;
 const SWITCH_ROW: u16 = 42;
 const SWITCH_LINE: u16 = 32;
-const SWITCH_TEXT_LINE: u16 = 17;
+const SWITCH_TEXT_LINE: u16 = 18;
 const SWITCH_INSET: u16 = 15;
 const SWITCH_TRAIL: u16 = 1;
 const ADVANCED_ROW: u16 = 40;
@@ -442,17 +442,16 @@ impl Runtimes {
                 .focus_group(GROUP)
                 .control_style(ControlStyle {
                     text: TextStyle {
-                        font: appearance::medium(),
                         size: 14,
                         foreground: Some(ink(0)),
-                        ..theme.body
+                        ..appearance::small_action()
                     },
                     leading: true,
                     svg: Some(muted_mark(provider, ink(0))),
                     preserve_svg_color: true,
                     svg_size: Some(ICON),
                     svg_spacing: 10,
-                    text_padding: Some((10, 0)),
+                    text_padding: Some((9, 0)),
                     accessibility_label: Some(spoken),
                     ..Default::default()
                 });
@@ -520,6 +519,7 @@ impl Runtimes {
                         foreground: theme.heading.foreground,
                         ..theme.body
                     },
+                    line_height: Some(f64::from(SWITCH_TEXT_LINE)),
                     ..Default::default()
                 })
                 .height(SWITCH_TEXT_LINE);
@@ -582,7 +582,7 @@ impl Runtimes {
             .height(32)
             .width(96)
             .control_style(ControlStyle {
-                text_padding: Some((10, 8)),
+                text_padding: Some((appearance::FIELD_TEXT_INSET, 8)),
                 ..appearance::field_style(false, Some(fill))
             });
             let narrow = width < 520.;
