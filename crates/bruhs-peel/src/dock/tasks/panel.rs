@@ -22,8 +22,9 @@ const CHIP_GAP: u16 = 6;
 const DESCRIPTION_HEIGHT: u16 = 118;
 const DESCRIPTION_LINE: f64 = 20.;
 const PLANNING_GAP: u16 = 12;
-const PLANNING_HEADING_DROP: u16 = 2;
-const SMALL_CHAR_WIDTH: f64 = 7.57;
+const PLANNING_HEADING: u16 = 18;
+const PLANNING_HEADING_DROP: u16 = if cfg!(target_os = "macos") { 0 } else { 2 };
+const SMALL_CHAR_WIDTH: f64 = 12. * 1283. / 2000.;
 const CHIP_INSET: u16 = 11;
 const LABEL_INSET: u16 = if cfg!(target_os = "macos") { 0 } else { 3 };
 const SELECT_INSET: u16 = 8;
@@ -148,11 +149,11 @@ fn priority_text(priority: Priority) -> String {
 
 fn glyph_metrics(status: Status) -> (u16, u16, f64) {
     match status {
-        Status::Backlog => (14, 2, 19.),
-        Status::Todo => (16, 1, 19.3),
+        Status::Backlog => (14, 2, 18.1),
+        Status::Todo => (16, 1, 19.2),
         Status::InProgress => (14, 2, 18.3),
-        Status::Done => (12, 0, 14.3),
-        Status::Canceled => (13, 0, 15.5),
+        Status::Done => (12, 0, 14.2),
+        Status::Canceled => (13, 0, 15.4),
     }
 }
 
@@ -723,21 +724,20 @@ fn planning(
         |key, (name, example): (&str, &str), value: Option<&str>, change: fn(String) -> Action| {
             let mut style = appearance::field_style(false, Some(tones.surface));
             style.text.font = prose.code;
-            style.text_padding = Some((10, CONTROL / 2));
+            style.text_padding = Some((appearance::FIELD_TEXT_INSET, CONTROL / 2));
             style.accessibility_label = Some(name.to_owned());
             input(key, example, value.unwrap_or_default(), change).control_style(style)
         };
-    let heading = label("task-planning-label", "Planning")
-        .height(18)
-        .control_style(ControlStyle {
-            text: TextStyle {
-                font: appearance::medium(),
-                size: 12,
-                foreground: Some(Rgb::from_hex(prose.palette.text[1])),
-                ..prose.body
-            },
-            ..Default::default()
-        });
+    let heading = label("task-planning-label", "Planning").control_style(ControlStyle {
+        text: TextStyle {
+            font: appearance::medium(),
+            size: 12,
+            foreground: Some(Rgb::from_hex(prose.palette.text[1])),
+            ..prose.body
+        },
+        line_height: cfg!(target_os = "macos").then_some(f64::from(PLANNING_HEADING)),
+        ..Default::default()
+    });
     let pair = LABEL_HEIGHT + FIELD_GAP + CONTROL;
     let dependencies = select(
         "task-dependencies",
@@ -771,10 +771,10 @@ fn planning(
         inset(line(tones.ring)).height(1),
         column([
             spacer().height(PLANNING_HEADING_DROP),
-            heading.height(18 - PLANNING_HEADING_DROP),
+            heading.height(PLANNING_HEADING - PLANNING_HEADING_DROP),
         ])
         .gap(0)
-        .height(18),
+        .height(PLANNING_HEADING),
         inset(
             row([
                 ghost(
