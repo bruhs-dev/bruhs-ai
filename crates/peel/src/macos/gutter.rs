@@ -6,7 +6,7 @@ use objc2_app_kit::{
     NSAttributedStringNSStringDrawing, NSAutoresizingMaskOptions, NSBackgroundColorAttributeName,
     NSBaselineOffsetAttributeName, NSBezierPath, NSColor, NSFontAttributeName,
     NSForegroundColorAttributeName, NSKernAttributeName, NSMutableParagraphStyle, NSParagraphStyle,
-    NSParagraphStyleAttributeName, NSTextStorage, NSTextView, NSView,
+    NSParagraphStyleAttributeName, NSTextContainer, NSTextStorage, NSTextView, NSView,
 };
 use objc2_foundation::{
     NSMutableAttributedString, NSNumber, NSPoint, NSRange, NSRect, NSSize, NSString,
@@ -399,9 +399,7 @@ impl Gutter {
             let y = origin.y + baseline - layout.defaultBaselineOffsetForFont(&face);
             let mut right = origin.x - 8.;
             let values = if let Some(side) = line.side {
-                if side == 1 {
-                    right += container.size().width / 2.;
-                }
+                right += cell_offset(&container, side);
                 [line.columns[side], None]
             } else {
                 line.columns
@@ -423,6 +421,14 @@ impl Gutter {
                 text.drawAtPoint(NSPoint::new(x, y));
             }
         }
+    }
+}
+
+fn cell_offset(container: &NSTextContainer, side: usize) -> f64 {
+    if side == 0 {
+        0.
+    } else {
+        container.size().width / 2. - container.lineFragmentPadding()
     }
 }
 
@@ -540,3 +546,6 @@ fn paired_layout(storage: &NSTextStorage, numbers: &LineNumbers, paragraph: &NSP
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

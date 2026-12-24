@@ -23,7 +23,7 @@ and [bruhs.ai/changelog](https://bruhs.ai/changelog) shows the same entries.
 
 - On Mac, an opened edit now fills its card from edge to edge, and its lines wrap at the same place as other tool output.
 
-- On Mac, text in Tasks is centered on its row, due dates line up under the priority bars, and the Review tabs, toolbar and filters have more even spacing. In a narrow Review panel, **Collapse all** becomes an icon so it always fits.
+- On Mac, text in Tasks is centered on its row, due dates line up under the priority bars, and the Review tabs, toolbar and filters have more even spacing. In a narrow Review panel, **Collapse all** becomes an icon so it always fits. Side-by-side diffs keep line numbers the same distance from the text on both sides.
 
 - On Mac, long task titles on the board end in an ellipsis when they are cut short, and Settings pages keep their layout while they load. You can open Secret providers before the vault finishes loading.
 
