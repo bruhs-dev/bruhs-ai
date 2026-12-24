@@ -172,3 +172,60 @@ fn streaming_edits_and_resizing_agree_with_a_full_layout() {
         assert_eq!(live.lines(), full(&edited, room + extra), "after resizing");
     }
 }
+
+fn stored(text: &str, style: TextStyle) -> Retained<NSTextStorage> {
+    let mut body = TextBuffer::default();
+    body.push_styled(text, style);
+    let storage = NSTextStorage::new();
+    crate::macos::apple_text::update(&storage, &body.snapshot(), None, None);
+    storage
+}
+
+#[test]
+fn counting_fixed_pitch_characters_agrees_with_typesetting_them() {
+    let text = "let a = b => c != d; fn main() -> i32 { 0 } // office fluffy ";
+    let all = NSRange::new(0, text.len());
+    for size in [11, 12, 13, 14, 17] {
+        let storage = stored(text, TextStyle { size, ..style() });
+        let counted = width::counted(&storage, all, text).expect("fixed-pitch text");
+        let typeset = crate::macos::decoration::advance(&storage, all);
+        assert!(
+            (counted - typeset).abs() < 1e-6,
+            "{counted} is not {typeset}"
+        );
+        let part = NSRange::new(4, 20);
+        let counted = width::counted(&storage, part, &text[4..24]).expect("part");
+        let typeset = crate::macos::decoration::advance(&storage, part);
+        assert!(
+            (counted - typeset).abs() < 1e-6,
+            "{counted} is not {typeset}"
+        );
+    }
+}
+
+#[test]
+fn only_plain_fixed_pitch_text_is_measured_by_counting() {
+    let words = "alpha beta ";
+    let all = NSRange::new(0, words.len());
+    let system = TextStyle {
+        font: crate::Font::System,
+        ..style()
+    };
+    assert_eq!(width::counted(&stored(words, system), all, words), None);
+    let accented = "caf\u{e9} \u{1f34a} ";
+    let units = NSRange::new(0, accented.encode_utf16().count());
+    assert_eq!(
+        width::counted(&stored(accented, style()), units, accented),
+        None
+    );
+    let spaced = stored(words, style());
+    // SAFETY: AppKit defines the kern attribute as a number, on a range inside the storage.
+    unsafe {
+        spaced.addAttribute_value_range(
+            objc2_app_kit::NSKernAttributeName,
+            &NSNumber::new_f64(4.),
+            NSRange::new(3, 1),
+        );
+    }
+    assert_eq!(width::counted(&spaced, all, words), None);
+}
