@@ -136,6 +136,38 @@ fn panel_turn_diff_find_cycles_folded_files_without_marking_them() {
 }
 
 #[test]
+fn panel_turn_diff_find_again_keeps_the_current_match() {
+    let (mut ui, log) = window();
+    send(&mut ui, "Review");
+    deliver(
+        &mut ui,
+        &log,
+        [
+            edit("a", "src/lib.rs", "old", "orange orange orange"),
+            output("a", false),
+            Event::Done,
+        ],
+    );
+    assert!(open_latest(&mut ui));
+    let _ = patch(&mut ui);
+    let find = peel::Shortcut::character('f', false, false);
+    assert!(ui.shortcut(find, Some("panel-review")));
+    assert!(ui.input("panel-find", Input::Edit("orange".into())));
+    assert!(ui.input("panel-find-next", Input::Activate));
+    let count = |ui: &Session<Sidebar>| {
+        ui.node("panel-find-count")
+            .unwrap()
+            .control
+            .name()
+            .to_string()
+    };
+    assert_eq!(count(&ui), "2 of 3");
+    assert!(ui.shortcut(find, Some("panel-find")));
+    assert_eq!(ui.take_focus(), Some("panel-find"));
+    assert_eq!(count(&ui), "2 of 3", "Find lost its place");
+}
+
+#[test]
 fn panel_turn_diff_find_keeps_the_keyboard_review_target() {
     let (mut ui, log) = window();
     send(&mut ui, "Review");
