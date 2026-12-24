@@ -205,7 +205,7 @@ pub(in crate::dock) fn month_grid(
 }
 
 impl Picker {
-    pub(super) fn dialog(&self, bounds: Rect, docked: bool) -> Dialog<Action> {
+    pub(super) fn dialog(&self, bounds: Rect, panel: Option<u16>) -> Dialog<Action> {
         let dismiss = command(Command::Close);
         let (grid, height) = month_grid(
             self.month,
@@ -215,16 +215,16 @@ impl Picker {
             |day| command(Command::Pick(day)),
         );
         let height = f64::from(height);
-        let anchor = match (self.target, self.anchor) {
-            (Target::Detail(_), Some(trigger)) if docked => {
-                let field = panel::due_field(trigger);
+        let anchor = match (self.target, self.anchor, panel) {
+            (Target::Detail(_), Some(trigger), Some(width)) => {
+                let field = panel::due_field(trigger, width);
                 Rect {
                     x: field.x + field.width - WIDTH,
                     ..field
                 }
             }
-            (_, Some(anchor)) => anchor,
-            (_, None) => Rect {
+            (_, Some(anchor), _) => anchor,
+            (_, None, _) => Rect {
                 x: bounds.x + (bounds.width - WIDTH) / 2.,
                 y: bounds.y + (bounds.height - height) / 2. - 4.,
                 ..Default::default()

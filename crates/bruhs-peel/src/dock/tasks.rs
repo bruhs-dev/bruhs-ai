@@ -196,6 +196,7 @@ pub(crate) struct Board {
     selected: Option<u64>,
     pub(crate) handoff: handoff::Handoff,
     handoff_room: bool,
+    panel_width: u16,
     handoff_fit: Option<(u64, u64, f64)>,
 }
 

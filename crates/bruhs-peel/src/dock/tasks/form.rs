@@ -84,7 +84,7 @@ impl Board {
             return Some(self.mode_dialog(revision, anchor, bounds));
         }
         if let Some(picker) = &self.date {
-            return Some(picker.dialog(bounds, self.docked));
+            return Some(picker.dialog(bounds, self.docked.then_some(self.panel_width)));
         }
         if let Some(c) = &self.confirmation {
             return Some(c.dialog(bounds));
