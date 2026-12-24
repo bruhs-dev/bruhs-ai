@@ -79,6 +79,15 @@ impl Tool {
 fn panel_button(key: &'static str, text: &str, event: Event) -> View<Action> {
     button(key, text, Action::Panel(event)).height(28)
 }
+fn selection() -> Rgb {
+    let theme = appearance::theme();
+    if cfg!(target_os = "macos") {
+        let accent = Rgb::from_hex(appearance::prose().palette.accent[4]);
+        appearance::overlay(theme.window, accent, 24)
+    } else {
+        theme.selection
+    }
+}
 impl Panel {
     pub(super) fn resize(&mut self, event: peel::DividerEvent) -> bool {
         use peel::DividerEvent::*;

@@ -30,13 +30,24 @@ impl Tool {
     fn group_width(self) -> u16 {
         match self {
             Self::File | Self::Pull => 144,
-            Self::Terminal => 113,
-            Self::Preview => 106,
-            Self::Tasks => 90,
-            Self::Files => 90,
-            Self::Diff => 82,
+            Self::Terminal => 116,
+            Self::Preview => 109,
+            Self::Tasks => 93,
+            Self::Files => 93,
+            Self::Diff => 85,
             Self::Launcher => unreachable!(),
         }
+    }
+}
+
+fn strip_icon() -> ControlStyle {
+    ControlStyle {
+        text: TextStyle {
+            foreground: Some(Rgb::from_hex(appearance::prose().palette.text[3])),
+            ..appearance::small_label()
+        },
+        return_activates: true,
+        ..Default::default()
     }
 }
 
@@ -70,8 +81,8 @@ impl Panel {
                     },
                     svg: (!compact).then(|| tool.icon()),
                     svg_size: Some(12),
-                    svg_spacing: 4,
-                    text_padding: Some((4, 0)),
+                    svg_spacing: 2,
+                    text_padding: Some((if compact { 4 } else { 9 }, 0)),
                     leading: true,
                     accessibility_label: Some(name),
                     return_activates: true,
@@ -91,9 +102,7 @@ impl Panel {
         .gap(0)
         .center_items();
         if active {
-            group
-                .background(appearance::theme().selection)
-                .corner_radius(4)
+            group.background(selection()).corner_radius(4)
         } else {
             group
         }
@@ -169,10 +178,7 @@ impl Panel {
             bar.push(
                 panel_button("panel-add", "Add panel tab", Event::Add)
                     .height(BUTTON)
-                    .control_style(ControlStyle {
-                        return_activates: true,
-                        ..Default::default()
-                    })
+                    .control_style(strip_icon())
                     .icon(appearance::icon(icons::PLUS, "").bytes)
                     .width(BUTTON),
             );
@@ -181,10 +187,7 @@ impl Panel {
         bar.push(
             panel_button("panel-close", "Close panel", Event::Close)
                 .height(BUTTON)
-                .control_style(ControlStyle {
-                    return_activates: true,
-                    ..Default::default()
-                })
+                .control_style(strip_icon())
                 .icon(appearance::icon(icons::CLOSE, "").bytes)
                 .width(BUTTON),
         );

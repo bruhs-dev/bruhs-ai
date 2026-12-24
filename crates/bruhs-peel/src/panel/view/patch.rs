@@ -1,10 +1,72 @@
-use super::panel_button;
+use super::{panel_button, selection};
 use crate::{
     appearance, icons,
     panel::{review::Find, Action, Event, Panel},
 };
+use bruhs_models::logic::review::DiffReviewFilter;
+use bruhs_models::num::ToIntSaturating;
 use peel::{column, label, list_box, row, spacer, ControlStyle, Item, Rgb, TextStyle, View};
+use std::cell::RefCell;
 
+pub(super) struct ReviewBar {
+    pub chip_padding: u16,
+    pub gap: u16,
+    pub fold_text: bool,
+    pub trailing: u16,
+}
+
+pub(super) fn review_bar_fit(width: u16, viewed: &str, fold: &str) -> ReviewBar {
+    let bar = |chip_padding, gap, fold_text, trailing| ReviewBar {
+        chip_padding,
+        gap,
+        fold_text,
+        trailing,
+    };
+    let fits = |bar: &ReviewBar| {
+        let chips: u16 = FILTERS
+            .iter()
+            .map(|(_, filter)| chip_width(filter.label(), bar.chip_padding) + bar.gap)
+            .sum();
+        let action = if bar.fold_text {
+            chip_width(fold, CHIP_PADDING)
+        } else {
+            FOLD_ICON
+        };
+        let end = viewed_width(viewed) + VIEWED_GAP + action + bar.trailing;
+        EDGE + INSET + chips + end <= width
+    };
+    [
+        bar(CHIP_PADDING, 4, true, INSET),
+        bar(CHIP_PADDING, 4, false, 7),
+    ]
+    .into_iter()
+    .find(fits)
+    .unwrap_or_else(|| bar(11, 2, false, INSET))
+}
+
+const FILTERS: [(peel::Key, DiffReviewFilter); 4] = [
+    ("panel-all", DiffReviewFilter::All),
+    ("panel-code", DiffReviewFilter::Code),
+    ("panel-tests", DiffReviewFilter::Tests),
+    ("panel-docs", DiffReviewFilter::Docs),
+];
+
+fn chip_width(caption: &str, padding: u16) -> u16 {
+    mono_width(caption.chars().count(), 75) + padding
+}
+
+fn viewed_width(caption: &str) -> u16 {
+    mono_width(caption.chars().count(), 75) + 2
+}
+
+const EDGE: u16 = 1;
+const LABEL_INSET: u16 = 2;
+const CHIP_PADDING: u16 = 18;
+const FOLD_ICON: u16 = 26;
+const VIEWED_GAP: u16 = 3;
+const TOOLBAR_GAP: u16 = 8;
+const TOOLBAR_ICON: u16 = 28;
+const FILE_LINE: u16 = 18;
 const TOOLBAR: u16 = 35;
 const REVIEW_BAR: u16 = 31;
 const INSET: u16 = 12;
@@ -99,6 +161,27 @@ fn mono_width(chars: usize, tenths: u16) -> u16 {
     chars.saturating_mul(tenths).saturating_add(5) / 10
 }
 
+fn small_text_width(chars: u32) -> u16 {
+    ((f64::from(chars) * 7.75).round()).to_u16_saturating()
+}
+
+fn chevron(ink: Rgb) -> &'static [u8] {
+    thread_local! {
+        static MARKS: RefCell<Vec<(Rgb, &'static [u8])>> = const { RefCell::new(Vec::new()) };
+    }
+    MARKS.with_borrow_mut(|cache| {
+        if let Some(&(_, bytes)) = cache.iter().find(|(color, _)| *color == ink) {
+            return bytes;
+        }
+        let Rgb(r, g, b) = ink;
+        let source = String::from_utf8_lossy(appearance::icon(icons::CHEVRON_DOWN, "").bytes);
+        let svg = source.replace("currentColor", &format!("#{r:02x}{g:02x}{b:02x}"));
+        let bytes: &'static [u8] = Box::leak(svg.into_bytes().into_boxed_slice());
+        cache.push((ink, bytes));
+        bytes
+    })
+}
+
 fn rule(percent: u8) -> View<Action> {
     spacer().height(1).background(appearance::overlay(
         appearance::theme().window,
@@ -145,7 +228,7 @@ fn counts<A>(
     keys: [peel::Key; 2],
     totals: &str,
     style: fn(Rgb) -> TextStyle,
-    gap: u16,
+    (gap, line_height): (u16, Option<f64>),
 ) -> View<A> {
     let (plus, minus) = totals.split_once(' ').unwrap_or((totals, ""));
     let part = |key, caption: &str, color| {
@@ -155,6 +238,7 @@ fn counts<A>(
             .control_style(ControlStyle {
                 text: style(color),
                 trailing: true,
+                line_height,
                 ..Default::default()
             })
     };
@@ -184,8 +268,7 @@ fn icon_button(
         })
         .icon(appearance::icon(path, "").bytes);
     if active {
-        view.background(appearance::theme().selection)
-            .corner_radius(8)
+        view.background(selection()).corner_radius(8)
     } else {
         view
     }
@@ -205,10 +288,13 @@ pub(in crate::panel) fn file_cell(item: &Item, colors: Colors) -> View<()> {
         _ => tone(bruhs_ui::tokens::DURIAN_400_DARK, 0x7f5707),
     };
     let cell = |key, caption: &str, style: TextStyle, width: Option<u16>| {
-        let view = label(key, caption).height(18).control_style(ControlStyle {
-            text: style,
-            ..Default::default()
-        });
+        let view = label(key, caption)
+            .height(FILE_LINE)
+            .control_style(ControlStyle {
+                text: style,
+                line_height: Some(f64::from(FILE_LINE)),
+                ..Default::default()
+            });
         match width {
             Some(width) => view.width(width),
             None => view,
@@ -253,16 +339,23 @@ pub(in crate::panel) fn file_cell(item: &Item, colors: Colors) -> View<()> {
             ["panel-file-added", "panel-file-removed"],
             totals,
             neon,
-            4,
+            (4, Some(f64::from(FILE_LINE))),
         ));
     }
-    row(parts).gap(8).padding_xy(2, 0).center_items()
+    row([
+        spacer().width(2),
+        row(parts).gap(8).center_items(),
+        spacer().width(1),
+    ])
+    .gap(0)
+    .center_items()
 }
 
 impl Panel {
     fn scope_chip(&self, reserved: u16) -> View<Action> {
         let chars = self.review.label.chars().take(60).count();
-        let width = (mono_width(chars, 77) + 34)
+        let chars = u32::try_from(chars).unwrap_or(u32::MAX);
+        let width = (small_text_width(chars) + 34)
             .min(256)
             .min(self.width.saturating_sub(reserved));
         panel_button("panel-scope", &self.review.label, Event::Scopes)
@@ -272,7 +365,8 @@ impl Panel {
                 text: tracked(ink(0)),
                 leading: true,
                 text_padding: Some((9, 0)),
-                accessory: Some((appearance::icon(icons::CHEVRON_DOWN, "").bytes, 12)),
+                accessory: Some((chevron(ink(3)), 12)),
+                preserve_svg_color: true,
                 ..Default::default()
             })
             .background(Rgb::from_hex(appearance::prose().palette.surface[2]))
@@ -280,23 +374,25 @@ impl Panel {
     }
 
     fn diff_toolbar(&self, totals: bool) -> View<Action> {
-        let gap = if self.width < 496 { 4 } else { 8 };
+        let whitespace_gap = if self.width < 496 { 4 } else { TOOLBAR_GAP };
         let counts_width = if totals {
             mono_width(self.changes.totals.chars().count().saturating_sub(1), 77) + 10
         } else {
             0
         };
-        let reserved = 2 * INSET + 3 * 28 + 5 * gap + counts_width;
+        let reserved =
+            EDGE + 2 * INSET + 3 * TOOLBAR_ICON + 2 * TOOLBAR_GAP + whitespace_gap + counts_width;
         let mut items = vec![self.scope_chip(reserved)];
         if totals {
             let totals = &self.changes.totals;
+            items.push(spacer().width(TOOLBAR_GAP - LABEL_INSET));
             items.push(lowered(
                 counts(
                     self.diff_colors(),
                     ["panel-note", "panel-note-removed"],
                     totals,
                     tracked,
-                    6,
+                    (6, None),
                 ),
                 counts_width,
             ));
@@ -308,19 +404,18 @@ impl Panel {
             "Hide whitespace changes"
         };
         let mut whitespace = panel_button("panel-whitespace", "¶", Event::Whitespace)
-            .height(28)
-            .width(28)
+            .height(TOOLBAR_ICON)
+            .width(TOOLBAR_ICON)
             .control_style(ControlStyle {
                 text: tracked(ink(3)),
                 accessibility_label: Some(title.into()),
                 ..Default::default()
             });
         if self.hide_whitespace {
-            whitespace = whitespace
-                .background(appearance::theme().selection)
-                .corner_radius(8);
+            whitespace = whitespace.background(selection()).corner_radius(8);
         }
         items.push(whitespace);
+        items.push(spacer().width(whitespace_gap));
         items.push(icon_button(
             "panel-wrap",
             if self.unwrapped { "Wrap" } else { "Unwrap" },
@@ -333,6 +428,7 @@ impl Panel {
             icons::WRAP_TEXT,
             !self.unwrapped,
         ));
+        items.push(spacer().width(TOOLBAR_GAP));
         items.push(icon_button(
             "panel-refresh",
             "Refresh",
@@ -344,31 +440,11 @@ impl Panel {
         row(items)
             .height(TOOLBAR)
             .padding_xy(INSET, 0)
-            .gap(gap)
+            .gap(0)
             .center_items()
     }
 
     fn review_bar(&self) -> View<Action> {
-        use bruhs_models::logic::review::DiffReviewFilter as Filter;
-        let theme = appearance::theme();
-        let compact = self.width < 496;
-        let chip = |key, filter: Filter| {
-            let active = filter == self.changes.filter;
-            let caption = filter.label();
-            let view = panel_button(key, caption, Event::Filter(filter))
-                .toggled(active)
-                .height(24)
-                .width(mono_width(caption.chars().count(), 75) + if compact { 11 } else { 18 })
-                .control_style(ControlStyle {
-                    text: argon(ink(if active { 0 } else { 3 })),
-                    ..Default::default()
-                });
-            if active {
-                view.background(theme.selection).corner_radius(8)
-            } else {
-                view
-            }
-        };
         let n = self.rows.items().len();
         let viewed = format!("{} of {n} viewed", self.changes.viewed);
         let fold = if self.changes.expand {
@@ -376,43 +452,60 @@ impl Panel {
         } else {
             "Collapse all"
         };
-        let mut items = vec![
-            chip("panel-all", Filter::All),
-            chip("panel-code", Filter::Code),
-            chip("panel-tests", Filter::Tests),
-            chip("panel-docs", Filter::Docs),
-            spacer(),
-        ];
-        if n > 0 {
-            items.push(text(
-                "panel-viewed",
-                &viewed,
-                argon(ink(3)),
-                mono_width(viewed.chars().count(), 75),
-            ));
+        let fit = review_bar_fit(self.width, &viewed, fold);
+        let chip = |(key, filter): (peel::Key, DiffReviewFilter)| {
+            let active = filter == self.changes.filter;
+            let caption = filter.label();
+            let view = panel_button(key, caption, Event::Filter(filter))
+                .toggled(active)
+                .height(24)
+                .width(chip_width(caption, fit.chip_padding))
+                .control_style(ControlStyle {
+                    text: argon(ink(if active { 0 } else { 3 })),
+                    ..Default::default()
+                });
+            if active {
+                view.background(selection()).corner_radius(8)
+            } else {
+                view
+            }
+        };
+        let mut items = vec![spacer().width(INSET - fit.gap)];
+        items.extend(FILTERS.map(chip));
+        if n == 0 {
+            items.push(spacer());
+        } else {
             let button = panel_button("panel-fold", fold, Event::FoldAll)
                 .height(24)
                 .control_style(ControlStyle {
                     text: argon(ink(3)),
-                    accessibility_label: compact.then(|| fold.into()),
+                    accessibility_label: (!fit.fold_text).then(|| fold.into()),
                     ..Default::default()
                 });
-            items.push(if compact {
+            let (button, width) = if fit.fold_text {
+                (button, chip_width(fold, CHIP_PADDING))
+            } else {
                 let icon = if self.changes.expand {
                     icons::CHEVRON_RIGHT
                 } else {
                     icons::CHEVRON_DOWN
                 };
-                button.icon(appearance::icon(icon, "").bytes).width(26)
-            } else {
-                button.width(mono_width(fold.chars().count(), 75) + 18)
-            });
+                (button.icon(appearance::icon(icon, "").bytes), FOLD_ICON)
+            };
+            let count = viewed_width(&viewed);
+            items.push(
+                row([
+                    spacer(),
+                    text("panel-viewed", &viewed, argon(ink(3)), count - 2),
+                    spacer().width(VIEWED_GAP),
+                    button.width(width),
+                    spacer().width(fit.trailing),
+                ])
+                .gap(0)
+                .center_items(),
+            );
         }
-        row(items)
-            .height(REVIEW_BAR)
-            .padding_xy(INSET, 0)
-            .gap(if compact { 2 } else { 4 })
-            .center_items()
+        row(items).height(REVIEW_BAR).gap(fit.gap).center_items()
     }
 
     fn wide_find_bar(&self, body: &mut Vec<View<Action>>) {
