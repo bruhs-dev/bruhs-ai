@@ -802,6 +802,7 @@ mod mac {
                     .is_some_and(|w| w.title().to_string() == "Peel checks")
             };
             if ready {
+                super::window_image::match_color_space(&test_window());
                 run();
             } else if Instant::now() >= deadline {
                 eprintln!("Peel checks did not become the key window within five seconds");

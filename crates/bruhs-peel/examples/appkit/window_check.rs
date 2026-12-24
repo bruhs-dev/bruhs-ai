@@ -156,7 +156,12 @@ fn check(folder: &Path) {
     };
     let controls = visible();
     assert!(window.makeFirstResponder(None));
+    let started = window.colorSpace();
     Shot::take(&content, &folder.join("first.png"));
+    assert!(
+        started == window.colorSpace(),
+        "text drawn before the first capture keeps the display's colors"
+    );
     super::window_image::redraw_for_new_color_space(&content);
     Shot::take(&content, &folder.join("redrawn.png"));
     let saved = |name: &str| std::fs::read(folder.join(format!("{name}.png"))).expect("capture");

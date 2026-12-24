@@ -217,15 +217,22 @@ pub(super) fn redraw_for_new_color_space(view: &NSView) {
     }
 }
 
-fn prepare(window: &NSWindow) -> Reply<()> {
-    let content = window.contentView().ok_or("the window has no content")?;
-    if std::env::args_os().any(|arg| arg == "--srgb") {
-        let srgb = NSColorSpace::sRGBColorSpace();
-        if window.colorSpace().as_deref() != Some(&*srgb) {
-            window.setColorSpace(Some(&srgb));
+pub(super) fn match_color_space(window: &NSWindow) {
+    let srgb = NSColorSpace::sRGBColorSpace();
+    if requested()
+        && std::env::args_os().any(|arg| arg == "--srgb")
+        && window.colorSpace().as_deref() != Some(&*srgb)
+    {
+        window.setColorSpace(Some(&srgb));
+        if let Some(content) = window.contentView() {
             redraw_for_new_color_space(&content);
         }
     }
+}
+
+fn prepare(window: &NSWindow) -> Reply<()> {
+    let content = window.contentView().ok_or("the window has no content")?;
+    match_color_space(window);
     let pixels = content.convertSizeToBacking(content.frame().size);
     CAMERA.with_borrow_mut(|camera| {
         let same = |held: &Camera| held.window == window.windowNumber() && held.pixels == pixels;

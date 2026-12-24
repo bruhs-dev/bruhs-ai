@@ -1320,8 +1320,9 @@ Recording permission and the window can stay behind others. It needs macOS 14.4.
   that the window's round corners cut off come from AppKit's in-process drawing.
 - Layer animations are held at their resting value, so a pulsing status looks the same in
   every run. Focus rings show, as they do on screen.
-- With `--srgb` the window itself is switched to sRGB and every view is drawn again. Views
-  that keep what they drew for the display's space come out dithered by one level.
+- With `--srgb` the window itself is switched to sRGB before the scene starts, and every view
+  is drawn again. A later switch leaves text drawn just before it in the display's colors.
+  Views that keep what they drew for the display's space come out dithered by one level.
 - Menus and tooltips that open in windows of their own are left out, as before.
 - The window has to stay unchanged for a quarter of a second, so a closing menu has faded.
   The live chat states wait for two equal pictures only, because they are compared at a
