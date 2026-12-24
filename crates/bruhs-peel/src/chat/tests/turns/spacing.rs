@@ -144,7 +144,7 @@ fn an_opened_edit_shows_its_changed_lines_in_one_card() {
     let open = opened("Edit", input, "File updated.", "Edited src/fruit.rs");
     assert!(
         open.text()
-            .contains("src/fruit.rs  +1 -1\n\n  let a = 1;\n- let b = 2;\n+ let b = 3;"),
+            .contains("src/fruit.rs\t+1 -1\n\n  let a = 1;\n- let b = 2;\n+ let b = 3;"),
         "opened edit has no diff: {:?}",
         open.text()
     );

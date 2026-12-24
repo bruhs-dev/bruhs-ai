@@ -1,7 +1,8 @@
 use super::mac::{control, draft, enter, find_control, press, send_key, test_window};
 use dispatch2::{DispatchQueue, DispatchTime};
+use objc2::rc::Retained;
 use objc2_app_kit::*;
-use objc2_foundation::{NSRange, NSString};
+use objc2_foundation::{NSPoint, NSRange, NSString};
 
 pub fn run(capture: bool) -> std::io::Result<()> {
     let root = bruhs_os::temp::tempdir()?;
@@ -114,6 +115,46 @@ fn click_reply(window: &NSWindow, needle: &str) {
     }
 }
 
+fn card_button(doc: &NSTextView, name: &str, lead: f64) -> Retained<NSButton> {
+    let button = doc
+        .subviews()
+        .iter()
+        .filter_map(|view| view.downcast::<NSButton>().ok())
+        .find(|button| {
+            NSAccessibility::accessibilityLabel(&**button)
+                .is_some_and(|label| label.to_string() == name)
+        })
+        .expect("card button");
+    let value = doc.string().to_string();
+    let at = value[..value.rfind(name).expect("card text")]
+        .encode_utf16()
+        .count();
+    // SAFETY: The attached view owns its text system on the main thread.
+    let (layout, container) = unsafe {
+        (
+            doc.layoutManager().expect("layout"),
+            doc.textContainer().expect("container"),
+        )
+    };
+    let glyph = layout.glyphIndexForCharacterAtIndex(at);
+    let text = layout.boundingRectForGlyphRange_inTextContainer(NSRange::new(glyph, 1), &container);
+    let origin = doc.textContainerOrigin();
+    let over = NSPoint::new(
+        origin.x + text.origin.x - lead,
+        origin.y + text.origin.y + text.size.height / 2.,
+    );
+    // SAFETY: The document is in a view hierarchy on the main thread.
+    let parent = unsafe { doc.superview() }.expect("clip view");
+    let hit = doc
+        .hitTest(parent.convertPoint_fromView(over, Some(doc)))
+        .expect("a view under the mark");
+    assert!(
+        std::ptr::eq::<NSView>(&*hit, &***button),
+        "{name} does not take a click {lead} points before its text"
+    );
+    button
+}
+
 fn check(step: usize, attempts: usize) {
     let window = test_window();
     let directory = std::env::args_os()
@@ -214,10 +255,12 @@ fn check(step: usize, attempts: usize) {
                     .downcast::<NSTextView>()
                     .expect("reply view");
                 let click = |needle| click_reply(&window, needle);
+                assert!(card_button(&doc, "1 changed file", 18.).isAccessibilityExpanded());
                 click("changed file");
-                assert!(doc.string().to_string().contains("›"));
+                assert!(!card_button(&doc, "1 changed file", 18.).isAccessibilityExpanded());
                 click("changed file");
-                assert!(doc.string().to_string().contains("⌄"));
+                assert!(card_button(&doc, "1 changed file", 18.).isAccessibilityExpanded());
+                card_button(&doc, "Open diff", 27.);
                 click("Open diff");
             }
         }

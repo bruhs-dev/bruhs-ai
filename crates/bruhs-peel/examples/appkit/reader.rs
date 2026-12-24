@@ -322,7 +322,7 @@ fn step(index: usize, trace: Trace) {
         }
         let body = if edit && index >= 4 {
             let (body, card) = value
-                .split_once("\n\n⌄ 1 changed file")
+                .split_once("\n\n1 changed file")
                 .expect("edit summary");
             assert!(card.contains("Open diff") && card.contains("demo.rs"));
             body
@@ -388,7 +388,7 @@ fn step(index: usize, trace: Trace) {
                 super::mac::press_text(&window, "reply", " activity");
                 let expanded = text.string().to_string();
                 if edit {
-                    assert!(expanded.contains("demo.rs  +1 -1\n\n- old\n+ new"));
+                    assert!(expanded.contains("demo.rs\t+1 -1\n\n- old\n+ new"));
                     check_edit_links(&view, &expanded);
                 } else {
                     assert!(expanded.contains(OUTPUT));
