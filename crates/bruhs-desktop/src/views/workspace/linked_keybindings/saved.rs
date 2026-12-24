@@ -2,6 +2,10 @@
 use super::*;
 use bruhs_models::Uuid;
 
+#[cfg(not(test))]
+use bruhs_core::linked_projects::connection::Grant;
+#[cfg(test)]
+use bruhs_core::linked_projects::connection::{seal, unseal};
 pub(super) use bruhs_core::linked_projects::connection::{Destination, SavedHost};
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -103,7 +107,7 @@ pub(super) struct Vault {
     #[cfg(not(test))]
     projects: bool,
     #[cfg(test)]
-    credentials: std::sync::Arc<std::sync::Mutex<std::collections::HashMap<String, String>>>,
+    credentials: std::sync::Arc<std::sync::Mutex<std::collections::HashMap<Uuid, String>>>,
 }
 impl Vault {
     pub(super) fn projects() -> Self {
@@ -117,45 +121,25 @@ impl Vault {
         }
     }
     #[cfg(not(test))]
-    fn entry(&self, key: &str) -> Result<keyring::Entry, String> {
-        keyring::Entry::new(
-            if self.projects {
-                "bruhs-linked-projects"
-            } else {
-                "bruhs-linked-keybindings"
-            },
-            key,
-        )
-        .map_err(|_| "Could not access the OS credential store.".into())
+    fn grant(&self) -> Grant {
+        if self.projects {
+            Grant::Projects
+        } else {
+            Grant::Shortcuts
+        }
     }
     pub(super) fn read(&self, id: Uuid, destination: &Destination) -> Result<String, String> {
         #[cfg(not(test))]
-        if self.projects {
-            return bruhs_core::linked_projects::connection::project_token(id, destination)
-                .map(|token| token.to_string());
-        }
-        let key = id.to_string();
+        let token = self.grant().token(id, destination);
         #[cfg(test)]
-        let value = self
+        let token = self
             .credentials
             .lock()
             .unwrap()
-            .get(&key)
-            .cloned()
-            .ok_or_else(|| "Link this environment again to restore its access token.".to_string());
-        #[cfg(not(test))]
-        let value = self.entry(&key)?.get_password().map_err(|e| match e {
-            keyring::Error::NoEntry => {
-                "Link this environment again to restore its access token.".to_string()
-            }
-            _ => "Unlock the OS credential store, then refresh the environment.".to_string(),
-        });
-        let (issued_for, token): (Destination, String) = serde_json::from_str(&value?)
-            .map_err(|_| "Link this environment again to restore its access token.")?;
-        if issued_for != *destination {
-            return Err("The saved destination has changed. Link the environment again.".into());
-        }
-        Ok(token)
+            .get(&id)
+            .ok_or_else(|| "Link this environment again to restore its access token.".to_owned())
+            .and_then(|value| unseal(value, destination));
+        token.map(|token| token.to_string())
     }
     pub(super) fn write(
         &self,
@@ -163,30 +147,26 @@ impl Vault {
         destination: &Destination,
         token: &str,
     ) -> Result<(), String> {
-        let key = id.to_string();
-        let value = serde_json::to_string(&(destination, token))
-            .map_err(|_| "Could not encode the access token.")?;
+        #[cfg(not(test))]
+        {
+            self.grant().save(id, destination, token)
+        }
         #[cfg(test)]
         {
-            self.credentials.lock().unwrap().insert(key, value);
+            let value = seal(destination, token)?.to_string();
+            self.credentials.lock().unwrap().insert(id, value);
             Ok(())
         }
-        #[cfg(not(test))]
-        self.entry(&key)?
-            .set_password(&value)
-            .map_err(|_| "Could not save the access token to the OS credential store.".into())
     }
     pub(super) fn remove(&self, id: Uuid) -> Result<(), String> {
-        let key = id.to_string();
+        #[cfg(not(test))]
+        {
+            self.grant().remove(id)
+        }
         #[cfg(test)]
         {
-            self.credentials.lock().unwrap().remove(&key);
+            self.credentials.lock().unwrap().remove(&id);
             Ok(())
-        }
-        #[cfg(not(test))]
-        match self.entry(&key)?.delete_credential() {
-            Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
-            Err(_) => Err("Could not remove the access token from the OS credential store.".into()),
         }
     }
 }

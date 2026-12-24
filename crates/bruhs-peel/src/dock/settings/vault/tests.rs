@@ -502,3 +502,10 @@ fn settings_vault_notes_use_small_text_and_its_icons_match_the_other_pages() {
         assert_eq!(style.svg_size, Some(16), "{key}");
     }
 }
+
+#[test]
+fn settings_vault_refresh_is_as_wide_as_the_desktop_button() {
+    let (ui, _) = open(listing());
+    let refresh = ui.node(REFRESH).unwrap().bounds;
+    assert_eq!(refresh.width, 34., "the refresh button is too narrow");
+}

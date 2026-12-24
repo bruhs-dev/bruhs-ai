@@ -8,7 +8,9 @@
 
 pub mod condition;
 
+use crate::Uuid;
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeSet;
 
 /// One shortcut. `when` is absent when the rule is always eligible.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -73,10 +75,42 @@ impl KeybindingEdit {
     }
 }
 
+/// One shortcut edit on its way to other computers. `acknowledged` holds the
+/// computers that confirmed it, so a retry never writes there twice.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PendingEdit {
+    pub edit: KeybindingEdit,
+    pub targets: BTreeSet<Uuid>,
+    pub acknowledged: BTreeSet<Uuid>,
+}
+
+impl PendingEdit {
+    #[must_use]
+    pub fn new(edit: KeybindingEdit, targets: BTreeSet<Uuid>) -> Self {
+        Self {
+            edit,
+            targets,
+            acknowledged: BTreeSet::new(),
+        }
+    }
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct EnvironmentKeybindings {
     pub editable: bool,
     pub rules: Vec<Keybinding>,
+}
+
+/// What one linked computer answered.
+pub type EnvironmentReply = (Uuid, Result<EnvironmentKeybindings, String>);
+
+/// What sending one edit did. `replies` follows the order of the targets.
+#[derive(Clone, Debug)]
+pub struct Delivery {
+    pub pending: PendingEdit,
+    pub replies: Vec<EnvironmentReply>,
+    /// Set until every target has confirmed the edit.
+    pub error: Option<String>,
 }
 
 /// A key with its modifiers already resolved for this machine.

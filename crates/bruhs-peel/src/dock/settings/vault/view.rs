@@ -12,6 +12,7 @@ const DISCLOSURE: u16 = 40;
 const CARET_INSET: u16 = 0;
 const LABEL_OWN_INSET: u16 = 2;
 const REFRESH_ICON: u16 = 16;
+const REFRESH_WIDTH: u16 = SELECT_HEIGHT + 2;
 const NEW_WIDTH: u16 = 88;
 const LIST_HEIGHT: u16 = 312;
 const ACCOUNT_INDENT: u16 = 24;
@@ -156,7 +157,7 @@ impl Page {
             ButtonStyle::Primary,
             s,
         );
-        let mut controls = vec![lead, refresh.width(SELECT_HEIGHT).height(SELECT_HEIGHT)];
+        let mut controls = vec![lead, refresh.width(REFRESH_WIDTH).height(SELECT_HEIGHT)];
         if self.ready || !idle {
             controls.push(new.width(NEW_WIDTH).height(SELECT_HEIGHT));
         }

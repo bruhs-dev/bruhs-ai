@@ -158,6 +158,67 @@ fn settings_sharing_changes_only_the_chosen_records() {
     assert!(ui.node(FAVORITES).is_none() && ui.node("environment-link").is_none());
 }
 
+#[test]
+fn linked_shortcuts_change_only_their_own_record() {
+    use crate::dock::{
+        keyboard::linked::tests::{Shared, SECRET},
+        settings::environments::tests::Fake,
+    };
+    const KEY: &str = "shortcut_links";
+    let dir = bruhs_os::temp::tempdir().unwrap();
+    let path = fixture(dir.path());
+    let open = || {
+        let sent = Sent::default();
+        let mut ui = launch_with(dir.path(), &path, None, &sent, |sidebar| {
+            sidebar.dock.environments.host = Some(std::sync::Arc::new(Fake::default()));
+            sidebar.dock.devices = Some(std::sync::Arc::new(Shared::default()));
+        })
+        .unwrap();
+        assert!(ui.shortcut(peel::Shortcut::character(',', false, false), Some("draft")));
+        assert!(ui.input("settings-environments", Input::Activate));
+        complete(&mut ui, "environment-load");
+        ui
+    };
+    let mut data = read(&path);
+    assert!(data.get(KEY).is_none(), "nothing is linked at first");
+    assert!(bruhs_models::logic::desktop_store::keys::PEEL_ROOT_WRITES.contains(&KEY));
+    data[KEY] = json!({"hosts": [], "selected": null, "future": 2});
+    fs::write(&path, serde_json::to_vec(&data).unwrap()).unwrap();
+    let mut ui = open();
+    assert!(ui.input("environment-shortcuts-link", Input::Activate));
+    assert!(ui.input("environment-link-token", Input::Secret(SECRET.into())));
+    assert!(ui.input("environment-link-connect", Input::Activate));
+    loop {
+        let jobs = ui.take_requests();
+        if jobs.is_empty() {
+            break;
+        }
+        for job in jobs {
+            if let Some("environment-link-work" | "save-live-chat") = job.key() {
+                assert!(ui.complete(job.run().unwrap()));
+            }
+        }
+    }
+    drop(ui);
+    let id = bruhs_models::Uuid::from_u128(1);
+    let after = read(&path);
+    assert_eq!(
+        after[KEY],
+        json!({
+            "hosts": [{"credential": id, "name": "Orchard 1"}],
+            "selected": id,
+            "future": 2,
+        })
+    );
+    assert_eq!(after["project_links"], data["project_links"]);
+    assert!(!after.to_string().contains(SECRET), "the token was saved");
+
+    data[KEY] = json!({"hosts": 7});
+    fs::write(&path, serde_json::to_vec(&data).unwrap()).unwrap();
+    assert!(open().node("environment-shortcuts-link").is_none());
+    assert_eq!(read(&path)[KEY], data[KEY]);
+}
+
 fn complete(ui: &mut Session<Sidebar>, key: &str) {
     let job = ui
         .take_requests()

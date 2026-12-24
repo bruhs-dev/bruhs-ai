@@ -30,6 +30,7 @@ pub(super) struct Extras {
     environment_icon: Option<String>,
     share_favorites: Option<bool>,
     project_links: Option<serde_json::Map<String, serde_json::Value>>,
+    shortcut_links: Option<serde_json::Map<String, serde_json::Value>>,
 }
 
 impl Extras {
@@ -65,7 +66,8 @@ impl Extras {
             meetings: sidebar.dock.meetings.prefs.clone(),
             environment_icon: sidebar.dock.environments.icon.clone(),
             share_favorites: sidebar.dock.environments.saved.favorites,
-            project_links: sidebar.dock.environments.saved.links.clone(),
+            project_links: sidebar.dock.environments.saved.projects.clone(),
+            shortcut_links: sidebar.dock.environments.saved.shortcuts.clone(),
         }
     }
 }

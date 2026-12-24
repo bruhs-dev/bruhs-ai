@@ -26,22 +26,10 @@ image or raise a limit to make a comparison pass. Chat has
 - **Appearance:** Peel adds menus for the color scheme and each theme, **Manage
   themes** and **Chat width**.
 - **Environments:** Peel adds a refresh button. **Link** and **Disconnect** open a
-  page of their own, because Peel's Settings has no second dialog.
+  page of their own, because Peel's Settings has no second dialog. This also covers
+  **Shared keyboard shortcuts**, where GPUI unlinks a computer without asking.
 - **Browser:** Peel shows the chosen search engine's mark. GPUI leaves a gap in
   these captures because its image has not loaded.
-
-## Missing from Peel
-
-GPUI's **Sharing** card ends with **Shared keyboard shortcuts**. Peel has nothing
-behind it yet. It makes GPUI's compact Environments page taller, and long enough to
-show a scroll bar.
-
-The owner service already answers `/api/keybindings`. Everything between it and the
-control lives in the GPUI view (`bruhs-desktop/src/views/workspace/linked_keybindings`):
-saved links and their keychain entries, sending one edit to every linked computer,
-receipts and retries. Move that into `bruhs-core` before adding the control here.
-Linking projects took the same route through
-`bruhs_core::linked_projects::connection`.
 
 ## Limits of the captures
 

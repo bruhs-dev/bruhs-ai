@@ -592,3 +592,21 @@ fn settings_section_headings_are_lighter_than_the_rows_they_introduce() {
     assert!(font("settings-thread-notifications-title") != row);
     assert!(font("agent-notifications-title") != row);
 }
+
+#[test]
+#[cfg(target_os = "macos")]
+fn settings_group_labels_are_centered_in_their_line() {
+    use peel::Control;
+
+    for width in [1280., 800.] {
+        let mut ui = Session::with_scroll_areas(Sidebar::fixture(), width, 900.);
+        assert!(ui.shortcut(Shortcut::character(',', false, false), Some("draft")));
+        let Control::Label {
+            style: Some(style), ..
+        } = &ui.node("settings-connections").unwrap().control
+        else {
+            panic!("the group has no styled label")
+        };
+        assert_eq!(style.line_height, Some(14.), "the label hugs the top");
+    }
+}

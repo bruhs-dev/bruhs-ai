@@ -23,6 +23,7 @@ pub(crate) mod html;
 pub mod http_client;
 pub mod import;
 pub mod keybinding_file;
+pub mod linked_keybindings;
 pub mod linked_projects;
 pub mod local_tools;
 pub mod mail;

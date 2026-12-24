@@ -1,5 +1,9 @@
 use super::*;
 
+const CHANGED: &str = "This binding changed on disk. Copy your edits before closing this draft.";
+const CHANGED_ELSEWHERE: &str =
+    "This binding or your access to it changed. Copy your edits before closing this draft.";
+
 impl Sidebar {
     pub(in crate::dock) fn keyboard_page(
         &self,
@@ -9,15 +13,21 @@ impl Sidebar {
         top: u16,
     ) -> View<Action> {
         let page = self.dock.keyboard.as_ref().expect("open keyboard settings");
-        let rules = &self.keybindings.rules;
+        let links = &self.dock.shortcut_links;
+        let (shown, editable) = (links.shown(&self.keybindings), links.editable());
+        let remote = links.remote();
         if let Some(draft) = &page.draft {
             return draft::view(
                 draft,
                 &page.rules,
-                &self.keybindings.map,
+                &shown.map,
                 top,
                 inset,
-                page.stale,
+                page.stale.then_some(if links.computers().is_empty() {
+                    CHANGED
+                } else {
+                    CHANGED_ELSEWHERE
+                }),
                 width,
             );
         }
@@ -37,17 +47,22 @@ impl Sidebar {
         }
         let rows = page.rows();
         let empty = rows.items().is_empty();
+        let nothing = if links.unavailable() {
+            "Shortcuts appear once this computer is connected"
+        } else {
+            "No matching commands"
+        };
         let header = WIDE_CARDS && !page.choosing;
         let list = if empty && !header {
-            label("keyboard-empty", "No matching commands")
+            label("keyboard-empty", nothing)
         } else {
             if !empty {
                 field = field.navigates(LIST);
             }
-            let shown = page.rules.clone();
+            let menu = page.rules.clone();
             let list = list_box(LIST, TITLE, rows.clone(), |key| change(Edit::Select(key)))
                 .wrap_navigation()
-                .on_context_menu(move |id, command| change(Edit::Menu(id, command, shown.clone())));
+                .on_context_menu(move |id, command| change(Edit::Menu(id, command, menu.clone())));
             if page.query.is_empty() && !page.choosing {
                 list.without_default_selection()
             } else {
@@ -72,14 +87,18 @@ impl Sidebar {
                 surface,
             ));
         } else {
-            tools.push(controls.small_button(
-                "keyboard-new",
-                "Add shortcut",
-                Some(appearance::icon(icons::PLUS, "").bytes),
-                change(Edit::New),
-                outline,
-                surface,
-            ));
+            tools.push(
+                controls
+                    .small_button(
+                        "keyboard-new",
+                        "Add shortcut",
+                        Some(appearance::icon(icons::PLUS, "").bytes),
+                        change(Edit::New),
+                        outline,
+                        surface,
+                    )
+                    .enabled(editable),
+            );
             tools.push(
                 controls
                     .small_icon(
@@ -91,10 +110,10 @@ impl Sidebar {
                         surface,
                     )
                     .width(FILE_WIDTH)
-                    .enabled(self.dock.keymap.is_some()),
+                    .enabled(links.file().unwrap_or(self.dock.keymap.is_some())),
             );
             let sync = &self.dock.keymap_sync;
-            if self.dock.keymap.is_some() && !sync.conflict {
+            if self.dock.keymap.is_some() && !sync.conflict && !remote {
                 tools.push(
                     controls
                         .small_icon(
@@ -108,8 +127,8 @@ impl Sidebar {
                         .enabled(!sync.busy && !sync.dirty),
                 );
             }
-            if let Some(restore) = settings::restore_button(rules) {
-                tools.push(restore);
+            if links.computers().is_empty() {
+                tools.extend(settings::restore_button(&shown.rules));
             }
         }
         let toolbar = row(tools)
@@ -118,8 +137,17 @@ impl Sidebar {
             .height(TOOLBAR_HEIGHT);
         let mut parts = vec![toolbar];
         let mut above = TOOLBAR_HEIGHT;
+        let mut plain = !page.choosing && !empty;
+        if !page.choosing {
+            if let Some((status, height)) = settings::linked_status(links, width) {
+                above += TOOL_GAP + height;
+                parts.push(status.height(height));
+                plain = false;
+            }
+        }
         let sync = &self.dock.keymap_sync;
-        if sync.conflict {
+        if sync.conflict && !remote {
+            plain = false;
             let height = LABEL_LINE + CONFLICT_GAP + TOOLBAR_HEIGHT;
             above += TOOL_GAP + height;
             parts.push(
@@ -148,7 +176,8 @@ impl Sidebar {
                 .height(height),
             );
         }
-        if let Some(error) = &sync.error {
+        if let Some(error) = sync.error.as_ref().filter(|_| !remote) {
+            plain = false;
             above += TOOL_GAP + LABEL_LINE;
             parts.push(
                 label("keyboard-file-error", error.as_str())
@@ -161,11 +190,7 @@ impl Sidebar {
         }
         if !header {
             parts.push(list);
-            let gap = if !page.choosing && !empty && sync.error.is_none() && !sync.conflict {
-                0
-            } else {
-                TOOL_GAP
-            };
+            let gap = if plain { 0 } else { TOOL_GAP };
             return column([
                 spacer().height(top),
                 centered(column(parts).gap(gap), inset),
@@ -174,7 +199,7 @@ impl Sidebar {
         }
         if empty {
             above += TOOL_GAP + LABEL_LINE;
-            parts.push(label("keyboard-empty", "No matching commands").height(LABEL_LINE));
+            parts.push(label("keyboard-empty", nothing).height(LABEL_LINE));
         }
         let lead = top + above;
         let header = column([

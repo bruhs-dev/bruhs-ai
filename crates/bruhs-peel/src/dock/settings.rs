@@ -18,6 +18,7 @@ pub(crate) mod providers;
 mod restore;
 mod reveal;
 pub(crate) mod roles;
+pub(super) use environments::shortcuts::status as linked_status;
 pub(super) use restore::button_while_customized as restore_button;
 mod sharing;
 mod themes;
@@ -66,6 +67,7 @@ const PAGE_PADDING: u16 = 20;
 const PAGE_GUTTER: u16 = 24;
 const GROUP_LABEL_TOP: u16 = 14;
 const GROUP_LABEL_LINE: u16 = 16;
+const GROUP_LABEL_CENTERED_LINE: f64 = 14.;
 const GROUP_LABEL_INSET: u16 = 6;
 const SEARCH_HEIGHT: u16 = 30;
 const SEARCH_RADIUS: u16 = 8;
@@ -297,6 +299,10 @@ impl AboutPage {
 }
 
 impl Settings {
+    pub(super) fn shows_environments(&self) -> bool {
+        self.environments.is_some()
+    }
+
     pub(super) fn leave_about(&mut self, cx: &mut Context<Action>) {
         self.vault = None;
         self.environments = None;
@@ -635,6 +641,7 @@ impl Sidebar {
                     .keyboard
                     .as_ref()
                     .is_some_and(|page| page.cancel().is_none())
+                    && self.dock.shortcut_links.computers().is_empty()
                 {
                     settings.restoring = true;
                     cx.focus(restore::CANCEL);
@@ -666,14 +673,18 @@ impl Sidebar {
                 cx.focus(SEARCH);
             }
             Edit::Clear => {
-                settings.search(String::new(), &self.keybindings, offered, cx);
+                let shown = self.dock.shortcut_links.shown(&self.keybindings);
+                settings.search(String::new(), shown, offered, cx);
                 cx.focus(SEARCH);
             }
             Edit::Collapse => {
                 settings.expanded = false;
                 cx.focus(SHOW);
             }
-            Edit::Query(q) => settings.search(q, &self.keybindings, offered, cx),
+            Edit::Query(q) => {
+                let shown = self.dock.shortcut_links.shown(&self.keybindings);
+                settings.search(q, shown, offered, cx);
+            }
             Edit::Section(id) => {
                 if !settings.query.trim().is_empty() && settings.results.position(id).is_none() {
                     return;

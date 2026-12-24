@@ -215,6 +215,9 @@ fn root(state: &Workspace) -> serde_json::Result<Map<String, Value>> {
         if let Some(links) = extras.project_links.as_ref().filter(|l| !l.is_empty()) {
             root.insert("project_links".into(), Value::Object(links.clone()));
         }
+        if let Some(links) = extras.shortcut_links.as_ref().filter(|l| !l.is_empty()) {
+            root.insert("shortcut_links".into(), Value::Object(links.clone()));
+        }
         if let Some(roles) = &extras.roles {
             root.insert("roles".to_owned(), roles.clone());
         }

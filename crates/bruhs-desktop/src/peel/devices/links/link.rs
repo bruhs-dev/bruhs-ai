@@ -6,15 +6,18 @@ use std::{path::PathBuf, sync::Weak};
 use tokio::runtime::Handle;
 
 const TOKEN: &str = "Enter an access token issued by that environment.";
-const LEFT: &str = "Linking was cancelled.";
+pub(super) const LEFT: &str = "Linking was cancelled.";
 
-struct Place {
-    destination: Destination,
-    name: String,
-    tunnel: Option<PathBuf>,
+pub(super) struct Place {
+    pub(super) destination: Destination,
+    pub(super) name: String,
+    pub(super) tunnel: Option<PathBuf>,
 }
 
-fn place(address: &Address, tunnels: Option<&RemoteHostSnapshot>) -> Result<Place, String> {
+pub(super) fn place(
+    address: &Address,
+    tunnels: Option<&RemoteHostSnapshot>,
+) -> Result<Place, String> {
     match address {
         Address::Https(origin) => {
             let origin = endpoint(origin, false)?.origin().ascii_serialization();
@@ -63,7 +66,7 @@ impl Session<'_> {
     }
 }
 
-fn identity_for_destination(
+pub(super) fn identity_for_destination(
     hosts: &[SavedHost],
     destination: &Destination,
 ) -> (Uuid, Option<Uuid>) {

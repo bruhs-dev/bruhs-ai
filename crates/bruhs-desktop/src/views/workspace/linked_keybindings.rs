@@ -1,6 +1,7 @@
 //! Desktop shortcut edits are applied separately to each linked environment.
 use super::*;
-use bruhs_models::logic::keybindings::{EnvironmentKeybindings, Keybinding, KeybindingEdit};
+use bruhs_core::linked_keybindings::{deliver, Connection};
+use bruhs_models::logic::keybindings::{Delivery, Keybinding, KeybindingEdit, PendingEdit};
 use futures_util::future::join_all;
 use std::{collections::BTreeSet, time::Duration};
 
@@ -79,10 +80,7 @@ impl<T: Default> LinkedHost<T> {
     }
     fn new(origin: &str, token: &str, tunnel: Option<Tunnel>) -> Result<Self, String> {
         let endpoint = Self::endpoint(origin, tunnel.is_some())?;
-        let token = token.trim();
-        if token.len() != 64 || !token.bytes().all(|b| b.is_ascii_hexdigit()) {
-            return Err("Enter an access token issued by that environment.".into());
-        }
+        let token = bruhs_core::linked_projects::connection::access_token(token)?;
         Ok(Self {
             credential: bruhs_models::Uuid::new_v4(),
             vault_checked: true,
@@ -152,80 +150,14 @@ impl<T: Default> LinkedHost<T> {
 }
 
 impl LinkedHost {
-    async fn open_file(&self) -> Result<(), String> {
-        let mut url = self.endpoint.clone();
-        url.set_path("/api/keybindings/open");
-        let reply = self
-            .client()?
-            .post(url)
-            .bearer_auth(&self.token)
-            .send()
-            .await
-            .map_err(|_| format!("Could not reach {}.", self.name()))?;
-        if reply.status() != reqwest::StatusCode::NO_CONTENT {
-            return Err(format!(
-                "{} could not open keybindings.json ({}).",
-                self.name(),
-                reply.status()
-            ));
+    fn connection(&self) -> Connection {
+        Connection {
+            name: self.name(),
+            endpoint: self.endpoint.clone(),
+            token: self.token.clone().into(),
+            tunnel: self.tunnel.as_ref().map(|t| t.socket.clone()),
         }
-        Ok(())
     }
-    async fn request(
-        &self,
-        edit: Option<&KeybindingEdit>,
-    ) -> Result<EnvironmentKeybindings, String> {
-        let http = self.client()?;
-        let mut url = self.endpoint.clone();
-        url.set_path("/api/keybindings");
-        let request = match edit {
-            Some(edit) => http.post(url).json(edit),
-            None => http.get(url),
-        };
-        let mut response = request
-            .bearer_auth(&self.token)
-            .send()
-            .await
-            .map_err(|_| format!("Could not reach {}.", self.name()))?;
-        if matches!(
-            response.status(),
-            reqwest::StatusCode::FORBIDDEN | reqwest::StatusCode::UNAUTHORIZED
-        ) {
-            return Err(format!(
-                "{} denied shortcut access. Link a new grant in Environments.",
-                self.name()
-            ));
-        }
-        if !response.status().is_success() {
-            return Err(format!(
-                "{} returned {}. Check the shortcut grant.",
-                self.name(),
-                response.status()
-            ));
-        }
-        let mut bytes = Vec::new();
-        while let Some(chunk) = response
-            .chunk()
-            .await
-            .map_err(|_| format!("Incomplete reply from {}.", self.name()))?
-        {
-            if bytes.len() + chunk.len() > 256 * 1024 {
-                return Err("The host’s keybindings exceed the size limit.".into());
-            }
-            bytes.extend_from_slice(&chunk);
-        }
-        let snapshot: EnvironmentKeybindings = serde_json::from_slice(&bytes)
-            .map_err(|_| format!("{} returned an unreadable keybindings file.", self.name()))?;
-        bruhs_core::keybinding_file::validate_rules(&snapshot.rules)
-            .map_err(|error| format!("{}: {error}", self.name()))?;
-        Ok(snapshot)
-    }
-}
-
-struct PendingEdit {
-    edit: KeybindingEdit,
-    targets: BTreeSet<bruhs_models::Uuid>,
-    acknowledged: BTreeSet<bruhs_models::Uuid>,
 }
 
 pub(super) struct LinkedKeybindings {
@@ -321,7 +253,8 @@ impl Workspace {
         }
         self.linked_keybindings.revision += 1;
         self.linked_keybindings.busy = true;
-        let job = crate::app_state::spawn_tokio(cx, async move { host.open_file().await });
+        let job =
+            crate::app_state::spawn_tokio(cx, async move { host.connection().open_file().await });
         cx.spawn(async move |this, cx| {
             let result = job.await;
             let _ = this.update(cx, |this, cx| {
@@ -386,7 +319,7 @@ impl Workspace {
         }
         let vault = self.linked_keybindings.vault.clone();
         let job = crate::app_state::spawn_tokio(cx, async move {
-            let snapshot = host.request(None).await?;
+            let snapshot = host.connection().request(None).await?;
             host.save_token(vault).await?;
             host.data.editable = snapshot.editable;
             host.data.rules = snapshot.rules;
@@ -430,28 +363,26 @@ impl Workspace {
             return;
         }
         self.save_linked_edit(
-            PendingEdit {
+            PendingEdit::new(
                 edit,
-                targets: self
-                    .linked_keybindings
+                self.linked_keybindings
                     .hosts
                     .iter()
                     .filter(|h| h.data.editable)
                     .map(|h| h.credential)
                     .collect(),
-                acknowledged: BTreeSet::new(),
-            },
+            ),
             cx,
         );
     }
 
-    fn save_linked_edit(&mut self, mut pending: PendingEdit, cx: &mut Context<'_, Self>) {
+    fn save_linked_edit(&mut self, pending: PendingEdit, cx: &mut Context<'_, Self>) {
         let hosts: Vec<_> = self
             .linked_keybindings
             .hosts
             .iter()
             .filter(|h| pending.targets.contains(&h.credential))
-            .cloned()
+            .map(|h| (h.credential, h.connection()))
             .collect();
         if hosts.is_empty() {
             self.apply_local_binding_edit(&pending.edit, cx);
@@ -461,70 +392,23 @@ impl Workspace {
         self.linked_keybindings.busy = true;
         self.linked_keybindings.error = None;
         let revision = self.linked_keybindings.revision;
-        let job = crate::app_state::spawn_tokio(cx, async move {
-            let access = join_all(hosts.iter().map(|h| h.request(None))).await;
-            let mut failures = Vec::new();
-            for (host, grant) in hosts.iter().zip(&access) {
-                match grant {
-                    Ok(snapshot) if !snapshot.editable => {
-                        failures.push(format!("{} allows viewing shortcuts only.", host.name()))
-                    }
-                    Err(e) => failures.push(e.clone()),
-                    _ => {}
-                }
-            }
-            if !failures.is_empty() {
-                return (pending, access, Some(failures.join(" ")));
-            }
-            // Acknowledged hosts may have received further edits since the
-            // failure. Read their current rules without replaying our write.
-            let edit = &pending.edit;
-            let writes = hosts.iter().zip(access).map(|(host, snapshot)| {
-                let done = pending.acknowledged.contains(&host.credential);
-                async move {
-                    if done {
-                        snapshot
-                    } else {
-                        host.request(Some(edit)).await
-                    }
-                }
-            });
-            let results = join_all(writes).await;
-            for (host, result) in hosts.iter().zip(&results) {
-                match result {
-                    Ok(_) => {
-                        pending.acknowledged.insert(host.credential);
-                    }
-                    Err(error) => failures.push(error.clone()),
-                }
-            }
-            let error = (!failures.is_empty()).then(|| {
-                format!(
-                    "{} of {} linked environments saved this edit. {}",
-                    hosts.len() - failures.len(),
-                    hosts.len(),
-                    failures.join(" ")
-                )
-            });
-            (pending, results, error)
-        });
+        let job = crate::app_state::spawn_tokio(cx, deliver(hosts, pending));
         cx.spawn(async move |this, cx| {
-            let (pending, results, error) = job.await;
+            let Delivery {
+                pending,
+                replies,
+                error,
+            } = job.await;
             let _ = this.update(cx, |this, cx| {
                 let state = &mut this.linked_keybindings;
                 state.busy = false;
-                for (host, result) in state
-                    .hosts
-                    .iter_mut()
-                    .filter(|h| pending.targets.contains(&h.credential))
-                    .zip(results)
-                {
-                    if state.revision != revision {
-                        break;
-                    }
-                    if let Ok(snapshot) = result {
-                        host.data.editable = snapshot.editable;
-                        host.data.rules = snapshot.rules;
+                if state.revision == revision {
+                    for (id, reply) in replies {
+                        let host = state.hosts.iter_mut().find(|h| h.credential == id);
+                        if let (Some(host), Ok(snapshot)) = (host, reply) {
+                            host.data.editable = snapshot.editable;
+                            host.data.rules = snapshot.rules;
+                        }
                     }
                 }
                 if let Some(e) = error {

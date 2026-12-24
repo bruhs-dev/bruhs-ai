@@ -693,7 +693,9 @@ fn small(key: Key, title: &str, edit: Edit, variant: ButtonStyle, s: &Style) -> 
 
 impl Sidebar {
     fn dictate_rule(&self) -> Option<(usize, &str)> {
-        self.keybindings
+        self.dock
+            .shortcut_links
+            .shown(&self.keybindings)
             .rules()
             .iter()
             .enumerate()

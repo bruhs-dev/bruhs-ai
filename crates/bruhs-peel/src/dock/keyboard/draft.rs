@@ -271,7 +271,7 @@ pub(super) fn view(
     map: &Keymap,
     top: u16,
     inset: u16,
-    stale: bool,
+    stale: Option<&str>,
     width: f64,
 ) -> View<Action> {
     if let Some(builder) = &draft.builder {
@@ -285,8 +285,9 @@ pub(super) fn view(
     let rule = &rules[draft.index];
     let proposed = draft.proposal(rules);
     let message = draft.message(map, &proposed);
-    let valid = proposed.is_ok_and(|(next, _)| next != *rule) && !draft.recording && !stale;
-    if draft.quick && !stale {
+    let valid =
+        proposed.is_ok_and(|(next, _)| next != *rule) && !draft.recording && stale.is_none();
+    if draft.quick && stale.is_none() {
         let content = quick::view(draft, rule, valid, &message, width);
         return column([content.width(PAGE_WIDTH)])
             .center_items()
@@ -294,22 +295,19 @@ pub(super) fn view(
             .scroll_y_fit("keyboard-editor-scroll")
             .scroll_label("Edit shortcut");
     }
-    let switch = !stale && draft.unchanged(rule);
+    let switch = stale.is_none() && draft.unchanged(rule);
     let cancel = change(Edit::Cancel);
     let theme = appearance::theme();
     let mut content = vec![heading("keyboard-title", command_label(&rule.command)).height(30)];
-    if stale {
+    if let Some(reason) = stale {
         content.push(
-            label(
-                "keyboard-stale",
-                "This binding changed on disk. Copy your edits before closing this draft.",
-            )
-            .height(44)
-            .control_style(ControlStyle {
-                wrap_label: true,
-                text: theme.body,
-                ..Default::default()
-            }),
+            label("keyboard-stale", reason)
+                .height(44)
+                .control_style(ControlStyle {
+                    wrap_label: true,
+                    text: theme.body,
+                    ..Default::default()
+                }),
         );
     }
     if draft.alternates.len() > 1 {
@@ -356,7 +354,7 @@ pub(super) fn view(
                 },
                 change(Edit::Record),
             )
-            .enabled(!stale)
+            .enabled(stale.is_none())
             .width(126),
         ])
         .height(34),
@@ -398,9 +396,9 @@ pub(super) fn view(
             row([
                 button("keyboard-add", "Add another", change(Edit::Another)).enabled(switch),
                 button("keyboard-reset", "Reset", change(Edit::Reset))
-                    .enabled(!stale && draft.original.as_ref().is_some_and(|r| r != rule)),
+                    .enabled(stale.is_none() && draft.original.as_ref().is_some_and(|r| r != rule)),
                 button("keyboard-remove", "Remove", change(Edit::Remove))
-                    .enabled(!stale && !rule.key.is_empty()),
+                    .enabled(stale.is_none() && !rule.key.is_empty()),
             ])
             .height(34),
         );

@@ -92,7 +92,7 @@ impl Workspace {
                     }
                     let result = async {
                         h.restore_token(vault, manual).await?;
-                        h.request(None).await
+                        h.connection().request(None).await
                     }
                     .await;
                     match result {
