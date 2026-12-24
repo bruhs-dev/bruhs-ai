@@ -17,9 +17,10 @@ make a comparison pass.
 | Edits and new files in an opened tool row | Old and new lines are paired by position, signs are dimmed to 60%, and the counts sit at the right edge | Unchanged lines stay unchanged when a line is added above them, signs keep the full text color, and the counts follow the path | The diff shows only what changed, the signs stay readable without color, and the counts are read and copied with the path |
 | Several questions asked at once | The row opens empty | Each question with its options, then the answer | The words were sent, so an opened row shows them |
 | Changed files under a reply | Counts sit at the right edge, and **Open diff** is a bordered button | Counts and **Open diff** follow the text | The card is part of the transcript text, so selection, copy and find reach it |
+| Fold control on the changed files card | A drawn arrow, with "Hide files" or "Show files" after the counts | A small arrow that is part of the text. VoiceOver announces whether the card is open | A card row can't draw an icon yet, and the extra words would wrap the title in a narrow window |
 | Scroll bar | Hides two seconds after a scroll | Stays while the transcript overflows | It shows that there is more to read |
 | Project in the header while a reply runs | Looks available | Dimmed | The project is locked until the reply ends, and the button is disabled |
-| New file in an opened tool row | An empty removed line comes first | Only the added lines, so what follows sits one row higher | A new file has no old line to remove |
+| New file in an opened tool row | An empty removed line comes first, and the counts read "+3 -1" | Only the added lines, so the card is one 22-point row shorter. In a scrolled transcript everything above that row also moves | A new file has no old line to remove |
 | Model name in a narrow composer | Shortened first, to "S…" | Keeps more letters, "Son…" | The name stays useful |
 
 ## Kept for accessibility
@@ -76,7 +77,9 @@ again when the machine is quieter.
 
 The standard GPUI fixture has no model name. Its hidden reply footer is then one
 line in a narrow window, while Peel's names the model and takes two. Scrolled
-narrow states sit one footer line apart for that reason.
+narrow states sit one footer line, exactly 26 points, apart for that reason:
+`read`, `command` and every opened card. The two GPUI sets differ by the same 26
+points from each other, and Peel lines up with the matched set.
 
 `python3 scripts/peel_chat.py` captures both apps in all of these states and
 scores two sets of GPUI images separately. The standard set keeps that fixture.

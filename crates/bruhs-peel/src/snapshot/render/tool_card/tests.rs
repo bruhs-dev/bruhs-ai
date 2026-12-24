@@ -332,3 +332,18 @@ fn diff_text_stays_readable_on_its_tint_in_every_theme() {
         }
     }
 }
+
+#[test]
+fn an_answer_box_is_as_tall_as_the_desktop_one() {
+    let input = serde_json::json!({"question": "Which fruit?", "options": ["Pear"]});
+    let parts = card(call("AskUserQuestion", input, "Pear"));
+    let halves: u16 = parts[2..]
+        .iter()
+        .map(|part| part.layout.line_halves + part.layout.after * 2)
+        .sum();
+    assert_eq!(
+        f64::from(halves + PADDING_Y * 4) / 2.,
+        60.,
+        "the answer box is not as tall as the desktop's"
+    );
+}

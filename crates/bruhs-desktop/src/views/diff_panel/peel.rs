@@ -318,8 +318,9 @@ fn peel_matches_diff_panel_turn_scopes_and_line_counts(cx: &mut gpui::TestAppCon
         let links: Vec<_> = actions.iter().filter(|a| a.name == "Open diff").collect();
         assert_eq!(links.len(), 2);
         let body = text.text();
-        assert!(body.contains("›  1 changed file  +4 −2"));
-        assert!(body.contains("⌄  2 changed files  +2 −1"));
+        let gap = if cfg!(target_os = "macos") { " " } else { "  " };
+        assert!(body.contains(&format!("›{gap}1 changed file{gap}+4 −2")));
+        assert!(body.contains(&format!("⌄{gap}2 changed files{gap}+2 −1")));
         assert!(!actions.iter().any(|a| a.name == "Open diff for orange.rs"));
         let id = links[idx].id();
         assert!(ui.input("reply", Input::Open(id)));

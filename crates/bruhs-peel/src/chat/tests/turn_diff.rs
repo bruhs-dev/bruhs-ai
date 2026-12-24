@@ -1021,7 +1021,12 @@ fn panel_turn_diff_inline_totals_use_light_theme_ink() {
     let Control::Document { text, .. } = &ui.node("reply").unwrap().control else {
         panic!()
     };
-    for (needle, color) in [("+1", 0x245521), ("−1", 0x8f2930), ("  M  ", 0x7f5707)] {
+    let rows = if cfg!(target_os = "macos") {
+        [("+1", 0x286924), ("−1", 0xa03138), ("M\t", 0x7f5707)]
+    } else {
+        [("+1", 0x245521), ("−1", 0x8f2930), ("  M  ", 0x7f5707)]
+    };
+    for (needle, color) in rows {
         let source = text.text();
         assert!(source.contains(needle), "{source}");
         for (start, _) in source.match_indices(needle) {
@@ -1313,4 +1318,118 @@ fn panel_turn_diff_card_rows_are_spaced_like_the_desktop_card() {
         last.after, 16,
         "the reply's footer is too close to the card"
     );
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn panel_turn_diff_card_columns_and_fold_state_match_the_desktop_card() {
+    let (mut ui, log) = window();
+    send(&mut ui, "First");
+    for i in 0..3 {
+        let id = format!("w{i}");
+        let path = format!("/repo/src/file-{i}.rs");
+        deliver(
+            &mut ui,
+            &log,
+            [edit(&id, &path, "old", "new"), output(&id, false)],
+        );
+    }
+    deliver(&mut ui, &log, [Event::Done]);
+    let expanded = |ui: &Session<Sidebar>, name: &str| {
+        let Control::Document { actions, .. } = &ui.node("reply").unwrap().control else {
+            panic!()
+        };
+        actions
+            .iter()
+            .find(|a| a.name == name)
+            .expect("card action")
+            .expanded
+    };
+    assert_eq!(
+        expanded(&ui, "3 changed files"),
+        Some(true),
+        "an open card is announced as collapsed"
+    );
+    assert_eq!(expanded(&ui, "Show 1 more"), Some(false));
+    let Control::Document { text, .. } = &ui.node("reply").unwrap().control else {
+        panic!()
+    };
+    let body = text.text();
+    let run = |label: &str| {
+        let at = body.find(label).expect("card row");
+        text.runs()
+            .into_iter()
+            .find(|run| run.bytes.contains(&at))
+            .expect("card text")
+    };
+    let row = |label| run(label).paragraph.expect("card layout");
+    let (title, file, more) = (row("⌄"), row("M\t"), row("Show 1 more"));
+    for row in [title, file, more] {
+        assert_eq!(row.inset - row.card_padding.expect("card").left, 0);
+        assert_eq!(row.inset, 42, "a long path wraps under its mark");
+    }
+    assert_eq!(file.first_line_inset, Some(22));
+    assert_eq!(more.first_line_inset, Some(22));
+    assert_eq!(file.marker_gap, Some(13));
+    let prose = crate::appearance::transcript().body.font;
+    for label in ["M\t", "src/", "file-0.rs", "Show 1 more"] {
+        assert!(
+            run(label).style.font == prose,
+            "{label} uses the title's face"
+        );
+    }
+    let toggle = file_action(&ui, "3 changed files").unwrap();
+    assert!(ui.input("reply", Input::Open(toggle)));
+    assert_eq!(expanded(&ui, "3 changed files"), Some(false));
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn panel_turn_diff_card_text_is_readable_in_every_theme() {
+    let luminance = |peel::Rgb(r, g, b): peel::Rgb| {
+        let [r, g, b] = [r, g, b].map(|v| {
+            let v = f64::from(v) / 255.;
+            if v <= 0.04045 {
+                v / 12.92
+            } else {
+                ((v + 0.055) / 1.055).powf(2.4)
+            }
+        });
+        0.2126 * r + 0.7152 * g + 0.0722 * b
+    };
+    for scheme in ["dark", "light"] {
+        for theme in ["bruhs", "grove", "ocean", "ember", "iris"] {
+            let key = format!("{scheme}_theme");
+            let (mut app, log) = test_model(None);
+            app.appearance =
+                crate::appearance::Desktop::from_saved(&json!({"scheme": scheme, key: theme}));
+            app.panel.service = Some(Arc::new(TestPanel));
+            let mut ui = Session::new(app, 1280., 740.);
+            send(&mut ui, "Review");
+            deliver(
+                &mut ui,
+                &log,
+                [
+                    edit("a", "src/lib.rs", "old", "new"),
+                    output("a", false),
+                    Event::Done,
+                ],
+            );
+            let Control::Document { text, .. } = &ui.node("reply").unwrap().control else {
+                panic!()
+            };
+            let from = text.text().find("⌄").expect("card");
+            for run in text.runs().iter().filter(|run| run.bytes.start >= from) {
+                let Some(peel::TextDecoration::Background { color, .. }) =
+                    run.paragraph.and_then(|row| row.decoration)
+                else {
+                    continue;
+                };
+                let ink = luminance(run.style.foreground.expect("card ink"));
+                let ground = luminance(color);
+                let ratio = (ink.max(ground) + 0.05) / (ink.min(ground) + 0.05);
+                assert!(ratio >= 4.5, "{scheme} {theme} card text is {ratio:.2}:1");
+            }
+        }
+    }
 }
