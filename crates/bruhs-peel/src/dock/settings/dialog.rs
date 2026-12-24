@@ -319,10 +319,14 @@ impl Sidebar {
                         }),
                 ),
                 alerts.map_or_else(|| spacer().width(0), |_| self.restore_device_button()),
-                button("settings-close", "Close", close.clone())
+                column([button("settings-close", "Close", close.clone())
                     .height(28)
                     .width(68)
-                    .icon(appearance::icon(icons::CLOSE, "").bytes),
+                    .icon(appearance::icon(icons::CLOSE, "").bytes)])
+                .gap(0)
+                .center_items()
+                .height(28)
+                .width(CLOSE_SLOT),
                 spacer().width(CLOSE_INSET),
             ])
             .center_items()

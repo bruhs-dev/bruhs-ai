@@ -6,7 +6,7 @@ use crate::dock::settings::parts::{
     page_style, section, small, switch_with, tinted, unnamed, Setting, Style, CONTROL_WIDTH,
     FIELD_HEIGHT, SELECT_HEIGHT,
 };
-use bruhs_ui::controls::{ButtonStyle, SWITCH_WIDTH};
+use bruhs_ui::controls::{overlay, ButtonStyle, SWITCH_WIDTH};
 
 const GAP: u16 = 8;
 const ADD_WIDTH: u16 = 115;
@@ -26,6 +26,29 @@ fn switch(
         (SWITCH_WIDTH, SWITCH_WIDTH),
         s,
     )
+}
+
+fn add_profile_button(enabled: bool, s: &Style) -> View<Action> {
+    let prose = appearance::prose();
+    let ink = Rgb::from_hex(prose.palette.text[0]);
+    let ring = overlay(s.fill, ink, 15);
+    let (ink, ring) = if enabled {
+        (ink, ring)
+    } else {
+        (overlay(s.fill, ink, 90), overlay(s.fill, ring, 60))
+    };
+    button("browser-add-profile", "Add profile", act(Change::Add))
+        .control_style(ControlStyle {
+            text: TextStyle {
+                font: prose.strong,
+                foreground: Some(ink),
+                ..prose.body
+            },
+            radius: 8,
+            border: Some(ring),
+            ..Default::default()
+        })
+        .enabled(enabled)
 }
 
 fn pick(field: Field) -> fn(u64) -> Action {
@@ -170,13 +193,7 @@ impl Page {
                 s,
             )]));
         }
-        let (add, _) = small(
-            "browser-add-profile",
-            "Add profile",
-            (act(Change::Add), !self.name.trim().is_empty()),
-            ButtonStyle::Outline,
-            s,
-        );
+        let add = add_profile_button(!self.name.trim().is_empty(), s);
         rows.push(inset(
             row([
                 field(

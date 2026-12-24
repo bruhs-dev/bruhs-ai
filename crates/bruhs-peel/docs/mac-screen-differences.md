@@ -17,6 +17,7 @@ image or raise a limit to make a comparison pass. Chat has
 | Task sidebar | No link back | A **Chat** link | Chat stays one press away |
 | Review toolbar | No whitespace button | A **¶** button | Whitespace changes can be shown |
 | Open panel tab | The tab's icon turns into a close button under the pointer | A close button is always beside the title | People can see how to close the tab |
+| File name found in Review search | Its row grows 2 points for a border, and every row below moves | The row keeps its height, and the matched letters are marked too | Rows hold still while stepping through matches |
 | Review filters in a narrow panel | **Collapse all** is cut off at the panel's edge | An icon with the same name | The whole control stays in reach |
 | Task board columns | As wide as the average column's longest title | The same, up to 400 points, and 190 in windows with less than 480 points for the board | One long title cannot push the other columns out of reach |
 | Task delete dialog in a short window | Details keep their place | Details scroll to **Due date** | Closing its calendar returns focus there and shows it |
@@ -30,6 +31,9 @@ image or raise a limit to make a comparison pass. Chat has
 - **Environments:** Peel adds a refresh button. **Link** and **Disconnect** open a
   page of their own, because Peel's Settings has no second dialog. This also covers
   **Shared keyboard shortcuts**, where GPUI unlinks a computer without asking.
+- **Providers:** GPUI's first field switches between **This environment** and one
+  project's settings. Peel shows the name as text, because its page only has this
+  environment's settings.
 - **Browser:** Peel shows the chosen search engine's mark. GPUI leaves a gap in
   these captures because its image has not loaded.
 
@@ -87,9 +91,16 @@ Settings pages use the same heights through `View::exact_height`, and labels and
 button titles with a `line_height` are centered on the font's exact metrics.
 
 Give a new row its real height. Do not add a spacer to make up for a rounded one.
+When centering leaves a quarter point, GPUI draws on the pixel above and AppKit on the
+one below, so round the offset down first, as the Keyboard shortcuts rows do.
+
+Give a button around fixed text the font's real advance: 0.62 of the size for Argon and
+Neon, and 0.6415 for the tracked Argon on small buttons. A guessed width moves the text.
 
 These still sit 1 or 2 pixels from their GPUI position:
 
 - the slash in the header and in the Settings search hint
 - the group labels in the Settings sidebar
-- agent names in the Providers list
+- the letters inside the Keyboard shortcuts keycaps
+- day numbers in the due date calendar
+- the icons of the first two Tasks filters

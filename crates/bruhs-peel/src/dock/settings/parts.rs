@@ -136,7 +136,7 @@ pub(super) fn field(
                 ..s.text
             },
             placeholder: s.muted.foreground,
-            text_padding: Some((10, FIELD_HEIGHT / 2)),
+            text_padding: Some((appearance::FIELD_TEXT_INSET, FIELD_HEIGHT / 2)),
             accessibility_label: Some(name.to_owned()),
             ..Default::default()
         })

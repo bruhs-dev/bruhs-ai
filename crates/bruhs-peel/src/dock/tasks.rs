@@ -200,7 +200,8 @@ pub(crate) struct Board {
 }
 
 const SIDEBAR_ICON_GAP: u16 = 6;
-const HEADING_DROP: u16 = 9;
+const PROJECTS_HEADING: u16 = 32;
+const HEADING_DROP: u16 = if cfg!(target_os = "macos") { 0 } else { 9 };
 const EMPTY_ACTION_GAP: u16 = 6;
 const EMPTY_COLUMN_DROP: u16 = 27;
 const EMPTY_COLUMN_GAP: u16 = 5;
@@ -417,12 +418,17 @@ impl Board {
                 row([
                     column([
                         spacer().height(HEADING_DROP),
-                        label("task-projects-heading", "Projects").control_style(ControlStyle {
-                            text: appearance::small_label(),
-                            ..Default::default()
-                        }),
+                        label("task-projects-heading", "Projects")
+                            .control_style(ControlStyle {
+                                text: appearance::small_label(),
+                                line_height: cfg!(target_os = "macos")
+                                    .then_some(f64::from(PROJECTS_HEADING)),
+                                ..Default::default()
+                            })
+                            .height(PROJECTS_HEADING - HEADING_DROP),
                     ])
                     .gap(0)
+                    .height(PROJECTS_HEADING)
                     .width(64),
                     spacer().height(1).background(appearance::overlay(
                         appearance::sidebar(),
@@ -435,7 +441,7 @@ impl Board {
             ])
             .gap(0)
             .center_items()
-            .height(32),
+            .height(PROJECTS_HEADING),
         );
         let count = self.projects.records.len();
         if count > 0 {

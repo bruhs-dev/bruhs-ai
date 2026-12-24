@@ -2,9 +2,10 @@ use super::linking::Kind;
 use super::*;
 use crate::dock::settings::parts::{
     button_row, buttons, card, choices, content, dropdown, field as entry, icon_button, inset,
-    note, page, page_style, small, text, tinted, unnamed, Setting, Style, CONTROL_WIDTH,
-    FIELD_HEIGHT, LINE, ROW_INSET, SELECT_HEIGHT, SMALL,
+    note, page, page_style, small, tinted, unnamed, Setting, Style, CONTROL_WIDTH, FIELD_HEIGHT,
+    ROW_INSET, SELECT_HEIGHT, SMALL,
 };
+use crate::dock::settings::voice::{heading, TITLE_LINE};
 use bruhs_ui::controls::{ButtonStyle, Controls};
 
 fn status(state: Status) -> &'static str {
@@ -334,23 +335,23 @@ impl Page {
                 s,
             ));
         }
-        let mut heading = vec![
+        let mut title_row = vec![
             spacer().width(ROW_INSET - 1),
             column([
-                spacer().height((SMALL - LINE) / 2),
-                text("environment-sharing-title", "Sharing", s.text, 1),
+                spacer().exact_height((f64::from(SMALL) - TITLE_LINE) / 2.),
+                heading("environment-sharing-title", "Sharing", s.text),
             ])
             .gap(0),
         ];
         if manages {
-            heading.push(Self::manage_access(s).0);
+            title_row.push(Self::manage_access(s).0);
         }
-        heading.push(spacer().width(ROW_INSET));
-        let heading = row(heading).gap(0).height(SMALL);
+        title_row.push(spacer().width(ROW_INSET));
+        let title_row = row(title_row).gap(0).height(SMALL);
         let (card, height) = card(rows, s);
         let total = SMALL + SHARING_GAP + height;
         Some((
-            column([heading, spacer().height(SHARING_GAP), card.height(height)])
+            column([title_row, spacer().height(SHARING_GAP), card.height(height)])
                 .gap(0)
                 .height(total),
             total,

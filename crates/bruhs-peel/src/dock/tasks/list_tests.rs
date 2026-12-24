@@ -116,6 +116,51 @@ fn the_status_picker_shows_its_icon_beside_a_plain_label() {
 }
 
 #[test]
+fn task_status_buttons_fit_their_tracked_labels() {
+    let mut ui = Session::with_scroll_areas(Sidebar::fixture(), 1280., 900.);
+    assert!(ui.input("apps", Input::Activate));
+    assert!(ui.input("apps-list", Input::Open(1)));
+    assert!(ui.input("task-new", Input::Activate));
+    assert!(ui.input("task-title", Input::Edit("Review".into())));
+    assert!(ui.input("task-create", Input::Activate));
+    assert!(ui.input("task-list", Input::Open(0)));
+    let widths = [
+        "task-backlog",
+        "task-todo",
+        "task-progress",
+        "task-done",
+        "task-cancel",
+    ]
+    .map(|key| ui.node(key).expect("a status button").bounds.width);
+    assert_eq!(widths, [94., 72., 125., 67., 99.]);
+    let repeat = ui.node("task-repeat").expect("the repeat button").bounds;
+    assert_eq!(repeat.width, 134., "Does not repeat is cut short");
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn task_section_headings_are_centered_in_their_rows() {
+    let mut ui = Session::with_scroll_areas(Sidebar::fixture(), 1280., 900.);
+    assert!(ui.input("apps", Input::Activate));
+    assert!(ui.input("apps-list", Input::Open(1)));
+    assert!(ui.input("task-new", Input::Activate));
+    assert!(ui.input("task-title", Input::Edit("Review".into())));
+    assert!(ui.input("task-create", Input::Activate));
+    assert!(ui.input("task-list", Input::Open(0)));
+    for (key, line) in [("task-planning-label", 18.), ("task-projects-heading", 32.)] {
+        let node = ui.node(key).expect("a section heading");
+        let Control::Label {
+            style: Some(style), ..
+        } = &node.control
+        else {
+            panic!("expected a styled heading")
+        };
+        assert_eq!(style.line_height, Some(line), "{key}");
+        assert_eq!(node.bounds.height, line, "{key}");
+    }
+}
+
+#[test]
 fn an_untouched_task_list_highlights_no_task_until_one_opens() {
     let mut ui = Session::new(Sidebar::fixture(), 1280., 900.);
     assert!(ui.input("apps", Input::Activate));

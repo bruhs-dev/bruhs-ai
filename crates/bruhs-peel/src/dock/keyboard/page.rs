@@ -109,7 +109,8 @@ impl Sidebar {
                         outline,
                         surface,
                     )
-                    .width(FILE_WIDTH)
+                    .width(FILE_SIDE)
+                    .height(FILE_SIDE)
                     .enabled(links.file().unwrap_or(self.dock.keymap.is_some())),
             );
             let sync = &self.dock.keymap_sync;
@@ -202,12 +203,13 @@ impl Sidebar {
             parts.push(label("keyboard-empty", nothing).height(LABEL_LINE));
         }
         let lead = top + above;
+        let centering = LIST_SPARE_HEIGHT / 2.;
         let header = column([
-            spacer().height(top),
+            spacer().exact_height((f64::from(top) - centering).max(0.)),
             centered(column(parts).gap(TOOL_GAP), inset).height(above),
         ])
         .gap(0);
-        let room = (height - 1.).max(f64::from(lead) + 1.);
+        let room = (height - LIST_SPARE_HEIGHT).max(f64::from(lead) + 1.);
         row([list
             .height(room.to_u16_saturating())
             .scroll_header(header, lead)])

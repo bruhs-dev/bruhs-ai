@@ -151,7 +151,7 @@ impl Panel {
         match action {
             Find::Open(key) => {
                 find.origin.get_or_insert(key);
-                self.changes.search();
+                self.changes.remap_search();
                 cx.focus("panel-find");
             }
             _ if !find.open() => return,

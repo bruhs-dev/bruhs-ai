@@ -272,7 +272,7 @@ impl Linking {
                     size: 14,
                     ..s.text
                 },
-                text_padding: Some((10, FIELD_HEIGHT / 2)),
+                text_padding: Some((appearance::FIELD_TEXT_INSET, FIELD_HEIGHT / 2)),
                 accessibility_label: Some(words.token.into()),
                 ..Default::default()
             })
