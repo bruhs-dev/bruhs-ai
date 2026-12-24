@@ -26,7 +26,8 @@ pub(super) enum Widget {
 }
 
 pub(super) fn framed_field<A>(control: &Control<A>) -> bool {
-    matches!(control, Control::Field { style: Some(style), .. }
+    matches!(control, Control::Field { plain: true, .. })
+        || matches!(control, Control::Field { style: Some(style), .. }
         if style.fill.is_some() || style.border.is_some() || style.text_padding.is_some() || style.radius > 0)
 }
 
@@ -159,19 +160,14 @@ impl Mounted {
             Role::Field => {
                 let field = if let Some(clear) = control.secure_clear() {
                     target.ivars().secure.set(Some(clear));
-                    let field = if control.secure_shown() {
-                        NSTextField::textFieldWithString(&NSString::new(), mtm)
-                    } else {
-                        Retained::into_super(NSSecureTextField::new(mtm))
-                    };
+                    let field = super::field::make(mtm, !control.secure_shown());
                     if let Some(cell) = field.cell() {
                         cell.setAllowsUndo(false);
                     }
                     field
                 } else {
-                    NSTextField::textFieldWithString(&NSString::new(), mtm)
+                    super::field::make(mtm, false)
                 };
-                field.setUsesSingleLineMode(true);
                 // SAFETY: The target is retained alongside the field.
                 unsafe { field.setDelegate(Some(ProtocolObject::from_ref(&*target))) };
                 let frame = framed_field(control).then(|| super::field::Frame::make(&field));
@@ -808,10 +804,13 @@ impl Mounted {
                         .set(hints.as_ref().and_then(|s| s.selection));
                     self.target.sync_caret(widget);
                 }
-                if let (Some(style), Some(wrapper)) = (hints, wrapper) {
+                if let Some(wrapper) = wrapper {
                     if restyle || resized {
+                        let unstyled = crate::ControlStyle::default();
+                        let style = hints.as_deref().unwrap_or(&unstyled);
                         let (x, _) = style.text_padding.unwrap_or_default();
-                        let inner = super::field::text_frame(widget, frame.size, x);
+                        let bordered = style.border.is_some();
+                        let inner = super::field::text_frame(widget, frame.size, x, bordered);
                         if widget.frame() != inner {
                             widget.setFrame(inner);
                         }
@@ -826,9 +825,6 @@ impl Mounted {
                             }
                         }
                     }
-                } else if widget.isBezeled() == *plain {
-                    widget.setBezeled(!*plain);
-                    widget.setDrawsBackground(!*plain);
                 }
                 if restyle || widget.placeholderString().as_deref() != Some(&*name) {
                     if let Some(ink) = hints.as_ref().and_then(|s| s.placeholder).or_else(|| {

@@ -45,6 +45,10 @@ image or raise a limit to make a comparison pass. Chat has
   **System** for both.
 - The Keyboard shortcuts file button is disabled in Peel's fixture, which has no
   shortcuts file.
+- AppKit's off-screen drawing blends label and button text twice, so it comes out
+  heavier than in a window, by about a tenth. Editor text is not affected. It also
+  leaves the inside of a rounded border unsmoothed. Both look right on screen, so do
+  not change a label or a border for them.
 
 ## Left to the shared renderer
 
@@ -58,6 +62,16 @@ hide them.
   1 to 2 points higher than GPUI's centered line. Set `line_height` to center it, on a
   page or in a table cell, and remove any spacer that made up for the difference.
   Centering every label by default moved all 40 pairs away from GPUI.
+- A button title in the app font at 13 points sits 1 pixel above its exact center.
+  Other sizes are exact. Set `line_height` on a button that needs it. Centering every
+  title moved 30 of the 40 pairs away from GPUI, mostly through links that already
+  matched.
+- A field's `text_padding` counts from inside its border to the first letter, as in
+  GPUI. Use GPUI's own number.
+- AppKit rests single-line field text in the app font 13 points from the top at every
+  size, but edits it on the font's own baseline, so it used to move on focus. Fields
+  now use single-line mode only while editing, where it turns pasted line breaks into
+  spaces. The `--fields` check of the `appkit` example covers both.
 - Small buttons draw a 12-point icon, as GPUI does in chat and on **Add shortcut**.
   **Refresh** in Providers and **Add SSH remote** use `small_button_with_icon` for GPUI's
   14 points. **Manage access** keeps its 12-point mark and takes the same width through
