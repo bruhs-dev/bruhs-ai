@@ -28,32 +28,9 @@ fn leading_text_keeps_its_padding_when_the_icon_is_absent() {
 }
 
 fn text_bottom(view: &objc2_app_kit::NSView, height: u16) -> f64 {
-    use objc2_app_kit::{NSBitmapImageRep, NSDeviceRGBColorSpace};
-    use objc2_foundation::{NSPoint, NSRect, NSSize};
-    let frame = NSRect::new(NSPoint::new(0., 0.), NSSize::new(60., height.into()));
-    view.setFrame(frame);
-    let (wide, tall) = (120, height * 2);
-    // SAFETY: AppKit allocates the planes for this 8-bit RGBA bitmap.
-    let bitmap = unsafe {
-        NSBitmapImageRep::initWithBitmapDataPlanes_pixelsWide_pixelsHigh_bitsPerSample_samplesPerPixel_hasAlpha_isPlanar_colorSpaceName_bytesPerRow_bitsPerPixel(
-            <NSBitmapImageRep as objc2::AnyThread>::alloc(), std::ptr::null_mut(),
-            wide, usize::from(tall).cast_signed(), 8, 4, true, false, NSDeviceRGBColorSpace, wide * 4, 32,
-        )
-    }
-    .expect("bitmap");
-    bitmap.setSize(frame.size);
-    view.cacheDisplayInRect_toBitmapImageRep(frame, &bitmap);
-    // SAFETY: The bitmap owns 480 initialized bytes for each row.
-    let pixels =
-        unsafe { std::slice::from_raw_parts(bitmap.bitmapData(), 480 * usize::from(tall)) };
-    let ink = |row: u16| {
-        pixels[usize::from(row) * 480..][..480]
-            .iter()
-            .skip(3)
-            .step_by(4)
-            .any(|a| *a > 100)
-    };
-    f64::from((0..tall).rev().find(|row| ink(*row)).expect("drawn text") + 1)
+    use crate::macos::ink;
+    let drawn = ink::rows(&ink::draw(view, 60, height));
+    f64::from(drawn.last().expect("drawn text").1)
 }
 
 fn centered_baseline(font: &objc2_app_kit::NSFont, height: u16) -> f64 {

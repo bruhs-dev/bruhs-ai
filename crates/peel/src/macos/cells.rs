@@ -130,7 +130,7 @@ pub(super) fn render(
         height,
         ..Default::default()
     };
-    let content = populate(cell, layout, bounds, theme, old, Some((target, item)))?;
+    let content = populate(mtm, cell, layout, bounds, theme, old, Some((target, item)))?;
     let Some(shell) = shell else {
         return Some(content);
     };
@@ -162,10 +162,19 @@ pub(super) fn tooltip(
         height: frame.size.height,
         ..Default::default()
     };
-    populate(cell, tip.content, bounds, theme, std::iter::empty(), None)
+    populate(
+        mtm,
+        cell,
+        tip.content,
+        bounds,
+        theme,
+        std::iter::empty(),
+        None,
+    )
 }
 
 fn populate(
+    mtm: MainThreadMarker,
     cell: Retained<Cell>,
     layout: crate::View<()>,
     bounds: crate::Rect,
@@ -173,7 +182,6 @@ fn populate(
     mut old: impl Iterator<Item = Retained<NSView>>,
     row: Option<(&Target, &crate::Item)>,
 ) -> Option<Retained<NSView>> {
-    let mtm = cell.mtm();
     let height = bounds.height;
     let mut fills = cell.ivars().borrow_mut();
     fills.clear();
@@ -320,3 +328,6 @@ fn populate(
     cell.setNeedsDisplay(true);
     supported.then(|| cell.into_super())
 }
+
+#[cfg(test)]
+mod tests;

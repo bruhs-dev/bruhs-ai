@@ -980,3 +980,6 @@ impl Mounted {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;
