@@ -18,23 +18,30 @@ image or raise a limit to make a comparison pass. Chat has
 | Review toolbar | No whitespace button | A **¶** button | Whitespace changes can be shown |
 | Task board columns | As wide as the average column's longest title | The same, up to 400 points, and 190 in windows with less than 480 points for the board | One long title cannot push the other columns out of reach |
 | Task delete dialog in a short window | Details keep their place | Details scroll to **Due date** | Closing its calendar returns focus there and shows it |
-| Vault while loading | **Secret providers** opens | The row waits | Its settings need the loaded vault |
-| Settings links in a short window | Stop at the row's edge | Scroll 4 points further | The focus ring stays visible |
+| Settings links in a short window | Stop at the row's edge, where the dialog's corner cuts it | Scroll 4 points further | The whole row and its focus ring stay visible |
+| **Share favorite models** with nothing saved | On | Off | Sharing is a choice. Both apps read and write the same saved value |
 
 ## Pages with a different design
 
 - **Appearance:** Peel adds menus for the color scheme and each theme, **Manage
   themes** and **Chat width**.
-- **Environments:** Peel adds a refresh button, and a sentence under **Sharing**
-  while nothing is linked.
+- **Environments:** Peel adds a refresh button. **Link** and **Disconnect** open a
+  page of their own, because Peel's Settings has no second dialog.
 - **Browser:** Peel shows the chosen search engine's mark. GPUI leaves a gap in
   these captures because its image has not loaded.
 
 ## Missing from Peel
 
-GPUI offers these in **Sharing** and Peel has nothing behind them yet: **Share
-favorite models**, linking another computer's projects, and **Shared keyboard
-shortcuts**. They make GPUI's compact Environments page taller.
+GPUI's **Sharing** card ends with **Shared keyboard shortcuts**. Peel has nothing
+behind it yet. It makes GPUI's compact Environments page taller, and long enough to
+show a scroll bar.
+
+The owner service already answers `/api/keybindings`. Everything between it and the
+control lives in the GPUI view (`bruhs-desktop/src/views/workspace/linked_keybindings`):
+saved links and their keychain entries, sending one edit to every linked computer,
+receipts and retries. Move that into `bruhs-core` before adding the control here.
+Linking projects took the same route through
+`bruhs_core::linked_projects::connection`.
 
 ## Limits of the captures
 
