@@ -1,5 +1,5 @@
 use super::style::color;
-use crate::{Paragraph, Rgb, TextDecoration};
+use crate::{CardPadding, Paragraph, Rgb, TextDecoration};
 use objc2::rc::Retained;
 use objc2_app_kit::{
     NSAttributedStringNSStringDrawing, NSBackgroundColorAttributeName, NSBezierPath, NSFont,
@@ -33,7 +33,7 @@ enum Shape {
     Fill {
         color: Rgb,
         radius: f64,
-        padding: (f64, f64),
+        padding: CardPadding,
         border: Option<Rgb>,
         inset: f64,
         end_inset: f64,
@@ -96,17 +96,30 @@ fn encode(layout: &Paragraph) -> Option<String> {
             padding_x,
             padding_y,
             border,
-        } => format!(
-            "b,{},{radius},{padding_x},{padding_y},{},{},{},{},{},{},{}",
-            hex(color),
-            border.map_or(-1, |c| i64::from(hex(c))),
-            layout.inset,
-            layout.end_inset,
-            layout.inset_percent,
-            u8::from(layout.right_aligned),
-            layout.header_height,
-            u8::from(layout.fit_background),
-        ),
+        } => {
+            let CardPadding {
+                left,
+                top,
+                right,
+                bottom,
+            } = layout.card_padding.unwrap_or(CardPadding {
+                left: padding_x,
+                top: padding_y,
+                right: padding_x,
+                bottom: padding_y,
+            });
+            format!(
+                "b,{},{radius},{left},{top},{right},{bottom},{},{},{},{},{},{},{}",
+                hex(color),
+                border.map_or(-1, |c| i64::from(hex(c))),
+                layout.inset,
+                layout.end_inset,
+                layout.inset_percent,
+                u8::from(layout.right_aligned),
+                layout.header_height,
+                u8::from(layout.fit_background),
+            )
+        }
         TextDecoration::Rule { color, gap } => format!("r,{},{gap}", hex(color)),
         TextDecoration::Disclosure {
             color,
@@ -143,7 +156,13 @@ fn decode(value: &str) -> Option<Shape> {
         "b" => {
             let color = rgb(number()?)?;
             let radius = float(number()?);
-            let padding = (float(number()?), float(number()?));
+            let mut side = || u16::try_from(number()?).ok();
+            let padding = CardPadding {
+                left: side()?,
+                top: side()?,
+                right: side()?,
+                bottom: side()?,
+            };
             let border = rgb(number()?);
             let inset = float(number()?);
             let end_inset = float(number()?);
@@ -448,7 +467,7 @@ impl Geometry<'_> {
         let (x, y, w, h, radius) = match shape {
             Shape::Fill {
                 radius,
-                padding: (px, py),
+                padding: sides,
                 inset,
                 end_inset,
                 percent,
@@ -457,25 +476,27 @@ impl Geometry<'_> {
                 header,
                 ..
             } => {
+                let [before_text, above, after_text, below] =
+                    [sides.left, sides.top, sides.right, sides.bottom].map(f64::from);
                 let inset = inset + (width - 2. * padding) * percent / 100.;
                 let left = if right {
-                    padding + head_indent(self.storage, chars.location).max(inset) - px
+                    padding + head_indent(self.storage, chars.location).max(inset) - before_text
                 } else {
-                    padding + inset - px
+                    padding + inset - before_text
                 };
-                let limit = width - padding - end_inset + px;
+                let limit = width - padding - end_inset + after_text;
                 let end = if fit && !right {
-                    self.fitted_end(chars, limit, px)
+                    self.fitted_end(chars, limit, after_text)
                 } else {
                     limit
                 };
                 let before = style_at(self.storage, chars.location)
                     .map_or(0., |style| style.paragraphSpacingBefore());
-                let top = first.origin.y + (before - header).max(0.) - py;
+                let top = first.origin.y + (before - header).max(0.) - above;
                 let after = style_at(self.storage, chars.location + chars.length - 1)
                     .filter(|_| chars.location + chars.length < self.storage.length())
                     .map_or(0., |style| style.paragraphSpacing());
-                let bottom = last.origin.y + last.size.height - after + py;
+                let bottom = last.origin.y + last.size.height - after + below;
                 (left, top, end - left, bottom - top, radius)
             }
             Shape::Rule { gap, .. } => {
@@ -534,8 +555,8 @@ pub(super) fn snippet_background(storage: &NSTextStorage, at: usize) -> bool {
     runs(storage, NSRange::new(at, 1))
         .pop()
         .is_some_and(|(_, shape)| {
-            matches!(shape, Shape::Fill { header, padding: (_, y), right: false, .. }
-                if header == f64::from(crate::Snippet::HEADER_HEIGHT) && y >= 6.)
+            matches!(shape, Shape::Fill { header, padding, right: false, .. }
+                if header == f64::from(crate::Snippet::HEADER_HEIGHT) && padding.top >= 6)
         })
 }
 

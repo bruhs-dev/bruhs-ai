@@ -22,7 +22,12 @@ fn decorations_round_trip_through_the_storage_attribute() {
         Some(Shape::Fill {
             color: Rgb(47, 41, 34),
             radius: 14.,
-            padding: (12., 8.),
+            padding: CardPadding {
+                left: 12,
+                top: 8,
+                right: 12,
+                bottom: 8,
+            },
             border: Some(Rgb(1, 2, 3)),
             inset: 40.,
             end_inset: 12.,

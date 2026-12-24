@@ -12,3 +12,15 @@ pub struct LineFill {
     pub above: u8,
     pub below: u8,
 }
+
+/// A horizontal line one point thick, from `inset` to `end_inset` points
+/// inside the text column. Its top is `offset` points below the top of the
+/// first line of text, or above it when negative. It is drawn over a backdrop,
+/// is not part of the text and takes no clicks.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Separator {
+    pub color: crate::Rgb,
+    pub inset: u16,
+    pub end_inset: u16,
+    pub offset: i16,
+}
