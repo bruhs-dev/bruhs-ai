@@ -49,10 +49,11 @@ image or raise a limit to make a comparison pass. Chat has
   **System** for both.
 - The Keyboard shortcuts file button is disabled in Peel's fixture, which has no
   shortcuts file.
-- AppKit's off-screen drawing blends label and button text twice, so it comes out
-  heavier than in a window, by about a tenth. Editor text is not affected. It also
-  leaves the inside of a rounded border unsmoothed. Both look right on screen, so do
-  not change a label or a border for them.
+- Peel's images show the window as macOS composites it. Scores from Round 7 and earlier
+  came from AppKit's in-process drawing, which draws label and button text twice, about a
+  tenth too heavy, and does not smooth the inside of a rounded border. Compare scores only
+  within one method: `screens.json` names it under `capture`. See
+  [how the images are taken](../README.md#how-peels-images-are-taken).
 
 ## Left to the shared renderer
 
