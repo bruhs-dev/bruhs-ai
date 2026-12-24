@@ -8,7 +8,7 @@ pub use service::{Binding, Data, Error, Operation, Outcome, Reply, Request, Sour
 use Operation as Op;
 
 pub(super) const LINK: Key = "vault-providers";
-const BACK: Key = "secret-providers-back";
+pub(super) const BACK: Key = "secret-providers-back";
 const LIST: Key = "secret-providers-list";
 const ADD: Key = "secret-provider-add";
 const NAME: Key = "secret-provider-name";
@@ -85,6 +85,10 @@ pub(super) struct Page {
     notice: Option<&'static str>,
 }
 impl Page {
+    /// Nothing has arrived yet, so there is no choice to protect from a change.
+    pub(super) fn loading(&self) -> bool {
+        !self.ready && self.error.is_none()
+    }
     fn source(&self) -> Option<(&String, &Source)> {
         self.data
             .sources

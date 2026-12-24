@@ -1,4 +1,5 @@
 use super::*;
+use crate::dock::settings::parts;
 use crate::dock::settings::voice::{heading, TITLE_GAP, TITLE_LINE};
 
 const GAP: u16 = 6;
@@ -171,34 +172,22 @@ impl State {
                     .height(34)
             });
         } else {
-            let loading = available && self.busy;
-            let status = if loading {
-                label(STATUS, "Loading notification preferences…")
-                    .control_style(ControlStyle {
-                        text: TextStyle {
-                            font: appearance::medium(),
-                            foreground: Some(Rgb::from_hex(appearance::prose().palette.text[0])),
-                            ..theme.body
-                        },
-                        ..Default::default()
-                    })
-                    .height(LINE)
+            if available && self.busy {
+                let status = parts::Setting::new(
+                    (STATUS, "agent-notifications-detail"),
+                    "Loading notification preferences…",
+                    "",
+                )
+                .view(None, (0, 0), &parts::page_style(width));
+                let (status, height) = parts::card(vec![status], &parts::style());
+                body.push(status.height(height));
             } else {
-                note(STATUS, OFFLINE)
-            };
-            let mut rows = if loading {
-                vec![row([status]).center_items().height(34)]
-            } else {
-                vec![status]
-            };
-            if available && !loading {
-                rows.push(button(RETRY, "Retry", dispatch(Event::Retry)).height(32));
+                let mut rows = vec![note(STATUS, OFFLINE)];
+                if available {
+                    rows.push(button(RETRY, "Retry", dispatch(Event::Retry)).height(32));
+                }
+                body.push(card(rows).height(if available { 86 } else { 52 }));
             }
-            body.push(card(rows).height(match (available, loading) {
-                (_, true) => 46,
-                (true, false) => 86,
-                (false, false) => 52,
-            }));
         }
         column(body).gap(GAP)
     }

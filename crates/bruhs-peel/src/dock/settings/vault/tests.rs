@@ -414,7 +414,8 @@ fn settings_vault_shows_its_controls_while_the_entries_load() {
         ui.node("vault-wait").unwrap().control.name(),
         "Loading the vault."
     );
-    for key in [REFRESH, NEW, sources::LINK] {
+    assert!(ui.node(sources::LINK).is_some());
+    for key in [REFRESH, NEW] {
         assert!(ui.node(key).is_some(), "{key} is missing");
         assert!(!ui.input(key, Input::Activate), "{key} acts too early");
     }
@@ -422,6 +423,58 @@ fn settings_vault_shows_its_controls_while_the_entries_load() {
     assert!(ui.node("vault-wait").is_none());
     press(&mut ui, NEW);
     assert!(ui.node("vault-name").is_some());
+}
+
+#[test]
+fn settings_vault_opens_secret_providers_while_the_entries_load() {
+    let host = Arc::new(Fixture {
+        data: Mutex::new(listing()),
+        ..Default::default()
+    });
+    for left_early in [false, true] {
+        let mut app = Sidebar::fixture();
+        app.dock.vault.host = Some(host.clone());
+        let mut ui = Session::new(app, 710., 680.);
+        assert!(ui.shortcut(Shortcut::character(',', false, false), Some("draft")));
+        press(&mut ui, LINK);
+        press(&mut ui, sources::LINK);
+        assert!(ui.node("secret-providers-title").is_some());
+        assert_eq!(ui.take_focus(), Some("secret-providers-back"));
+        if left_early {
+            assert!(ui.dismiss_dialog());
+            assert_eq!(ui.take_focus(), Some(sources::LINK));
+            run(&mut ui);
+        } else {
+            let wait = "secret-providers-wait";
+            assert!(ui.node(wait).is_some());
+            run(&mut ui);
+            assert!(ui.node(wait).is_some());
+            run(&mut ui);
+            assert!(ui.node(wait).is_none());
+            assert!(ui.node("secret-providers-unavailable").is_some());
+            assert!(ui.dismiss_dialog());
+        }
+        assert!(ui.node(QUERY).is_some(), "the entries finished loading");
+        assert!(ui.input(NEW, Input::Activate));
+    }
+}
+
+#[test]
+fn settings_vault_lines_its_rows_up_with_the_card_padding() {
+    let mut app = Sidebar::fixture();
+    app.dock.vault.host = Some(Arc::new(Fixture {
+        data: Mutex::new(listing()),
+        ..Default::default()
+    }));
+    let mut ui = Session::new(app, 1100., 680.);
+    assert!(ui.shortcut(Shortcut::character(',', false, false), Some("draft")));
+    press(&mut ui, LINK);
+    let left = |ui: &Session<Sidebar>, key| ui.node(key).unwrap().bounds.x;
+    let edge = left(&ui, sources::LINK);
+    assert_eq!(left(&ui, "vault-wait"), edge - 2., "labels carry 2 points");
+    run(&mut ui);
+    assert_eq!(left(&ui, QUERY), edge);
+    assert_eq!(left(&ui, LIST), edge);
 }
 
 #[test]
