@@ -14,6 +14,8 @@ image or raise a limit to make a comparison pass. Chat has
 | Task rows | A status dot | A checkbox | A task can be completed from the list, by keyboard and in VoiceOver |
 | Tasks below 820 points | No search field | **Search tasks** in the toolbar, or above the list when the heading leaves less than 120 points | Search stays available beside open details |
 | Task list beside details | Columns run under the details | Titles only | Every title stays readable |
+| Task details in a narrow window | A 360-point panel leaves a strip of status dots | Details fill the pane below the search field | The strip is too narrow to read or press reliably |
+| Settings header from 768 to about 795 points | The page title is cut short beside **Restore device defaults** | The button becomes its icon, as both apps show below 768 | The page title stays whole |
 | Task sidebar | No link back | A **Chat** link | Chat stays one press away |
 | Review toolbar | No whitespace button | A **¶** button | Whitespace changes can be shown |
 | Open panel tab | The tab's icon turns into a close button under the pointer | A close button is always beside the title | People can see how to close the tab |
@@ -82,6 +84,27 @@ hide them.
   `small_width_with_icon`.
 - A wrapped label that is cut short ends in an ellipsis. GPUI cuts a board title after
   a whole word without one.
+
+- A thread title in the sidebar ends about a letter early. `trailing_width` in
+  `crates/peel/src/macos/rows.rs` reserves at least 36 points for a time such as
+  **now**, which draws about 22.
+- A narrow Voice row can break its text a few letters later than GPUI. The text is
+  whole in both.
+
+## In-between widths
+
+The two standard sizes do not show how rows behave between them. GPUI's own
+thresholds, in window points, are:
+
+| Width | What changes |
+|-|-|
+| Below 768 | Settings uses an icon rail with a rule between groups, and **Restore device defaults** is an icon |
+| 768 to 913 | Settings rows put their control under the text |
+| Below 970 | Providers chooses a runtime from a menu instead of a list |
+
+A row that keeps its control beside the text has `Style::inline` points for both. Take
+line counts from that, not from the full 672-point page, or the text is cut and the
+control squeezed. Compare at 640, 700, 920 and 1000 as well when a row changes.
 
 ## Half points
 
