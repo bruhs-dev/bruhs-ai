@@ -1194,22 +1194,34 @@ fn panel_turn_diff_narrow_review_uses_the_desktop_bar_positions() {
 #[cfg(target_os = "macos")]
 #[test]
 fn panel_turn_diff_active_controls_tint_the_panel_surface() {
-    let (mut ui, log) = window();
-    send(&mut ui, "Review");
-    let edits = [edit("a", "demo.rs", "old", "new"), output("a", false)];
-    deliver(&mut ui, &log, edits.into_iter().chain([Event::Done]));
-    assert!(open_latest(&mut ui));
-    patch(&mut ui);
-    let accent = peel::Rgb::from_hex(crate::appearance::prose().palette.accent[4]);
-    let tint = crate::appearance::overlay(crate::appearance::theme().window, accent, 24);
-    for key in ["panel-all", "panel-wrap"] {
-        let bounds = ui.node(key).unwrap().bounds;
-        let fill = ui
-            .backgrounds()
-            .iter()
-            .find(|fill| fill.bounds == bounds)
-            .unwrap_or_else(|| panic!("no fill behind {key}"));
-        assert_eq!(fill.color, tint, "active fill of {key}");
+    for (scheme, tint) in [
+        ("dark", peel::Rgb(69, 39, 17)),
+        ("light", peel::Rgb(238, 215, 200)),
+    ] {
+        let (mut app, log) = test_model(None);
+        app.appearance = crate::appearance::Desktop::from_saved(&json!({ "scheme": scheme }));
+        app.panel.service = Some(Arc::new(TestPanel));
+        app.projects[0].path = "/repo".into();
+        app.threads
+            .get_mut(&app.current)
+            .unwrap()
+            .reply
+            .set_project_path(Some("/repo".into()));
+        let mut ui = Session::new(app, 1280., 740.);
+        send(&mut ui, "Review");
+        let edits = [edit("a", "demo.rs", "old", "new"), output("a", false)];
+        deliver(&mut ui, &log, edits.into_iter().chain([Event::Done]));
+        assert!(open_latest(&mut ui));
+        patch(&mut ui);
+        for key in ["panel-all", "panel-wrap"] {
+            let bounds = ui.node(key).unwrap().bounds;
+            let fill = ui
+                .backgrounds()
+                .iter()
+                .find(|fill| fill.bounds == bounds)
+                .unwrap_or_else(|| panic!("no fill behind {key}"));
+            assert_eq!(fill.color, tint, "{scheme} active fill of {key}");
+        }
     }
 }
 

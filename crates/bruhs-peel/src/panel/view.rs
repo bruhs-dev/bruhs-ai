@@ -83,7 +83,7 @@ fn selection() -> Rgb {
     let theme = appearance::theme();
     if cfg!(target_os = "macos") {
         let accent = Rgb::from_hex(appearance::prose().palette.accent[4]);
-        appearance::overlay(theme.window, accent, 24)
+        appearance::overlay(theme.window, accent, if theme.dark { 24 } else { 18 })
     } else {
         theme.selection
     }
