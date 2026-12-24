@@ -413,3 +413,19 @@ fn selects_without_an_icon_start_their_text_at_the_field_edge() {
     let icon = ui.node("settings-voice-model").unwrap().bounds;
     assert!((plain.x - icon.x).abs() < 0.01, "{plain:?} {icon:?}");
 }
+
+#[test]
+#[cfg(target_os = "macos")]
+fn voice_menus_keep_their_width_when_the_text_beside_them_is_narrow() {
+    for (width, lines) in [(1280., 3.), (960., 3.), (700., 5.)] {
+        let ui = scrolling(width, 900.);
+        let bounds = |key| ui.node(key).unwrap().bounds;
+        let title = bounds("voice-row-shortcut-mode");
+        let detail = bounds("voice-row-shortcut-mode-detail");
+        let menu = bounds("settings-voice-shortcut-mode");
+        assert_eq!(menu.width.round(), 318., "the menu is squeezed at {width}");
+        assert!(detail.x + detail.width <= menu.x, "{detail:?} {menu:?}");
+        assert!((title.x - bounds("voice-row-shortcut").x).abs() < 0.01);
+        assert_eq!(detail.height, 20. * lines, "the text is cut at {width}");
+    }
+}

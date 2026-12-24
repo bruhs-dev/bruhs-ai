@@ -318,7 +318,17 @@ impl Sidebar {
                             ..Default::default()
                         }),
                 ),
-                alerts.map_or_else(|| spacer().width(0), |_| self.restore_device_button()),
+                alerts.map_or_else(
+                    || spacer().width(0),
+                    |_| {
+                        let fixed = CRUMB_INSET + CRUMB_ROOT_WIDTH + CARET + CRUMB_GAP;
+                        let close = CLOSE_SLOT + CLOSE_INSET;
+                        let letters = u16::try_from(title.chars().count()).unwrap_or(u16::MAX);
+                        let name = f64::from(letters) * 13. * 0.62;
+                        let room = width - 2. - f64::from(rail + fixed + close) - name;
+                        self.restore_device_button(compact, room)
+                    },
+                ),
                 column([button("settings-close", "Close", close.clone())
                     .height(28)
                     .width(68)

@@ -1464,3 +1464,27 @@ fn settings_controls_keep_their_size_when_the_page_is_a_little_narrow() {
         assert_eq!(menu, 318., "the menu is {menu} wide at {width} points");
     }
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn narrow_source_control_wraps_a_long_title() {
+    let mut ui = open(&Host::new(), SOURCE_LINK);
+    ui.resize(480., 2400.);
+    let title = ui.node("settings-credits-title").unwrap().bounds;
+    let detail = ui.node("settings-credits-detail").unwrap().bounds;
+    assert_eq!(title.height, 40., "a long title is cut to one line");
+    assert!(detail.y >= title.y + title.height);
+    let merge = ui.node("settings-merge-title").unwrap().bounds;
+    assert_eq!(merge.height, 20.);
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn a_little_narrow_source_control_shows_the_whole_description() {
+    let mut ui = open(&Host::new(), SOURCE_LINK);
+    for (width, height) in [(1280., 40.), (920., 60.)] {
+        ui.resize(width, 2400.);
+        let detail = ui.node("settings-credits-detail").unwrap().bounds;
+        assert_eq!(detail.height, height, "the text is cut at {width}");
+    }
+}

@@ -1,4 +1,21 @@
 use super::*;
+
+const RAIL_LINK_WIDTH: u16 = 39;
+const RAIL_RULE_GAP: u16 = 8;
+
+fn rail_rule() -> View<Action> {
+    column([
+        spacer().height(RAIL_RULE_GAP),
+        spacer()
+            .height(1)
+            .background(appearance::pane_border(appearance::sidebar())),
+        spacer().height(RAIL_RULE_GAP),
+    ])
+    .gap(0)
+    .width(RAIL_LINK_WIDTH)
+    .height(2 * RAIL_RULE_GAP + 1)
+}
+
 impl Settings {
     pub(super) fn appearance_active(&self) -> bool {
         !self.voice
@@ -31,11 +48,23 @@ impl Settings {
         let phone = dock.phone.available;
         let theme = appearance::theme();
         let rail = compact && !self.expanded;
+        let grouped = if rail {
+            cfg!(target_os = "macos")
+        } else {
+            height >= 410.
+        };
         let header = if rail {
             column([button(SHOW, "Search", edit(Edit::Find))
                 .height(30)
                 .width(72)
-                .icon(appearance::icon(icons::SEARCH, "").bytes)])
+                .icon(appearance::icon(icons::SEARCH, "").bytes)
+                .control_style(ControlStyle {
+                    text: peel::TextStyle {
+                        foreground: Some(peel::Rgb::from_hex(appearance::prose().palette.text[3])),
+                        ..theme.body
+                    },
+                    ..Default::default()
+                })])
             .center_items()
         } else {
             let mut field = input(SEARCH, "Search", &self.query, |s| edit(Edit::Query(s)))
@@ -101,7 +130,9 @@ impl Settings {
                 } else {
                     voice::tinted(path, peel::Rgb::from_hex(palette.text[3]))
                 };
-                let item = if rail {
+                let item = if rail && cfg!(target_os = "macos") {
+                    item.icon(icon).width(RAIL_LINK_WIDTH)
+                } else if rail {
                     item.width(112).icon(icon)
                 } else {
                     style.leading = true;
@@ -152,6 +183,9 @@ impl Settings {
                 ));
             }
             let group = |key, title: &'static str| {
+                if rail {
+                    return rail_rule();
+                }
                 column([
                     spacer().height(GROUP_LABEL_TOP),
                     label(key, title)
@@ -168,7 +202,7 @@ impl Settings {
             };
             let agents = |content: &mut Vec<View<Action>>| {
                 if dock.runtimes.available() {
-                    if !rail && height >= 410. {
+                    if grouped {
                         content.push(group("settings-agents", "Agents"));
                     }
                     content.push(link(
@@ -213,7 +247,7 @@ impl Settings {
             if !cfg!(target_os = "macos") {
                 agents(&mut content);
             }
-            if !rail && height >= 410. {
+            if grouped {
                 content.push(group("settings-code", "Code"));
             }
             for page in [
@@ -231,7 +265,7 @@ impl Settings {
                     ));
                 }
             }
-            if !rail && height >= 410. {
+            if grouped {
                 content.push(group("settings-connections", "Connections"));
             }
             content.push(link("settings-inbox", "Inbox", icons::INBOX, INBOX, inbox));
@@ -280,7 +314,7 @@ impl Settings {
                     self.meetings.is_some(),
                 ));
             }
-            if !rail && height >= 410. {
+            if grouped {
                 content.push(group("settings-application", "Application"));
             }
             if Offered::of(dock).has(MAINTENANCE) {

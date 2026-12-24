@@ -166,13 +166,15 @@ impl Sidebar {
         names
     }
 
-    pub(super) fn restore_device_button(&self) -> View<Action> {
+    pub(super) fn restore_device_button(&self, rail: bool, room: f64) -> View<Action> {
         let title = "Restore device defaults";
         let enabled = !self.device_changes().is_empty();
         let window = appearance::theme().window;
         let width = bruhs_ui::controls::Controls::small_width(title, false)
             + RESTORE_ICON
             + RESTORE_ICON_GAP;
+        let icon_only = rail || room < f64::from(width + CLOSE_GAP);
+        let width = if icon_only { RESTORE_HEIGHT } else { width };
         let ink = Rgb::from_hex(appearance::prose().palette.text[0]);
         let ink = if enabled {
             ink
@@ -190,8 +192,9 @@ impl Sidebar {
                 svg: Some(appearance::icon(icons::ROTATE_CCW, "").bytes),
                 svg_size: Some(RESTORE_ICON),
                 svg_spacing: RESTORE_ICON_GAP,
-                leading: true,
-                text_padding: Some((RESTORE_PADDING, 0)),
+                icon_only,
+                leading: !icon_only,
+                text_padding: (!icon_only).then_some((RESTORE_PADDING, 0)),
                 accessibility_label: Some(title.to_owned()),
                 ..Default::default()
             })
@@ -288,7 +291,9 @@ impl Sidebar {
     }
 
     pub(super) fn notifications_page(&self, page: &Page, width: f64) -> View<Action> {
-        let compact = super::voice::stacked_width(width).is_some();
+        let stacked = super::voice::stacked_width(width);
+        let compact = stacked.is_some();
+        let lines = |text| stacked.map_or(1, |room| super::voice::stacked_lines(text, room));
         let theme = appearance::theme();
         let palette = appearance::prose().palette;
         let fill = Rgb::from_hex(palette.surface[1]);
@@ -321,7 +326,7 @@ impl Sidebar {
         };
         let prefs = self.alerts.prefs;
         let control = overlay(fill, ink, 5);
-        let select_width = SELECT_WIDTH;
+        let select_width = stacked.map_or(SELECT_WIDTH, |room| SELECT_WIDTH.min(room));
         let select = button(MODE, prefs.mode.label(), change(Change::Choose))
             .control_style(ControlStyle {
                 text: TextStyle {
@@ -374,8 +379,10 @@ impl Sidebar {
             .gap(0)
             .height(SELECT_ROW)
         }];
+        const IN_APP_DETAIL: &str = "For other threads while the app is active.";
+        let in_app_height = LINE * lines(IN_APP_DETAIL);
         let switch_row = if compact {
-            STACKED_SWITCH_ROW
+            STACKED_SWITCH_ROW + in_app_height - LINE
         } else {
             SWITCH_ROW
         };
@@ -427,7 +434,7 @@ impl Sidebar {
             fill,
             control,
         );
-        let text_height = 2 * LINE + LINE_GAP;
+        let text_height = LINE + LINE_GAP + in_app_height;
         rows.push(spacer().height(1).background(overlay(
             fill,
             Rgb::from_hex(palette.surface[2]),
@@ -435,19 +442,19 @@ impl Sidebar {
         )));
         let words = column([
             strong("settings-in-app-alerts", "In-app alerts").height(LINE),
-            muted(
-                "settings-in-app-alerts-detail",
-                "For other threads while the app is active.",
-            )
-            .height(LINE),
+            muted("settings-in-app-alerts-detail", IN_APP_DETAIL).height(in_app_height),
         ])
         .gap(LINE_GAP);
         rows.push(if compact {
             column([
                 spacer().height(ROW_PADDING),
-                row([spacer().width(TEXT_INSET), words])
-                    .gap(0)
-                    .height(text_height),
+                row([
+                    spacer().width(TEXT_INSET),
+                    words,
+                    spacer().width(ROW_INSET + 2),
+                ])
+                .gap(0)
+                .height(text_height),
                 spacer().height(STACK_GAP - SWITCH_SLACK),
                 row([
                     spacer().width(ROW_INSET),
@@ -479,7 +486,13 @@ impl Sidebar {
         .background(overlay(fill, ink, 5))
         .corner_radius(CARD_RADIUS)
         .height(inner + 2);
-        let detail = if compact { 2 * LINE } else { LINE };
+        const THREADS_DETAIL: &str =
+            "Alerts when a thread is done, hits an error or is waiting on you.";
+        let heading_lines = super::voice::stacked_lines(
+            THREADS_DETAIL,
+            stacked.unwrap_or(super::voice::style_at(width).inline),
+        );
+        let detail = LINE * heading_lines;
         let title = TextStyle {
             foreground: Some(Rgb::from_hex(palette.text[0])),
             ..theme.body
@@ -493,14 +506,10 @@ impl Sidebar {
                         "Thread notifications",
                         title,
                     ),
-                    muted(
-                        "settings-thread-notifications-detail",
-                        "Alerts when a thread is done, hits an error or is waiting on you.",
-                    )
-                    .height(detail),
+                    muted("settings-thread-notifications-detail", THREADS_DETAIL).height(detail),
                 ])
                 .gap(HEADING_GAP),
-                spacer().width(if compact { TEXT_INSET + 1 } else { 0 }),
+                spacer().width(if heading_lines > 1 { TEXT_INSET + 1 } else { 0 }),
             ])
             .gap(0)
             .exact_height(super::voice::TITLE_LINE + f64::from(HEADING_GAP + detail)),

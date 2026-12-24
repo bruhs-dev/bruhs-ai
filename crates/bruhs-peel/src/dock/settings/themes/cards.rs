@@ -2,6 +2,7 @@ use super::*;
 pub(super) mod custom;
 #[cfg(all(test, target_os = "macos"))]
 mod tests;
+use bruhs_models::num::ToIntSaturating;
 use bruhs_ui::{
     controls::overlay,
     tokens::{Palette, ThemeFamily, ThemeMode},
@@ -48,6 +49,9 @@ const CARD_GAP: u16 = 8;
 const LIBRARY_PADDING: u16 = 12;
 const PREVIEW_LINE: f64 = 19.5;
 const ANSWER_LINE: u16 = 21;
+const PREVIEW_PADDING: u16 = 16;
+const BUBBLE_WIDTH: f64 = 250.;
+const ADVANCE: f64 = 0.62;
 const SCHEME_WIDTHS: [u16; 3] = [93, 85, 77];
 const SCHEME_WIDTH: u16 = 271;
 
@@ -223,19 +227,28 @@ impl Card {
     }
 }
 
+fn text_lines(value: &str, size: f64, room: f64) -> u16 {
+    let letters = (room - 4.) / (size * ADVANCE);
+    voice::wrapped(value, letters.to_u16_saturating())
+}
+
 pub(super) fn preview(width: f64) -> View<Action> {
     let theme = appearance::theme();
-    let small = width < 356.;
-    let lines = if small { 2. } else { 1. };
-    let bubble = label("theme-preview-question", "What changed in this branch?")
-        .exact_height(PREVIEW_LINE * lines)
+    const QUESTION: &str = "What changed in this branch?";
+    const ANSWER: &str = "Search now remembers recent queries.";
+    let room = width - f64::from(2 * PREVIEW_PADDING);
+    let bubble_width = room.min(BUBBLE_WIDTH);
+    let lines = text_lines(QUESTION, 13., bubble_width - 20.);
+    let answer_lines = text_lines(ANSWER, 14., room - 34.);
+    let bubble = label("theme-preview-question", QUESTION)
+        .exact_height(PREVIEW_LINE * f64::from(lines))
         .control_style(ControlStyle {
             text: theme.body,
-            wrap_label: small,
+            wrap_label: lines > 1,
             line_height: Some(PREVIEW_LINE),
             ..Default::default()
         });
-    let tall = PREVIEW_LINE * lines + 16.;
+    let tall = PREVIEW_LINE * f64::from(lines) + 16.;
     let bubble = column([bubble])
         .padding_xy(10, 8)
         .exact_height(tall)
@@ -243,11 +256,9 @@ pub(super) fn preview(width: f64) -> View<Action> {
             appearance::prose().palette.surface[2],
         )))
         .corner_radius(12);
-    let question = if small {
-        bubble
-    } else {
-        row([spacer(), bubble.width(250)]).gap(0).exact_height(tall)
-    };
+    let question = row([spacer(), bubble.width(bubble_width.to_u16_saturating())])
+        .gap(0)
+        .exact_height(tall);
     let logo = label("theme-preview-mark", "")
         .width(28)
         .height(28)
@@ -257,7 +268,7 @@ pub(super) fn preview(width: f64) -> View<Action> {
             )),
             ..Default::default()
         });
-    let answer = if small { 3 * ANSWER_LINE } else { ANSWER_LINE };
+    let answer = answer_lines * ANSWER_LINE;
     let response = column([
         label("theme-preview-speaker", "Bruhs")
             .height(ANSWER_LINE)
@@ -270,20 +281,17 @@ pub(super) fn preview(width: f64) -> View<Action> {
                 line_height: Some(ANSWER_LINE.into()),
                 ..Default::default()
             }),
-        label(
-            "theme-preview-answer",
-            "Search now remembers recent queries.",
-        )
-        .height(answer)
-        .control_style(ControlStyle {
-            text: TextStyle {
-                size: 14,
-                ..theme.body
-            },
-            wrap_label: small,
-            line_height: Some(ANSWER_LINE.into()),
-            ..Default::default()
-        }),
+        label("theme-preview-answer", ANSWER)
+            .height(answer)
+            .control_style(ControlStyle {
+                text: TextStyle {
+                    size: 14,
+                    ..theme.body
+                },
+                wrap_label: answer_lines > 1,
+                line_height: Some(ANSWER_LINE.into()),
+                ..Default::default()
+            }),
     ])
     .gap(4);
     column([
@@ -293,7 +301,7 @@ pub(super) fn preview(width: f64) -> View<Action> {
             .height(ANSWER_LINE + 4 + answer),
     ])
     .gap(12)
-    .padding(16)
+    .padding(PREVIEW_PADDING)
     .exact_height(tall + f64::from(12 + ANSWER_LINE + 4 + answer + 32))
     .background(theme.window)
 }
@@ -435,7 +443,7 @@ impl Sidebar {
         let controls = parts::framed(choices, s.field_ring, 8)
             .width(SCHEME_WIDTH)
             .height(32);
-        if width < 610. {
+        if voice::stacked_width(width).is_some() {
             let inset = |space, view| row([spacer().width(space), view, spacer()]).gap(0);
             column([inset(13, title).height(20), inset(15, controls).height(32)])
                 .padding_xy(0, 12)

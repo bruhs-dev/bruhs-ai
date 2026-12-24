@@ -62,7 +62,7 @@ impl Sidebar {
         let sections = [
             self.scheme_selector(width),
             rule(),
-            cards::preview(width),
+            cards::preview(width - 2.),
             rule(),
             sized(self.cards(width)),
         ];

@@ -192,10 +192,7 @@ impl Sidebar {
 
     fn roles_card(&self, width: f64) -> Option<(View<Action>, u16)> {
         let book = self.role_book()?;
-        let s = Style {
-            stacked: stacked_width(width),
-            ..style()
-        };
+        let s = style_at(width);
         let editor = &self.dock.roles;
         let new_width = Controls::small_width(NEW_ROLE, false) + BUTTON_PADDING;
         let new = outline(

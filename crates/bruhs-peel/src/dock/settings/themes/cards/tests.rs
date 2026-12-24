@@ -247,3 +247,44 @@ fn settings_add_theme_tile_has_a_dotted_outline_around_a_quiet_icon() {
         .count();
     assert!(dots > 40, "{dots} dots");
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn the_theme_preview_wraps_only_the_text_that_does_not_fit() {
+    let mut ui = Session::with_scroll_areas(Sidebar::fixture(), 1280., 900.);
+    assert!(ui.shortcut(Shortcut::character(',', false, false), Some("draft")));
+    assert!(ui.input("settings-appearance", Input::Activate));
+    let size = |ui: &Session<Sidebar>, key| {
+        let bounds = ui.node(key).unwrap().bounds;
+        (bounds.width.round(), bounds.height.round())
+    };
+    let whole = size(&ui, "theme-preview-question");
+    let line = size(&ui, "theme-preview-answer").1;
+    ui.resize(480., 900.);
+    assert_eq!(
+        size(&ui, "theme-preview-question"),
+        whole,
+        "a question that fits is stretched"
+    );
+    assert_eq!(size(&ui, "theme-preview-answer").1, 2. * line);
+    for width in 380..700 {
+        ui.resize(f64::from(width), 900.);
+        let (room, height) = size(&ui, "theme-preview-answer");
+        let lines = (36. * 8.68 / (room - 4.)).ceil();
+        assert!(height >= lines * line, "the answer is cut at {width}");
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn the_theme_choices_stay_beside_their_title_until_rows_stack() {
+    let mut ui = Session::new(Sidebar::fixture(), 1280., 900.);
+    assert!(ui.shortcut(Shortcut::character(',', false, false), Some("draft")));
+    assert!(ui.input("settings-appearance", Input::Activate));
+    for (width, stacked) in [(1280., false), (914., false), (913., true), (700., false)] {
+        ui.resize(width, 900.);
+        let title = ui.node("theme-scheme-label").unwrap().bounds;
+        let choice = ui.node("settings-scheme-system").unwrap().bounds;
+        assert_eq!(choice.y >= title.y + title.height, stacked, "at {width}");
+    }
+}
