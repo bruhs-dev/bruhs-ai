@@ -629,7 +629,11 @@ impl Mounted {
                         } else {
                             style.svg_spacing
                         };
-                        style::svg(bytes, template, size, spacing, leading)
+                        if style.svg_above_title {
+                            style::svg_above(bytes, template, size, spacing)
+                        } else {
+                            style::svg(bytes, template, size, spacing, leading)
+                        }
                     })
                 };
                 let compact = image.is_some()

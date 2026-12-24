@@ -248,7 +248,7 @@ pub struct ControlStyle {
     pub preserve_svg_color: bool,
     /// Point size of a leading or standalone button image on AppKit.
     pub svg_size: Option<u16>,
-    /// Extra points between a leading SVG and its button title on AppKit.
+    /// Extra points between a leading SVG, or one above, and its button title on AppKit.
     pub svg_spacing: u16,
     /// AppKit places this button's image above the title.
     pub svg_above_title: bool,

@@ -193,39 +193,48 @@ pub fn svg(
     spacing: u16,
     inset: u16,
 ) -> Option<Retained<objc2_app_kit::NSImage>> {
+    image(bytes, template, size, (inset, spacing, 0))
+}
+
+/// Artwork inside clear leading, trailing and bottom space.
+fn image(
+    bytes: &'static [u8],
+    template: bool,
+    size: u16,
+    space: (u16, u16, u16),
+) -> Option<Retained<objc2_app_kit::NSImage>> {
     use objc2::AnyThread;
     use objc2_app_kit::NSImage;
     use objc2_foundation::{NSData, NSRect, NSSize};
-    type ImageCache = HashMap<(usize, usize, bool, u16, u16, u16), Option<Retained<NSImage>>>;
+    type ImageKey = (usize, usize, bool, u16, (u16, u16, u16));
+    type ImageCache = HashMap<ImageKey, Option<Retained<NSImage>>>;
     thread_local! {
         static IMAGES: RefCell<ImageCache> = RefCell::default();
     }
     IMAGES.with_borrow_mut(|cache| {
         cache
-            .entry((
-                bytes.as_ptr() as usize,
-                bytes.len(),
-                template,
-                size,
-                spacing,
-                inset,
-            ))
+            .entry((bytes.as_ptr() as usize, bytes.len(), template, size, space))
             .or_insert_with(|| {
                 let data = NSData::with_bytes(bytes);
                 let image = NSImage::initWithData(NSImage::alloc(), &data)?;
                 let side = f64::from(size);
                 image.setSize(NSSize::new(side, side));
-                let image = if spacing == 0 && inset == 0 {
+                let image = if space == (0, 0, 0) {
                     image
                 } else {
+                    let (leading, trailing, below) = space;
                     let draw = block2::RcBlock::new(move |mut rect: NSRect| {
-                        rect.origin.x += f64::from(inset);
-                        rect.size.width = side;
+                        rect.origin.x += f64::from(leading);
+                        rect.origin.y += f64::from(below);
+                        rect.size = NSSize::new(side, side);
                         image.drawInRect(rect);
                         objc2::runtime::Bool::YES
                     });
                     NSImage::imageWithSize_flipped_drawingHandler(
-                        NSSize::new(side + f64::from(spacing) + f64::from(inset), side),
+                        NSSize::new(
+                            side + f64::from(leading) + f64::from(trailing),
+                            side + f64::from(below),
+                        ),
                         false,
                         &draw,
                     )
@@ -235,6 +244,16 @@ pub fn svg(
             })
             .clone()
     })
+}
+
+/// An image `spacing` points above a button's title.
+pub(super) fn svg_above(
+    bytes: &'static [u8],
+    template: bool,
+    size: u16,
+    spacing: u16,
+) -> Option<Retained<objc2_app_kit::NSImage>> {
+    image(bytes, template, size, (0, 0, spacing))
 }
 
 /// `text` in `font` and `ink` with every line `height` points tall and

@@ -96,3 +96,39 @@ fn a_button_title_with_a_set_line_height_centers_its_exact_metrics() {
     }
     assert!(wrong.is_empty(), "titles off their device pixel: {wrong:?}");
 }
+
+#[test]
+fn spacing_moves_a_button_image_away_from_the_title_below_it() {
+    use crate::macos::ink;
+    use objc2_app_kit::{NSButton, NSCellImagePosition, NSFont};
+    use objc2_foundation::{MainThreadMarker, NSString};
+    // SAFETY: This test creates, draws and drops unmounted buttons on one thread.
+    let mtm = unsafe { MainThreadMarker::new_unchecked() };
+    let drawn = [0, 4, 9].map(|spacing| {
+        let button = NSButton::new(mtm);
+        button.setBordered(false);
+        button.setTitle(&NSString::from_str("HHH"));
+        button.setFont(Some(&NSFont::monospacedSystemFontOfSize_weight(14., 0.)));
+        let image = super::svg_above(ink::SQUARE, true, 18, spacing);
+        button.setImage(image.as_deref());
+        button.setImageHugsTitle(true);
+        button.setImagePosition(NSCellImagePosition::ImageAbove);
+        ink::draw(&button, 120, 100)
+    });
+    let gaps = drawn.each_ref().map(|image| {
+        let rows = ink::rows(image);
+        assert_eq!(rows.len(), 2, "expected an icon above a title: {rows:?}");
+        assert_eq!(rows[0].1 - rows[0].0, 36, "the icon changed size");
+        rows[1].0 - rows[0].1
+    });
+    assert_eq!(gaps[1] - gaps[0], 8, "gaps in pixels: {gaps:?}");
+    assert_eq!(gaps[2] - gaps[0], 18, "gaps in pixels: {gaps:?}");
+    for image in &drawn {
+        let icon = ink::rows(image)[0];
+        assert_eq!(
+            ink::columns(image, icon),
+            (102, 138),
+            "the icon is off center"
+        );
+    }
+}
