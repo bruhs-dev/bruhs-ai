@@ -36,8 +36,8 @@ pub(super) struct Card {
 const CARD_WIDTH: u16 = 280;
 const RIGHT: u16 = 16;
 const GAP: u16 = 16;
-const PADDING: u16 = 12;
-const TOOLBAR: u16 = 44;
+pub(super) const PADDING: u16 = 12;
+pub(super) const TOOLBAR: u16 = 44;
 const TOP: u16 = 52;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default, serde::Deserialize, serde::Serialize)]
@@ -342,34 +342,39 @@ impl Sidebar {
         pane_width: f64,
         reading_width: u16,
         pane_review: bool,
+        scrolls: bool,
     ) -> (View<Action>, Option<View<Action>>) {
         let (find, pane_find) = if cfg!(target_os = "macos") {
             (None, find)
         } else {
             (find, None)
         };
-        let body = [
-            (find, 0),
-            (self.fork_source(pane_width), 0),
-            (self.alerts.view(), 8),
-        ]
-        .into_iter()
-        .fold(body, |body, (bar, gap)| match bar {
-            Some(bar) => column([bar.width(reading_width), body])
-                .center_items()
-                .gap(gap),
-            None => body,
-        });
+        let alert = self.alerts.view();
+        let top_space_scrolls = cfg!(target_os = "macos") && scrolls && alert.is_none();
+        let body = [(find, 0), (self.fork_source(pane_width), 0), (alert, 8)]
+            .into_iter()
+            .fold(body, |body, (bar, gap)| match bar {
+                Some(bar) => column([bar.width(reading_width), body])
+                    .center_items()
+                    .gap(gap),
+                None => body,
+            });
         let content = if pane_review {
             body
         } else {
-            self.conversation(body)
+            self.conversation(body, top_space_scrolls)
         };
         (content, pane_find)
     }
 
-    fn conversation(&self, body: View<Action>) -> View<Action> {
-        let body = column([body]).center_items().padding_xy(0, PADDING);
+    fn conversation(&self, body: View<Action>, top_space_scrolls: bool) -> View<Action> {
+        let body = if top_space_scrolls {
+            column([body, spacer().height(PADDING)])
+                .center_items()
+                .gap(0)
+        } else {
+            column([body]).center_items().padding_xy(0, PADDING)
+        };
         let Some(card) = self.inline_card() else {
             return body;
         };

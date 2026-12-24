@@ -488,7 +488,7 @@ impl History {
                 .unwrap_or_default()
                 .iter()
                 .peekable();
-            let mut buffer = TextBuffer::for_document(&self.document);
+            let mut buffer = TextBuffer::for_document(&self.document.0);
             let theme = appearance::theme();
             let prose = appearance::transcript();
             let note = TextStyle {
