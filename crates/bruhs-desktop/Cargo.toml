@@ -87,7 +87,6 @@ reqwest = { workspace = true, features = ["stream", "multipart"] }
 serde = { workspace = true, features = ["rc"] }
 serde_json = { workspace = true }
 sha2 = { workspace = true }
-keyring = { workspace = true }
 thiserror = { workspace = true }
 tokio = { workspace = true, features = ["macros", "process", "rt-multi-thread", "sync", "time"] }
 # The live view's socket; plain ws:// to the local server, so no TLS.

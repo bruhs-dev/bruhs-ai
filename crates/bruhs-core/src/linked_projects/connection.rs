@@ -3,6 +3,8 @@ use bruhs_models::remote_hosts::{RemoteHostProfile, RemoteHostSnapshot, RemoteHo
 use bruhs_models::Uuid;
 use serde::{Deserialize, Serialize};
 use std::{path::PathBuf, time::Duration};
+use zeroize::Zeroizing;
+
 #[derive(Debug, Clone, Eq, PartialEq, Serialize, Deserialize)]
 pub enum Destination {
     Https(String),
@@ -104,43 +106,91 @@ impl Destination {
     }
 }
 
-fn project_entry(id: Uuid) -> Result<keyring::Entry, String> {
-    keyring::Entry::new("bruhs-linked-projects", &id.to_string())
-        .map_err(|_| "Could not access the OS credential store.".into())
+/// The access a saved token grants. Each kind has its own credential store
+/// service, so unlinking one never touches the other.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Grant {
+    Projects,
+    Shortcuts,
+}
+
+const RELINK: &str = "Link this environment again to restore its access token.";
+
+/// Tie a token to the only destination it may be sent to.
+pub fn seal(destination: &Destination, token: &str) -> Result<Zeroizing<String>, String> {
+    serde_json::to_string(&(destination, token))
+        .map(Zeroizing::new)
+        .map_err(|_| "Could not encode the access token.".into())
+}
+
+/// Read a sealed token back, refusing one issued for another destination.
+pub fn unseal(value: &str, destination: &Destination) -> Result<Zeroizing<String>, String> {
+    let (issued_for, token): (Destination, Zeroizing<String>) =
+        serde_json::from_str(value).map_err(|_| RELINK)?;
+    if issued_for != *destination {
+        return Err("The saved destination has changed. Link the environment again.".into());
+    }
+    Ok(token)
+}
+
+impl Grant {
+    fn entry(self, id: Uuid) -> Result<keyring::Entry, String> {
+        let service = match self {
+            Self::Projects => "bruhs-linked-projects",
+            Self::Shortcuts => "bruhs-linked-keybindings",
+        };
+        keyring::Entry::new(service, &id.to_string())
+            .map_err(|_| "Could not access the OS credential store.".into())
+    }
+
+    pub fn save(self, id: Uuid, destination: &Destination, token: &str) -> Result<(), String> {
+        let value = seal(destination, token)?;
+        self.entry(id)?
+            .set_password(&value)
+            .map_err(|_| "Could not save the access token to the OS credential store.".into())
+    }
+
+    pub fn remove(self, id: Uuid) -> Result<(), String> {
+        match self.entry(id)?.delete_credential() {
+            Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
+            Err(_) => Err("Could not remove the access token from the OS credential store.".into()),
+        }
+    }
+
+    pub fn token(self, id: Uuid, destination: &Destination) -> Result<Zeroizing<String>, String> {
+        let value = self
+            .entry(id)?
+            .get_password()
+            .map(Zeroizing::new)
+            .map_err(|e| match e {
+                keyring::Error::NoEntry => RELINK,
+                _ => "Unlock the OS credential store, then refresh the environment.",
+            })?;
+        unseal(&value, destination)
+    }
+}
+
+/// Check the form of a pasted access token before it goes anywhere.
+pub fn access_token(raw: &str) -> Result<&str, String> {
+    let token = raw.trim();
+    if token.len() != 64 || !token.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err("Enter an access token issued by that environment.".into());
+    }
+    Ok(token)
 }
 
 /// Keep a verified Projects access token with the only destination it may be sent to.
 pub fn save_project_token(id: Uuid, destination: &Destination, token: &str) -> Result<(), String> {
-    let value = serde_json::to_string(&(destination, token))
-        .map(zeroize::Zeroizing::new)
-        .map_err(|_| "Could not encode the access token.")?;
-    project_entry(id)?
-        .set_password(&value)
-        .map_err(|_| "Could not save the access token to the OS credential store.".into())
+    Grant::Projects.save(id, destination, token)
 }
 
 pub fn remove_project_token(id: Uuid) -> Result<(), String> {
-    match project_entry(id)?.delete_credential() {
-        Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
-        Err(_) => Err("Could not remove the access token from the OS credential store.".into()),
-    }
+    Grant::Projects.remove(id)
 }
 
-pub fn project_token(
-    id: Uuid,
-    destination: &Destination,
-) -> Result<zeroize::Zeroizing<String>, String> {
-    let value = project_entry(id)?
-        .get_password()
-        .map(zeroize::Zeroizing::new)
-        .map_err(|e| match e {
-            keyring::Error::NoEntry => "Link this environment again to restore its access token.",
-            _ => "Unlock the OS credential store, then refresh the environment.",
-        })?;
-    let (issued_for, token): (Destination, String) = serde_json::from_str(&value)
-        .map_err(|_| "Link this environment again to restore its access token.")?;
-    if issued_for != *destination {
-        return Err("The saved destination has changed. Link the environment again.".into());
-    }
-    Ok(zeroize::Zeroizing::new(token))
+pub fn project_token(id: Uuid, destination: &Destination) -> Result<Zeroizing<String>, String> {
+    Grant::Projects.token(id, destination)
 }
+
+#[cfg(test)]
+mod tests;

@@ -315,8 +315,13 @@ impl HostFixture {
                             .unwrap();
                             (
                                 "200 OK",
-                                serde_json::to_vec(&EnvironmentKeybindings { editable, rules })
-                                    .unwrap(),
+                                serde_json::to_vec(
+                                    &bruhs_models::logic::keybindings::EnvironmentKeybindings {
+                                        editable,
+                                        rules,
+                                    },
+                                )
+                                .unwrap(),
                             )
                         };
                         write!(stream,"HTTP/1.1 {status}\r\nx-bruhs-start-project-threads: {start_threads}\r\nx-bruhs-read-scheduled-tasks: {schedules}\r\nx-bruhs-toggle-scheduled-tasks: {toggle}\r\nx-bruhs-run-scheduled-tasks: {run}\r\nx-bruhs-delete-scheduled-tasks: {delete}\r\nx-bruhs-webhook-deliveries: {deliveries}\r\nContent-Length: {}\r\nContent-Type: application/json\r\nConnection: close\r\n\r\n",body.len())?;
