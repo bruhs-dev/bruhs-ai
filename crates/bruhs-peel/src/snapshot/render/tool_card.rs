@@ -1,6 +1,6 @@
 use super::*;
 use bruhs_models::logic::transcript::{desktop_tool_pick_str as field, TERMINAL_COMMAND_PREFIX};
-use peel::Separator;
+use peel::{CardPadding, Separator};
 use std::borrow::Cow;
 
 mod changes;
@@ -12,12 +12,14 @@ const LINE: u16 = 18;
 const PADDING: u8 = 9;
 const PADDING_Y: u16 = PADDING as u16;
 const TITLE_LIFT: u16 = 2;
-const TITLE_RULE: u16 = 4;
+const ABOVE_RULE: u8 = 4;
+const TITLE_RULE: u16 = ABOVE_RULE as u16;
 const TITLE_GAP: u16 = TITLE_RULE + PADDING_Y;
 const MARGIN: u16 = 12;
-const BORDER: u16 = 1;
-const EDGE: u16 = MARGIN + BORDER + 12;
-const BEFORE: u16 = 1 + MARGIN + PADDING_Y;
+const HAIRLINE: u8 = 1;
+const BORDER: u16 = HAIRLINE as u16;
+const PADDING_X: u16 = BORDER + 12;
+const EDGE: u16 = MARGIN + PADDING_X;
 const AFTER: u16 = PADDING_Y + MARGIN;
 
 pub(super) struct Part<'a> {
@@ -59,6 +61,7 @@ impl Body {
     pub(super) fn after(&self) -> u16 {
         match self {
             Self::Question(question) if !question.answered() => MARGIN,
+            Self::Changes(_) => changes::BELOW + MARGIN,
             _ => AFTER,
         }
     }
@@ -110,25 +113,9 @@ struct Frame {
 }
 
 impl Frame {
-    fn new(prose: &bruhs_ui::text::Prose, row: Paragraph, hang: u16) -> Self {
+    fn new(prose: &bruhs_ui::text::Prose, row: Paragraph) -> Self {
         let window = Rgb::from_hex(prose.palette.surface[0]);
         let (panel, card) = tool_panel(prose);
-        let decoration = card.decoration.map(|fill| match fill {
-            TextDecoration::Background {
-                color,
-                radius,
-                padding_x,
-                padding_y,
-                border,
-            } => TextDecoration::Background {
-                color,
-                radius,
-                padding_x: padding_x + hang,
-                padding_y,
-                border,
-            },
-            other => other,
-        });
         let body = TextStyle {
             font: prose.code,
             ..panel
@@ -141,13 +128,12 @@ impl Frame {
         Self {
             row,
             line: Paragraph {
-                inset: edge + hang,
-                first_line_inset: (hang > 0).then_some(edge),
-                end_inset: HEADING_END_INSET + EDGE + hang,
+                inset: edge,
+                end_inset: HEADING_END_INSET + EDGE,
                 line_height: LINE,
                 line_halves: LINE * 2,
                 lift_halves: 0,
-                decoration,
+                decoration: card.decoration,
                 ..row
             },
             edge,
@@ -167,6 +153,21 @@ impl Frame {
         }
     }
 
+    fn hanging(self, hang: u16, top: u16, bottom: u16) -> Self {
+        let line = Paragraph {
+            inset: self.edge + hang,
+            first_line_inset: Some(self.edge),
+            card_padding: Some(CardPadding {
+                left: PADDING_X + hang,
+                top,
+                right: PADDING_X,
+                bottom,
+            }),
+            ..self.line
+        };
+        Self { line, ..self }
+    }
+
     fn ruled(&self, layout: Paragraph) -> Paragraph {
         Paragraph {
             separator: Some(Separator {
@@ -181,7 +182,7 @@ impl Frame {
 
     fn opening(&self, layout: Paragraph) -> Paragraph {
         self.ruled(Paragraph {
-            before: BEFORE,
+            before: BORDER + MARGIN + layout.card_padding.map_or(PADDING_Y, |sides| sides.top),
             ..layout
         })
     }
@@ -193,10 +194,10 @@ impl Frame {
         }
     }
 
-    fn divider(&self) -> Paragraph {
+    fn divider(&self, height: u16) -> Paragraph {
         Paragraph {
-            line_height: TITLE_GAP,
-            line_halves: TITLE_GAP * 2,
+            line_height: height,
+            line_halves: height * 2,
             separator: Some(Separator {
                 color: self.rule,
                 inset: self.row.inset + MARGIN + BORDER,
@@ -229,7 +230,7 @@ fn output<'a>(call: &ToolCall, text: &'a str, frame: &Frame) -> Vec<Part<'a>> {
     };
     let raised = frame.raised();
     let mut parts = lines(title, frame.title, frame.opening(raised), raised);
-    parts.push(Part::new("", frame.body, frame.divider()));
+    parts.push(Part::new("", frame.body, frame.divider(TITLE_GAP)));
     parts.extend(lines(body, frame.body, line, line));
     parts
 }
@@ -241,9 +242,9 @@ pub(super) fn parts<'a>(
     row: Paragraph,
 ) -> Vec<Part<'a>> {
     let mut parts = match body {
-        Body::Changes(changes) => changes.parts(call, &Frame::new(prose, row, changes::HANG)),
-        Body::Question(question) => question.parts(&Frame::new(prose, row, 0)),
-        Body::Text(text) => output(call, text, &Frame::new(prose, row, 0)),
+        Body::Changes(changes) => changes.parts(call, Frame::new(prose, row)),
+        Body::Question(question) => question.parts(&Frame::new(prose, row)),
+        Body::Text(text) => output(call, text, &Frame::new(prose, row)),
     };
     let last = parts.len().saturating_sub(1);
     for (at, Part { layout, .. }) in parts.iter_mut().enumerate() {

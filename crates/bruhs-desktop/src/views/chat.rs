@@ -58,10 +58,7 @@ actions!(
 );
 
 mod assistant_content;
-/// Chat replies' Markdown style, which Knowledge previews reuse.
-pub(crate) use assistant_content::desktop_markdown_style;
-/// Markdown whose links follow the shared allowlist, which crew prose reuses.
-pub(crate) use assistant_content::untrusted_markdown;
+pub(crate) use assistant_content::{desktop_markdown_style, untrusted_markdown};
 mod auth;
 #[cfg(test)]
 mod behavior_tests;
@@ -82,6 +79,8 @@ mod linked_prompt;
 mod mobile;
 mod model_picker_ui;
 mod native_options;
+#[cfg(all(target_os = "macos", feature = "visual-reference"))]
+pub(crate) mod native_turns;
 pub(crate) use mobile::mobile_label;
 mod prompt_suggestion;
 mod question_prompt;

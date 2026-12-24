@@ -1,4 +1,4 @@
-use super::{field, lines, Frame, Part, PADDING};
+use super::{field, lines, Frame, Part, ABOVE_RULE, BORDER, HAIRLINE, PADDING, TITLE_RULE};
 use crate::appearance;
 use bruhs_models::logic::{
     diff::{lcs_diff, stats, DiffLine, LineKind},
@@ -7,10 +7,13 @@ use bruhs_models::logic::{
 use peel::{LineFill, Paragraph, Rgb, TextStyle};
 use std::borrow::Cow;
 
-pub(super) const HANG: u16 = 20;
+const HANG: u16 = 20;
 const SIGN: u16 = 5;
 const ROW_PADDING: u8 = 2;
+const ROW_EDGE: u8 = ROW_PADDING + HAIRLINE;
+pub(super) const BELOW: u16 = ROW_EDGE as u16;
 const TINT: u8 = 10;
+const HEADER_TINT: u8 = 50;
 
 pub(in crate::snapshot::render) struct Changes {
     lines: Vec<DiffLine>,
@@ -33,7 +36,14 @@ impl Changes {
         (!lines.is_empty()).then_some(Self { lines })
     }
 
-    pub(super) fn parts<'a>(&'a self, call: &'a ToolCall, frame: &Frame) -> Vec<Part<'a>> {
+    pub(super) fn parts<'a>(&'a self, call: &'a ToolCall, frame: Frame) -> Vec<Part<'a>> {
+        let path = field(&call.input, "file_path").filter(|path| !path.is_empty());
+        let above = if path.is_some() {
+            PADDING.into()
+        } else {
+            BELOW
+        };
+        let frame = &frame.hanging(HANG, above, BELOW);
         let ink = |rgb| TextStyle {
             foreground: Some(rgb),
             ..frame.body
@@ -44,6 +54,8 @@ impl Changes {
         let card = Rgb::from_hex(frame.palette.surface[0]);
         let tint = |rgb| Some(appearance::overlay(card, rgb, TINT));
         let (added_row, removed_row) = (tint(added_mark()), tint(appearance::danger_menu()));
+        let header =
+            appearance::overlay(card, Rgb::from_hex(frame.palette.surface[1]), HEADER_TINT);
         let mut rows = Vec::new();
         let mut room = TOOL_OUTPUT_MAX_CHARS;
         for (at, line) in self.lines.iter().enumerate() {
@@ -78,7 +90,7 @@ impl Changes {
             after: ROW_PADDING.into(),
             ..frame.line
         };
-        let mut parts = match field(&call.input, "file_path").filter(|path| !path.is_empty()) {
+        let mut parts = match path {
             Some(path) => {
                 let mut parts = lines(
                     path,
@@ -91,19 +103,30 @@ impl Changes {
                     .expect("path")
                     .runs
                     .extend(self.counts(frame));
-                parts.push(Part::new("", frame.body, frame.divider()));
+                for part in &mut parts {
+                    part.layout.fill = Some(LineFill {
+                        color: header,
+                        above: PADDING,
+                        below: ABOVE_RULE,
+                    });
+                }
+                parts.push(Part::new(
+                    "",
+                    frame.body,
+                    frame.divider(TITLE_RULE + BORDER),
+                ));
                 parts
             }
             None => Vec::new(),
         };
         let titled = !parts.is_empty();
         let last = rows.len().saturating_sub(1);
-        let reach = |edge| ROW_PADDING + if edge { PADDING } else { 0 };
+        let reach = |edge| if edge { ROW_EDGE } else { ROW_PADDING };
         for (at, (sign, text, style, fill)) in rows.into_iter().enumerate() {
             let layout = Paragraph {
                 fill: fill.map(|color| LineFill {
                     color,
-                    above: reach(at == 0),
+                    above: reach(at == 0 && !titled),
                     below: reach(at == last),
                 }),
                 ..row

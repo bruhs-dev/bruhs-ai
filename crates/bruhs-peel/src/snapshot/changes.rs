@@ -8,9 +8,11 @@ const CARD_PADDING: u16 = 8;
 const CARD_RADIUS: u16 = 14;
 const CARD_ROW: u16 = 28;
 const CARD_LEAD: u16 = 12;
-const CARD_TITLE_HALVES: u16 = 67;
+const CARD_TITLE_HALVES: u16 = 69;
 const CARD_FILE_HALVES: u16 = 58;
-const CARD_GAP: u16 = 3;
+const CARD_MORE_HALVES: u16 = 59;
+const CARD_TITLE_GAP: u16 = 2;
+const CARD_MORE_GAP: u16 = 3;
 const CARD_MARGIN: u16 = 8;
 
 pub(super) type Links = Rc<[TextAction<Action>]>;
@@ -308,16 +310,11 @@ fn card_row(fill: peel::Rgb, at: usize, last: usize, folds: bool) -> Paragraph {
             ..Paragraph::default()
         };
     }
-    let halves = if at == 0 {
-        CARD_TITLE_HALVES
-    } else {
-        CARD_FILE_HALVES
-    };
-    let before = match at {
-        0 => CARD_PADDING,
-        1 => CARD_GAP,
-        _ if folds && at == last => CARD_GAP,
-        _ => 0,
+    let (halves, before) = match at {
+        0 => (CARD_TITLE_HALVES, CARD_PADDING),
+        1 => (CARD_FILE_HALVES, CARD_TITLE_GAP),
+        _ if folds && at == last => (CARD_MORE_HALVES, CARD_MORE_GAP),
+        _ => (CARD_FILE_HALVES, 0),
     };
     Paragraph {
         inset: CARD_PADDING,

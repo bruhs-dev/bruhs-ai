@@ -7,6 +7,8 @@ pub(crate) use auth_fixture::{
     auth_fixture_original, auth_fixture_program, auth_probe_started, auth_status_delivered,
 };
 
+#[cfg(all(target_os = "macos", feature = "visual-reference"))]
+mod chat;
 #[cfg(target_os = "macos")]
 #[path = "../../../bench/peel/clock.rs"]
 mod clocks;
@@ -70,8 +72,10 @@ pub(crate) fn run() -> Result<(), String> {
         );
     }
     #[cfg(all(target_os = "macos", feature = "visual-reference"))]
-    if args.get(1).is_some_and(|arg| arg == "--screens") {
-        return screens::run(&args[2..]);
+    match args.get(1).map(String::as_str) {
+        Some("--screens") => return screens::run(&args[2..]),
+        Some("--chat") => return chat::run(&args[2..]),
+        _ => {}
     }
     #[cfg(target_os = "macos")]
     return runner::run(&args[1..]);

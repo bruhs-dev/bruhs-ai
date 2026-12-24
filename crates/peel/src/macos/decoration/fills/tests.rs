@@ -1,6 +1,6 @@
 use super::super::*;
 use super::{bands, decode, encode};
-use crate::{LineFill, Separator, TextBuffer, TextStyle};
+use crate::{CardPadding, LineFill, Separator, TextBuffer, TextStyle};
 use objc2::AllocAnyThread;
 use objc2_app_kit::{
     NSAffineTransformNSAppKitAdditions, NSBitmapImageRep, NSDeviceRGBColorSpace, NSGraphicsContext,
@@ -331,4 +331,60 @@ fn a_card_redrawn_in_strips_matches_one_drawn_at_once() {
         .zip(&strips.0)
         .position(|(a, b)| !matches_once_rounded(*a, *b));
     assert_eq!(differs, None, "the first pixel a strip draws differently");
+}
+
+#[test]
+fn a_card_with_its_own_padding_on_each_side_keeps_its_bands_and_corners() {
+    let padding = CardPadding {
+        left: 25,
+        top: 4,
+        right: 6,
+        bottom: 3,
+    };
+    let sided = |fill| Paragraph {
+        card_padding: Some(padding),
+        ..row(fill)
+    };
+    let (even, _, _) = Text::new(&[
+        ("\n", None),
+        ("+ first\n", Some(row(Some(ADDED)))),
+        ("- last", Some(row(Some(REMOVED)))),
+    ])
+    .card();
+    let text = Text::new(&[
+        ("\n", None),
+        ("+ first\n", Some(sided(Some(ADDED)))),
+        ("- last", Some(sided(Some(REMOVED)))),
+    ]);
+    let (card, _, found) = text.card();
+    let edges = |card: NSRect| {
+        let (left, top) = (card.origin.x, card.origin.y);
+        [left, top, left + card.size.width, top + card.size.height]
+    };
+    let (even, sides) = (edges(even), edges(card));
+    assert_eq!(
+        [
+            even[0] - sides[0],
+            even[1] - sides[1],
+            sides[2] - even[2],
+            sides[3] - even[3]
+        ],
+        [25. - 13., 4. - 9., 6. - 13., 3. - 9.],
+        "each side moves by its own padding"
+    );
+    assert_eq!(found.len(), 2);
+    let pixels = text.render();
+    let [left, top, right, bottom] = sides;
+    for (x, y) in [
+        (left + 0.75, top + 0.75),
+        (right - 1.25, top + 0.75),
+        (left + 0.75, bottom - 1.25),
+        (right - 1.25, bottom - 1.25),
+    ] {
+        assert_eq!(pixels.at(x, y), Rgb(0, 0, 0), "square corner at {x}, {y}");
+    }
+    for x in [left + 1.5, right - 2.] {
+        assert!(matches_once_rounded(pixels.at(x, top + 11.), ADDED));
+        assert!(matches_once_rounded(pixels.at(x, bottom - 11.), REMOVED));
+    }
 }

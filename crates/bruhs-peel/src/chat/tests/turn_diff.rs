@@ -1231,8 +1231,15 @@ fn panel_turn_diff_card_rows_are_spaced_like_the_desktop_card() {
             halves + f64::from(pair[0].after + pair[1].before)
         })
         .collect();
-    assert_eq!(steps, [34.25, 29., 32.]);
+    assert_eq!(steps, [33.75, 29., 32.25]);
     let last = rows[3];
+    let lines: f64 = rows.iter().map(|row| f64::from(row.line_halves) / 2.).sum();
+    let gaps: f64 = rows[1..].iter().map(|row| f64::from(row.before)).sum();
+    assert_eq!(
+        lines + gaps,
+        127.,
+        "the card is not as tall as the desktop's"
+    );
     assert_eq!(
         last.after, 16,
         "the reply's footer is too close to the card"

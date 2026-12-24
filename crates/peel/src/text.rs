@@ -12,7 +12,9 @@ pub use actions::{InlineButton, TextAction};
 mod numbers;
 pub use numbers::NumberedLook;
 mod fill;
-pub use fill::LineFill;
+pub use fill::{LineFill, Separator};
+mod padding;
+pub use padding::CardPadding;
 
 /// Layout hints in points for a paragraph of styled text on UIKit and AppKit.
 /// A line height is exact; an empty paragraph with one is a fixed gap.
@@ -52,18 +54,8 @@ pub struct Paragraph {
     pub separator: Option<Separator>,
     /// A band AppKit draws behind the paragraph, inside its card.
     pub fill: Option<LineFill>,
-}
-
-/// A horizontal line one point thick, from `inset` to `end_inset` points
-/// inside the text column. Its top is `offset` points below the top of the
-/// first line of text, or above it when negative. It is drawn over a backdrop,
-/// is not part of the text and takes no clicks.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Separator {
-    pub color: crate::Rgb,
-    pub inset: u16,
-    pub end_inset: u16,
-    pub offset: i16,
+    /// Padding for each side of the paragraph's card on AppKit.
+    pub card_padding: Option<CardPadding>,
 }
 
 /// A vertical line one point wide, `inset` points into the text column. It

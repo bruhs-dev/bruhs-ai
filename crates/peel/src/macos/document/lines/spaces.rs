@@ -2,6 +2,8 @@ use super::*;
 use crate::macos::document::flow;
 use objc2_app_kit::{NSParagraphStyle, NSParagraphStyleAttributeName};
 
+mod width;
+
 const SPACE: u16 = 0x20;
 
 pub(super) fn overflow(layout: &NSLayoutManager, index: usize, end_glyph: usize) -> bool {
@@ -51,13 +53,14 @@ fn width_and_room(layout: &NSLayoutManager, index: usize, end_glyph: usize) -> O
         None if start == paragraph => (start, first),
         None => (start, head),
     };
+    let measured = &words[words.rfind('\t').map_or(0, |at| at + 1)..];
     let edge = if tail > 0. {
         tail
     } else {
         container.size().width - 2. * container.lineFragmentPadding() + tail
     };
-    let width =
-        crate::macos::decoration::advance(&storage, NSRange::new(from, index.checked_sub(from)?));
+    let range = NSRange::new(from, index.checked_sub(from)?);
+    let width = width::of(&storage, range, measured);
     Some((width, edge - head - reserved))
 }
 
