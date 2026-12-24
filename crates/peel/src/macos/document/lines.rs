@@ -3,16 +3,25 @@ use objc2::{define_class, msg_send, rc::Retained, AnyThread, DefinedClass};
 use objc2_app_kit::{
     NSFont, NSLayoutManager, NSLayoutManagerDelegate, NSTextContainer, NSTextStorage, NSTextView,
 };
-use objc2_foundation::{NSNumber, NSObject, NSObjectProtocol, NSRange, NSRect, NSString};
+use objc2_foundation::{NSNumber, NSObject, NSObjectProtocol, NSPoint, NSRange, NSRect, NSString};
 use std::{cell::Cell, ptr::NonNull};
 
+mod spaces;
+
 const KEY: &str = "PeelLine";
+
+#[derive(Default)]
+pub(in crate::macos) struct Options {
+    shift: Cell<u16>,
+    layout: Cell<crate::DocumentLayout>,
+    latest_end_glyph: Cell<usize>,
+}
 
 define_class!(
     // SAFETY: The delegate is used by one text system on its owner's thread.
     #[unsafe(super=NSObject)]
     #[name = "PeelLineDelegate"]
-    #[ivars = Cell<u16>]
+    #[ivars = Options]
     pub(in crate::macos) struct Lines;
     // SAFETY: NSObject implements NSObjectProtocol.
     unsafe impl NSObjectProtocol for Lines {}
@@ -28,6 +37,9 @@ define_class!(
             _: &NSTextContainer,
             glyphs: NSRange,
         ) -> bool {
+            self.ivars()
+                .latest_end_glyph
+                .set(glyphs.location + glyphs.length);
             marked(layout, glyphs.location).is_some_and(|(height, center)| {
                 // SAFETY: TextKit supplies all three writable values for the duration of this callback.
                 let (rect, used, baseline) =
@@ -39,30 +51,48 @@ define_class!(
                 true
             })
         }
+
+        #[unsafe(method(layoutManager:shouldBreakLineByWordBeforeCharacterAtIndex:))]
+        fn break_before(&self, layout: &NSLayoutManager, index: usize) -> bool {
+            let options = self.ivars();
+            !options.layout.get().spaces_take_room
+                || !spaces::overflow(layout, index, options.latest_end_glyph.get())
+        }
     }
 );
 
 impl Lines {
     pub(in crate::macos) fn attach(layout: &NSLayoutManager) -> Retained<Self> {
-        let lines = Self::alloc().set_ivars(Cell::new(0));
+        let lines = Self::alloc().set_ivars(Options::default());
         // SAFETY: The instance variables are set before NSObject initializes the new delegate.
         let lines: Retained<Self> = unsafe { msg_send![super(lines), init] };
         layout.setDelegate(Some(objc2::runtime::ProtocolObject::from_ref(&*lines)));
         lines
     }
 
-    pub(super) fn shift(&self) -> &Cell<u16> {
-        self.ivars()
+    pub(super) fn update(&self, shift: u16, layout: crate::DocumentLayout) -> bool {
+        let options = self.ivars();
+        let shifted = options.shift.replace(shift) != shift;
+        options.layout.replace(layout) != layout || shifted
     }
 }
 
-pub(super) fn shift(view: &NSTextView) -> f64 {
+pub(super) fn offset(view: &NSTextView) -> NSPoint {
     // SAFETY: The attached view owns this text system on the main thread.
     let delegate = unsafe { view.layoutManager() }.and_then(|layout| layout.delegate());
     delegate
         .as_deref()
         .and_then(|delegate| AsRef::<AnyObject>::as_ref(delegate).downcast_ref::<Lines>())
-        .map_or(0., |lines| lines.shift().get().into())
+        .map_or(NSPoint::ZERO, |lines| {
+            let options = lines.ivars();
+            NSPoint::new(options.shift.get().into(), space(options.layout.get()).1)
+        })
+}
+
+pub(super) fn space(layout: crate::DocumentLayout) -> (f64, f64) {
+    let (top, bottom) = (f64::from(layout.top), f64::from(layout.bottom));
+    let equal_inset = ((top + bottom) * 0.5).ceil();
+    (equal_inset, top - equal_inset)
 }
 
 fn marked(layout: &NSLayoutManager, glyph: usize) -> Option<(f64, f64)> {

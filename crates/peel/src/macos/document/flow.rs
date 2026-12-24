@@ -137,6 +137,24 @@ pub(super) fn sync(view: &NSTextView, next: &TextSnapshot) {
     }
 }
 
+pub(super) fn width_beside_wrapped_line(container: &NSTextContainer, index: usize) -> Option<f64> {
+    let Some(columns) = container.downcast_ref::<Columns>() else {
+        return Some(0.);
+    };
+    let lines = columns.ivars().borrow();
+    let Some(block) = lines.text.as_ref().and_then(|text| text.snippet_at(index)) else {
+        return Some(0.);
+    };
+    lines.choice(&block).wrap.then(|| {
+        if index == block.utf16.start {
+            // SAFETY: The manager and its storage own this container during layout.
+            unsafe { columns.layoutManager() }.map_or(0., |layout| beside(&layout, &block))
+        } else {
+            0.
+        }
+    })
+}
+
 pub(super) fn wrapped(view: &NSTextView, block: &Snippet) -> bool {
     columns(view).is_none_or(|c| c.ivars().borrow().choice(block).wrap)
 }

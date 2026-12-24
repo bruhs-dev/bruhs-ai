@@ -90,3 +90,19 @@ fn lifted_text_moves_up_by_half_points_without_changing_its_line() {
     assert_eq!(rows[0].1 - rows[1].1, 0.5);
     assert_eq!(rows[0].1 - rows[2].1, 1.);
 }
+
+#[test]
+fn document_space_splits_into_whole_points_around_the_text() {
+    let layout = |top, bottom| crate::DocumentLayout {
+        top,
+        bottom,
+        ..Default::default()
+    };
+    assert_eq!(space(layout(0, 0)), (0., 0.));
+    for (top, bottom, extra) in [(12, 22, 0.), (22, 12, 0.), (12, 0, 0.), (12, 21, 1.)] {
+        let (inset, offset) = space(layout(top, bottom));
+        assert_eq!(inset.fract(), 0.);
+        assert_eq!(inset + offset, f64::from(top));
+        assert_eq!(inset - offset, f64::from(bottom) + extra);
+    }
+}

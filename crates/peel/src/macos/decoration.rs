@@ -872,12 +872,16 @@ fn stroke_lucide_chevron(rect: NSRect, ink: Rgb, open: bool) {
 }
 
 pub(super) fn natural(storage: &NSTextStorage, text: NSRange) -> f64 {
+    advance(storage, text).ceil()
+}
+
+pub(super) fn advance(storage: &NSTextStorage, text: NSRange) -> f64 {
     let plain: Retained<NSMutableAttributedString> =
         storage.attributedSubstringFromRange(text).mutableCopy();
     let all = NSRange::new(0, plain.length());
     // SAFETY: The range covers the copy just made; the key is AppKit's own.
     unsafe { plain.removeAttribute_range(NSParagraphStyleAttributeName, all) };
-    plain.size().width.ceil()
+    plain.size().width
 }
 
 pub(super) fn fit(storage: &NSTextStorage, from: usize, width: f64) {
