@@ -1,6 +1,9 @@
 use super::*;
 
 const LABEL_INSET: u16 = 2;
+/// The desktop's ringed icon button: a 16-point mark, 6 points of padding and the ring.
+const CLOSE: u16 = 30;
+const ACTION_WIDTH: u16 = 65;
 
 #[derive(Clone, Copy)]
 pub(crate) enum Remove {
@@ -48,8 +51,8 @@ impl Confirmation {
             ])
             .gap(0),
             button("remove-close", "Close", dismiss.clone())
-                .width(if cfg!(target_os = "macos") { 28 } else { 54 })
-                .height(28)
+                .width(if cfg!(target_os = "macos") { CLOSE } else { 54 })
+                .height(CLOSE)
                 .control_style(ControlStyle {
                     svg: Some(appearance::icon(icons::CLOSE, "").bytes),
                     svg_size: Some(16),
@@ -64,11 +67,11 @@ impl Confirmation {
         ])
         .gap(0)
         .padding_xy(16 - LABEL_INSET, 10)
-        .height(48);
+        .height(20 + CLOSE);
         let mut body = vec![
-            spacer().height(5),
+            spacer().height(3),
             label("remove-prompt", &self.prompt)
-                .height(21)
+                .height(22)
                 .control_style(ControlStyle {
                     text: peel::TextStyle {
                         font: prose.code,
@@ -97,26 +100,27 @@ impl Confirmation {
                 }),
             );
         }
-        body.push(spacer().height(14));
+        body.push(spacer().height(13));
         body.push(
             row([
                 row([
                     spacer(),
                     controls
-                        .button(
+                        .small_button(
                             "remove-cancel",
                             "Cancel",
+                            None,
                             dismiss.clone(),
                             bruhs_ui::controls::ButtonStyle::Ghost,
                             controls.modal_surface(),
                         )
-                        .width(70),
+                        .width(ACTION_WIDTH),
                     appearance::destructive(
                         "remove-confirm",
                         "Delete",
                         edit(Edit::Remove(Remove::Confirm)),
                     )
-                    .width(64),
+                    .width(ACTION_WIDTH),
                 ])
                 .gap(8),
                 spacer().width(LABEL_INSET),
