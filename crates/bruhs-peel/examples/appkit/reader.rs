@@ -322,7 +322,7 @@ fn step(index: usize, trace: Trace) {
         }
         let body = if edit && index >= 4 {
             let (body, card) = value
-                .split_once("\n\n  ⌄  1 changed file")
+                .split_once("\n\n⌄ 1 changed file")
                 .expect("edit summary");
             assert!(card.contains("Open diff") && card.contains("demo.rs"));
             body
