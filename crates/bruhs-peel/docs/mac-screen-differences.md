@@ -85,7 +85,6 @@ hide them.
   `small_width_with_icon`.
 - A wrapped label that is cut short ends in an ellipsis. GPUI cuts a board title after
   a whole word without one.
-
 - A thread title in the sidebar ends about a letter early. `trailing_width` in
   `crates/peel/src/macos/rows.rs` reserves at least 36 points for a time such as
   **now**, which draws about 22.

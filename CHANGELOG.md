@@ -21,11 +21,15 @@ and [bruhs.ai/changelog](https://bruhs.ai/changelog) shows the same entries.
 
 - On Mac, scrolled messages now pass right under the chat header, and the last message keeps its full space above the composer. Reply actions line up with their icons, and the changed files card has more even spacing. File names in that card line up in a column, long paths wrap under their name, and VoiceOver says whether the card is open.
 
+- On Mac, the changed files card has a clearer arrow and an outlined **Open diff** button. Line counts now line up at its right edge, and in opened edits too.
+
 - On Mac, an opened edit now fills its card from edge to edge, and its lines wrap at the same place as other tool output.
 
 - On Mac, text in Tasks is centered on its row, due dates line up under the priority bars, and the Review tabs, toolbar and filters have more even spacing. In a narrow Review panel, **Collapse all** becomes an icon so it always fits. Side-by-side diffs keep line numbers the same distance from the text on both sides.
 
 - On Mac, text in Settings and Tasks fields stays in place when you click into them, and labels, buttons and Keyboard shortcuts rows line up more closely. Pressing ⌘F again in Review search keeps your place in the matches.
+
+- On Mac, **List** and **Board** are centered in their switch, and unavailable buttons keep their outline.
 
 - On Mac, Settings and Tasks fit narrow windows better. Setting names and descriptions wrap instead of being cut off, menus keep their full width, and the icon list keeps its groups apart. Task details use the whole pane when there is no room for the list beside them, with search still above.
 

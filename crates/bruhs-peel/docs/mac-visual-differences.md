@@ -14,10 +14,10 @@ make a comparison pass.
 | Long first code line | Runs to the panel's edge | Wraps before the controls, or scrolls clear of them | The line stays put while it streams. The controls take a row of their own only when the panel is very narrow or the code reads right to left |
 | Failed tool row | A red × before the arrow | "(failed)" after the title | The words are read aloud and do not depend on color or a small icon |
 | Long tool output | Scrolls inside a 240-point box | Shown in full in its card | There is no scroll area inside the transcript, so selection and find reach every line |
-| Edits and new files in an opened tool row | Old and new lines are paired by position, signs are dimmed to 60%, and the counts sit at the right edge | Unchanged lines stay unchanged when a line is added above them, signs keep the full text color, and the counts follow the path | The diff shows only what changed, the signs stay readable without color, and the counts are read and copied with the path |
+| Edits and new files in an opened tool row | Old and new lines are paired by position, and signs are dimmed to 60% | Unchanged lines stay unchanged when a line is added above them, and signs keep the full text color | The diff shows only what changed, and the signs stay readable without color |
 | Several questions asked at once | The row opens empty | Each question with its options, then the answer | The words were sent, so an opened row shows them |
-| Changed files under a reply | Counts sit at the right edge, and **Open diff** is a bordered button | Counts and **Open diff** follow the text | The card is part of the transcript text, so selection, copy and find reach it |
-| Fold control on the changed files card | A drawn arrow, with "Hide files" or "Show files" after the counts | A small arrow that is part of the text. VoiceOver announces whether the card is open | A card row can't draw an icon yet, and the extra words would wrap the title in a narrow window |
+| Heading of the changed files card | "Hide files" or "Show files" follows the counts, and is cut short in a narrow window | The arrow alone shows it. VoiceOver announces whether the card is open | The card is part of the transcript text, so selection, copy and find reach it. The extra words would wrap the title in a narrow window |
+| Long path in the changed files card | Cut short on one line | Wraps under its name, with the counts at the right edge | The whole path can be read |
 | Scroll bar | Hides two seconds after a scroll | Stays while the transcript overflows | It shows that there is more to read |
 | Project in the header while a reply runs | Looks available | Dimmed | The project is locked until the reply ends, and the button is disabled |
 | New file in an opened tool row | An empty removed line comes first, and the counts read "+3 -1" | Only the added lines, so the card is one 22-point row shorter. In a scrolled transcript everything above that row also moves | A new file has no old line to remove |
@@ -29,7 +29,7 @@ make a comparison pass.
 |-|-|-|-|
 | **Interrupt** fill | A lighter red, 3.9:1 against its text | A darker red, 5.5:1 | Text needs 4.5:1. A test checks every theme |
 | Send arrow when there is nothing to send | Nearly the same color as its button | Dimmed, but still visible | The button can be found before there is text |
-| Card and composer borders in light themes | Close to the page color | Slightly darker | The edges stay visible |
+| Card, **Open diff** and composer borders in light themes | Close to the page color | Slightly darker | The edges stay visible |
 | Folder in a narrow window | Packed closer together | Keeps a 32-point target | The folder sits 1 point and the slash 2 points from the GPUI position |
 
 ## Kept for an existing rule
