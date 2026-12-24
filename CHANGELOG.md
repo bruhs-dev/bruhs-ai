@@ -19,7 +19,7 @@ and [bruhs.ai/changelog](https://bruhs.ai/changelog) shows the same entries.
 
 ### Changed
 
-- On Mac, scrolled messages now pass right under the chat header, and the last message keeps its full space above the composer. Reply actions line up with their icons, and the changed files card has more even spacing.
+- On Mac, scrolled messages now pass right under the chat header, and the last message keeps its full space above the composer. Reply actions line up with their icons, and the changed files card has more even spacing. File names in that card line up in a column, long paths wrap under their name, and VoiceOver says whether the card is open.
 
 - On Mac, an opened edit now fills its card from edge to edge, and its lines wrap at the same place as other tool output.
 
