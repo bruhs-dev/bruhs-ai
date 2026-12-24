@@ -19,7 +19,7 @@ pub(crate) enum MetaEvent {
     Choice(usize, usize, usize),
 }
 
-pub(super) const META_HEIGHT: u16 = 24;
+pub(super) const META_HEIGHT: u16 = if super::render::ICONS_DRAWN { 26 } else { 24 };
 pub(super) const META_BEFORE: u16 = 8;
 const CITE_PADDING: u16 = 6;
 const COPIED_VISIBLE: std::time::Duration = std::time::Duration::from_millis(1_500);
@@ -112,6 +112,7 @@ impl History {
             inset: appearance::TRANSCRIPT_PROSE_INSET + if has_text { CITE_PADDING } else { 0 },
             end_inset: appearance::TRANSCRIPT_PROSE_INSET,
             line_height: META_HEIGHT,
+            line_halves: META_HEIGHT * 2,
             before: META_BEFORE,
             ..Paragraph::default()
         }));
