@@ -12,7 +12,6 @@ const FAVORITES: Key = "environment-share-favorites";
 const CONFIRM: Key = "environment-unlink-confirm";
 pub(crate) const SECRET: &str = "synthetic token for test";
 
-/// Links in memory. Nothing here reaches a network or a keychain.
 #[derive(Default)]
 pub(crate) struct Computers {
     pub(crate) sources: Mutex<Vec<Source>>,
@@ -223,7 +222,6 @@ fn settings_sharing_drops_the_token_when_linking_is_left_early() {
         .into_iter()
         .find(|job| job.key() == Some(WORK))
         .expect("the link request");
-    // The other computer answers first, then the person leaves.
     let answer = job.run().expect("link result");
     assert!(ui.dismiss_dialog());
     assert_eq!(ui.take_focus(), Some(OPEN));

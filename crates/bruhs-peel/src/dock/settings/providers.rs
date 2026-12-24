@@ -31,8 +31,7 @@ const HEADING_LINE: u16 = 28;
 const FACTS_LINE: u16 = 20;
 const SWITCH_ROW: u16 = 42;
 const SWITCH_LINE: u16 = 32;
-/// One line of 14-point text. In a taller box the text sits above the switch's middle.
-const SWITCH_TEXT: u16 = 17;
+const SWITCH_TEXT_LINE: u16 = 17;
 const SWITCH_INSET: u16 = 15;
 const SWITCH_TRAIL: u16 = 1;
 const ADVANCED_ROW: u16 = 40;
@@ -523,7 +522,7 @@ impl Runtimes {
                     },
                     ..Default::default()
                 })
-                .height(SWITCH_TEXT);
+                .height(SWITCH_TEXT_LINE);
             row([spacer().width(SWITCH_INSET), name])
                 .gap(0)
                 .center_items()

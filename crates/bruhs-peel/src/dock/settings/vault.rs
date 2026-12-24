@@ -168,9 +168,12 @@ impl Sidebar {
                 state.late = notice;
             }
         } else if let Some(page) = page {
-            // Secret providers need no entries, so they open while those load.
-            let early = !page.ready && matches!(change, Change::Sources(sources::Event::Open));
-            if state.busy == VaultBusy::Idle || early || matches!(change, Change::Back) {
+            let opens_while_loading =
+                !page.ready && matches!(change, Change::Sources(sources::Event::Open));
+            if state.busy == VaultBusy::Idle
+                || opens_while_loading
+                || matches!(change, Change::Back)
+            {
                 page.update(change, state, cx);
             }
         }

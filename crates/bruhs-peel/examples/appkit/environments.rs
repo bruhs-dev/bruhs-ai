@@ -92,7 +92,6 @@ impl EnvironmentHost for Synthetic {
 const ADDRESS: &str = "https://orchard.invalid";
 const TOKEN: &str = "synthetic-projects-token";
 
-/// Linked computers held in memory. Nothing reaches a network or the keychain.
 #[derive(Clone, Default)]
 struct Computers(Arc<Mutex<Vec<String>>>);
 impl devices::Host for Computers {

@@ -38,7 +38,6 @@ fn tunnel(socket: Option<PathBuf>) -> (Uuid, RemoteHostSnapshot) {
     (id, snapshot)
 }
 
-/// Answer each request on a private socket, checking the path and the token.
 fn serve(runtime: &tokio::runtime::Runtime, path: PathBuf, replies: Vec<(u16, &str, &str)>) {
     let replies: Vec<_> = replies
         .into_iter()
@@ -196,8 +195,11 @@ fn relinking_the_same_destination_keeps_its_identity() {
         name: "Orchard".into(),
     };
     let hosts = [host.clone()];
-    assert_eq!(identity(&hosts, &host.destination), (host.credential, None));
+    assert_eq!(
+        identity_for_destination(&hosts, &host.destination),
+        (host.credential, None)
+    );
     let other = Destination::Https("https://other.invalid".into());
-    let (id, replaced) = identity(&hosts, &other);
+    let (id, replaced) = identity_for_destination(&hosts, &other);
     assert!(id != host.credential && replaced.is_none());
 }

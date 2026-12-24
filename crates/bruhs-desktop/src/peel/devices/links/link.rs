@@ -1,4 +1,3 @@
-//! Check a Projects access token with its computer, then keep it in the OS credential store.
 use super::*;
 use bruhs_core::linked_projects::connection::{remove_project_token, save_project_token};
 use bruhs_models::remote_hosts::RemoteHostSnapshot;
@@ -43,7 +42,6 @@ fn place(address: &Address, tunnels: Option<&RemoteHostSnapshot>) -> Result<Plac
     }
 }
 
-/// What the token may read beyond the project list.
 #[derive(Debug, Default, PartialEq, Eq)]
 struct Usage {
     totals: bool,
@@ -65,9 +63,10 @@ impl Session<'_> {
     }
 }
 
-/// Relinking keeps the saved identity unless its destination changed, so nothing saved
-/// for the old computer applies to the new one.
-fn identity(hosts: &[SavedHost], destination: &Destination) -> (Uuid, Option<Uuid>) {
+fn identity_for_destination(
+    hosts: &[SavedHost],
+    destination: &Destination,
+) -> (Uuid, Option<Uuid>) {
     let same = |other: &Destination| match (other, destination) {
         (Destination::Ssh { profile: a, .. }, Destination::Ssh { profile: b, .. }) => a == b,
         (a, b) => a == b,
@@ -127,7 +126,7 @@ impl Sources {
         let usage = runtime.block_on(connection.grant())?;
         pending.upgrade().ok_or(LEFT)?;
         let mut state = self.state();
-        let (credential, replaced) = identity(&state.hosts, &place.destination);
+        let (credential, replaced) = identity_for_destination(&state.hosts, &place.destination);
         save(credential, &place.destination, token)?;
         let host = SavedHost {
             usage: usage.totals,

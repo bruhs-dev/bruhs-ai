@@ -1,4 +1,3 @@
-//! Link the projects another computer shares, and choose whether they see favorite models.
 use super::view::{control, Row};
 use super::*;
 use crate::chat::devices::links::{Address, LinkRequest, Linked, Source};
@@ -20,8 +19,6 @@ const CHOICES: Key = "environment-unlink-choices";
 const KEEP: Key = "environment-unlink-keep";
 const CONNECT: Key = "environment-link-connect";
 
-/// Sharing choices saved in the desktop's own records. `None` is an unreadable record,
-/// which is left alone.
 pub(crate) struct Saved {
     pub(crate) favorites: Option<bool>,
     pub(crate) links: Option<Map<String, Value>>,
@@ -239,7 +236,6 @@ impl Linking {
 }
 
 impl Page {
-    /// Linking needs the project service and records this window may write.
     fn links<'a>(&self, dock: &'a Dock) -> Option<&'a Arc<dyn crate::chat::devices::Host>> {
         dock.devices
             .as_ref()
@@ -324,8 +320,6 @@ impl Sidebar {
         })
     }
 
-    /// The other computer accepted the token and the keychain holds it. Save the link, or
-    /// remove the token again when the person left before it finished.
     fn linked(&mut self, wanted: bool, linked: &Linked, cx: &mut Context<Action>) {
         let id = linked.record["credential"]
             .as_str()

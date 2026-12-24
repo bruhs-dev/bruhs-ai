@@ -10,8 +10,7 @@ const GAP: u16 = 8;
 const SOURCES_GAP: u16 = 19;
 const DISCLOSURE: u16 = 40;
 const CARET_INSET: u16 = 0;
-/// Labels carry this much of the card's padding themselves; other views need it added.
-const LABEL_INSET: u16 = 2;
+const LABEL_OWN_INSET: u16 = 2;
 const REFRESH_ICON: u16 = 16;
 const NEW_WIDTH: u16 = 88;
 const LIST_HEIGHT: u16 = 312;
@@ -19,7 +18,7 @@ const ACCOUNT_INDENT: u16 = 24;
 const ACCOUNT_GAP: u16 = 12;
 
 fn aligned(view: View<Action>, height: u16) -> View<Action> {
-    row([spacer().width(LABEL_INSET), view.height(height)])
+    row([spacer().width(LABEL_OWN_INSET), view.height(height)])
         .gap(0)
         .height(height)
 }
@@ -247,7 +246,7 @@ impl Page {
                 column([
                     spacer().height(INSET + 1),
                     row([
-                        spacer().width(INSET - LABEL_INSET),
+                        spacer().width(INSET - LABEL_OWN_INSET),
                         content,
                         spacer().width(INSET),
                     ])

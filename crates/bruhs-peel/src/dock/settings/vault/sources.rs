@@ -85,7 +85,6 @@ pub(super) struct Page {
     notice: Option<&'static str>,
 }
 impl Page {
-    /// Nothing has arrived yet, so there is no choice to protect from a change.
     pub(super) fn loading(&self) -> bool {
         !self.ready && self.error.is_none()
     }

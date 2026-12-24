@@ -251,7 +251,6 @@ fn saved_environment_icon(root: &Object<'_>) -> Option<String> {
         .or_else(default)
 }
 
-/// Favorites are shared only once someone chose to. A record in an unknown shape is left alone.
 fn saved_sharing(root: &Object<'_>) -> crate::dock::settings::environments::linking::Saved {
     #[derive(serde::Deserialize)]
     struct Sharing {

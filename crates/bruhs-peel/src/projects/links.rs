@@ -870,7 +870,6 @@ impl Sidebar {
                 .as_ref()
                 .is_some_and(|h| !h.linked_sources().is_empty())
     }
-    /// The models starred here, for the model lists of linked computers. They stay on this one.
     fn linked_favorites(&self) -> std::collections::BTreeSet<String> {
         if self.dock.environments.saved.favorites == Some(true) {
             self.models.favorites.clone()
