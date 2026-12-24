@@ -262,6 +262,13 @@ fn details(window: &NSWindow, directory: &std::path::Path) {
     let save = |name: &str| save_window(window, &directory.join(format!("{name}.png")));
     control(window, "task-agent-review");
     save("tasks-detail");
+    if std::env::args_os().any(|arg| arg == "--delete-in-place") {
+        press(window, "task-delete");
+        control(window, "remove-confirm");
+        save("tasks-delete-in-place");
+        send_key(window, "\u{1b}", 53, NSEventModifierFlags::empty());
+        focus_workspace(window);
+    }
     press(window, "task-detail-due-picker");
     control(window, "day-1");
     save("tasks-date");

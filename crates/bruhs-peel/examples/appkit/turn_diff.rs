@@ -75,11 +75,12 @@ fn check_match_frame(text: &NSTextView, active: bool) {
         .expect("diff bitmap");
     text.cacheDisplayInRect_toBitmapImageRep(rect, &bitmap);
     let h = bitmap.pixelsHigh();
+    let red = if option("--light") { 0.5 } else { 0.65 };
     for x in [0, bitmap.pixelsWide() - 1] {
         let height = (0..h)
             .filter(|y| {
                 bitmap.colorAtX_y(x, *y).is_some_and(|c| {
-                    c.redComponent() > 0.65 && c.redComponent() - c.blueComponent() > 0.35
+                    c.redComponent() > red && c.redComponent() - c.blueComponent() > 0.35
                 })
             })
             .count();
