@@ -288,7 +288,7 @@ fn populate(
             } else {
                 NSLineBreakMode::ByTruncatingTail
             });
-            style::mark_cut(&label, wraps);
+            style::end_cut_text_with_ellipsis(&label, wraps);
             label.setAlignment(if hints.as_ref().is_some_and(|s| s.centered) {
                 NSTextAlignment::Center
             } else if hints.as_ref().is_some_and(|s| s.trailing) {
@@ -325,7 +325,7 @@ fn populate(
                     )
                 };
                 if let Some(height) = line_height {
-                    style::space_lines(&decorated, &face, height, &label, scale);
+                    style::center_lines(&decorated, &face, height, &label, scale);
                 }
                 label.setAttributedStringValue(&decorated);
             } else {

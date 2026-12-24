@@ -3,13 +3,12 @@ use objc2_foundation::{NSPoint, NSRect, NSSize};
 
 pub(super) const SQUARE: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24"><rect width="24" height="24"/></svg>"#;
 
-/// Coverage of a view drawn at two pixels per point, one byte per pixel.
-pub(super) struct Image {
+pub(super) struct Coverage {
     wide: usize,
     alpha: Vec<u8>,
 }
 
-pub(super) fn draw(view: &NSView, width: u16, height: u16) -> Image {
+pub(super) fn draw_at_2x(view: &NSView, width: u16, height: u16) -> Coverage {
     let frame = NSRect::new(
         NSPoint::new(0., 0.),
         NSSize::new(width.into(), height.into()),
@@ -28,14 +27,13 @@ pub(super) fn draw(view: &NSView, width: u16, height: u16) -> Image {
     view.cacheDisplayInRect_toBitmapImageRep(frame, &bitmap);
     // SAFETY: The bitmap owns this many initialized bytes.
     let pixels = unsafe { std::slice::from_raw_parts(bitmap.bitmapData(), wide * tall * 4) };
-    Image {
+    Coverage {
         wide,
         alpha: pixels.iter().skip(3).step_by(4).copied().collect(),
     }
 }
 
-/// First and end pixel rows of each band of ink, from the top.
-pub(super) fn rows(image: &Image) -> Vec<(u16, u16)> {
+pub(super) fn row_bands(image: &Coverage) -> Vec<(u16, u16)> {
     let mut bands: Vec<(u16, u16)> = Vec::new();
     for (row, line) in (0u16..).zip(image.alpha.chunks_exact(image.wide)) {
         if line.iter().any(|a| *a > 100) {
@@ -48,8 +46,7 @@ pub(super) fn rows(image: &Image) -> Vec<(u16, u16)> {
     bands
 }
 
-/// First and end pixel columns with ink inside a band of rows.
-pub(super) fn columns(image: &Image, (top, end): (u16, u16)) -> (usize, usize) {
+pub(super) fn column_range(image: &Coverage, (top, end): (u16, u16)) -> (usize, usize) {
     let lines = &image.alpha[usize::from(top) * image.wide..usize::from(end) * image.wide];
     let inked = |x: &usize| lines.iter().skip(*x).step_by(image.wide).any(|a| *a > 100);
     let first = (0..image.wide).find(inked).expect("ink");
@@ -57,8 +54,12 @@ pub(super) fn columns(image: &Image, (top, end): (u16, u16)) -> (usize, usize) {
     (first, last + 1)
 }
 
-/// Whether two images match in a band of rows left of a pixel column.
-pub(super) fn same(a: &Image, b: &Image, (top, end): (u16, u16), right: usize) -> bool {
+pub(super) fn matches_left_of(
+    a: &Coverage,
+    b: &Coverage,
+    (top, end): (u16, u16),
+    right: usize,
+) -> bool {
     (usize::from(top)..usize::from(end))
         .all(|row| a.alpha[row * a.wide..][..right] == b.alpha[row * b.wide..][..right])
 }

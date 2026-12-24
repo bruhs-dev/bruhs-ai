@@ -193,11 +193,10 @@ pub fn svg(
     spacing: u16,
     inset: u16,
 ) -> Option<Retained<objc2_app_kit::NSImage>> {
-    image(bytes, template, size, (inset, spacing, 0))
+    padded_image(bytes, template, size, (inset, spacing, 0))
 }
 
-/// Artwork inside clear leading, trailing and bottom space.
-fn image(
+fn padded_image(
     bytes: &'static [u8],
     template: bool,
     size: u16,
@@ -246,14 +245,13 @@ fn image(
     })
 }
 
-/// An image `spacing` points above a button's title.
 pub(super) fn svg_above(
     bytes: &'static [u8],
     template: bool,
     size: u16,
     spacing: u16,
 ) -> Option<Retained<objc2_app_kit::NSImage>> {
-    image(bytes, template, size, (0, 0, spacing))
+    padded_image(bytes, template, size, (0, 0, spacing))
 }
 
 /// `text` in `font` and `ink` with every line `height` points tall and
@@ -280,12 +278,11 @@ pub fn spaced(
             spaced.addAttribute_value_range(NSForegroundColorAttributeName, ink, range);
         }
     }
-    space_lines(&spaced, font, height, label, scale(label));
+    center_lines(&spaced, font, height, label, scale(label));
     Retained::into_super(spaced)
 }
 
-/// Center every line of `text` in `height` points at `scale` pixels per point.
-pub(super) fn space_lines(
+pub(super) fn center_lines(
     text: &objc2_foundation::NSMutableAttributedString,
     font: &NSFont,
     height: f64,
@@ -316,8 +313,7 @@ pub(super) fn space_lines(
     }
 }
 
-/// End the last visible line of a wrapped label with an ellipsis when its text is cut short.
-pub(super) fn mark_cut(label: &objc2_app_kit::NSTextField, wraps: bool) {
+pub(super) fn end_cut_text_with_ellipsis(label: &objc2_app_kit::NSTextField, wraps: bool) {
     if let Some(cell) = label.cell() {
         if cell.truncatesLastVisibleLine() != wraps {
             cell.setTruncatesLastVisibleLine(wraps);

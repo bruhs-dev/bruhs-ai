@@ -29,7 +29,7 @@ fn leading_text_keeps_its_padding_when_the_icon_is_absent() {
 
 fn text_bottom(view: &objc2_app_kit::NSView, height: u16) -> f64 {
     use crate::macos::ink;
-    let drawn = ink::rows(&ink::draw(view, 60, height));
+    let drawn = ink::row_bands(&ink::draw_at_2x(view, 60, height));
     f64::from(drawn.last().expect("drawn text").1)
 }
 
@@ -113,10 +113,10 @@ fn spacing_moves_a_button_image_away_from_the_title_below_it() {
         button.setImage(image.as_deref());
         button.setImageHugsTitle(true);
         button.setImagePosition(NSCellImagePosition::ImageAbove);
-        ink::draw(&button, 120, 100)
+        ink::draw_at_2x(&button, 120, 100)
     });
     let gaps = drawn.each_ref().map(|image| {
-        let rows = ink::rows(image);
+        let rows = ink::row_bands(image);
         assert_eq!(rows.len(), 2, "expected an icon above a title: {rows:?}");
         assert_eq!(rows[0].1 - rows[0].0, 36, "the icon changed size");
         rows[1].0 - rows[0].1
@@ -124,9 +124,9 @@ fn spacing_moves_a_button_image_away_from_the_title_below_it() {
     assert_eq!(gaps[1] - gaps[0], 8, "gaps in pixels: {gaps:?}");
     assert_eq!(gaps[2] - gaps[0], 18, "gaps in pixels: {gaps:?}");
     for image in &drawn {
-        let icon = ink::rows(image)[0];
+        let icon = ink::row_bands(image)[0];
         assert_eq!(
-            ink::columns(image, icon),
+            ink::column_range(image, icon),
             (102, 138),
             "the icon is off center"
         );

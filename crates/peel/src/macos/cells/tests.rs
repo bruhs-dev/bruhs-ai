@@ -48,7 +48,7 @@ fn style(lines: u8, line_height: Option<f64>) -> ControlStyle {
 }
 
 fn baselines(text: &str, height: u16, style: ControlStyle) -> Vec<f64> {
-    ink::rows(&ink::draw(&cell(text, height, style), WIDTH, height))
+    ink::row_bands(&ink::draw_at_2x(&cell(text, height, style), WIDTH, height))
         .iter()
         .map(|band| f64::from(band.1) / 2.)
         .collect()
@@ -94,21 +94,21 @@ fn decorated_cell_labels_keep_their_line_height() {
 #[test]
 fn a_cell_label_cut_short_ends_in_an_ellipsis() {
     let shown = |text, line_height| {
-        let image = ink::draw(&cell(text, 48, style(2, line_height)), WIDTH, 48);
-        let rows = ink::rows(&image);
+        let image = ink::draw_at_2x(&cell(text, 48, style(2, line_height)), WIDTH, 48);
+        let rows = ink::row_bands(&image);
         assert_eq!(rows.len(), 2, "{text}: {rows:?}");
         (image, rows[1])
     };
     for line_height in [None, Some(18.)] {
         let (whole, line) = shown("HHHHHHHHHHHH HHHHHHHHHHHH", line_height);
         let (cut, _) = shown("HHHHHHHHHHHH HHHHHHHHHHHH HHHHHHHHHHHH", line_height);
-        let end = ink::columns(&whole, line).1;
+        let end = ink::column_range(&whole, line).1;
         assert!(
-            ink::columns(&cut, line).1 > end,
+            ink::column_range(&cut, line).1 > end,
             "the second line hid the cut at {line_height:?}"
         );
         assert!(
-            ink::same(&whole, &cut, line, end),
+            ink::matches_left_of(&whole, &cut, line, end),
             "the cut squeezed its letters at {line_height:?}"
         );
     }
