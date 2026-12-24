@@ -63,7 +63,7 @@ fn width_and_room(layout: &NSLayoutManager, index: usize, end_glyph: usize) -> O
 
 fn line_start(layout: &NSLayoutManager, paragraph: usize, index: usize, end_glyph: usize) -> usize {
     let mut start = paragraph;
-    if end_glyph > 0 && end_glyph < layout.numberOfGlyphs() {
+    if end_glyph > 0 && layout.isValidGlyphIndex(end_glyph) {
         let next = layout.characterIndexForGlyphAtIndex(end_glyph);
         if next > paragraph && next < index && placed_line_end(layout, next - 1) == Some(next) {
             start = next;
