@@ -314,17 +314,16 @@ fn compact_mac_task_search_sits_in_the_toolbar_when_it_fits() {
     );
 }
 
-struct Card(peel::Rows);
-impl App for Card {
-    type Action = ();
-    fn view(&self) -> View<()> {
-        self.0.cell(0, appearance::theme()).expect("a drawn card")
-    }
-    fn update(&mut self, (): (), _: &mut Context<()>) {}
-}
-
 #[test]
 fn board_card_titles_take_the_desktop_line_at_the_top_of_the_card() {
+    struct Card(peel::Rows);
+    impl App for Card {
+        type Action = ();
+        fn view(&self) -> View<()> {
+            self.0.cell(0, appearance::theme()).expect("a drawn card")
+        }
+        fn update(&mut self, (): (), _: &mut Context<()>) {}
+    }
     const LINE: f64 = 18.;
     const INSET: f64 = 13.;
     let long = "Compare every Settings page with the desktop";
