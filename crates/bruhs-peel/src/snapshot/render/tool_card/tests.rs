@@ -92,7 +92,7 @@ fn an_edit_opens_as_a_diff_with_counts_and_a_sign_on_every_line() {
     assert_eq!(
         shown(&parts),
         [
-            "src/fruit.rs  +2 -1",
+            "src/fruit.rs\t+2 -1",
             "",
             "  let a = 1;",
             "- let b = 2;",
@@ -117,13 +117,19 @@ fn an_edit_opens_as_a_diff_with_counts_and_a_sign_on_every_line() {
     assert!(context != removed && removed != added && added != context);
     assert_eq!(added, appearance::fruit(0x7fcc6e, 0x245521));
     assert_eq!(removed, appearance::danger_text());
+    let header = parts[0].layout;
+    assert_eq!(
+        header.trailing.expect("counts at the edge").end,
+        header.end_inset
+    );
+    assert!(parts[1..].iter().all(|part| part.layout.trailing.is_none()));
 }
 
 #[test]
 fn a_new_file_opens_as_added_lines_without_a_phantom_removal() {
     let write = serde_json::json!({"file_path": "notes.md", "content": "One\n\nTwo\n"});
     let parts = card(call("Write", write, ""));
-    assert_eq!(shown(&parts), ["notes.md  +3", "", "+ One", "+ ", "+ Two"]);
+    assert_eq!(shown(&parts), ["notes.md\t+3", "", "+ One", "+ ", "+ Two"]);
 }
 
 #[test]
@@ -135,7 +141,7 @@ fn several_edits_in_one_call_share_a_card_and_total_their_lines() {
     let parts = card(call("MultiEdit", edits, "ok"));
     assert_eq!(
         shown(&parts),
-        ["a.rs  +1 -2", "", "- one", "+ two", "- three"]
+        ["a.rs\t+1 -2", "", "- one", "+ two", "- three"]
     );
 }
 
@@ -145,7 +151,7 @@ fn a_long_new_file_says_how_many_lines_are_left_out() {
     let write = serde_json::json!({"file_path": "long.txt", "content": content});
     let parts = card(call("Write", write, ""));
     let shown = shown(&parts);
-    assert_eq!(shown[0], "long.txt  +1000");
+    assert_eq!(shown[0], "long.txt\t+1000");
     let drawn = shown.len() - 3;
     assert_eq!(
         shown.last().unwrap(),

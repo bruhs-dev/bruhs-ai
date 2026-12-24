@@ -933,3 +933,67 @@ fn small_buttons_make_room_for_the_icon_size_they_draw() {
         text + 20.
     );
 }
+
+#[test]
+fn a_disabled_filled_button_fades_its_ink_and_ring_over_its_own_fill() {
+    use bruhs_ui::controls::{overlay, ButtonStyle};
+    struct Tools;
+    impl peel::App for Tools {
+        type Action = ();
+        fn view(&self) -> peel::View<()> {
+            let surface = crate::appearance::theme().surface;
+            peel::row([crate::appearance::controls().small_button_disabled(
+                "new",
+                "New entry",
+                (),
+                ButtonStyle::Primary,
+                surface,
+            )])
+        }
+        fn update(&mut self, (): (), _: &mut peel::Context<()>) {}
+    }
+    let palette = crate::appearance::prose().palette;
+    let accent = Rgb::from_hex(palette.accent[4]);
+    let fill = overlay(crate::appearance::theme().surface, accent, 60);
+    let ui = Session::new(Tools, 400., 28.);
+    let node = ui.nodes().iter().find(|node| node.key == "new").unwrap();
+    let peel::Control::Button {
+        style: Some(style), ..
+    } = &node.control
+    else {
+        panic!("expected a button");
+    };
+    assert_eq!(ui.backgrounds()[0].color, fill);
+    assert_eq!(style.border, Some(overlay(fill, accent, 60)));
+    assert_eq!(
+        style.text.foreground,
+        Some(overlay(fill, Rgb::from_hex(palette.surface[0]), 90))
+    );
+}
+
+#[test]
+fn segmented_titles_center_in_the_line_the_desktop_gives_them() {
+    struct Tabs;
+    impl peel::App for Tabs {
+        type Action = ();
+        fn view(&self) -> peel::View<()> {
+            crate::appearance::controls().segmented_fit(
+                "modes",
+                crate::appearance::theme().window,
+                [("list", "List", (), true), ("board", "Board", (), false)],
+            )
+        }
+        fn update(&mut self, (): (), _: &mut peel::Context<()>) {}
+    }
+    let ui = Session::new(Tabs, 400., 32.);
+    for key in ["list", "board"] {
+        let node = ui.nodes().iter().find(|node| node.key == key).expect(key);
+        let peel::Control::Button {
+            style: Some(style), ..
+        } = &node.control
+        else {
+            panic!("expected a button");
+        };
+        assert_eq!((node.bounds.height, style.line_height), (24., Some(20.)));
+    }
+}

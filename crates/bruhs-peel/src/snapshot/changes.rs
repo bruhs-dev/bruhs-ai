@@ -1,7 +1,13 @@
 use super::{render::ICONS_DRAWN, History, Role, StoredMessage};
 use crate::{appearance, panel::Event, Action};
-use bruhs_ui::diff::{changed_file_count, changed_files, turn_label, ChangedFile, FILE_PREVIEW};
-use peel::{CardPadding, Paragraph, Rgb, TextAction, TextBuffer, TextDecoration, TextStyle};
+use bruhs_ui::{
+    diff::{changed_file_count, changed_files, turn_label, ChangedFile, FILE_PREVIEW},
+    icons,
+};
+use peel::{
+    CardPadding, Paragraph, Rgb, RunFrame, RunMark, TextAction, TextBuffer, TextDecoration,
+    TextStyle, Trailing,
+};
 use std::{cell::OnceCell, rc::Rc, sync::Arc};
 
 const CARD_PADDING: u16 = 8;
@@ -16,8 +22,17 @@ const CARD_MORE_GAP: u16 = 3;
 const CARD_MARGIN: u16 = 8;
 const CARD_TEXT: u16 = 42;
 const CARD_MARK: u16 = 22;
-const CARD_ARROW: u16 = 23;
+const CARD_TITLE: u16 = 38;
+const CARD_END: u16 = 20;
+const CARD_COUNTS_END: u16 = 22;
+const CARD_COUNTS_GAP: u16 = 8;
 const CARD_MARK_GAP: u16 = 13;
+const CARD_ICON: u16 = 14;
+const CARD_BUTTON: u16 = 28;
+const CARD_BUTTON_ICON: u16 = 12;
+const CARD_BUTTON_RADIUS: u16 = 8;
+const CARD_BUTTON_PADDING: u16 = 11;
+const CARD_ICON_GAP: u16 = 6;
 
 pub(super) type Links = Rc<[TextAction<Action>]>;
 
@@ -224,7 +239,7 @@ impl Change {
             text.push_styled(&format!("{gap}+{plus}"), tinted(style, look.added));
             text.push_styled(&format!(" −{minus}"), tinted(style, look.removed));
         };
-        let [arrow_gap, title_gap] = if ICONS_DRAWN { [" ", " "] } else { ["  "; 2] };
+        let title_gap = if ICONS_DRAWN { " " } else { "  " };
         let margin = if ICONS_DRAWN { "" } else { "  " };
         let mark_gap = if ICONS_DRAWN { "\t" } else { "  " };
         text.push("\n");
@@ -248,10 +263,18 @@ impl Change {
         let folds = open && files.len() > FILE_PREVIEW;
         let last = shown + usize::from(folds);
         let row = |at| card_row(theme.surface, at, last, folds);
-        text.set_paragraph(Some(row(0)));
+        let heading = row(0);
         let start = text.snapshot().utf16_len();
-        let arrow = if open { "⌄" } else { "›" };
-        text.push_styled(&format!("{margin}{arrow}{arrow_gap}"), base);
+        if ICONS_DRAWN {
+            text.set_paragraph(Some(Paragraph {
+                mark: Some(look.arrow(open)),
+                ..heading
+            }));
+        } else {
+            text.set_paragraph(Some(heading));
+            let arrow = if open { "⌄" } else { "›" };
+            text.push_styled(&format!("{margin}{arrow}  "), base);
+        }
         text.push_styled(&title, look.title);
         counts(
             text,
@@ -263,7 +286,16 @@ impl Change {
         let mut fold = link(text, start, title, action(CardAction::Fold));
         fold.expanded = Some(open);
         actions.push(fold);
-        text.push_styled("    ", base);
+        if ICONS_DRAWN {
+            text.set_paragraph(Some(heading));
+            text.push_styled("\t", base);
+            text.set_paragraph(Some(Paragraph {
+                mark: Some(look.button(theme.surface)),
+                ..heading
+            }));
+        } else {
+            text.push_styled("    ", base);
+        }
         let at = text.snapshot().utf16_len();
         text.push_styled("Open diff", look.action);
         actions.push(link(text, at, "Open diff".into(), review()));
@@ -283,11 +315,11 @@ impl Change {
                         },
                     ),
                 );
-                let path = file.path.replace(['\r', '\n'], " ");
+                let path = file.path.replace(['\r', '\n', '\t'], " ");
                 let split = path.rfind('/').map_or(0, |i| i + 1);
                 text.push_styled(&path[..split], look.file);
                 text.push_styled(&path[split..], look.name);
-                counts(text, look.file, "  ", file.additions, file.deletions);
+                counts(text, look.file, mark_gap, file.additions, file.deletions);
                 actions.push(link(text, at, format!("Open diff for {path}"), review()));
             }
             if folds {
@@ -318,6 +350,7 @@ struct Look {
     more: TextStyle,
     added: Rgb,
     removed: Rgb,
+    quiet: Rgb,
 }
 
 impl Look {
@@ -335,6 +368,7 @@ impl Look {
                 more: primary,
                 added: appearance::fruit(0x7fcc6e, 0x245521),
                 removed: appearance::danger_text(),
+                quiet: Rgb::from_hex(appearance::transcript().palette.text[4]),
             };
         }
         let prose = appearance::transcript();
@@ -351,6 +385,36 @@ impl Look {
             more: tinted(file, tone(2)),
             added: added_mark(),
             removed: appearance::danger_menu(),
+            quiet: tone(4),
+        }
+    }
+
+    fn arrow(&self, open: bool) -> RunMark {
+        let path = if open {
+            icons::CHEVRON_DOWN
+        } else {
+            icons::CHEVRON_RIGHT
+        };
+        RunMark {
+            svg: appearance::tinted_icon(path, self.quiet),
+            size: CARD_ICON,
+            gap: CARD_ICON_GAP,
+            frame: None,
+        }
+    }
+
+    fn button(&self, fill: Rgb) -> RunMark {
+        let ink = self.action.foreground.unwrap_or(self.quiet);
+        RunMark {
+            svg: appearance::tinted_icon(icons::FILE_DIFF, ink),
+            size: CARD_BUTTON_ICON,
+            gap: CARD_ICON_GAP,
+            frame: Some(RunFrame {
+                border: appearance::surface_ring(fill, 10),
+                radius: CARD_BUTTON_RADIUS,
+                height: CARD_BUTTON,
+                padding: CARD_BUTTON_PADDING,
+            }),
         }
     }
 }
@@ -382,13 +446,24 @@ fn card_row(fill: Rgb, at: usize, last: usize, folds: bool) -> Paragraph {
     let file = at > 0 && !(folds && at == last);
     Paragraph {
         inset: CARD_TEXT,
-        first_line_inset: Some(if at == 0 { CARD_ARROW } else { CARD_MARK }),
+        first_line_inset: Some(if at == 0 { CARD_TITLE } else { CARD_MARK }),
         marker_gap: file.then_some(CARD_MARK_GAP),
-        end_inset: CARD_PADDING,
+        trailing: Some(if at == 0 {
+            Trailing {
+                end: CARD_END,
+                gap: None,
+            }
+        } else {
+            Trailing {
+                end: CARD_COUNTS_END,
+                gap: Some(CARD_COUNTS_GAP),
+            }
+        }),
+        end_inset: CARD_END,
         card_padding: Some(CardPadding {
             left: CARD_TEXT,
             top: CARD_PADDING,
-            right: CARD_PADDING,
+            right: CARD_END,
             bottom: CARD_PADDING,
         }),
         line_height: halves.div_ceil(2),

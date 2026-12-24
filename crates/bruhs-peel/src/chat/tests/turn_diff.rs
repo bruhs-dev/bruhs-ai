@@ -3,6 +3,9 @@ use crate::panel::tests::TestPanel;
 use serde_json::json;
 use std::sync::Arc;
 
+#[cfg(target_os = "macos")]
+mod card;
+
 fn window() -> (Session<Sidebar>, Log) {
     let (mut app, log) = test_model(None);
     app.panel.service = Some(Arc::new(TestPanel));
@@ -1395,7 +1398,7 @@ fn panel_turn_diff_card_columns_and_fold_state_match_the_desktop_card() {
             .expect("card text")
     };
     let row = |label| run(label).paragraph.expect("card layout");
-    let (title, file, more) = (row("⌄"), row("M\t"), row("Show 1 more"));
+    let (title, file, more) = (row("3 changed"), row("M\t"), row("Show 1 more"));
     for row in [title, file, more] {
         assert_eq!(row.inset - row.card_padding.expect("card").left, 0);
         assert_eq!(row.inset, 42, "a long path wraps under its mark");
@@ -1450,7 +1453,7 @@ fn panel_turn_diff_card_text_is_readable_in_every_theme() {
             let Control::Document { text, .. } = &ui.node("reply").unwrap().control else {
                 panic!()
             };
-            let from = text.text().find("⌄").expect("card");
+            let from = text.text().find("1 changed file").expect("card");
             for run in text.runs().iter().filter(|run| run.bytes.start >= from) {
                 let Some(peel::TextDecoration::Background { color, .. }) =
                     run.paragraph.and_then(|row| row.decoration)

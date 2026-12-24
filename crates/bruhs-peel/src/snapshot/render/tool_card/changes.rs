@@ -4,11 +4,12 @@ use bruhs_models::logic::{
     diff::{lcs_diff, stats, DiffLine, LineKind},
     transcript::{ToolCall, TOOL_OUTPUT_MAX_CHARS},
 };
-use peel::{LineFill, Paragraph, Rgb, TextStyle};
+use peel::{LineFill, Paragraph, Rgb, TextStyle, Trailing};
 use std::borrow::Cow;
 
 const HANG: u16 = 20;
 const SIGN: u16 = 5;
+const COUNTS_GAP: u16 = 4;
 const ROW_PADDING: u8 = 2;
 const ROW_EDGE: u8 = ROW_PADDING + HAIRLINE;
 pub(super) const BELOW: u16 = ROW_EDGE as u16;
@@ -104,6 +105,10 @@ impl Changes {
                     .runs
                     .extend(self.counts(frame));
                 for part in &mut parts {
+                    part.layout.trailing = Some(Trailing {
+                        end: frame.line.end_inset,
+                        gap: Some(COUNTS_GAP),
+                    });
                     part.layout.fill = Some(LineFill {
                         color: header,
                         above: PADDING,
@@ -164,7 +169,7 @@ impl Changes {
         .flatten()
         .enumerate()
         .flat_map(|(at, (text, style))| {
-            let gap = if at == 0 { "  " } else { " " };
+            let gap = if at == 0 { "\t" } else { " " };
             [(gap.into(), frame.path), (text.into(), style)]
         })
         .collect()

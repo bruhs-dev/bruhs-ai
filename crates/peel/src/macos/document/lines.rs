@@ -55,8 +55,9 @@ define_class!(
         #[unsafe(method(layoutManager:shouldBreakLineByWordBeforeCharacterAtIndex:))]
         fn break_before(&self, layout: &NSLayoutManager, index: usize) -> bool {
             let options = self.ivars();
-            !options.layout.get().spaces_take_room
-                || !spaces::overflow(layout, index, options.latest_end_glyph.get())
+            !crate::macos::decoration::trailing::holds(layout, index)
+                && (!options.layout.get().spaces_take_room
+                    || !spaces::overflow(layout, index, options.latest_end_glyph.get()))
         }
     }
 );

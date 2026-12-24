@@ -260,6 +260,8 @@ fn apply_paragraph(
         paragraph.setTabStops(Some(&objc2_foundation::NSArray::from_retained_slice(&[
             tab,
         ])));
+    } else if layout.trailing.is_some() {
+        paragraph.setTabStops(Some(&objc2_foundation::NSArray::new()));
     }
     let line = match layout.line_halves {
         0 => f64::from(layout.line_height),

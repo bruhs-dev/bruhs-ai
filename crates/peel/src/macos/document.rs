@@ -649,6 +649,9 @@ impl Document {
                 NSPoint::new(origin.x + bounds.origin.x, origin.y + bounds.origin.y),
                 bounds.size,
             );
+            if let Some(mark) = super::decoration::reach(&self.view, range.start) {
+                frame = objc2_foundation::NSUnionRect(frame, mark);
+            }
             let marker = action.expanded.and_then(|open| {
                 let inset = super::decoration::icon_line_end(&self.view, range.start)?;
                 activity::fit_line(&layout, glyphs.location, origin.y, &mut frame);
