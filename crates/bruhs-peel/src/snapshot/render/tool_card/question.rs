@@ -11,6 +11,7 @@ use peel::{Paragraph, Rgb, TextStyle};
 
 const TITLE_HALVES: u16 = 46;
 const TEXT_HALVES: u16 = 41;
+const LABEL_HALVES: u16 = 35;
 const OPTIONS_GAP: u16 = 8;
 const OPTION_GAP: u16 = 4;
 const NEXT_GAP: u16 = 16;
@@ -92,6 +93,8 @@ impl Question {
                 ..appearance::small_label()
             };
             let boxed = Paragraph {
+                line_height: LABEL_HALVES.div_ceil(2),
+                line_halves: LABEL_HALVES,
                 before: ANSWER_GAP + PADDING_Y,
                 after: LABEL_GAP,
                 ..frame.line
