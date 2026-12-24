@@ -214,10 +214,16 @@ impl Controls {
     /// characters, an optional 12-point icon and its 6-point gap, and the
     /// 8-point padding inside a one-point ring on each side.
     pub fn small_width(title: &str, icon: bool) -> u16 {
+        Self::small_width_with_icon(title, if icon { SMALL_ICON } else { 0 })
+    }
+
+    /// Width of [`Self::small_button_with_icon`] for `title` and an icon of
+    /// `size` points. Zero leaves out the icon and its gap.
+    pub fn small_width_with_icon(title: &str, size: u16) -> u16 {
         let chars = u16::try_from(title.chars().count()).unwrap_or(u16::MAX / 8);
         let ink = chars.saturating_mul(31) / 4;
         ink.saturating_add(18)
-            .saturating_add(if icon { SMALL_ICON + SMALL_ICON_GAP } else { 0 })
+            .saturating_add(if size > 0 { size + SMALL_ICON_GAP } else { 0 })
     }
 
     /// The desktop's small button: 28 points tall, 12-point medium text and
@@ -227,6 +233,33 @@ impl Controls {
         key: Key,
         title: &str,
         icon: Option<&'static [u8]>,
+        action: A,
+        variant: ButtonStyle,
+        surface: Rgb,
+    ) -> View<A> {
+        let icon = icon.map(|icon| (icon, SMALL_ICON));
+        self.small_live(key, title, icon, action, variant, surface)
+    }
+
+    /// A [`Self::small_button`] whose icon is `size` points, for desktop
+    /// buttons that draw one larger than 12 points.
+    pub fn small_button_with_icon<A>(
+        &self,
+        key: Key,
+        title: &str,
+        (icon, size): (&'static [u8], u16),
+        action: A,
+        variant: ButtonStyle,
+        surface: Rgb,
+    ) -> View<A> {
+        self.small_live(key, title, Some((icon, size)), action, variant, surface)
+    }
+
+    fn small_live<A>(
+        &self,
+        key: Key,
+        title: &str,
+        icon: Option<(&'static [u8], u16)>,
         action: A,
         variant: ButtonStyle,
         surface: Rgb,
@@ -273,7 +306,7 @@ impl Controls {
         &self,
         key: Key,
         title: &str,
-        icon: Option<&'static [u8]>,
+        icon: Option<(&'static [u8], u16)>,
         action: A,
         (foreground, fill, border): (Rgb, Option<Rgb>, Option<Rgb>),
     ) -> View<A> {
@@ -286,14 +319,17 @@ impl Controls {
                 },
                 radius: 8,
                 border,
-                svg: icon,
-                svg_size: icon.map(|_| SMALL_ICON),
+                svg: icon.map(|(bytes, _)| bytes),
+                svg_size: icon.map(|(_, size)| size),
                 svg_spacing: SMALL_SVG_SPACING,
                 leading: icon.is_some(),
                 text_padding: icon.map(|_| (SMALL_PADDING, 0)),
                 ..Default::default()
             })
-            .width(Self::small_width(title, icon.is_some()))
+            .width(Self::small_width_with_icon(
+                title,
+                icon.map_or(0, |(_, size)| size),
+            ))
             .height(SMALL_HEIGHT);
         match fill {
             Some(color) => control.background(color).corner_radius(8),

@@ -42,6 +42,9 @@ impl Page {
         if let Some(e) = self.error {
             body.push(note("secret-providers-unavailable", e.message()));
         }
+        if self.loading() {
+            body.push(note("secret-providers-wait", "Loading secret providers."));
+        }
         if !self.ready {
             body.push(actions(width, vec![back(), refresh()]));
         } else if let Some((id, op)) = &self.review {

@@ -104,12 +104,33 @@ impl Destination {
     }
 }
 
+fn project_entry(id: Uuid) -> Result<keyring::Entry, String> {
+    keyring::Entry::new("bruhs-linked-projects", &id.to_string())
+        .map_err(|_| "Could not access the OS credential store.".into())
+}
+
+/// Keep a verified Projects access token with the only destination it may be sent to.
+pub fn save_project_token(id: Uuid, destination: &Destination, token: &str) -> Result<(), String> {
+    let value = serde_json::to_string(&(destination, token))
+        .map(zeroize::Zeroizing::new)
+        .map_err(|_| "Could not encode the access token.")?;
+    project_entry(id)?
+        .set_password(&value)
+        .map_err(|_| "Could not save the access token to the OS credential store.".into())
+}
+
+pub fn remove_project_token(id: Uuid) -> Result<(), String> {
+    match project_entry(id)?.delete_credential() {
+        Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
+        Err(_) => Err("Could not remove the access token from the OS credential store.".into()),
+    }
+}
+
 pub fn project_token(
     id: Uuid,
     destination: &Destination,
 ) -> Result<zeroize::Zeroizing<String>, String> {
-    let value = keyring::Entry::new("bruhs-linked-projects", &id.to_string())
-        .map_err(|_| "Could not access the OS credential store.")?
+    let value = project_entry(id)?
         .get_password()
         .map(zeroize::Zeroizing::new)
         .map_err(|e| match e {

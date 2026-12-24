@@ -361,7 +361,12 @@ fn field(
         fill: Some(s.field),
         border: Some(s.field_ring),
         radius: 8,
-        text: s.text,
+        text: TextStyle {
+            font: appearance::prose().code,
+            size: SELECT_TEXT,
+            ..s.text
+        },
+        placeholder: s.muted.foreground,
         text_padding: Some((10, FIELD_HEIGHT / 2)),
         accessibility_label: Some(name.to_owned()),
         ..Default::default()
@@ -769,7 +774,11 @@ impl Sidebar {
         let browse = column([choose.background(s.fill).corner_radius(7)])
             .gap(0)
             .padding(1)
-            .background(s.field_ring)
+            .background(if ready {
+                s.field_ring
+            } else {
+                appearance::overlay(s.fill, s.field_ring, 60)
+            })
             .corner_radius(8)
             .height(SMALL);
         let control = match &folder.path {

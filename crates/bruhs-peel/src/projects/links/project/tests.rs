@@ -88,13 +88,15 @@ impl Host for Hosted {
             Operation::Models(target) => {
                 assert_eq!(target.thread.checkout.path, "/remote");
                 Ok(Update::Models(WriterCatalog {
-                    models: vec![WriterCliModel {
-                        id: "gpt-5.4".into(),
-                        label: "Codex".into(),
-                        provider: AgentProvider::Codex,
-                        options: vec![],
-                        is_legacy: false,
-                    }],
+                    models: [("gpt-5.4", "Codex"), ("starred", "Later")]
+                        .map(|(id, label)| WriterCliModel {
+                            id: id.into(),
+                            label: label.into(),
+                            provider: AgentProvider::Codex,
+                            options: vec![],
+                            is_legacy: false,
+                        })
+                        .into(),
                 }))
             }
             Operation::Upload {
@@ -139,6 +141,9 @@ impl Host for Hosted {
     }
 }
 fn begin(allow: bool) -> (Session<Sidebar>, Arc<Hosted>) {
+    begin_with(allow, |_| {})
+}
+fn begin_with(allow: bool, edit: impl FnOnce(&mut Sidebar)) -> (Session<Sidebar>, Arc<Hosted>) {
     let host = Arc::new(Hosted::default());
     host.allow.store(allow, Relaxed);
     let mut model = crate::chat::build(
@@ -148,6 +153,7 @@ fn begin(allow: bool) -> (Session<Sidebar>, Arc<Hosted>) {
         Box::new(|_| unreachable!()),
     );
     model.dock.devices = Some(host.clone());
+    edit(&mut model);
     let mut ui = Session::new(model, 1250., 810.);
     ui.take_requests();
     ui.dispatch(Action::Projects);
@@ -771,4 +777,28 @@ fn linked_project_uses_the_running_action_instead_of_disabled_send() {
         matches!(&ui.node(FIELD).unwrap().control,Control::Editor{value,..} if value == "My follow-up")
     );
     assert!(host.actions.lock().unwrap().is_empty() && host.sent.lock().unwrap().is_empty());
+}
+
+#[test]
+fn starred_models_come_first_only_when_favorites_are_shared() {
+    for shared in [false, true] {
+        let (mut ui, _) = begin_with(true, |sidebar| {
+            sidebar.models.favorites = [favorite_key("starred")].into();
+            sidebar.dock.environments.saved.favorites = Some(shared);
+        });
+        press(&mut ui, "linked-new-thread");
+        run(&mut ui, WORK);
+        press(&mut ui, "linked-model-picker");
+        run(&mut ui, WORK);
+        let Control::List { rows, .. } = &ui.node(CHOICES).expect("choices").control else {
+            panic!("list")
+        };
+        let names: Vec<_> = rows.items().iter().map(|i| i.label.to_string()).collect();
+        let expected = if shared {
+            ["Later ★", "Codex"]
+        } else {
+            ["Codex", "Later"]
+        };
+        assert_eq!(names, expected);
+    }
 }

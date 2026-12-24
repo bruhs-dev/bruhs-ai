@@ -90,3 +90,19 @@ fn task_compact_board_drag_uses_visible_scrolled_column_bounds() {
     assert_eq!(count(&ui, "board-todo"), 0);
     assert!(ui.node("task-body").is_none());
 }
+
+#[test]
+fn task_delete_dialog_lines_its_controls_up_with_the_desktop() {
+    let (_dir, mut ui) = compact_board();
+    ui.resize(800., 700.);
+    assert!(ui.input("board-todo", Input::Open(0)));
+    assert!(ui.input("task-delete", Input::Activate));
+    let bounds = |key: &str| ui.node(key).unwrap_or_else(|| panic!("{key}")).bounds;
+    let (cancel, confirm) = (bounds("remove-cancel"), bounds("remove-confirm"));
+    assert_eq!((cancel.width, cancel.height), (65., 28.));
+    assert_eq!((confirm.width, confirm.height), (65., 28.));
+    assert_eq!(confirm.x - (cancel.x + cancel.width), 8.);
+    let close = bounds("remove-close");
+    assert_eq!((close.width, close.height), (30., 30.));
+    assert_eq!(close.x + close.width, confirm.x + confirm.width);
+}

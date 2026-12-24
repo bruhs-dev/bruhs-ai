@@ -206,6 +206,15 @@ fn root(state: &Workspace) -> serde_json::Result<Map<String, Value>> {
                 json!({ "environment_icon": icon }),
             );
         }
+        if let Some(on) = extras.share_favorites {
+            root.insert(
+                "environment_sharing".into(),
+                json!({ "share_favorite_models": on }),
+            );
+        }
+        if let Some(links) = extras.project_links.as_ref().filter(|l| !l.is_empty()) {
+            root.insert("project_links".into(), Value::Object(links.clone()));
+        }
         if let Some(roles) = &extras.roles {
             root.insert("roles".to_owned(), roles.clone());
         }

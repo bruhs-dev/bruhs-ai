@@ -160,13 +160,20 @@ impl Sidebar {
                     page.finish(Arc::unwrap_or_clone(result), state, cx);
                 } else {
                     page.notice = notice;
+                    let sources = page.sources.take();
                     page.refresh(state, cx);
+                    page.sources = sources;
                 }
             } else {
                 state.late = notice;
             }
         } else if let Some(page) = page {
-            if state.busy == VaultBusy::Idle || matches!(change, Change::Back) {
+            let opens_while_loading =
+                !page.ready && matches!(change, Change::Sources(sources::Event::Open));
+            if state.busy == VaultBusy::Idle
+                || opens_while_loading
+                || matches!(change, Change::Back)
+            {
                 page.update(change, state, cx);
             }
         }
@@ -180,7 +187,8 @@ impl Page {
         self.delete = None;
     }
     pub(super) fn back(&self, state: &State) -> Option<Action> {
-        (state.busy == VaultBusy::Idle
+        let loading = self.sources.as_ref().is_some_and(|page| page.loading());
+        ((state.busy == VaultBusy::Idle || loading)
             && (self.sources.is_some() || self.editor.is_some() || self.selected.is_some()))
         .then(|| act(Change::Back))
     }
@@ -255,6 +263,10 @@ impl Page {
                     self.data = VaultListing::default();
                 }
             }
+        }
+        if self.sources.is_some() {
+            state.providers(self.visit, sources::Request::load(), cx);
+            return;
         }
         if cx.focused() != Some(SEARCH) {
             cx.focus_first_available(vec![
@@ -339,6 +351,15 @@ impl Page {
                 self.notice = None;
                 self.refresh(state, cx);
             }
+            Change::Sources(sources::Event::Open) if self.selected.is_none() => {
+                self.sources = Some(Box::default());
+                self.notice = None;
+                self.error = None;
+                state.providers(self.visit, sources::Request::load(), cx);
+                if !self.ready {
+                    cx.focus(sources::BACK);
+                }
+            }
             _ if !self.ready => {}
             Change::Query(value) if self.selected.is_none() => {
                 self.query = value;
@@ -353,12 +374,6 @@ impl Page {
                 self.notice = None;
                 self.error = None;
                 cx.focus(BACK);
-            }
-            Change::Sources(sources::Event::Open) if self.selected.is_none() => {
-                self.sources = Some(Box::default());
-                self.notice = None;
-                self.error = None;
-                state.providers(self.visit, sources::Request::load(), cx);
             }
             Change::New if self.selected.is_none() => {
                 self.notice = None;

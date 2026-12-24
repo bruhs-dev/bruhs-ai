@@ -533,6 +533,7 @@ impl Mounted {
                 } else {
                     NSLineBreakMode::ByClipping
                 });
+                style::end_cut_text_with_ellipsis(widget, wrap);
                 widget.setAlignment(if hints.as_ref().is_some_and(|s| s.centered) {
                     NSTextAlignment::Center
                 } else if hints.as_ref().is_some_and(|s| s.trailing) {
@@ -628,7 +629,11 @@ impl Mounted {
                         } else {
                             style.svg_spacing
                         };
-                        style::svg(bytes, template, size, spacing, leading)
+                        if style.svg_above_title {
+                            style::svg_above(bytes, template, size, spacing)
+                        } else {
+                            style::svg(bytes, template, size, spacing, leading)
+                        }
                     })
                 };
                 let compact = image.is_some()
@@ -980,3 +985,6 @@ impl Mounted {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

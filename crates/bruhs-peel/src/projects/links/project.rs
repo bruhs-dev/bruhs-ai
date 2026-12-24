@@ -10,6 +10,7 @@ use bruhs_models::{
         writer_catalog::WriterCatalog,
     },
     ids::ThreadId,
+    runtime_models::favorite_key,
     EpochMs,
 };
 use std::path::PathBuf;
@@ -510,7 +511,10 @@ impl Page {
                 self.fresh_history();
                 self.controls.screen(Screen::Chat, cx);
             }
-            (Pending::Models, Ok(Update::Models(models))) => {
+            (Pending::Models, Ok(Update::Models(mut models))) => {
+                models
+                    .models
+                    .sort_by_key(|m| !self.favorites.contains(&favorite_key(&m.id)));
                 self.controls.models = models;
                 self.controls.screen(Screen::Models, cx);
             }

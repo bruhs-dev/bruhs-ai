@@ -15,7 +15,7 @@ fn check(host: &SavedHost, pending: &Weak<()>) -> Result<(), String> {
 
 impl Sources {
     pub(in super::super) fn can_reconnect(&self, id: Uuid) -> bool {
-        self.hosts.iter().any(|h| {
+        self.state().hosts.iter().any(|h| {
             h.credential == id
                 && matches!(h.destination,Destination::Ssh{profile,..} if !profile.is_nil())
         })
@@ -29,11 +29,7 @@ impl Sources {
         if !self.can_reconnect(id) {
             return Err(STALE.into());
         }
-        let host = self
-            .hosts
-            .iter()
-            .find(|h| h.credential == id)
-            .ok_or(STALE)?;
+        let host = &self.saved(id)?;
         check(host, &pending)?;
         let client = owner()?;
         runtime.block_on(async {

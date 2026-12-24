@@ -130,7 +130,15 @@ pub(super) fn render(
         height,
         ..Default::default()
     };
-    let content = populate(cell, layout, bounds, theme, old, Some((target, item)))?;
+    let content = populate(
+        (mtm, style::scale(table)),
+        cell,
+        layout,
+        bounds,
+        theme,
+        old,
+        Some((target, item)),
+    )?;
     let Some(shell) = shell else {
         return Some(content);
     };
@@ -162,10 +170,19 @@ pub(super) fn tooltip(
         height: frame.size.height,
         ..Default::default()
     };
-    populate(cell, tip.content, bounds, theme, std::iter::empty(), None)
+    populate(
+        (mtm, 2.),
+        cell,
+        tip.content,
+        bounds,
+        theme,
+        std::iter::empty(),
+        None,
+    )
 }
 
 fn populate(
+    (mtm, scale): (MainThreadMarker, f64),
     cell: Retained<Cell>,
     layout: crate::View<()>,
     bounds: crate::Rect,
@@ -173,7 +190,6 @@ fn populate(
     mut old: impl Iterator<Item = Retained<NSView>>,
     row: Option<(&Target, &crate::Item)>,
 ) -> Option<Retained<NSView>> {
-    let mtm = cell.mtm();
     let height = bounds.height;
     let mut fills = cell.ivars().borrow_mut();
     fills.clear();
@@ -263,15 +279,16 @@ fn populate(
                 .and_then(|s| s.cell_lines)
                 .unwrap_or(1)
                 .max(1);
-            label.setUsesSingleLineMode(lines == 1);
+            let line_height = hints.as_ref().and_then(|s| s.line_height);
+            let wraps = lines > 1 && hints.as_ref().is_some_and(|s| s.wrap_label);
+            label.setUsesSingleLineMode(lines == 1 && line_height.is_none());
             label.setMaximumNumberOfLines(isize::from(lines));
-            label.setLineBreakMode(
-                if lines > 1 && hints.as_ref().is_some_and(|s| s.wrap_label) {
-                    NSLineBreakMode::ByWordWrapping
-                } else {
-                    NSLineBreakMode::ByTruncatingTail
-                },
-            );
+            label.setLineBreakMode(if wraps {
+                NSLineBreakMode::ByWordWrapping
+            } else {
+                NSLineBreakMode::ByTruncatingTail
+            });
+            style::end_cut_text_with_ellipsis(&label, wraps);
             label.setAlignment(if hints.as_ref().is_some_and(|s| s.centered) {
                 NSTextAlignment::Center
             } else if hints.as_ref().is_some_and(|s| s.trailing) {
@@ -279,7 +296,8 @@ fn populate(
             } else {
                 NSTextAlignment::Natural
             });
-            label.setFont(Some(&style::font(font)));
+            let face = style::font(font);
+            label.setFont(Some(&face));
             label.setTextColor(
                 font.foreground
                     .or(theme.body.foreground)
@@ -287,28 +305,41 @@ fn populate(
                     .as_deref(),
             );
             let value = NSString::from_str(&text);
-            if font.strikethrough || font.underline || font.background.is_some() {
+            if line_height.is_some()
+                || font.strikethrough
+                || font.underline
+                || font.background.is_some()
+            {
                 use objc2::AnyThread;
-                use objc2_foundation::NSAttributedString;
+                use objc2_foundation::NSMutableAttributedString;
                 let attrs = apple_text::attributes(crate::TextStyle {
                     foreground: font.foreground.or(theme.body.foreground),
                     ..font
                 });
                 // SAFETY: The attributes use AppKit keys with their corresponding native objects.
                 let decorated = unsafe {
-                    NSAttributedString::initWithString_attributes(
-                        NSAttributedString::alloc(),
+                    NSMutableAttributedString::initWithString_attributes(
+                        NSMutableAttributedString::alloc(),
                         &value,
                         Some(&attrs),
                     )
                 };
+                if let Some(height) = line_height {
+                    style::center_lines(&decorated, &face, height, &label, scale);
+                }
                 label.setAttributedStringValue(&decorated);
             } else {
                 label.setStringValue(&value);
             }
+            let visible = if wraps {
+                let line = line_height.unwrap_or_else(|| style::line(&face));
+                b.height.min(f64::from(lines) * line)
+            } else {
+                b.height
+            };
             label.setFrame(NSRect::new(
-                NSPoint::new(b.x, height - b.y - b.height),
-                NSSize::new(b.width, b.height),
+                NSPoint::new(b.x, height - b.y - visible),
+                NSSize::new(b.width, visible),
             ));
         },
     );
@@ -320,3 +351,6 @@ fn populate(
     cell.setNeedsDisplay(true);
     supported.then(|| cell.into_super())
 }
+
+#[cfg(test)]
+mod tests;

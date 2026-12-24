@@ -16,7 +16,7 @@ const NARROW: f64 = 485.;
 const DETAIL_GAP: u16 = 2;
 const MARK: u16 = 16;
 const CARET: u16 = 16;
-const CARET_GAP: u16 = 7;
+const CARET_GAP: u16 = 6;
 const MARK_GAP: u16 = 6;
 
 pub(super) fn page_style(width: f64) -> Style {
@@ -292,7 +292,7 @@ pub(super) fn caret_button(
         preserve_svg_color: true,
         svg_size: Some(CARET),
         svg_spacing: CARET_GAP,
-        text_padding: Some((inset, 0)),
+        text_padding: Some((inset + 1, 0)),
         line_height: Some(f64::from(LINE)),
         accessibility_label: Some(name.to_owned()),
         ..Default::default()

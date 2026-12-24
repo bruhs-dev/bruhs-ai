@@ -31,7 +31,9 @@ const HEADING_LINE: u16 = 28;
 const FACTS_LINE: u16 = 20;
 const SWITCH_ROW: u16 = 42;
 const SWITCH_LINE: u16 = 32;
+const SWITCH_TEXT_LINE: u16 = 17;
 const SWITCH_INSET: u16 = 15;
+const SWITCH_TRAIL: u16 = 1;
 const ADVANCED_ROW: u16 = 40;
 const INTERVAL_ROW: u16 = 72;
 const TOOLBAR: u16 = 32;
@@ -385,10 +387,10 @@ impl Runtimes {
             "Refresh"
         };
         let refresh = controls
-            .small_button(
+            .small_button_with_icon(
                 REFRESH,
                 title,
-                Some(appearance::icon(icons::REFRESH, "").bytes),
+                (appearance::icon(icons::REFRESH, "").bytes, 14),
                 change(Change::Check),
                 bruhs_ui::controls::ButtonStyle::Outline,
                 surface,
@@ -520,19 +522,24 @@ impl Runtimes {
                     },
                     ..Default::default()
                 })
-                .height(20);
+                .height(SWITCH_TEXT_LINE);
             row([spacer().width(SWITCH_INSET), name])
                 .gap(0)
                 .center_items()
         })
         .with_plain_checks();
-        detail.push(spacer().height(if compact { 12 } else { 14 }));
+        detail.push(spacer().exact_height(if compact { 11.5 } else { 13.5 }));
+        let switch_height = if compact { SWITCH_ROW - 3 } else { SWITCH_ROW };
         detail.push(
-            list_box(SWITCH, "Enabled", switch, |_| change(Change::Toggle(None)))
-                .on_check(|_, on| change(Change::Toggle(Some(on))))
-                .without_default_selection()
-                .background(fill)
-                .height(if compact { SWITCH_ROW - 3 } else { SWITCH_ROW }),
+            row([
+                list_box(SWITCH, "Enabled", switch, |_| change(Change::Toggle(None)))
+                    .on_check(|_, on| change(Change::Toggle(Some(on))))
+                    .without_default_selection()
+                    .background(fill),
+                spacer().width(SWITCH_TRAIL),
+            ])
+            .gap(0)
+            .exact_height(f64::from(switch_height) + 0.5),
         );
         self.setup_controls(&mut detail, width, terminal);
         detail.push(spacer());

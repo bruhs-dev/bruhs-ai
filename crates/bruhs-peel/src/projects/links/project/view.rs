@@ -230,7 +230,9 @@ impl Page {
                     .enumerate()
                     .map(|(i, m)| {
                         let mark = if m.id == t.checkout.model { "✓ " } else { "" };
-                        item(key + i as u64, &format!("{mark}{}", m.label), &m.id)
+                        let starred = self.favorites.contains(&favorite_key(&m.id));
+                        let star = if starred { " ★" } else { "" };
+                        item(key + i as u64, &format!("{mark}{}{star}", m.label), &m.id)
                     })
                     .collect(),
             )),

@@ -28,6 +28,8 @@ pub(super) struct Extras {
     maintenance: Option<crate::dock::settings::maintenance::Preferences>,
     meetings: Option<Arc<bruhs_models::MeetingPrefs>>,
     environment_icon: Option<String>,
+    share_favorites: Option<bool>,
+    project_links: Option<serde_json::Map<String, serde_json::Value>>,
 }
 
 impl Extras {
@@ -62,6 +64,8 @@ impl Extras {
             maintenance: sidebar.dock.maintenance.prefs,
             meetings: sidebar.dock.meetings.prefs.clone(),
             environment_icon: sidebar.dock.environments.icon.clone(),
+            share_favorites: sidebar.dock.environments.saved.favorites,
+            project_links: sidebar.dock.environments.saved.links.clone(),
         }
     }
 }

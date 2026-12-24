@@ -1,3 +1,5 @@
+#[path = "links/link.rs"]
+mod link;
 #[path = "links/project.rs"]
 mod project;
 #[path = "links/reply.rs"]
@@ -16,7 +18,7 @@ use bruhs_peel::chat::devices::links::{Content, Inventory, Project, Request, Sou
 use serde::{de::DeserializeOwned, Deserialize};
 use std::{
     collections::{HashMap, HashSet},
-    sync::Arc,
+    sync::{Arc, Mutex, MutexGuard, PoisonError},
 };
 
 const INVALID: &str = "This environment returned an invalid or incomplete project list.";
@@ -30,10 +32,18 @@ struct Links {
     hosts: Vec<SavedHost>,
 }
 
-pub(super) struct Sources {
+#[derive(Default)]
+struct State {
     hosts: Vec<SavedHost>,
-    pub(super) displayed: Arc<[Source]>,
+    displayed: Arc<[Source]>,
 }
+impl State {
+    fn refresh(&mut self) {
+        self.displayed = self.hosts.iter().filter_map(display).collect();
+    }
+}
+
+pub(super) struct Sources(Mutex<State>);
 
 fn display(host: &SavedHost) -> Option<Source> {
     let address = match &host.destination {
@@ -70,7 +80,6 @@ impl Sources {
             }
         }
         let mut hosts = Vec::<SavedHost>::new();
-        let mut displayed = Vec::new();
         for host in links.hosts {
             if duplicate.contains(&host.credential)
                 || host.credential.is_nil()
@@ -78,15 +87,31 @@ impl Sources {
             {
                 continue;
             }
-            if let Some(source) = display(&host) {
-                displayed.push(source);
+            if display(&host).is_some() {
                 hosts.push(host);
             }
         }
-        Self {
+        let mut state = State {
             hosts,
-            displayed: displayed.into(),
-        }
+            ..State::default()
+        };
+        state.refresh();
+        Self(Mutex::new(state))
+    }
+    fn state(&self) -> MutexGuard<'_, State> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+    pub(super) fn displayed(&self) -> Arc<[Source]> {
+        self.state().displayed.clone()
+    }
+    fn saved(&self, id: Uuid) -> Result<SavedHost, String> {
+        let saved = self
+            .state()
+            .hosts
+            .iter()
+            .find(|h| h.credential == id)
+            .cloned();
+        saved.ok_or_else(|| STALE.into())
     }
     pub(super) fn read(
         &self,
@@ -105,11 +130,7 @@ impl Sources {
         id: Uuid,
         run: impl FnOnce(&Session<'_>, &SavedHost) -> Result<T, String>,
     ) -> Result<T, String> {
-        let host = self
-            .hosts
-            .iter()
-            .find(|h| h.credential == id)
-            .ok_or(STALE)?;
+        let host = &self.saved(id)?;
         ensure_current(host)?;
         let (base, client) = match &host.destination {
             Destination::Https(origin) => (endpoint(origin, false)?, client(None)?),
@@ -164,6 +185,11 @@ fn ensure_current_at(path: &std::path::Path, expected: &SavedHost) -> Result<(),
         return Err(STALE.into());
     }
     Ok(())
+}
+
+fn permission(response: &reqwest::Response, name: &str) -> bool {
+    let mut values = response.headers().get_all(name).iter();
+    values.next().is_some_and(|v| v == "true") && values.next().is_none()
 }
 
 struct Session<'a> {
@@ -257,10 +283,7 @@ impl Session<'_> {
     }
     async fn inventory(&self, scheduled_only: bool) -> Result<(Inventory, bool, bool), String> {
         let response = self.get(&[], None).await?;
-        let permission = |name: &str| {
-            let mut values = response.headers().get_all(name).iter();
-            values.next().is_some_and(|v| v == "true") && values.next().is_none()
-        };
+        let permission = |name| permission(&response, name);
         let threads = !scheduled_only && permission("x-bruhs-start-project-threads");
         let conversations =
             permission("x-bruhs-read-scheduled-tasks") && permission("x-bruhs-read-task-threads");

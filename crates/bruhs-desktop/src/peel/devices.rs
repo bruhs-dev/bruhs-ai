@@ -21,7 +21,7 @@ impl Host {
 
 impl devices::Host for Host {
     fn linked_sources(&self) -> std::sync::Arc<[devices::links::Source]> {
-        self.1.displayed.clone()
+        self.1.displayed()
     }
     fn read_link(
         &self,
@@ -29,6 +29,16 @@ impl devices::Host for Host {
         request: devices::links::Request,
     ) -> Result<devices::links::Content, String> {
         self.1.read(&self.0, id, request)
+    }
+    fn link_projects(
+        &self,
+        request: devices::links::LinkRequest,
+        pending: std::sync::Weak<()>,
+    ) -> Result<devices::links::Linked, String> {
+        self.1.link(&self.0, request, pending)
+    }
+    fn unlink_projects(&self, id: bruhs_models::Uuid) -> Result<(), String> {
+        self.1.unlink(id)
     }
     fn can_reconnect(&self, id: bruhs_models::Uuid) -> bool {
         self.1.can_reconnect(id)

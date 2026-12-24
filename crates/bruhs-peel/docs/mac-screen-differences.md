@@ -18,23 +18,30 @@ image or raise a limit to make a comparison pass. Chat has
 | Review toolbar | No whitespace button | A **¶** button | Whitespace changes can be shown |
 | Task board columns | As wide as the average column's longest title | The same, up to 400 points, and 190 in windows with less than 480 points for the board | One long title cannot push the other columns out of reach |
 | Task delete dialog in a short window | Details keep their place | Details scroll to **Due date** | Closing its calendar returns focus there and shows it |
-| Vault while loading | **Secret providers** opens | The row waits | Its settings need the loaded vault |
-| Settings links in a short window | Stop at the row's edge | Scroll 4 points further | The focus ring stays visible |
+| Settings links in a short window | Stop at the row's edge, where the dialog's corner cuts it | Scroll 4 points further | The whole row and its focus ring stay visible |
+| **Share favorite models** with nothing saved | On | Off | Sharing is a choice. Both apps read and write the same saved value |
 
 ## Pages with a different design
 
 - **Appearance:** Peel adds menus for the color scheme and each theme, **Manage
   themes** and **Chat width**.
-- **Environments:** Peel adds a refresh button, and a sentence under **Sharing**
-  while nothing is linked.
+- **Environments:** Peel adds a refresh button. **Link** and **Disconnect** open a
+  page of their own, because Peel's Settings has no second dialog.
 - **Browser:** Peel shows the chosen search engine's mark. GPUI leaves a gap in
   these captures because its image has not loaded.
 
 ## Missing from Peel
 
-GPUI offers these in **Sharing** and Peel has nothing behind them yet: **Share
-favorite models**, linking another computer's projects, and **Shared keyboard
-shortcuts**. They make GPUI's compact Environments page taller.
+GPUI's **Sharing** card ends with **Shared keyboard shortcuts**. Peel has nothing
+behind it yet. It makes GPUI's compact Environments page taller, and long enough to
+show a scroll bar.
+
+The owner service already answers `/api/keybindings`. Everything between it and the
+control lives in the GPUI view (`bruhs-desktop/src/views/workspace/linked_keybindings`):
+saved links and their keychain entries, sending one edit to every linked computer,
+receipts and retries. Move that into `bruhs-core` before adding the control here.
+Linking projects took the same route through
+`bruhs_core::linked_projects::connection`.
 
 ## Limits of the captures
 
@@ -54,14 +61,19 @@ shortcuts**. They make GPUI's compact Environments page taller.
 These come from the native controls every screen uses. Do not offset one page to
 hide them.
 
-- AppKit table cells ignore `line_height`, so the second line of a board card sits
-  5 points higher than GPUI's. The card keeps GPUI's height.
-- AppKit labels start their text 2 points in. One without a `line_height` also sits 1
-  to 2 points higher in its box.
-- AppKit ignores `svg_spacing` when an icon sits above its title, as on **Add theme**.
-- Small outlined buttons are 2 points narrower than GPUI's, and their icons are
-  12 points instead of 14.
-- A two-line label that is cut short shows no ellipsis.
+- AppKit labels start their text 2 points in, so a wrapped line has 4 points less
+  room than GPUI's. Pages place their labels around this. Removing it for every label
+  moved 32 of the 40 pairs away from GPUI.
+- A label without a `line_height` keeps the font's natural line at the top of its box,
+  1 to 2 points higher than GPUI's centered line. Set `line_height` to center it, on a
+  page or in a table cell, and remove any spacer that made up for the difference.
+  Centering every label by default moved all 40 pairs away from GPUI.
+- Small buttons draw a 12-point icon, as GPUI does in chat and on **Add shortcut**.
+  **Refresh** in Providers and **Add SSH remote** use `small_button_with_icon` for GPUI's
+  14 points. **Manage access** keeps its 12-point mark and takes the same width through
+  `small_width_with_icon`.
+- A wrapped label that is cut short ends in an ellipsis. GPUI cuts a board title after
+  a whole word without one.
 
 ## Half points
 

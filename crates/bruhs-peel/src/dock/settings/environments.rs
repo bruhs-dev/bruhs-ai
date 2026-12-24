@@ -8,8 +8,9 @@ use bruhs_models::{
 };
 use std::time::Duration;
 
+pub(crate) mod linking;
 #[cfg(all(test, target_os = "macos"))]
-mod tests;
+pub(crate) mod tests;
 mod view;
 
 const LOAD: Key = "environment-load";
@@ -75,6 +76,7 @@ impl crate::chat::DesktopServices {
 pub(crate) struct State {
     pub(crate) host: Option<Arc<dyn EnvironmentHost>>,
     pub(crate) icon: Option<String>,
+    pub(crate) saved: linking::Saved,
     busy: bool,
 }
 
@@ -170,6 +172,7 @@ pub(in crate::dock) struct Page {
     saving: bool,
     choosing: bool,
     access: Option<String>,
+    linking: linking::Linking,
 }
 
 #[derive(Clone, Copy)]
@@ -198,6 +201,7 @@ pub(crate) enum Change {
     PickIcon(u64),
     ManageAccess,
     AccessOpened(Uuid, Result<(), String>),
+    Linking(linking::Change),
 }
 
 fn act(c: Change) -> Action {
@@ -290,11 +294,14 @@ impl State {
 
 impl Page {
     pub(super) fn back(&self) -> Option<Action> {
+        if self.linking.open() {
+            return Some(act(Change::Linking(linking::Change::Cancel)));
+        }
         (self.choosing || self.reviewing()).then(|| act(Change::Cancel))
     }
 
     fn reviewing(&self) -> bool {
-        self.editing.is_some() || self.deleting.is_some()
+        self.editing.is_some() || self.deleting.is_some() || self.linking.open()
     }
 
     fn selected(&self) -> Option<&Host> {
@@ -361,6 +368,7 @@ impl Sidebar {
             saving: false,
             choosing: false,
             access: None,
+            linking: linking::Linking::default(),
         });
         state.request(&mut page, Work::Refresh, cx);
         self.dock.settings = Settings {
@@ -418,6 +426,10 @@ impl Sidebar {
     }
 
     pub(super) fn edit_environments(&mut self, change: Change, cx: &mut Context<Action>) {
+        let change = match change {
+            Change::Linking(change) => return self.edit_linking(change, cx),
+            change => change,
+        };
         if self.edit_environment_icon(&change, cx) {
             return;
         }

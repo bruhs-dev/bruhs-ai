@@ -240,7 +240,6 @@ const PRIORITY_CAPTION_LEAD: u16 = 2;
 const TITLE_DROP: u16 = 8;
 const SCROLLER_GUTTER: u16 = 14;
 const CARD_BARS_HEIGHT: u16 = 12;
-const CARD_TITLE_DROP: u16 = 1;
 const CARD_TITLE_GAP: u16 = 6;
 
 pub(super) fn selection(theme: Theme) -> peel::SelectionStyle {
@@ -266,15 +265,12 @@ fn layout(item: &Item, theme: Theme, wrap: bool, day: Date) -> View<()> {
             ..theme.body
         },
         cell_lines: Some(2),
+        line_height: Some(f64::from(TITLE_LINE)),
         wrap_label: wrap,
         ..Default::default()
     });
     let title = if wrap { title.fill_height() } else { title };
-    let mut body = vec![row([
-        bars,
-        column([spacer().height(CARD_TITLE_DROP), title]).gap(0),
-    ])
-    .gap(CARD_TITLE_GAP)];
+    let mut body = vec![row([bars, column([title]).gap(0)]).gap(CARD_TITLE_GAP)];
     if let Some(date) = dates::label(item, theme, day, false) {
         body.push(date.height(TITLE_LINE));
     }

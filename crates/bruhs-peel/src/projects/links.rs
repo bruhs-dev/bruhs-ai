@@ -40,6 +40,23 @@ impl Source {
             .eq(std::iter::once(self))
     }
 }
+/// Where a computer that shares its projects can be reached.
+pub enum Address {
+    Https(String),
+    /// The connected SSH environment with this profile.
+    Tunnel(Uuid),
+}
+pub struct LinkRequest {
+    pub address: Address,
+    pub token: peel::SecretText,
+}
+/// A verified link, as the desktop saves it. It never holds the token.
+#[derive(Clone)]
+pub struct Linked {
+    pub record: serde_json::Value,
+    /// The saved link this one takes over from, when its destination changed.
+    pub replaced: Option<Uuid>,
+}
 pub struct Inventory {
     pub projects: Vec<Project>,
 }
@@ -151,6 +168,7 @@ pub(crate) struct Page {
     local_thread: u64,
     draft: reply::Draft,
     controls: Box<project::Controls>,
+    favorites: std::collections::BTreeSet<String>,
     reconnectable: HashSet<Uuid>,
     refreshing: bool,
 }
@@ -198,6 +216,7 @@ impl Page {
                 .collect(),
             draft: Default::default(),
             controls: Default::default(),
+            favorites: Default::default(),
             refreshing: false,
             sources,
             source: 0,
@@ -851,6 +870,13 @@ impl Sidebar {
                 .as_ref()
                 .is_some_and(|h| !h.linked_sources().is_empty())
     }
+    fn linked_favorites(&self) -> std::collections::BTreeSet<String> {
+        if self.dock.environments.saved.favorites == Some(true) {
+            self.models.favorites.clone()
+        } else {
+            Default::default()
+        }
+    }
     pub(crate) fn linked_event(&mut self, change: Change, cx: &mut Context<Action>) {
         let host = self
             .dock
@@ -859,6 +885,7 @@ impl Sidebar {
             .filter(|_| self.has_linked_projects());
         let local_thread = self.threads[&self.current].key;
         let backend = self.panel.service.clone();
+        let favorites = self.linked_favorites();
         let scheduled = matches!(change, Change::Scheduled);
         let (slot, restore) = if self.dock.page == crate::dock::Page::Automations
             && (scheduled || self.dock.automations.linked.is_some())
@@ -906,6 +933,7 @@ impl Sidebar {
                 )));
             }
         } else if let Some(page) = slot.as_deref_mut() {
+            page.favorites = favorites;
             if let Change::Link(link) = change {
                 if page.local_thread == local_thread
                     && page.sources[page.source].current(host.as_ref())

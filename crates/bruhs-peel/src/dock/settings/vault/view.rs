@@ -1,7 +1,7 @@
 use super::*;
 use crate::dock::settings::parts::{
     card, caret_button, field, icon_button_sized, lines, page, page_style, small, text, unnamed,
-    Style, FIELD_HEIGHT, LINE, ROW_INSET, SELECT_HEIGHT,
+    Style, FIELD_HEIGHT, LINE, SELECT_HEIGHT,
 };
 use bruhs_ui::controls::ButtonStyle;
 
@@ -9,12 +9,19 @@ const INSET: u16 = 16;
 const GAP: u16 = 8;
 const SOURCES_GAP: u16 = 19;
 const DISCLOSURE: u16 = 40;
-const CARET_INSET: u16 = 1;
+const CARET_INSET: u16 = 0;
+const LABEL_OWN_INSET: u16 = 2;
 const REFRESH_ICON: u16 = 16;
 const NEW_WIDTH: u16 = 88;
 const LIST_HEIGHT: u16 = 312;
 const ACCOUNT_INDENT: u16 = 24;
 const ACCOUNT_GAP: u16 = 12;
+
+fn aligned(view: View<Action>, height: u16) -> View<Action> {
+    row([spacer().width(LABEL_OWN_INSET), view.height(height)])
+        .gap(0)
+        .height(height)
+}
 
 pub(super) fn note(key: Key, text: impl Into<String>) -> View<Action> {
     label(key, text.into())
@@ -47,6 +54,9 @@ impl Page {
         }
         let wait = model::wait_reason(state.busy, !self.ready);
         let overview = self.sources.is_none() && self.editor.is_none() && self.selected.is_none();
+        if let Some(page) = self.sources.as_ref().filter(|page| page.loading()) {
+            return page.view(width);
+        }
         if let Some(wait) = wait.filter(|_| self.ready || !overview) {
             return note("vault-wait", wait);
         }
@@ -126,8 +136,10 @@ impl Page {
                 s,
             );
             match self.visible().next() {
-                Some((first, _)) => search.on_submit(act(Change::Select(first))),
-                None => search,
+                Some((first, _)) => {
+                    aligned(search.on_submit(act(Change::Select(first))), FIELD_HEIGHT)
+                }
+                None => aligned(search, FIELD_HEIGHT),
             }
         };
         let refresh = icon_button_sized(
@@ -174,7 +186,9 @@ impl Page {
             say("vault-empty-hint", model::EMPTY_HINT);
         } else if self.ready {
             match self.visible().next() {
-                Some((first, _)) => parts.push((self.entries(first), LIST_HEIGHT)),
+                Some((first, _)) => {
+                    parts.push((aligned(self.entries(first), LIST_HEIGHT), LIST_HEIGHT))
+                }
                 None => say("vault-no-match", model::NO_MATCH),
             }
         }
@@ -185,7 +199,7 @@ impl Page {
             act(Change::Sources(sources::Event::Open)),
             s,
         )
-        .enabled(self.ready && wait.is_none());
+        .enabled(!self.ready || wait.is_none());
         let gaps = GAP * u16::try_from(parts.len() - 1).unwrap_or(0);
         let above = gaps + parts.iter().map(|(_, height)| height).sum::<u16>();
         let mut content = vec![
@@ -196,25 +210,22 @@ impl Page {
         let mut height = above;
         if self.ready || wait.is_some() {
             content.push(spacer().height(SOURCES_GAP));
-            content.push(sources.height(DISCLOSURE));
+            content.push(aligned(sources, DISCLOSURE));
             height += SOURCES_GAP + DISCLOSURE;
         }
         if accounts {
             let open = self.accounts.open();
             let title = "Connected accounts";
             let toggle = act(Change::Accounts(accounts::Event::Toggle));
-            content.push(spacer().height(1).background(s.divider));
-            content.push(
-                caret_button(
-                    (accounts::LINK, title),
-                    (open, title),
-                    CARET_INSET,
-                    toggle,
-                    s,
-                )
-                .expanded(open)
-                .height(DISCLOSURE),
+            content.push(aligned(spacer().background(s.divider), 1));
+            let accounts = caret_button(
+                (accounts::LINK, title),
+                (open, title),
+                CARET_INSET,
+                toggle,
+                s,
             );
+            content.push(aligned(accounts.expanded(open), DISCLOSURE));
             height += 1 + DISCLOSURE;
             if open {
                 for (part, tall) in self.accounts.body(s) {
@@ -230,12 +241,17 @@ impl Page {
         }
         let content = column(content).gap(0).height(height);
         let outer = height + 2 * INSET + 1;
-        let inset = || spacer().width(ROW_INSET);
         card(
             vec![(
                 column([
                     spacer().height(INSET + 1),
-                    row([inset(), content, inset()]).gap(0).height(height),
+                    row([
+                        spacer().width(INSET - LABEL_OWN_INSET),
+                        content,
+                        spacer().width(INSET),
+                    ])
+                    .gap(0)
+                    .height(height),
                 ])
                 .gap(0)
                 .height(outer),

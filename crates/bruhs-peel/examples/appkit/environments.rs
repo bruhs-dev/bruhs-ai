@@ -1,23 +1,37 @@
 use super::{
     local_inbox::type_field,
     mac::{
-        enter, find_control, press, save_view, schedule_driver, send_key, shortcut, test_window,
+        control, enter, find_control, press, save_view, schedule_driver, send_key, shortcut,
+        test_window,
     },
 };
-use bruhs_models::remote_hosts::{
-    RemoteHost, RemoteHostCommand as Command, RemoteHostSnapshot as Snapshot,
-    RemoteHostState as Status,
+use bruhs_models::{
+    environment_parity::{SimlockPoolSnapshot, SimlockProbeResult},
+    local_tools::{DeviceCommand, DeviceInventory, GrantRequest, LocalToolsSnapshot},
+    remote_hosts::{
+        RemoteHost, RemoteHostCommand as Command, RemoteHostSnapshot as Snapshot,
+        RemoteHostState as Status,
+    },
+    Uuid,
 };
 use bruhs_peel::{
-    chat::{desktop_with_files, DesktopServices, FileStore},
+    chat::{
+        desktop_with_files,
+        devices::{
+            self,
+            links::{Address, LinkRequest, Linked, Source},
+        },
+        DesktopServices, FileStore,
+    },
     EnvironmentHost,
 };
 use dispatch2::{DispatchQueue, DispatchTime};
+use objc2::runtime::NSObjectProtocol;
 use objc2_app_kit::NSEventModifierFlags as Mod;
 use std::{
     fs,
     path::{Path, PathBuf},
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, Weak},
     time::{Duration, Instant},
 };
 
@@ -75,9 +89,62 @@ impl EnvironmentHost for Synthetic {
     }
 }
 
+const ADDRESS: &str = "https://orchard.invalid";
+const TOKEN: &str = "synthetic-projects-token";
+
+#[derive(Clone, Default)]
+struct Computers(Arc<Mutex<Vec<String>>>);
+impl devices::Host for Computers {
+    fn linked_sources(&self) -> Arc<[Source]> {
+        let linked = self.0.lock().expect("links");
+        let source = |address: &String| Source {
+            id: Uuid::from_u128(1),
+            title: "Orchard".into(),
+            address: address.clone(),
+        };
+        linked.iter().map(source).collect()
+    }
+    fn link_projects(&self, request: LinkRequest, pending: Weak<()>) -> Result<Linked, String> {
+        assert!(pending.upgrade().is_some());
+        assert_eq!(request.token.expose(), TOKEN);
+        let Address::Https(address) = request.address else {
+            panic!("The form asked for an HTTPS address")
+        };
+        self.0.lock().expect("links").push(address);
+        Ok(Linked {
+            record: serde_json::json!({"credential": Uuid::from_u128(1), "name": "Orchard"}),
+            replaced: None,
+        })
+    }
+    fn unlink_projects(&self, id: Uuid) -> Result<(), String> {
+        assert_eq!(id, Uuid::from_u128(1));
+        self.0.lock().expect("links").clear();
+        Ok(())
+    }
+    fn tools(&self) -> Result<LocalToolsSnapshot, String> {
+        unreachable!()
+    }
+    fn set_grant(&self, _: GrantRequest, _: Option<&str>) -> Result<(), String> {
+        unreachable!()
+    }
+    fn inventory(&self, _: &str) -> Result<DeviceInventory, String> {
+        unreachable!()
+    }
+    fn power(&self, _: DeviceCommand) -> Result<(), String> {
+        unreachable!()
+    }
+    fn pool(&self) -> Result<SimlockPoolSnapshot, String> {
+        unreachable!()
+    }
+    fn remote(&self, _: devices::Remote) -> Result<Option<SimlockProbeResult>, String> {
+        unreachable!()
+    }
+}
+
 struct Scene {
     _root: bruhs_os::temp::TempDir,
     host: Synthetic,
+    computers: Computers,
     dir: PathBuf,
     deadline: Instant,
 }
@@ -94,6 +161,12 @@ impl Scene {
         let ready = [
             "draft",
             "settings-search",
+            "environment-link",
+            "environment-link-token",
+            "environment-unlink",
+            "environment-unlink-keep",
+            "environment-unlink",
+            "environment-unlink-confirm",
             "environment-add",
             "environment-name",
             "environment-editor-error",
@@ -116,30 +189,55 @@ impl Scene {
                 type_field(w, "settings-search", "SSH alias");
                 enter(w);
             }
-            2 => {
+            2 => press(w, "environment-link"),
+            3 => {
+                let token = control(w, "environment-link-token");
+                assert!(token.isKindOfClass(objc2::class!(NSSecureTextField)));
+                type_field(w, "environment-link-address", ADDRESS);
+                enter(w);
+                type_field(w, "environment-link-token", TOKEN);
+                capture("link");
+                enter(w);
+            }
+            4 => {
+                capture("linked");
+                assert_eq!(*self.computers.0.lock().expect("links"), [ADDRESS]);
+                press(w, "environment-unlink");
+            }
+            5 => {
+                capture("disconnect");
+                send_key(w, "\u{1b}", 53, Mod::empty());
+            }
+            6 => press(w, "environment-unlink"),
+            7 => press(w, "environment-unlink-confirm"),
+            8 => {
+                if find_control(w, "environment-unlink").is_some() {
+                    return Some(step);
+                }
+                assert!(self.computers.0.lock().expect("links").is_empty());
                 capture("empty");
                 press(w, "environment-add");
             }
-            3 => {
+            9 => {
                 type_field(w, "environment-name", "Orchard");
                 type_field(w, "environment-host", "bad alias");
                 press(w, "environment-save");
             }
-            4 => {
+            10 => {
                 capture("invalid");
                 type_field(w, "environment-host", "ada@orchard");
                 press(w, "environment-save");
             }
-            5 => {
+            11 => {
                 capture("saved");
                 press(w, "environment-connect");
             }
-            6 => {
+            12 => {
                 capture("connected");
                 assert!(find_control(w, "environment-remove").is_none());
                 press(w, "environment-open");
             }
-            7 => {
+            13 => {
                 if !self
                     .host
                     .0
@@ -152,20 +250,20 @@ impl Scene {
                 }
                 press(w, "environment-disconnect");
             }
-            8 => press(w, "environment-remove"),
-            9 => {
+            14 => press(w, "environment-remove"),
+            15 => {
                 capture("review");
                 send_key(w, "\u{1b}", 53, Mod::empty());
             }
-            10 => press(w, "environment-remove"),
-            11 => press(w, "environment-confirm"),
-            12 => {
+            16 => press(w, "environment-remove"),
+            17 => press(w, "environment-confirm"),
+            18 => {
                 if find_control(w, "environment-remove").is_some() {
                     return Some(step);
                 }
                 press(w, "settings-close");
             }
-            13 => {
+            19 => {
                 assert_eq!(
                     self.host.0.lock().expect("environment fixture").1,
                     ["save", "connect", "open", "disconnect", "delete"]
@@ -208,8 +306,10 @@ pub(super) fn run(dir: PathBuf) -> std::io::Result<()> {
     let path = root.path().join("desktop.json");
     fs::write(&path, br#"{"threads":[]}"#)?;
     let host = Synthetic::default();
+    let computers = Computers::default();
     let services = DesktopServices::from(FileStore::new(|_, _| unreachable!(), |_| false))
         .with_environments(host.clone())
+        .with_devices(computers.clone())
         .with_desktop_workspace(path.clone())
         .with_live_store(path);
     let model = desktop_with_files(
@@ -225,8 +325,9 @@ pub(super) fn run(dir: PathBuf) -> std::io::Result<()> {
         Scene {
             _root: root,
             host,
+            computers,
             dir,
-            deadline: Instant::now() + Duration::from_secs(14),
+            deadline: Instant::now() + Duration::from_secs(20),
         }
         .drive(0)
     });
