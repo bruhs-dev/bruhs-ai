@@ -5,6 +5,8 @@ const BESIDE_WIDTH: f64 = 540.;
 const CHECK_SIZE: u16 = 16;
 const COLUMN_GAP: u16 = 12;
 const BOARD_INSET: u16 = 16;
+const SEARCH_HEIGHT: u16 = 30;
+const SEARCH_GAP: u16 = 6;
 const SEARCH_WIDTH: u16 = 148;
 const SEARCH_HINT_WIDTH: u16 = 120;
 const HEADING_ADVANCE: f64 = 9.3;
@@ -60,6 +62,16 @@ impl Board {
             title_width: cards::title_width(share.max(f64::from(column))),
         })
     }
+}
+
+fn search_row(field: View<Action>, split: bool) -> View<Action> {
+    if split {
+        return column([field]).padding_xy(8, 0).height(SEARCH_HEIGHT);
+    }
+    column([spacer().height(SEARCH_GAP), field.height(SEARCH_HEIGHT)])
+        .gap(0)
+        .padding_xy(BOARD_INSET, 0)
+        .height(SEARCH_GAP + SEARCH_HEIGHT)
 }
 
 impl Sidebar {
@@ -406,13 +418,13 @@ impl Sidebar {
                 .center_items()
                 .gap(6);
             body.push(if edge {
-                column([row]).padding_xy(8, 0).height(30)
+                search_row(row, split)
             } else {
                 row.height(34)
             });
         } else if !board.items.is_empty() && !inline_search {
             body.push(if edge {
-                column([search()]).padding_xy(8, 0).height(30)
+                search_row(search(), split)
             } else {
                 search().height(34)
             });

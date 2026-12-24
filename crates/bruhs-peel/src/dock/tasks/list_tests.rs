@@ -94,6 +94,28 @@ fn compact_mac_lists_reach_both_edges_under_their_columns() {
     assert!(due.y + due.height <= list.y, "{due:?} {list:?}");
 }
 
+#[cfg(target_os = "macos")]
+#[test]
+fn narrow_task_search_keeps_a_gap_under_the_toolbar() {
+    let mut ui = Session::with_scroll_areas(Sidebar::fixture(), 800., 700.);
+    assert!(ui.input("apps", Input::Activate));
+    assert!(ui.input("apps-list", Input::Open(1)));
+    assert!(ui.input("task-new", Input::Activate));
+    assert!(ui.input("task-title", Input::Edit("Review".into())));
+    assert!(ui.input("task-create", Input::Activate));
+    for width in [420., 700., 740.] {
+        ui.resize(width, 700.);
+        let pane = if width < 640. { 0. } else { 248. };
+        let search = ui.node("task-search").expect("search").bounds;
+        assert!(
+            search.y >= 44. + 6. && search.x >= pane + 16.,
+            "search touches the toolbar at {width}: {search:?}"
+        );
+        let heading = ui.node("task-column-title").expect("a heading").bounds;
+        assert!(search.y + search.height <= heading.y, "{heading:?}");
+    }
+}
+
 #[test]
 fn the_status_picker_shows_its_icon_beside_a_plain_label() {
     let mut ui = Session::with_scroll_areas(Sidebar::fixture(), 1280., 900.);
