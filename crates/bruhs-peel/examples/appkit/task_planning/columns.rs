@@ -23,7 +23,17 @@ pub(super) fn check(w: &NSWindow, dir: &std::path::Path) {
         bar.accessibilityLabel().expect("scroll label").to_string(),
         "Task board columns"
     );
-    assert_eq!(page.frame().size.width, 796.);
+    let window = w.contentView().expect("window content").frame().size.width;
+    assert_eq!(
+        area.frame().size.width,
+        window,
+        "the board stops short of the window's edges"
+    );
+    assert_eq!(
+        page.frame().size.width,
+        828.,
+        "the columns take 796 points between two 16-point margins"
+    );
     assert!(
         todo.enclosingScrollView()
             .expect("todo")

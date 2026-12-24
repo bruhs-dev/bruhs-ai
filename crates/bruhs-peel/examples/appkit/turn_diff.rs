@@ -155,6 +155,28 @@ fn card_button(doc: &NSTextView, name: &str, lead: f64) -> Retained<NSButton> {
     button
 }
 
+fn check_card_copy(doc: &NSTextView) {
+    let card = "1 changed file +1 −1\tOpen diff\nM\tdemo.rs\t+1 −1";
+    let value = doc.string().to_string();
+    let start = value[..value.rfind("1 changed file").expect("card text")]
+        .encode_utf16()
+        .count();
+    let before = NSTextInputClient::selectedRange(doc);
+    let range = NSRange::new(start, card.encode_utf16().count());
+    doc.setSelectedRange(range);
+    let board = NSPasteboard::pasteboardWithUniqueName();
+    // SAFETY: AppKit exports the type as an immutable string.
+    let kind = unsafe { NSPasteboardTypeString };
+    // The pasteboard service sometimes refuses the first write to a new board.
+    assert!((0..5)
+        .any(|_| { doc.writeSelectionToPasteboard_types(&board, &doc.writablePasteboardTypes()) }));
+    let copied = board.stringForType(kind).expect("copied card").to_string();
+    assert_eq!(copied, card, "the drawn arrow and icon reach the clipboard");
+    board.clearContents();
+    doc.setSelectedRange(before);
+    println!("AppKit card selection and copy passed");
+}
+
 fn check(step: usize, attempts: usize) {
     let window = test_window();
     let directory = std::env::args_os()
@@ -261,6 +283,7 @@ fn check(step: usize, attempts: usize) {
                 click("changed file");
                 assert!(card_button(&doc, "1 changed file", 18.).isAccessibilityExpanded());
                 card_button(&doc, "Open diff", 27.);
+                check_card_copy(&doc);
                 click("Open diff");
             }
         }
