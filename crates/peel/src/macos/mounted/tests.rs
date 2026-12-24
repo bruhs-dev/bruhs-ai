@@ -36,3 +36,18 @@ fn draw(text: &'static str, wrap: bool) -> ink::Image {
     label.sync(node, frame, None, &[], false);
     ink::draw(label.view(), SIZE.0, SIZE.1)
 }
+
+#[test]
+fn a_wrapped_label_cut_short_ends_in_an_ellipsis() {
+    let whole = draw("HHHHHHHHHHHH HHHHHHHHHHHH", true);
+    let cut = draw("HHHHHHHHHHHH HHHHHHHHHHHH HHHHHHHHHHHH", true);
+    let lines = ink::rows(&whole);
+    assert_eq!(lines.len(), 2, "{lines:?}");
+    assert_eq!(ink::rows(&cut), lines);
+    let end = ink::columns(&whole, lines[1]).1;
+    assert!(ink::columns(&cut, lines[1]).1 > end, "the cut is hidden");
+    assert!(
+        ink::same(&whole, &cut, lines[1], end),
+        "letters were squeezed"
+    );
+}

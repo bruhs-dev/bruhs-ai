@@ -1,7 +1,7 @@
 mod baseline;
 mod mark;
 use crate::{Font, Rgb, TextStyle};
-pub(super) use baseline::scale;
+pub(super) use baseline::{line, scale};
 pub(super) use mark::mark;
 use objc2::rc::Retained;
 use objc2_app_kit::{NSColor, NSFont, NSFontDescriptor};
@@ -248,20 +248,11 @@ pub fn spaced(
     label: &objc2_app_kit::NSTextField,
 ) -> Retained<objc2_foundation::NSAttributedString> {
     use objc2::AnyThread;
-    use objc2_app_kit::{
-        NSBaselineOffsetAttributeName, NSFontAttributeName, NSForegroundColorAttributeName,
-        NSMutableParagraphStyle, NSParagraphStyleAttributeName,
-    };
-    use objc2_foundation::{NSMutableAttributedString, NSNumber, NSRange};
+    use objc2_app_kit::{NSFontAttributeName, NSForegroundColorAttributeName};
+    use objc2_foundation::{NSMutableAttributedString, NSRange};
     let spaced =
         NSMutableAttributedString::initWithString(NSMutableAttributedString::alloc(), text);
-    let paragraph = NSMutableParagraphStyle::new();
-    paragraph.setMinimumLineHeight(height);
-    paragraph.setMaximumLineHeight(height);
-    paragraph.setAlignment(label.alignment());
-    paragraph.setLineBreakMode(label.lineBreakMode());
     let range = NSRange::new(0, text.length());
-    let raise = baseline::raise(font, height, scale(label)).max(0.);
     // SAFETY: Each value has the type its AppKit attribute declares, and the
     // range covers the whole UTF-16 string just copied into this storage.
     unsafe {
@@ -269,14 +260,50 @@ pub fn spaced(
         if let Some(ink) = ink {
             spaced.addAttribute_value_range(NSForegroundColorAttributeName, ink, range);
         }
-        spaced.addAttribute_value_range(NSParagraphStyleAttributeName, &paragraph, range);
-        spaced.addAttribute_value_range(
+    }
+    space_lines(&spaced, font, height, label, scale(label));
+    Retained::into_super(spaced)
+}
+
+/// Center every line of `text` in `height` points at `scale` pixels per point.
+pub(super) fn space_lines(
+    text: &objc2_foundation::NSMutableAttributedString,
+    font: &NSFont,
+    height: f64,
+    label: &objc2_app_kit::NSTextField,
+    scale: f64,
+) {
+    use objc2_app_kit::{
+        NSBaselineOffsetAttributeName, NSMutableParagraphStyle, NSParagraphStyleAttributeName,
+    };
+    use objc2_foundation::{NSNumber, NSRange};
+    let paragraph = NSMutableParagraphStyle::new();
+    paragraph.setMinimumLineHeight(height);
+    paragraph.setMaximumLineHeight(height);
+    paragraph.setAlignment(label.alignment());
+    paragraph.setLineBreakMode(label.lineBreakMode());
+    paragraph.setAllowsDefaultTighteningForTruncation(false);
+    let range = NSRange::new(0, text.length());
+    let raise = baseline::raise(font, height, scale).max(0.);
+    // SAFETY: Each value has the type its AppKit attribute declares, and the
+    // range covers all of `text`.
+    unsafe {
+        text.addAttribute_value_range(NSParagraphStyleAttributeName, &paragraph, range);
+        text.addAttribute_value_range(
             NSBaselineOffsetAttributeName,
             &NSNumber::new_f64(raise),
             range,
         );
     }
-    Retained::into_super(spaced)
+}
+
+/// End the last visible line of a wrapped label with an ellipsis when its text is cut short.
+pub(super) fn mark_cut(label: &objc2_app_kit::NSTextField, wraps: bool) {
+    if let Some(cell) = label.cell() {
+        if cell.truncatesLastVisibleLine() != wraps {
+            cell.setTruncatesLastVisibleLine(wraps);
+        }
+    }
 }
 
 #[cfg(test)]

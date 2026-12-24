@@ -189,6 +189,7 @@ pub struct ControlStyle {
     pub text: TextStyle,
     pub centered: bool,
     /// Allow desktop labels to wrap within the height reserved by the view.
+    /// AppKit ends the last visible line with an ellipsis when text is cut short.
     pub wrap_label: bool,
     /// AppKit shows an ellipsis when a single-line label is too wide.
     pub truncate_tail: bool,
@@ -209,7 +210,7 @@ pub struct ControlStyle {
     pub search_line: Option<Rgb>,
     #[cfg(target_os = "macos")]
     pub search_passage: Option<SearchOutline>,
-    /// Line height on UIKit labels, AppKit plain labels and AppKit button
+    /// Line height on UIKit labels, AppKit plain and table labels, and AppKit button
     /// titles without a subtitle, whose glyphs sit centered in each line, and minimum numbered row height on AppKit.
     /// AppKit editors apply this height to every line, including soft wraps.
     pub line_height: Option<f64>,

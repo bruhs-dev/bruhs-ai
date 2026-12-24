@@ -533,6 +533,7 @@ impl Mounted {
                 } else {
                     NSLineBreakMode::ByClipping
                 });
+                style::mark_cut(widget, wrap);
                 widget.setAlignment(if hints.as_ref().is_some_and(|s| s.centered) {
                     NSTextAlignment::Center
                 } else if hints.as_ref().is_some_and(|s| s.trailing) {

@@ -58,3 +58,58 @@ fn centered(height: f64) -> f64 {
     let font = style::font(theme().body);
     (height + font.ascender() + font.descender() - 0.5).ceil() / 2.
 }
+
+#[test]
+fn wrapped_cell_labels_step_by_their_line_height() {
+    let two = "HHHHHHHHHHHH HHHHHHHHHHHH";
+    for height in [18., 19.5, 21.] {
+        let lines = baselines(two, 48, style(2, Some(height)));
+        assert_eq!(
+            lines,
+            [centered(height), centered(height) + height],
+            "{height}-point lines"
+        );
+    }
+}
+
+#[test]
+fn single_line_cell_labels_center_in_their_line_height() {
+    for height in [16., 18., 20., 24.] {
+        let lines = baselines("HHH", 24, style(1, Some(height)));
+        assert_eq!(lines, [centered(height)], "{height}-point line");
+    }
+}
+
+#[test]
+fn decorated_cell_labels_keep_their_line_height() {
+    let struck = |line_height| {
+        let mut style = style(1, line_height);
+        style.text.strikethrough = true;
+        baselines("HHH", 24, style)
+    };
+    assert_eq!(struck(Some(24.)), [centered(24.)]);
+    assert_ne!(struck(None), struck(Some(24.)));
+}
+
+#[test]
+fn a_cell_label_cut_short_ends_in_an_ellipsis() {
+    let shown = |text, line_height| {
+        let image = ink::draw(&cell(text, 48, style(2, line_height)), WIDTH, 48);
+        let rows = ink::rows(&image);
+        assert_eq!(rows.len(), 2, "{text}: {rows:?}");
+        (image, rows[1])
+    };
+    for line_height in [None, Some(18.)] {
+        let (whole, line) = shown("HHHHHHHHHHHH HHHHHHHHHHHH", line_height);
+        let (cut, _) = shown("HHHHHHHHHHHH HHHHHHHHHHHH HHHHHHHHHHHH", line_height);
+        let end = ink::columns(&whole, line).1;
+        assert!(
+            ink::columns(&cut, line).1 > end,
+            "the second line hid the cut at {line_height:?}"
+        );
+        assert!(
+            ink::same(&whole, &cut, line, end),
+            "the cut squeezed its letters at {line_height:?}"
+        );
+    }
+}
