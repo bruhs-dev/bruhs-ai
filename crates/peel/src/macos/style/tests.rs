@@ -28,32 +28,9 @@ fn leading_text_keeps_its_padding_when_the_icon_is_absent() {
 }
 
 fn text_bottom(view: &objc2_app_kit::NSView, height: u16) -> f64 {
-    use objc2_app_kit::{NSBitmapImageRep, NSDeviceRGBColorSpace};
-    use objc2_foundation::{NSPoint, NSRect, NSSize};
-    let frame = NSRect::new(NSPoint::new(0., 0.), NSSize::new(60., height.into()));
-    view.setFrame(frame);
-    let (wide, tall) = (120, height * 2);
-    // SAFETY: AppKit allocates the planes for this 8-bit RGBA bitmap.
-    let bitmap = unsafe {
-        NSBitmapImageRep::initWithBitmapDataPlanes_pixelsWide_pixelsHigh_bitsPerSample_samplesPerPixel_hasAlpha_isPlanar_colorSpaceName_bytesPerRow_bitsPerPixel(
-            <NSBitmapImageRep as objc2::AnyThread>::alloc(), std::ptr::null_mut(),
-            wide, usize::from(tall).cast_signed(), 8, 4, true, false, NSDeviceRGBColorSpace, wide * 4, 32,
-        )
-    }
-    .expect("bitmap");
-    bitmap.setSize(frame.size);
-    view.cacheDisplayInRect_toBitmapImageRep(frame, &bitmap);
-    // SAFETY: The bitmap owns 480 initialized bytes for each row.
-    let pixels =
-        unsafe { std::slice::from_raw_parts(bitmap.bitmapData(), 480 * usize::from(tall)) };
-    let ink = |row: u16| {
-        pixels[usize::from(row) * 480..][..480]
-            .iter()
-            .skip(3)
-            .step_by(4)
-            .any(|a| *a > 100)
-    };
-    f64::from((0..tall).rev().find(|row| ink(*row)).expect("drawn text") + 1)
+    use crate::macos::ink;
+    let drawn = ink::row_bands(&ink::draw_at_2x(view, 60, height));
+    f64::from(drawn.last().expect("drawn text").1)
 }
 
 fn centered_baseline(font: &objc2_app_kit::NSFont, height: u16) -> f64 {
@@ -118,4 +95,40 @@ fn a_button_title_with_a_set_line_height_centers_its_exact_metrics() {
         }
     }
     assert!(wrong.is_empty(), "titles off their device pixel: {wrong:?}");
+}
+
+#[test]
+fn spacing_moves_a_button_image_away_from_the_title_below_it() {
+    use crate::macos::ink;
+    use objc2_app_kit::{NSButton, NSCellImagePosition, NSFont};
+    use objc2_foundation::{MainThreadMarker, NSString};
+    // SAFETY: This test creates, draws and drops unmounted buttons on one thread.
+    let mtm = unsafe { MainThreadMarker::new_unchecked() };
+    let drawn = [0, 4, 9].map(|spacing| {
+        let button = NSButton::new(mtm);
+        button.setBordered(false);
+        button.setTitle(&NSString::from_str("HHH"));
+        button.setFont(Some(&NSFont::monospacedSystemFontOfSize_weight(14., 0.)));
+        let image = super::svg_above(ink::SQUARE, true, 18, spacing);
+        button.setImage(image.as_deref());
+        button.setImageHugsTitle(true);
+        button.setImagePosition(NSCellImagePosition::ImageAbove);
+        ink::draw_at_2x(&button, 120, 100)
+    });
+    let gaps = drawn.each_ref().map(|image| {
+        let rows = ink::row_bands(image);
+        assert_eq!(rows.len(), 2, "expected an icon above a title: {rows:?}");
+        assert_eq!(rows[0].1 - rows[0].0, 36, "the icon changed size");
+        rows[1].0 - rows[0].1
+    });
+    assert_eq!(gaps[1] - gaps[0], 8, "gaps in pixels: {gaps:?}");
+    assert_eq!(gaps[2] - gaps[0], 18, "gaps in pixels: {gaps:?}");
+    for image in &drawn {
+        let icon = ink::row_bands(image)[0];
+        assert_eq!(
+            ink::column_range(image, icon),
+            (102, 138),
+            "the icon is off center"
+        );
+    }
 }

@@ -61,14 +61,18 @@ Linking projects took the same route through
 These come from the native controls every screen uses. Do not offset one page to
 hide them.
 
-- AppKit table cells ignore `line_height`, so the second line of a board card sits
-  5 points higher than GPUI's. The card keeps GPUI's height.
-- AppKit labels start their text 2 points in. One without a `line_height` also sits 1
-  to 2 points higher in its box.
-- AppKit ignores `svg_spacing` when an icon sits above its title, as on **Add theme**.
-- Small outlined buttons are 2 points narrower than GPUI's, and their icons are
-  12 points instead of 14.
-- A two-line label that is cut short shows no ellipsis.
+- AppKit labels start their text 2 points in, so a wrapped line has 4 points less
+  room than GPUI's. Pages place their labels around this. Removing it for every label
+  moved 32 of the 40 pairs away from GPUI.
+- A label without a `line_height` keeps the font's natural line at the top of its box,
+  1 to 2 points higher than GPUI's centered line. Set `line_height` to center it, on a
+  page or in a table cell, and remove any spacer that made up for the difference.
+  Centering every label by default moved all 40 pairs away from GPUI.
+- Small buttons draw a 12-point icon, as GPUI does in chat and on **Add shortcut**. GPUI
+  draws 14 points on **Refresh** in Providers and on **Add SSH remote** and **Manage
+  access**. Give those `small_button_with_icon` or `small_width_with_icon`.
+- A wrapped label that is cut short ends in an ellipsis. GPUI cuts a board title after
+  a whole word without one.
 
 ## Half points
 

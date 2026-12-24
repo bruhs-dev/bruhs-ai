@@ -16,6 +16,8 @@ mod field;
 mod group;
 mod gutter;
 mod host;
+#[cfg(test)]
+mod ink;
 mod keys;
 use keys::{named_key, shortcut};
 mod list;

@@ -9,7 +9,8 @@ pub fn scale(view: &NSView) -> f64 {
     })
 }
 
-fn line(font: &NSFont) -> f64 {
+/// Natural height of one line of `font` in a label.
+pub fn line(font: &NSFont) -> f64 {
     let font: &AnyObject = font;
     // SAFETY: The font matches its attribute key.
     unsafe {

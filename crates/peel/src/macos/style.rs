@@ -1,7 +1,7 @@
 mod baseline;
 mod mark;
 use crate::{Font, Rgb, TextStyle};
-pub(super) use baseline::scale;
+pub(super) use baseline::{line, scale};
 pub(super) use mark::mark;
 use objc2::rc::Retained;
 use objc2_app_kit::{NSColor, NSFont, NSFontDescriptor};
@@ -193,39 +193,47 @@ pub fn svg(
     spacing: u16,
     inset: u16,
 ) -> Option<Retained<objc2_app_kit::NSImage>> {
+    padded_image(bytes, template, size, (inset, spacing, 0))
+}
+
+fn padded_image(
+    bytes: &'static [u8],
+    template: bool,
+    size: u16,
+    space: (u16, u16, u16),
+) -> Option<Retained<objc2_app_kit::NSImage>> {
     use objc2::AnyThread;
     use objc2_app_kit::NSImage;
     use objc2_foundation::{NSData, NSRect, NSSize};
-    type ImageCache = HashMap<(usize, usize, bool, u16, u16, u16), Option<Retained<NSImage>>>;
+    type ImageKey = (usize, usize, bool, u16, (u16, u16, u16));
+    type ImageCache = HashMap<ImageKey, Option<Retained<NSImage>>>;
     thread_local! {
         static IMAGES: RefCell<ImageCache> = RefCell::default();
     }
     IMAGES.with_borrow_mut(|cache| {
         cache
-            .entry((
-                bytes.as_ptr() as usize,
-                bytes.len(),
-                template,
-                size,
-                spacing,
-                inset,
-            ))
+            .entry((bytes.as_ptr() as usize, bytes.len(), template, size, space))
             .or_insert_with(|| {
                 let data = NSData::with_bytes(bytes);
                 let image = NSImage::initWithData(NSImage::alloc(), &data)?;
                 let side = f64::from(size);
                 image.setSize(NSSize::new(side, side));
-                let image = if spacing == 0 && inset == 0 {
+                let image = if space == (0, 0, 0) {
                     image
                 } else {
+                    let (leading, trailing, below) = space;
                     let draw = block2::RcBlock::new(move |mut rect: NSRect| {
-                        rect.origin.x += f64::from(inset);
-                        rect.size.width = side;
+                        rect.origin.x += f64::from(leading);
+                        rect.origin.y += f64::from(below);
+                        rect.size = NSSize::new(side, side);
                         image.drawInRect(rect);
                         objc2::runtime::Bool::YES
                     });
                     NSImage::imageWithSize_flipped_drawingHandler(
-                        NSSize::new(side + f64::from(spacing) + f64::from(inset), side),
+                        NSSize::new(
+                            side + f64::from(leading) + f64::from(trailing),
+                            side + f64::from(below),
+                        ),
                         false,
                         &draw,
                     )
@@ -235,6 +243,15 @@ pub fn svg(
             })
             .clone()
     })
+}
+
+pub(super) fn svg_above(
+    bytes: &'static [u8],
+    template: bool,
+    size: u16,
+    spacing: u16,
+) -> Option<Retained<objc2_app_kit::NSImage>> {
+    padded_image(bytes, template, size, (0, 0, spacing))
 }
 
 /// `text` in `font` and `ink` with every line `height` points tall and
@@ -248,20 +265,11 @@ pub fn spaced(
     label: &objc2_app_kit::NSTextField,
 ) -> Retained<objc2_foundation::NSAttributedString> {
     use objc2::AnyThread;
-    use objc2_app_kit::{
-        NSBaselineOffsetAttributeName, NSFontAttributeName, NSForegroundColorAttributeName,
-        NSMutableParagraphStyle, NSParagraphStyleAttributeName,
-    };
-    use objc2_foundation::{NSMutableAttributedString, NSNumber, NSRange};
+    use objc2_app_kit::{NSFontAttributeName, NSForegroundColorAttributeName};
+    use objc2_foundation::{NSMutableAttributedString, NSRange};
     let spaced =
         NSMutableAttributedString::initWithString(NSMutableAttributedString::alloc(), text);
-    let paragraph = NSMutableParagraphStyle::new();
-    paragraph.setMinimumLineHeight(height);
-    paragraph.setMaximumLineHeight(height);
-    paragraph.setAlignment(label.alignment());
-    paragraph.setLineBreakMode(label.lineBreakMode());
     let range = NSRange::new(0, text.length());
-    let raise = baseline::raise(font, height, scale(label)).max(0.);
     // SAFETY: Each value has the type its AppKit attribute declares, and the
     // range covers the whole UTF-16 string just copied into this storage.
     unsafe {
@@ -269,14 +277,48 @@ pub fn spaced(
         if let Some(ink) = ink {
             spaced.addAttribute_value_range(NSForegroundColorAttributeName, ink, range);
         }
-        spaced.addAttribute_value_range(NSParagraphStyleAttributeName, &paragraph, range);
-        spaced.addAttribute_value_range(
+    }
+    center_lines(&spaced, font, height, label, scale(label));
+    Retained::into_super(spaced)
+}
+
+pub(super) fn center_lines(
+    text: &objc2_foundation::NSMutableAttributedString,
+    font: &NSFont,
+    height: f64,
+    label: &objc2_app_kit::NSTextField,
+    scale: f64,
+) {
+    use objc2_app_kit::{
+        NSBaselineOffsetAttributeName, NSMutableParagraphStyle, NSParagraphStyleAttributeName,
+    };
+    use objc2_foundation::{NSNumber, NSRange};
+    let paragraph = NSMutableParagraphStyle::new();
+    paragraph.setMinimumLineHeight(height);
+    paragraph.setMaximumLineHeight(height);
+    paragraph.setAlignment(label.alignment());
+    paragraph.setLineBreakMode(label.lineBreakMode());
+    paragraph.setAllowsDefaultTighteningForTruncation(false);
+    let range = NSRange::new(0, text.length());
+    let raise = baseline::raise(font, height, scale).max(0.);
+    // SAFETY: Each value has the type its AppKit attribute declares, and the
+    // range covers all of `text`.
+    unsafe {
+        text.addAttribute_value_range(NSParagraphStyleAttributeName, &paragraph, range);
+        text.addAttribute_value_range(
             NSBaselineOffsetAttributeName,
             &NSNumber::new_f64(raise),
             range,
         );
     }
-    Retained::into_super(spaced)
+}
+
+pub(super) fn end_cut_text_with_ellipsis(label: &objc2_app_kit::NSTextField, wraps: bool) {
+    if let Some(cell) = label.cell() {
+        if cell.truncatesLastVisibleLine() != wraps {
+            cell.setTruncatesLastVisibleLine(wraps);
+        }
+    }
 }
 
 #[cfg(test)]
