@@ -117,7 +117,7 @@ impl Paint {
         .on_submit(Action::Secret(Command::Choose(Choice::Once)))
         .control_style(ControlStyle {
             accessibility_label: Some("Credential".into()),
-            text_padding: Some((9, CONTROL / 2 - 1)),
+            text_padding: Some((appearance::FIELD_TEXT_INSET, CONTROL / 2 - 1)),
             border: None,
             radius: 0,
             ..style

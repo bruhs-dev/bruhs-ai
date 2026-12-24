@@ -574,7 +574,7 @@ pub fn theme() -> Theme {
     colors(CURRENT.get().mode, prose())
 }
 
-pub(crate) const FIELD_TEXT_INSET: u16 = if cfg!(target_os = "macos") { 9 } else { 10 };
+pub(crate) const FIELD_TEXT_INSET: u16 = 10;
 
 pub fn small_label() -> TextStyle {
     TextStyle {

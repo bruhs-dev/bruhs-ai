@@ -404,7 +404,7 @@ impl Board {
             style.text_padding = Some(if multiline {
                 (11, 9)
             } else {
-                (10, CONTROL / 2)
+                (appearance::FIELD_TEXT_INSET, CONTROL / 2)
             });
             style.line_height = multiline.then_some(DESCRIPTION_LINE);
             style

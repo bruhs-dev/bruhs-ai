@@ -150,6 +150,17 @@ fn credential_card_waits_for_input_without_stopping_the_turn() {
     let field = ui.node("secret-value").unwrap();
     assert!(field.control.is_secure());
     assert_eq!(field.control.accessibility_label(), Some("Credential"));
+    let peel::Control::Field {
+        style: Some(style), ..
+    } = &field.control
+    else {
+        panic!("expected a styled field")
+    };
+    assert_eq!(
+        style.text_padding.map(|(x, _)| f32::from(x)),
+        Some(bruhs_ui::tokens::FIELD_PADDING_X_PX),
+        "the credential does not start where the desktop's does"
+    );
     for key in ["secret-once", "secret-save", "secret-decline"] {
         assert!(enabled(&ui, key), "{key}");
     }

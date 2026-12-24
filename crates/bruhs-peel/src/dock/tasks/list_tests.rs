@@ -137,6 +137,34 @@ fn task_status_buttons_fit_their_tracked_labels() {
     assert_eq!(repeat.width, 134., "Does not repeat is cut short");
 }
 
+#[test]
+fn fields_in_tasks_and_settings_use_the_desktop_text_inset() {
+    let mut ui = Session::with_scroll_areas(Sidebar::fixture(), 1280., 900.);
+    assert!(ui.input("apps", Input::Activate));
+    assert!(ui.input("apps-list", Input::Open(1)));
+    assert!(ui.input("task-new", Input::Activate));
+    assert!(ui.input("task-title", Input::Edit("Review".into())));
+    assert!(ui.input("task-create", Input::Activate));
+    assert!(ui.input("task-list", Input::Open(0)));
+    let inset = |ui: &Session<Sidebar>, key: &'static str| {
+        let Control::Field {
+            style: Some(style), ..
+        } = &ui.node(key).expect(key).control
+        else {
+            panic!("{key} is not a styled field")
+        };
+        f32::from(style.text_padding.expect(key).0)
+    };
+    let desktop = bruhs_ui::tokens::FIELD_PADDING_X_PX;
+    for key in ["task-detail-title", "task-cycle", "task-waiting-on"] {
+        assert_eq!(inset(&ui, key), desktop, "{key} text is misplaced");
+    }
+    let settings = peel::Shortcut::character(',', false, false);
+    assert!(ui.shortcut(settings, None));
+    assert!(ui.input("settings-keyboard", Input::Activate));
+    assert_eq!(inset(&ui, "keyboard-search"), desktop);
+}
+
 #[cfg(target_os = "macos")]
 #[test]
 fn task_section_headings_are_centered_in_their_rows() {
