@@ -1,7 +1,8 @@
 /* bruhs.ai landing page. Tokens mirror the bruhs design system (sRGB and
    oklch ramps, as in bruhs-ui's theme): all-mono type, warm longan
    surfaces, inset rings instead of shadows, persimmon only for action/focus.
-   The landscape and dotted rules carry the site texture. */
+   The scenery is drawn by src/pixel/. Text over it goes by data-time and
+   data-season on <html>. */
 
 @font-face { font-family: "Monaspace Neon"; font-weight: 200 800; font-style: normal; font-display: swap; src: url(/fonts/MonaspaceNeonVariable.woff2) format("woff2"); }
 @font-face { font-family: "Monaspace Krypton"; font-weight: 200 800; font-style: normal; font-display: swap; src: url(/fonts/MonaspaceKryptonVariable.woff2) format("woff2"); }
@@ -46,8 +47,21 @@
   --mangosteen-300: oklch(83.8% .078 295.12);
   --dragonfruit-300: oklch(76.5% .123 342.6);
   --mascot: #fada5e;
-  --sundown-tint: #321d15;
-  --sundown-edge: transparent, #15131014 18%, #15131080 50%, #151310eb 82%, #151310;
+  --ink: #15110d;
+  --paper: #f8f5f1;
+  --persimmon: #e6974d;
+  --persimmon-lit: #eebe81;
+  /* A corner with a pixel missing from it. */
+  --c: 4px;
+  --cut: polygon(var(--c) 0, calc(100% - var(--c)) 0, calc(100% - var(--c)) var(--c), 100% var(--c), 100% calc(100% - var(--c)), calc(100% - var(--c)) calc(100% - var(--c)), calc(100% - var(--c)) 100%, var(--c) 100%, var(--c) calc(100% - var(--c)), 0 calc(100% - var(--c)), 0 var(--c), var(--c) var(--c));
+
+  /* By day. */
+  --sky: #a8cbff;
+  --sky-ink: var(--ink);
+  --sky-tint: #15110d1a;
+  --edge-top: #7fb1ff;
+  --edge-foot: #35451a;
+  --ground-ink: var(--paper);
 
   --ring-5: rgb(255 255 255 / .05);
   --ring-10: rgb(255 255 255 / .1);
@@ -70,22 +84,26 @@
   --gutter: clamp(16px, 4vw, 24px);
 }
 
+:root[data-time="night"] { --sky: #393962; --edge-top: #1a171f; --edge-foot: #121a10; --sky-ink: var(--paper); --sky-tint: #f8f5f11f; }
+/* The lawn is under snow. */
+:root.single-screen[data-time="day"][data-season="winter"] { --ground-ink: var(--ink); }
+
 *, *::before, *::after { box-sizing: border-box; }
 html {
-  scrollbar-gutter: stable;
   scroll-padding-top: calc(var(--nav-height, 64px) + 24px);
 }
 
-/* Keep the two Sundown pages on the visible viewport, including when
+/* Keep Home and Download on the visible viewport, including when
    mobile browser controls change height. Reading pages scroll normally. */
 html.single-screen {
   overflow: hidden;
   overscroll-behavior: none;
-  scrollbar-gutter: auto;
 }
 html.single-screen body {
   height: 100vh;
   height: 100dvh;
+  /* Something like the picture until it's drawn. */
+  background: linear-gradient(var(--edge-top), var(--sky) 45%, var(--sky) 90%, var(--edge-foot) 0);
 }
 
 /* Match the Bruhs app's scrollbar palette on the page viewport. */
@@ -114,12 +132,11 @@ body {
   grid-template-columns: minmax(0, 1fr);
   min-height: 100vh;
   min-height: 100dvh;
-  background: #151310;
-  --page-margin: clamp(20px, 7vw, 140px);
+  background: var(--sky);
+  --page-margin: clamp(20px, 5.4vw, 92px);
   --inset: max(var(--page-margin), env(safe-area-inset-left), env(safe-area-inset-right));
-  --title-height: clamp(10rem, 15vw, 14rem);
+  --title-height: clamp(11rem, 26svh, 17rem);
   --argon: var(--neon);
-  --xenon: var(--neon);
   color: var(--rambutan-100);
   font: 400 1rem/1.6 var(--neon);
   -webkit-font-smoothing: antialiased;
@@ -131,52 +148,48 @@ body {
 @media (orientation: landscape) and (min-width: 480px) and (max-height: 500px) {
   body { --page-margin: 4vw; }
 }
-@media (max-width: 759px) {
-  body { --title-height: clamp(6.5rem, 23vw, 9rem); }
-}
 a { color: inherit; }
 main:focus { outline: none; }
 main { min-width: 0; }
 h1, h2, h3, p, li { overflow-wrap: anywhere; }
 img { display: block; }
 ::selection { background: var(--longan-700); }
-:focus-visible { outline: 2px solid var(--persimmon-400); outline-offset: 2px; border-radius: var(--seed); }
+:focus-visible { outline: 3px solid var(--persimmon-400); outline-offset: 2px; }
+.single-screen :focus-visible, .nav:not([data-scrolled]) :focus-visible { outline-color: var(--sky-ink); }
+.btn-primary:focus-visible, .btn-ink:focus-visible { outline: 0; box-shadow: inset 0 0 0 4px var(--paper); }
 
 .wrap { width: min(var(--page), 100% - 2 * var(--gutter)); margin-inline: auto; }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .skip { position: fixed; left: 16px; top: 12px; max-width: calc(100% - 32px); translate: 0 calc(-100% - 24px); z-index: 30; padding: 8px 12px; background: var(--longan-700); border-radius: var(--grape); }
 .skip:focus { translate: none; }
 
-/* Sundown uses Neon for headings, body text and controls. */
 .display { font: 400 clamp(2.4rem, 5.2vw, 4.25rem)/1.05 var(--krypton); letter-spacing: -.02em; margin: 0; }
 .h2 { font: 500 clamp(1.5rem, 2.6vw, 2.1rem)/1.2 var(--xenon); margin: 0; }
 .h3 { font: 500 1.125rem/1.35 var(--xenon); margin: 0; }
-.lede { font-size: 1.0625rem; color: var(--rambutan-400); margin: 0; max-width: 60ch; }
 .label { font: 500 .8125rem/1.4 var(--argon); color: var(--rambutan-400); }
 .muted { color: var(--rambutan-400); }
 .subtle { color: var(--rambutan-500); }
 
-/* Buttons */
+/* Buttons. The filled ones are cut from the same grid as the picture: their corners are missing pixels, not curves. */
 .btn {
-  font: 500 .875rem/1 var(--argon);
-  display: inline-flex; align-items: center; justify-content: center; gap: 8px;
-  min-height: 40px; max-width: 100%; padding: 6px 16px;
-  border: 0; border-radius: var(--grape);
-  cursor: pointer; text-decoration: none; white-space: normal; text-align: center; line-height: 1.35;
-  transition: background-color var(--quick) var(--ease), color var(--quick) var(--ease);
+  font: 700 1rem/1.35 var(--neon);
+  display: inline-flex; align-items: center; justify-content: center; gap: 10px;
+  min-height: 44px; max-width: 100%; padding: 6px 16px;
+  border: 0; background: none; color: inherit;
+  cursor: pointer; text-decoration: none; white-space: normal; text-align: center;
 }
-.btn-primary { background: var(--persimmon-500); color: var(--longan-950); }
-.btn-primary:hover { background: var(--persimmon-400); }
-.btn-quiet { background: var(--longan-800); color: var(--rambutan-100); box-shadow: inset 0 0 0 1px var(--ring-10); }
+.btn-primary, .btn-ink, .btn-quiet { clip-path: var(--cut); }
+.btn-primary { background: var(--persimmon); color: var(--ink); }
+.btn-primary:hover { background: var(--persimmon-lit); }
+.btn-ink { background: var(--ink); color: var(--paper); }
+.btn-ink:hover { background: var(--longan-800); }
+.btn-quiet { background: var(--longan-800); color: var(--rambutan-100); }
 .btn-quiet:hover { background: var(--longan-700); }
+.btn:active { translate: 0 2px; }
 .btn[disabled], .btn[aria-disabled="true"] { opacity: .6; cursor: progress; }
 
-.btn-ghost { background: none; color: var(--rambutan-300); }
-.btn-ghost:hover { background: var(--longan-900); color: var(--rambutan-100); }
-.btn:active { background-color: var(--longan-700); }
-.btn-primary:active { background-color: var(--persimmon-300); }
-
-.get-row { display: flex; flex-wrap: wrap; max-width: 100%; gap: 8px; }
+.get-row { display: flex; flex-wrap: wrap; align-items: center; max-width: 100%; gap: 10px 16px; }
+.get-row .btn-primary { min-height: 52px; padding-inline: 22px; font-size: 1.0625rem; }
 :root:not([data-os="mac"]) .for-desktop .icon-apple,
 :root:not([data-os="mac"]) .for-desktop .os-mac,
 :root:not([data-os="windows"]) .for-desktop .icon-windows,
@@ -193,8 +206,32 @@ img { display: block; }
   .for-desktop span:not(.compact) { display: none; }
   .for-desktop .compact { display: inline; }
 }
-.share-url { flex-basis: 100%; width: 100%; min-width: 0; padding: 12px; border: 1px solid var(--ring-15); border-radius: var(--grape); background: var(--longan-900); color: var(--rambutan-100); font: inherit; }
+.share-url { flex-basis: 100%; width: 100%; min-width: 0; padding: 12px; border: 2px solid var(--ink); background: var(--longan-900); color: var(--rambutan-100); font: inherit; }
 .share-url[hidden] { display: none; }
+
+/* What Safari's bottom bar takes its color from. */
+.edge { position: fixed; inset: auto 0 0; z-index: 0; height: 6px; background: var(--edge-foot); pointer-events: none; }
+/* The one-screen pages: the words to the left of the house, or over its roof on a tall screen. */
+.scene { position: fixed; inset: 0 auto auto 0; max-width: none; image-rendering: pixelated; touch-action: manipulation; }
+.single-screen .nav, .single-screen main, .single-screen footer { position: relative; z-index: 1; }
+.single-screen main {
+  align-self: stretch;
+  display: grid;
+  align-content: safe center;
+  max-height: 100%;
+  margin-inline: var(--inset);
+  padding: 4px 6px 4px 0;
+  overflow: auto;
+  overscroll-behavior: none;
+  scrollbar-width: none;
+  color: var(--sky-ink);
+}
+.single-screen h1 { margin: 0; font: 700 4rem/.98 var(--xenon); letter-spacing: -.05em; text-wrap: balance; }
+.lede { max-width: 46ch; font-size: clamp(1rem, 1.35vw, 1.25rem); font-weight: 550; line-height: 1.5; text-wrap: balance; }
+@media (max-aspect-ratio: 1/1), (max-width: 759px) and (min-height: 501px), (max-width: 479px) {
+  .single-screen main { padding: 0; text-align: center; }
+  .single-screen .get-row { justify-content: center; }
+}
 
 .icon, .works-with img { flex: none; translate: 0 var(--icon-lift, -0.1em); }
 
@@ -206,45 +243,44 @@ img { display: block; }
 .provider-list li { min-width: 0; padding: 20px 0; border-bottom: 1px dotted var(--longan-700); }
 .provider-list p { margin: 6px 0 0; color: var(--rambutan-400); font-size: .875rem; }
 
-.reading main { margin-inline: var(--inset); padding-bottom: clamp(40px, 6vw, 96px); }
+/* The other pages start on the lawn and go down into the ground. src/scripts/dig.ts draws both. */
+.meadow { position: absolute; inset: 0 auto auto 0; z-index: -1; max-width: none; image-rendering: pixelated; }
+.dirt { position: absolute; left: 0; z-index: -2; max-width: none; image-rendering: pixelated; }
+body.reading { background: linear-gradient(var(--sky) calc(var(--nav-height, 80px) + var(--title-height)), var(--longan-900) 0); }
+.reading main { margin-inline: var(--inset); padding-bottom: 180px; }
 .reading h1 {
   display: flex;
   align-items: center;
-  min-height: var(--title-height);
+  height: var(--title-height);
+  padding-bottom: 3.4rem;
   width: 62%;
   margin: 0;
-  font: 650 clamp(1.8rem, 4.15vw, 5rem)/1.06 var(--neon);
-  letter-spacing: -.061em;
+  color: var(--sky-ink);
+  font: 700 clamp(2.4rem, 5.6vw, 5.4rem)/.98 var(--xenon);
+  letter-spacing: -.05em;
   text-wrap: balance;
-  text-shadow: 0 1px 4px #151310;
 }
-.reading main > .wrap { margin: 0; width: 100%; }
+.reading main > .wrap { margin: 0; width: 100%; padding-top: 56px; }
 .reading main > .wrap > :first-child { margin-top: 0; }
-.reading .wrap { border-top: 1px solid #504238; }
-.reading .doc .wrap, .reading .prompt-page .wrap { padding-top: clamp(28px, 3.5vw, 52px); }
 .reading .doc .wrap { max-width: 74ch; }
-@media (max-width: 759px) {
-  .reading h1 { font-size: clamp(1.6rem, 7.8vw, 2.5rem); }
-}
 
 /* Keep each release date in view while its changes scroll past. */
-.release { display: grid; grid-template-columns: clamp(150px, 17vw, 260px) minmax(0, 1fr); gap: 24px 4vw; padding: 44px 0; box-shadow: inset 0 1px 0 var(--ring-5); }
-.release:last-of-type { padding-bottom: 0; }
+.release { display: grid; grid-template-columns: clamp(150px, 17vw, 260px) minmax(0, 1fr); gap: 24px 4vw; padding: 0 0 132px; }
 .release-meta { position: sticky; top: calc(var(--nav-height, 80px) + 24px); align-self: start; display: grid; gap: 8px; }
 .release-week { margin: 0; font: 500 .8125rem/1.4 var(--argon); color: var(--rambutan-500); }
-.release-title { margin: 0; font: 500 1.5rem/1.2 var(--xenon); }
+.release-title { margin: 0; font: 700 2rem/1.1 var(--xenon); letter-spacing: -.03em; }
 .release-title a { text-decoration: none; }
 .release-title a::after { content: "#"; margin-left: 0.6ch; color: var(--rambutan-600); transition: color var(--quick) var(--ease); }
 .release-title a:hover::after { color: var(--rambutan-300); }
 .badges { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0 0; }
-.badge { font: 500 .75rem/1 var(--argon); padding: 6px 10px; border-radius: var(--orb); color: var(--rambutan-400); box-shadow: inset 0 0 0 1px var(--ring-10); }
-.badge-current { color: var(--pandan-300); background: var(--pandan-950); box-shadow: none; }
+.badge { font: 500 .75rem/1 var(--argon); padding: 6px 10px; color: var(--rambutan-400); clip-path: var(--cut); }
+.badge-current { color: var(--pandan-300); background: var(--pandan-950); }
 .release-body { max-width: 88ch; min-width: 0; }
 .release-summary { margin: 0; padding-bottom: 28px; font-size: 1.125rem; line-height: 1.55; box-shadow: inset 0 -1px 0 var(--ring-5); max-width: 62ch; }
 .changes { display: grid; grid-template-columns: 120px minmax(0, 1fr); gap: 8px 24px; padding: 24px 0; box-shadow: inset 0 -1px 0 var(--ring-5); }
 .changes:last-child { box-shadow: none; padding-bottom: 0; }
 .change-kind { margin: 0; display: flex; align-items: center; gap: 8px; height: 1.6em; font: 500 .75rem/1 var(--argon); letter-spacing: .08em; text-transform: uppercase; color: var(--rambutan-400); }
-.change-kind::before { content: ""; width: 6px; height: 6px; border-radius: var(--orb); background: currentColor; }
+.change-kind::before { content: ""; width: 8px; height: 8px; background: currentColor; }
 .kind-added::before { background: var(--pandan-300); }
 .kind-changed::before { background: var(--blueberry-300); }
 .kind-fixed::before { background: var(--durian-300); }
@@ -272,11 +308,11 @@ img { display: block; }
 }
 @media (max-width: 900px) {
   .providers { grid-template-columns: minmax(0, 1fr); gap: 24px; max-width: 640px; }
-  .release { grid-template-columns: minmax(0, 1fr); gap: 24px; padding: 48px 0; }
+  .release { grid-template-columns: minmax(0, 1fr); gap: 24px; }
   .release-meta { position: static; }
 }
 @media (max-width: 560px) {
-  .release { gap: 16px; padding: 32px 0; }
+  .release { gap: 16px; }
   .release-meta { grid-template-columns: auto 1fr; align-items: center; gap: 0 12px; }
   .release-week { grid-column: 1 / -1; }
   .release-meta .badges { margin: 0; }

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { describe, it } from "node:test";
 
 // vercel.json's CSP is `script-src 'self'; style-src 'self'`: an inline
@@ -19,7 +19,7 @@ describe("built pages", () => {
     assert.equal(favicon.match(/<circle\b/g)?.length, 640);
   });
 
-  it("shares the Sundown card at its actual size on Open Graph and Twitter", () => {
+  it("shares the social card at its actual size on Open Graph and Twitter", () => {
     const card = readFileSync(new URL("og.png", DIST));
     assert.equal(card.toString("ascii", 1, 4), "PNG");
     assert.deepEqual([card.readUInt32BE(16), card.readUInt32BE(20)], [1200, 630]);
@@ -27,7 +27,7 @@ describe("built pages", () => {
       const html = readFileSync(new URL(page, DIST), "utf8");
       const meta = (key: string) =>
         html.match(new RegExp(`<meta (?:property|name)="${key}" content="([^"]+)"`))?.[1];
-      assert.equal(meta("og:image"), "https://bruhs.ai/og.png?v=sundown-3", page);
+      assert.equal(meta("og:image"), "https://bruhs.ai/og.png?v=house-1", page);
       assert.equal(meta("og:image:type"), "image/png");
       assert.equal(meta("og:image:width"), "1200");
       assert.equal(meta("og:image:height"), "630");
@@ -54,29 +54,8 @@ describe("built pages", () => {
     }
   });
 
-  it("uses one vertical print for the whole mobile sky and lake", () => {
-    for (const page of ["index.html", "download.html"]) {
-      const html = readFileSync(new URL(page, DIST), "utf8");
-      assert.ok(html.includes('srcset="/sundown/vertical.webp"'), page);
-      const styles = [...html.matchAll(/<link rel="stylesheet" href="\/([^"]+\.css)"/g)]
-        .map((match) => readFileSync(new URL(match[1] ?? "", DIST), "utf8"))
-        .join("\n");
-      assert.ok(!styles.includes("foothills.webp"));
-    }
-    const print = readFileSync(new URL("sundown/vertical.webp", DIST));
-    assert.equal(print.toString("ascii", 8, 12), "WEBP");
-  });
-
-  it("ships the desktop and mobile shoreline artwork referenced by the footer", () => {
-    const css = readdirSync(new URL("_astro/", DIST))
-      .filter((file) => file.endsWith(".css"))
-      .map((file) => readFileSync(new URL(`_astro/${file}`, DIST), "utf8"))
-      .join("\n");
-    for (const name of ["shore.webp", "shore-small.webp"]) {
-      assert.ok(css.includes(`/sundown/${name}`), `missing stylesheet reference to ${name}`);
-      const image = readFileSync(new URL(`sundown/${name}`, DIST));
-      assert.equal(image.toString("ascii", 8, 12), "WEBP");
-    }
+  it("no longer ships the sunset's prints", () => {
+    assert.ok(!existsSync(new URL("sundown/", DIST)));
   });
 
   for (const page of pages) {
@@ -102,12 +81,15 @@ describe("built pages", () => {
       assert.match(header, /href="\/changelog"/);
       assert.match(header, /<a\b[^>]*href="https:\/\/github\.com\/bruhs-dev\/bruhs-ai"[^>]*aria-label="GitHub repository"[^>]*>\s*<svg\b[^>]*icon-github/);
       assert.match(header, /href="\/download"[^>]*>Download<\/a>/);
-      assert.match(header, /class="mark"[^>]*>\s*<svg\b[^>]*viewBox="0 0 100 100"[\s\S]*?<\/svg>\s*<canvas/);
+      assert.match(header, /class="mark"[^>]*>\s*<svg\b[^>]*viewBox="0 0 22 22"[\s\S]*?<\/svg>\s*<canvas/);
+      assert.match(header, /<button\b[^>]*data-time-button[^>]*aria-label="Switch between day and night"/);
       assert.doesNotMatch(header, /[←↓↗]|nav-toggle/);
-      assert.match(html, /class="landscape"/);
-      assert.match(html, /class="weather"/);
-      assert.match(html, /class="mascot"/);
-      assert.equal(html.includes("data-compact"), page !== "index.html" && page !== "download.html");
+      // One screen of the house, or a lawn with everything under it.
+      const single = page === "index.html" || page === "download.html";
+      assert.equal(/<canvas class="scene"[^>]*aria-hidden="true"/.test(html), single);
+      assert.equal(/<canvas class="meadow"[^>]*aria-hidden="true"/.test(html), !single);
+      // Day or night is set before the first paint.
+      assert.ok(html.indexOf('src="/when.js"') < html.indexOf("<body"));
       assert.doesNotMatch(html, /Show subtitle|type="range"|data-download/);
       if (page === "index.html" || page === "download.html") {
         assert.doesNotMatch(html, /[←↓↗]|MIT License/);

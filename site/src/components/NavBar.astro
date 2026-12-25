@@ -1,6 +1,6 @@
 ---
 import Icon from "./Icon.astro";
-import SundownMark from "./SundownMark.astro";
+import PixelMark from "./PixelMark.astro";
 
 interface Props {
   path: string;
@@ -14,86 +14,76 @@ const here = (href: string) => (href === path ? "page" : undefined);
   <div class="bar">
     <a class="brand" href="/" aria-label="bruhs home" aria-current={here("/")}>
       <span class="mark" aria-hidden="true">
-        <SundownMark />
+        <PixelMark />
         <canvas></canvas>
       </span>
       <span class="brand-name">bruhs</span>
     </a>
     <nav aria-label="Main">
       <a class="nav-link" href="/changelog" aria-current={here("/changelog")}>Changelog</a>
+      <a class="nav-link" href="/download" aria-current={here("/download")}>Download</a>
       <a class="nav-icon" href="https://github.com/bruhs-dev/bruhs-ai" aria-label="GitHub repository" title="GitHub repository">
-        <Icon name="github" size={21} />
+        <Icon name="github" size={22} />
       </a>
-      <a class="btn download" href="/download" aria-current={here("/download")}>Download</a>
+      <button class="nav-icon" type="button" data-time-button aria-label="Switch between day and night">
+        {/* On an 11 by 11 grid, so every pixel is two of the page's. */}
+        <svg class="moon" width="22" height="22" viewBox="0 0 11 11" shape-rendering="crispEdges" fill="currentColor" aria-hidden="true" focusable="false">
+          <path d="M4 0h3v1h-1v1h-1v3h1v1h1v1h3v-1h1v2h-1v1h-1v1h-1v1h-4v-1h-2v-1h-1v-2h-1v-4h1v-2h1v-1h1z" />
+        </svg>
+        <svg class="sun" width="22" height="22" viewBox="0 0 11 11" shape-rendering="crispEdges" fill="currentColor" aria-hidden="true" focusable="false">
+          <path d="M4 3h3v1h1v3h-1v1h-3v-1h-1v-3h1zM5 0h1v2h-1zM5 9h1v2h-1zM0 5h2v1h-2zM9 5h2v1h-2zM1 1h1v1h1v1h-1v-1h-1zM9 1h1v1h-1v1h-1v-1h1zM2 8h1v1h-1v1h-1v-1h1zM8 8h1v1h1v1h-1v-1h-1z" />
+        </svg>
+      </button>
     </nav>
   </div>
 </header>
 
 <script>
-  import "../scripts/layout.js";
+  import "../scripts/nav.ts";
 </script>
 
 <style>
-  /* Let the sky fill the status area while the controls sit below it. */
   .nav {
     position: sticky;
     top: 0;
     z-index: 10;
     container-type: inline-size;
     padding-top: env(safe-area-inset-top);
+    color: var(--sky-ink);
+    /* Clipped to the words, so it's never seen. Safari takes its top bar's color from it. */
+    background-color: var(--edge-top);
+    background-clip: text;
   }
-  .nav:where([data-scrolled]) { background: #151310; box-shadow: inset 0 -1px 0 var(--ring-10); }
-  .nav::before {
-    content: "";
-    position: absolute;
-    inset: 0;
-    z-index: -1;
-    pointer-events: none;
-    background: url("/sundown/sky.webp") center top / auto 100% repeat-x;
-  }
-  @media (max-aspect-ratio: 1/1), (max-width: 759px) and (min-height: 501px), (max-width: 479px) {
-    :global(.single-screen) .nav::before { content: none; }
-  }
-  /* Safari tabs tint the status bar from the sticky header's solid color.
-     Fade that same color into the sky at the edge of the page. */
-  @media (display-mode: browser) and (pointer: coarse) and (orientation: portrait) {
-    .nav {
-      background-color: var(--sundown-tint);
-      background-image: linear-gradient(var(--sundown-edge));
-    }
-    :global(.single-screen) .nav {
-      background: linear-gradient(var(--sundown-tint), transparent 75%);
-    }
-    .nav::before {
-      background-size: auto max(96px, 100%);
-      mask-image: linear-gradient(transparent 2%, #0002 16%, #0009 38%, black 60%, #0008 80%, transparent);
-    }
-  }
-  .bar { margin-inline: var(--inset); display: flex; align-items: center; gap: 8px; min-height: clamp(68px, 11svh, 116px); padding-block: 8px; }
-  .brand { display: inline-flex; align-items: center; gap: .35em; min-height: 44px; font: 750 clamp(20px, 2.05vw, 32px)/1 var(--neon); letter-spacing: -.055em; text-decoration: none; }
-  .mark { position: relative; width: 1.26em; aspect-ratio: 1; }
-  .mark :global(svg) { display: block; width: 100%; height: auto; }
-  .mark canvas { position: absolute; top: 50%; left: 50%; width: 0; border-radius: 50%; }
-  .mark[data-ready] :global(svg) { visibility: hidden; }
-  nav { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: clamp(4px, 1.3vw, 24px); margin-inline-start: auto; }
-  .nav-link, .nav-icon { display: inline-flex; align-items: center; min-height: 44px; color: var(--rambutan-300); text-decoration: none; border-radius: var(--grape); }
-  .nav-link { font: 500 .875rem/1.35 var(--neon); padding: 10px; }
-  .nav-icon { --icon-lift: 0; justify-content: center; width: 44px; }
-  .nav-link:hover, .nav-link[aria-current="page"], .nav-icon:hover { color: var(--persimmon-400); }
-  .download { border: 1px solid #756253; background: #151310; font-weight: 600; min-height: 44px; }
-  .download:hover { background: #352a21; }
+  /* Past the sky the bar is in the ground, whatever time it is. */
+  .nav[data-scrolled] { background: #15110d border-box; color: var(--paper); }
+  .bar { margin-inline: var(--inset); display: flex; align-items: center; gap: 12px; min-height: clamp(64px, 10svh, 96px); padding-block: 8px; }
+  .brand { display: inline-flex; align-items: center; gap: 10px; min-height: 44px; font: 750 24px/1 var(--neon); letter-spacing: -.04em; text-decoration: none; }
+  .mark { position: relative; width: 33px; height: 33px; }
+  .mark :global(svg) { display: block; width: 100%; height: 100%; }
+  /* Room above the head for a hat, on the same grid. */
+  .mark canvas { position: absolute; left: -9px; top: -24px; width: 51px; height: 57px; image-rendering: pixelated; }
+  nav { display: flex; align-items: center; justify-content: flex-end; gap: clamp(4px, 1.3vw, 20px); margin-inline-start: auto; }
+  .nav-link, .nav-icon { display: inline-flex; align-items: center; justify-content: center; min-height: 44px; color: inherit; text-decoration: none; }
+  .nav-link { font: 700 .9375rem/1.35 var(--neon); padding-inline: 8px; }
+  .nav-link:hover, .nav-link[aria-current="page"] { text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: 6px; }
+  .nav-icon { --icon-lift: 0; width: 44px; padding: 0; border: 0; background: none; cursor: pointer; }
+  .nav-icon:hover { background: var(--sky-tint); }
+  .nav[data-scrolled] .nav-icon:hover { background: #f8f5f11f; }
+  :global(html:not([data-time])) [data-time-button],
+  :global(html[data-time="day"]) .sun,
+  :global(html[data-time="night"]) .moon { display: none; }
   @media (max-width: 759px), (max-height: 500px) {
-    .bar { min-height: 56px; padding-block: 6px; }
+    .bar { min-height: 56px; padding-block: 6px; gap: 6px; }
     nav { gap: 0; }
-    .nav-link { font-size: .75rem; padding-inline: 0; }
-    .download { padding: 0 10px; font-size: .8125rem; min-height: 38px; }
+    .brand { font-size: 21px; gap: 8px; }
+    .nav-link { font-size: .8125rem; padding-inline: 6px; }
   }
-  @media (max-width: 359px) {
-    .brand { font-size: 17px; }
-    .nav-icon { width: 36px; }
-    .download { font-size: .75rem; padding-inline: 7px; }
+  @media (max-width: 379px) {
+    .nav-icon { width: 38px; }
+    .nav-link { font-size: .75rem; padding-inline: 4px; }
   }
-  @container (max-width: 18.5rem) {
+  /* On the narrowest screens the name goes first. The mark still says whose page it is. */
+  @container (max-width: 21rem) {
     .brand-name { display: none; }
     .brand { min-width: 44px; }
   }

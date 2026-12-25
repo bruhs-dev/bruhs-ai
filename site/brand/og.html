@@ -1,13 +1,18 @@
-<!-- Shared Open Graph and Twitter card, 1200 × 630. -->
+<!-- Shared Open Graph and Twitter card, 1200 × 630. og.ts draws the picture. -->
 <style>
   body { width: 1200px; height: 630px; }
-  .scene::before { content: ""; position: absolute; inset: 0; background: url(../public/sundown/sky.webp) center top / auto 90px repeat-x; }
-  .brand { top: 161px; left: 75px; font-size: 36px; }
-  .brand svg { width: 42px; height: 42px; overflow: visible; }
-  /* Center the ink including the dot over the i above the cap height. */
-  .brand span { text-box: trim-both cap alphabetic; position: relative; top: 1px; }
-  h1 { position: absolute; top: 235px; left: 74px; margin: 0; font: 650 80px/1.06 Neon; letter-spacing: -.061em; }
+  .house { width: 1200px; height: 630px; }
+  .brand { position: absolute; left: 62px; top: 58px; display: flex; align-items: center; gap: 16px; font: 750 40px/1 Neon; letter-spacing: -.045em; }
+  .mark { width: 66px; height: 66px; }
+  h1 { position: absolute; left: 60px; top: 164px; margin: 0; font: 700 84px/.98 Xenon; letter-spacing: -.055em; }
+  .say { position: absolute; left: 62px; translate: 0 -50%; padding: 18px 24px 20px; background: #fefad9;
+    --c: 6px; clip-path: polygon(0 var(--c), var(--c) var(--c), var(--c) 0, calc(100% - var(--c)) 0, calc(100% - var(--c)) var(--c), 100% var(--c), 100% calc(100% - var(--c)), calc(100% - var(--c)) calc(100% - var(--c)), calc(100% - var(--c)) 100%, var(--c) 100%, var(--c) calc(100% - var(--c)), 0 calc(100% - var(--c))); }
+  .tail { position: absolute; width: 18px; height: 30px; background: #fefad9; clip-path: polygon(0 0, 33% 0, 33% 20%, 67% 20%, 67% 40%, 100% 40%, 100% 60%, 67% 60%, 67% 80%, 33% 80%, 33% 100%, 0 100%); }
+  .say span { display: block; font: 600 25px/1.3 Neon; }
+  .say strong { display: block; font: 700 42px/1.15 Xenon; letter-spacing: -.04em; }
 </style>
-<div class="scene wide" data-size="266"></div>
-<div class="brand"><!-- mark --><span>bruhs.ai</span></div>
+<canvas class="house"></canvas>
+<div class="brand"><canvas class="mark"></canvas><span>bruhs.ai</span></div>
 <h1>Your digital<br>brain</h1>
+<div class="say"><span>When do we launch?</span><strong>Thursday at 2 PM</strong></div>
+<div class="tail"></div>

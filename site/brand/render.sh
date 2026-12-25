@@ -22,17 +22,12 @@ render() {
   grep -q "<title>ready</title>" "$WORK/dom" || { echo "Failed to render $1" >&2; exit 1; }
 }
 
-# The card uses the same full-width, double-density print as the site.
-render wide 1 2560,1512
-magick "$WORK/wide-1.png" -define webp:lossless=true -define webp:method=6 public/sundown/wide.webp
-render vertical 1 1440,2880
-magick "$WORK/vertical-1.png" -define webp:lossless=true -define webp:method=6 public/sundown/vertical.webp
 render og 1 1200,630
 render dmg 1 640,420
 render dmg 2 640,420
 # Chrome has a minimum window width. Crop the sidebar from a larger viewport.
-render windows 2 640,420
-magick "$WORK/windows-2.png" -crop 328x628+0+0 +repage -resize 164x314 -alpha off -depth 8 BMP3:"$WORK/Wizard.bmp"
+render windows 1 640,420
+magick "$WORK/windows-1.png" -crop 164x314+0+0 +repage -alpha off -depth 8 BMP3:"$WORK/Wizard.bmp"
 # Encode the densities separately so both representations measure 640 × 420 pt.
 magick "$WORK/dmg-1.png" -units PixelsPerInch -density 72 "$WORK/1x.tiff"
 magick "$WORK/dmg-2.png" -units PixelsPerInch -density 144 "$WORK/2x.tiff"
@@ -47,4 +42,4 @@ fi
 cp "$WORK/dmg-background.tiff" ../packaging/macos/
 cp "$WORK/Wizard.bmp" ../packaging/windows/
 cp "$WORK/og-1.png" public/og.png
-echo "Wrote the Sundown social card and installer artwork"
+echo "Wrote the social card and installer artwork"

@@ -1,31 +1,26 @@
 ---
 import Base from "../layouts/Base.astro";
-import Sundown from "../components/Sundown.astro";
 import GetButton from "../components/GetButton.astro";
+
+const rooms = [["notes", "Notes"], ["agents", "Agents"], ["meetings", "Meetings"], ["tasks", "Tasks"], ["vault", "Storage"]] as const;
 ---
 
 <Base
   title="bruhs | Your digital brain"
   description="One local workspace where your AI agents, meeting notes, tasks, and people share context. Free and open source for macOS, Windows, and Linux."
   ogDescription="Search your notes, meetings, and AI chats in one local workspace. Free and open source for macOS, Windows, and Linux."
-  fonts={["Neon"]}
   path="/"
 >
-  <Sundown>
-    <h1>Your digital<br />brain</h1>
-    <p>Search your notes, meetings, and AI chats</p>
+  <canvas slot="scene" class="scene" aria-hidden="true"></canvas>
+  <main id="main" tabindex="-1" class="home">
+    <h1>Your digital brain</h1>
+    <p class="lede">Search your notes, meetings, and AI chats. Free and open source.</p>
     <div class="get-row">
       <GetButton />
-      <a class="btn preview for-desktop" href="/shots/hero-2880.webp" aria-haspopup="dialog">
-        <svg aria-hidden="true" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7">
-          <path d="M3 4h18v16H3zM3 10h18M6 7h1m2 0h1" />
-        </svg>
-        See the app
-      </a>
+      <a class="btn preview for-desktop" href="/shots/hero-2880.webp" aria-haspopup="dialog">See the app</a>
     </div>
-    <small>Free and open source</small>
     <dialog aria-label="Bruhs desktop app">
-      <form method="dialog"><button class="btn btn-quiet" aria-label="Close preview">×</button></form>
+      <form method="dialog"><button class="btn btn-ink" aria-label="Close preview">Close</button></form>
       <img
         src="/shots/hero-1440.webp"
         srcset="/shots/hero-1440.webp 1440w, /shots/hero-2880.webp 2880w"
@@ -36,11 +31,21 @@ import GetButton from "../components/GetButton.astro";
         alt="Bruhs showing Claude and Codex threads in the sidebar and an open coding session with an agent’s progress and file changes."
       />
     </dialog>
-  </Sundown>
+  </main>
+  {/* What the Bruh at the hatch has to say. The script puts it beside the hatch, or over the roof on a phone. */}
+  <section class="say" aria-label="Try asking" hidden>
+    <div class="said" data-said role="status" aria-live="off"></div>
+    <button class="btn btn-ink" type="button" data-ask></button>
+  </section>
+  <span class="tail" aria-hidden="true" hidden></span>
+  <div class="doors" role="group" aria-label="Look in a room" hidden>
+    {rooms.map(([room, name]) => <button type="button" data-room={room} aria-label={name} aria-pressed="false"></button>)}
+  </div>
 </Base>
 
 <script>
   import "../scripts/site.js";
+  import "../scripts/home.ts";
   const dialog = document.querySelector("dialog");
   if (dialog?.showModal) {
     document.querySelector(".preview")?.addEventListener("click", (event) => {
@@ -54,34 +59,86 @@ import GetButton from "../components/GetButton.astro";
 </script>
 
 <style>
-  h1 { margin-bottom: 0; font-size: min(6.55vw, 12svh, 7rem); }
-  p { margin: clamp(16px, 2vw, 36px) 0 clamp(20px, 2.45vw, 44px); max-width: 35ch; color: var(--rambutan-300); font-size: clamp(.9375rem, 1.34vw, 1.45rem); letter-spacing: -.035em; text-wrap: balance; line-height: 1.5; }
-  .get-row { align-items: center; gap: clamp(6px, 1.4vw, 24px); }
-  .get-row :global(.btn) { font-size: clamp(.8125rem, 1.15vw, 1.125rem); font-weight: 640; min-height: max(44px, 3.18em); }
-  .get-row :global(.btn-primary) { padding-inline: 1.2em; background: #ec7f2c; color: #21160e; }
-  .get-row :global(.btn-primary:hover) { background: #ffa055; }
-  .preview { padding-inline: .3em; }
-  .preview:hover { color: var(--persimmon-400); }
-  small { display: block; margin-top: clamp(8px, 1.2vw, 22px); color: #bba799; font-size: clamp(.75rem, .97vw, 1rem); }
+  .home { width: min(44vw, 760px); }
+  h1 { font-size: clamp(2.6rem, min(5.4vw, 11svh), 6.4rem); }
+  .lede { margin: clamp(10px, 2.2svh, 22px) 0 clamp(16px, 3svh, 30px); max-width: 40ch; }
+  .preview { color: inherit; text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: 6px; padding-inline: 6px; }
+  .preview:hover { text-decoration-thickness: 4px; }
+
+  /* A speech bubble, cut from the same grid as the picture. Its point is at the hatch. */
+  .say {
+    position: fixed;
+    z-index: 2;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 16px;
+    min-height: 104px;
+    padding: 12px 14px 12px 20px;
+    background: #fefad9;
+    color: var(--ink);
+    clip-path: var(--cut);
+  }
+  .say[hidden], .tail[hidden], .doors[hidden] { display: none; }
+  .tail { position: fixed; z-index: 2; width: 12px; height: 20px; background: #fefad9; clip-path: polygon(0 0, 33% 0, 33% 20%, 67% 20%, 67% 40%, 100% 40%, 100% 60%, 67% 60%, 67% 80%, 33% 80%, 33% 100%, 0 100%); }
+  .said { display: grid; gap: 2px; font-size: .9375rem; line-height: 1.4; font-weight: 550; }
+  .said :global(strong) { font: 700 1.5rem/1.15 var(--xenon); letter-spacing: -.03em; }
+  .said :global(small) { font-size: .8125rem; }
+  .doors button { position: fixed; padding: 0; border: 0; background: none; pointer-events: none; }
+  .doors button:focus-visible { outline-color: var(--persimmon-lit); }
+
   dialog { position: fixed; padding: 0; border: 0; background: transparent; max-width: 94vw; max-height: 96dvh; }
-  dialog::backdrop { background: #0d0a08e8; }
+  dialog::backdrop { background: #15110de0; }
   dialog form { display: flex; justify-content: end; margin-bottom: 8px; }
-  dialog button { font-size: 22px; }
-  dialog img { width: min(94vw, 1440px, calc(150dvh - 86px)); height: auto; border-radius: 8px; }
+  dialog img { width: min(94vw, 1440px, calc(150dvh - 86px)); height: auto; }
+
+  @media (max-width: 1100px) {
+    .say { grid-template-columns: minmax(0, 1fr); gap: 8px; padding: 12px 14px; }
+    .say .btn { justify-self: stretch; }
+    .home :global(.btn-primary) { padding-inline: 16px; }
+    .preview { padding-inline: 0; }
+  }
   @media (max-aspect-ratio: 1/1), (max-width: 759px) and (min-height: 501px), (max-width: 479px) {
-    h1 { font-size: min(12vw, 6.5svh, 4.25rem); }
-    p { margin: clamp(10px, 1.9svh, 20px) auto clamp(14px, 2.4svh, 24px); font-size: clamp(.875rem, 3.9vw, 1.1rem); }
-    .get-row { justify-content: center; gap: 12px; }
+    .home { width: auto; }
+    h1 { font-size: min(8.2vw, 5rem); }
+    .lede { margin: 6px auto 14px; font-size: clamp(.875rem, 3.7vw, 1.1rem); }
+    .say { text-align: center; min-height: 0; padding: 10px 12px 12px; }
+    .tail { rotate: 90deg; }
+    .said { font-size: .875rem; }
+    .said :global(strong) { font-size: 1.25rem; }
   }
-  @media (max-width: 374px), (max-height: 500px) {
-    .get-row :global(.btn) { font-size: .75rem; padding-inline: 8px; }
-    .get-row { gap: 4px; }
-    p { margin-block: 8px 12px; font-size: .8125rem; }
+  /* A long phone has room for a headline on two lines. */
+  @media (max-width: 479px) and (min-height: 760px) {
+    h1 { font-size: 12vw; }
   }
-  @media (orientation: landscape) and (min-width: 480px) and (max-height: 500px) {
-    h1 { font-size: min(6vw, 10svh); }
-    p { margin-block: 6px 8px; }
-    small { margin-top: 6px; }
-    .get-row:has(:global([data-share-url][hidden])) { flex-wrap: nowrap; }
+  /* Beside the house, on a window that isn't tall enough. home.ts picks the first of these that fits. */
+  .home:is([data-fit="snug"], [data-fit="tight"]) {
+    width: 46vw;
+    h1 { font-size: min(4.2vw, 12svh); }
+    .lede { margin: 4px 0 8px; font-size: clamp(.8125rem, 1.35vw, 1.125rem); }
+    :global(.btn) { min-height: 44px; }
+  }
+  .home[data-fit="tight"] {
+    .lede { display: none; }
+    h1 { margin-bottom: min(8px, 1.6svh); }
+  }
+  .home:is([data-fit="snug"], [data-fit="tight"]) ~ .say {
+    grid-template-columns: minmax(0, 1fr) auto;
+    min-height: 0;
+    gap: 10px;
+    padding: 8px 10px 8px 14px;
+    .btn { max-width: 9.25rem; padding-inline: 10px; font-size: .8125rem; line-height: 1.2; }
+    .said { font-size: .8125rem; line-height: 1.3; }
+    .said :global(strong) { font-size: 1.125rem; }
+    .said :global(small ~ span) { display: none; }
+  }
+  .home[data-fit="tight"] ~ .say {
+    .btn { max-width: 8.5rem; font-size: .75rem; }
+    .said :global(span) { display: none; }
+  }
+  /* Where there's no room for all of an answer, where it came from goes first. */
+  @media (max-height: 599px) {
+    .said { font-size: .8125rem; line-height: 1.3; }
+    .said :global(small ~ span) { display: none; }
   }
 </style>

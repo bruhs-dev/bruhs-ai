@@ -1,0 +1,20 @@
+---
+// The little Bruh from the scenery, as an SVG drawn when the site is built. Its hat goes on the canvas
+// beside it (src/scripts/nav.ts), on the days there is one.
+import { bruh } from "../pixel/bruh.ts";
+import { col } from "../pixel/ink.ts";
+
+const pixels = new Map<string, string>();
+const recorder = {
+  fillStyle: "",
+  fillRect(x: number, y: number, w: number, h: number) {
+    for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) pixels.set(`${x + i} ${y + j}`, this.fillStyle);
+  },
+};
+bruh(recorder as unknown as CanvasRenderingContext2D, col, 11, 21, { face: "calm" });
+const paths = new Map<string, string>();
+for (const [at, ink] of pixels) paths.set(ink, `${paths.get(ink) ?? ""}M${at}h1v1h-1z`);
+---
+<svg viewBox="0 0 22 22" shape-rendering="crispEdges" focusable="false">
+  {[...paths].map(([ink, d]) => <path fill={ink} d={d} />)}
+</svg>

@@ -1,0 +1,5 @@
+/* Shared by the social card and the installer art. */
+@font-face { font-family: Neon; src: url(../public/fonts/MonaspaceNeonVariable.woff2) format("woff2"); font-weight: 200 800; }
+@font-face { font-family: Xenon; src: url(../public/fonts/MonaspaceXenonVariable.woff2) format("woff2"); font-weight: 200 800; }
+body { position: relative; margin: 0; overflow: hidden; color: #15110d; }
+canvas { display: block; image-rendering: pixelated; }

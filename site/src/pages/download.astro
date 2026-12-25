@@ -1,5 +1,4 @@
 ---
-import Sundown from "../components/Sundown.astro";
 import Base from "../layouts/Base.astro";
 import Icon from "../components/Icon.astro";
 import SourceCommand from "../components/SourceCommand.astro";
@@ -42,9 +41,9 @@ const packages = [
   title="Download bruhs"
   description="Get bruhs for macOS, Windows, or Linux. Choose a desktop build and view the latest release."
   path="/download"
-  fonts={["Neon"]}
 >
-  <Sundown>
+  <canvas slot="scene" class="scene" aria-hidden="true"></canvas>
+  <main id="main" tabindex="-1" class="get">
     <h1>Download bruhs</h1>
     <p id="intel-note" hidden>Intel Mac detected. <a href="#source">Build from source</a> to run Bruhs on this Mac.</p>
     <section id="platforms" aria-label="Desktop installers">
@@ -66,7 +65,7 @@ const packages = [
       <a href="#source">Build from source</a>
     </div>
     <section id="source" aria-labelledby="source-title">
-      <a class="btn btn-quiet close" href="#platforms" aria-label="Close instructions">×</a>
+      <a class="btn btn-quiet close" href="#platforms" aria-label="Close instructions">Close</a>
       <h2 id="source-title">Run from source</h2>
       <p>For Intel Macs and other Linux distributions, install Rust and run this command</p>
       <SourceCommand />
@@ -75,55 +74,67 @@ const packages = [
         <a href={`${repo}/blob/main/CONTRIBUTING.md`}>Setup guide</a>
       </div>
     </section>
-  </Sundown>
+  </main>
 </Base>
 
 <script>
   import "../scripts/download";
+  import "../scripts/yard.ts";
 </script>
 
 <style>
-  h1 { font-size: min(4.15vw, 8svh, 5rem); margin-bottom: clamp(18px, 2.9vw, 52px); }
-  #intel-note { color: var(--durian-300); max-width: 42ch; font-size: .875rem; }
-  #platforms { width: min(38vw, 620px); border-bottom: 1px solid #504238; }
-  article { display: flex; position: relative; gap: clamp(12px, 1.45vw, 24px); align-items: center; text-align: left; padding: clamp(12px, 2.1svh, 26px) .3vw; border-top: 1px solid #504238; }
-  article :global(.icon) { width: 1.5em; translate: none; }
-  h2 { font-size: clamp(1rem, 1.4vw, 1.6rem); letter-spacing: -.046em; margin: 0; font-weight: 650; line-height: 1.3; }
-  small { display: block; margin-top: .38em; color: var(--rambutan-400); letter-spacing: -.035em; font-size: clamp(.6875rem, .98vw, 1rem); line-height: 1.35; }
-  article a, article :global(.pending) { margin-left: auto; font-size: clamp(.75rem, 1.05vw, 1rem); color: var(--persimmon-400); font-weight: 650; }
-  article a { text-decoration: none; }
+  .get { width: min(38vw, 620px); }
+  h1 { font-size: clamp(2.2rem, min(4.6vw, 9svh), 5rem); margin-bottom: clamp(14px, 3.4svh, 36px); }
+  #intel-note { max-width: 42ch; margin: 0 0 14px; font-size: .9375rem; font-weight: 650; }
+  article { display: flex; position: relative; gap: 16px; align-items: center; padding: clamp(10px, 1.9svh, 18px) 14px; border-top: 2px solid; }
+  article:last-child { border-bottom: 2px solid; }
+  article :global(.icon) { width: 28px; --icon-lift: 0; }
+  h2 { margin: 0; font-size: 1.125rem; letter-spacing: -.02em; font-weight: 750; line-height: 1.3; }
+  small { display: block; margin-top: 2px; font-size: .8125rem; font-weight: 550; line-height: 1.35; }
+  article a, article :global(.pending) { margin-left: auto; font-weight: 750; }
+  article a { text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: 6px; }
   article a::after { content: ""; position: absolute; inset: 0; }
-  article:has(a:hover), article:focus-within { color: var(--persimmon-400); background: #ec7f2c0a; }
-  :global(html[data-os="mac"]:not([data-chip="intel"])) [data-platform="mac"] h2,
-  :global(html[data-os="windows"]) [data-platform="windows"] h2,
-  :global(html[data-os="linux"]) [data-platform="linux"] h2 { color: var(--persimmon-400); }
-  .resources { margin-top: clamp(6px, 1.5vw, 24px); display: flex; flex-wrap: wrap; gap: 2em; font-size: clamp(.75rem, 1.02vw, 1rem); color: var(--rambutan-400); }
+  article:has(a:hover), article:focus-within { background: var(--sky-tint); }
+  article a:focus-visible { outline: 0; }
+  article:has(a:focus-visible) { outline: 3px solid var(--sky-ink); outline-offset: -3px; }
+  /* The visitor's own computer. */
+  :global(html[data-os="mac"]:not([data-chip="intel"])) [data-platform="mac"],
+  :global(html[data-os="windows"]) [data-platform="windows"],
+  :global(html[data-os="linux"]) [data-platform="linux"] { background: var(--persimmon); color: var(--ink); border-color: var(--ink); }
+  :global(html[data-os="mac"]:not([data-chip="intel"])) [data-platform="mac"]:has(a:hover),
+  :global(html[data-os="windows"]) [data-platform="windows"]:has(a:hover),
+  :global(html[data-os="linux"]) [data-platform="linux"]:has(a:hover) { background: var(--persimmon-lit); }
+  .resources { margin-top: clamp(4px, 1.6svh, 16px); display: flex; flex-wrap: wrap; gap: 0 28px; font-size: .9375rem; font-weight: 650; }
   .resources a { display: inline-flex; align-items: center; min-height: 44px; text-decoration: none; }
-  .resources a:hover { color: var(--persimmon-400); }
-  #source { display: none; padding: 24px; border: 1px solid #504238; border-radius: var(--lychee); margin-top: 1rem; background: var(--longan-900); text-align: left; --source-command-bg: var(--longan-950); }
+  .resources a:hover { text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: 6px; }
+  #source { display: none; padding: 24px; margin-top: 1rem; border: 0; background: var(--longan-900); color: var(--paper); text-align: left; clip-path: var(--cut); --source-command-bg: var(--longan-950); }
   #source:not([popover]):target { display: block; }
   #source:popover-open { display: block; }
   #source[popover] { width: min(92vw, 560px); margin: auto; max-height: 90dvh; }
-  #source::backdrop { background: #0d0a08d9; }
-  #source p { color: var(--rambutan-400); font-size: .875rem; }
-  .close { float: right; font-size: 20px; }
+  #source::backdrop { background: #15110dc4; }
+  #source h2 { font: 700 1.5rem/1.2 var(--xenon); letter-spacing: -.03em; }
+  #source p { color: var(--rambutan-300); font-size: .9375rem; }
+  #source :focus-visible { outline-color: var(--persimmon-lit); }
+  .close { float: right; font-size: .875rem; }
   @media (max-aspect-ratio: 1/1), (max-width: 759px) and (min-height: 501px), (max-width: 479px) {
-    h1 { font-size: clamp(1.6rem, 8.6vw, 3rem); margin-bottom: clamp(12px, 2.6svh, 28px); }
-    #platforms { width: min(100%, 460px); margin: auto; }
-    article { padding: clamp(7px, 1.55svh, 17px) 4px; }
-    .resources { justify-content: center; gap: 1.6em; }
+    .get { width: auto; }
+    h1 { font-size: min(9.4vw, 6svh, 4rem); margin-bottom: clamp(8px, 1.8svh, 24px); }
+    #platforms { max-width: 460px; margin: auto; text-align: left; }
+    article { padding: clamp(6px, 1.1svh, 14px) 12px; }
+    .resources { justify-content: center; }
   }
-  @media (max-height: 600px) {
-    article { padding-block: 6px; }
-    h1 { margin-bottom: 10px; }
-    .resources { margin-top: 0; }
+  @media (max-width: 359px) {
+    small { font-size: .6875rem; }
+    .resources { gap: 0 14px; font-size: .8125rem; }
   }
-  @media (orientation: landscape) and (min-width: 480px) and (max-height: 500px) {
-    #platforms { width: 100%; }
-    article { padding-block: clamp(1px, 5svh - 11px, 4px); gap: 8px; }
+  @media (orientation: landscape) and (max-height: 500px) {
+    .get { width: 46vw; }
+    h1 { font-size: min(4.6vw, 9svh); margin-bottom: 6px; }
+    article { padding-block: 5px; gap: 10px; }
+    article :global(.icon) { width: 20px; }
     h2 { font-size: .875rem; }
-    small { margin-top: 0; font-size: .625rem; }
-    .resources { gap: 1.3em; font-size: .6875rem; }
+    small { margin-top: 0; font-size: .6875rem; }
+    .resources { margin: 0; font-size: .75rem; }
     .resources a { min-height: 34px; }
   }
 </style>

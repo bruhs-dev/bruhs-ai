@@ -1,6 +1,5 @@
 ---
 import "../styles/site.css";
-import Landscape from "../components/Landscape.astro";
 import NavBar from "../components/NavBar.astro";
 
 interface Props {
@@ -10,8 +9,6 @@ interface Props {
   path: string;
   ogTitle?: string;
   ogDescription?: string;
-  /** Font files to preload, by Monaspace family name, e.g. "Krypton". */
-  fonts?: readonly string[];
   noIndex?: boolean;
 }
 
@@ -21,13 +18,13 @@ const {
   path,
   ogTitle = title,
   ogDescription = description,
-  fonts = ["Neon"],
   noIndex = false,
 } = Astro.props;
+/** Home and Download are one screen of the house. The rest are read from the lawn down. */
 const reading = path !== "/" && path !== "/download";
 const canonical = new URL(path, "https://bruhs.ai").href;
-const socialImage = "https://bruhs.ai/og.png?v=sundown-3";
-const socialAlt = "bruhs.ai — Your digital brain. The golden bruhs mascot floats over a dithered mountain lake at sunset.";
+const socialImage = "https://bruhs.ai/og.png?v=house-1";
+const socialAlt = "bruhs.ai. Your digital brain. The yellow Bruh as a pixel-art house, cut open: a library, agents at their monitors, a meeting, a task board and a safe.";
 ---
 
 <!doctype html>
@@ -38,8 +35,7 @@ const socialAlt = "bruhs.ai — Your digital brain. The golden bruhs mascot floa
     <title>{title}</title>
     <meta name="description" content={description} />
     {noIndex && <meta name="robots" content="noindex" />}
-    {!reading && <meta name="theme-color" media="(orientation: portrait) and (pointer: coarse)" content="#321d15" />}
-    <meta name="theme-color" content="#151310" />
+    <meta name="theme-color" content="#7db0ff" />
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
@@ -61,17 +57,21 @@ const socialAlt = "bruhs.ai — Your digital brain. The golden bruhs mascot floa
     <meta name="twitter:image:alt" content={socialAlt} />
     <link rel="icon" href="/apple-touch-icon.png?v=3" sizes="180x180" type="image/png" />
     <link rel="icon" href="/favicon.svg?v=4" sizes="any" type="image/svg+xml" />
-    {/* Sets <html data-os> before the first paint: see public/os.js. */}
+    {/* Set <html data-os> and <html data-time> before the first paint: see public/os.js and public/when.js. */}
     <script is:inline src="/os.js"></script>
+    <script is:inline src="/when.js"></script>
     <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png?v=3" />
-    {fonts.map((font) => <link rel="preload" href={`/fonts/Monaspace${font}Variable.woff2`} as="font" type="font/woff2" crossorigin />)}
+    {["Neon", "Xenon"].map((font) => <link rel="preload" href={`/fonts/Monaspace${font}Variable.woff2`} as="font" type="font/woff2" crossorigin />)}
   </head>
   <body class:list={[{ reading }]}>
     <a class="skip" href="#main">Skip to content</a>
+    {reading && <canvas class="meadow" aria-hidden="true"></canvas>}
+    <slot name="scene" />
+    {/* Safari colors its bottom bar like whatever is fixed there, but it can't see into a canvas. The top one goes by the bar in NavBar.astro. */}
+    {!reading && <div class="edge" aria-hidden="true"></div>}
 
     <NavBar path={path} />
 
-    {reading && <Landscape compact />}
     <slot />
 
     <footer>
@@ -81,85 +81,36 @@ const socialAlt = "bruhs.ai — Your digital brain. The golden bruhs mascot floa
   </body>
 </html>
 
+<script>
+  // Only the reading pages have a meadow to dig under.
+  if (document.querySelector(".meadow")) import("../scripts/dig.ts");
+</script>
+
 <style>
   footer {
     position: relative;
     display: flex;
     align-items: center;
-    gap: 2em;
-    min-height: clamp(44px, 7svh, 90px);
+    gap: 28px;
+    min-height: 56px;
     padding-inline: var(--inset);
-    padding-bottom: env(safe-area-inset-bottom);
-  }
-  /* Only the longer reading pages need a separate shoreline. */
-  footer::before {
-    position: absolute;
-    z-index: -1;
-    pointer-events: none;
-    inset: auto 0 0;
-    background: url("/sundown/shore.webp") center bottom / 100% 100% no-repeat;
+    padding-bottom: calc(env(safe-area-inset-bottom) + clamp(4px, 1.6svh, 18px));
+    color: var(--ground-ink);
   }
   footer a {
     display: inline-flex;
     align-items: center;
     min-height: 44px;
+    font-size: .875rem;
+    font-weight: 650;
     text-decoration: none;
-    color: var(--rambutan-300);
-    font-size: clamp(.75rem, 1vw, 1rem);
-    text-shadow: 0 1px 3px #110f0e;
   }
-  footer a[aria-current], footer a:hover { color: var(--persimmon-400); }
-  :global(.reading) footer::before {
-    content: "";
-    height: min(12vw, 19svh, 180px);
-    mask-image: linear-gradient(90deg, black, #0003 7%, #0003 max(27%, 17rem), black 40%);
-  }
-
+  footer a[aria-current], footer a:hover { text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: 6px; }
   @media (max-aspect-ratio: 1/1), (max-width: 759px) and (min-height: 501px), (max-width: 479px) {
-    /* Place one link on each bank, leaving the reflection visible between them. */
-    footer {
-      display: grid;
-      grid-template-columns: repeat(2, minmax(0, 1fr));
-      gap: 16%;
-      min-height: 44px;
-    }
-    footer a:first-child { justify-self: end; }
-    footer a:last-child { justify-self: start; }
-    /* Leave the center of the reflected light open between the links. */
-    :global(.sundown) + footer { gap: 28%; }
-    :global(.sundown) + footer::before {
-      content: "";
-      top: -32px;
-      background: linear-gradient(90deg, #110f0ed9 35%, transparent 45% 55%, #110f0ed9 65%);
-      mask-image: linear-gradient(transparent, black 55%);
-    }
-    :global(.reading) footer::before {
-      height: calc(96px + env(safe-area-inset-bottom));
-      background-image: url("/sundown/shore-small.webp");
-      mask-image: linear-gradient(90deg, black 9%, #0004 16% 42%, black 46% 54%, #0004 58% 84%, black 91%),
-        var(--shore-fade, linear-gradient(black, black));
-      mask-composite: intersect;
-    }
+    footer { justify-content: center; }
   }
-  @media (display-mode: browser) and (pointer: coarse) and (orientation: portrait) {
-    /* Safari samples a sticky footer for the address bar tint. Leave its
-       insets auto so the footer stays at the end of longer pages. */
-    footer {
-      position: sticky;
-      background-color: var(--sundown-tint);
-      background-image: linear-gradient(to top, var(--sundown-edge));
-      /* Fade the bright reflection earlier than the trees on either bank. */
-      --shore-fade:
-        radial-gradient(ellipse 28% 44px at 50% 100%, transparent 8%, #0002 32%, #000a 70%, black),
-        linear-gradient(to top, transparent 1px, #0005 5px, #000b 10px, #000f 18px, black 25px);
-    }
-    footer a { position: relative; bottom: 5px; }
-    :global(.sundown) + footer {
-      background: linear-gradient(to top, var(--sundown-tint) 1px, #321d15a6 10px, transparent 85%);
-    }
-    :global(.sundown) + footer::before { mask-image: linear-gradient(transparent, black 55%, black 80%, transparent); }
-  }
-  @media (orientation: landscape) and (min-width: 480px) and (max-height: 500px) {
-    footer, footer a { min-height: 34px; }
+  @media (orientation: landscape) and (max-height: 500px) {
+    footer { min-height: 34px; padding-bottom: env(safe-area-inset-bottom); }
+    footer a { min-height: 34px; }
   }
 </style>

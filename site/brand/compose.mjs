@@ -1,33 +1,28 @@
-// Assemble local, still versions of the site's scene for headless Chrome.
+// Assemble local, still versions of the site's art for headless Chrome. The site's own modules draw it,
+// bundled because Chrome won't import from a file.
 import { readFileSync, writeFileSync } from "node:fs";
-import { stripTypeScriptTypes } from "node:module";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { build } from "vite";
 
-const read = (path) => readFileSync(new URL(path, import.meta.url), "utf8");
-const mark = read("../src/components/SundownMark.astro");
-const scripts = ["scenery", "mascot"].map((name) =>
-  stripTypeScriptTypes(read(`../src/scripts/${name}.ts`)),
-);
-
-for (const name of ["wide", "vertical"]) {
-  writeFileSync(join(process.argv[2], `${name}.html`), `<!doctype html>
-<body style="margin:0">
-<script type="module">
-${read("panorama.js")}
-document.body.append(panorama(${name === "vertical"}));
-document.title = "ready";
-</script>`);
+const here = (path) => new URL(path, import.meta.url);
+async function bundle(name) {
+  const [made] = await build({
+    configFile: false,
+    logLevel: "warn",
+    build: { write: false, target: "esnext", lib: { entry: fileURLToPath(here(`${name}.ts`)), formats: ["es"], fileName: name } },
+  });
+  return made.output[0].code;
 }
-
-for (const name of ["og", "dmg", "windows"]) {
-  const template = read(`${name}.html`).replace("<!-- mark -->", mark);
+const [og, installers] = await Promise.all([bundle("og"), bundle("installers")]);
+for (const [name, script] of [["og", og], ["dmg", installers], ["windows", installers]]) {
   writeFileSync(join(process.argv[2], `${name}.html`), `<!doctype html>
 <meta charset="utf-8">
-<base href="${new URL(".", import.meta.url)}">
-<link rel="stylesheet" href="scene.css">
-${template}
+<base href="${here(".")}">
+<link rel="stylesheet" href="art.css">
+<body data-art="${name}">
+${readFileSync(here(`${name}.html`), "utf8")}
 <script type="module">
-${scripts.join("\n")}
-${read("scene.js")}
+${script}
 </script>`);
 }

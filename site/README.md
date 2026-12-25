@@ -12,35 +12,57 @@ npm test           # builds dist/, then runs the site tests
 npm run typecheck
 ```
 
-All pages use the same navigation, footer and `src/components/Landscape.astro`.
-The landing and download pages use the full scene. Changelog, Privacy and the
-shared prompt page keep the scene beside the title so longer text stays clear.
-The sky, water and trees in `src/scripts/scenery.ts` animate over the prints in
-`public/sundown/`. On desktop the header mark and larger head follow the
-pointer using `src/scripts/mascot.ts`. Reduced motion freezes both layers.
+## The picture
+
+Every page is drawn in pixels on a low-resolution canvas that the browser
+scales up. `src/pixel/` holds the art, and one script per kind of page puts it
+together:
+
+| Page | Script | What it draws |
+| --- | --- | --- |
+| Home | `src/scripts/home.ts` | The Bruh as a house, cut open. Its rooms answer sample questions. |
+| Download | `src/scripts/yard.ts` | The same house closed, with a crate for each system. |
+| Changelog, Privacy, prompt | `src/scripts/dig.ts` | A lawn, and what's under it. Changelog goes a layer deeper with each release. |
+
+`src/scripts/nav.ts` runs the bar, its day and night button and the mark's hat.
+
+The scenery goes by the visitor's own clock and calendar
+(`src/pixel/calendar.ts`): day and night, the season (turned round in southern
+time zones), the phase of the moon, the time on the wall clock, and decorations
+for Halloween (October 29 to 31), Christmas (December 20 to 26), New Year
+(December 31 and January 1), Lunar New Year (its eve to its third day) and
+Valentine's Day. `public/when.js` picks day or night before the first paint, and
+the button's choice lasts until the tab closes. Look at another time with
+`?date=2026-10-31` and `?time=night`; Home also takes `?room=notes` and `?ask=0`.
+
+Reduced motion stops all of it and shows answers at once. Home and Download fit
+the window without scrolling, so check short windows and phones on their side
+when the words change.
+
+The art began as a copy of Longidude's in the bruhs repo
+(`apps/longidude/src/world`), because Vercel builds only this repository.
+Changes there don't arrive here by themselves.
 
 ## Brand assets
 
-The header uses the inline SVG in `src/components/SundownMark.astro` on
-phones and tablets, and as the fallback for the animated desktop mark.
-The favicon and Apple touch icon both use the 640-dot B Clean launcher
-artwork from `packaging/icons/master.svg`.
-See the repository's contributing guide for native exports.
+The header mark is the little Bruh from the scenery, drawn as an SVG at build
+time by `src/components/PixelMark.astro`. The favicon and Apple touch icon keep
+the 640-dot B Clean launcher artwork from `packaging/icons/master.svg`, so they
+match the installed app. See the repository's contributing guide for native
+exports.
 
 ```
 node brand/logo.mjs             # site logo and desktop bruhs.svg
 brand/render.sh --icons-only    # favicon.svg and apple-touch-icon.png, requires librsvg
-brand/render.sh --art-only      # Sundown panorama, social card and installer backgrounds
+brand/render.sh --art-only      # social card and installer backgrounds
 brand/render.sh                 # both icons and artwork
 ```
 
 The artwork uses Node, Chrome and ImageMagick. Set `CHROME` to the browser
-executable outside the default macOS install. `brand/panorama.js` paints
-the sky, ridges, shore and reflections into two full-screen prints in
-`public/sundown/`. Home and Download use `wide.webp` or `vertical.webp`.
-The installer templates keep their separate crop in `portrait.webp`.
-Regenerate the prints, `public/og.png`, the Finder background and the NSIS
-sidebar together when the scene changes.
+executable outside the default macOS install. `brand/og.ts` draws the social
+card and `brand/installers.ts` the Finder window and the Windows finish page,
+with the site's own art. Raise the `?v=` on `og.png` in `src/layouts/Base.astro`
+when the card changes, because apps keep old ones.
 
 ## Deploys
 
