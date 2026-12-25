@@ -77,10 +77,9 @@ fn panel_turn_diff_card_heading_keeps_the_desktop_gaps_and_faces() {
         let at = title + space;
         assert_eq!(&body[at..=at], " ");
         assert!(body[at + 1..].starts_with(before));
-        // Argon advances 0.62 of its size, so 10 points leave the desktop's 6-point gap.
         assert!(
             style(at).font == app && style(at).size == 10,
-            "the gap before {before} is a full letter wide"
+            "a 10-point space advances the 6 points the desktop leaves before {before}"
         );
         assert!(style(at + 1).font == small.font && style(at + 1).size == small.size);
     }

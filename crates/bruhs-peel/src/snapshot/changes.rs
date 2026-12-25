@@ -33,9 +33,7 @@ const CARD_BUTTON_ICON: u16 = 12;
 const CARD_BUTTON_RADIUS: u16 = 8;
 const CARD_BUTTON_PADDING: u16 = 11;
 const CARD_ICON_GAP: u16 = 6;
-/// The app font advances 0.62 of its size, so a space this size leaves the
-/// desktop's 6 points between the heading's title and counts.
-const CARD_GAP_SIZE: u16 = 10;
+const SPACE_SIZE_FOR_SIX_POINT_GAP: u16 = 10;
 
 pub(super) type Links = Rc<[TextAction<Action>]>;
 
@@ -393,7 +391,7 @@ impl Look {
         Self {
             title: tinted(base, tone(0)),
             gap: TextStyle {
-                size: CARD_GAP_SIZE,
+                size: SPACE_SIZE_FOR_SIX_POINT_GAP,
                 ..interface
             },
             file,

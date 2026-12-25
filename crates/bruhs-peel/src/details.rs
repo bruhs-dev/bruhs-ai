@@ -96,20 +96,17 @@ impl Layout {
     }
 }
 
-/// Space under the last message. On the Mac it scrolls with the transcript, so
-/// messages pass right above the composer as they pass under the header.
-pub(super) const BELOW: u16 = if cfg!(target_os = "macos") { 8 } else { 0 };
+pub(super) const SCROLLING_SPACE_BELOW_MESSAGES: u16 =
+    if cfg!(target_os = "macos") { 8 } else { 0 };
 
-/// The transcript and what follows it, 8 points apart. The transcript already
-/// ends in [`BELOW`] on the Mac, so the next view touches it there.
 pub(super) fn stack_under_transcript(views: Vec<View<Action>>) -> View<Action> {
-    if BELOW == 0 {
+    if SCROLLING_SPACE_BELOW_MESSAGES == 0 {
         return column(views).center_items();
     }
     let mut stack = Vec::with_capacity(views.len() * 2);
     for (at, view) in views.into_iter().enumerate() {
         if at > 1 {
-            stack.push(spacer().height(BELOW));
+            stack.push(spacer().height(SCROLLING_SPACE_BELOW_MESSAGES));
         }
         stack.push(view);
     }

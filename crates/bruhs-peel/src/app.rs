@@ -664,7 +664,7 @@ impl App for Sidebar {
             let rest = if pane_review || answering {
                 0
             } else {
-                details::BELOW
+                details::SCROLLING_SPACE_BELOW_MESSAGES
             };
             let transcript = match progress {
                 Some((footer, height)) => {
