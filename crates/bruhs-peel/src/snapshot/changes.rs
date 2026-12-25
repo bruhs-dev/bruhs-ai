@@ -33,6 +33,9 @@ const CARD_BUTTON_ICON: u16 = 12;
 const CARD_BUTTON_RADIUS: u16 = 8;
 const CARD_BUTTON_PADDING: u16 = 11;
 const CARD_ICON_GAP: u16 = 6;
+/// The app font advances 0.62 of its size, so a space this size leaves the
+/// desktop's 6 points between the heading's title and counts.
+const CARD_GAP_SIZE: u16 = 10;
 
 pub(super) type Links = Rc<[TextAction<Action>]>;
 
@@ -235,9 +238,12 @@ impl Change {
             ..appearance::small_label()
         };
         let look = Look::new(base, theme.body.foreground);
-        let counts = |text: &mut TextBuffer, style, gap: &str, plus: usize, minus: usize| {
-            text.push_styled(&format!("{gap}+{plus}"), tinted(style, look.added));
-            text.push_styled(&format!(" −{minus}"), tinted(style, look.removed));
+        let counts = |text: &mut TextBuffer, style, gap: (&str, TextStyle), plus, minus| {
+            let (lead, space) = gap;
+            text.push_styled(lead, space);
+            text.push_styled(&format!("+{plus}"), tinted(style, look.added));
+            text.push_styled(" ", space);
+            text.push_styled(&format!("−{minus}"), tinted(style, look.removed));
         };
         let title_gap = if ICONS_DRAWN { " " } else { "  " };
         let margin = if ICONS_DRAWN { "" } else { "  " };
@@ -279,9 +285,9 @@ impl Change {
         counts(
             text,
             base,
-            title_gap,
-            files.iter().map(|f| f.additions).sum(),
-            files.iter().map(|f| f.deletions).sum(),
+            (title_gap, look.gap),
+            files.iter().map(|f| f.additions).sum::<usize>(),
+            files.iter().map(|f| f.deletions).sum::<usize>(),
         );
         let mut fold = link(text, start, title, action(CardAction::Fold));
         fold.expanded = Some(open);
@@ -319,7 +325,8 @@ impl Change {
                 let split = path.rfind('/').map_or(0, |i| i + 1);
                 text.push_styled(&path[..split], look.file);
                 text.push_styled(&path[split..], look.name);
-                counts(text, look.file, mark_gap, file.additions, file.deletions);
+                let gap = (mark_gap, look.file);
+                counts(text, look.file, gap, file.additions, file.deletions);
                 actions.push(link(text, at, format!("Open diff for {path}"), review()));
             }
             if folds {
@@ -344,6 +351,7 @@ impl Change {
 
 struct Look {
     title: TextStyle,
+    gap: TextStyle,
     file: TextStyle,
     name: TextStyle,
     action: TextStyle,
@@ -362,6 +370,7 @@ impl Look {
             };
             return Self {
                 title: primary,
+                gap: base,
                 file: base,
                 name: primary,
                 action: primary,
@@ -377,12 +386,20 @@ impl Look {
             font: prose.body.font,
             ..base
         };
+        let interface = TextStyle {
+            font: appearance::theme().body.font,
+            ..base
+        };
         Self {
             title: tinted(base, tone(0)),
+            gap: TextStyle {
+                size: CARD_GAP_SIZE,
+                ..interface
+            },
             file,
             name: tinted(file, tone(0)),
             action: tinted(base, tone(2)),
-            more: tinted(file, tone(2)),
+            more: tinted(interface, tone(2)),
             added: added_mark(),
             removed: appearance::danger_menu(),
             quiet: tone(4),

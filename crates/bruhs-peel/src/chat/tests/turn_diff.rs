@@ -1407,7 +1407,7 @@ fn panel_turn_diff_card_columns_and_fold_state_match_the_desktop_card() {
     assert_eq!(more.first_line_inset, Some(22));
     assert_eq!(file.marker_gap, Some(13));
     let prose = crate::appearance::transcript().body.font;
-    for label in ["M\t", "src/", "file-0.rs", "Show 1 more"] {
+    for label in ["M\t", "src/", "file-0.rs"] {
         assert!(
             run(label).style.font == prose,
             "{label} uses the title's face"
