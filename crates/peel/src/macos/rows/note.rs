@@ -7,9 +7,7 @@ pub(super) fn shows_dot(item: &Item, available: f64) -> bool {
     item.status.is_some() && item.trailing.is_some() && !item.switch && available >= 64.
 }
 
-/// Widths of the title's label and of the note or status dot after it, in a row
-/// with `available` points for both.
-pub(super) fn columns(item: &Item, available: f64, font: TextStyle) -> (f64, f64) {
+pub(super) fn title_and_note_widths(item: &Item, available: f64, font: TextStyle) -> (f64, f64) {
     let Some(note) = &item.trailing else {
         return (available, 0.);
     };
@@ -23,8 +21,6 @@ pub(super) fn columns(item: &Item, available: f64, font: TextStyle) -> (f64, f64
         };
         (style::text_width(note, font).ceil() + 2. * LABEL_INSET).min(most)
     };
-    // A note's label holds an inset on both sides of its text; a dot's width
-    // already holds the gap.
     let title = if shows_dot(item, available) {
         available - width
     } else {

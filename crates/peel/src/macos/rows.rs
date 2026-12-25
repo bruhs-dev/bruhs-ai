@@ -6,7 +6,7 @@ mod table_row;
 pub(super) mod tooltip;
 
 use super::{style, Target};
-use note::{columns, shows_dot};
+use note::{shows_dot, title_and_note_widths};
 use objc2::{rc::Retained, DefinedClass, MainThreadOnly};
 use objc2_app_kit::*;
 use objc2_foundation::{ns_string, NSPoint, NSRect, NSSize, NSString};
@@ -169,7 +169,7 @@ impl super::Mounted {
             - trailing(item, styled)
             - suffix)
             .max(0.);
-        let (title, _) = columns(item, available, self.target.note_font());
+        let (title, _) = title_and_note_widths(item, available, self.target.note_font());
         let row = isize::try_from(index).ok()?;
         let note_text = item
             .trailing
@@ -286,7 +286,8 @@ impl Target {
                     || narrow < f64::from(item.footer_max) + 2. * LABEL_INSET + ROW_GAP);
             footer_changes
                 || narrow < 64.
-                || columns(item, old, font).1 != columns(item, new, font).1
+                || title_and_note_widths(item, old, font).1
+                    != title_and_note_widths(item, new, font).1
         });
     }
 

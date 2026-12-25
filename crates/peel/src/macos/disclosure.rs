@@ -53,22 +53,18 @@ fn header_box(style: DisclosureStyle, width: f64, height: f64, spacing: f64) -> 
     )
 }
 
-/// The label and the note of a section header.
 fn header_label(mtm: MainThreadMarker) -> Retained<NSTextField> {
     let label = NSTextField::labelWithString(&NSString::new(), mtm);
-    // Single-line mode lowers a font that leaves space between lines.
     label.setMaximumNumberOfLines(1);
     label.setLineBreakMode(NSLineBreakMode::ByTruncatingTail);
     label.setAccessibilityElement(false);
     label
 }
 
-/// Top of a label whose line of `font` sits in the middle of `frame`.
-fn label_top(font: &NSFont, frame: NSRect, scale: f64) -> f64 {
-    // A label draws its first baseline this far below its top.
-    let ascent = font.ascender().round();
+fn centered_label_top(font: &NSFont, frame: NSRect, scale: f64) -> f64 {
+    let label_baseline = font.ascender().round();
     let baseline = style::centered_baseline(font, frame.size.height, scale);
-    frame.origin.y + frame.size.height - baseline + ascent
+    frame.origin.y + frame.size.height - baseline + label_baseline
 }
 
 pub(super) fn stroke_ring(style: DisclosureStyle, bounds: NSRect) {
@@ -153,7 +149,7 @@ impl Target {
         let icon_x = frame.origin.x + frame.size.width - inset - icon;
         let line = 20_f64.min(frame.size.height);
         let middle = frame.origin.y + frame.size.height / 2.;
-        let label_top = label_top(&font, frame, style::scale(table));
+        let label_top = centered_label_top(&font, frame, style::scale(table));
         let leading = views
             .objectAtIndex(LEADING)
             .downcast::<NSImageView>()

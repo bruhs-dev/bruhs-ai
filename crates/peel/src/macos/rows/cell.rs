@@ -152,7 +152,7 @@ impl Target {
             .map(|theme| theme.body)
             .unwrap_or_default();
         let detail = state.theme.get().map_or(body, |theme| theme.secondary);
-        let (title_width, note_width) = columns(item, available, detail);
+        let (title_width, note_width) = title_and_note_widths(item, available, detail);
         let set_image = |idx, icon: Option<&crate::SvgIcon>, x, center, size, gap| {
             let view = fields
                 .objectAtIndex(idx)
