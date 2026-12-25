@@ -132,3 +132,11 @@ fn spacing_moves_a_button_image_away_from_the_title_below_it() {
         );
     }
 }
+
+#[test]
+fn short_labels_start_where_a_box_of_whole_points_does() {
+    let left = super::before(100., 7.25);
+    assert!((left - 92.).abs() < 0.001, "a count starts at {left}");
+    let left = super::centered(14., 9.6);
+    assert!((left - 2.).abs() < 0.001, "a monogram starts at {left}");
+}

@@ -146,13 +146,13 @@ impl Target {
         if reserved > 0. {
             self.inline_buttons(&cell, &rows, item, CONTROLS, start, leading + available);
         }
-        let note_width = trailing_width(item, available);
         let body = state
             .theme
             .get()
             .map(|theme| theme.body)
             .unwrap_or_default();
         let detail = state.theme.get().map_or(body, |theme| theme.secondary);
+        let (title_width, note_width) = columns(item, available, detail);
         let set_image = |idx, icon: Option<&crate::SvgIcon>, x, center, size, gap| {
             let view = fields
                 .objectAtIndex(idx)
@@ -216,7 +216,7 @@ impl Target {
             }
             label.setStringValue(&NSString::from_str(text));
             let (x, w) = match idx {
-                0 if note_width > 0. => (leading, (available - note_width - 2.).max(0.)),
+                0 => (leading, title_width),
                 1 => (detail_x + left, (available - left - right).max(0.)),
                 2 => (leading + available - note_width, note_width),
                 _ => (leading, available),

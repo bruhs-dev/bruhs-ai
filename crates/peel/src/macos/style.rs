@@ -1,5 +1,6 @@
 mod baseline;
 mod mark;
+mod place;
 use crate::{Font, Rgb, TextStyle};
 pub(super) use baseline::{centered_baseline, line, scale};
 pub(super) use mark::mark;
@@ -7,6 +8,7 @@ use objc2::rc::Retained;
 use objc2_app_kit::{NSColor, NSFont, NSFontDescriptor};
 use objc2_core_foundation::CFData;
 use objc2_core_text::CTFontManagerCreateFontDescriptorFromData;
+pub(super) use place::{before, centered, text_width};
 use std::{cell::RefCell, collections::HashMap};
 
 thread_local! {
