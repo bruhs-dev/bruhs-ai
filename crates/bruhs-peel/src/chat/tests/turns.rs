@@ -365,15 +365,15 @@ fn live_rows_clear_the_answer_and_status_by_the_same_gaps_as_the_reference() {
         *footer_height
     };
     send(&mut ui, "Question");
-    assert_eq!(footer(&ui), 58, "pending");
+    assert_eq!(footer(&ui), 66, "pending");
     deliver(&mut ui, &log, Event::Thinking("First.\nSecond.".into()));
     assert_eq!(row(&ui, "Thinking").after, 7);
     deliver(&mut ui, &log, Event::Text("Beginning 🍊".into()));
     assert_eq!(row(&ui, "Thought process").after, 9, "answer padding");
-    assert_eq!(footer(&ui), 42, "status after prose");
+    assert_eq!(footer(&ui), 50, "status after prose");
     deliver(&mut ui, &log, tool("one", "ls"));
     assert_eq!(row(&ui, "Running ls").before, 11, "tool after prose");
-    assert_eq!(footer(&ui), 45, "status after a tool");
+    assert_eq!(footer(&ui), 53, "status after a tool");
     deliver(
         &mut ui,
         &log,
@@ -381,7 +381,7 @@ fn live_rows_clear_the_answer_and_status_by_the_same_gaps_as_the_reference() {
     );
     assert_eq!(row(&ui, "Running ls").before, 22, "tool after a code panel");
     deliver(&mut ui, &log, tool("two", "pwd"));
-    assert_eq!(footer(&ui), 45, "status after grouped tools");
+    assert_eq!(footer(&ui), 53, "status after grouped tools");
     assert_eq!(row(&ui, "Ran 2 commands").before, 22);
     assert_eq!(row(&ui, "Ran 2 commands").after, 5);
     let pitch = |label: &str| {
@@ -396,10 +396,45 @@ fn live_rows_clear_the_answer_and_status_by_the_same_gaps_as_the_reference() {
         .text()
         .ends_with("\nDone.\nRan 2 commands\nRunning ls\nRunning pwd"));
     deliver(&mut ui, &log, Event::Done);
-    assert_eq!(footer(&ui), 0);
+    assert_eq!(footer(&ui), 8, "space above the composer");
     assert_eq!(
         row(&ui, "Ran 2 commands").after,
         13,
         "answer after closed work"
     );
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn scrolled_messages_reach_the_composer_and_what_sits_above_it() {
+    let (mut ui, log) = window();
+    let check = |ui: &Session<_>, label: &str| {
+        let reply = ui.node("reply").expect("transcript").bounds;
+        let composer = ui
+            .backgrounds()
+            .iter()
+            .find(|b| b.radius == bruhs_ui::tokens::CHAT_COMPOSER_RADIUS)
+            .expect("composer")
+            .bounds;
+        let top = ui
+            .node("notice")
+            .map_or(composer.y, |notice| notice.bounds.y);
+        let gap = top - reply.y - reply.height;
+        assert!(
+            (0. ..=1.).contains(&gap),
+            "{label}: messages are cut off {gap} points early"
+        );
+    };
+    send(&mut ui, "Question");
+    check(&ui, "pending");
+    deliver(&mut ui, &log, Event::Text("Answer 🍊".into()));
+    for width in [560., 680., 900., 1280.] {
+        ui.resize(width, 720.);
+        check(&ui, &format!("streaming at {width}"));
+    }
+    deliver(&mut ui, &log, Event::Done);
+    for width in [560., 680., 900., 1280.] {
+        ui.resize(width, 720.);
+        check(&ui, &format!("finished at {width}"));
+    }
 }
