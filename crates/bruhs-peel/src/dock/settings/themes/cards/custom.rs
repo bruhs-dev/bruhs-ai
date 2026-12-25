@@ -175,19 +175,22 @@ fn card(choices: &Choices, index: usize, width: u16, compact: bool) -> View<Acti
         let name = format!("Use {name} for {label} mode{}", selected(on));
         let (fill, style) = half_style(label, on, width, name);
         Some(
-            button(key, label, action(key, Kind::Use(Some(mode))))
-                .width(width)
-                .height(HALF)
-                .background(fill)
-                .corner_radius(6)
-                .control_style(ControlStyle {
-                    row_mark: Some(swatch(mode, colors)),
-                    ..style
-                }),
+            if shared(widths) {
+                button(key, label, action(key, Kind::Use(Some(mode))))
+            } else {
+                button(key, label, action(key, Kind::Use(Some(mode)))).width(width)
+            }
+            .height(HALF)
+            .background(fill)
+            .corner_radius(6)
+            .control_style(ControlStyle {
+                row_mark: Some(swatch(mode, colors)),
+                ..style
+            }),
         )
     });
     content.push(row(halves).gap(HALF_GAP).height(HALF));
-    let view = column(content).gap(if compact { 6 } else { 10 }).padding(8);
+    let view = column(content).gap(if compact { 6 } else { 8 }).padding(8);
     ringed(view.height(height(compact) - 2).background(fill))
 }
 

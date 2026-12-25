@@ -241,26 +241,6 @@ pub(super) fn framed(view: View<Action>, ring: Rgb, radius: u16) -> View<Action>
         .corner_radius(radius)
 }
 
-pub(super) fn ruled(rows: Vec<(View<Action>, u16)>) -> View<Action> {
-    let s = style();
-    let rows = rows
-        .into_iter()
-        .map(|(row, padding)| padded(row, padding))
-        .collect();
-    let (card, height) = card(rows, &s);
-    card.height(height)
-}
-
-pub(super) fn padded(view: View<Action>, padding: u16) -> (View<Action>, u16) {
-    let height = view.natural_height().to_u16_saturating();
-    let outer = height + 2 * padding;
-    let view = column([view.height(height)])
-        .gap(0)
-        .padding_xy(ROW_INSET, padding)
-        .height(outer);
-    (view, outer)
-}
-
 pub(super) fn disclosure(
     (key, title): (Key, &str),
     (open, name): (bool, &str),
@@ -299,10 +279,17 @@ pub(super) fn caret_button(
     })
 }
 
+pub(super) fn bright() -> TextStyle {
+    TextStyle {
+        foreground: Some(Rgb::from_hex(appearance::prose().palette.text[0])),
+        ..appearance::theme().body
+    }
+}
+
 pub(super) fn title(key: Key, value: &str) -> View<Action> {
     let style = TextStyle {
         font: appearance::medium(),
-        ..appearance::theme().body
+        ..bright()
     };
     text(key, value, style, 1)
 }

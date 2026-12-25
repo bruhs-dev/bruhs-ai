@@ -52,6 +52,8 @@ const ANSWER_LINE: u16 = 21;
 const PREVIEW_PADDING: u16 = 16;
 const BUBBLE_WIDTH: f64 = 250.;
 const ADVANCE: f64 = 0.62;
+const CARD_RADIUS: u16 = 6;
+pub(super) const FRAME_RADIUS: u16 = 8;
 const SCHEME_WIDTHS: [u16; 3] = [93, 85, 77];
 const SCHEME_WIDTH: u16 = 271;
 
@@ -63,8 +65,12 @@ pub(super) fn height(compact: bool) -> u16 {
     }
 }
 
+pub(super) fn ring() -> Rgb {
+    Rgb::from_hex(appearance::prose().palette.surface[2])
+}
+
 fn ringed(view: View<Action>) -> View<Action> {
-    parts::framed(view, keyboard::section_cards().ring, 8)
+    parts::framed(view, ring(), CARD_RADIUS)
 }
 
 fn heading(view: View<Action>, tools: Vec<View<Action>>) -> View<Action> {
@@ -78,7 +84,7 @@ fn heading_style(label: String) -> ControlStyle {
     ControlStyle {
         text: TextStyle {
             size: 14,
-            ..appearance::theme().body
+            ..parts::bright()
         },
         leading: true,
         accessibility_label: Some(label),
@@ -97,6 +103,10 @@ fn half_widths(card: u16, labels: [&str; 2]) -> [u16; 2] {
     [first, total - first]
 }
 
+fn shared(widths: [u16; 2]) -> bool {
+    widths[0] == (widths[0] + widths[1]) / 2
+}
+
 fn half_style(label: &str, selected: bool, width: u16, name: String) -> (Rgb, ControlStyle) {
     let theme = appearance::theme();
     let palette = appearance::prose().palette;
@@ -110,7 +120,7 @@ fn half_style(label: &str, selected: bool, width: u16, name: String) -> (Rgb, Co
     let style = ControlStyle {
         text: TextStyle {
             size: 12,
-            ..theme.body
+            ..parts::bright()
         },
         preserve_svg_color: true,
         svg_size: Some(MARK),
@@ -203,9 +213,13 @@ impl Card {
         let half = |mode, label: &str, selected, width| {
             let name = format!("Use {name} for {label} mode{}", state(selected));
             let (fill, style) = half_style(label, selected, width, name);
-            button(self.key(Some(mode)), label, choose(Some(mode)))
-                .width(width)
-                .height(HALF)
+            let half = button(self.key(Some(mode)), label, choose(Some(mode)));
+            let half = if shared(widths) {
+                half
+            } else {
+                half.width(width)
+            };
+            half.height(HALF)
                 .background(fill)
                 .corner_radius(6)
                 .control_style(ControlStyle {
@@ -243,7 +257,7 @@ pub(super) fn preview(width: f64) -> View<Action> {
     let bubble = label("theme-preview-question", QUESTION)
         .exact_height(PREVIEW_LINE * f64::from(lines))
         .control_style(ControlStyle {
-            text: theme.body,
+            text: parts::bright(),
             wrap_label: lines > 1,
             line_height: Some(PREVIEW_LINE),
             ..Default::default()
@@ -276,7 +290,7 @@ pub(super) fn preview(width: f64) -> View<Action> {
                 text: TextStyle {
                     font: appearance::medium(),
                     size: 14,
-                    ..theme.body
+                    ..parts::bright()
                 },
                 line_height: Some(ANSWER_LINE.into()),
                 ..Default::default()
@@ -358,7 +372,7 @@ impl Sidebar {
             .gap(CARD_GAP)
             .padding(LIBRARY_PADDING)
             .background(theme.surface)
-            .corner_radius(9)
+            .corner_radius(FRAME_RADIUS - 1)
     }
 
     pub(super) fn select_preset(

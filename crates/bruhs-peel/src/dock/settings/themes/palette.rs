@@ -113,7 +113,6 @@ fn dotted(width: u16, height: u16) -> View<Action> {
 }
 
 pub(super) fn add(width: u16, height: u16) -> View<Action> {
-    let theme = appearance::theme();
     let ink = Rgb::from_hex(appearance::prose().palette.text[2]);
     let tile = button(ADD, "Add theme", send(Event::New))
         .corner_radius(8)
@@ -127,19 +126,17 @@ pub(super) fn add(width: u16, height: u16) -> View<Action> {
             line_height: Some(ADD_TITLE_LINE),
             text: TextStyle {
                 size: 14,
-                ..theme.body
+                ..parts::bright()
             },
             ..Default::default()
         });
     peel::overlay(dotted(width, height), tile).height(height)
 }
 
-pub(in crate::dock::settings) fn manage() -> View<Action> {
-    row([button(MANAGE, "Manage themes", send(Event::Library))
-        .height(32)
-        .width(140)])
-    .gap(0)
-    .height(32)
+pub(in crate::dock::settings) fn manage(s: &parts::Style) -> (View<Action>, u16) {
+    let open = (send(Event::Library), true);
+    let style = bruhs_ui::controls::ButtonStyle::Outline;
+    parts::button_row(vec![parts::small(MANAGE, "Manage themes", open, style, s)])
 }
 
 pub(in crate::dock::settings) struct Editor {

@@ -1,5 +1,7 @@
 use super::*;
 
+const WIDTH_CHOICES: u16 = 390;
+
 fn lowered(crumb: View<Action>) -> View<Action> {
     column([spacer().height(CRUMB_DROP), crumb])
         .gap(0)
@@ -46,18 +48,17 @@ impl Sidebar {
         });
         let mut sections = Vec::new();
         if cfg!(target_os = "macos") {
-            let heading = parts::title("width-heading", "Chat width");
-            let widths = if width >= 500. {
-                row([heading, row(buttons).gap(4).width(390)])
-                    .gap(8)
-                    .center_items()
-                    .height(36)
-            } else {
-                column([heading, column(buttons).gap(4).height(116)])
-                    .gap(4)
-                    .height(148)
-            };
             let s = &parts::page_style(width);
+            let (widths, tall) = if parts::content(s) >= WIDTH_CHOICES {
+                (row(buttons).gap(4), 36)
+            } else {
+                (column(buttons).gap(4), 116)
+            };
+            let widths = parts::Setting::new(("width-heading", "width-detail"), "Chat width", "")
+                .view(Some(widths), (WIDTH_CHOICES, tall), s);
+            let mut choices = self.theme_defaults(s);
+            choices.push(themes::palette::manage(s));
+            choices.push(widths);
             let mut interface = vec![
                 self.contrast_row(s),
                 #[cfg(target_os = "macos")]
@@ -72,12 +73,8 @@ impl Sidebar {
                     parts::card(interface, s),
                     s,
                 ),
-                parts::unnamed(self.font_settings(width, s)),
-                sized(parts::ruled(vec![
-                    (self.theme_defaults(width - 32.), 12),
-                    (themes::palette::manage(), 12),
-                    (widths, 12),
-                ])),
+                parts::unnamed(self.font_settings(s)),
+                parts::unnamed(parts::card(choices, s)),
             ]);
         }
         sections.extend([

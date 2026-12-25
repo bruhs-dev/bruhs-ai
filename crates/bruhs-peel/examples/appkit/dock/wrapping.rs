@@ -162,7 +162,7 @@ fn browser(window: &NSWindow, folder: Option<&std::path::Path>) {
                 .expect("Color scheme label");
             super::super::fields::check_color(
                 &label.textColor().expect("label ink"),
-                rgb(palette.text[1]),
+                rgb(palette.text[0]),
                 "live theme label",
             );
             super::super::fields::check_color(

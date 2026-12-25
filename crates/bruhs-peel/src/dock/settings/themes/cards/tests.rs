@@ -171,8 +171,8 @@ fn settings_theme_buttons_keep_icons_beside_their_names_and_rows_centered() {
     else {
         panic!("Theme is a label")
     };
-    let theme = appearance::theme();
-    assert_eq!(style.text.foreground, theme.body.foreground);
+    let bright = Rgb::from_hex(appearance::prose().palette.text[0]);
+    assert_eq!(style.text.foreground, Some(bright));
     assert!(style.text.font == appearance::medium());
     let family = ui.node("theme-light-family").unwrap().control.name();
     assert!(!family.contains('·'), "{family}");
@@ -287,4 +287,124 @@ fn the_theme_choices_stay_beside_their_title_until_rows_stack() {
         let choice = ui.node("settings-scheme-system").unwrap().bounds;
         assert_eq!(choice.y >= title.y + title.height, stacked, "at {width}");
     }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn settings_theme_choices_use_the_same_rows_as_word_wrap() {
+    let mut ui = Session::with_scroll_areas(Sidebar::fixture(), 1280., 900.);
+    assert!(ui.shortcut(Shortcut::character(',', false, false), Some("draft")));
+    assert!(ui.input("settings-appearance", Input::Activate));
+    assert!(ui.input("appearance-advanced-fonts", Input::Activate));
+    for width in [1280., 1000., 920., 800., 700., 640., 480.] {
+        ui.resize(width, 900.);
+        let place = |key: &str| {
+            let bounds = ui
+                .node(key)
+                .unwrap_or_else(|| panic!("{key} at {width}"))
+                .bounds;
+            (bounds.x, bounds.width, bounds.height)
+        };
+        for (title, control) in [
+            ("theme-scheme-name", "theme-scheme"),
+            ("theme-light-label", "theme-light-family"),
+            ("theme-dark-label", "theme-dark-family"),
+            ("interface-label", "settings-font-interface"),
+            ("code-font-label", "settings-font-code"),
+        ] {
+            assert_eq!(
+                place(title).0,
+                place("wrap-heading").0,
+                "{title} is out of line at {width}"
+            );
+            assert_eq!(
+                place(control),
+                place("settings-word-wrap"),
+                "{control} is out of line at {width}"
+            );
+        }
+        assert_eq!(place("width-heading").0, place("wrap-heading").0);
+        let widths = ["width-comfortable", "width-wide", "width-full"].map(|key| {
+            let bounds = ui.node(key).unwrap().bounds;
+            assert!(
+                bounds.width >= 80. && bounds.height >= 36.,
+                "{key} at {width}"
+            );
+            bounds
+        });
+        assert!(widths[2].x + widths[2].width <= width, "at {width}");
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn settings_theme_modes_reach_the_edge_of_a_card_with_a_fractional_width() {
+    let mut ui = Session::with_scroll_areas(Sidebar::fixture(), 1280., 900.);
+    assert!(ui.shortcut(Shortcut::character(',', false, false), Some("draft")));
+    assert!(ui.input("settings-appearance", Input::Activate));
+    for width in [1280., 1100., 1000., 800., 700., 640.] {
+        ui.resize(width, 900.);
+        let right = |key: &str| {
+            let bounds = ui.node(key).unwrap().bounds;
+            bounds.x + bounds.width
+        };
+        for family in ["Bruhs", "Grove", "Ember"] {
+            let copy = right(&format!("settings-theme-copy-{family}"));
+            let dark = right(&format!("settings-theme-{family}-Dark"));
+            assert!(
+                (copy - dark).abs() < 0.01,
+                "{family} ends at {dark} inside {copy} at {width}"
+            );
+        }
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn settings_theme_names_and_frames_use_the_theme_library_colors() {
+    let mut ui = Session::with_scroll_areas(Sidebar::fixture(), 1280., 900.);
+    assert!(ui.shortcut(Shortcut::character(',', false, false), Some("draft")));
+    assert!(ui.input("settings-appearance", Input::Activate));
+    let palette = appearance::prose().palette;
+    let bright = Some(peel::Rgb::from_hex(palette.text[0]));
+    for key in [
+        "settings-theme-Bruhs",
+        "settings-theme-Grove-Light",
+        "settings-add-theme",
+        "theme-preview-question",
+        "theme-preview-speaker",
+    ] {
+        let (Control::Button {
+            style: Some(style), ..
+        }
+        | Control::Label {
+            style: Some(style), ..
+        }) = &ui.node(key).unwrap().control
+        else {
+            panic!("{key} is styled")
+        };
+        assert_eq!(style.text.foreground, bright, "{key} is dimmed");
+    }
+    let title = ui.node("settings-theme-Bruhs").unwrap().bounds;
+    let ring = peel::Rgb::from_hex(palette.surface[2]);
+    let frames = ui
+        .backgrounds()
+        .iter()
+        .filter(|fill| fill.color == ring && fill.bounds.contains(title.x, title.y))
+        .map(|fill| fill.radius)
+        .collect::<Vec<_>>();
+    assert_eq!(frames, [8, 6], "the library and card frames");
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn settings_custom_theme_cards_line_up_with_the_bundled_ones() {
+    let mut ui = open();
+    ui.resize(1280., 900.);
+    let top = |key: &str| ui.node(key).unwrap().bounds.y;
+    assert_eq!(
+        top("custom-light-0") - top("custom-theme-0"),
+        top("settings-theme-Iris-Light") - top("settings-theme-Iris"),
+        "the gap below a custom name"
+    );
 }
