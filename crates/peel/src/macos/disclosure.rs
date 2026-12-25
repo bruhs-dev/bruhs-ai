@@ -1,6 +1,6 @@
 use super::{rows::SCROLLER_INSET, send, style, Event, Target};
 use crate::{DisclosureStyle, Input, Item, Key};
-use objc2::{rc::Retained, DefinedClass, MainThreadOnly};
+use objc2::{rc::Retained, DefinedClass, MainThreadMarker, MainThreadOnly};
 use objc2_app_kit::*;
 use objc2_foundation::{ns_string, NSPoint, NSRect, NSSize, NSString};
 use std::cell::Cell;
@@ -53,6 +53,24 @@ fn header_box(style: DisclosureStyle, width: f64, height: f64, spacing: f64) -> 
     )
 }
 
+/// The label and the note of a section header.
+fn header_label(mtm: MainThreadMarker) -> Retained<NSTextField> {
+    let label = NSTextField::labelWithString(&NSString::new(), mtm);
+    // Single-line mode lowers a font that leaves space between lines.
+    label.setMaximumNumberOfLines(1);
+    label.setLineBreakMode(NSLineBreakMode::ByTruncatingTail);
+    label.setAccessibilityElement(false);
+    label
+}
+
+/// Top of a label whose line of `font` sits in the middle of `frame`.
+fn label_top(font: &NSFont, frame: NSRect, scale: f64) -> f64 {
+    // A label draws its first baseline this far below its top.
+    let ascent = font.ascender().round();
+    let baseline = style::centered_baseline(font, frame.size.height, scale);
+    frame.origin.y + frame.size.height - baseline + ascent
+}
+
 pub(super) fn stroke_ring(style: DisclosureStyle, bounds: NSRect) {
     let rect = NSRect::new(
         NSPoint::new(0.5, f64::from(style.top) + 0.5),
@@ -90,11 +108,7 @@ impl Target {
                 let cell: Retained<Header> =
                     unsafe { objc2::msg_send![super(cell), initWithFrame: NSRect::default()] };
                 cell.setIdentifier(Some(id));
-                let label = NSTextField::labelWithString(&NSString::new(), self.mtm());
-                label.setUsesSingleLineMode(true);
-                label.setMaximumNumberOfLines(1);
-                label.setLineBreakMode(NSLineBreakMode::ByTruncatingTail);
-                label.setAccessibilityElement(false);
+                let label = header_label(self.mtm());
                 cell.addSubview(&label);
                 let image = NSImageView::new(self.mtm());
                 image.setAccessibilityElement(false);
@@ -102,9 +116,7 @@ impl Target {
                 let leading = NSImageView::new(self.mtm());
                 leading.setAccessibilityElement(false);
                 cell.addSubview(&leading);
-                let note = NSTextField::labelWithString(&NSString::new(), self.mtm());
-                note.setAccessibilityElement(false);
-                note.setUsesSingleLineMode(true);
+                let note = header_label(self.mtm());
                 cell.addSubview(&note);
                 cell.setAccessibilityElement(true);
                 // SAFETY: AppKit declares this process-lifetime accessibility role.
@@ -126,7 +138,6 @@ impl Target {
             .downcast::<NSTextField>()
             .expect("header label");
         let font = style::font(style.label);
-        let glyphs = font.ascender() - font.descender();
         label.setFont(Some(&font));
         let ink = if hovered {
             Some(style.hover)
@@ -142,7 +153,7 @@ impl Target {
         let icon_x = frame.origin.x + frame.size.width - inset - icon;
         let line = 20_f64.min(frame.size.height);
         let middle = frame.origin.y + frame.size.height / 2.;
-        let label_top = middle + glyphs / 2. + font.leading();
+        let label_top = label_top(&font, frame, style::scale(table));
         let leading = views
             .objectAtIndex(LEADING)
             .downcast::<NSImageView>()
@@ -230,3 +241,6 @@ impl Target {
         cell.into_super()
     }
 }
+
+#[cfg(test)]
+mod tests;
