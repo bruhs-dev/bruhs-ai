@@ -1061,3 +1061,33 @@ fn cards_line_up_with_the_search_row() {
         "{list:?} {file:?}"
     );
 }
+
+#[test]
+fn keyboard_condition_caption_fills_its_line_below_the_keys() {
+    struct Captioned;
+    impl peel::App for Captioned {
+        type Action = ();
+        fn view(&self) -> View<()> {
+            let item = Item::new(0, "Find in conversation").detail("Conditional");
+            let rules = [Keybinding {
+                command: "chat.find".into(),
+                key: "f10".into(),
+                when: Some("!terminalFocus".into()),
+            }];
+            command_shortcuts_cell(&item, appearance::theme(), &rules)
+        }
+        fn update(&mut self, (): (), _: &mut peel::Context<()>) {}
+    }
+    let ui = Session::new(Captioned, 600., 80.);
+    let caption = ui.node("keyboard-when").expect("the condition caption");
+    let keys = f64::from(KEYCAP_TOP + 24);
+    assert_eq!(caption.bounds.y, keys + 2.);
+    let peel::Control::Label {
+        style: Some(style), ..
+    } = &caption.control
+    else {
+        panic!("the condition is a styled label")
+    };
+    assert_eq!(caption.bounds.height, 18., "the caption is cut short");
+    assert_eq!(style.line_height, Some(18.));
+}

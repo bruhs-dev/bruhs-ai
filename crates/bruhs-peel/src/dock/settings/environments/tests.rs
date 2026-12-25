@@ -302,3 +302,17 @@ fn settings_environments_size_heading_buttons_like_the_desktop() {
         }
     }
 }
+
+#[test]
+fn settings_sharing_heading_starts_on_the_same_pixel_as_the_desktop() {
+    for width in [1100., 650.] {
+        let fake = Fake {
+            access: Some(Ok(())),
+            ..Default::default()
+        };
+        let (ui, _) = open_with(width, fake);
+        let heading = ui.node("environment-sharing-title").unwrap().bounds;
+        let button = ui.node("manage-environment-access").unwrap().bounds;
+        assert_eq!(heading.y - button.y, 4., "Sharing is low at {width}");
+    }
+}
