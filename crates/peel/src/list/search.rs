@@ -51,7 +51,7 @@ impl Rows {
         rows.dynamic_type_limit = self.dynamic_type_limit;
         rows.menu_mark = self.menu_mark;
         rows.actions = self.actions.clone();
-        rows.disclosure_style = self.disclosure_style.clone();
+        rows.looks = self.looks.clone();
         rows.cells = self.cells.as_ref().map(|cells| match &cells.measure {
             Some(heights) => Arc::new(Cells {
                 height: cells.height,
@@ -89,7 +89,7 @@ impl Rows {
         rows.dynamic_type_limit = self.dynamic_type_limit;
         rows.menu_mark = self.menu_mark;
         rows.actions = self.actions.clone();
-        rows.disclosure_style = self.disclosure_style.clone();
+        rows.looks = self.looks.clone();
         rows.cells = self.cells.as_ref().map(|cells| {
             if let Some(heights) = &cells.measure {
                 Arc::new(Cells {

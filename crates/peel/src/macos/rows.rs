@@ -3,6 +3,7 @@ mod cell;
 mod note;
 pub(super) mod pulse;
 mod table_row;
+mod title;
 pub(super) mod tooltip;
 
 use super::{style, Target};
@@ -12,6 +13,7 @@ use objc2_app_kit::*;
 use objc2_foundation::{ns_string, NSPoint, NSRect, NSSize, NSString};
 use table_row::action_at;
 pub(super) use table_row::{row, set_hover_fill, table_of, track_rows};
+use title::{restyles_every_row, title_style};
 
 pub(super) const SCROLLER_INSET: f64 = crate::view::scrollbar::TRACK - 2.;
 pub(super) const LEADING: f64 = 9.;
@@ -367,11 +369,7 @@ impl Target {
                 reveal_bottom_edge(table, row);
             }
         }
-        let refresh_all = previous.cell_height().is_some()
-            || next.cell_height().is_some()
-            || previous.check_style != next.check_style
-            || previous.buttons() != next.buttons()
-            || previous.leading_buttons != next.leading_buttons;
+        let refresh_all = restyles_every_row(&previous, next);
         refresh_visible(table, |i| {
             i < common && (refresh_all || previous.items()[i] != next.items()[i])
         });

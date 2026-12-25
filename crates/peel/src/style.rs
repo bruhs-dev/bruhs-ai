@@ -24,6 +24,24 @@ impl PartialEq for Font {
 }
 impl Eq for Font {}
 
+impl std::fmt::Debug for Font {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::System => f.write_str("System"),
+            Self::Bold => f.write_str("Bold"),
+            Self::Monospace => f.write_str("Monospace"),
+            Self::Embedded(bytes) => write!(f, "Embedded({} bytes)", bytes.len()),
+            #[cfg(all(target_os = "macos", feature = "native"))]
+            Self::Installed(family, bold, italic) => f
+                .debug_tuple("Installed")
+                .field(family)
+                .field(bold)
+                .field(italic)
+                .finish(),
+        }
+    }
+}
+
 /// A family in the native font catalog. Resolve saved names before using them.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct FontFamily(&'static str);

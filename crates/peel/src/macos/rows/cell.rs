@@ -241,13 +241,8 @@ impl Target {
         } else {
             body
         };
-        let title = match state.theme.get().and_then(|theme| theme.heading.foreground) {
-            Some(ink) if item.emphasized => crate::TextStyle {
-                foreground: Some(ink),
-                ..body
-            },
-            _ => body,
-        };
+        let heading_ink = state.theme.get().and_then(|theme| theme.heading.foreground);
+        let title = title_style(&rows, item, body, heading_ink);
         let heading = if item.is_disclosure() {
             item.primary_text()
         } else {

@@ -86,3 +86,22 @@ fn archive_style_search_preserves_cells_and_commands() {
     assert_eq!(rows.position(9), Some(1));
     assert_eq!(found.position(9), Some(0));
 }
+
+#[test]
+fn a_title_face_survives_mapping_search_and_a_dragged_row() {
+    let rows = Rows::new([Item::new(1, "Alpha"), Item::new(2, "Beta")])
+        .unwrap()
+        .with_title_font(crate::Font::Bold);
+    let mapped = rows.map_items(Clone::clone);
+    let mut search = rows
+        .clone()
+        .searchable(|text| text.to_lowercase(), |item| item.label.to_string());
+    assert!(search.set_query("beta"));
+    for kept in [&mapped, search.rows(), &rows.excluding(0)] {
+        assert_eq!(
+            kept.title_font(),
+            Some(crate::Font::Bold),
+            "a copied list lost its title face"
+        );
+    }
+}
