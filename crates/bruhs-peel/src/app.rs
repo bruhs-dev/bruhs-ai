@@ -661,10 +661,16 @@ impl App for Sidebar {
                 scroll_to_end: Some(&snapshot::History::SCROLL_TO_END),
                 ..ControlStyle::default()
             });
+            let rest = if pane_review || answering {
+                0
+            } else {
+                details::SCROLLING_SPACE_BELOW_MESSAGES
+            };
             let transcript = match progress {
                 Some((footer, height)) => {
-                    transcript.scroll_footer(footer.padding_xy(margin + shift, 0), height)
+                    transcript.scroll_footer(footer.padding_xy(margin + shift, 0), height + rest)
                 }
+                None if rest > 0 => transcript.scroll_footer(spacer(), rest),
                 None => transcript,
             };
             let transcript = if cfg!(target_os = "macos") {
@@ -707,11 +713,10 @@ impl App for Sidebar {
                 body.extend(secret.map(fit));
                 body.extend(trust.map(fit));
                 body.push(fit(draft));
-                let body = column(body).center_items();
                 if answering {
-                    body.gap(4)
+                    column(body).center_items().gap(4)
                 } else {
-                    body
+                    details::stack_under_transcript(body)
                 }
             }
         };

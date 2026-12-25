@@ -47,3 +47,45 @@ fn panel_turn_diff_card_draws_its_arrow_and_button_and_ends_counts_at_the_edge()
     assert!(closed.svg != open.svg, "the arrow does not turn");
     assert!(!body(&ui).contains(['⌄', '›']), "an arrow is in the text");
 }
+
+#[test]
+fn panel_turn_diff_card_heading_keeps_the_desktop_gaps_and_faces() {
+    let (mut ui, log) = window();
+    send(&mut ui, "First");
+    let calls = (0..4).flat_map(|at| {
+        let id = format!("{at}");
+        let path = format!("/repo/src/file-{at}.rs");
+        [edit(&id, &path, "old", "new"), output(&id, false)]
+    });
+    deliver(&mut ui, &log, calls);
+    deliver(&mut ui, &log, [Event::Done]);
+    let Control::Document { text, .. } = &ui.node("reply").unwrap().control else {
+        panic!()
+    };
+    let body = text.text();
+    let style = |at: usize| {
+        text.runs()
+            .into_iter()
+            .find(|run| run.bytes.contains(&at))
+            .expect("card run")
+            .style
+    };
+    let title = body.find("4 changed files +4 −4").expect("heading");
+    let small = crate::appearance::small_label();
+    let app = crate::appearance::theme().body.font;
+    for (space, before) in [(15, "+4"), (18, "−4")] {
+        let at = title + space;
+        assert_eq!(&body[at..=at], " ");
+        assert!(body[at + 1..].starts_with(before));
+        assert!(
+            style(at).font == app && style(at).size == 10,
+            "a 10-point space advances the 6 points the desktop leaves before {before}"
+        );
+        assert!(style(at + 1).font == small.font && style(at + 1).size == small.size);
+    }
+    let more = body.find("Show 2 more").expect("more files");
+    assert!(
+        style(more).font == app,
+        "the desktop draws this button in the app font, not the reply's"
+    );
+}

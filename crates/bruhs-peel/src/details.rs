@@ -96,6 +96,23 @@ impl Layout {
     }
 }
 
+pub(super) const SCROLLING_SPACE_BELOW_MESSAGES: u16 =
+    if cfg!(target_os = "macos") { 8 } else { 0 };
+
+pub(super) fn stack_under_transcript(views: Vec<View<Action>>) -> View<Action> {
+    if SCROLLING_SPACE_BELOW_MESSAGES == 0 {
+        return column(views).center_items();
+    }
+    let mut stack = Vec::with_capacity(views.len() * 2);
+    for (at, view) in views.into_iter().enumerate() {
+        if at > 1 {
+            stack.push(spacer().height(SCROLLING_SPACE_BELOW_MESSAGES));
+        }
+        stack.push(view);
+    }
+    column(stack).center_items().gap(0)
+}
+
 impl Sidebar {
     fn sidebar_docked(&self, bounds: Rect) -> bool {
         self.visible && bounds.width >= bruhs_models::logic::layout::SM_BREAKPOINT
