@@ -23,8 +23,8 @@ width=640
 height=400
 title_bar=32
 icon_size=112
-app_spot="180, 190"
-apps_spot="460, 190"
+app_spot="180, 226"
+apps_spot="460, 226"
 
 [[ -d $app ]] || { echo "no app at $app" >&2; exit 1; }
 mount=/Volumes/$volname

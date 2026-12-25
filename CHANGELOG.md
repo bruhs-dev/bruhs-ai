@@ -65,7 +65,7 @@ and [bruhs.ai/changelog](https://bruhs.ai/changelog) shows the same entries.
 
 - Desktop saves share unchanged chat text, and opening Search again reuses results when the underlying records haven't changed. Streaming replies and background tasks trigger fewer updates during bursts.
 - In long desktop Inbox conversations, scrolling and typing a reply now lay out only the messages in and around the visible area.
-- The macOS and Windows installers now show the Sundown landscape from bruhs.ai.
+- The macOS and Windows installers now show the pixel Bruh house from bruhs.ai.
 - Use the same local project in Chat, Tasks, Knowledge and Workbench. Tasks can open agent work in their own checkout, and you can check a run from the original task. Personal projects still work without a folder.
 - The desktop Apps popup now lists nine apps in one flat list. Find Calendar and Meetings under Agenda, Whiteboards under Knowledge, Crew and Workflows under Agents, and Terminal under Workbench.
 - Gmail and Outlook now check for new mail automatically while Bruhs is running. Checks come every minute or two while you use that Inbox, less often when you don't or on battery, and start again within about half a minute after your computer wakes. Checks wait as long as Gmail or Outlook asks before retrying, and "new email" routines run as soon as new mail arrives. Dropped connections and expired sync recover without losing saved mail or drafts.
