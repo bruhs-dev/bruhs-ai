@@ -8,14 +8,12 @@ mod language_picker;
 pub use language_picker::LanguagePicker;
 
 use crate::{text::Prose, tokens};
-use peel::{button, column, label, row, spacer, ControlStyle, Key, Rgb, TextStyle, View};
+use peel::{button, column, label, row, ControlStyle, Key, Rgb, TextStyle, View};
 
-const KEYCAP_TEXT_TOP_INSET: u16 = 2;
-const KEYCAP_LINE_HEIGHT: u16 = 18;
+const KEYCAP_HEIGHT: u16 = 24;
 const KEYCAP_MODIFIER_TEXT: u16 = 10;
 const KBD_HEIGHT: u16 = 18;
 const KBD_TEXT_SIZE: u16 = 11;
-const KBD_TEXT_TOP_INSET: u16 = 1;
 const KBD_CHAR_WIDTH: u16 = 7;
 const KBD_PADDING: u16 = 7;
 const SMALL_HEIGHT: u16 = 28;
@@ -114,16 +112,17 @@ impl Controls {
                 ..self.small
             },
             centered: true,
+            line_height: Some(f64::from(KEYCAP_HEIGHT - 2)),
             ..Default::default()
         });
-        let cap = column([
-            spacer().height(KEYCAP_TEXT_TOP_INSET + u16::from(!modifier)),
-            cap.height(KEYCAP_LINE_HEIGHT),
-        ])
-        .gap(0);
-        framed_panel(cap, fill, overlay(fill, ink, 10), 4)
-            .width(Self::keycap_width(text))
-            .height(24)
+        framed_panel(
+            cap.height(KEYCAP_HEIGHT - 2),
+            fill,
+            overlay(fill, ink, 10),
+            4,
+        )
+        .width(Self::keycap_width(text))
+        .height(KEYCAP_HEIGHT)
     }
 
     /// Width of [`Self::kbd`] for `text`.
@@ -149,14 +148,10 @@ impl Controls {
                 ..self.small
             },
             centered: true,
+            line_height: Some(f64::from(KBD_HEIGHT - 2)),
             ..Default::default()
         });
-        let hint = column([
-            spacer().height(KBD_TEXT_TOP_INSET),
-            hint.height(KBD_HEIGHT - 2 - KBD_TEXT_TOP_INSET),
-        ])
-        .gap(0);
-        framed_panel(hint, fill, overlay(fill, ink, 10), 4)
+        framed_panel(hint.height(KBD_HEIGHT - 2), fill, overlay(fill, ink, 10), 4)
             .width(Self::kbd_width(text))
             .height(KBD_HEIGHT)
     }
@@ -622,3 +617,6 @@ pub fn overlay(Rgb(r, g, b): Rgb, Rgb(x, y, z): Rgb, percent: u8) -> Rgb {
     };
     Rgb(blend(r, x), blend(g, y), blend(b, z))
 }
+
+#[cfg(test)]
+mod tests;
