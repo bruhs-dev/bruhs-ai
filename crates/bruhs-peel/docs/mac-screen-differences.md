@@ -89,9 +89,6 @@ hide them.
   `small_width_with_icon`.
 - A wrapped label that is cut short ends in an ellipsis. GPUI cuts a board title after
   a whole word without one.
-- A thread title in the sidebar ends about a letter early. `trailing_width` in
-  `crates/peel/src/macos/rows.rs` reserves at least 36 points for a time such as
-  **now**, which draws about 22.
 - A narrow row in Voice, Notifications or Source control can break its text one word
   later than GPUI, which counts the space after a word before it allows a break. The
   text is whole in both.
@@ -135,8 +132,8 @@ Neon, and 0.6415 for the tracked Argon on small buttons. A guessed width moves t
 
 These still sit 1 or 2 pixels from their GPUI position:
 
-- the slash in the header and in the Settings search hint
+- the slash in the header
 - the group labels in the Settings sidebar
-- the letters inside the Keyboard shortcuts keycaps
+- the Option symbol in the Keyboard shortcuts keycaps, which AppKit takes from another font
 - day numbers in the due date calendar
 - the icons of the first two Tasks filters

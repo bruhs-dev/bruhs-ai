@@ -72,8 +72,6 @@ These come from `crates/peel/src/macos`. Do not offset chat to hide them.
 - A composer hint that wraps, as in a 640-point window, uses the font's own line height.
   Its second line sits about 4 points higher than GPUI's.
 - The letters in a sidebar project badge sit 1 pixel right of GPUI's.
-- A thread title in the sidebar is cut a letter early. See the
-  [other list](mac-screen-differences.md#left-to-the-shared-renderer).
 
 ## Comparing the two
 

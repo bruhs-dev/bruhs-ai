@@ -19,7 +19,7 @@ and [bruhs.ai/changelog](https://bruhs.ai/changelog) shows the same entries.
 
 ### Changed
 
-- On Mac, scrolled messages now pass right under the chat header, and the last message keeps its full space above the composer. Reply actions line up with their icons, and the changed files card has more even spacing. File names in that card line up in a column, long paths wrap under their name, and VoiceOver says whether the card is open.
+- On Mac, scrolled messages now pass right under the chat header and down to the composer, and the last message keeps its full space above the composer. Reply actions line up with their icons, and the changed files card has more even spacing. File names in that card line up in a column, long paths wrap under their name, and VoiceOver says whether the card is open.
 
 - On Mac, the changed files card has a clearer arrow and an outlined **Open diff** button. Line counts now line up at its right edge, and in opened edits too.
 
@@ -30,6 +30,10 @@ and [bruhs.ai/changelog](https://bruhs.ai/changelog) shows the same entries.
 - On Mac, text in Settings and Tasks fields stays in place when you click into them, and labels, buttons and Keyboard shortcuts rows line up more closely. Pressing ⌘F again in Review search keeps your place in the matches.
 
 - On Mac, **List** and **Board** are centered in their switch, and unavailable buttons keep their outline.
+
+- On Mac, thread titles in the sidebar are a little bolder and use all the room beside the time or status dot, so long titles show more letters. Shortcut keys are centered in their caps.
+
+- On Mac, the menus for color scheme, themes, fonts and chat width in Settings → Appearance line up with the other settings, and theme names are easier to read. **Restore device defaults** is no longer too faint when there is nothing to restore.
 
 - On Mac, Settings and Tasks fit narrow windows better. Setting names and descriptions wrap instead of being cut off, menus keep their full width, and the icon list keeps its groups apart. Task details use the whole pane when there is no room for the list beside them, with search still above.
 
