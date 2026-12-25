@@ -1,6 +1,7 @@
 /** Inside the Bruh. The logo is a house, cut open. Its eyes are the agents' monitors and its mouth is the meeting table, so it still has its face with the front off. */
 import { GRASS, leaves } from "./art.ts";
 import { bruh } from "./bruh.ts";
+import type { Holiday } from "./calendar.ts";
 import { DRESSINGS, twinkle } from "./dressing.ts";
 import { type Bulb, hatFor, type Spot, strung, wear } from "./festive.ts";
 import { bayer, clamp, col, type Ctx, dot, hash, sheet } from "./ink.ts";
@@ -210,6 +211,19 @@ const PACE = 360;
 export type Leg = "wait" | "go" | "find" | "back" | "out";
 /** Room round the outside for a hat, a string of lights and snow. */
 const MARGIN = 64;
+/** Where each holiday's hat is, from the middle of the house: its left, its right and its top. */
+const HAT: Record<Holiday, readonly [number, number, number]> = { christmas: [-57, -11, -220], newyear: [-52, -15, -213], lunar: [-50, -17, -210], valentine: [-60, -7, -203], halloween: [-59, -8, -211] };
+/** Whether today's hat would be behind the words of the links at the top. `px` is how big a pixel is, and the house is at `cx`, `cy`. */
+export function hatMeetsLinks(day: Day, px: number, cx: number, cy: number): boolean {
+	if (!day.holiday) return false;
+	const [left, right, top] = HAT[day.holiday];
+	const words = document.createRange();
+	return [...document.querySelectorAll(".nav-link")].some((link) => {
+		words.selectNodeContents(link);
+		const box = words.getBoundingClientRect();
+		return (cx + right) * px > box.left && (cx + left) * px < box.right && (cy + top) * px < box.bottom;
+	});
+}
 
 export class House {
 	leg: Leg = "wait";

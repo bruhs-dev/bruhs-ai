@@ -2,7 +2,7 @@
 import { bruh } from "../pixel/bruh.ts";
 import { hatFor, wear } from "../pixel/festive.ts";
 import { clamp, col, type Ctx, dot, sheet } from "../pixel/ink.ts";
-import { House, R } from "../pixel/house.ts";
+import { hatMeetsLinks, House, R } from "../pixel/house.ts";
 import { type Outdoors, outdoors } from "../pixel/outdoors.ts";
 import { calm, dayAndNight, dusk, dyed, fitPixel, loop, type Tint } from "../pixel/stage.ts";
 import { day, night, onChange } from "../pixel/when.ts";
@@ -57,13 +57,13 @@ function fit() {
 	const [w, h] = [innerWidth, innerHeight];
 	const before = bare;
 	tall = sideways.matches;
-	bare = tall || h < 560;
 	// On a tall screen the house gets what the words leave, and the crates stay clear of the links under them.
 	const ground = h < 700 ? 64 : 84;
 	const words = document.querySelector(".nav")!.getBoundingClientRect().bottom + main.lastElementChild!.previousElementSibling!.getBoundingClientRect().bottom - main.firstElementChild!.getBoundingClientRect().top;
 	px = tall ? fitPixel(Math.min(w / 364, (h - ground - 20 - words) / (R + 152)), 0.375) : fitPixel(Math.min(w / 680, h / 425), 0.5);
 	[W, H] = [Math.ceil(w / px), Math.ceil(h / px)];
 	[cx, cy] = tall ? [Math.round(W / 2), H - Math.round(ground / px) - 152] : [Math.round(Math.max(W * 0.705, W - R - 130)), Math.round(H * 0.5) + 1];
+	bare = tall || h < 560 || hatMeetsLinks(day, px, cx, cy);
 	[canvas.width, canvas.height] = [W, H];
 	canvas.style.width = `${W * px}px`;
 	layer = sheet(W, H);

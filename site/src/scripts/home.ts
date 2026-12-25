@@ -1,6 +1,6 @@
 /** Home: the house, and what happens when it's asked something. */
 import { clamp, type Ctx, mix, sheet } from "../pixel/ink.ts";
-import { BOXES, type Errand, HATCH, HATCH_X, House, parcel, R, type Room, roomAt } from "../pixel/house.ts";
+import { BOXES, type Errand, HATCH, HATCH_X, hatMeetsLinks, House, parcel, R, type Room, roomAt } from "../pixel/house.ts";
 import { type Outdoors, outdoors } from "../pixel/outdoors.ts";
 import { calm, dayAndNight, fitPixel, loop } from "../pixel/stage.ts";
 import { day, night, onChange } from "../pixel/when.ts";
@@ -47,12 +47,12 @@ function fit() {
 	const [w, h] = [innerWidth, innerHeight];
 	const before = bare;
 	tall = sideways.matches;
-	bare = tall || h < 560;
 	const ground = h < 700 ? 52 : 62;
 	px = tall ? fitPixel(Math.min(w / 364, (h - ground - 38 - words()) / (R + 152)), 0.375) : fitPixel(Math.min(w / 680, h / 425), 0.5);
 	[W, H] = [Math.ceil(w / px), Math.ceil(h / px)];
 	// The grass starts higher on a short screen, so the links on it stay readable.
 	[cx, cy] = tall ? [Math.round(W / 2), H - Math.round(ground / px) - 152] : [Math.round(Math.max(W * 0.705, W - R - 130)), Math.round(H * 0.5) + 1];
+	bare = tall || h < 560 || hatMeetsLinks(day, px, cx, cy);
 	[canvas.width, canvas.height] = [W, H];
 	canvas.style.width = `${W * px}px`;
 	layer = sheet(W, H);
