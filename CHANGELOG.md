@@ -82,6 +82,7 @@ and [bruhs.ai/changelog](https://bruhs.ai/changelog) shows the same entries.
 
 ### Fixed
 
+- The Mac disk image shows the Bruhs icon in its title bar and on the desktop again, instead of a plain drive.
 - Reply and Reply all now work in the two-pane Email view.
 - Overlapping Inbox refreshes and routine checks now fetch one page per Gmail or Outlook account. A slow account no longer holds up checks for other mailboxes.
 - Leaving a conversation or opening a diff on iPhone or iPad stops dictation. A late transcript can no longer appear in another draft. Typing continues at the end of dictated text.

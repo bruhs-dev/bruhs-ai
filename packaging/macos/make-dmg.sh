@@ -42,15 +42,12 @@ mkdir -p "$stage/.background"
 cp -R "$app" "$stage/"
 ln -s /Applications "$stage/Applications"
 cp "$background" "$stage/.background/background.tiff"
-cp "$icon" "$stage/.VolumeIcon.icns"
 
 # A writable image first, so Finder can save the layout into it.
 size_mb=$(( $(du -sm "$stage" | cut -f1) + 20 ))
 hdiutil create -quiet -volname "$volname" -srcfolder "$stage" -fs HFS+ \
   -format UDRW -size "${size_mb}m" "$work/rw.dmg"
 hdiutil attach -quiet -readwrite -noverify -noautoopen -mountpoint "$mount" "$work/rw.dmg"
-# The volume shows its icon only with the custom-icon flag set.
-if command -v SetFile >/dev/null; then SetFile -a C "$mount"; fi
 
 app_name=$(basename "$app")
 # The title bar sits inside the window bounds; the background fills the rest.
@@ -90,6 +87,10 @@ EOF
 # Wait for Finder to flush .DS_Store, then seal the image.
 for _ in {1..20}; do [[ -f $mount/.DS_Store ]] && break; sleep 0.5; done
 [[ -f $mount/.DS_Store ]] || { echo "Finder saved no layout" >&2; exit 1; }
+# Finder drops a volume icon while it saves the layout, so the icon goes on last.
+# The volume shows it only with the custom-icon flag set.
+cp "$icon" "$mount/.VolumeIcon.icns"
+if command -v SetFile >/dev/null; then SetFile -a C "$mount"; fi
 rm -rf "$mount/.fseventsd" "$mount/.Trashes"
 chmod -Rf go-w "$mount" 2>/dev/null || true
 sync
