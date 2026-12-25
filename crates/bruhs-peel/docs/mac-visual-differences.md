@@ -18,6 +18,7 @@ make a comparison pass.
 | Several questions asked at once | The row opens empty | Each question with its options, then the answer | The words were sent, so an opened row shows them |
 | Heading of the changed files card | "Hide files" or "Show files" follows the counts, and is cut short in a narrow window | The arrow alone shows it. VoiceOver announces whether the card is open | The card is part of the transcript text, so selection, copy and find reach it. The extra words would wrap the title in a narrow window |
 | Long path in the changed files card | Cut short on one line | Wraps under its name, with the counts at the right edge | The whole path can be read |
+| Long title over a group of tools | Cut short on one line, as in a 640-point window | Wraps | The whole title can be read |
 | Scroll bar | Hides two seconds after a scroll | Stays while the transcript overflows | It shows that there is more to read |
 | Project in the header while a reply runs | Looks available | Dimmed | The project is locked until the reply ends, and the button is disabled |
 | New file in an opened tool row | An empty removed line comes first, and the counts read "+3 -1" | Only the added lines, so the card is one 22-point row shorter. In a scrolled transcript everything above that row also moves | A new file has no old line to remove |
@@ -51,8 +52,28 @@ apps drew: their flat colors are then equal.
 A paragraph whose very last space does not fit keeps its last word on the line.
 AppKit asks about a break only when more text follows.
 
-The scroll bar's thumb is sized from the whole transcript document, so its length
-differs from GPUI's.
+The scroll bar's thumb is sized from the whole transcript document. GPUI's list
+leaves 42 points of padding and border out of that size, so its thumb is longer, and
+a transcript that only just overflows shows no bar at all. GPUI also keeps 1 point
+around the transcript for a focus outline, so its thumb sits 1 point further in.
+
+GPUI starts a file's name in the changed files card on a whole pixel after its folder.
+AppKit draws the path as one line, so the name can sit half a point further left.
+
+## Left to the shared renderer
+
+These come from `crates/peel/src/macos`. Do not offset chat to hide them.
+
+- **Wrap** beside a code panel's first line sits 1 pixel above the language and
+  **Copy**. Its title is centered by the button, and the other two by the line.
+- Code controls take a row of their own in a 640-point window, where the first line of
+  the comparison's code would fit. They keep room for **Copied so far**, which only a
+  streaming reply shows.
+- A composer hint that wraps, as in a 640-point window, uses the font's own line height.
+  Its second line sits about 4 points higher than GPUI's.
+- The letters in a sidebar project badge sit 1 pixel right of GPUI's.
+- A thread title in the sidebar is cut a letter early. See the
+  [other list](mac-screen-differences.md#left-to-the-shared-renderer).
 
 ## Comparing the two
 
