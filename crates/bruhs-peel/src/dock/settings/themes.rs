@@ -1,5 +1,6 @@
 use super::*;
 use crate::appearance::choices::Field;
+use bruhs_ui::controls::SWITCH_WIDTH;
 
 mod cards;
 pub(super) mod contrast;
@@ -57,7 +58,7 @@ impl Field {
 impl Sidebar {
     pub(super) fn theme_settings(&self, width: f64) -> View<Action> {
         let theme = appearance::theme();
-        let ring = keyboard::section_cards().ring;
+        let ring = cards::ring();
         let rule = || spacer().height(1).background(ring);
         let sections = [
             self.scheme_selector(width),
@@ -69,19 +70,19 @@ impl Sidebar {
         parts::framed(
             sized(column(sections).gap(0).background(theme.surface)),
             ring,
-            keyboard::section_cards().radius,
+            cards::FRAME_RADIUS,
         )
     }
 
-    pub(super) fn theme_defaults(&self, width: f64) -> View<Action> {
-        sized(self.pickers(width, &[Field::Scheme, Field::Light, Field::Dark]))
+    pub(super) fn theme_defaults(&self, s: &parts::Style) -> Vec<(View<Action>, u16)> {
+        self.pickers(&[Field::Scheme, Field::Light, Field::Dark], s)
     }
 
     pub(super) fn scheme_key(&self) -> Key {
         cards::SCHEMES[self.layout.themes.options(Field::Scheme).1].0
     }
 
-    pub(super) fn font_settings(&self, width: f64, s: &parts::Style) -> (View<Action>, u16) {
+    pub(super) fn font_settings(&self, s: &parts::Style) -> (View<Action>, u16) {
         let show = self.dock.settings.fonts_open;
         let status = if show { "expanded" } else { "collapsed" };
         let header = parts::disclosure(
@@ -98,15 +99,13 @@ impl Sidebar {
                 Field::Code,
                 Field::Terminal,
             ];
-            rows.push(parts::padded(self.pickers(width - 32., &fields), 12));
+            rows.extend(self.pickers(&fields, s));
         }
         parts::card(rows, s)
     }
 
-    fn pickers(&self, width: f64, fields: &[Field]) -> View<Action> {
-        let theme = appearance::theme();
-        let mut views = Vec::new();
-        let mut total = 0;
+    fn pickers(&self, fields: &[Field], s: &parts::Style) -> Vec<(View<Action>, u16)> {
+        let mut rows = Vec::new();
         let choices = &self.layout.themes;
         for &field in fields {
             if !choices.separate() && matches!(field, Field::Prompt | Field::Terminal) {
@@ -131,60 +130,21 @@ impl Sidebar {
                 selected_name = items.swap_remove(index);
                 &selected_name
             };
-            let mut caption = parts::title(title, name);
-            let detail = field == Field::Code && width >= 540.;
-            if detail {
-                let note = if choices.separate() {
-                    "Includes tool output and diffs."
-                } else {
-                    "Prompts, code, and the terminal."
-                };
-                caption = column([
-                    caption,
-                    label("settings-font-description", note)
-                        .height(20)
-                        .control_style(ControlStyle {
-                            text: TextStyle {
-                                size: 12,
-                                ..theme.secondary
-                            },
-                            ..Default::default()
-                        }),
-                ])
-                .gap(2)
-                .height(42);
-            }
-
-            let button = button(key, value, act(Change::Open(field)))
-                .height(34)
-                .background(Rgb::from_hex(appearance::prose().palette.surface[2]))
-                .corner_radius(8)
-                .control_style(ControlStyle {
-                    text: theme.body,
-                    leading: true,
-                    text_padding: Some((12, 0)),
-                    accessory: Some((appearance::icon(icons::CHEVRON_DOWN, "").bytes, 12)),
-                    accessibility_label: Some(format!("{name}, {value}")),
-                    ..Default::default()
-                });
-            if width < 480. {
-                views.push(column([caption, button]).gap(4).height(62));
-                total += 70;
-            } else {
-                let h = if detail { 56 } else { 42 };
-                let control_width = if width >= 600. { 320 } else { 268 };
-                views.push(
-                    row([caption, button.width(control_width)])
-                        .center_items()
-                        .height(h),
-                );
-                total += h + 8;
-            }
+            let detail = match (field, choices.separate()) {
+                (Field::Code, true) => "Includes tool output and diffs.",
+                (Field::Code, false) => "Prompts, code, and the terminal.",
+                _ => "",
+            };
+            let control = parts::dropdown(key, name, value, act(Change::Open(field)), s);
+            rows.push(
+                parts::Setting::new((title, "settings-font-description"), name, detail).view(
+                    Some(control),
+                    (parts::CONTROL_WIDTH, parts::SELECT_HEIGHT),
+                    s,
+                ),
+            );
             if self.dock.settings.choosing_theme == Some(field) {
                 let (items, selected) = choices.options(field);
-                let rows = Rows::new((0u64..).zip(items).map(|(i, label)| Item::new(i, label)))
-                    .expect("unique theme rows");
-                let height = 32 * u16::try_from(rows.items().len().min(6)).unwrap_or(6) + 2;
                 let choose: fn(u64) -> Action = match field {
                     Field::Interface => |i| act(Change::Select(Field::Interface, i)),
                     Field::Code => |i| act(Change::Select(Field::Code, i)),
@@ -194,36 +154,34 @@ impl Sidebar {
                     Field::Light => |i| act(Change::Select(Field::Light, i)),
                     Field::Dark => |i| act(Change::Select(Field::Dark, i)),
                 };
-                views.push(
-                    list_box(ROWS, name, rows, choose)
-                        .wrap_navigation()
-                        .initial_selection(selected as u64)
-                        .height(height),
-                );
-                total += height + 8;
+                rows.push(parts::choices(
+                    (ROWS, name),
+                    items,
+                    Some(selected),
+                    choose,
+                    s,
+                ));
             }
             if field == Field::Interface {
-                let switch = appearance::controls().switch(
+                let name = "Separate fonts";
+                let switch = parts::switch_with(
                     "settings-separate-fonts",
-                    "Separate fonts",
+                    name,
                     (choices.separate(), true),
                     act(Change::Separate),
-                    theme.window,
-                    theme.surface,
+                    s,
                 );
-                views.push(
-                    row([
-                        peel::label("separate-fonts-label", "Separate fonts"),
-                        switch.height(36),
-                    ])
-                    .gap(10)
-                    .center_items()
-                    .height(40),
+                rows.push(
+                    parts::Setting::new(
+                        ("separate-fonts-label", "separate-fonts-detail"),
+                        name,
+                        "",
+                    )
+                    .view(Some(switch), (SWITCH_WIDTH, SWITCH_WIDTH), s),
                 );
-                total += 48;
             }
         }
-        column(views).gap(8).height(total - 8)
+        rows
     }
 
     pub(super) fn theme_event(&mut self, change: Change, cx: &mut Context<Action>) {

@@ -16,6 +16,7 @@ image or raise a limit to make a comparison pass. Chat has
 | Task list beside details | Columns run under the details | Titles only | Every title stays readable |
 | Task details in a narrow window | A 360-point panel leaves a strip of status dots | Details fill the pane below the search field | The strip is too narrow to read or press reliably |
 | Settings header from 768 to about 795 points | The page title is cut short beside **Restore device defaults** | The button becomes its icon, as both apps show below 768 | The page title stays whole |
+| **New task** at 920 and 1000 points | Only a **+** | Keeps its words until the Tasks pane is narrower than 600 points | The main action stays named while there is room |
 | Task sidebar | No link back | A **Chat** link | Chat stays one press away |
 | Review toolbar | No whitespace button | A **¶** button | Whitespace changes can be shown |
 | Open panel tab | The tab's icon turns into a close button under the pointer | A close button is always beside the title | People can see how to close the tab |
@@ -29,7 +30,10 @@ image or raise a limit to make a comparison pass. Chat has
 ## Pages with a different design
 
 - **Appearance:** Peel adds menus for the color scheme and each theme, **Manage
-  themes** and **Chat width**.
+  themes** and **Chat width**, in the same rows as the settings above them. In a wide
+  window they start where GPUI's page is empty, so their controls set its worst local
+  score. At 1000 points GPUI lets **Light** and **Dark** run 2 points into a card's
+  padding, and Peel keeps them inside it.
 - **Environments:** Peel adds a refresh button. **Link** and **Disconnect** open a
   page of their own, because Peel's Settings has no second dialog. This also covers
   **Shared keyboard shortcuts**, where GPUI unlinks a computer without asking.
@@ -88,8 +92,14 @@ hide them.
 - A thread title in the sidebar ends about a letter early. `trailing_width` in
   `crates/peel/src/macos/rows.rs` reserves at least 36 points for a time such as
   **now**, which draws about 22.
-- A narrow Voice row can break its text a few letters later than GPUI. The text is
-  whole in both.
+- A narrow row in Voice, Notifications or Source control can break its text one word
+  later than GPUI, which counts the space after a word before it allows a break. The
+  text is whole in both.
+- AppKit dims the title of a disabled button to half by itself. GPUI uses 60%. Give a
+  disabled button its normal ink, because a page that dims it too fades it twice.
+- The Light and Dark swatches on a custom theme card stay at the button's left edge,
+  where GPUI centers them with the name. `style::mark` in
+  `crates/peel/src/macos/style.rs` has no leading space, unlike `style::svg`.
 
 ## In-between widths
 
@@ -105,6 +115,9 @@ thresholds, in window points, are:
 A row that keeps its control beside the text has `Style::inline_width` points for both. Take
 line counts from that, not from the full 672-point page, or the text is cut and the
 control squeezed. Compare at 640, 700, 920 and 1000 as well when a row changes.
+
+GPUI's window is never narrower than 640 points, so there is nothing to compare with
+at 480 or 540.
 
 ## Half points
 

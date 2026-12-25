@@ -157,6 +157,7 @@ pub(super) fn command_shortcuts_cell(
             let under = match scope {
                 Some(scope) => label("keyboard-when", scope).control_style(ControlStyle {
                     text: caption,
+                    line_height: Some(CONDITION_CAPTION_HEIGHT.into()),
                     trailing: true,
                     ..Default::default()
                 }),
@@ -168,7 +169,7 @@ pub(super) fn command_shortcuts_cell(
                         .gap(0)
                         .height(24),
                     spacer().height(CAPTION_DROP),
-                    under.height(CONDITION_CAPTION_HEIGHT - CAPTION_DROP),
+                    under.height(CONDITION_CAPTION_HEIGHT),
                 ])
                 .gap(0)
                 .width(w),

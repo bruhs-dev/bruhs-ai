@@ -223,3 +223,23 @@ fn narrow_notifications_keep_the_title_and_controls_inside_the_page() {
         assert_eq!(ui.node(MODE).unwrap().bounds.width, 320.);
     }
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn restore_device_defaults_is_dimmed_once_while_there_is_nothing_to_restore() {
+    let mut ui = page();
+    let ink = |ui: &Session<Sidebar>| {
+        let Control::Button {
+            style: Some(style), ..
+        } = &ui.node(RESTORE).unwrap().control
+        else {
+            panic!("restore is a styled button")
+        };
+        style.text.foreground
+    };
+    assert!(!enabled(&ui, RESTORE));
+    let unavailable = ink(&ui);
+    assert!(ui.input(IN_APP, Input::Activate));
+    assert!(enabled(&ui, RESTORE));
+    assert_eq!(unavailable, ink(&ui), "AppKit dims a disabled title itself");
+}

@@ -338,7 +338,7 @@ impl Page {
         let mut title_row = vec![
             spacer().width(ROW_INSET - 1),
             column([
-                spacer().exact_height((f64::from(SMALL) - TITLE_LINE) / 2.),
+                spacer().exact_height(((f64::from(SMALL) - TITLE_LINE) / 2.).floor()),
                 heading("environment-sharing-title", "Sharing", s.text),
             ])
             .gap(0),

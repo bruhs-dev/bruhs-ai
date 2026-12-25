@@ -21,7 +21,6 @@ const BLANK: &[u8] =
     b"<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"1\" height=\"1\" viewBox=\"0 0 1 1\"/>";
 const SELECT_IMAGE: u16 = 1;
 const CLOSE_GAP: u16 = 9;
-const DISABLED_INK: u8 = 60;
 const RESTORE_TEXT: u16 = 12;
 const RESTORE_ICON: u16 = 14;
 const RESTORE_ICON_GAP: u16 = 6;
@@ -169,18 +168,14 @@ impl Sidebar {
     pub(super) fn restore_device_button(&self, rail: bool, room: f64) -> View<Action> {
         let title = "Restore device defaults";
         let enabled = !self.device_changes().is_empty();
-        let window = appearance::theme().window;
         let width = bruhs_ui::controls::Controls::small_width(title, false)
             + RESTORE_ICON
             + RESTORE_ICON_GAP;
         let icon_only = rail || room < f64::from(width + CLOSE_GAP);
         let width = if icon_only { RESTORE_HEIGHT } else { width };
-        let ink = Rgb::from_hex(appearance::prose().palette.text[0]);
-        let ink = if enabled {
-            ink
-        } else {
-            overlay(window, ink, DISABLED_INK)
-        };
+        let palette = appearance::prose().palette;
+        let ink = Rgb::from_hex(palette.text[0]);
+        let icon = Rgb::from_hex(palette.text[3]);
         let action = button(RESTORE, title, change(Change::Restore))
             .control_style(ControlStyle {
                 text: TextStyle {
@@ -189,7 +184,8 @@ impl Sidebar {
                     ..appearance::small_action()
                 },
                 radius: 8,
-                svg: Some(appearance::icon(icons::ROTATE_CCW, "").bytes),
+                svg: Some(super::parts::tinted(icons::ROTATE_CCW, icon)),
+                preserve_svg_color: true,
                 svg_size: Some(RESTORE_ICON),
                 svg_spacing: RESTORE_ICON_GAP,
                 icon_only,
