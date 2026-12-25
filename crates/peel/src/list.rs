@@ -7,6 +7,7 @@ use std::{
 };
 
 mod heights;
+mod looks;
 mod marks;
 mod search;
 #[cfg(test)]
@@ -469,7 +470,7 @@ pub struct Rows {
     pub(crate) hover_fill: Option<crate::Rgb>,
     menu_mark: Option<(u16, u16)>,
     actions: Option<Arc<RowActions>>,
-    disclosure_style: Option<Arc<DisclosureStyle>>,
+    looks: Option<Arc<looks::Looks>>,
 }
 
 type Layout = dyn Fn(&Item, crate::Theme) -> crate::View<()> + Send + Sync;
@@ -600,19 +601,8 @@ impl Rows {
             hover_fill: None,
             menu_mark: None,
             actions: None,
-            disclosure_style: None,
+            looks: None,
         })
-    }
-
-    /// Draw section headers made by [`Item::disclosure`] with this style.
-    pub fn with_disclosure_style(mut self, style: DisclosureStyle) -> Self {
-        self.disclosure_style = Some(Arc::new(style));
-        self
-    }
-
-    /// The header style set by [`Rows::with_disclosure_style`].
-    pub fn disclosure_style(&self) -> Option<DisclosureStyle> {
-        self.disclosure_style.as_deref().copied()
     }
 
     /// Reveal row actions on hover with this style. See [`RowActions`].
@@ -975,7 +965,7 @@ impl Rows {
             && self.hover_fill == other.hover_fill
             && self.menu_mark == other.menu_mark
             && self.actions == other.actions
-            && self.disclosure_style == other.disclosure_style
+            && self.looks == other.looks
             && match (&self.cells, &other.cells) {
                 (Some(a), Some(b)) => Arc::ptr_eq(a, b),
                 (None, None) => true,

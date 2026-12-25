@@ -1,15 +1,19 @@
 pub(super) mod anchor;
 mod cell;
+mod note;
 pub(super) mod pulse;
 mod table_row;
+mod title;
 pub(super) mod tooltip;
 
 use super::{style, Target};
+use note::{shows_dot, title_and_note_widths};
 use objc2::{rc::Retained, DefinedClass, MainThreadOnly};
 use objc2_app_kit::*;
 use objc2_foundation::{ns_string, NSPoint, NSRect, NSSize, NSString};
 use table_row::action_at;
 pub(super) use table_row::{row, set_hover_fill, table_of, track_rows};
+use title::{restyles_every_row, title_style};
 
 pub(super) const SCROLLER_INSET: f64 = crate::view::scrollbar::TRACK - 2.;
 pub(super) const LEADING: f64 = 9.;
@@ -97,26 +101,6 @@ pub(super) fn button_widths(rows: &crate::Rows, item: &crate::Item) -> (f64, f64
     widths
 }
 
-fn shows_dot(item: &crate::Item, available: f64) -> bool {
-    item.status.is_some() && item.trailing.is_some() && !item.switch && available >= 64.
-}
-
-fn trailing_width(item: &crate::Item, available: f64) -> f64 {
-    if let Some(note) = &item.trailing {
-        if item.switch {
-            let count = u8::try_from(note.chars().take(48).count()).expect("bounded length");
-            return (6. + f64::from(count) * 8.).min((available - 84.).max(0.));
-        }
-        if shows_dot(item, available) {
-            return DOT + NOTE_GAP;
-        }
-        let count = u8::try_from(note.chars().take(10).count()).expect("bounded length");
-        (4. + f64::from(count) * 8.).max(36.).min(available / 3.)
-    } else {
-        0.
-    }
-}
-
 objc2::define_class!(
     // SAFETY: Keep native checkbox tracking, keyboard and accessibility.
     // AppKit invokes the drawing override on the main thread.
@@ -187,7 +171,7 @@ impl super::Mounted {
             - trailing(item, styled)
             - suffix)
             .max(0.);
-        let note = trailing_width(item, available);
+        let (title, _) = title_and_note_widths(item, available, self.target.note_font());
         let row = isize::try_from(index).ok()?;
         let note_text = item
             .trailing
@@ -208,7 +192,7 @@ impl super::Mounted {
         };
         frame.size.width = match note_text {
             Some(text) => available - LABEL_INSET - text - NOTE_GAP,
-            None => available - note - if note > 0. { 2. } else { 0. },
+            None => title,
         }
         .max(0.);
         frame.size.height = 20.;
@@ -269,12 +253,18 @@ fn reveal_bottom_edge(table: &NSTableView, row: isize) {
 }
 
 impl Target {
+    fn note_font(&self) -> crate::TextStyle {
+        let theme = self.ivars().theme.get();
+        theme.map(|theme| theme.secondary).unwrap_or_default()
+    }
+
     pub(super) fn resize_rows(&self, table: &NSTableView) {
         let width = table.tableColumns().objectAtIndex(0).width();
         let previous = self.ivars().column_width.replace(width);
         if previous == width {
             return;
         }
+        let font = self.note_font();
         let rows = self.ivars().rows.borrow();
         refresh_visible(table, |i| {
             let Some(item) = rows.items().get(i) else {
@@ -296,7 +286,10 @@ impl Target {
                     || item.footer_tag.is_some()
                     || item.footer_max == 0
                     || narrow < f64::from(item.footer_max) + 2. * LABEL_INSET + ROW_GAP);
-            footer_changes || narrow < 64. || trailing_width(item, old) != trailing_width(item, new)
+            footer_changes
+                || narrow < 64.
+                || title_and_note_widths(item, old, font).1
+                    != title_and_note_widths(item, new, font).1
         });
     }
 
@@ -376,11 +369,7 @@ impl Target {
                 reveal_bottom_edge(table, row);
             }
         }
-        let refresh_all = previous.cell_height().is_some()
-            || next.cell_height().is_some()
-            || previous.check_style != next.check_style
-            || previous.buttons() != next.buttons()
-            || previous.leading_buttons != next.leading_buttons;
+        let refresh_all = restyles_every_row(&previous, next);
         refresh_visible(table, |i| {
             i < common && (refresh_all || previous.items()[i] != next.items()[i])
         });
@@ -890,24 +879,5 @@ impl<M: crate::App> super::Host<M> {
             NSPoint::new(b.x, self.content.bounds().size.height - b.y - b.height),
             NSSize::new(b.width, b.height),
         ));
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{trailing_width, DOT, NOTE_GAP};
-
-    #[test]
-    fn a_status_dot_leaves_the_title_everything_but_its_own_width() {
-        let red = crate::Rgb::from_hex(0x00ff_0000);
-        let status = crate::Item::new(1, "A long thread title").status(red, "Waiting for approval");
-        assert_eq!(trailing_width(&status, 300.), DOT + NOTE_GAP);
-        let text = crate::Item::new(2, "A long thread title").trailing("Waiting for approval");
-        assert_eq!(trailing_width(&text, 300.), 84.);
-        assert_eq!(
-            trailing_width(&status, 60.),
-            20.,
-            "too narrow for the dot, the note shows as text"
-        );
     }
 }

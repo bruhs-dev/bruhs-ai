@@ -524,7 +524,8 @@ impl Sidebar {
         .with_hover_delay(std::time::Duration::from_millis(450))
         .with_actions(appearance::thread_actions())
         .with_danger(appearance::danger_menu(), DANGER)
-        .with_disclosure_style(folds::style());
+        .with_disclosure_style(folds::style())
+        .with_title_font(appearance::medium());
         self.rows = rows;
     }
 

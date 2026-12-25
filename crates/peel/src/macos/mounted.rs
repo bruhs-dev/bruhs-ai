@@ -741,8 +741,10 @@ impl Mounted {
                     let size = caption.frame().size;
                     caption.setFrame(NSRect::new(
                         NSPoint::new(
-                            frame.size.width - f64::from(trailing) - size.width
-                                + CAPTION_TEXT_INSET,
+                            style::before(
+                                frame.size.width - f64::from(trailing),
+                                size.width - 2. * CAPTION_TEXT_INSET,
+                            ) - CAPTION_TEXT_INSET,
                             (frame.size.height - size.height) * 0.5,
                         ),
                         size,

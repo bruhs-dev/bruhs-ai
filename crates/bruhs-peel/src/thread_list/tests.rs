@@ -331,3 +331,13 @@ fn icon_only_project_picker_gives_the_title_space_without_shrinking_the_buttons(
         assert!(pen.x + pen.width <= ui.node("details-toggle").unwrap().bounds.x);
     }
 }
+
+#[test]
+fn thread_titles_use_the_medium_face_like_gpui() {
+    let ui = sidebar(true);
+    assert_eq!(
+        ui.model().rows.title_font(),
+        Some(crate::appearance::medium()),
+        "thread titles use the body face"
+    );
+}

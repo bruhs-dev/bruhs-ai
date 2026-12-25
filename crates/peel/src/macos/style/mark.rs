@@ -85,7 +85,7 @@ fn tile(mark: &RowMark) -> Retained<NSImage> {
         }
         let extent = label.size();
         label.drawAtPoint(NSPoint::new(
-            rect.origin.x + (rect.size.width - extent.width) / 2.,
+            rect.origin.x + super::centered(rect.size.width, extent.width),
             rect.origin.y + (rect.size.height - extent.height) / 2.,
         ));
         objc2::runtime::Bool::YES
