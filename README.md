@@ -1,8 +1,9 @@
 # bruhs
 
-bruhs is a local-first digital brain for macOS, Windows, and Linux. Notes,
-people, tasks, calendar, meetings, and agent conversations share one
-keyboard-native desktop app backed by a local Rust server.
+bruhs is your digital brain: AI agents for your code and everything else, on
+macOS, Windows, and Linux. Coding threads, tasks, notes, calendar, mail, people,
+and meetings share one local-first, keyboard-native desktop app backed by a local
+Rust server.
 
 Agents run through the CLIs you already use — Claude Code, Codex, Cursor,
 Antigravity, Grok, or OpenCode — with your own logins and configuration. Your
