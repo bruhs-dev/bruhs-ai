@@ -15,7 +15,7 @@ const TOLD: Record<Room, readonly [name: string, about: string]> = {
 };
 interface Ask extends Errand { ask: string; going: string; answer: string; from: string }
 const ASKS: readonly Ask[] = [
-	{ ask: "When do we launch?", room: "meetings", x: -78, load: "dragonfruit", going: "Checking your meetings", answer: "Thursday at 2 PM", from: "Priya, in Tuesday's call." },
+	{ ask: "Why is that test flaky?", room: "agents", x: 30, load: "dragonfruit", going: "Asking your agents", answer: "A shared clock", from: "Fixed, with a diff to review." },
 	{ ask: "What did I promise Sam?", room: "tasks", x: -30, load: "blueberry", going: "Checking your tasks", answer: "The deck, by Friday", from: "It's on your board, from Monday's chat." },
 	{ ask: "What was that ramen place?", room: "notes", x: 34, load: "persimmon", going: "Checking your notes", answer: "Tonchin, on 36th Street", from: "You wrote it down in March." },
 ];
